@@ -42,6 +42,12 @@ interface VideoModeOverlayProps {
   /** From the editor's ONE `useVideoFrames` instance — the same state the
    *  header, the canvas and the buffer-gated playback loop use. */
   frameIndex: number;
+  /** `Image.frameIndex` of the frame on screen — what the kymograph route
+   *  resolves the polyline by. NOT `frameIndex`, which is a position in the
+   *  slider's frame array: the two differ once a frame row is deleted, and the
+   *  position then opened another frame's polyline (or a 500). Falls back to
+   *  `frameIndex` while the frame row is not loaded. */
+  kymographFrameIndex?: number;
   step: (delta: number) => void;
   toggle: () => void;
   channels: VideoChannel[] | null;
@@ -81,6 +87,7 @@ export function VideoModeOverlay({
   videoContainerId,
   projectType,
   frameIndex,
+  kymographFrameIndex,
   step,
   toggle,
   channels,
@@ -126,7 +133,7 @@ export function VideoModeOverlay({
       onClose={closeKymograph}
       videoContainerId={videoContainerId}
       polylineId={kymographFor}
-      frameIndex={frameIndex}
+      frameIndex={kymographFrameIndex ?? frameIndex}
       channels={channels}
     />
   );

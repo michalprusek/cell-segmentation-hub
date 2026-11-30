@@ -65,12 +65,18 @@ vi.mock('../KymographModal', () => ({
   KymographModal: ({
     polylineId,
     open,
+    frameIndex,
   }: {
     polylineId: string;
     open: boolean;
+    frameIndex: number;
   }) =>
     open ? (
-      <div data-testid="kymograph-modal" data-polyline-id={polylineId} />
+      <div
+        data-testid="kymograph-modal"
+        data-polyline-id={polylineId}
+        data-frame-index={frameIndex}
+      />
     ) : null,
 }));
 
@@ -271,6 +277,32 @@ describe('VideoModeOverlay', () => {
 
       const modal = screen.getByTestId('kymograph-modal');
       expect(modal).toHaveAttribute('data-polyline-id', 'pl-special');
+    });
+
+    // The backend resolves the polyline by `Image.frameIndex`. After a frame
+    // card is deleted the frame row's index and its position in the slider's
+    // array differ, and sending the position opened the WRONG frame's
+    // polyline (or a 500 "Frame N not found").
+    it("sends the frame row's frameIndex, not its position, when frames have a gap", async () => {
+      // Frames [0, 1, 3]: the slider is at position 2, which is frame 3.
+      renderOverlay({
+        projectType: 'microtubules',
+        frameIndex: 2,
+        kymographFrameIndex: 3,
+      });
+
+      await act(async () => {
+        document.dispatchEvent(
+          new CustomEvent('segmentation:open-kymograph', {
+            detail: { polylineId: 'pl-1' },
+          })
+        );
+      });
+
+      expect(screen.getByTestId('kymograph-modal')).toHaveAttribute(
+        'data-frame-index',
+        '3'
+      );
     });
 
     it('ignores events with missing polylineId in detail', async () => {

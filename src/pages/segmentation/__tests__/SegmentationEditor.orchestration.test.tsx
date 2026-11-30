@@ -97,6 +97,9 @@ const mockVideo = vi.hoisted(() => ({
 }));
 
 const stableT = vi.hoisted(() => (k: string) => k);
+const capturedOverlayProps = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
 const stableAbort = vi.hoisted(() => ({
   getSignal: vi.fn(() => ({ aborted: false })),
   abortAllOperations: vi.fn(),
@@ -393,7 +396,10 @@ vi.mock('../components/SegmentationErrorBoundary', () => ({
 }));
 
 vi.mock('../components/VideoModeOverlay', () => ({
-  VideoModeOverlay: () => null,
+  VideoModeOverlay: (props: Record<string, unknown>) => {
+    capturedOverlayProps.current = props;
+    return null;
+  },
 }));
 
 vi.mock('../contexts/ImageDisplayContext', () => ({
@@ -675,6 +681,47 @@ describe('navContext — standalone images', () => {
     const hdr = screen.getByTestId('editor-header');
     expect(hdr.getAttribute('data-index')).toBe('0');
     expect(hdr.getAttribute('data-total')).toBe('3');
+  });
+});
+
+// ─── the kymograph is opened on the frame on screen ───────────────────────────
+
+describe('kymograph seed frame', () => {
+  // The kymograph route resolves the polyline by `Image.frameIndex`; the
+  // slider's `frameIndex` is a position in the frame ARRAY. They differ once a
+  // frame row is deleted, and the position then opened another frame's
+  // polyline. The layout must hand the overlay the row's own index.
+  it("hands the overlay the frame row's frameIndex, not its slider position", () => {
+    const FRAMES = [
+      { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
+      { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
+      { id: 'f3', frameIndex: 3, segmentationStatus: 'segmented' },
+    ];
+    mockProjectData.projectType = 'microtubules';
+    mockProjectData.images = [
+      {
+        id: 'f3',
+        name: 'frame 3',
+        parentVideoId: 'vid-1',
+        frameIndex: 3,
+        segmentationStatus: 'segmented',
+        width: 10,
+        height: 10,
+      },
+    ] as any;
+    mockParams.imageId = 'f3';
+    mockVideo.container = { id: 'vid-1', frames: FRAMES, channels: [] };
+    mockVideo.frameIndex = 2;
+    mockVideo.currentFrame = FRAMES[2];
+    capturedOverlayProps.current = null;
+
+    renderEditor();
+
+    // Read through a function: TypeScript keeps `.current` narrowed to the
+    // `null` assigned above across the render call.
+    const overlayProps = () => capturedOverlayProps.current;
+    expect(overlayProps()?.frameIndex).toBe(2);
+    expect(overlayProps()?.kymographFrameIndex).toBe(3);
   });
 });
 

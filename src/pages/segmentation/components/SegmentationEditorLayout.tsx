@@ -385,6 +385,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
             // The editor's single useVideoFrames instance, so the keyboard
             // controls drive the same (buffer-gated) playback the header does.
             frameIndex={video.frameIndex}
+            kymographFrameIndex={video.currentFrame?.frameIndex}
             step={video.step}
             toggle={video.toggle}
             channels={video.container?.channels ?? null}
