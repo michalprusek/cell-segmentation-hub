@@ -67,3 +67,22 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `try` (the job worker's `startJobWorker` now touches no database at all;
     its recovery runs in the first tick, where a failure is logged and
     retried).
+
+24. **A write built from an earlier read must be compare-and-set.** A save that
+    is computed from a row read some time ago (an editor that loaded a frame,
+    the tracker that read every frame before a ~95 s ML call) silently
+    overwrites whatever changed in between. On a video this is worse than a lost
+    edit: every segmentation save diffs stored `trackId`s against the payload
+    and mirrors a "deleted" track onto every sibling frame. So an editor
+    holding polygons from before a tracker pass deleted every re-tracked
+    microtubule from the whole video, reproduced on a real backend
+    (2026-11-30): 2 → 0 polylines per sibling frame, HTTP 200. The fix
+    (PR "segmentation save precondition") is
+    `updateMany … where updatedAt = <read>` for the frame and every propagated
+    sibling, inside one interactive transaction, plus a client
+    `expectedUpdatedAt` answered with `409 SEGMENTATION_STALE`. Two checks:
+    **take the version token from the moment the data was hydrated, never
+    from a cache at write time**, because a background prefetch refreshes the
+    cache under you. And **any server op that rewrites the row the client
+    mirrors locally must report the version it moved it to**, or the
+    precondition turns every later save into a false conflict.

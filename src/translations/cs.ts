@@ -2107,7 +2107,7 @@ export default {
         undoRedo:
           'Zpět a Znovu pro geometrii i vlastnosti tvarů. Historie je pro každý snímek zvlášť a při změně snímku se resetuje.',
         saving:
-          'Ukládání na povel: tlačítkem Uložit, klávesou Ctrl+S, nebo automaticky při přechodu na jiný snímek.',
+          'Ukládá se výslovně: tlačítkem Uložit nebo klávesou Ctrl+S. Při odchodu drobečkovou navigací s neuloženými úpravami se editor zeptá, zda je nejdřív uložit.',
         zoomPan:
           'Přiblížení k ukazateli myši, posun tažením a přizpůsobení snímku klávesou R nebo 0. Obrysy, body i jejich zvýraznění mají na obrazovce od přiblížení 0,7× výše stejnou velikost; při větším oddálení se obrysy ztenčují, aby nezakryly velký snímek zobrazený zmenšeně. Při jakémkoli přiblížení lze snímek posunout tak, aby se kterýkoli jeho okraj dostal až doprostřed zobrazení.',
         polygonManagement:
@@ -2154,7 +2154,7 @@ export default {
       },
       saveNote: 'Průběžné automatické ukládání neexistuje.',
       saveNoteText:
-        'Práce se uloží po stisku Uložit nebo Ctrl+S a na pozadí při přechodu na jiný snímek. Kliknutí v drobečkové navigaci odejde okamžitě a uloží na pozadí, takže při rozsáhlejších úpravách stiskněte nejdřív Ctrl+S. U videa smazání sledovaného tvaru a uložení odstraní tvar ze všech snímků.',
+        'Práce se uloží jen po stisku Uložit nebo Ctrl+S, případně volbou „Uložit a odejít“, když se na to zeptá drobečková navigace. Přechod na jiný snímek nebo obrázek neukládá — neuložené úpravy aktuálního snímku se zahodí. Pokud se snímek na serveru po otevření změnil (doběhlo trackování nebo ho uložil někdo jiný), uložení se odmítne a nabídne se nové načtení: přepsání by mohlo smazat trackované mikrotubuly na ostatních snímcích. U videa odstranění trackovaného tvaru a uložení odstraní tvar ze všech snímků.',
       typeSpecific: 'Co se mění podle typu projektu',
       typeSpecificList: {
         microtubules:
@@ -2422,7 +2422,7 @@ export default {
         lostEdits: {
           symptom: 'Úpravy zmizely',
           cause:
-            'Opětovná segmentace nahradí segmentaci snímku a kliknutí v drobečkové navigaci odejde dřív, než uložení na pozadí nutně doběhne. Před odchodem stiskněte Ctrl+S.',
+            'Přechod na jiný snímek nebo obrázek neukládá a opětovná segmentace nahradí segmentaci snímku. Než přejdete dál, stiskněte Ctrl+S. Pokud bylo uložení odmítnuto, protože se snímek na serveru změnil, načtěte snímek znovu a úpravu zopakujte.',
         },
       },
       helpNote: 'Pořád nic?',

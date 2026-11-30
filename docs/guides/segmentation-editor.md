@@ -313,20 +313,50 @@ current frame — the other frames keep the label.
 
 ## Saving
 
-**There is no continuous autosave.** Saving happens on exactly four occasions:
+**There is no autosave.** Edits reach the server only when you save:
 
-1. **Manually** — the Save button or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
-2. **Switching image or frame** — saved in the background before the editor
-   resets.
-3. **Clicking a breadcrumb** — navigation happens _immediately_ and the save
-   races a 3-second timeout in the background. **A slow save can be dropped
-   here.** If you have substantial edits, press <kbd>Ctrl</kbd>+<kbd>S</kbd>
-   before clicking away.
-4. **Closing or reloading the tab** — the browser's native "unsaved changes"
-   prompt appears. In-app navigation is _not_ guarded by it.
+1. **Manually**: the Save button or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
+2. **When you leave through a breadcrumb** (back to the project, or to the
+   dashboard) with unsaved edits. A dialog asks you to save and leave, leave
+   without saving, or stay. If that save fails, the dialog stays open and says
+   so.
+
+**Moving to another frame or image does not save.** Scrubbing the frame slider,
+the <kbd>←</kbd>/<kbd>→</kbd> keys and the Back/Next buttons all discard the
+current frame's unsaved edits, so save first. Closing or reloading the tab
+raises the browser's own "unsaved changes" prompt.
 
 Everything on a shape is persisted: points, external/internal type, class,
 geometry, sperm part class and instance, track id, name and microtubule type.
+
+### When the frame changed on the server
+
+Every save carries the version of the frame the editor loaded. A frame can
+change on the server after you opened it, for example when a tracking run
+finishes after a resegment, or when someone else saves the same frame. If that
+happened, the save is **refused** and a dialog explains why. It offers two
+choices:
+
+- **Reload frame**: load the frame as the server has it now. Your unsaved edits
+  on this frame are discarded.
+- **Keep editing**: keep your edits on screen for now. They stay unsaved, and
+  saving them is refused the same way until you reload.
+
+There is no "save anyway", because on a video that write is destructive. A save
+whose tracked polylines carry the ids from before a tracking run reads the new
+ids' absence as "the user deleted these tracks", and so removes those
+microtubules from **every** frame. That was reproduced on a real backend before
+this check existed: 2 → 0 polylines per frame.
+
+Your own track operations (delete a track, delete it from this frame, set its
+type) do not trigger the refusal. Each reports the version it moved the frame
+to, and the editor follows it.
+
+The opposite direction is covered as well. A tracking pass never overwrites a
+frame you saved while it was running: that frame is left as you saved it, and
+the video is tracked once more. After three consecutive re-runs that still
+found a frame changing, the pass stops, logs it, and leaves that frame with its
+previous track ids until tracking is next triggered.
 
 ### Saving a video frame has cross-frame effects
 

@@ -2135,7 +2135,7 @@ export default {
         undoRedo:
           'Undo and redo over shape geometry and fields. History is per frame and resets when you change image.',
         saving:
-          'Saving on demand: the Save button, Ctrl+S, or automatically when you move to another image.',
+          'Saving is explicit: the Save button or Ctrl+S. Leaving through a breadcrumb with unsaved edits asks whether to save first.',
         zoomPan:
           'Zoom at the mouse pointer, pan with a drag, and fit the image with R or 0. Outlines, points and their highlight keep the same size on screen from 0.7× zoom up; further out, outlines get thinner so they do not cover a large image shown small. You can pan until any edge of the image reaches the centre of the view, at any zoom.',
         polygonManagement:
@@ -2182,7 +2182,7 @@ export default {
       },
       saveNote: 'There is no continuous autosave.',
       saveNoteText:
-        'Your work is saved when you press Save or Ctrl+S, and in the background when you move to another image or frame. Clicking a breadcrumb navigates immediately and saves in the background, so press Ctrl+S first if you have substantial edits. On a video, deleting a tracked shape and saving removes it from every frame.',
+        'Your work is saved only when you press Save or Ctrl+S, or choose “Save and leave” when a breadcrumb asks. Moving to another frame or image does not save — the current frame’s unsaved edits are discarded. If the frame changed on the server after you opened it (a tracking run finished, or someone else saved it), the save is refused and a reload is offered: saving over it could delete tracked microtubules on the other frames. On a video, deleting a tracked shape and saving removes it from every frame.',
       typeSpecific: 'What changes with the project type',
       typeSpecificList: {
         microtubules:
@@ -2449,7 +2449,7 @@ export default {
         lostEdits: {
           symptom: 'Edits disappeared',
           cause:
-            'Resegmenting replaces the frame’s segmentation, and clicking a breadcrumb navigates before the background save necessarily finishes. Press Ctrl+S before leaving.',
+            'Moving to another frame or image does not save, and resegmenting replaces the frame’s segmentation. Press Ctrl+S before you move on. If a save was refused because the frame changed on the server, reload the frame and redo the edit.',
         },
       },
       helpNote: 'Still stuck?',

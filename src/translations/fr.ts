@@ -2147,7 +2147,7 @@ export default {
         undoRedo:
           'Annuler et rétablir sur la géométrie et les propriétés des formes. L’historique est propre à chaque image et se réinitialise à chaque changement d’image.',
         saving:
-          'Enregistrement à la demande : le bouton Enregistrer, Ctrl+S, ou automatiquement en passant à une autre image.',
+          'L’enregistrement est explicite : le bouton Enregistrer ou Ctrl+S. En quittant par le fil d’Ariane avec des modifications non enregistrées, l’éditeur demande s’il faut d’abord enregistrer.',
         zoomPan:
           'Zoom au pointeur, déplacement par glisser, et ajustement de l’image avec R ou 0. Les contours, les points et leur surbrillance gardent la même taille à l’écran à partir d’un zoom de 0,7× ; en deçà, les contours s’affinent pour ne pas masquer une grande image affichée en petit. À tout niveau de zoom, l’image peut être déplacée jusqu’à ce que n’importe lequel de ses bords atteigne le centre de la vue.',
         polygonManagement:
@@ -2194,7 +2194,7 @@ export default {
       },
       saveNote: 'Il n’y a pas d’enregistrement automatique continu.',
       saveNoteText:
-        'Votre travail est enregistré lorsque vous cliquez sur Enregistrer ou appuyez sur Ctrl+S, et en arrière-plan quand vous passez à une autre image. Un clic dans le fil d’Ariane navigue immédiatement et enregistre en arrière-plan : appuyez donc d’abord sur Ctrl+S si vos modifications sont importantes. Sur une vidéo, supprimer une forme suivie puis enregistrer la retire de toutes les images.',
+        'Votre travail n’est enregistré que lorsque vous appuyez sur Enregistrer ou Ctrl+S, ou choisissez « Enregistrer et quitter » quand le fil d’Ariane le demande. Passer à une autre image ou trame n’enregistre pas : les modifications non enregistrées de l’image actuelle sont perdues. Si l’image a changé sur le serveur après son ouverture (un suivi s’est terminé ou quelqu’un d’autre l’a enregistrée), l’enregistrement est refusé et un rechargement est proposé : l’écraser pourrait supprimer des microtubules suivis sur les autres images. Dans une vidéo, supprimer une forme suivie puis enregistrer la retire de toutes les images.',
       typeSpecific: 'Ce qui change selon le type de projet',
       typeSpecificList: {
         microtubules:
@@ -2466,7 +2466,7 @@ export default {
         lostEdits: {
           symptom: 'Des modifications ont disparu',
           cause:
-            'Une nouvelle segmentation remplace celle de l’image, et un clic dans le fil d’Ariane navigue avant que l’enregistrement en arrière-plan ne soit nécessairement terminé. Appuyez sur Ctrl+S avant de quitter.',
+            'Passer à une autre image n’enregistre pas, et une nouvelle segmentation remplace celle de l’image. Appuyez sur Ctrl+S avant de passer à la suite. Si un enregistrement a été refusé parce que l’image a changé sur le serveur, rechargez-la et refaites la modification.',
         },
       },
       helpNote: 'Toujours bloqué ?',
