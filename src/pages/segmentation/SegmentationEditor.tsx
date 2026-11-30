@@ -2315,7 +2315,12 @@ const SegmentationEditor = () => {
       <StaleSaveDialog
         open={staleSaveImageId !== null && staleSaveImageId === imageId}
         onOpenChange={open => {
-          if (!open) setStaleSaveImageId(null);
+          if (!open) {
+            // A reload that failed in the dialog may have a retry scheduled;
+            // keeping the edits must not let it land later and replace them.
+            cleanupReloadOperations();
+            setStaleSaveImageId(null);
+          }
         }}
         isReloading={isReloading}
         onReload={async () => {

@@ -196,12 +196,13 @@ vi.mock('../hooks/useEnhancedSegmentationEditor', () => ({
 
 /** Stable across renders so assertions can count calls. */
 const mockReloadSegmentation = vi.hoisted(() => vi.fn());
+const mockCleanupReload = vi.hoisted(() => vi.fn());
 
 vi.mock('../hooks/useSegmentationReload', () => ({
   useSegmentationReload: () => ({
     isReloading: false,
     reloadSegmentation: mockReloadSegmentation,
-    cleanupReloadOperations: vi.fn(),
+    cleanupReloadOperations: mockCleanupReload,
   }),
 }));
 
@@ -606,6 +607,23 @@ describe('SegmentationEditor onSave contract', () => {
     mockParams.imageId = 'img-1';
     rerender();
     await act(async () => {});
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // A reload that failed inside the dialog may have a retry scheduled. If the
+  // user then chooses to keep editing, that retry must not land later and
+  // replace the edits they make afterwards.
+  it('keeping editing cancels a pending reload retry', async () => {
+    await openStaleDialog();
+    mockCleanupReload.mockClear();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.keepEditing'));
+    });
+
+    expect(mockCleanupReload).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByText('segmentation.staleSave.title')
     ).not.toBeInTheDocument();
