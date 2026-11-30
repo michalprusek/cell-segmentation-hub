@@ -82,6 +82,23 @@ interface UseSegmentationLoaderResult {
  *   - The imageId-change abort/cleanup effect (dual-writes previousImageIdRef)
  *     stays in the orchestrator.
  */
+/** A held baseline: polygons the canvas was seeded from, for the frame on
+ *  screen, with the server version they were read at (see `hydrateFromLoad`). */
+function holdsBaseline(
+  prev: {
+    imageId: string | undefined;
+    polygons: SegmentationPolygon[] | null;
+    version: string | null | undefined;
+  },
+  currentImageId: string | undefined
+): boolean {
+  return (
+    prev.imageId === currentImageId &&
+    prev.polygons !== null &&
+    prev.version !== undefined
+  );
+}
+
 export function useSegmentationLoader({
   projectId,
   imageId,
@@ -132,12 +149,22 @@ export function useSegmentationLoader({
     },
     [currentImageIdRef]
   );
-  // The load effect's opening clear. For the SAME frame it keeps the held
-  // version: clearing what is on screen does not change what the server holds,
-  // and resetting it would make every re-run of the effect a state change — the
-  // 404 path sets `null`, a reset sets `undefined`, and the two would alternate
-  // for as long as the effect re-runs (observed under a test `t` that is new
-  // on every render).
+  // A held baseline: polygons the canvas was seeded from, for THIS frame,
+  // with the server version they were read at.
+  //
+  // Neither the opening clear nor any outcome of the load effect may move it.
+  // The effect re-runs for the same frame on a language change or a dimension
+  // update, and (CodeRabbit on #664) moving the baseline there broke the
+  // pairing the save precondition rests on:
+  //  - clearing to null first left an EMPTY canvas still holding version A,
+  //    whose save would certify "nothing" at A and delete A's tracks;
+  //  - adopting a newer cache entry's version while the canvas kept its older
+  //    polygons (same count → no re-seed) let a save pass with polygons the
+  //    server never had at that version.
+  // Only explicit paths — a save response, a reload, a resegment, a track-op
+  // report — move a held baseline; they go through `setSegmentationPolygons` /
+  // `adoptPolygonsVersion`. The no-fetch branch empties deliberately (null,
+  // null), which is consistent: "I hold nothing" at no version.
   const clearSegmentationPolygons = useCallback(() => {
     setLoadedSegmentation(prev => {
       if (prev.imageId !== currentImageIdRef.current) {
@@ -147,9 +174,28 @@ export function useSegmentationLoader({
           version: undefined,
         };
       }
-      return prev.polygons === null ? prev : { ...prev, polygons: null };
+      return prev;
     });
   }, [currentImageIdRef]);
+
+  /** What the load effect found, applied unless a baseline is held for this
+   *  frame (see above). */
+  const hydrateFromLoad = useCallback(
+    (
+      polygons: SegmentationPolygon[] | null,
+      version: string | null | undefined
+    ) => {
+      setLoadedSegmentation(prev => {
+        if (holdsBaseline(prev, currentImageIdRef.current)) return prev;
+        return prev.polygons === polygons &&
+          prev.imageId === currentImageIdRef.current &&
+          prev.version === version
+          ? prev
+          : { imageId: currentImageIdRef.current, polygons, version };
+      });
+    },
+    [currentImageIdRef]
+  );
   const adoptPolygonsVersion = useCallback((report: WatchedFrameVersion) => {
     setLoadedSegmentation(prev =>
       prev.imageId === report.imageId && prev.version === report.before
@@ -267,7 +313,7 @@ export function useSegmentationLoader({
             height: selectedImage.height,
           });
         }
-        setSegmentationPolygons(cached.polygons, cached.updatedAt);
+        hydrateFromLoad(cached.polygons, cached.updatedAt);
         return;
       }
 
@@ -321,7 +367,7 @@ export function useSegmentationLoader({
         if (!segmentationData || !segmentationData.polygons) {
           logger.debug('No segmentation data found for image:', imageId);
           if (isMounted && imageId === currentImageIdRef.current) {
-            setSegmentationPolygons(null, fetchedVersion);
+            hydrateFromLoad(null, fetchedVersion);
           }
 
           // Still try to set image dimensions from project data if available
@@ -393,7 +439,7 @@ export function useSegmentationLoader({
 
         // Final check before setting state
         if (isMounted && imageId === currentImageIdRef.current) {
-          setSegmentationPolygons(polygons, segmentationData.updatedAt);
+          hydrateFromLoad(polygons, segmentationData.updatedAt);
         }
       } catch (error: unknown) {
         // Handle cancellation gracefully - don't show errors for cancelled requests
@@ -413,12 +459,13 @@ export function useSegmentationLoader({
               404
           ) {
             logger.debug('No segmentation found for image (404):', imageId);
-            setSegmentationPolygons(null, null);
+            hydrateFromLoad(null, null);
           } else {
             toast.error(t('toast.operationFailed'));
             // Nothing loaded: the save must not claim a version (see the
-            // no-fetch branch above).
-            setSegmentationPolygons(null, null);
+            // no-fetch branch above) — unless a baseline is held, which a
+            // failed re-fetch is no reason to drop.
+            hydrateFromLoad(null, null);
           }
         }
       }

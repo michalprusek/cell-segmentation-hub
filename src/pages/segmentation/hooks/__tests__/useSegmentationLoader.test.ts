@@ -465,4 +465,55 @@ describe('useSegmentationLoader', () => {
     await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
     await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
   });
+
+  // A re-run of the load effect for the SAME frame (a language change, a
+  // dimension update) must not move the baseline the canvas was seeded from.
+  // Adopting a newer cache entry's version while the canvas keeps its older
+  // polygons would let a save certify polygons the server never had at that
+  // version; clearing in between would leave an empty canvas holding a valid
+  // version. Only explicit paths (save, reload, resegment, a track-op report)
+  // move a held baseline.
+
+  it('a same-frame re-run keeps the held baseline over a newer cache entry', async () => {
+    const original = [{ id: 'p1', points: [], type: 'external' }];
+    mockGetCached.mockReturnValue({ polygons: original, updatedAt: 'A' });
+    let params = makeParams();
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params as any)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    mockGetCached.mockReturnValue({
+      polygons: [{ id: 'p1', points: [{ x: 9, y: 9 }], type: 'external' }],
+      updatedAt: 'B',
+    });
+    params = { ...params, t: (k: string) => `${k}!` }; // a language change
+    rerender();
+    await act(async () => {});
+
+    expect(result.current.polygonsVersion).toBe('A');
+    expect(result.current.segmentationPolygons).toBe(original);
+  });
+
+  it('a same-frame re-fetch never empties the canvas while it runs', async () => {
+    mockGetSegmentationResults.mockResolvedValueOnce({
+      polygons: [{ id: 'p1', points: [], type: 'external' }],
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: 'A',
+    });
+    let params = makeParams();
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params as any)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    mockGetSegmentationResults.mockReturnValue(new Promise(() => {})); // hangs
+    params = { ...params, t: (k: string) => `${k}!` };
+    rerender();
+    await act(async () => {});
+
+    expect(result.current.segmentationPolygons).not.toBeNull();
+    expect(result.current.polygonsVersion).toBe('A');
+  });
 });
