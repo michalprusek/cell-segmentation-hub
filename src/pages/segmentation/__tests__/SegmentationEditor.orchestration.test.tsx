@@ -544,6 +544,13 @@ describe('SegmentationEditor onSave contract', () => {
     expect(
       await screen.findByText('segmentation.staleSave.title')
     ).toBeInTheDocument();
+    // An expected outcome the dialog explains — not an error in the console
+    // (seen in the production bundle: a stale save logged at error level).
+    const { logger } = await import('@/lib/logger');
+    expect(logger.error).not.toHaveBeenCalledWith(
+      'Failed to save segmentation:',
+      expect.anything()
+    );
   });
 
   const openStaleDialog = async () => {

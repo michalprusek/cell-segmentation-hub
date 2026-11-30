@@ -658,7 +658,11 @@ const SegmentationEditor = () => {
         // success toast and drop the user's edits on the floor. Both callers
         // already classify cancellations (`handleCancelledError`) and raise
         // their own toast, so rethrowing reports the failure exactly once.
-        logger.error('Failed to save segmentation:', error);
+        // A stale refusal is an expected outcome with its own dialog (and
+        // a warning from the editor hook), not an error.
+        if (!isSegmentationStaleError(error)) {
+          logger.error('Failed to save segmentation:', error);
+        }
         throw error;
       }
     },
