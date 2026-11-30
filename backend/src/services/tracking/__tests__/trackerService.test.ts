@@ -20,6 +20,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const {
   prismaImageFindMany,
   prismaSegmentationUpdate,
+  prismaSegmentationUpdateMany,
   prismaTransaction,
   axiosPostMock,
   loggerErrorMock,
@@ -27,6 +28,7 @@ const {
 } = vi.hoisted(() => ({
   prismaImageFindMany: vi.fn(),
   prismaSegmentationUpdate: vi.fn(),
+  prismaSegmentationUpdateMany: vi.fn(),
   prismaTransaction: vi.fn(),
   axiosPostMock: vi.fn(),
   loggerErrorMock: vi.fn(),
@@ -38,7 +40,10 @@ vi.mock('../temporalVote', () => ({ runTemporalVote: runTemporalVoteMock }));
 vi.mock('../../../db/prismaClient', () => ({
   prisma: {
     image: { findMany: prismaImageFindMany },
-    segmentation: { update: prismaSegmentationUpdate },
+    segmentation: {
+      update: prismaSegmentationUpdate,
+      updateMany: prismaSegmentationUpdateMany,
+    },
     $transaction: prismaTransaction,
   },
 }));
@@ -65,10 +70,16 @@ import { runTrackingForContainer } from '../trackerService';
 describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
     // Default $transaction: invoke the callback with a stub tx.
     prismaTransaction.mockImplementation(async (cb: unknown) => {
       if (typeof cb === 'function') {
-        return cb({ segmentation: { update: prismaSegmentationUpdate } });
+        return cb({
+          segmentation: {
+            update: prismaSegmentationUpdate,
+            updateMany: prismaSegmentationUpdateMany,
+          },
+        });
       }
       return undefined;
     });
@@ -155,9 +166,9 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
     expect(polylineCounts).toEqual([1, 0, 1]);
 
     // Write-back: the malformed row should NOT be updated with `[]`.
-    // We expect prismaSegmentationUpdate (called via the $transaction
+    // We expect prismaSegmentationUpdateMany (called via the $transaction
     // callback) to never receive seg-1 as a where.id.
-    const updateCalls = prismaSegmentationUpdate.mock.calls.map(
+    const updateCalls = prismaSegmentationUpdateMany.mock.calls.map(
       c => (c[0] as { where: { id: string } }).where.id
     );
     expect(updateCalls).not.toContain('seg-1');
@@ -289,7 +300,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
     await runTrackingForContainer('vid-mixed');
 
     expect(axiosPostMock).toHaveBeenCalledOnce();
-    const updateCalls = prismaSegmentationUpdate.mock.calls.map(
+    const updateCalls = prismaSegmentationUpdateMany.mock.calls.map(
       c => (c[0] as { where: { id: string } }).where.id
     );
     expect(updateCalls).toContain('seg-0');
@@ -312,6 +323,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
 
     expect(axiosPostMock).not.toHaveBeenCalled();
     expect(prismaSegmentationUpdate).not.toHaveBeenCalled();
+    expect(prismaSegmentationUpdateMany).not.toHaveBeenCalled();
   });
 
   it('drops duplicate runs even when both callers race inside isBatchComplete', async () => {
@@ -431,7 +443,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
 
     // 2) Write-back applies DISTINCT trackIds per frame (not one collapsed id).
     const byId = new Map(
-      prismaSegmentationUpdate.mock.calls.map(c => {
+      prismaSegmentationUpdateMany.mock.calls.map(c => {
         const arg = c[0] as {
           where: { id: string };
           data: { polygons: string };
@@ -509,7 +521,12 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
     vi.clearAllMocks();
     prismaTransaction.mockImplementation(async (cb: unknown) =>
       typeof cb === 'function'
-        ? cb({ segmentation: { update: prismaSegmentationUpdate } })
+        ? cb({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
         : undefined
     );
   });
@@ -569,5 +586,118 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
 
     expect(runTemporalVoteMock).not.toHaveBeenCalled();
     expect(axiosPostMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── the write-back is compare-and-set ───────────────────────────────────────
+//
+// A pass reads every frame, waits for the ML (~95 s on a 300-frame container)
+// and writes back JSON built from that first read. A user save landing in that
+// window used to be overwritten silently. Each frame's write is now conditional
+// on the `updatedAt` the pass read; a frame that moved is left alone and the
+// container is tracked once more.
+describe('trackerService: a frame saved during the pass', () => {
+  const READ_AT = [
+    new Date('2026-11-30T10:00:00.000Z'),
+    new Date('2026-11-30T10:00:01.000Z'),
+    new Date('2026-11-30T10:00:02.000Z'),
+  ];
+  const framesFixture = () =>
+    [0, 1, 2].map(i => ({
+      id: `img-${i}`,
+      frameIndex: i,
+      segmentation: {
+        id: `seg-${i}`,
+        imageId: `img-${i}`,
+        updatedAt: READ_AT[i],
+        polygons: JSON.stringify([
+          {
+            id: 'p',
+            geometry: 'polyline',
+            points: [
+              { x: 1, y: 1 },
+              { x: 2, y: 2 },
+            ],
+          },
+        ]),
+      },
+    }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaTransaction.mockImplementation(async (cb: unknown) =>
+      typeof cb === 'function'
+        ? cb({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
+        : undefined
+    );
+    prismaImageFindMany.mockImplementation(async ({ select }) =>
+      select?.segmentationStatus
+        ? [0, 1, 2].map(() => ({ segmentationStatus: 'segmented' }))
+        : framesFixture()
+    );
+    axiosPostMock.mockResolvedValue({
+      data: {
+        assignments: { '0::p': 'track-A', '1::p': 'track-A', '2::p': 'track-A' },
+      },
+    });
+  });
+
+  it('is not overwritten: its write is conditional and nothing writes it plainly', async () => {
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-cas');
+
+    expect(prismaSegmentationUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'seg-1', updatedAt: READ_AT[1] },
+      })
+    );
+    expect(prismaSegmentationUpdate).not.toHaveBeenCalled();
+    // seg-1 "moves" on every pass here, so the re-runs stop at the cap:
+    // the first pass plus MAX_CONSECUTIVE_TRACKER_RERUNS (3) more.
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(4));
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('schedules exactly one more pass', async () => {
+    // First pass: seg-1 moved under us. Second pass: nothing moves.
+    let pass = 0;
+    axiosPostMock.mockImplementation(async () => {
+      pass += 1;
+      return {
+        data: {
+          assignments: {
+            '0::p': `track-${pass}`,
+            '1::p': `track-${pass}`,
+            '2::p': `track-${pass}`,
+          },
+        },
+      };
+    });
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: pass === 1 && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-rerun');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+    // Let any further (wrong) re-run get scheduled before asserting it did not.
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a pass with nothing skipped does not run again', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+
+    await runTrackingForContainer('vid-clean');
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(1);
   });
 });

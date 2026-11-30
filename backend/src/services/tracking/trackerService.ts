@@ -39,6 +39,9 @@ interface SegmentationRecord {
   id: string;
   imageId: string;
   polygons: string;
+  /** What the write-back compares against: the pass only writes a frame that
+   *  is still exactly as it read it. */
+  updatedAt?: Date;
 }
 
 /** Convert one frame's polygons JSON into the shape the ML tracker expects.
@@ -135,6 +138,18 @@ async function isBatchComplete(containerId: string): Promise<boolean> {
  */
 const _inFlightTrackers = new Set<string>();
 
+/** Containers whose pass skipped a frame that changed under it (a user save
+ *  during the ~95 s ML call). They are tracked once more after the slot is
+ *  released, so the skipped frame gets trackIds consistent with the rest. */
+const _rerunRequested = new Set<string>();
+
+/** Consecutive re-runs per container. Bounded because a re-run converges only
+ *  if the frames hold still for one pass; something that kept rewriting a frame
+ *  during every pass would otherwise keep the ML busy for ever. Reset by any
+ *  pass that skips nothing. */
+const _consecutiveReruns = new Map<string, number>();
+export const MAX_CONSECUTIVE_TRACKER_RERUNS = 3;
+
 export async function runTrackingForContainer(
   containerId: string
 ): Promise<void> {
@@ -177,9 +192,34 @@ export async function runTrackingForContainer(
         'TrackerService'
       );
     }
-    await _runTrackingForContainerInner(containerId);
+    const { skippedFrames } = await _runTrackingForContainerInner(containerId);
+    if (skippedFrames === 0) {
+      _consecutiveReruns.delete(containerId);
+    } else {
+      const done = _consecutiveReruns.get(containerId) ?? 0;
+      if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
+        _consecutiveReruns.set(containerId, done + 1);
+        _rerunRequested.add(containerId);
+      } else {
+        _consecutiveReruns.delete(containerId);
+        logger.warn(
+          `Tracker: ${containerId} still had ${skippedFrames} frame(s) changing under it after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; leaving them with their previous trackIds until the next tracking trigger`,
+          'TrackerService'
+        );
+      }
+    }
   } finally {
     _inFlightTrackers.delete(containerId);
+  }
+  // Outside the slot, or the in-flight guard would drop the re-run. A pass
+  // re-mints every trackId anyway, so re-running costs time, not identity; it
+  // converges because a pass that skips nothing requests nothing.
+  if (_rerunRequested.delete(containerId)) {
+    logger.info(
+      `Tracker: re-running ${containerId} — a frame changed during the pass`,
+      'TrackerService'
+    );
+    scheduleTrackingForContainer(containerId);
   }
 }
 
@@ -223,7 +263,7 @@ export function trackerTimeoutMs(
 
 async function _runTrackingForContainerInner(
   containerId: string
-): Promise<void> {
+): Promise<{ skippedFrames: number }> {
 
   const frames = await prisma.image.findMany({
     where: { parentVideoId: containerId },
@@ -232,7 +272,7 @@ async function _runTrackingForContainerInner(
       id: true,
       frameIndex: true,
       segmentation: {
-        select: { id: true, imageId: true, polygons: true },
+        select: { id: true, imageId: true, polygons: true, updatedAt: true },
       },
     },
   });
@@ -260,7 +300,7 @@ async function _runTrackingForContainerInner(
       `Tracker: no polylines to track in container ${containerId}`,
       'TrackerService'
     );
-    return;
+    return { skippedFrames: 0 };
   }
 
   const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/track`;
@@ -286,7 +326,7 @@ async function _runTrackingForContainerInner(
         timeoutMs,
       }
     );
-    return;
+    return { skippedFrames: 0 };
   }
 
   // Write back trackIds in chunked transactions. A single $transaction
@@ -297,7 +337,11 @@ async function _runTrackingForContainerInner(
   const TX_CHUNK_SIZE = 25;
   const TX_TIMEOUT_MS = 60_000;
 
-  const updates: Array<{ segmentationId: string; polygonsJson: string }> = [];
+  const updates: Array<{
+    segmentationId: string;
+    readUpdatedAt: Date | undefined;
+    polygonsJson: string;
+  }> = [];
   for (const f of frames) {
     if (!f.segmentation || f.frameIndex == null) {
       continue;
@@ -332,6 +376,7 @@ async function _runTrackingForContainerInner(
     if (mutated) {
       updates.push({
         segmentationId: seg.id,
+        readUpdatedAt: seg.updatedAt,
         polygonsJson: JSON.stringify(polygons),
       });
     }
@@ -347,10 +392,17 @@ async function _runTrackingForContainerInner(
   // (Prisma doesn't expose nested savepoints across separate
   // transactions in this overload), so the contract is: log the partial
   // commit count loudly and re-throw so the caller's error path runs.
-  // Ops can then re-trigger tracking; the next pass overwrites trackIds
-  // idempotently, because the same centerlines produce the same geometric
-  // cost matrix and therefore the same Hungarian output.
+  // Ops can then re-trigger tracking; the next pass produces the same
+  // PARTITION (the same centerlines give the same geometric cost matrix and
+  // the same Hungarian output), though under freshly minted trackId strings.
+  //
+  // Each write is compare-and-set against the `updatedAt` this pass READ the
+  // frame at. The ML call in between takes ~95 s on a 300-frame container, and
+  // a user save landing in that window used to be overwritten with polygons
+  // derived from the older state. A frame that moved is skipped, logged, and
+  // counted; the caller tracks the container once more.
   let chunksCommitted = 0;
+  let skippedFrames = 0;
   const totalChunks = Math.ceil(updates.length / TX_CHUNK_SIZE);
   try {
     for (let i = 0; i < updates.length; i += TX_CHUNK_SIZE) {
@@ -358,10 +410,18 @@ async function _runTrackingForContainerInner(
       await prisma.$transaction(
         async tx => {
           for (const u of chunk) {
-            await tx.segmentation.update({
-              where: { id: u.segmentationId },
+            const written = await tx.segmentation.updateMany({
+              where: { id: u.segmentationId, updatedAt: u.readUpdatedAt },
               data: { polygons: u.polygonsJson },
             });
+            if (written.count === 0) {
+              skippedFrames++;
+              logger.info(
+                'Tracker: frame changed during the pass; leaving it alone',
+                'TrackerService',
+                { containerId, segmentationId: u.segmentationId }
+              );
+            }
           }
         },
         { timeout: TX_TIMEOUT_MS, maxWait: 10_000 }
@@ -394,9 +454,10 @@ async function _runTrackingForContainerInner(
 
   const uniqueTracks = new Set(Object.values(assignments)).size;
   logger.info(
-    `Tracker: container ${containerId} → ${uniqueTracks} unique tracks across ${frames.length} frames (${updates.length} rows updated in ${Math.ceil(updates.length / TX_CHUNK_SIZE)} chunks)`,
+    `Tracker: container ${containerId} → ${uniqueTracks} unique tracks across ${frames.length} frames (${updates.length - skippedFrames} rows updated, ${skippedFrames} skipped, in ${Math.ceil(updates.length / TX_CHUNK_SIZE)} chunks)`,
     'TrackerService'
   );
+  return { skippedFrames };
 }
 
 /** Fire-and-forget version used by post-segmentation hooks. */
