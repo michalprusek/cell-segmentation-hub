@@ -265,6 +265,44 @@ export class VideoAccessError extends Error {
 }
 
 /**
+ * A save was built on a read the database has since moved past.
+ *
+ * Why it exists: every save diffs the stored trackIds against the payload and
+ * mirrors a "deleted" track onto every other frame of the video. Reproduced on
+ * a real backend (2026-11-30): an editor that loaded a frame before a tracker
+ * pass re-minted the trackIds saved it afterwards, the re-minted ids were
+ * absent from its payload, and the save removed every polyline from every
+ * sibling frame — 2 → 0 per frame, HTTP 200, no warning. Refusing the save is
+ * the only safe answer: the client reloads and redoes its edit on the current
+ * state. The controller answers it with 409 and this `code`.
+ */
+export class SegmentationConflictError extends Error {
+  readonly code = 'SEGMENTATION_STALE' as const;
+  constructor(
+    message = 'Segmentation changed on the server since it was loaded'
+  ) {
+    super(message);
+    this.name = 'SegmentationConflictError';
+  }
+}
+
+/** One sibling write of a cross-frame propagation: the new polygons, plus the
+ *  `updatedAt` the propagation READ them at, so the write can be
+ *  compare-and-set — a sibling the tracker rewrote in between must not be
+ *  overwritten with polygons derived from its older state. */
+export interface SiblingWrite {
+  segmentationId: string;
+  readUpdatedAt: Date;
+  polygonsJson: string;
+}
+
+/** Interactive-transaction options for a save. The same values the tracker
+ *  write-back uses: a delete-by-track rewrites every frame of a video (up to
+ *  ~56 MB of polygon JSON on a 300-frame container), which the 5 s Prisma
+ *  default does not reliably cover. */
+const SAVE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
+
+/**
  * Parse a frame's polygons for a WRITE path. Unlike `parsePolygonsJsonForDiff`
  * (lenient — returns `[]` on corrupt/non-array, which is safe only for a
  * read-only diff), this reports `corrupt` so a writer can SKIP a frame it cannot
@@ -1898,7 +1936,13 @@ export class SegmentationService {
     polygons: SegmentationPolygon[],
     userId: string,
     imageWidth?: number,
-    imageHeight?: number
+    imageHeight?: number,
+    /** The `updatedAt` of the segmentation the client's edit is based on.
+     *  `undefined` = no precondition (old clients); `null` = "I loaded no
+     *  segmentation"; an ISO string = "I loaded this version". A mismatch
+     *  throws `SegmentationConflictError` before anything is read or written
+     *  beyond the frame itself. */
+    expectedUpdatedAt?: string | null
   ): Promise<{
     id: string;
     imageId: string;
@@ -1942,6 +1986,33 @@ export class SegmentationService {
     const existingSegmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
     });
+
+    // The client's precondition, checked before the sibling read so a stale
+    // save costs one query. The writes below are compare-and-set against the
+    // `updatedAt` read HERE, which also closes the read → write window for a
+    // caller that sends no precondition at all.
+    if (expectedUpdatedAt !== undefined) {
+      const stale =
+        expectedUpdatedAt === null
+          ? existingSegmentation !== null
+          : existingSegmentation === null ||
+            existingSegmentation.updatedAt.getTime() !==
+              new Date(expectedUpdatedAt).getTime();
+      if (stale) {
+        logger.info(
+          'Refusing a segmentation save built on a stale read',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            expectedUpdatedAt,
+            storedUpdatedAt:
+              existingSegmentation?.updatedAt.toISOString() ?? null,
+          }
+        );
+        throw new SegmentationConflictError();
+      }
+    }
 
     // On a shared (static-source) frame, give every untracked polyline a
     // `trackId` before it is stored.
@@ -2023,17 +2094,38 @@ export class SegmentationService {
           dbPolygons
         );
 
-      const txOps: Prisma.PrismaPromise<unknown>[] = [
-        this.prisma.segmentation.update({
+      // Every write is compare-and-set against the `updatedAt` it was derived
+      // from: the frame against the row read above, each sibling against the
+      // row the propagation read. A zero count means someone (the tracker, a
+      // second tab) wrote in between; throwing INSIDE the callback rolls back
+      // whatever this transaction already wrote, so a half-propagated delete
+      // can never be committed.
+      const updated = await this.prisma.$transaction(async tx => {
+        const frameWrite = await tx.segmentation.updateMany({
+          where: {
+            id: existingSegmentation.id,
+            updatedAt: existingSegmentation.updatedAt,
+          },
+          data: updateData as Prisma.SegmentationUpdateManyMutationInput,
+        });
+        if (frameWrite.count !== 1) {
+          throw new SegmentationConflictError();
+        }
+        for (const op of siblingUpdateOps) {
+          const siblingWrite = await tx.segmentation.updateMany({
+            where: { id: op.segmentationId, updatedAt: op.readUpdatedAt },
+            data: { polygons: op.polygonsJson, updatedAt: new Date() },
+          });
+          if (siblingWrite.count !== 1) {
+            throw new SegmentationConflictError(
+              'A sibling frame changed on the server during the save'
+            );
+          }
+        }
+        return tx.segmentation.findUniqueOrThrow({
           where: { id: existingSegmentation.id },
-          data: updateData,
-        }),
-        ...siblingUpdateOps,
-      ];
-      const txResults = await this.prisma.$transaction(txOps);
-      const updated = txResults[0] as Awaited<
-        ReturnType<typeof this.prisma.segmentation.update>
-      >;
+        });
+      }, SAVE_TX_OPTIONS);
 
       if (siblingUpdateOps.length > 0) {
         logger.info(
@@ -2120,9 +2212,23 @@ export class SegmentationService {
         );
       }
 
-      const created = await this.prisma.segmentation.create({
-        data: createData,
-      });
+      // `imageId` is unique: a second first-save racing this one (two tabs, or
+      // the queue finishing a segmentation meanwhile) loses here. That is the
+      // same stale-read situation as above, not a server error.
+      let created: Awaited<ReturnType<typeof this.prisma.segmentation.create>>;
+      try {
+        created = await this.prisma.segmentation.create({
+          data: createData,
+        });
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          throw new SegmentationConflictError();
+        }
+        throw err;
+      }
 
       // Update image segmentation status
       await this.imageService.updateSegmentationStatus(
@@ -2745,15 +2851,15 @@ export class SegmentationService {
   /**
    * Mirrors metadata-only mutations (rename, partClass, delete-by-trackId)
    * from this frame onto sibling frames of the same video. Geometry,
-   * confidence, and type stay per-frame. Returns Prisma update ops to
-   * run in the caller's transaction.
+   * confidence, and type stay per-frame. Returns the sibling writes for the
+   * caller to apply compare-and-set inside its transaction.
    */
   private async computeCrossFrameTrackPropagation(
     parentVideoId: string | null,
     currentImageId: string,
     previousPolygonsJson: string,
     newDbPolygons: Array<Record<string, unknown>>
-  ): Promise<Prisma.PrismaPromise<unknown>[]> {
+  ): Promise<SiblingWrite[]> {
     if (!parentVideoId) {
       return []; // Standalone image — nothing to propagate.
     }
@@ -2780,11 +2886,13 @@ export class SegmentationService {
       },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const ops: SiblingWrite[] = [];
     for (const sib of siblings) {
       if (!sib.segmentation) {
         continue;
@@ -2853,15 +2961,11 @@ export class SegmentationService {
         });
 
       if (mutated) {
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: sib.segmentation.id },
-            data: {
-              polygons: JSON.stringify(updatedPolys),
-              updatedAt: new Date(),
-            },
-          })
-        );
+        ops.push({
+          segmentationId: sib.segmentation.id,
+          readUpdatedAt: sib.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(updatedPolys),
+        });
       }
     }
     return ops;

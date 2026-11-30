@@ -136,6 +136,9 @@ beforeEach(() => {
         imageHeight: 1476,
       }),
       update: vi.fn(x => x),
+      // The save's compare-and-set write, shared with the transaction client
+      // below so `storedPolygons` reads what was written whichever path wrote.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       create: vi.fn().mockResolvedValue({ ...STORED_ROW, id: 'seg-new' }),
     },
     image: {
@@ -143,9 +146,15 @@ beforeEach(() => {
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(x => x),
     },
-    $transaction: vi.fn(async () => {
+    // The save is an interactive transaction of compare-and-set writes.
+    $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => {
       sequence.push('write');
-      return [STORED_ROW];
+      return cb({
+        segmentation: {
+          updateMany: prismaMock.segmentation.updateMany,
+          findUniqueOrThrow: vi.fn().mockResolvedValue(STORED_ROW),
+        },
+      });
     }),
   };
 
@@ -177,9 +186,10 @@ const save = (polygons: unknown[] = [polyline()]) =>
 
 /** The polygons array actually written to this frame's row. */
 const storedPolygons = (): Array<Record<string, unknown>> => {
-  const call = prismaMock.segmentation.update.mock.calls.find(
-    (c: any) => c[0]?.data?.polygons
-  );
+  const call = [
+    ...prismaMock.segmentation.updateMany.mock.calls,
+    ...prismaMock.segmentation.update.mock.calls,
+  ].find((c: any) => c[0]?.data?.polygons);
   expect(call).toBeDefined();
   return JSON.parse(call[0].data.polygons);
 };

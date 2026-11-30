@@ -92,10 +92,14 @@ import {
 // ─── shared fixtures / helpers ────────────────────────────────────────────────
 
 function makePrisma() {
-  return {
+  const prisma: any = {
     segmentation: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
+      // The save path's compare-and-set writes run inside an interactive
+      // transaction against these.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: vi.fn(),
       upsert: vi.fn(),
       create: vi.fn(),
       update: vi.fn(() => ({ __op: 'update' })),
@@ -114,9 +118,16 @@ function makePrisma() {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
     },
-    $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
+    // Both overloads: an array of ops, or an interactive callback that gets
+    // this same mock as its transaction client.
+    $transaction: vi.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (tx: unknown) => unknown)(prisma)
+        : Promise.all(arg as unknown[])
+    ),
     $queryRaw: vi.fn(),
   };
+  return prisma;
 }
 
 function makeImageService() {
@@ -1179,19 +1190,17 @@ describe('SegmentationService — updateSegmentationResults', () => {
       imageHeight: 600,
     });
     prisma.image.findMany.mockResolvedValue([]); // no siblings
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'existing-seg-1',
-        imageId,
-        model: 'hrnet',
-        threshold: 0.5,
-        confidence: 0.88,
-        imageWidth: 800,
-        imageHeight: 600,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'existing-seg-1',
+      imageId,
+      model: 'hrnet',
+      threshold: 0.5,
+      confidence: 0.88,
+      imageWidth: 800,
+      imageHeight: 600,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const result = await svc.updateSegmentationResults(
       imageId,
@@ -1386,19 +1395,17 @@ describe('SegmentationService — updateSegmentationResults', () => {
       },
     ];
 
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'seg-vid-1',
-        imageId,
-        model: 'microtubule',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 512,
-        imageHeight: 512,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-vid-1',
+      imageId,
+      model: 'microtubule',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 512,
+      imageHeight: 512,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const result = await svc.updateSegmentationResults(
       imageId,
@@ -1407,8 +1414,10 @@ describe('SegmentationService — updateSegmentationResults', () => {
     );
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();
-    // main update + at least one sibling update
-    expect(prisma.$transaction.mock.calls[0][0].length).toBeGreaterThanOrEqual(2);
+    // main update + at least one sibling update, both compare-and-set
+    expect(
+      prisma.segmentation.updateMany.mock.calls.length
+    ).toBeGreaterThanOrEqual(2);
     expect(result.id).toBe('seg-vid-1');
   });
 });
@@ -2522,23 +2531,21 @@ describe('polygon-field SSOT round-trip', () => {
       model: 'manual',
       threshold: 0.5,
     });
-    prisma.segmentation.update.mockImplementation((args: any) => {
+    prisma.segmentation.updateMany.mockImplementation(async (args: any) => {
       updatedJson = args.data.polygons;
-      return { __op: 'update' };
+      return { count: 1 };
     });
-    prisma.$transaction.mockImplementation(async (ops: any[]) =>
-      ops.map(() => ({
-        id: 'seg-1',
-        imageId: IMAGE_ID,
-        model: 'manual',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 640,
-        imageHeight: 480,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }))
-    );
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-1',
+      imageId: IMAGE_ID,
+      model: 'manual',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 640,
+      imageHeight: 480,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const wirePoly = {
       ...fullPolygon(),

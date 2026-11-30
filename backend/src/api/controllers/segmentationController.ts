@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import {
   SegmentationService,
+  SegmentationConflictError,
   VideoAccessError,
 } from '../../services/segmentationService';
 import { ImageService } from '../../services/imageService';
@@ -133,7 +134,8 @@ class SegmentationController {
   ): Promise<void> => {
     try {
       const { imageId } = req.params;
-      const { polygons, imageWidth, imageHeight } = req.body;
+      const { polygons, imageWidth, imageHeight, expectedUpdatedAt } =
+        req.body;
 
       // Validate user authentication
       const userId = this.validateUser(req, res);
@@ -156,11 +158,22 @@ class SegmentationController {
         polygons,
         userId,
         imageWidth,
-        imageHeight
+        imageHeight,
+        expectedUpdatedAt as string | null | undefined
       );
 
       ResponseHelper.success(res, result, 'Výsledky segmentace aktualizovány');
     } catch (error) {
+      // Built on a stale read: the client reloads, it must not retry blindly.
+      if (error instanceof SegmentationConflictError) {
+        ResponseHelper.conflict(
+          res,
+          error.message,
+          'SegmentationController',
+          'SEGMENTATION_STALE'
+        );
+        return;
+      }
       logger.error(
         'Failed to update segmentation results',
         error instanceof Error ? error : undefined,

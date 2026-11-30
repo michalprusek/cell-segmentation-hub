@@ -3,7 +3,10 @@ import express from 'express';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { MockedFunction } from 'vitest';
 import { segmentationController } from '../segmentationController';
-import { VideoAccessError } from '../../../services/segmentationService';
+import {
+  SegmentationConflictError,
+  VideoAccessError,
+} from '../../../services/segmentationService';
 import { authenticate } from '../../../middleware/auth';
 import { logger } from '../../../utils/logger';
 import { ResponseHelper } from '../../../utils/response';
@@ -112,6 +115,16 @@ describe('SegmentationController', () => {
     (MockedResponseHelper.internalError as Mock).mockImplementation(
       (res: express.Response, _err: unknown, message: string) => {
         return res.status(500).json({ success: false, error: message });
+      }
+    );
+    (MockedResponseHelper.conflict as Mock).mockImplementation(
+      (
+        res: express.Response,
+        message: string,
+        _context?: string,
+        code = 'CONFLICT'
+      ) => {
+        return res.status(409).json({ success: false, error: message, code });
       }
     );
   }
@@ -275,6 +288,39 @@ describe('SegmentationController', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
+    });
+
+    it('answers 409 with SEGMENTATION_STALE when the save was built on a stale read', async () => {
+      mockMethod('updateSegmentationResults').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+
+      const response = await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({
+          polygons: mockPolygons,
+          expectedUpdatedAt: '2026-11-30T10:00:00.000Z',
+        })
+        .expect(409);
+
+      expect(response.body.code).toBe('SEGMENTATION_STALE');
+    });
+
+    it('passes expectedUpdatedAt through to the service, null included', async () => {
+      const update = mockMethod('updateSegmentationResults');
+      update.mockResolvedValue(mockSegmentationResults);
+
+      await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({ polygons: mockPolygons, expectedUpdatedAt: null })
+        .expect(200);
+      await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({ polygons: mockPolygons })
+        .expect(200);
+
+      expect(update.mock.calls[0][5]).toBeNull();
+      expect(update.mock.calls[1][5]).toBeUndefined();
     });
 
     it('should return 400 when polygons are not an array', async () => {

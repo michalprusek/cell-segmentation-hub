@@ -91,6 +91,15 @@ router.put(
       .optional()
       .isInt({ min: 1 })
       .withMessage('Výška obrázku musí být kladné číslo'),
+    // The precondition: null ("I loaded no segmentation") or the ISO
+    // `updatedAt` the edit is based on. Absent = no precondition.
+    body('expectedUpdatedAt')
+      .optional({ values: 'undefined' })
+      .custom(
+        (v: unknown) =>
+          v === null || (typeof v === 'string' && !Number.isNaN(Date.parse(v)))
+      )
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601'),
   ],
   handleValidation,
   segmentationController.updateSegmentationResults
