@@ -1332,6 +1332,7 @@ describe('SegmentationService — updateSegmentationResults', () => {
     prisma.segmentation.findUnique.mockResolvedValue({
       id: 'seg-vid-1',
       imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
       polygons: JSON.stringify(previousPolygons),
       model: 'microtubule',
       threshold: 0.5,
@@ -1407,10 +1408,15 @@ describe('SegmentationService — updateSegmentationResults', () => {
       updatedAt: new Date(),
     });
 
+    // A save that deletes a track across the video must carry the version it
+    // was built on (here: the stored row's).
     const result = await svc.updateSegmentationResults(
       imageId,
       newPolys as any,
-      userId
+      userId,
+      undefined,
+      undefined,
+      '2026-11-30T10:00:00.000Z'
     );
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();

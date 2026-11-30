@@ -25,10 +25,14 @@ describe('segmentationPolygonCache', () => {
   });
 
   describe('fetchSegmentationPolygonsForCache', () => {
-    it('returns { polygons: null } when apiClient returns null (404 case)', async () => {
+    it('returns a known absence when apiClient returns null (404 case)', async () => {
       mockGet.mockResolvedValue(null);
       const result = await fetchSegmentationPolygonsForCache('frame-1');
-      expect(result).toEqual({ polygons: null });
+      // `updatedAt: null` = "the server has no segmentation for this frame":
+      // the editor sends it as its save precondition, so a frame segmented
+      // meanwhile refuses the save instead of being overwritten.
+      expect(result).toEqual({ polygons: null, updatedAt: null });
+      expect(result.updatedAt).toBeNull();
     });
 
     it('returns { polygons: null } when payload has no polygons field', async () => {
@@ -45,12 +49,14 @@ describe('segmentationPolygonCache', () => {
         polygons,
         imageWidth: 320,
         imageHeight: 240,
+        updatedAt: '2026-11-30T10:00:00.000Z',
       });
       const result = await fetchSegmentationPolygonsForCache('frame-1');
       expect(result).toEqual({
         polygons,
         imageWidth: 320,
         imageHeight: 240,
+        updatedAt: '2026-11-30T10:00:00.000Z',
       });
     });
 

@@ -2025,6 +2025,38 @@ export class SegmentationService {
       }
     }
 
+    // A save without a precondition may still write — but it may not delete
+    // tracked microtubules from every OTHER frame, because nothing shows it ever
+    // saw them. The editor sends no token for a frame it did not fetch (a
+    // resegment in progress shows an empty canvas while the stored row still
+    // carries the tracked polylines), and an old bundle sends none at all.
+    // Reproduced on a real backend after the token check alone was in place: a
+    // token-less stale save still took the siblings 2 → 0. The deliberate
+    // whole-track delete has its own route (`deleteTrackAcrossVideo`).
+    if (
+      expectedUpdatedAt === undefined &&
+      existingSegmentation &&
+      image.parentVideoId
+    ) {
+      const { deletes } = diffTrackOps(
+        parsePolygonsJsonForDiff(existingSegmentation.polygons, {
+          currentImageId: imageId,
+          parentVideoId: image.parentVideoId,
+        }),
+        polygons as unknown[]
+      );
+      if (deletes.size > 0) {
+        logger.info(
+          'Refusing a save without a precondition that would delete tracks across the video',
+          'SegmentationService',
+          { imageId, userId, tracks: deletes.size }
+        );
+        throw new SegmentationConflictError(
+          'A save that removes tracked microtubules from the whole video must say which version it was built on'
+        );
+      }
+    }
+
     // On a shared (static-source) frame, give every untracked polyline a
     // `trackId` before it is stored.
     //

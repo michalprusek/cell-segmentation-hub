@@ -1204,7 +1204,11 @@ describe('SegmentationService track ops (orchestration)', () => {
       await service.updateSegmentationResults(
         'f1',
         [{ ...line('t2'), points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }] as any,
-        'user'
+        'user',
+        undefined,
+        undefined,
+        // The editor's precondition: it loaded the row it is diffed against.
+        '2026-11-30T10:00:00.000Z'
       );
       // Every write minus the one for the edited frame itself.
       return txUpdateMany.mock.calls
@@ -1387,18 +1391,42 @@ describe('updateSegmentationResults: save precondition', () => {
     expect(prismaMock.segmentation.create).not.toHaveBeenCalled();
   });
 
-  it('absent expected keeps the old behaviour, but the frame write is still compare-and-set', async () => {
-    await service.updateSegmentationResults('f1', payload(), 'user');
+  it('absent expected keeps the old behaviour for a save that deletes no track, but the frame write is still compare-and-set', async () => {
+    const keepsBoth = [
+      { ...line('u1'), points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] },
+      { ...line('u2'), points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] },
+    ] as any;
+    await service.updateSegmentationResults('f1', keepsBoth, 'user');
     expect(tx.segmentation.updateMany.mock.calls[0][0].where).toEqual({
       id: 'seg-f1',
       updatedAt: STORED,
     });
   });
 
+  // A save with no precondition cannot prove it ever saw the tracks it is
+  // about to delete from every frame — the editor shows an EMPTY canvas for a
+  // frame it did not fetch (a resegment in progress), while the stored row
+  // still carries the tracked polylines. Reproduced on a real backend: a
+  // token-less stale save still wiped the siblings (2 → 0) after the token
+  // check alone shipped.
+  it('absent expected with a save that would delete tracks across the video is refused', async () => {
+    await expect(
+      service.updateSegmentationResults('f1', payload(), 'user')
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
   it('the frame changing between read and write conflicts', async () => {
     tx.segmentation.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(
-      service.updateSegmentationResults('f1', payload(), 'user')
+      service.updateSegmentationResults(
+        'f1',
+        payload(),
+        'user',
+        undefined,
+        undefined,
+        STORED.toISOString()
+      )
     ).rejects.toBeInstanceOf(SegmentationConflictError);
   });
 
@@ -1407,7 +1435,14 @@ describe('updateSegmentationResults: save precondition', () => {
       .mockResolvedValueOnce({ count: 1 }) // the frame
       .mockResolvedValueOnce({ count: 0 }); // the sibling moved under us
     await expect(
-      service.updateSegmentationResults('f1', payload(), 'user')
+      service.updateSegmentationResults(
+        'f1',
+        payload(),
+        'user',
+        undefined,
+        undefined,
+        STORED.toISOString()
+      )
     ).rejects.toBeInstanceOf(SegmentationConflictError);
     // The throw came from INSIDE the transaction callback — that is what makes
     // Prisma roll the frame write back.
