@@ -1461,6 +1461,15 @@ describe('updateSegmentationResults: save precondition', () => {
     tx.segmentation.updateMany
       .mockResolvedValueOnce({ count: 1 }) // the frame
       .mockResolvedValueOnce({ count: 0 }); // the sibling moved under us
+    // Capture what the transaction CALLBACK itself settles to: only a callback
+    // that rejects makes Prisma roll back the frame write it already made. A
+    // service that returned early from the callback and threw afterwards would
+    // pass the outer assertion while committing a half-propagated save.
+    let callbackOutcome: Promise<unknown> | undefined;
+    prismaMock.$transaction.mockImplementation((cb: (t: unknown) => unknown) => {
+      callbackOutcome = Promise.resolve().then(() => cb(tx));
+      return callbackOutcome;
+    });
     await expect(
       service.updateSegmentationResults(
         'f1',
@@ -1471,8 +1480,10 @@ describe('updateSegmentationResults: save precondition', () => {
         STORED.toISOString()
       )
     ).rejects.toBeInstanceOf(SegmentationConflictError);
-    // The throw came from INSIDE the transaction callback — that is what makes
-    // Prisma roll the frame write back.
+    expect(callbackOutcome).toBeDefined();
+    await expect(callbackOutcome).rejects.toBeInstanceOf(
+      SegmentationConflictError
+    );
     expect(tx.segmentation.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 

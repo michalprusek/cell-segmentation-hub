@@ -212,6 +212,30 @@ describe('Segmentation Routes', () => {
       expect(response.body).toHaveProperty('errors');
     });
 
+    // The save precondition. `Date.parse` normalises an impossible calendar
+    // date (Feb 30 → Mar 2), so a lenient check could match a DIFFERENT stored
+    // version; only strict ISO 8601 timestamps, `null`, or nothing pass.
+    it.each([
+      ['an impossible calendar date', '2026-02-30T10:00:00.000Z'],
+      ['free text', 'yesterday'],
+      ['a number', 1764496800000],
+    ])('rejects expectedUpdatedAt that is %s', async (_label, value) => {
+      await request(app)
+        .put(`/api/segmentation/images/${validImageId}/results`)
+        .send({ polygons: validPolygons, expectedUpdatedAt: value })
+        .expect(400);
+    });
+
+    it.each([
+      ['a server timestamp', '2026-11-30T23:00:17.179Z'],
+      ['null ("I hold no polygons")', null],
+    ])('accepts expectedUpdatedAt that is %s', async (_label, value) => {
+      const response = await request(app)
+        .put(`/api/segmentation/images/${validImageId}/results`)
+        .send({ polygons: validPolygons, expectedUpdatedAt: value });
+      expect(response.status).not.toBe(400);
+    });
+
     it('should validate optional imageWidth as positive integer', async () => {
       const response = await request(app)
         .put(`/api/segmentation/images/${validImageId}/results`)
@@ -248,6 +272,35 @@ describe('Segmentation Routes', () => {
 
       // 200 or 500 — auth and UUID validation passed
       expect([200, 500]).toContain(response.status);
+    });
+  });
+
+  // A repeated selector arrives as an ARRAY, which a per-element UUID check
+  // accepts; the controller then drops it and the op runs without the version
+  // report the editor needs. One scalar UUID or nothing.
+  describe('track ops: the watched-frame selector', () => {
+    const videoId = 'b1b2c3d4-e5f6-4890-abcd-ef1234567890';
+
+    it('rejects a repeated ?watch= on the whole-track delete', async () => {
+      await request(app)
+        .delete(
+          `/api/segmentation/videos/${videoId}/tracks/t1?watch=${validImageId}&watch=${validImageId}`
+        )
+        .expect(400);
+    });
+
+    it('rejects a watchImageId array on the track-type change', async () => {
+      await request(app)
+        .patch(`/api/segmentation/videos/${videoId}/tracks/type`)
+        .send({ trackIds: ['t1'], mtType: 'x', watchImageId: [validImageId] })
+        .expect(400);
+    });
+
+    it('accepts one scalar watch UUID', async () => {
+      const response = await request(app).delete(
+        `/api/segmentation/videos/${videoId}/tracks/t1?watch=${validImageId}`
+      );
+      expect(response.status).not.toBe(400);
     });
   });
 

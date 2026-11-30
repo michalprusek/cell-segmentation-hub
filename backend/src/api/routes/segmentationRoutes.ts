@@ -92,14 +92,15 @@ router.put(
       .optional()
       .isInt({ min: 1 })
       .withMessage('Výška obrázku musí být kladné číslo'),
-    // The precondition: null ("I loaded no segmentation") or the ISO
-    // `updatedAt` the edit is based on. Absent = no precondition.
+    // The precondition: null ("I hold no polygons") or the ISO `updatedAt` the
+    // edit is based on. Absent = no precondition. STRICT ISO 8601: `Date.parse`
+    // normalises an impossible date (Feb 30 → Mar 2), which could then match a
+    // different stored version.
     body('expectedUpdatedAt')
-      .optional({ values: 'undefined' })
-      .custom(
-        (v: unknown) =>
-          v === null || (typeof v === 'string' && !Number.isNaN(Date.parse(v)))
-      )
+      .optional({ values: 'null' })
+      .isString()
+      .bail()
+      .isISO8601({ strict: true, strictSeparator: true })
       .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601'),
   ],
   handleValidation,
@@ -238,8 +239,13 @@ router.delete(
       .isLength({ max: 200 })
       .withMessage('trackId musí být neprázdný řetězec'),
     // The frame the editor shows (see `WatchedFrameVersion`).
+    // ONE scalar UUID: a repeated `?watch=` arrives as an array, which a
+    // per-element UUID check would accept and the controller then drops.
     query('watch')
       .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watch musí být jedno UUID')
+      .bail()
       .isUUID()
       .withMessage('watch musí být platné UUID'),
   ],
@@ -293,6 +299,9 @@ router.patch(
       .withMessage('mtType musí být řetězec'),
     body('watchImageId')
       .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watchImageId musí být jedno UUID')
+      .bail()
       .isUUID()
       .withMessage('watchImageId musí být platné UUID'),
   ],
