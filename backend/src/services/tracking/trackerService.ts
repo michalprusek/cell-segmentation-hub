@@ -21,6 +21,7 @@ import axios from 'axios';
 import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
+import { Prisma } from '@prisma/client';
 import { runTemporalVote } from './temporalVote';
 
 interface PolygonRecord {
@@ -339,7 +340,9 @@ async function _runTrackingForContainerInner(
 
   const updates: Array<{
     segmentationId: string;
-    readUpdatedAt: Date | undefined;
+    // Required: Prisma DROPS an `undefined` filter, which would silently turn
+    // the compare-and-set below into an unconditional write.
+    readUpdatedAt: Date;
     polygonsJson: string;
   }> = [];
   for (const f of frames) {
@@ -374,6 +377,15 @@ async function _runTrackingForContainerInner(
       }
     }
     if (mutated) {
+      if (!seg.updatedAt) {
+        logger.error(
+          'Tracker: frame read without updatedAt; refusing an unconditional write',
+          undefined,
+          'TrackerService',
+          { containerId, segmentationId: seg.id }
+        );
+        continue;
+      }
       updates.push({
         segmentationId: seg.id,
         readUpdatedAt: seg.updatedAt,
@@ -412,7 +424,9 @@ async function _runTrackingForContainerInner(
           for (const u of chunk) {
             const written = await tx.segmentation.updateMany({
               where: { id: u.segmentationId, updatedAt: u.readUpdatedAt },
-              data: { polygons: u.polygonsJson },
+              // Explicit, like every other compare-and-set writer: the save's
+              // precondition depends on this bump.
+              data: { polygons: u.polygonsJson, updatedAt: new Date() },
             });
             if (written.count === 0) {
               skippedFrames++;
@@ -433,6 +447,21 @@ async function _runTrackingForContainerInner(
     if (chunksCommitted > 0) {previewService.notifyContainerChanged(containerId);}
     const rowsCommitted = chunksCommitted * TX_CHUNK_SIZE;
     const rowsTotal = updates.length;
+    // A chunk that lost a write conflict / deadlock against a concurrent save
+    // (P2034) is the same situation as a frame that moved: hand the rest back
+    // as skipped so the container is tracked again, rather than leaving it
+    // half-tracked with nothing scheduled to converge it.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2034'
+    ) {
+      logger.warn(
+        `Tracker write-back chunk ${chunksCommitted + 1}/${totalChunks} lost a write conflict; re-running ${containerId}`,
+        'TrackerService',
+        { containerId, rowsCommitted, rowsTotal }
+      );
+      return { skippedFrames: Math.max(1, rowsTotal - rowsCommitted) };
+    }
     logger.error(
       `Tracker write-back aborted after chunk ${chunksCommitted}/${totalChunks}; ` +
         `${rowsCommitted}/${rowsTotal} rows committed, remainder skipped — ` +

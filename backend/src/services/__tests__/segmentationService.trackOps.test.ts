@@ -1476,6 +1476,66 @@ describe('updateSegmentationResults: save precondition', () => {
     expect(tx.segmentation.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 
+  // A save and a tracker chunk lock the same rows. The tracker writes in
+  // ascending frameIndex; a save that wrote its own frame first and then the
+  // siblings in query order could take the locks in the opposite order and
+  // deadlock against it. One order for everyone: ascending frameIndex.
+  it('writes the frame and its siblings in ascending frameIndex', async () => {
+    imageServiceMock.getImageById.mockResolvedValue({
+      id: 'f5',
+      parentVideoId: 'vid',
+      frameIndex: 5,
+    });
+    prismaMock.image.findMany.mockResolvedValue([
+      {
+        id: 'f7',
+        frameIndex: 7,
+        segmentation: {
+          ...seg('7', [line('u1'), line('u2')]),
+          updatedAt: SIBLING_READ,
+        },
+      },
+      {
+        id: 'f2',
+        frameIndex: 2,
+        segmentation: {
+          ...seg('2', [line('u1'), line('u2')]),
+          updatedAt: SIBLING_READ,
+        },
+      },
+    ]);
+    await service.updateSegmentationResults(
+      'f5',
+      payload(),
+      'user',
+      undefined,
+      undefined,
+      STORED.toISOString()
+    );
+    expect(
+      tx.segmentation.updateMany.mock.calls.map((c: any) => c[0].where.id)
+    ).toEqual(['seg-2', 'seg-f1', 'seg-7']);
+  });
+
+  it('a save that loses a deadlock or write conflict is a 409, not a 500', async () => {
+    prismaMock.$transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('write conflict or deadlock', {
+        code: 'P2034',
+        clientVersion: 'test',
+      })
+    );
+    await expect(
+      service.updateSegmentationResults(
+        'f1',
+        payload(),
+        'user',
+        undefined,
+        undefined,
+        STORED.toISOString()
+      )
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+  });
+
   it('two first saves racing on create conflict instead of 500ing', async () => {
     prismaMock.segmentation.findUnique.mockResolvedValue(null);
     prismaMock.segmentation.create.mockRejectedValue(

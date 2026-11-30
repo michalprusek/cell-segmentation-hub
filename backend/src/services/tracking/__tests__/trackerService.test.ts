@@ -104,6 +104,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -124,6 +126,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-1',
             imageId: 'img-1',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: '{NOT VALID JSON',
           },
         },
@@ -133,6 +137,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-2',
             imageId: 'img-2',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p2',
@@ -201,6 +207,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -256,6 +264,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -277,6 +287,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-3',
             imageId: 'img-3',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p3',
@@ -391,6 +403,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'polyline_1',
@@ -409,6 +423,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-1',
             imageId: 'img-1',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'polyline_1',
@@ -503,6 +519,8 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
       segmentation: {
         id: 'seg-0',
         imageId: 'img-0',
+        // Every real read selects it; the write-back is conditional on it.
+        updatedAt: new Date('2026-11-30T10:00:00.000Z'),
         polygons: JSON.stringify([
           {
             id: 'p0',
@@ -699,5 +717,40 @@ describe('trackerService: a frame saved during the pass', () => {
     await runTrackingForContainer('vid-clean');
     await new Promise(r => setTimeout(r, 20));
     expect(axiosPostMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chunk that loses a deadlock is retried by a re-run, not left half-tracked', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    let calls = 0;
+    prismaTransaction.mockImplementation(async (cb: unknown) => {
+      calls += 1;
+      if (calls === 1) {
+        const { Prisma } = await import('@prisma/client');
+        throw new Prisma.PrismaClientKnownRequestError('deadlock', {
+          code: 'P2034',
+          clientVersion: 'test',
+        });
+      }
+      return typeof cb === 'function'
+        ? (cb as (tx: unknown) => unknown)({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
+        : undefined;
+    });
+
+    await expect(runTrackingForContainer('vid-deadlock')).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('writes an explicit updatedAt, never relying on an implicit bump', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    await runTrackingForContainer('vid-explicit');
+    for (const call of prismaSegmentationUpdateMany.mock.calls) {
+      expect((call[0] as any).data.updatedAt).toBeInstanceOf(Date);
+    }
+    expect(prismaSegmentationUpdateMany).toHaveBeenCalled();
   });
 });

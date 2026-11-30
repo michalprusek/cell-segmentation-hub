@@ -294,6 +294,8 @@ export interface SiblingWrite {
   /** The sibling frame's image id — reported back so the editor can evict
    *  its cached copy, whose version this write moves. */
   imageId: string;
+  /** Orders the save's writes the way the tracker orders its own. */
+  frameIndex: number | null;
   segmentationId: string;
   readUpdatedAt: Date;
   polygonsJson: string;
@@ -2157,32 +2159,65 @@ export class SegmentationService {
       // second tab) wrote in between; throwing INSIDE the callback rolls back
       // whatever this transaction already wrote, so a half-propagated delete
       // can never be committed.
-      const updated = await this.prisma.$transaction(async tx => {
-        const frameWrite = await tx.segmentation.updateMany({
-          where: {
-            id: existingSegmentation.id,
-            updatedAt: existingSegmentation.updatedAt,
-          },
+      //
+      // All rows are written in ASCENDING frameIndex — the order the tracker's
+      // write-back takes its locks in. Writing this frame first and then the
+      // siblings in query order could take two rows' locks in the opposite
+      // order to a concurrent tracker chunk and deadlock against it.
+      const unordered = Number.MAX_SAFE_INTEGER;
+      const writes = [
+        {
+          segmentationId: existingSegmentation.id,
+          readUpdatedAt: existingSegmentation.updatedAt,
           data: updateData as Prisma.SegmentationUpdateManyMutationInput,
-        });
-        if (frameWrite.count !== 1) {
+          frameIndex: image.frameIndex ?? unordered,
+          isFrame: true,
+        },
+        ...siblingUpdateOps.map(op => ({
+          segmentationId: op.segmentationId,
+          readUpdatedAt: op.readUpdatedAt,
+          data: {
+            polygons: op.polygonsJson,
+            updatedAt: new Date(),
+          } as Prisma.SegmentationUpdateManyMutationInput,
+          frameIndex: op.frameIndex ?? unordered,
+          isFrame: false,
+        })),
+      ].sort((a, b) => a.frameIndex - b.frameIndex);
+
+      let updated: Awaited<
+        ReturnType<typeof this.prisma.segmentation.findUniqueOrThrow>
+      >;
+      try {
+        updated = await this.prisma.$transaction(async tx => {
+          for (const w of writes) {
+            const written = await tx.segmentation.updateMany({
+              where: { id: w.segmentationId, updatedAt: w.readUpdatedAt },
+              data: w.data,
+            });
+            if (written.count !== 1) {
+              throw new SegmentationConflictError(
+                w.isFrame
+                  ? undefined
+                  : 'A sibling frame changed on the server during the save'
+              );
+            }
+          }
+          return tx.segmentation.findUniqueOrThrow({
+            where: { id: existingSegmentation.id },
+          });
+        }, SAVE_TX_OPTIONS);
+      } catch (err) {
+        // Postgres aborted the transaction on a write conflict or deadlock
+        // with another writer (P2034): the same situation as a moved row.
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2034'
+        ) {
           throw new SegmentationConflictError();
         }
-        for (const op of siblingUpdateOps) {
-          const siblingWrite = await tx.segmentation.updateMany({
-            where: { id: op.segmentationId, updatedAt: op.readUpdatedAt },
-            data: { polygons: op.polygonsJson, updatedAt: new Date() },
-          });
-          if (siblingWrite.count !== 1) {
-            throw new SegmentationConflictError(
-              'A sibling frame changed on the server during the save'
-            );
-          }
-        }
-        return tx.segmentation.findUniqueOrThrow({
-          where: { id: existingSegmentation.id },
-        });
-      }, SAVE_TX_OPTIONS);
+        throw err;
+      }
 
       if (siblingUpdateOps.length > 0) {
         logger.info(
@@ -2946,10 +2981,12 @@ export class SegmentationService {
       },
       select: {
         id: true,
+        frameIndex: true,
         segmentation: {
           select: { id: true, polygons: true, updatedAt: true },
         },
       },
+      orderBy: { frameIndex: 'asc' },
     });
 
     const ops: SiblingWrite[] = [];
@@ -3023,6 +3060,7 @@ export class SegmentationService {
       if (mutated) {
         ops.push({
           imageId: sib.id,
+          frameIndex: sib.frameIndex,
           segmentationId: sib.segmentation.id,
           readUpdatedAt: sib.segmentation.updatedAt,
           polygonsJson: JSON.stringify(updatedPolys),
