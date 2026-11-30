@@ -1065,6 +1065,50 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.isSaving).toBe(false);
     });
 
+    it("a save that resolves after a frame switch leaves the new frame's unsaved edits flagged", async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        {
+          initialProps: {
+            ...baseProps,
+            onSave: mockOnSave,
+            imageId: 'frameA',
+            polygonsImageId: 'frameA',
+            initialPolygons: [a],
+          },
+        }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+      // Step to frame B while A's save is in flight, and edit B.
+      const b = makePolygon('b1');
+      rerender({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: 'frameB',
+        polygonsImageId: 'frameB',
+        initialPolygons: [b],
+      });
+      act(() => result.current.updatePolygons([b, makePolygon('b2')]));
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
     it('a stale save keeps the edits and leaves the message to the stale-save dialog', async () => {
       const stale = {
         isAxiosError: true,

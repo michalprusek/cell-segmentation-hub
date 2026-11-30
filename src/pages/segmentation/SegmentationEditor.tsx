@@ -192,15 +192,6 @@ const SegmentationEditor = () => {
   // completion). The editor's polygon-sync effect keys on this so a reload
   // that yields the SAME polygon count but new geometry still replaces the
   // canvas — a plain length check misses same-count resegments.
-  const [reloadNonce, setReloadNonce] = useState(0);
-  const handleReloadedPolygons = useCallback(
-    (polys: SegmentationPolygon[] | null, version?: string | null) => {
-      setSegmentationPolygons(polys, version);
-      setReloadNonce(n => n + 1);
-    },
-    [setSegmentationPolygons]
-  );
-
   // The frame whose save the server refused as built on a stale read (409
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
@@ -211,6 +202,33 @@ const SegmentationEditor = () => {
   useEffect(() => {
     setStaleSaveImageId(null);
   }, [imageId]);
+
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const handleReloadedPolygons = useCallback(
+    (
+      polys: SegmentationPolygon[] | null,
+      version?: string | null,
+      forImageId?: string
+    ) => {
+      // A reload that resolved after a scrub belongs to the frame it was
+      // started for; it must not re-seed the frame now on screen.
+      if (
+        forImageId !== undefined &&
+        forImageId !== currentImageIdRef.current
+      ) {
+        return;
+      }
+      setSegmentationPolygons(polys, version, forImageId);
+      setReloadNonce(n => n + 1);
+      // The frame now holds the server's state: a stale-save refusal raised
+      // on it is answered (also when a background retry, not the dialog's own
+      // button, is what landed).
+      setStaleSaveImageId(prev =>
+        prev !== null && prev === currentImageIdRef.current ? null : prev
+      );
+    },
+    [setSegmentationPolygons, currentImageIdRef]
+  );
 
   // Use custom hook for segmentation reload logic
   const { isReloading, reloadSegmentation, cleanupReloadOperations } =
@@ -631,11 +649,14 @@ const SegmentationEditor = () => {
           imageHeight: saveHeight,
           updatedAt: updatedResult.updatedAt,
         });
-        // Only update UI state if we're saving the current image (not autosave for different image)
-        if (saveToImageId === imageId) {
+        // Only update UI state if the saved frame is STILL the one on screen:
+        // `imageId` here is this render's value, and a save can resolve after
+        // the user stepped to another frame.
+        if (saveToImageId === currentImageIdRef.current) {
           setSegmentationPolygons(
             updatedResult.polygons || [],
-            updatedResult.updatedAt
+            updatedResult.updatedAt,
+            saveToImageId
           );
           // Say so when the save went further than this frame — the whole
           // point of the feature is that no action was needed, which without
@@ -1532,6 +1553,7 @@ const SegmentationEditor = () => {
     removeLocally: handleDeletePolygonFromContextMenu,
     onServerMutation: evictVideoFrameSegmentationCaches,
     onFrameVersion: adoptPolygonsVersion,
+    onStale: () => setStaleSaveImageId(imageId ?? null),
   });
 
   // Close the loop opened before the editor hook: scope-less delete gestures
@@ -1749,6 +1771,11 @@ const SegmentationEditor = () => {
           if (watchedFrame) adoptPolygonsVersion(watchedFrame);
           evictVideoFrameSegmentationCaches();
         } catch (error) {
+          // The frame moved under the op: offer the reload, as for a stale save.
+          if (isSegmentationStaleError(error)) {
+            setStaleSaveImageId(imageId ?? null);
+            return;
+          }
           logger.error('Failed to set microtubule type', error);
           toast.error(t('microtubule.type.updateFailed'));
           return;

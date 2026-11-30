@@ -626,6 +626,11 @@ export const useEnhancedSegmentationEditor = ({
   // was nothing to persist). Callers that navigate away on the result — the
   // editor's leave prompt — need to tell a real save from a failed or aborted
   // one; before this returned anything, a failure was visible only as a toast.
+  // The frame on screen NOW, for code that resumes after an await: a save can
+  // resolve after the user stepped to another frame.
+  const liveImageIdRef = useRef(imageId);
+  liveImageIdRef.current = imageId;
+
   const handleSave = useCallback(async (): Promise<boolean> => {
     if (!onSave || !hasUnsavedChanges) {
       logger.debug('💾 Save skipped', {
@@ -658,6 +663,12 @@ export const useEnhancedSegmentationEditor = ({
       // Only update state if not cancelled
       if (signal.aborted) {
         return false;
+      }
+      // Saved — but the user has moved on to another frame since. Its
+      // unsaved flag and history are THAT frame's; clearing them here would
+      // leave its edits unprotected by the leave prompt.
+      if (liveImageIdRef.current !== imageId) {
+        return true;
       }
       setHasUnsavedChanges(false);
       // Update the saved history index to current position

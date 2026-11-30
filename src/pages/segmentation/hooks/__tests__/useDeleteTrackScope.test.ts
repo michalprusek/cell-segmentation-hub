@@ -151,6 +151,28 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     expect(toastMock.success).toHaveBeenCalledTimes(1);
   });
 
+  // A track op the server refused because the frame moved (409
+  // SEGMENTATION_STALE) is the same situation as a stale save: the editor
+  // offers the reload, instead of a generic "delete failed" the user would
+  // just retry.
+  it('a stale refusal goes to onStale, not to the generic failure toast', async () => {
+    const stale = {
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    };
+    apiMock.deleteTrack.mockRejectedValue(stale);
+    const onStale = vi.fn();
+    const { result } = setup({ onStale });
+
+    await act(async () => {
+      await result.current.deleteWholeTrack('poly-1');
+    });
+
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(removeLocally).not.toHaveBeenCalled();
+  });
+
   it('both scopes hand the frame version report to onFrameVersion', async () => {
     const report = { imageId: 'img-5', before: 'A', after: 'B' };
     const onFrameVersion = vi.fn();

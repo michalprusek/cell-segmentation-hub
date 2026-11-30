@@ -279,7 +279,7 @@ describe('useResegment', () => {
       await Promise.resolve();
     });
 
-    expect(onReloaded).toHaveBeenCalledWith(freshPolygons, 'new-ts');
+    expect(onReloaded).toHaveBeenCalledWith(freshPolygons, 'new-ts', 'img-1');
     expect(setImageDimensions).toHaveBeenCalledWith({
       width: 800,
       height: 600,

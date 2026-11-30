@@ -333,6 +333,31 @@ describe('useSegmentationLoader', () => {
     expect(result.current.segmentationPolygons).toEqual(newPolys);
   });
 
+  // A save or reload that resolves after the user stepped to another frame
+  // carries the OLD frame's data. Stamping it onto the frame now on screen
+  // pairs one frame's polygons/version with another, which a held-baseline
+  // guard would then make stick.
+  it('ignores data addressed to a frame that is no longer on screen', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'B0' });
+    const ref = { current: 'img-2' } as React.MutableRefObject<
+      string | undefined
+    >;
+    const params = makeParams({ imageId: 'img-2', currentImageIdRef: ref });
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('B0'));
+
+    act(() => {
+      result.current.setSegmentationPolygons(
+        [{ id: 'a1', points: [], type: 'external' }] as any,
+        'A1',
+        'img-1'
+      );
+    });
+
+    expect(result.current.polygonsVersion).toBe('B0');
+    expect(result.current.segmentationPolygons).toEqual([]);
+  });
+
   // ─── the save precondition's version token ────────────────────────────────
   //
   // `polygonsVersion` is the server `updatedAt` the polygons on screen were

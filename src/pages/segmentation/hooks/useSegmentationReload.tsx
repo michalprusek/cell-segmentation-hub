@@ -14,7 +14,9 @@ interface UseSegmentationReloadProps {
    *  editor's save precondition after this reload. */
   onPolygonsLoaded?: (
     polygons: SegmentationPolygon[] | null,
-    version?: string | null
+    version?: string | null,
+    /** The frame this reload was started for. */
+    forImageId?: string
   ) => void;
   onDimensionsUpdated?: (dimensions: { width: number; height: number }) => void;
   maxRetries?: number;
@@ -229,7 +231,7 @@ export function useSegmentationReload({
             polygonCount: data.polygons.length,
           });
         }
-        onPolygonsLoaded(data.polygons, data.updatedAt);
+        onPolygonsLoaded(data.polygons, data.updatedAt, imageId);
       }
 
       // Keep the shared React Query cache in sync with the freshly-reloaded

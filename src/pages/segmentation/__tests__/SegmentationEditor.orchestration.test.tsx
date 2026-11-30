@@ -615,6 +615,95 @@ describe('SegmentationEditor onSave contract', () => {
   // A reload that failed inside the dialog may have a retry scheduled. If the
   // user then chooses to keep editing, that retry must not land later and
   // replace the edits they make afterwards.
+  // Ctrl+S on frame A, then → before the response: the save resolves with A's
+  // data while B is on screen. It must not be stamped onto B (which would pair
+  // A's polygons/version with B and guarantee a false stale refusal there).
+  it("a save that resolves after a scrub does not touch the new frame's state", async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'a',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'b',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await act(async () => {});
+
+    // Ctrl+S on frame A; the request is still in flight...
+    const onSaveFromA = capturedEditorProps.current.onSave;
+    let resolveSave: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(r => (resolveSave = r))
+    );
+    const saving = onSaveFromA(
+      [],
+      'img-1',
+      { width: 100, height: 100 },
+      undefined
+    );
+
+    // ...when the user steps to frame B, which loads at version B.
+    mockParams.imageId = 'img-2';
+    view.rerender(tree());
+    await waitFor(() =>
+      expect(mockApiClient.getSegmentationResults).toHaveBeenCalledWith(
+        'img-2',
+        expect.anything()
+      )
+    );
+    await act(async () => {});
+
+    // A's save lands with A's data.
+    await act(async () => {
+      resolveSave({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+
+    // B's next save still claims B's version, not A's.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-2',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    const last = mockApiClient.updateSegmentationResults.mock.calls.at(-1);
+    expect(last?.[0]).toBe('img-2');
+    expect(last?.[4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: 'B' })
+    );
+  });
+
   it('keeping editing cancels a pending reload retry', async () => {
     await openStaleDialog();
     mockCleanupReload.mockClear();

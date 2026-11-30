@@ -33,7 +33,8 @@ interface UseResegmentParams {
    *  save precondition from now on. */
   onReloaded: (
     polys: SegmentationPolygon[] | null,
-    version?: string | null
+    version?: string | null,
+    forImageId?: string
   ) => void;
   /** Setter from useSegmentationLoader — called when fresh dims arrive. */
   setImageDimensions: React.Dispatch<
@@ -148,7 +149,7 @@ export function useResegment({
             imageHeight: fresh.imageHeight,
             updatedAt: fresh.updatedAt,
           });
-          onReloaded(fresh.polygons ?? null, fresh.updatedAt);
+          onReloaded(fresh.polygons ?? null, fresh.updatedAt, targetImageId);
           if (announce) {
             toast.success(t('segmentation.toolbar.resegmentSuccess'));
           }

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import apiClient, { type WatchedFrameVersion } from '@/lib/api';
 import { logger } from '@/lib/logger';
+import { isSegmentationStaleError } from '@/lib/errorUtils';
 import { useLanguage } from '@/contexts/useLanguage';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { Polygon } from '@/lib/segmentation';
@@ -24,6 +25,9 @@ export interface UseDeleteTrackScopeParams {
    *  the server reports that frame's version move so the editor's save
    *  precondition can follow it (see `adoptPolygonsVersion`). */
   onFrameVersion?: (report: WatchedFrameVersion) => void;
+  /** The server refused the op because the frame moved (409
+   *  SEGMENTATION_STALE): the editor offers the reload, as for a stale save. */
+  onStale?: () => void;
 }
 
 export interface DeleteTrackScopeHandlers {
@@ -101,6 +105,7 @@ export const useDeleteTrackScope = ({
   removeLocally,
   onServerMutation,
   onFrameVersion,
+  onStale,
 }: UseDeleteTrackScopeParams): DeleteTrackScopeHandlers => {
   const { t } = useLanguage();
   /** The microtubules the open dialog is asking about, pinned at request
@@ -179,6 +184,11 @@ export const useDeleteTrackScope = ({
         }
         return true;
       } catch (error) {
+        if (isSegmentationStaleError(error)) {
+          logger.warn('Track delete refused: the frame changed on the server');
+          onStale?.();
+          return false;
+        }
         logger.error('Failed to delete microtubule track', error);
         if (!quiet) toast.error(t('segmentation.trackOps.deleteTrackFailed'));
         return false;
@@ -191,6 +201,7 @@ export const useDeleteTrackScope = ({
       currentIdForTrack,
       onServerMutation,
       onFrameVersion,
+      onStale,
       t,
     ]
   );
@@ -222,6 +233,11 @@ export const useDeleteTrackScope = ({
           toast.success(t('segmentation.trackOps.deleteFrameSuccess'));
         return true;
       } catch (error) {
+        if (isSegmentationStaleError(error)) {
+          logger.warn('Frame delete refused: the frame changed on the server');
+          onStale?.();
+          return false;
+        }
         logger.error(
           'Failed to delete microtubule from the current frame',
           error
@@ -236,6 +252,7 @@ export const useDeleteTrackScope = ({
       currentIdForTrack,
       onServerMutation,
       onFrameVersion,
+      onStale,
       t,
     ]
   );

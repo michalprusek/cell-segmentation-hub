@@ -48,7 +48,12 @@ interface UseSegmentationLoaderResult {
    *  no-op bail-out; see the implementation.) */
   setSegmentationPolygons: (
     polygons: SegmentationPolygon[] | null,
-    version?: string | null
+    version?: string | null,
+    /** The frame this data was read or saved for. When given and it is no
+     *  longer the frame on screen (a save or reload that resolved after a
+     *  scrub), the call is ignored rather than stamping one frame's polygons
+     *  and version onto another. */
+    forImageId?: string
   ) => void;
   /** The server `updatedAt` the polygons on screen were hydrated from — what
    *  the next save sends as its precondition. `null` = the server said there
@@ -138,7 +143,17 @@ export function useSegmentationLoader({
   // this guard was added). Compare both fields and hand back the same object
   // when neither moved.
   const setSegmentationPolygons = useCallback(
-    (polygons: SegmentationPolygon[] | null, version?: string | null) => {
+    (
+      polygons: SegmentationPolygon[] | null,
+      version?: string | null,
+      forImageId?: string
+    ) => {
+      if (
+        forImageId !== undefined &&
+        forImageId !== currentImageIdRef.current
+      ) {
+        return;
+      }
       setLoadedSegmentation(prev =>
         prev.polygons === polygons &&
         prev.imageId === currentImageIdRef.current &&

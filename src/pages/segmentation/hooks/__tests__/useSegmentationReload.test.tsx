@@ -161,7 +161,10 @@ describe('useSegmentationReload', () => {
       // this reload.
       expect(onPolygonsLoaded).toHaveBeenCalledWith(
         mockPolygons,
-        '2026-11-30T10:00:00.000Z'
+        '2026-11-30T10:00:00.000Z',
+        // ...and the frame it was read for, so a reload that resolves after a
+        // scrub is not stamped onto the next frame.
+        IMAGE_ID
       );
       expect(onDimensionsUpdated).toHaveBeenCalledWith(mockDimensions);
     });
@@ -180,7 +183,7 @@ describe('useSegmentationReload', () => {
       );
 
       expect(success).toBe(true);
-      expect(onPolygonsLoaded).toHaveBeenCalledWith(null, undefined);
+      expect(onPolygonsLoaded).toHaveBeenCalledWith(null, undefined, IMAGE_ID);
     });
 
     it('updates dimensions only when the response carries them', async () => {
@@ -201,7 +204,11 @@ describe('useSegmentationReload', () => {
         await result.current.reloadSegmentation();
       });
 
-      expect(onPolygonsLoaded).toHaveBeenCalledWith(mockPolygons, undefined);
+      expect(onPolygonsLoaded).toHaveBeenCalledWith(
+        mockPolygons,
+        undefined,
+        IMAGE_ID
+      );
       expect(onDimensionsUpdated).not.toHaveBeenCalled();
     });
 
@@ -253,7 +260,8 @@ describe('useSegmentationReload', () => {
           expect(apiClient.getSegmentationResults).toHaveBeenCalledTimes(3);
           expect(onPolygonsLoaded).toHaveBeenCalledWith(
             mockPolygons,
-            undefined
+            undefined,
+            IMAGE_ID
           );
         },
         { timeout: 1000 }
