@@ -183,6 +183,16 @@ describe('SegmentationController', () => {
       mockAuthMiddleware,
       segmentationController.deleteTrackFromFrame
     );
+    app.delete(
+      '/segmentation/videos/:videoId/tracks/:trackId',
+      mockAuthMiddleware,
+      segmentationController.deleteTrack
+    );
+    app.patch(
+      '/segmentation/videos/:videoId/tracks/type',
+      mockAuthMiddleware,
+      segmentationController.setTrackType
+    );
     app.post(
       '/segmentation/:imageId/assign-neurites',
       mockAuthMiddleware,
@@ -572,6 +582,41 @@ describe('SegmentationController', () => {
         .expect(401);
 
       expect(response.body.success).toBe(false);
+    });
+  });
+
+  // The editor's save precondition survives its own track ops only if these
+  // reach the service with the frame it shows — see `WatchedFrameVersion`.
+  describe('track ops carry the watched frame', () => {
+    const videoId = '22222222-2222-4222-8222-222222222222';
+
+    it('deleteTrack passes ?watch= to the service', async () => {
+      const fn = mockMethod('deleteTrackAcrossVideo').mockResolvedValueOnce({
+        framesAffected: 1,
+      });
+      installResponseMocks();
+      await request(app)
+        .delete(`/segmentation/videos/${videoId}/tracks/t1?watch=${imageId}`)
+        .expect(200);
+      expect(fn).toHaveBeenCalledWith(videoId, 't1', mockUser.id, imageId);
+    });
+
+    it('setTrackType passes body.watchImageId to the service', async () => {
+      const fn = mockMethod('setTrackTypeAcrossVideo').mockResolvedValueOnce({
+        framesAffected: 1,
+      });
+      installResponseMocks();
+      await request(app)
+        .patch(`/segmentation/videos/${videoId}/tracks/type`)
+        .send({ trackIds: ['t1'], mtType: 'x', watchImageId: imageId })
+        .expect(200);
+      expect(fn).toHaveBeenCalledWith(
+        videoId,
+        ['t1'],
+        'x',
+        mockUser.id,
+        imageId
+      );
     });
   });
 

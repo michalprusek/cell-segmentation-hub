@@ -5,6 +5,7 @@ import {
   validationResult,
   body,
   param,
+  query,
   ValidationError,
 } from 'express-validator';
 import { ResponseHelper } from '../../utils/response';
@@ -236,6 +237,11 @@ router.delete(
       .notEmpty()
       .isLength({ max: 200 })
       .withMessage('trackId musí být neprázdný řetězec'),
+    // The frame the editor shows (see `WatchedFrameVersion`).
+    query('watch')
+      .optional()
+      .isUUID()
+      .withMessage('watch musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.deleteTrack
@@ -285,6 +291,10 @@ router.patch(
       .isString()
       .isLength({ max: 100 })
       .withMessage('mtType musí být řetězec'),
+    body('watchImageId')
+      .optional()
+      .isUUID()
+      .withMessage('watchImageId musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.setTrackType

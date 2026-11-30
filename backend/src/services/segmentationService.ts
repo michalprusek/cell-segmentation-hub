@@ -296,6 +296,17 @@ export interface SiblingWrite {
   polygonsJson: string;
 }
 
+/** What a track op did to the frame the editor is showing: the version it
+ *  read and the version it wrote. The editor adopts `after` as its save
+ *  precondition only when `before` is the version it holds — otherwise the
+ *  frame had already moved under it, and its next save must still be refused.
+ *  Absent when the op did not write that frame. */
+export interface WatchedFrameVersion {
+  imageId: string;
+  before: Date;
+  after: Date;
+}
+
 /** Interactive-transaction options for a save. The same values the tracker
  *  write-back uses: a delete-by-track rewrites every frame of a video (up to
  *  ~56 MB of polygon JSON on a 300-frame container), which the 5 s Prisma
@@ -2984,8 +2995,10 @@ export class SegmentationService {
   async deleteTrackAcrossVideo(
     videoId: string,
     trackId: string,
-    userId: string
-  ): Promise<{ framesAffected: number }> {
+    userId: string,
+    /** The frame the editor shows; see {@link WatchedFrameVersion}. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the video container is an Image row the user must be able to access.
     const container = await this.imageService.getImageById(videoId, userId);
     if (!container) {
@@ -2996,12 +3009,15 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
     });
 
     const ops: Prisma.PrismaPromise<unknown>[] = [];
     let framesAffected = 0;
+    let watchedFrame: WatchedFrameVersion | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3013,10 +3029,18 @@ export class SegmentationService {
       const { polygons, removed } = removePolygonsWithTrackId(parsed, trackId);
       if (removed > 0) {
         framesAffected++;
+        const writtenAt = new Date();
+        if (frame.id === watchImageId) {
+          watchedFrame = {
+            imageId: frame.id,
+            before: frame.segmentation.updatedAt,
+            after: writtenAt,
+          };
+        }
         ops.push(
           this.prisma.segmentation.update({
             where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+            data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
           })
         );
       }
@@ -3032,7 +3056,7 @@ export class SegmentationService {
       trackId,
       framesAffected,
     });
-    return { framesAffected };
+    return { framesAffected, ...(watchedFrame ? { watchedFrame } : {}) };
   }
 
   /**
@@ -3059,7 +3083,7 @@ export class SegmentationService {
     imageId: string,
     trackId: string,
     userId: string
-  ): Promise<{ removed: number }> {
+  ): Promise<{ removed: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the frame is an Image row the user must be able to access.
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
@@ -3068,7 +3092,7 @@ export class SegmentationService {
 
     const segmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
-      select: { id: true, polygons: true },
+      select: { id: true, polygons: true, updatedAt: true },
     });
     if (!segmentation) {
       return { removed: 0 };
@@ -3094,9 +3118,10 @@ export class SegmentationService {
       return { removed: 0 };
     }
 
+    const writtenAt = new Date();
     await this.prisma.segmentation.update({
       where: { id: segmentation.id },
-      data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+      data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
     });
     previewService.notifyChanged([imageId]);
 
@@ -3105,7 +3130,14 @@ export class SegmentationService {
       'SegmentationService',
       { imageId, trackId, removed }
     );
-    return { removed };
+    return {
+      removed,
+      watchedFrame: {
+        imageId,
+        before: segmentation.updatedAt,
+        after: writtenAt,
+      },
+    };
   }
 
   /**
@@ -3121,8 +3153,10 @@ export class SegmentationService {
     videoId: string,
     trackIds: string[],
     mtType: string | null,
-    userId: string
-  ): Promise<{ framesAffected: number }> {
+    userId: string,
+    /** The frame the editor shows; see {@link WatchedFrameVersion}. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the video container is an Image row the user must be able to access.
     const container = await this.imageService.getImageById(videoId, userId);
     if (!container) {
@@ -3139,12 +3173,15 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
     });
 
     const ops: Prisma.PrismaPromise<unknown>[] = [];
     let framesAffected = 0;
+    let watchedFrame: WatchedFrameVersion | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3160,10 +3197,18 @@ export class SegmentationService {
       );
       if (changed > 0) {
         framesAffected++;
+        const writtenAt = new Date();
+        if (frame.id === watchImageId) {
+          watchedFrame = {
+            imageId: frame.id,
+            before: frame.segmentation.updatedAt,
+            after: writtenAt,
+          };
+        }
         ops.push(
           this.prisma.segmentation.update({
             where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+            data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
           })
         );
       }
@@ -3179,7 +3224,7 @@ export class SegmentationService {
       'SegmentationService',
       { videoId, trackCount: trackSet.size, mtType, framesAffected }
     );
-    return { framesAffected };
+    return { framesAffected, ...(watchedFrame ? { watchedFrame } : {}) };
   }
 
   /**

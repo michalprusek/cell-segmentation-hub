@@ -1427,3 +1427,89 @@ describe('updateSegmentationResults: save precondition', () => {
     ).rejects.toBeInstanceOf(SegmentationConflictError);
   });
 });
+
+// ─── track ops report the version they move the editor's frame from and to ───
+//
+// These ops rewrite the frame the editor shows while the editor mirrors the
+// change locally. Without the report, the editor's save precondition would be
+// left one version behind and its next save would be refused for a change it
+// made itself. The editor adopts `after` only when `before` is the version it
+// holds — so a frame that had ALREADY moved under it is still caught.
+describe('track ops report the watched frame version', () => {
+  const READ = new Date('2026-11-30T10:00:00.000Z');
+  let service: SegmentationService;
+  let prismaMock: any;
+  let imageServiceMock: any;
+
+  beforeEach(() => {
+    prismaMock = {
+      segmentation: {
+        update: vi.fn(x => x),
+        findUnique: vi.fn(),
+      },
+      image: { findMany: vi.fn(), findUnique: vi.fn() },
+      $transaction: vi.fn().mockResolvedValue([]),
+    };
+    imageServiceMock = {
+      getImageById: vi.fn().mockResolvedValue({ id: 'vid' }),
+    };
+    service = new SegmentationService(
+      prismaMock as PrismaClient,
+      imageServiceMock as ImageService
+    );
+    prismaMock.image.findMany.mockResolvedValue([
+      { id: 'f1', segmentation: { ...seg('1', [line('t1')]), updatedAt: READ } },
+      { id: 'f2', segmentation: { ...seg('2', [line('t1')]), updatedAt: READ } },
+      { id: 'f3', segmentation: { ...seg('3', [line('t9')]), updatedAt: READ } },
+    ]);
+  });
+
+  /** The updatedAt the op wrote to a given segmentation row. */
+  const writtenAt = (segId: string): Date =>
+    prismaMock.segmentation.update.mock.calls.find(
+      (c: any) => c[0].where.id === segId
+    )[0].data.updatedAt;
+
+  it('deleteTrackAcrossVideo reports the watched frame it rewrote', async () => {
+    const res = await service.deleteTrackAcrossVideo('vid', 't1', 'user', 'f1');
+    expect(res.watchedFrame).toEqual({
+      imageId: 'f1',
+      before: READ,
+      after: writtenAt('seg-1'),
+    });
+    expect(res.watchedFrame?.after).toBeInstanceOf(Date);
+  });
+
+  it('reports nothing for a watched frame the op did not touch', async () => {
+    const res = await service.deleteTrackAcrossVideo('vid', 't1', 'user', 'f3');
+    expect(res.watchedFrame).toBeUndefined();
+  });
+
+  it('setTrackTypeAcrossVideo reports the watched frame it rewrote', async () => {
+    const res = await service.setTrackTypeAcrossVideo(
+      'vid',
+      ['t1'],
+      'mt_type_x',
+      'user',
+      'f2'
+    );
+    expect(res.watchedFrame).toEqual({
+      imageId: 'f2',
+      before: READ,
+      after: writtenAt('seg-2'),
+    });
+  });
+
+  it('deleteTrackFromFrame reports the frame it rewrote', async () => {
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      ...seg('f1', [line('t1'), line('t2')]),
+      updatedAt: READ,
+    });
+    const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
+    expect(res.watchedFrame).toEqual({
+      imageId: 'f1',
+      before: READ,
+      after: writtenAt('seg-f1'),
+    });
+  });
+});

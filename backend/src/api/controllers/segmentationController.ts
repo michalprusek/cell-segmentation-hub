@@ -399,10 +399,15 @@ class SegmentationController {
         return;
       }
 
+      // `?watch=<imageId>`: the frame the editor shows, so the response can
+      // tell it which version this delete moved that frame to.
+      const watch =
+        typeof req.query.watch === 'string' ? req.query.watch : undefined;
       const result = await this.segmentationService.deleteTrackAcrossVideo(
         videoId as string,
         trackId as string,
-        userId
+        userId,
+        watch
       );
 
       ResponseHelper.success(res, result, 'Track mikrotubulu smazán');
@@ -467,9 +472,10 @@ class SegmentationController {
   setTrackType = async (req: Request, res: Response): Promise<void> => {
     try {
       const { videoId } = req.params;
-      const { trackIds, mtType } = req.body as {
+      const { trackIds, mtType, watchImageId } = req.body as {
         trackIds?: unknown;
         mtType?: unknown;
+        watchImageId?: unknown;
       };
 
       const userId = this.validateUser(req, res);
@@ -484,7 +490,8 @@ class SegmentationController {
         videoId as string,
         Array.isArray(trackIds) ? (trackIds as string[]) : [],
         typeof mtType === 'string' && mtType.length > 0 ? mtType : null,
-        userId
+        userId,
+        typeof watchImageId === 'string' ? watchImageId : undefined
       );
 
       ResponseHelper.success(res, result, 'Typ mikrotubulu nastaven');
