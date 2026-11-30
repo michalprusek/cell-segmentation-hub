@@ -1443,6 +1443,25 @@ describe('updateSegmentationResults: save precondition', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
+  // The refusal is about what the save would do to OTHER frames. A track that
+  // lives only on this frame takes nothing from any sibling, so even a client
+  // that sends no token may drop it (reloading could not help such a client).
+  it('absent expected may drop a track that no sibling holds', async () => {
+    prismaMock.image.findMany.mockResolvedValue([
+      {
+        id: 'f2',
+        segmentation: { ...seg('2', [line('u1')]), updatedAt: SIBLING_READ },
+      },
+    ]);
+    await expect(
+      service.updateSegmentationResults('f1', payload(), 'user')
+    ).resolves.toBeDefined();
+    // Only the frame itself is written.
+    expect(
+      tx.segmentation.updateMany.mock.calls.map((c: any) => c[0].where.id)
+    ).toEqual(['seg-f1']);
+  });
+
   it('the frame changing between read and write conflicts', async () => {
     tx.segmentation.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(

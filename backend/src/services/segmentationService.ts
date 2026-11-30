@@ -299,6 +299,9 @@ export interface SiblingWrite {
   segmentationId: string;
   readUpdatedAt: Date;
   polygonsJson: string;
+  /** This write removes a track the sibling held (a delete-by-track), as
+   *  opposed to only renaming / reclassifying one. */
+  removesTracks: boolean;
 }
 
 /** What a track op did to the frame the editor is showing: the version it
@@ -2041,38 +2044,6 @@ export class SegmentationService {
       }
     }
 
-    // A save without a precondition may still write — but it may not delete
-    // tracked microtubules from every OTHER frame, because nothing shows it ever
-    // saw them. The editor sends no token for a frame it did not fetch (a
-    // resegment in progress shows an empty canvas while the stored row still
-    // carries the tracked polylines), and an old bundle sends none at all.
-    // Reproduced on a real backend after the token check alone was in place: a
-    // token-less stale save still took the siblings 2 → 0. The deliberate
-    // whole-track delete has its own route (`deleteTrackAcrossVideo`).
-    if (
-      expectedUpdatedAt === undefined &&
-      existingSegmentation &&
-      image.parentVideoId
-    ) {
-      const { deletes } = diffTrackOps(
-        parsePolygonsJsonForDiff(existingSegmentation.polygons, {
-          currentImageId: imageId,
-          parentVideoId: image.parentVideoId,
-        }),
-        polygons as unknown[]
-      );
-      if (deletes.size > 0) {
-        logger.info(
-          'Refusing a save without a precondition that would delete tracks across the video',
-          'SegmentationService',
-          { imageId, userId, tracks: deletes.size }
-        );
-        throw new SegmentationConflictError(
-          'A save that removes tracked microtubules from the whole video must say which version it was built on'
-        );
-      }
-    }
-
     // On a shared (static-source) frame, give every untracked polyline a
     // `trackId` before it is stored.
     //
@@ -2152,6 +2123,32 @@ export class SegmentationService {
           existingSegmentation.polygons,
           dbPolygons
         );
+
+      // A save without a precondition may still write — but it may not take
+      // tracked microtubules away from OTHER frames, because nothing shows it
+      // ever saw them. The editor sends no token for a frame it did not fetch,
+      // and an old bundle sends none at all. Reproduced on a real backend
+      // after the token check alone was in place: a token-less stale save still
+      // took the siblings 2 → 0. Judged on the sibling write PLAN, not on the
+      // frame's own diff: a track no sibling holds costs nothing elsewhere.
+      // The deliberate whole-track delete has its own route.
+      if (
+        expectedUpdatedAt === undefined &&
+        siblingUpdateOps.some(op => op.removesTracks)
+      ) {
+        logger.info(
+          'Refusing a save without a precondition that would delete tracks across the video',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            siblings: siblingUpdateOps.filter(op => op.removesTracks).length,
+          }
+        );
+        throw new SegmentationConflictError(
+          'A save that removes tracked microtubules from the whole video must say which version it was built on'
+        );
+      }
 
       // Every write is compare-and-set against the `updatedAt` it was derived
       // from: the frame against the row read above, each sibling against the
@@ -3024,11 +3021,13 @@ export class SegmentationService {
       }
 
       let mutated = false;
+      let removesTracks = false;
       const updatedPolys = parsed
         .filter(p => {
           const tid = (p as Record<string, unknown>).trackId;
           if (typeof tid === 'string' && deletes.has(tid)) {
             mutated = true;
+            removesTracks = true;
             return false;
           }
           return true;
@@ -3064,6 +3063,7 @@ export class SegmentationService {
           segmentationId: sib.segmentation.id,
           readUpdatedAt: sib.segmentation.updatedAt,
           polygonsJson: JSON.stringify(updatedPolys),
+          removesTracks,
         });
       }
     }
