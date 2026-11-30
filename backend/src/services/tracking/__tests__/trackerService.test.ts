@@ -711,6 +711,34 @@ describe('trackerService: a frame saved during the pass', () => {
     expect(axiosPostMock).toHaveBeenCalledTimes(2);
   });
 
+  // A recovery pass exists because the previous pass left the video with
+  // mixed trackIds. If ITS ML call fails, that is not convergence: the
+  // recovery request stands and is retried within the same cap.
+  it('a recovery pass whose ML call fails is retried, not taken as converged', async () => {
+    let call = 0;
+    axiosPostMock.mockImplementation(async () => {
+      call += 1;
+      if (call === 2) throw new Error('ML down');
+      return {
+        data: {
+          assignments: {
+            '0::p': `track-${call}`,
+            '1::p': `track-${call}`,
+            '2::p': `track-${call}`,
+          },
+        },
+      };
+    });
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-recovery-fails');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(3));
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(3);
+  });
+
   it('a pass with nothing skipped does not run again', async () => {
     prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
 

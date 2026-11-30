@@ -193,8 +193,14 @@ export async function runTrackingForContainer(
         'TrackerService'
       );
     }
-    const { skippedFrames } = await _runTrackingForContainerInner(containerId);
-    if (skippedFrames === 0) {
+    const { skippedFrames, failed } =
+      await _runTrackingForContainerInner(containerId);
+    // A RECOVERY pass (one a previous pass's skip requested) that failed has
+    // not converged anything: the video still has mixed trackIds, so the
+    // request stands, retried within the same cap. A failed FIRST pass keeps
+    // today's behaviour — logged, and the next trigger tracks again.
+    const inRecovery = (_consecutiveReruns.get(containerId) ?? 0) > 0;
+    if (skippedFrames === 0 && !(failed && inRecovery)) {
       _consecutiveReruns.delete(containerId);
     } else {
       const done = _consecutiveReruns.get(containerId) ?? 0;
@@ -264,7 +270,7 @@ export function trackerTimeoutMs(
 
 async function _runTrackingForContainerInner(
   containerId: string
-): Promise<{ skippedFrames: number }> {
+): Promise<{ skippedFrames: number; failed?: boolean }> {
 
   const frames = await prisma.image.findMany({
     where: { parentVideoId: containerId },
@@ -327,7 +333,9 @@ async function _runTrackingForContainerInner(
         timeoutMs,
       }
     );
-    return { skippedFrames: 0 };
+    // Not "nothing skipped": nothing was written. The caller must not take
+    // this for convergence when it was a recovery pass.
+    return { skippedFrames: 0, failed: true };
   }
 
   // Write back trackIds in chunked transactions. A single $transaction
