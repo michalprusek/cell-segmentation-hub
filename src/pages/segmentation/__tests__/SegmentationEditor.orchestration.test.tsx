@@ -546,6 +546,78 @@ describe('SegmentationEditor onSave contract', () => {
     ).toBeInTheDocument();
   });
 
+  const openStaleDialog = async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'other',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    const queryClient = makeQueryClient();
+    const view = renderEditor(queryClient);
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    });
+    await act(async () => {
+      await callOnSave().catch(() => undefined);
+    });
+    await screen.findByText('segmentation.staleSave.title');
+    const rerender = () =>
+      view.rerender(
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+    return { rerender };
+  };
+
+  it('a frame change closes the stale-save dialog, and returning does not reopen it', async () => {
+    const { rerender } = await openStaleDialog();
+
+    mockParams.imageId = 'img-2';
+    rerender();
+    await waitFor(() =>
+      expect(
+        screen.queryByText('segmentation.staleSave.title')
+      ).not.toBeInTheDocument()
+    );
+
+    mockParams.imageId = 'img-1';
+    rerender();
+    await act(async () => {});
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  it('a failed reload keeps the stale-save dialog open', async () => {
+    await openStaleDialog();
+    mockReloadSegmentation.mockResolvedValueOnce(false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
   it('resolves on a successful save', async () => {
     renderEditor();
     await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());

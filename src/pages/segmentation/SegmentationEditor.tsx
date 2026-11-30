@@ -205,6 +205,12 @@ const SegmentationEditor = () => {
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
   const [staleSaveImageId, setStaleSaveImageId] = useState<string | null>(null);
+  // The refusal belongs to the frame it was raised on. Leaving that frame
+  // (arrow keys still reach the frame stepper while the dialog is open) ends
+  // it; coming back must not resurrect a dialog the user never answered.
+  useEffect(() => {
+    setStaleSaveImageId(null);
+  }, [imageId]);
 
   // Use custom hook for segmentation reload logic
   const { isReloading, reloadSegmentation, cleanupReloadOperations } =
@@ -2311,8 +2317,12 @@ const SegmentationEditor = () => {
         onReload={async () => {
           // Throws the local edits away: the reload re-seeds the editor's
           // history and clears its unsaved flag from the server's frame.
-          await reloadSegmentation();
-          setStaleSaveImageId(null);
+          // `reloadSegmentation` reports failure by returning false (it does
+          // not throw); the dialog then stays, since the editor still holds
+          // the stale version and the next save would be refused again.
+          if (await reloadSegmentation()) {
+            setStaleSaveImageId(null);
+          }
         }}
       />
     </SegmentationErrorBoundary>
