@@ -1085,7 +1085,7 @@ class KymographRequest(BaseModel):
     # BiNet weight variant for ``bidirectional`` mode (``kymobutler.BINET_WEIGHTS``).
     # None = the server default, ``KYMOBUTLER_DEFAULT_WEIGHTS`` in the ml
     # environment (``stock`` when unset). See models/kymobutler/README.md.
-    kymobutler_weights: Optional[Literal["stock", "alica_ft"]] = None
+    kymobutler_weights: Optional[Literal["stock", "finetuned"]] = None
     # When True (with detect_velocity), also composite the detected tracks onto
     # the kymograph and return it as ``overlay_png_base64`` — used by the export
     # pipeline to ship "segmented kymograph" images without a browser.

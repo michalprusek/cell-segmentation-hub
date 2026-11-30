@@ -677,7 +677,7 @@ def test_unidirectional_is_not_blocked_by_a_bad_weights_default(monkeypatch):
     def _load(*a, **k):
         raise RuntimeError("reached load_models")
 
-    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "alica_FT")
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "Finetuned")
     monkeypatch.setattr(kb, "load_models", _load)
     with pytest.raises(RuntimeError, match="reached load_models"):
         detect_tracks(_noisy_kymo(F=48, X=64), device="cpu", mode="unidirectional")
@@ -695,14 +695,14 @@ def test_bidirectional_routes_the_requested_binet_weights(monkeypatch):
     monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "stock")
     kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
     detect_tracks(kymo, device="cpu")
-    detect_tracks(kymo, device="cpu", weights="alica_ft")
-    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "alica_ft")
+    detect_tracks(kymo, device="cpu", weights="finetuned")
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "finetuned")
     detect_tracks(kymo, device="cpu")
-    assert seen == ["stock", "alica_ft", "alica_ft"]
+    assert seen == ["stock", "finetuned", "finetuned"]
 
 
 def test_bidirectional_length_filter_follows_the_weight_variant(monkeypatch):
-    """stock keeps upstream's 10/10; alica_ft defaults to 3/3; an explicit value wins."""
+    """stock keeps upstream's 10/10; finetuned defaults to 3/3; an explicit value wins."""
     kb = pytest.importorskip("kymobutler")
     seen = []
     real = kb.track_bidirectional
@@ -718,9 +718,26 @@ def test_bidirectional_length_filter_follows_the_weight_variant(monkeypatch):
     monkeypatch.setattr(kb, "track_bidirectional", _spy)
     kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
     detect_tracks(kymo, device="cpu", weights="stock")
-    detect_tracks(kymo, device="cpu", weights="alica_ft")
-    detect_tracks(kymo, device="cpu", weights="alica_ft", min_size=7, min_frames=8)
+    detect_tracks(kymo, device="cpu", weights="finetuned")
+    detect_tracks(kymo, device="cpu", weights="finetuned", min_size=7, min_frames=8)
     assert seen == [(10, 10), (3, 3), (7, 8)]
+
+
+def test_every_binet_variant_is_requestable_and_complete():
+    """A variant in BINET_WEIGHTS but not in the request Literal 422s at the
+    route; one without a SHA256 loads unchecked; one without a length filter
+    raises KeyError in detect_tracks. A rename must move all four."""
+    pytest.importorskip("kymobutler")
+    from typing import get_args
+
+    from api.tracker_kymograph import KymographRequest
+    from kymobutler import config as kb
+
+    ann = KymographRequest.model_fields["kymobutler_weights"].annotation
+    literal = {a for arg in get_args(ann) for a in get_args(arg)}
+    assert literal == set(kb.BINET_WEIGHTS)
+    assert set(kb.BINET_WEIGHTS_SHA256) == set(kb.BINET_WEIGHTS) - {"stock"}
+    assert set(kb.BIDIRECTIONAL_MIN_SIZE_FRAMES) == set(kb.BINET_WEIGHTS)
 
 
 def test_unknown_binet_weights_raise_instead_of_falling_back(monkeypatch):
@@ -728,8 +745,8 @@ def test_unknown_binet_weights_raise_instead_of_falling_back(monkeypatch):
     from api.kymograph_velocity import resolve_binet_weights
 
     with pytest.raises(ValueError):
-        resolve_binet_weights("alica-ft")
-    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "alica_FT")  # a typo in .env.production
+        resolve_binet_weights("fine-tuned")
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "Finetuned")  # a typo in .env.production
     with pytest.raises(ValueError):
         detect_tracks(_noisy_kymo(F=48, X=64), device="cpu")
 
@@ -738,9 +755,9 @@ def test_variant_file_with_wrong_sha256_is_refused(tmp_path):
     """A wrong or truncated staged file must fail at load, not segment silently."""
     from kymobutler.models.weights import load_models
 
-    (tmp_path / "bidirectional_seg_alica_ft.onnx").write_bytes(b"not the fine-tuned graph")
+    (tmp_path / "bidirectional_seg_finetuned.onnx").write_bytes(b"not the fine-tuned graph")
     with pytest.raises(ValueError, match="sha256"):
-        load_models(("binet",), model_dir=tmp_path, binet_weights="alica_ft")
+        load_models(("binet",), model_dir=tmp_path, binet_weights="finetuned")
     with pytest.raises(ValueError, match="unknown"):
         load_models(("binet",), model_dir=tmp_path, binet_weights="nope")
 

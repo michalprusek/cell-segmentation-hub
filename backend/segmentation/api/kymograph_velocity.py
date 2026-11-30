@@ -665,7 +665,7 @@ def detect_tracks(
         device: ``"cpu"`` / ``"cuda"``; auto-detected when None.
         min_size: minimum skeleton pixel count per component. Defaults to the
             per-mode value: bidirectional per BiNet variant
-            (``kymobutler.BIDIRECTIONAL_MIN_SIZE_FRAMES``: stock 10, alica_ft 3),
+            (``kymobutler.BIDIRECTIONAL_MIN_SIZE_FRAMES``: stock 10, finetuned 3),
             unidirectional 3.
         min_frames: minimum frame span per trajectory. Same defaulting.
         pause_thresh: column/frame speed below which a trajectory counts as
