@@ -31,7 +31,10 @@ reload.
 ## Global constraints
 
 - The wire field is `expectedUpdatedAt`.
-  - **absent** = no precondition (old clients keep today's behaviour);
+  - **absent** = no precondition: old clients keep today's behaviour,
+    EXCEPT a save whose sibling writes would remove a track, which is refused
+    with `409 SEGMENTATION_STALE` (ruling, Task 5: the real-backend repro showed
+    a token-less stale save still taking the siblings 2 → 0);
   - **`null`** = "I loaded no segmentation";
   - **ISO string** = "I loaded this version".
 - The 409 body uses `error.code = 'SEGMENTATION_STALE'`. The FE matches on the
@@ -317,8 +320,10 @@ reload.
 - [ ] **Re-run Task 0's repro** against the fixed dev backend:
   - the stale PUT with a stale `expectedUpdatedAt` → `409`, and the siblings
     keep `u1`/`u2`;
-  - a PUT without the field still succeeds (backwards-compatible), but the
-    frame CAS holds.
+  - a PUT without the field that deletes no track elsewhere still succeeds
+    (backwards-compatible), and the frame CAS holds;
+  - the Task 0 stale payload WITHOUT the field → `409` as well (it would remove
+    `u1`/`u2` from the siblings), and the siblings keep `u1`/`u2`.
 - [ ] **Browser (dev):**
   1. E2E account, a microtubule video. Open frame 1 in tab A.
   2. Re-track via the API or psql in the DEV DB.
