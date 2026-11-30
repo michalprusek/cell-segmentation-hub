@@ -3071,6 +3071,58 @@ export class SegmentationService {
   }
 
   /**
+   * Write frames a track op computed from an earlier read, compare-and-set:
+   * every row only if it still carries the `updatedAt` the op read it at, in
+   * ascending frameIndex (the save's and the tracker's lock order), in one
+   * interactive transaction. A row that moved — a save or a tracker chunk in
+   * between — rolls the whole op back as a `SegmentationConflictError`, instead
+   * of overwriting that write with the op's older copy (failure pattern 24).
+   * Returns the `updatedAt` every written row now carries.
+   */
+  private async writeFramesCompareAndSet(
+    writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }>
+  ): Promise<Date> {
+    const writtenAt = new Date();
+    if (writes.length === 0) {
+      return writtenAt;
+    }
+    const ordered = [...writes].sort(
+      (a, b) =>
+        (a.frameIndex ?? Number.MAX_SAFE_INTEGER) -
+        (b.frameIndex ?? Number.MAX_SAFE_INTEGER)
+    );
+    try {
+      await this.prisma.$transaction(async tx => {
+        for (const w of ordered) {
+          const written = await tx.segmentation.updateMany({
+            where: { id: w.segmentationId, updatedAt: w.readUpdatedAt },
+            data: { polygons: w.polygonsJson, updatedAt: writtenAt },
+          });
+          if (written.count !== 1) {
+            throw new SegmentationConflictError(
+              'A frame changed on the server during the track operation'
+            );
+          }
+        }
+      }, SAVE_TX_OPTIONS);
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2034'
+      ) {
+        throw new SegmentationConflictError();
+      }
+      throw err;
+    }
+    return writtenAt;
+  }
+
+  /**
    * Delete a whole microtubule track: remove every polyline carrying `trackId`
    * from ALL frames of the video in a single transaction. This is the explicit,
    * immediate counterpart to the save-time delete propagation
@@ -3097,15 +3149,21 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
+        frameIndex: true,
         segmentation: {
           select: { id: true, polygons: true, updatedAt: true },
         },
       },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }> = [];
     let framesAffected = 0;
-    let watchedFrame: WatchedFrameVersion | undefined;
+    let watchedBefore: Date | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3117,27 +3175,28 @@ export class SegmentationService {
       const { polygons, removed } = removePolygonsWithTrackId(parsed, trackId);
       if (removed > 0) {
         framesAffected++;
-        const writtenAt = new Date();
         if (frame.id === watchImageId) {
-          watchedFrame = {
-            imageId: frame.id,
-            before: frame.segmentation.updatedAt,
-            after: writtenAt,
-          };
+          watchedBefore = frame.segmentation.updatedAt;
         }
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
-          })
-        );
+        writes.push({
+          segmentationId: frame.segmentation.id,
+          readUpdatedAt: frame.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(polygons),
+          frameIndex: frame.frameIndex,
+        });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    const writtenAt = await this.writeFramesCompareAndSet(writes);
+    if (writes.length > 0) {
       previewService.notifyContainerChanged(videoId);
     }
+    // Reported only after the commit, and `before` is exact: the write was
+    // conditional on it.
+    const watchedFrame: WatchedFrameVersion | undefined =
+      watchImageId && watchedBefore
+        ? { imageId: watchImageId, before: watchedBefore, after: writtenAt }
+        : undefined;
 
     logger.info('Deleted microtubule track across video', 'SegmentationService', {
       videoId,
@@ -3206,11 +3265,18 @@ export class SegmentationService {
       return { removed: 0 };
     }
 
+    // Compare-and-set: a tracker chunk or a save that rewrote this frame since
+    // the read above must not be overwritten with this older copy.
     const writtenAt = new Date();
-    await this.prisma.segmentation.update({
-      where: { id: segmentation.id },
+    const written = await this.prisma.segmentation.updateMany({
+      where: { id: segmentation.id, updatedAt: segmentation.updatedAt },
       data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
     });
+    if (written.count !== 1) {
+      throw new SegmentationConflictError(
+        'The frame changed on the server before the delete'
+      );
+    }
     previewService.notifyChanged([imageId]);
 
     logger.info(
@@ -3261,15 +3327,21 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
+        frameIndex: true,
         segmentation: {
           select: { id: true, polygons: true, updatedAt: true },
         },
       },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }> = [];
     let framesAffected = 0;
-    let watchedFrame: WatchedFrameVersion | undefined;
+    let watchedBefore: Date | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3285,27 +3357,26 @@ export class SegmentationService {
       );
       if (changed > 0) {
         framesAffected++;
-        const writtenAt = new Date();
         if (frame.id === watchImageId) {
-          watchedFrame = {
-            imageId: frame.id,
-            before: frame.segmentation.updatedAt,
-            after: writtenAt,
-          };
+          watchedBefore = frame.segmentation.updatedAt;
         }
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
-          })
-        );
+        writes.push({
+          segmentationId: frame.segmentation.id,
+          readUpdatedAt: frame.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(polygons),
+          frameIndex: frame.frameIndex,
+        });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    const writtenAt = await this.writeFramesCompareAndSet(writes);
+    if (writes.length > 0) {
       previewService.notifyContainerChanged(videoId);
     }
+    const watchedFrame: WatchedFrameVersion | undefined =
+      watchImageId && watchedBefore
+        ? { imageId: watchImageId, before: watchedBefore, after: writtenAt }
+        : undefined;
 
     logger.info(
       'Set microtubule track type across video',

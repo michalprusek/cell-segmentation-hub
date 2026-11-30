@@ -295,6 +295,17 @@ class SegmentationController {
       ResponseHelper.notFound(res, notFoundMessage);
       return;
     }
+    // A row the op read moved before its compare-and-set write: the op was
+    // rolled back. The editor reloads, as for a stale save.
+    if (error instanceof SegmentationConflictError) {
+      ResponseHelper.conflict(
+        res,
+        error.message,
+        'SegmentationController',
+        'SEGMENTATION_STALE'
+      );
+      return;
+    }
     // Geometry-shape failure (also gated at the route, so this is defensive).
     if (error instanceof Error && /at least 2( finite)? points/i.test(error.message)) {
       ResponseHelper.validationError(res, error.message);

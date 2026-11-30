@@ -419,6 +419,8 @@ describe('SegmentationService track ops (orchestration)', () => {
     prismaMock = {
       segmentation: {
         update: vi.fn(x => x),
+        // Compare-and-set writes of the delete / set-type / frame-delete ops.
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         create: vi.fn(x => x),
         findUnique: vi.fn(),
       },
@@ -430,7 +432,13 @@ describe('SegmentationService track ops (orchestration)', () => {
         findUnique: vi.fn(),
         update: vi.fn(x => x),
       },
-      $transaction: vi.fn().mockResolvedValue([]),
+      // Array form (propagate) resolves []; the interactive form (the
+      // compare-and-set ops) runs its callback against this same mock.
+      $transaction: vi.fn((arg: unknown) =>
+        typeof arg === 'function'
+          ? (arg as (t: unknown) => unknown)(prismaMock)
+          : Promise.resolve([])
+      ),
     };
     imageServiceMock = { getImageById: vi.fn() };
     service = new SegmentationService(
@@ -1008,9 +1016,9 @@ describe('SegmentationService track ops (orchestration)', () => {
       ]);
       const res = await service.deleteTrackAcrossVideo('vid', 't1', 'user');
       expect(res.framesAffected).toBe(2); // f1 + f3
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(2);
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(2);
       // t1 is gone from every written frame; t2 survives.
-      for (const call of prismaMock.segmentation.update.mock.calls) {
+      for (const call of prismaMock.segmentation.updateMany.mock.calls) {
         const polys = writtenPolys(call);
         expect(polys.some(p => p.trackId === 't1')).toBe(false);
       }
@@ -1039,8 +1047,8 @@ describe('SegmentationService track ops (orchestration)', () => {
         'user'
       );
       expect(res.framesAffected).toBe(2); // f1 + f3
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(2);
-      for (const call of prismaMock.segmentation.update.mock.calls) {
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(2);
+      for (const call of prismaMock.segmentation.updateMany.mock.calls) {
         const polys = writtenPolys(call);
         expect(
           polys
@@ -1079,7 +1087,7 @@ describe('SegmentationService track ops (orchestration)', () => {
         'user'
       );
       expect(res.framesAffected).toBe(1);
-      const polys = writtenPolys(prismaMock.segmentation.update.mock.calls[0]);
+      const polys = writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0]);
       expect(polys[0].mtType).toBeUndefined();
     });
 
@@ -1100,9 +1108,9 @@ describe('SegmentationService track ops (orchestration)', () => {
       const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
 
       expect(res.removed).toBe(2);
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(1);
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(1);
       const polys = writtenPolys(
-        prismaMock.segmentation.update.mock.calls[0]
+        prismaMock.segmentation.updateMany.mock.calls[0]
       );
       expect(polys).toHaveLength(1);
       expect(polys[0].trackId).toBe('t2');
@@ -1117,14 +1125,14 @@ describe('SegmentationService track ops (orchestration)', () => {
       );
       const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
       expect(res.removed).toBe(0);
-      expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+      expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
     });
 
     it('writes nothing when the frame has no segmentation row', async () => {
       prismaMock.segmentation.findUnique.mockResolvedValue(null);
       const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
       expect(res.removed).toBe(0);
-      expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+      expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
     });
 
     it('refuses to write a frame whose stored polygons are unreadable', async () => {
@@ -1137,7 +1145,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       await expect(
         service.deleteTrackFromFrame('f1', 't1', 'user')
       ).rejects.toThrow(/unreadable/i);
-      expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+      expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
     });
 
     it('throws VideoAccessError when the frame is not owned', async () => {
@@ -1233,7 +1241,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
       expect(res.removed).toBe(1);
       const storedAfterDelete =
-        prismaMock.segmentation.update.mock.calls[0][0].data.polygons;
+        prismaMock.segmentation.updateMany.mock.calls[0][0].data.polygons;
 
       // 2. The editor saves the frame later. The baseline it diffs against is
       //    the row step 1 just wrote, so no delete op is emitted at all.
@@ -1597,10 +1605,11 @@ describe('track ops report the watched frame version', () => {
     prismaMock = {
       segmentation: {
         update: vi.fn(x => x),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findUnique: vi.fn(),
       },
       image: { findMany: vi.fn(), findUnique: vi.fn() },
-      $transaction: vi.fn().mockResolvedValue([]),
+      $transaction: vi.fn((cb: (t: unknown) => unknown) => cb(prismaMock)),
     };
     imageServiceMock = {
       getImageById: vi.fn().mockResolvedValue({ id: 'vid' }),
@@ -1618,7 +1627,7 @@ describe('track ops report the watched frame version', () => {
 
   /** The updatedAt the op wrote to a given segmentation row. */
   const writtenAt = (segId: string): Date =>
-    prismaMock.segmentation.update.mock.calls.find(
+    prismaMock.segmentation.updateMany.mock.calls.find(
       (c: any) => c[0].where.id === segId
     )[0].data.updatedAt;
 
@@ -1662,6 +1671,102 @@ describe('track ops report the watched frame version', () => {
       imageId: 'f1',
       before: READ,
       after: writtenAt('seg-f1'),
+    });
+  });
+});
+
+// ─── track ops are compare-and-set too ───────────────────────────────────────
+//
+// Each op rewrites rows it read earlier. A save landing in between (or a
+// tracker chunk) would otherwise be overwritten with the op's older copy —
+// failure pattern 24. A moved row rolls the whole op back as a conflict.
+describe('track ops are compare-and-set', () => {
+  const READ = new Date('2026-11-30T10:00:00.000Z');
+  let service: SegmentationService;
+  let prismaMock: any;
+  let tx: any;
+  let callbackOutcome: Promise<unknown> | undefined;
+
+  beforeEach(() => {
+    tx = {
+      segmentation: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    callbackOutcome = undefined;
+    prismaMock = {
+      segmentation: {
+        update: vi.fn(),
+        updateMany: tx.segmentation.updateMany,
+        findUnique: vi.fn(),
+      },
+      image: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'f1',
+            frameIndex: 1,
+            segmentation: { ...seg('1', [line('t1'), line('t2')]), updatedAt: READ },
+          },
+          {
+            id: 'f2',
+            frameIndex: 2,
+            segmentation: { ...seg('2', [line('t1')]), updatedAt: READ },
+          },
+        ]),
+        findUnique: vi.fn(),
+      },
+      $transaction: vi.fn((cb: (t: unknown) => unknown) => {
+        callbackOutcome = Promise.resolve().then(() => cb(tx));
+        return callbackOutcome;
+      }),
+    };
+    service = new SegmentationService(prismaMock as PrismaClient, {
+      getImageById: vi.fn().mockResolvedValue({ id: 'vid' }),
+    } as unknown as ImageService);
+  });
+
+  it('deleteTrackAcrossVideo writes each row against the version it read', async () => {
+    await service.deleteTrackAcrossVideo('vid', 't1', 'user');
+    expect(
+      tx.segmentation.updateMany.mock.calls.map((c: any) => c[0].where)
+    ).toEqual([
+      { id: 'seg-1', updatedAt: READ },
+      { id: 'seg-2', updatedAt: READ },
+    ]);
+  });
+
+  it('deleteTrackAcrossVideo rolls back as a conflict when a row moved', async () => {
+    tx.segmentation.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    await expect(
+      service.deleteTrackAcrossVideo('vid', 't1', 'user')
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+    await expect(callbackOutcome).rejects.toBeInstanceOf(
+      SegmentationConflictError
+    );
+  });
+
+  it('setTrackTypeAcrossVideo rolls back as a conflict when a row moved', async () => {
+    tx.segmentation.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      service.setTrackTypeAcrossVideo('vid', ['t1'], 'x', 'user')
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+    await expect(callbackOutcome).rejects.toBeInstanceOf(
+      SegmentationConflictError
+    );
+  });
+
+  it('deleteTrackFromFrame is a conflict when the frame moved', async () => {
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      ...seg('f1', [line('t1'), line('t2')]),
+      updatedAt: READ,
+    });
+    prismaMock.segmentation.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      service.deleteTrackFromFrame('f1', 't1', 'user')
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+    expect(prismaMock.segmentation.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'seg-f1',
+      updatedAt: READ,
     });
   });
 });

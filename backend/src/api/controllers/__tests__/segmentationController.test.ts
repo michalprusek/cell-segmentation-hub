@@ -601,6 +601,17 @@ describe('SegmentationController', () => {
       expect(fn).toHaveBeenCalledWith(videoId, 't1', mockUser.id, imageId);
     });
 
+    it('a track op that lost its compare-and-set answers 409 SEGMENTATION_STALE', async () => {
+      mockMethod('deleteTrackAcrossVideo').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+      installResponseMocks();
+      const response = await request(app)
+        .delete(`/segmentation/videos/${videoId}/tracks/t1`)
+        .expect(409);
+      expect(response.body.code).toBe('SEGMENTATION_STALE');
+    });
+
     it('setTrackType passes body.watchImageId to the service', async () => {
       const fn = mockMethod('setTrackTypeAcrossVideo').mockResolvedValueOnce({
         framesAffected: 1,
