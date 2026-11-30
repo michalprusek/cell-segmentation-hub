@@ -1,6 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import apiClient, { type SegmentationPolygon } from '@/lib/api';
+import apiClient, {
+  type SegmentationPolygon,
+  type SegmentationResultData,
+} from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { handleCancelledError } from '@/lib/errorUtils';
 import { toast } from 'sonner';
@@ -26,7 +29,12 @@ interface UseResegmentParams {
   /** Translation function. */
   t: (key: string) => string;
   /** Liaison callback that bumps reloadNonce + sets segmentationPolygons. */
-  onReloaded: (polys: SegmentationPolygon[] | null) => void;
+  /** `version`: the server `updatedAt` of the fresh result — the editor's
+   *  save precondition from now on. */
+  onReloaded: (
+    polys: SegmentationPolygon[] | null,
+    version?: string | null
+  ) => void;
   /** Setter from useSegmentationLoader — called when fresh dims arrive. */
   setImageDimensions: React.Dispatch<
     React.SetStateAction<{ width: number; height: number } | null>
@@ -105,7 +113,7 @@ export function useResegment({
         ) {
           return;
         }
-        let fresh = null;
+        let fresh: SegmentationResultData | null = null;
         try {
           fresh = await apiClient.getSegmentationResults(targetImageId);
         } catch {
@@ -138,8 +146,9 @@ export function useResegment({
             polygons: fresh.polygons ?? null,
             imageWidth: fresh.imageWidth,
             imageHeight: fresh.imageHeight,
+            updatedAt: fresh.updatedAt,
           });
-          onReloaded(fresh.polygons ?? null);
+          onReloaded(fresh.polygons ?? null, fresh.updatedAt);
           if (announce) {
             toast.success(t('segmentation.toolbar.resegmentSuccess'));
           }

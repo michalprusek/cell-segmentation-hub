@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import apiClient from '@/lib/api';
+import apiClient, { type WatchedFrameVersion } from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { useLanguage } from '@/contexts/useLanguage';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
@@ -20,6 +20,10 @@ export interface UseDeleteTrackScopeParams {
   removeLocally: (polygonId: string, options?: { silent?: boolean }) => void;
   /** Evict cached sibling-frame segmentations after the server changed them. */
   onServerMutation: () => void;
+  /** Both deletes rewrite the frame on screen, which `removeLocally` mirrors;
+   *  the server reports that frame's version move so the editor's save
+   *  precondition can follow it (see `adoptPolygonsVersion`). */
+  onFrameVersion?: (report: WatchedFrameVersion) => void;
 }
 
 export interface DeleteTrackScopeHandlers {
@@ -96,6 +100,7 @@ export const useDeleteTrackScope = ({
   getPolygons,
   removeLocally,
   onServerMutation,
+  onFrameVersion,
 }: UseDeleteTrackScopeParams): DeleteTrackScopeHandlers => {
   const { t } = useLanguage();
   /** The microtubules the open dialog is asking about, pinned at request
@@ -157,7 +162,9 @@ export const useDeleteTrackScope = ({
         return false;
       }
       try {
-        const result = await apiClient.deleteTrack(videoId, trackId);
+        // Asked about the frame on screen: this delete rewrites it too.
+        const result = await apiClient.deleteTrack(videoId, trackId, imageId);
+        if (result.watchedFrame) onFrameVersion?.(result.watchedFrame);
         // Remove it from the current frame + hidden-set locally for instant
         // feedback; the backend already purged every sibling frame. Silent —
         // the scope-aware toast below is the one worth reading.
@@ -177,7 +184,15 @@ export const useDeleteTrackScope = ({
         return false;
       }
     },
-    [videoId, removeLocally, currentIdForTrack, onServerMutation, t]
+    [
+      videoId,
+      imageId,
+      removeLocally,
+      currentIdForTrack,
+      onServerMutation,
+      onFrameVersion,
+      t,
+    ]
   );
 
   const runFrameDelete = useCallback(
@@ -187,7 +202,8 @@ export const useDeleteTrackScope = ({
         return false;
       }
       try {
-        await apiClient.deleteTrackFromFrame(imageId, trackId);
+        const result = await apiClient.deleteTrackFromFrame(imageId, trackId);
+        if (result.watchedFrame) onFrameVersion?.(result.watchedFrame);
         // Only while the editor still shows that frame. A bulk delete is a
         // run of requests, and a scrub during it puts the NEXT frame's
         // polygons in the editor — carrying the same track. Removing it there
@@ -214,7 +230,14 @@ export const useDeleteTrackScope = ({
         return false;
       }
     },
-    [imageId, removeLocally, currentIdForTrack, onServerMutation, t]
+    [
+      imageId,
+      removeLocally,
+      currentIdForTrack,
+      onServerMutation,
+      onFrameVersion,
+      t,
+    ]
   );
 
   const deleteWholeTrack = useCallback(

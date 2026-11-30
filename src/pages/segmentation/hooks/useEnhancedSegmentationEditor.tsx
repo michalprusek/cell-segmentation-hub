@@ -33,7 +33,10 @@ import {
 } from '../utils/wheelZoom';
 import { useLanguage } from '@/contexts/exports';
 import { useAbortController } from '@/hooks/shared/useAbortController';
-import { handleCancelledError } from '@/lib/errorUtils';
+import {
+  handleCancelledError,
+  isSegmentationStaleError,
+} from '@/lib/errorUtils';
 import type { ProjectType } from '@/types';
 
 /** Shared empty result. A fresh `[]` per render would be a new reference every
@@ -665,6 +668,13 @@ export const useEnhancedSegmentationEditor = ({
     } catch (error) {
       // Handle cancellation gracefully
       if (handleCancelledError(error, 'manual save')) {
+        return false;
+      }
+      // Refused as built on a stale read: the orchestrator's stale-save
+      // dialog explains it and offers the reload. A generic "save failed"
+      // toast on top would invite a retry that is refused the same way.
+      if (isSegmentationStaleError(error)) {
+        logger.warn('Save refused: segmentation changed on the server');
         return false;
       }
 

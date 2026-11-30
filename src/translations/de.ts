@@ -992,6 +992,14 @@ export default {
       selected: '{{count}} ausgewählt',
     },
     resizeSidebar: 'Panelbreite ändern',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Dieses Bild wurde auf dem Server geändert',
+      body: 'Es wurde nach dem Öffnen aktualisiert – zum Beispiel ist ein Tracking-Lauf abgeschlossen oder jemand anderes hat es gespeichert. Das Speichern Ihrer Version würde diese Änderung überschreiben, daher wurde nichts gespeichert. Laden Sie das Bild neu, um mit dem aktuellen Stand fortzufahren; Ihre ungespeicherten Änderungen an diesem Bild werden verworfen.',
+      reload: 'Bild neu laden',
+      keepEditing: 'Weiter bearbeiten',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'In die folgenden Frames übertragene Mikrotubuli: {{count}}',

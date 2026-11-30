@@ -22,6 +22,11 @@ export interface CachedSegmentationData {
   polygons: SegmentationPolygon[] | null;
   imageWidth?: number;
   imageHeight?: number;
+  /** The server `updatedAt` these polygons were read at — the editor's save
+   *  precondition when it hydrates from this entry. `null` = the server said
+   *  there is no segmentation; `undefined` = unknown (an entry written by a
+   *  path that did not know it). */
+  updatedAt?: string | null;
 }
 
 /** Canonical React Query key. Keep co-located with the queryFn so a
@@ -41,13 +46,18 @@ export async function fetchSegmentationPolygonsForCache(
   signal?: AbortSignal
 ): Promise<CachedSegmentationData> {
   const data = await apiClient.getSegmentationResults(imageId, { signal });
-  if (!data || !data.polygons) {
-    return { polygons: null };
+  if (!data) {
+    // 404: the server has no segmentation for this frame — a known absence.
+    return { polygons: null, updatedAt: null };
+  }
+  if (!data.polygons) {
+    return { polygons: null, updatedAt: data.updatedAt };
   }
   return {
     polygons: data.polygons,
     imageWidth: data.imageWidth,
     imageHeight: data.imageHeight,
+    updatedAt: data.updatedAt,
   };
 }
 

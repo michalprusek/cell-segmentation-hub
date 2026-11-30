@@ -201,6 +201,23 @@ export function getLocalizedErrorMessage(
 }
 
 /**
+ * A segmentation save the server refused because it was built on a stale read
+ * (409 with `code: 'SEGMENTATION_STALE'`). Matched on the machine code the
+ * backend sends, never on the message. The editor answers it with the
+ * stale-save dialog instead of a generic "save failed" toast: retrying the
+ * same payload would be refused again, and forcing it is exactly the write
+ * that deletes re-tracked microtubules across the whole video.
+ */
+export function isSegmentationStaleError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const response = (error as { response?: { status?: number; data?: unknown } })
+    .response;
+  if (response?.status !== 409) return false;
+  const data = response.data as { code?: unknown } | null | undefined;
+  return data?.code === 'SEGMENTATION_STALE';
+}
+
+/**
  * Checks if an error is a cancellation error (request was aborted)
  * Handles both Axios CanceledError and AbortError
  */

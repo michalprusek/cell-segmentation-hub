@@ -986,6 +986,14 @@ export default {
       selected: '{{count}} seleccionados',
     },
     resizeSidebar: 'Redimensionar panel',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Este fotograma cambió en el servidor',
+      body: 'Se actualizó después de abrirlo; por ejemplo, terminó un seguimiento u otra persona lo guardó. Guardar su versión sobrescribiría ese cambio, así que no se guardó nada. Vuelva a cargar el fotograma para continuar desde su estado actual; se descartarán sus cambios no guardados en este fotograma.',
+      reload: 'Recargar fotograma',
+      keepEditing: 'Seguir editando',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtúbulos propagados a los fotogramas siguientes: {{count}}',

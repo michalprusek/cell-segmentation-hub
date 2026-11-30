@@ -918,6 +918,14 @@ export default {
       selected: '已选择 {{count}} 个',
     },
     resizeSidebar: '调整面板宽度',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: '此帧已在服务器上更改',
+      body: '打开后它已被更新——例如跟踪运行已完成，或其他人已保存。保存您的版本会覆盖该更改，因此未保存任何内容。重新加载此帧以从当前状态继续；您在此帧上未保存的编辑将被丢弃。',
+      reload: '重新加载帧',
+      keepEditing: '继续编辑',
+    },
     trackOps: {
       propagateSelectedSuccess: '传播到后续帧的微管数：{{count}}',
       propagateSelectedPartial: '已传播 {{done}}/{{total}} 个微管',

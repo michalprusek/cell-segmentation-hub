@@ -96,6 +96,13 @@ const mockVideo = vi.hoisted(() => ({
   setFrameIndex: vi.fn(),
 }));
 
+const stableT = vi.hoisted(() => (k: string) => k);
+const stableAbort = vi.hoisted(() => ({
+  getSignal: vi.fn(() => ({ aborted: false })),
+  abortAllOperations: vi.fn(),
+  abortAll: vi.fn(),
+}));
+
 const mockApiClient = vi.hoisted(() => ({
   getSegmentationResults: vi.fn().mockResolvedValue(null),
   updateSegmentationResults: vi.fn().mockResolvedValue({ polygons: [] }),
@@ -125,7 +132,10 @@ vi.mock('react-router-dom', async () => {
 
 vi.mock('@/contexts/exports', () => ({
   useAuth: () => ({ user: { id: 'u1', email: 'test@example.com' } }),
-  useLanguage: () => ({ t: (k: string) => k }),
+  // A STABLE `t`, as production's `useCallback` one is. A new function per
+  // render re-runs every effect that lists `t`, including the segmentation
+  // load, which then re-fetches for ever once a frame has real polygons.
+  useLanguage: () => ({ t: stableT }),
   useModel: () => ({
     selectedModel: 'hrnet',
     confidenceThreshold: 0.5,
@@ -159,11 +169,10 @@ vi.mock('@/hooks/shared/useAbortController', () => ({
     abort: vi.fn(),
     reset: vi.fn(),
   }),
-  useCoordinatedAbortController: () => ({
-    getSignal: vi.fn(() => ({ aborted: false })),
-    abortAllOperations: vi.fn(),
-    abortAll: vi.fn(),
-  }),
+  // Stable, as the real hook's callbacks are: a new `getSignal` per render
+  // re-runs the segmentation load effect on every render, which then
+  // re-fetches for ever once a frame has real polygons.
+  useCoordinatedAbortController: () => stableAbort,
 }));
 
 /**
@@ -459,6 +468,76 @@ describe('SegmentationEditor onSave contract', () => {
 
     await expect(callOnSave()).rejects.toThrow(/project id/i);
     expect(mockApiClient.updateSegmentationResults).not.toHaveBeenCalled();
+  });
+
+  // The save precondition. The version sent is the one the polygons on screen
+  // were hydrated from — NOT whatever the React Query cache holds at save time,
+  // because the frame-window prefetch can refresh that entry in the background
+  // while the editor still shows (and the user is editing) the older polygons.
+  it('sends the version the editor hydrated from, not a newer cached one', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [],
+      imageWidth: 100,
+      imageHeight: 100,
+      updatedAt: '2026-11-30T10:00:00.000Z',
+    });
+    const queryClient = makeQueryClient();
+    renderEditor(queryClient);
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await waitFor(() =>
+      expect(mockApiClient.getSegmentationResults).toHaveBeenCalled()
+    );
+    await act(async () => {});
+
+    // A prefetch lands a NEWER version of the same frame in the cache.
+    queryClient.setQueryData(['segmentation-results', 'img-1'], {
+      polygons: [],
+      updatedAt: '2026-11-30T11:00:00.000Z',
+    });
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+
+    await callOnSave();
+
+    expect(mockApiClient.updateSegmentationResults.mock.calls[0][4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: '2026-11-30T10:00:00.000Z' })
+    );
+  });
+
+  it('a 409 SEGMENTATION_STALE opens the stale-save dialog', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    });
+
+    await act(async () => {
+      await callOnSave().catch(() => undefined);
+    });
+
+    expect(
+      await screen.findByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
   });
 
   it('resolves on a successful save', async () => {
@@ -1239,7 +1318,10 @@ describe('microtubule type labels', () => {
     expect(mockApiClient.setTrackType).toHaveBeenCalledWith(
       'vid-1',
       ['track-9'],
-      'mt_type_brain'
+      'mt_type_brain',
+      // The frame on screen: the stamp mirrors this write locally, so the
+      // response's version report must reach the save precondition.
+      'img-1'
     );
     expect(mockEditor.updatePolygons).toHaveBeenCalledTimes(1);
   });

@@ -825,6 +825,14 @@ export default {
       selected: 'Vybráno: {{count}}',
     },
     resizeSidebar: 'Změnit šířku panelu',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Snímek se mezitím na serveru změnil',
+      body: 'Po otevření byl aktualizován – například doběhlo trackování nebo ho uložil někdo jiný. Uložením vaší verze byste tuto změnu přepsali, proto se nic neuložilo. Načtěte snímek znovu a pokračujte z jeho aktuálního stavu; neuložené úpravy tohoto snímku se zahodí.',
+      reload: 'Načíst snímek znovu',
+      keepEditing: 'Pokračovat v úpravách',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Mikrotubuly propagované do dalších snímků: {{count}}',

@@ -151,13 +151,48 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     expect(toastMock.success).toHaveBeenCalledTimes(1);
   });
 
+  it('both scopes hand the frame version report to onFrameVersion', async () => {
+    const report = { imageId: 'img-5', before: 'A', after: 'B' };
+    const onFrameVersion = vi.fn();
+    apiMock.deleteTrack.mockResolvedValue({
+      framesAffected: 2,
+      watchedFrame: report,
+    });
+    apiMock.deleteTrackFromFrame.mockResolvedValue({
+      removed: 1,
+      watchedFrame: report,
+    });
+    const { result } = setup({ onFrameVersion });
+
+    await act(async () => {
+      await result.current.deleteWholeTrack('poly-1');
+    });
+    // The whole-track route is asked about the frame on screen.
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
+    await act(async () => {
+      await result.current.deleteFromCurrentFrame('poly-1');
+    });
+    expect(onFrameVersion).toHaveBeenCalledTimes(2);
+    expect(onFrameVersion).toHaveBeenCalledWith(report);
+  });
+
   it('"all frames" calls the video-scoped route and never the frame one', async () => {
     const { result } = setup();
     await act(async () => {
       await result.current.deleteWholeTrack('poly-1');
     });
 
-    expect(apiMock.deleteTrack).toHaveBeenCalledWith('vid-1', 'mt_a1b2c3');
+    // Asked about the frame on screen, so the editor's save precondition can
+    // follow the write it is about to mirror locally.
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
     expect(apiMock.deleteTrackFromFrame).not.toHaveBeenCalled();
     expect(removeLocally).toHaveBeenCalledWith('poly-1', { silent: true });
   });
@@ -182,7 +217,11 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     await act(async () => {
       result.current.scopeDialog.onDeleteTrack();
     });
-    expect(apiMock.deleteTrack).toHaveBeenCalledWith('vid-1', 'mt_a1b2c3');
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
   });
 
   it('survives a reload that re-ids the polygon while the dialog is open', async () => {

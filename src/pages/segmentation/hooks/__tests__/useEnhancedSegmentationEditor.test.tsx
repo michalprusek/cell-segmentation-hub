@@ -96,7 +96,8 @@ vi.mock('@/lib/logger', () => ({
   },
 }));
 
-vi.mock('@/lib/errorUtils', () => ({
+vi.mock('@/lib/errorUtils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/errorUtils')>()),
   handleCancelledError: vi.fn(() => false),
 }));
 
@@ -1062,6 +1063,27 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(toast.success).not.toHaveBeenCalled();
       expect(toast.error).not.toHaveBeenCalled();
       expect(result.current.isSaving).toBe(false);
+    });
+
+    it('a stale save keeps the edits and leaves the message to the stale-save dialog', async () => {
+      const stale = {
+        isAxiosError: true,
+        response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+      };
+      const mockOnSave = vi.fn().mockRejectedValue(stale);
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onSave: mockOnSave })
+      );
+      act(() => result.current.updatePolygons([makePolygon('p2')]));
+
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.handleSave();
+      });
+
+      expect(saved).toBe(false);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it('saves successfully: onSave signature, clears unsaved flag, success toast', async () => {

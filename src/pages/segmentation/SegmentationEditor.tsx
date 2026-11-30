@@ -19,14 +19,20 @@ import { useSegmentationQueue } from '@/hooks/useSegmentationQueue';
 import { useCoordinatedAbortController } from '@/hooks/shared/useAbortController';
 import useDebounce from '@/hooks/useDebounce';
 import { polygonKey, type Polygon } from '@/lib/segmentation';
-import apiClient, { SegmentationPolygon } from '@/lib/api';
+import apiClient, {
+  SegmentationPolygon,
+  type WatchedFrameVersion,
+} from '@/lib/api';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/types';
 import { EditMode } from './types';
 import { neuriteSomaIds } from './utils/neuriteSomaIds';
 import { assignmentClickAction } from './utils/assignmentClick';
 import { logger } from '@/lib/logger';
-import { handleCancelledError } from '@/lib/errorUtils';
+import {
+  handleCancelledError,
+  isSegmentationStaleError,
+} from '@/lib/errorUtils';
 import { transformSegmentationPolygons } from './utils/transformSegmentationPolygons';
 import {
   resolveTargetTrackIds,
@@ -46,6 +52,7 @@ import SegmentationErrorBoundary from './components/SegmentationErrorBoundary';
 
 // Presentational render tree — pure component, all values threaded via props.
 import SegmentationEditorLayout from './components/SegmentationEditorLayout';
+import StaleSaveDialog from './components/StaleSaveDialog';
 import type { NeuriteColorMode } from './components/NeuriteAssignmentToggle';
 import { useMtTypeLabels } from './hooks/useMtTypeLabels';
 
@@ -164,6 +171,8 @@ const SegmentationEditor = () => {
   const {
     segmentationPolygons,
     polygonsImageId,
+    polygonsVersion,
+    adoptPolygonsVersion,
     setSegmentationPolygons,
     imageDimensions,
     setImageDimensions,
@@ -185,12 +194,17 @@ const SegmentationEditor = () => {
   // canvas — a plain length check misses same-count resegments.
   const [reloadNonce, setReloadNonce] = useState(0);
   const handleReloadedPolygons = useCallback(
-    (polys: SegmentationPolygon[] | null) => {
-      setSegmentationPolygons(polys);
+    (polys: SegmentationPolygon[] | null, version?: string | null) => {
+      setSegmentationPolygons(polys, version);
       setReloadNonce(n => n + 1);
     },
     [setSegmentationPolygons]
   );
+
+  // The frame whose save the server refused as built on a stale read (409
+  // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
+  // hook whose `onSave` sets it.
+  const [staleSaveImageId, setStaleSaveImageId] = useState<string | null>(null);
 
   // Use custom hook for segmentation reload logic
   const { isReloading, reloadSegmentation, cleanupReloadOperations } =
@@ -549,13 +563,32 @@ const SegmentationEditor = () => {
           };
         });
 
-        const updatedResult = await apiClient.updateSegmentationResults(
-          saveToImageId,
-          polygonData,
-          saveWidth,
-          saveHeight,
-          signal ? { signal } : undefined
-        );
+        // The save precondition: the server version the polygons on screen
+        // were hydrated from. Sent only for the frame those polygons belong
+        // to, and only when known — `undefined` sends none (today's
+        // behaviour), `null` asserts "this frame had no segmentation".
+        const expectedUpdatedAt =
+          saveToImageId === polygonsImageId ? polygonsVersion : undefined;
+        let updatedResult: Awaited<
+          ReturnType<typeof apiClient.updateSegmentationResults>
+        >;
+        try {
+          updatedResult = await apiClient.updateSegmentationResults(
+            saveToImageId,
+            polygonData,
+            saveWidth,
+            saveHeight,
+            {
+              ...(signal ? { signal } : {}),
+              ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+            }
+          );
+        } catch (saveError) {
+          if (isSegmentationStaleError(saveError)) {
+            setStaleSaveImageId(saveToImageId);
+          }
+          throw saveError;
+        }
         // A frame whose segmentation channel is ONE picture stamped onto the
         // whole container (`ChannelMeta.staticSource` — Denisa's single IRM
         // frame glued onto 300 fluorescence timepoints) has no per-frame
@@ -581,10 +614,14 @@ const SegmentationEditor = () => {
           polygons: updatedResult.polygons ?? [],
           imageWidth: saveWidth,
           imageHeight: saveHeight,
+          updatedAt: updatedResult.updatedAt,
         });
         // Only update UI state if we're saving the current image (not autosave for different image)
         if (saveToImageId === imageId) {
-          setSegmentationPolygons(updatedResult.polygons || []);
+          setSegmentationPolygons(
+            updatedResult.polygons || [],
+            updatedResult.updatedAt
+          );
           // Say so when the save went further than this frame — the whole
           // point of the feature is that no action was needed, which without
           // feedback is indistinguishable from nothing having happened.
@@ -1474,6 +1511,7 @@ const SegmentationEditor = () => {
     getPolygons: getEditorPolygons,
     removeLocally: handleDeletePolygonFromContextMenu,
     onServerMutation: evictVideoFrameSegmentationCaches,
+    onFrameVersion: adoptPolygonsVersion,
   });
 
   // Close the loop opened before the editor hook: scope-less delete gestures
@@ -1679,11 +1717,16 @@ const SegmentationEditor = () => {
           return;
         }
         try {
-          ({ framesAffected } = await apiClient.setTrackType(
+          let watchedFrame: WatchedFrameVersion | undefined;
+          ({ framesAffected, watchedFrame } = await apiClient.setTrackType(
             videoId,
             trackIds,
-            mtType
+            mtType,
+            imageId
           ));
+          // The stamp below mirrors this write locally; follow its version so
+          // the next save is not refused for a change the editor made itself.
+          if (watchedFrame) adoptPolygonsVersion(watchedFrame);
           evictVideoFrameSegmentationCaches();
         } catch (error) {
           logger.error('Failed to set microtubule type', error);
@@ -1760,7 +1803,13 @@ const SegmentationEditor = () => {
 
       toast.success(t('microtubule.type.updated'));
     },
-    [video.container, evictVideoFrameSegmentationCaches, t]
+    [
+      video.container,
+      evictVideoFrameSegmentationCaches,
+      adoptPolygonsVersion,
+      imageId,
+      t,
+    ]
   );
 
   // Delete a label: the backend nulls every `mtType` reference to it, so evict
@@ -2242,6 +2291,19 @@ const SegmentationEditor = () => {
         resegmentMergesChannels={modelMergesChannels(selectedModel)}
         handleResegmentCurrentFrame={handleResegmentCurrentFrame}
         t={t}
+      />
+      <StaleSaveDialog
+        open={staleSaveImageId !== null && staleSaveImageId === imageId}
+        onOpenChange={open => {
+          if (!open) setStaleSaveImageId(null);
+        }}
+        isReloading={isReloading}
+        onReload={async () => {
+          // Throws the local edits away: the reload re-seeds the editor's
+          // history and clears its unsaved flag from the server's frame.
+          await reloadSegmentation();
+          setStaleSaveImageId(null);
+        }}
       />
     </SegmentationErrorBoundary>
   );

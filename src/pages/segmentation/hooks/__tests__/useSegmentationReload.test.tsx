@@ -138,6 +138,7 @@ describe('useSegmentationReload', () => {
         polygons: mockPolygons,
         imageWidth: mockDimensions.width,
         imageHeight: mockDimensions.height,
+        updatedAt: '2026-11-30T10:00:00.000Z',
       });
 
       const { result } = renderReload({
@@ -156,7 +157,12 @@ describe('useSegmentationReload', () => {
 
       expect(success).toBe(true);
       expect(result.current.isReloading).toBe(false);
-      expect(onPolygonsLoaded).toHaveBeenCalledWith(mockPolygons);
+      // The version rides along: it is the editor's save precondition after
+      // this reload.
+      expect(onPolygonsLoaded).toHaveBeenCalledWith(
+        mockPolygons,
+        '2026-11-30T10:00:00.000Z'
+      );
       expect(onDimensionsUpdated).toHaveBeenCalledWith(mockDimensions);
     });
 
@@ -174,7 +180,7 @@ describe('useSegmentationReload', () => {
       );
 
       expect(success).toBe(true);
-      expect(onPolygonsLoaded).toHaveBeenCalledWith(null);
+      expect(onPolygonsLoaded).toHaveBeenCalledWith(null, undefined);
     });
 
     it('updates dimensions only when the response carries them', async () => {
@@ -195,7 +201,7 @@ describe('useSegmentationReload', () => {
         await result.current.reloadSegmentation();
       });
 
-      expect(onPolygonsLoaded).toHaveBeenCalledWith(mockPolygons);
+      expect(onPolygonsLoaded).toHaveBeenCalledWith(mockPolygons, undefined);
       expect(onDimensionsUpdated).not.toHaveBeenCalled();
     });
 
@@ -245,7 +251,10 @@ describe('useSegmentationReload', () => {
       await waitFor(
         () => {
           expect(apiClient.getSegmentationResults).toHaveBeenCalledTimes(3);
-          expect(onPolygonsLoaded).toHaveBeenCalledWith(mockPolygons);
+          expect(onPolygonsLoaded).toHaveBeenCalledWith(
+            mockPolygons,
+            undefined
+          );
         },
         { timeout: 1000 }
       );

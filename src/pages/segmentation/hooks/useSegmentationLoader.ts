@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import apiClient, { type SegmentationPolygon } from '@/lib/api';
+import apiClient, {
+  type SegmentationPolygon,
+  type WatchedFrameVersion,
+} from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { handleCancelledError } from '@/lib/errorUtils';
 import { toast } from 'sonner';
@@ -43,7 +46,21 @@ interface UseSegmentationLoaderResult {
    *  updater function — a caller-supplied updater would have to reproduce the
    *  stamp, and nothing needs one. (It uses an updater internally, to keep the
    *  no-op bail-out; see the implementation.) */
-  setSegmentationPolygons: (polygons: SegmentationPolygon[] | null) => void;
+  setSegmentationPolygons: (
+    polygons: SegmentationPolygon[] | null,
+    version?: string | null
+  ) => void;
+  /** The server `updatedAt` the polygons on screen were hydrated from — what
+   *  the next save sends as its precondition. `null` = the server said there
+   *  is no segmentation; `undefined` = unknown (no precondition is sent).
+   *  Captured WITH the polygons, never read from the cache at save time: the
+   *  frame-window prefetch can refresh the cache entry while the editor still
+   *  shows the older polygons. */
+  polygonsVersion: string | null | undefined;
+  /** Follow a server write the editor mirrored locally (a track op on this
+   *  frame): adopt `after` only when `before` is the version held, so a frame
+   *  that had already moved under the editor still fails its next save. */
+  adoptPolygonsVersion: (report: WatchedFrameVersion) => void;
   imageDimensions: { width: number; height: number } | null;
   setImageDimensions: React.Dispatch<
     React.SetStateAction<{ width: number; height: number } | null>
@@ -85,9 +102,11 @@ export function useSegmentationLoader({
   const [loadedSegmentation, setLoadedSegmentation] = useState<{
     imageId: string | undefined;
     polygons: SegmentationPolygon[] | null;
-  }>({ imageId: undefined, polygons: null });
+    version: string | null | undefined;
+  }>({ imageId: undefined, polygons: null, version: undefined });
   const segmentationPolygons = loadedSegmentation.polygons;
   const polygonsImageId = loadedSegmentation.imageId;
+  const polygonsVersion = loadedSegmentation.version;
   // Stamps with the frame the loader is currently working on, which every
   // caller means: the load path writes results for the frame it just read, and
   // the save/reload paths write results for the frame on screen.
@@ -102,15 +121,42 @@ export function useSegmentationLoader({
   // this guard was added). Compare both fields and hand back the same object
   // when neither moved.
   const setSegmentationPolygons = useCallback(
-    (polygons: SegmentationPolygon[] | null) => {
+    (polygons: SegmentationPolygon[] | null, version?: string | null) => {
       setLoadedSegmentation(prev =>
-        prev.polygons === polygons && prev.imageId === currentImageIdRef.current
+        prev.polygons === polygons &&
+        prev.imageId === currentImageIdRef.current &&
+        prev.version === version
           ? prev
-          : { imageId: currentImageIdRef.current, polygons }
+          : { imageId: currentImageIdRef.current, polygons, version }
       );
     },
     [currentImageIdRef]
   );
+  // The load effect's opening clear. For the SAME frame it keeps the held
+  // version: clearing what is on screen does not change what the server holds,
+  // and resetting it would make every re-run of the effect a state change — the
+  // 404 path sets `null`, a reset sets `undefined`, and the two would alternate
+  // for as long as the effect re-runs (observed under a test `t` that is new
+  // on every render).
+  const clearSegmentationPolygons = useCallback(() => {
+    setLoadedSegmentation(prev => {
+      if (prev.imageId !== currentImageIdRef.current) {
+        return {
+          imageId: currentImageIdRef.current,
+          polygons: null,
+          version: undefined,
+        };
+      }
+      return prev.polygons === null ? prev : { ...prev, polygons: null };
+    });
+  }, [currentImageIdRef]);
+  const adoptPolygonsVersion = useCallback((report: WatchedFrameVersion) => {
+    setLoadedSegmentation(prev =>
+      prev.imageId === report.imageId && prev.version === report.before
+        ? { ...prev, version: report.after }
+        : prev
+    );
+  }, []);
   const [imageDimensions, setImageDimensions] = useState<{
     width: number;
     height: number;
@@ -148,7 +194,7 @@ export function useSegmentationLoader({
       const signal = getSignal('main-loading');
 
       // Immediately clear polygons when switching images to prevent showing old data
-      setSegmentationPolygons(null);
+      clearSegmentationPolygons();
       // Dimensions belong to the IMAGE, so they are cleared only when it
       // changes; every branch below still overwrites them with a better
       // source (segmentation data, then the project row) when it has one.
@@ -213,7 +259,7 @@ export function useSegmentationLoader({
             height: selectedImage.height,
           });
         }
-        setSegmentationPolygons(cached.polygons);
+        setSegmentationPolygons(cached.polygons, cached.updatedAt);
         return;
       }
 
@@ -252,17 +298,22 @@ export function useSegmentationLoader({
             { imageId }
           );
         }
+        // `null` from the client is the 404: a known absence, which a later
+        // save must be able to assert ("I loaded no segmentation").
+        const fetchedVersion =
+          segmentationData === null ? null : segmentationData?.updatedAt;
         setCachedSegmentationPolygons(queryClient, imageId, {
           polygons: segmentationData?.polygons ?? null,
           imageWidth: segmentationData?.imageWidth,
           imageHeight: segmentationData?.imageHeight,
+          updatedAt: fetchedVersion,
         });
 
         // Handle empty or null segmentation gracefully
         if (!segmentationData || !segmentationData.polygons) {
           logger.debug('No segmentation data found for image:', imageId);
           if (isMounted && imageId === currentImageIdRef.current) {
-            setSegmentationPolygons(null);
+            setSegmentationPolygons(null, fetchedVersion);
           }
 
           // Still try to set image dimensions from project data if available
@@ -334,7 +385,7 @@ export function useSegmentationLoader({
 
         // Final check before setting state
         if (isMounted && imageId === currentImageIdRef.current) {
-          setSegmentationPolygons(polygons);
+          setSegmentationPolygons(polygons, segmentationData.updatedAt);
         }
       } catch (error: unknown) {
         // Handle cancellation gracefully - don't show errors for cancelled requests
@@ -354,7 +405,7 @@ export function useSegmentationLoader({
               404
           ) {
             logger.debug('No segmentation found for image (404):', imageId);
-            setSegmentationPolygons(null);
+            setSegmentationPolygons(null, null);
           } else {
             toast.error(t('toast.operationFailed'));
             setSegmentationPolygons(null);
@@ -426,6 +477,8 @@ export function useSegmentationLoader({
   return {
     segmentationPolygons,
     setSegmentationPolygons,
+    polygonsVersion,
+    adoptPolygonsVersion,
     polygonsImageId,
     imageDimensions,
     setImageDimensions,

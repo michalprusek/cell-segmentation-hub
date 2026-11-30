@@ -988,6 +988,14 @@ export default {
       selected: '{{count}} sélectionné(s)',
     },
     resizeSidebar: 'Redimensionner le panneau',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Cette image a changé sur le serveur',
+      body: 'Elle a été mise à jour après son ouverture — par exemple, un suivi s’est terminé ou quelqu’un d’autre l’a enregistrée. Enregistrer votre version écraserait ce changement ; rien n’a donc été enregistré. Rechargez l’image pour reprendre à partir de son état actuel ; vos modifications non enregistrées sur cette image seront perdues.',
+      reload: 'Recharger l’image',
+      keepEditing: 'Continuer à modifier',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtubules propagés vers les images suivantes : {{count}}',

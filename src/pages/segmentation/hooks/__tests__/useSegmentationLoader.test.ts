@@ -332,4 +332,89 @@ describe('useSegmentationLoader', () => {
 
     expect(result.current.segmentationPolygons).toEqual(newPolys);
   });
+
+  // ─── the save precondition's version token ────────────────────────────────
+  //
+  // `polygonsVersion` is the server `updatedAt` the polygons on screen were
+  // hydrated from — what the next save sends as `expectedUpdatedAt`. It is
+  // captured WITH the polygons, never read from the cache at save time: a
+  // background prefetch can refresh the cache entry while the editor still
+  // shows the older polygons.
+
+  it('stores the version a cache hit was hydrated with', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A' });
+    // Hoisted: params built inside the callback are new on every render,
+    // which re-runs the load effect for ever.
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+  });
+
+  it('stores the fetched updatedAt', async () => {
+    mockGetSegmentationResults.mockResolvedValue({
+      polygons: [],
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: 'B',
+    });
+    // Hoisted: params built inside the callback are new on every render,
+    // which re-runs the load effect for ever.
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('B'));
+    expect(mockSetCached).toHaveBeenCalledWith(
+      expect.anything(),
+      'img-1',
+      expect.objectContaining({ updatedAt: 'B' })
+    );
+  });
+
+  it('a 404 fetch is a known absence: version null', async () => {
+    mockGetSegmentationResults.mockResolvedValue(null);
+    // Hoisted: params built inside the callback are new on every render,
+    // which re-runs the load effect for ever.
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+  });
+
+  it('adoptPolygonsVersion adopts `after` only when `before` is the held version', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A' });
+    // Hoisted: params built inside the callback are new on every render,
+    // which re-runs the load effect for ever.
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    // A report for a frame that had already moved under the editor: ignored.
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-1',
+        before: 'X',
+        after: 'Y',
+      })
+    );
+    expect(result.current.polygonsVersion).toBe('A');
+
+    // A report for another frame: ignored.
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-2',
+        before: 'A',
+        after: 'Z',
+      })
+    );
+    expect(result.current.polygonsVersion).toBe('A');
+
+    // Our frame, moved from exactly the version we hold: adopted.
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-1',
+        before: 'A',
+        after: 'C',
+      })
+    );
+    expect(result.current.polygonsVersion).toBe('C');
+  });
 });

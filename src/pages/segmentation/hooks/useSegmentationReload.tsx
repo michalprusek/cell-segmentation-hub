@@ -10,7 +10,12 @@ import { setCachedSegmentationPolygons } from './segmentationPolygonCache';
 interface UseSegmentationReloadProps {
   projectId?: string;
   imageId?: string;
-  onPolygonsLoaded?: (polygons: SegmentationPolygon[] | null) => void;
+  /** `version` is the server `updatedAt` the polygons were read at — the
+   *  editor's save precondition after this reload. */
+  onPolygonsLoaded?: (
+    polygons: SegmentationPolygon[] | null,
+    version?: string | null
+  ) => void;
   onDimensionsUpdated?: (dimensions: { width: number; height: number }) => void;
   maxRetries?: number;
 }
@@ -103,6 +108,7 @@ export function useSegmentationReload({
       polygons: SegmentationPolygon[] | null;
       imageWidth?: number;
       imageHeight?: number;
+      updatedAt?: string | null;
     } | null> => {
       const result = await retryWithBackoff(
         async () => {
@@ -117,13 +123,16 @@ export function useSegmentationReload({
 
           if (!data || !data.polygons) {
             logger.debug('No segmentation data found:', imageId);
-            return { polygons: null };
+            // No row (404) is a known absence; a row without polygons keeps
+            // its own version.
+            return { polygons: null, updatedAt: data ? data.updatedAt : null };
           }
 
           return {
             polygons: data.polygons,
             imageWidth: data.imageWidth,
             imageHeight: data.imageHeight,
+            updatedAt: data.updatedAt,
           };
         },
         {
@@ -198,6 +207,7 @@ export function useSegmentationReload({
       polygons: SegmentationPolygon[] | null;
       imageWidth?: number;
       imageHeight?: number;
+      updatedAt?: string | null;
     }) => {
       // Update dimensions if available
       if (data.imageWidth && data.imageHeight && onDimensionsUpdated) {
@@ -219,7 +229,7 @@ export function useSegmentationReload({
             polygonCount: data.polygons.length,
           });
         }
-        onPolygonsLoaded(data.polygons);
+        onPolygonsLoaded(data.polygons, data.updatedAt);
       }
 
       // Keep the shared React Query cache in sync with the freshly-reloaded
@@ -233,6 +243,7 @@ export function useSegmentationReload({
           polygons: data.polygons,
           imageWidth: data.imageWidth,
           imageHeight: data.imageHeight,
+          updatedAt: data.updatedAt,
         });
       }
     },
