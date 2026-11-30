@@ -151,6 +151,15 @@ const _rerunRequested = new Set<string>();
 const _consecutiveReruns = new Map<string, number>();
 export const MAX_CONSECUTIVE_TRACKER_RERUNS = 3;
 
+/** Back-off before retrying a recovery pass whose ML call FAILED. A skip is
+ *  retried at once (the frames simply moved); a failure usually means the ML
+ *  service is restarting or saturated, and an immediate retry would burn the
+ *  whole cap in under a second. */
+export const TRACKER_RECOVERY_RETRY_DELAY_MS = 30_000;
+
+/** Re-runs that wait for the back-off (see above). */
+const _rerunDelayed = new Set<string>();
+
 export async function runTrackingForContainer(
   containerId: string
 ): Promise<void> {
@@ -193,8 +202,16 @@ export async function runTrackingForContainer(
         'TrackerService'
       );
     }
-    const { skippedFrames, failed } =
-      await _runTrackingForContainerInner(containerId);
+    let outcome: { skippedFrames: number; failed?: boolean };
+    try {
+      outcome = await _runTrackingForContainerInner(containerId);
+    } catch (err) {
+      // Whatever the reason, this pass is over: a counter left behind would
+      // make a later, unrelated first pass look like a recovery.
+      _consecutiveReruns.delete(containerId);
+      throw err;
+    }
+    const { skippedFrames, failed } = outcome;
     // A RECOVERY pass (one a previous pass's skip requested) that failed has
     // not converged anything: the video still has mixed trackIds, so the
     // request stands, retried within the same cap. A failed FIRST pass keeps
@@ -207,10 +224,15 @@ export async function runTrackingForContainer(
       if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
         _consecutiveReruns.set(containerId, done + 1);
         _rerunRequested.add(containerId);
+        if (failed) {
+          _rerunDelayed.add(containerId);
+        }
       } else {
         _consecutiveReruns.delete(containerId);
         logger.warn(
-          `Tracker: ${containerId} still had ${skippedFrames} frame(s) changing under it after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; leaving them with their previous trackIds until the next tracking trigger`,
+          failed
+            ? `Tracker: ${containerId} recovery still failing at the ML after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; its frames keep mixed trackIds until the next tracking trigger`
+            : `Tracker: ${containerId} still had ${skippedFrames} frame(s) changing under it after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; leaving them with their previous trackIds until the next tracking trigger`,
           'TrackerService'
         );
       }
@@ -222,11 +244,22 @@ export async function runTrackingForContainer(
   // re-mints every trackId anyway, so re-running costs time, not identity; it
   // converges because a pass that skips nothing requests nothing.
   if (_rerunRequested.delete(containerId)) {
-    logger.info(
-      `Tracker: re-running ${containerId} — a frame changed during the pass`,
-      'TrackerService'
-    );
-    scheduleTrackingForContainer(containerId);
+    if (_rerunDelayed.delete(containerId)) {
+      logger.info(
+        `Tracker: recovery pass for ${containerId} failed; retrying in ${TRACKER_RECOVERY_RETRY_DELAY_MS / 1000} s`,
+        'TrackerService'
+      );
+      setTimeout(
+        () => scheduleTrackingForContainer(containerId),
+        TRACKER_RECOVERY_RETRY_DELAY_MS
+      ).unref?.();
+    } else {
+      logger.info(
+        `Tracker: re-running ${containerId} — a frame changed during the pass`,
+        'TrackerService'
+      );
+      scheduleTrackingForContainer(containerId);
+    }
   }
 }
 

@@ -65,7 +65,10 @@ vi.mock('../../../utils/logger', () => ({
   },
 }));
 
-import { runTrackingForContainer } from '../trackerService';
+import {
+  runTrackingForContainer,
+  TRACKER_RECOVERY_RETRY_DELAY_MS,
+} from '../trackerService';
 
 describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
   beforeEach(() => {
@@ -714,29 +717,89 @@ describe('trackerService: a frame saved during the pass', () => {
   // A recovery pass exists because the previous pass left the video with
   // mixed trackIds. If ITS ML call fails, that is not convergence: the
   // recovery request stands and is retried within the same cap.
-  it('a recovery pass whose ML call fails is retried, not taken as converged', async () => {
-    let call = 0;
-    axiosPostMock.mockImplementation(async () => {
-      call += 1;
-      if (call === 2) throw new Error('ML down');
-      return {
-        data: {
-          assignments: {
-            '0::p': `track-${call}`,
-            '1::p': `track-${call}`,
-            '2::p': `track-${call}`,
+  // A recovery pass exists because the previous pass left the video with
+  // mixed trackIds. If ITS ML call fails, that is not convergence: the
+  // request stands, retried within the same cap — after a back-off, or an ML
+  // that is restarting would burn every retry in under a second.
+  it('a recovery pass whose ML call fails is retried after a back-off, not taken as converged', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `track-${call}`,
+              '1::p': `track-${call}`,
+              '2::p': `track-${call}`,
+            },
           },
-        },
-      };
-    });
-    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
-      count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
-    }));
+        };
+      });
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
+      }));
 
-    await runTrackingForContainer('vid-recovery-fails');
-    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(3));
-    await new Promise(r => setTimeout(r, 20));
-    expect(axiosPostMock).toHaveBeenCalledTimes(3);
+      await runTrackingForContainer('vid-recovery-fails');
+      // The immediate recovery pass runs (and fails).
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+      // Nothing more until the back-off has passed...
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS - 1);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+      // ...then it is retried, converges, and stops.
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A recovery pass that THROWS (a write-back error) must not leave the
+  // re-run counter behind: a later, unrelated first pass whose ML call fails
+  // would otherwise be taken for a recovery and retried.
+  it('a pass that throws resets the re-run counter', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 3) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `t${call}`,
+              '1::p': `t${call}`,
+              '2::p': `t${call}`,
+            },
+          },
+        };
+      });
+      // Pass 1 skips seg-1 (recovery requested); pass 2's write-back throws.
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => {
+        if (call === 2) throw new Error('disk full');
+        return { count: call === 1 && args.where.id === 'seg-1' ? 0 : 1 };
+      });
+      await runTrackingForContainer('vid-throws');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+
+      // A fresh, unrelated trigger whose ML call fails is a FIRST pass: no
+      // retry, not even after the back-off. A leaked counter would make it a
+      // "recovery" and retry it 30 s later.
+      await runTrackingForContainer('vid-throws');
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a pass with nothing skipped does not run again', async () => {

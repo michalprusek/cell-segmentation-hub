@@ -1755,6 +1755,37 @@ describe('track ops are compare-and-set', () => {
     );
   });
 
+  it('writes in ascending frameIndex whatever order the frames were read in', async () => {
+    prismaMock.image.findMany.mockResolvedValue([
+      {
+        id: 'f9',
+        frameIndex: 9,
+        segmentation: { ...seg('9', [line('t1')]), updatedAt: READ },
+      },
+      {
+        id: 'f3',
+        frameIndex: 3,
+        segmentation: { ...seg('3', [line('t1')]), updatedAt: READ },
+      },
+    ]);
+    await service.deleteTrackAcrossVideo('vid', 't1', 'user');
+    expect(
+      tx.segmentation.updateMany.mock.calls.map((c: any) => c[0].where.id)
+    ).toEqual(['seg-3', 'seg-9']);
+  });
+
+  it('a track op that loses a deadlock or write conflict (P2034) is a conflict', async () => {
+    prismaMock.$transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('deadlock', {
+        code: 'P2034',
+        clientVersion: 'test',
+      })
+    );
+    await expect(
+      service.setTrackTypeAcrossVideo('vid', ['t1'], 'x', 'user')
+    ).rejects.toBeInstanceOf(SegmentationConflictError);
+  });
+
   it('deleteTrackFromFrame is a conflict when the frame moved', async () => {
     prismaMock.segmentation.findUnique.mockResolvedValue({
       ...seg('f1', [line('t1'), line('t2')]),
