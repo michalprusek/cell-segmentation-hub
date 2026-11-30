@@ -1376,6 +1376,30 @@ describe('updateSegmentationResults: save precondition', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
+  // `null` means "I hold no polygons". A row the queue created with nothing
+  // in it (a frame segmented to `[]`) is not something the client failed to
+  // see, so writing over it is safe; refusing would be a false conflict on
+  // every empty frame.
+  it('null expected against a row with no polygons still writes', async () => {
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      id: 'seg-f1',
+      polygons: '[]',
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: STORED,
+    });
+    await expect(
+      service.updateSegmentationResults(
+        'f1',
+        payload(),
+        'user',
+        undefined,
+        undefined,
+        null
+      )
+    ).resolves.toBeDefined();
+  });
+
   it('a string expected with no row conflicts', async () => {
     prismaMock.segmentation.findUnique.mockResolvedValue(null);
     await expect(

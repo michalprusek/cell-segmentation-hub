@@ -2003,9 +2003,15 @@ export class SegmentationService {
     // `updatedAt` read HERE, which also closes the read → write window for a
     // caller that sends no precondition at all.
     if (expectedUpdatedAt !== undefined) {
+      // `null` = "I hold no polygons": stale only if the stored row HAS some
+      // (a row the queue wrote as `[]` hides nothing from the client).
       const stale =
         expectedUpdatedAt === null
-          ? existingSegmentation !== null
+          ? existingSegmentation !== null &&
+            parsePolygonsJsonForDiff(existingSegmentation.polygons, {
+              currentImageId: imageId,
+              parentVideoId: image.parentVideoId,
+            }).length > 0
           : existingSegmentation === null ||
             existingSegmentation.updatedAt.getTime() !==
               new Date(expectedUpdatedAt).getTime();

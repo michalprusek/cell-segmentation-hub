@@ -220,6 +220,14 @@ export function useSegmentationLoader({
             status: selectedImage?.segmentationStatus,
           }
         );
+        // The canvas holds nothing from the server, so the next save must say
+        // so (`null`), never inherit a version from before — that version
+        // would certify tracked polylines this empty canvas does not have, and
+        // the server would read their absence as deleting them from every
+        // frame (a status flip to `processing` mid-resegment reaches here).
+        if (isMounted && imageId === currentImageIdRef.current) {
+          setSegmentationPolygons(null, null);
+        }
 
         // Set image dimensions from project data if available
         if (selectedImage?.width && selectedImage?.height) {
@@ -408,7 +416,9 @@ export function useSegmentationLoader({
             setSegmentationPolygons(null, null);
           } else {
             toast.error(t('toast.operationFailed'));
-            setSegmentationPolygons(null);
+            // Nothing loaded: the save must not claim a version (see the
+            // no-fetch branch above).
+            setSegmentationPolygons(null, null);
           }
         }
       }

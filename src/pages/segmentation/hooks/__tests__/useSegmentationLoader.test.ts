@@ -417,4 +417,52 @@ describe('useSegmentationLoader', () => {
     );
     expect(result.current.polygonsVersion).toBe('C');
   });
+
+  // Every load that ends WITHOUT server polygons on screen must say so: the
+  // editor then holds nothing, and its save must not carry a version that
+  // certifies polygons it does not have. Keeping the old version here let an
+  // empty canvas save "as of" a version whose tracked polylines it lacked —
+  // which the server reads as deleting them from every frame.
+
+  it('a frame the loader does not fetch holds no polygons: version null', async () => {
+    const params = makeParams({
+      selectedImage: { segmentationStatus: 'queued', width: 800, height: 600 },
+    } as any);
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+    expect(mockGetSegmentationResults).not.toHaveBeenCalled();
+  });
+
+  it('a status flip to processing after hydrating drops the old version', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A' });
+    const segmented = makeParams();
+    const processing = {
+      ...segmented,
+      selectedImage: {
+        segmentationStatus: 'processing',
+        width: 800,
+        height: 600,
+      },
+    };
+    let params = segmented;
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params as any)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    params = processing as any;
+    rerender();
+
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+  });
+
+  it('a failed load holds no polygons: version null', async () => {
+    mockGetSegmentationResults.mockRejectedValue(
+      Object.assign(new Error('boom'), { response: { status: 500 } })
+    );
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+  });
 });

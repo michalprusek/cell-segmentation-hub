@@ -753,9 +753,10 @@ const SegmentationEditor = () => {
         imageId: debouncedLastUpdate.imageId,
         status: debouncedLastUpdate.status,
       });
-      // Only update if we're still on the same image
+      // Only update if we're still on the same image. `null` version: the
+      // canvas now holds nothing, and a save must not claim otherwise.
       if (imageId === currentImageIdRef.current) {
-        setSegmentationPolygons(null);
+        setSegmentationPolygons(null, null);
       }
     }
   }, [
