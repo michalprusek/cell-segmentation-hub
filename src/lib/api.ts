@@ -222,6 +222,9 @@ export interface SegmentationResultData {
    *  "every frame of the container" would be a claim about rows it never
    *  touched. Absent on every other response. */
   staticShare?: { frameIds: string[] };
+  /** The sibling frames a propagated rename / reclassify / track delete
+   *  rewrote; their cached copies are stale (see the editor's onSave). */
+  propagated?: { frameIds: string[] };
 }
 
 export interface SegmentationResult {
@@ -2068,6 +2071,7 @@ class ApiClient {
         // channel's frames; leaving it undefined otherwise is what lets the
         // caller test it as a plain truthiness check.
         ...(data.staticShare ? { staticShare: data.staticShare } : {}),
+        ...(data.propagated ? { propagated: data.propagated } : {}),
       };
       return result;
     }

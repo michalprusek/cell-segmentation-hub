@@ -291,6 +291,9 @@ export class SegmentationConflictError extends Error {
  *  compare-and-set — a sibling the tracker rewrote in between must not be
  *  overwritten with polygons derived from its older state. */
 export interface SiblingWrite {
+  /** The sibling frame's image id — reported back so the editor can evict
+   *  its cached copy, whose version this write moves. */
+  imageId: string;
   segmentationId: string;
   readUpdatedAt: Date;
   polygonsJson: string;
@@ -1977,6 +1980,11 @@ export class SegmentationService {
      *  and telling the editor those rows are now `segmented` would send its
      *  loader after segmentation that does not exist. */
     staticShare?: { frameIds: string[] };
+    /** Present ONLY when a rename / reclassify / delete-by-track propagated
+     *  onto sibling frames: the frames it rewrote. Their cached copies hold
+     *  the version from before this save, and the editor's next save on one
+     *  of them would otherwise be refused as stale. */
+    propagated?: { frameIds: string[] };
   }> {
     // Verify image ownership
     const image = await this.imageService.getImageById(imageId, userId);
@@ -2227,6 +2235,9 @@ export class SegmentationService {
         createdAt: updated.createdAt,
         updatedAt: updated.updatedAt,
         ...(staticShare ? { staticShare } : {}),
+        ...(siblingUpdateOps.length > 0
+          ? { propagated: { frameIds: siblingUpdateOps.map(op => op.imageId) } }
+          : {}),
       };
     } else {
       // Create new segmentation record.
@@ -3011,6 +3022,7 @@ export class SegmentationService {
 
       if (mutated) {
         ops.push({
+          imageId: sib.id,
           segmentationId: sib.segmentation.id,
           readUpdatedAt: sib.segmentation.updatedAt,
           polygonsJson: JSON.stringify(updatedPolys),

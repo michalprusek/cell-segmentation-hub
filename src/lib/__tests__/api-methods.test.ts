@@ -805,6 +805,14 @@ describe('segmentation', () => {
     );
   });
 
+  it('updateSegmentationResults — passes the propagated frame ids through', async () => {
+    mockAxiosInstance.put.mockResolvedValue(
+      ok({ polygons: [], propagated: { frameIds: ['f2', 'f3'] } })
+    );
+    const res = await c().updateSegmentationResults('image1', []);
+    expect(res.propagated).toEqual({ frameIds: ['f2', 'f3'] });
+  });
+
   it('updateSegmentationResults — sends a null expectedUpdatedAt as null', async () => {
     mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
     await c().updateSegmentationResults('image1', [], undefined, undefined, {

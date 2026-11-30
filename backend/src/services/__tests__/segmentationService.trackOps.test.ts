@@ -1360,6 +1360,9 @@ describe('updateSegmentationResults: save precondition', () => {
       tx.segmentation.updateMany.mock.calls[1][0].data.polygons
     );
     expect(siblingPolys.map((p: any) => p.trackId)).toEqual(['u1']);
+    // ...and the response names the frames it rewrote, so the editor can
+    // evict exactly those cached copies (their stored version moved).
+    expect(res.propagated).toEqual({ frameIds: ['f2'] });
   });
 
   it('null expected with an existing row conflicts', async () => {

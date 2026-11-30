@@ -1518,6 +1518,22 @@ describe('static-channel share on save', () => {
     );
   });
 
+  // A save that renames / deletes a track rewrites the sibling frames that
+  // carry it. Their cached copies (frame-window prefetch) still hold the OLD
+  // version, so the next save on one of them would be refused as stale for a
+  // change this very editor made. Evict exactly the frames the server wrote.
+  it('evicts the sibling frames a propagated track op rewrote', async () => {
+    mockApiClient.updateSegmentationResults.mockResolvedValue({
+      polygons: [],
+      propagated: { frameIds: ['f2'] },
+    });
+    const removeQueries = renderWithFrames();
+
+    await save('img-1');
+
+    expect(evictedFrames(removeQueries)).toEqual(['f2']);
+  });
+
   it('leaves a frame the server did NOT write alone', async () => {
     // Same save, partial coverage: only f3 was rewritten. Marking f2 segmented
     // would send the loader after a segmentation row that does not exist.

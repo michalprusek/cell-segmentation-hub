@@ -604,6 +604,15 @@ const SegmentationEditor = () => {
         if (sharedFrameIds.length > 0) {
           staticShareEffectRef.current(saveToImageId, sharedFrameIds);
         }
+        // A rename / reclassify / track delete this save propagated rewrote
+        // those sibling frames, so their cached copies now carry a stale
+        // version: the next save on one of them would be refused for a change
+        // this editor made. Evict exactly those (they refetch on arrival).
+        for (const frameId of updatedResult.propagated?.frameIds ?? []) {
+          queryClient.removeQueries({
+            queryKey: segmentationPolygonsQueryKey(frameId),
+          });
+        }
 
         // Keep the shared React Query cache in sync with the just-saved
         // server state. The editor's load path serves cache-first
