@@ -184,6 +184,26 @@ export interface SegmentationPolygon {
   somaId?: string;
 }
 
+/** What a propagate to other images can do to one of them (see the server's
+ *  `PropagateTargetResult`). */
+const PROPAGATE_OUTCOMES = [
+  'changed',
+  'unchanged',
+  'size_differs',
+  'busy',
+  'unreadable',
+  'conflict',
+] as const;
+
+export interface PropagateTargetResult {
+  targetId: string;
+  outcome: (typeof PROPAGATE_OUTCOMES)[number];
+  /** The rows written: the picture itself, or the frames of a video. */
+  changedImageIds: string[];
+  /** Frames of a video left alone (another size, or unreadable). */
+  skippedFrames: number;
+}
+
 /** What a track op did to the frame the editor shows: the server version it
  *  read and the one it wrote (ISO strings). The editor adopts `after` as its
  *  save precondition only when `before` is the version it holds. */
@@ -2217,6 +2237,53 @@ class ApiClient {
         framesChanged: r.framesChanged as number,
         framesUnchanged: r.framesUnchanged as number,
         framesSkipped: r.framesSkipped as number,
+      };
+    });
+  }
+
+  /**
+   * Propagate microtubules to OTHER images of the project (pictures, or videos:
+   * every frame), for files that are not frames of one video. Every polyline
+   * carries its `trackId`, so the same request sent twice overwrites its own
+   * copies instead of adding a second set.
+   *
+   * One well-formed result per target, or an error: the caller tells the user
+   * which images took them, and a missing entry would read as "all of them".
+   */
+  async propagateTracksToImages(
+    imageId: string,
+    targetIds: string[],
+    polylines: Array<{
+      trackId: string;
+      instanceId?: string | null;
+      name?: string | null;
+      mtType?: string | null;
+      geometry?: 'polygon' | 'polyline';
+      points: Array<{ x: number; y: number }>;
+    }>
+  ): Promise<PropagateTargetResult[]> {
+    const response = await this.instance.post(
+      `/segmentation/images/${imageId}/tracks/propagate-to-images`,
+      { targetIds, polylines }
+    );
+    const targets = this.extractData(response)?.targets;
+    if (!Array.isArray(targets) || targets.length !== targetIds.length) {
+      throw new Error('Propagate reply does not match the request');
+    }
+    return targets.map(target => {
+      if (
+        !targetIds.includes(target?.targetId) ||
+        !PROPAGATE_OUTCOMES.includes(target.outcome) ||
+        !Array.isArray(target.changedImageIds) ||
+        typeof target.skippedFrames !== 'number'
+      ) {
+        throw new Error('Propagate reply does not match the request');
+      }
+      return {
+        targetId: target.targetId,
+        outcome: target.outcome,
+        changedImageIds: target.changedImageIds,
+        skippedFrames: target.skippedFrames,
       };
     });
   }

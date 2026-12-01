@@ -1289,6 +1289,56 @@ describe('segmentation', () => {
       ).rejects.toThrow('does not match');
     }
   );
+
+  const changed = {
+    targetId: 'img-a',
+    outcome: 'changed',
+    changedImageIds: ['img-a'],
+    skippedFrames: 0,
+  };
+  const busy = {
+    targetId: 'vid-b',
+    outcome: 'busy',
+    changedImageIds: [],
+    skippedFrames: 2,
+  };
+
+  it('propagateTracksToImages — posts the targets and polylines, answers one result per target', async () => {
+    const typed = { ...bentLine, mtType: 'label-1' };
+    mockAxiosInstance.post.mockResolvedValue(
+      ok({ targets: [{ ...changed, extra: 1 }, busy] })
+    );
+    const result = await c().propagateTracksToImages(
+      'src',
+      ['img-a', 'vid-b'],
+      [typed]
+    );
+    expect(mockAxiosInstance.post.mock.calls).toEqual([
+      [
+        '/segmentation/images/src/tracks/propagate-to-images',
+        { targetIds: ['img-a', 'vid-b'], polylines: [typed] },
+      ],
+    ]);
+    expect(result).toEqual([changed, busy]);
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', undefined],
+    ['fewer results than targets', [changed]],
+    ['a target that was not asked for', [changed, { ...busy, targetId: 'x' }]],
+    ['an outcome it does not know', [changed, { ...busy, outcome: 'done' }]],
+    ['no written ids', [changed, { ...busy, changedImageIds: undefined }]],
+    ['no count', [changed, { ...busy, skippedFrames: undefined }]],
+    ['a null entry', [changed, null]],
+  ])(
+    'propagateTracksToImages — %s in the reply is an error, not "done"',
+    async (_n, targets) => {
+      mockAxiosInstance.post.mockResolvedValue(ok({ targets }));
+      await expect(
+        c().propagateTracksToImages('src', ['img-a', 'vid-b'], [bentLine])
+      ).rejects.toThrow('does not match');
+    }
+  );
 });
 
 // ════════════════════════════════════════════════════════════════════════════

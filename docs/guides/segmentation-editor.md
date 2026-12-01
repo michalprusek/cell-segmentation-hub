@@ -481,12 +481,41 @@ to neutral.
 
 Right-click a microtubule:
 
-| Item                                    | Effect                                                                                                                                                                                                                                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Propagate to following frames**       | Stamps this polyline's exact current shape into **every later frame** of the video. Confirmed; cannot be undone. A frame that already holds exactly this shape (same points, name and track) is left untouched, and the toast counts only the frames actually written; when none were, it says there was nothing to change.                       |
-| **Propagate selected microtubules (N)** | The same, for two or more selected microtubules, each keeping its own track, in one request: all of them reach the following frames together. The toast counts the microtubules that changed, or says there was nothing to change. A microtubule stopped by unreadable frames is reported as partial; a failed request fails the whole selection. |
-| **Delete whole track**                  | For a tracked microtubule, removes it from all frames — the confirmation names the frame count. An untracked one is simply deleted.                                                                                                                                                                                                               |
-| **Show kymograph**                      | Opens the kymograph modal (videos only).                                                                                                                                                                                                                                                                                                          |
+| Item                                    | Effect                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Propagate to following frames**       | Stamps this polyline's exact current shape into **every later frame** of the video. Confirmed; cannot be undone. A frame that already holds exactly this shape (same points, name and track) is left untouched, and the toast counts only the frames actually written; when none were, it says there was nothing to change. Not offered on a picture uploaded on its own or a one-frame stack, where no frame follows. |
+| **Propagate selected microtubules (N)** | The same, for two or more selected microtubules, each keeping its own track, in one request: all of them reach the following frames together. The toast counts the microtubules that changed, or says there was nothing to change. A microtubule stopped by unreadable frames is reported as partial; a failed request fails the whole selection.                                                                      |
+| **Propagate to other images…**          | Copies this polyline (or, with two or more selected, all of them) into **other images of the project**: pictures uploaded file by file, one-frame stacks, and videos (every frame). See [below](#propagating-to-other-images).                                                                                                                                                                                         |
+| **Delete whole track**                  | For a tracked microtubule, removes it from all frames — the confirmation names the frame count. An untracked one is simply deleted.                                                                                                                                                                                                                                                                                    |
+| **Show kymograph**                      | Opens the kymograph modal (videos only).                                                                                                                                                                                                                                                                                                                                                                               |
+
+#### Propagating to other images
+
+For a field that was uploaded as separate files. Such a file has no following
+frame: a one-timepoint stack is a video of one frame, a plain picture no video at
+all. "Propagate to other images…" asks which images and videos of the project get
+the microtubules.
+
+- **Chosen to begin with** are those of the source's exact width and height that
+  hold no segmentation yet. One that is segmented already is yours to tick; the
+  copies are **added** beside what it holds.
+- **Cannot be chosen:** an image of another size (the coordinates would mean
+  another place; nothing is scaled) and one that is queued or being segmented (its
+  result would replace the copies).
+- **The images must be registered.** The copies sit at the same pixel coordinates,
+  and the app does not align separate files.
+- The picture is saved first. The copies carry the microtubule's name, type label
+  and track id, so propagating a corrected shape again **replaces** its earlier
+  copies instead of adding a second set. No other operation follows a track id from
+  one file to another: renaming, labelling or deleting a copy changes that image
+  (or video) only.
+- Each image is written on its own, and never over a change somebody made
+  meanwhile. The toast counts the images written and names those that did not take
+  the microtubules, or not on every frame. It cannot be undone.
+
+On a picture that has no other frame, deleting a tracked microtubule asks no scope
+question and, like any edit, takes effect with the save; so does its type label on
+a picture that is not a frame of a video.
 
 ### The kymograph modal
 

@@ -285,6 +285,21 @@ without one the server mints `mt_<8 hex>`. Coordinates must be finite JSON
 numbers (on both endpoints) — a numeric string is refused. The editor's "Propagate selected
 microtubules" uses the batch.
 
+`POST /api/segmentation/images/:imageId/tracks/propagate-to-images` (body
+`{ targetIds, polylines }`, 1–2000 of each) copies microtubules into other images
+of the same project. A target is a picture or a video CONTAINER (every frame); a
+single frame, the source itself, its own video, or an image of another project is
+refused with 400 before anything is written. Every polyline must carry a
+`trackId`; `mtType` is optional and, when sent, is written to the copy. The answer
+is `{ targets }`, one entry per distinct target, each written on its own:
+
+| Field             | Meaning                                                                                                                                                                                                                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `targetId`        | The target this is about                                                                                                                                                                                                                                                                      |
+| `outcome`         | `changed`; `unchanged` (it already held exactly these); `size_differs` (not the source's width and height, or either unknown); `busy` (queued or being segmented); `unreadable` (stored polygons cannot be parsed); `conflict` (somebody else kept writing it). Only `changed` wrote anything |
+| `changedImageIds` | The rows written: the picture itself, or the frames of a video                                                                                                                                                                                                                                |
+| `skippedFrames`   | Frames of the target left alone because of their size or unreadable polygons                                                                                                                                                                                                                  |
+
 ## Queue
 
 | Method | Path                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

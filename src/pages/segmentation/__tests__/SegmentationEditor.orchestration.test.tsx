@@ -3488,6 +3488,31 @@ describe('microtubule type labels', () => {
     mockEditor.getPolygons.mockReturnValue(polys as never[]);
   };
 
+  // Copies propagated from another image carry a trackId, and a picture uploaded
+  // on its own has no video to write a whole-track label to. The label is this
+  // picture's own and is stored by its save, like a hand-drawn one's.
+  it('labels a tracked microtubule of a picture that is not a frame, here and nowhere else', async () => {
+    mockVideo.container = null;
+    setPolygons([
+      polyline({ trackId: 'track-9' }),
+      polyline({ id: 'poly-2', trackId: 'track-8' }),
+    ]);
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(mockApiClient.setTrackType).not.toHaveBeenCalled();
+    const updated = mockEditor.updatePolygons.mock.calls.at(-1)![0];
+    expect(updated.map((p: any) => p.mtType)).toEqual([
+      'mt_type_brain',
+      undefined,
+    ]);
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledWith('microtubule.type.updated');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   // The label change was made on img-1; the refusal comes back after the user
   // moved to img-2. The dialog belongs to img-1 and could never show there,
   // so the user is told the change did not persist.
@@ -4250,6 +4275,10 @@ describe('microtubule type labels', () => {
   it('refuses a tracked target when the container is not resolved yet', async () => {
     setPolygons([polyline({ trackId: 'track-9' })]);
     mockVideo.container = null;
+    // A frame: the row says which video, whatever has loaded of it.
+    mockProjectData.images = [
+      { id: 'img-1', name: 'f.tif', parentVideoId: 'vid-1', frameIndex: 0 },
+    ] as never;
     renderEditor();
 
     const target = await screen.findByTestId('mt-type-poly-1');

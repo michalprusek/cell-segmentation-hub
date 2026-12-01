@@ -45,6 +45,7 @@ import { planAdditiveToggle } from './utils/multiSelect';
 import { mintTrackId } from './utils/mintTrackId';
 import { usePolygonHandlers } from './hooks/usePolygonHandlers';
 import { savePending } from './hooks/useSaveQueue';
+import { usePropagateToImages } from './hooks/usePropagateToImages';
 import { useDeleteTrackScope } from './hooks/useDeleteTrackScope';
 import { useCanvasBackgroundDeselect } from './hooks/useCanvasBackgroundDeselect';
 import { shouldPreventCanvasDeselection } from './config/modeConfig';
@@ -1583,6 +1584,18 @@ const SegmentationEditor = () => {
     return fromListing.length > 0 ? fromListing : null;
   }, [video.container, videoContainerId, projectImages]);
 
+  // This picture is KNOWN to have no other frame: one uploaded on its own, or a
+  // one-timepoint stack (a "video" of one frame). Nothing can be propagated
+  // FORWARD from it, and a track ends with it. Of a video only the container's
+  // own frame list counts: it is never truncated, and while it is loading the
+  // answer is no, because taking a video for a single picture would delete a
+  // track from this frame without asking about the others.
+  const isOnlyFrame =
+    !!selectedImage &&
+    (video.container
+      ? video.container.frames?.length === 1
+      : !videoContainerId);
+
   // ───────────────── Resegment chain ─────────────────
   // Lives HERE (after `const video = useVideoFrames`) to avoid the TDZ that
   // would result from passing video.container?.channels before `video` is
@@ -1967,6 +1980,7 @@ const SegmentationEditor = () => {
     videoId: videoContainerId ?? undefined,
     projectType,
     imageId,
+    isOnlyFrame,
     getPolygons: getEditorPolygons,
     removeLocally: handleDeletePolygonFromContextMenu,
     removeManyLocally,
@@ -2162,13 +2176,19 @@ const SegmentationEditor = () => {
       // from the same instant.
       const selection = new Set(selectedPolygonIdsRef.current);
       const polygons = editorRef.current.getPolygons();
-      const trackIds = resolveTargetTrackIds(polygonId, selection, polygons);
+      const videoId = video.container?.id;
+      // A picture that is not a frame has no other frame to write the label to:
+      // its microtubules are labelled here and stored by the save, tracked (a
+      // copy propagated from another image) or not.
+      const hasFrames = !!videoContainerId || !!videoId;
+      const trackIds = hasFrames
+        ? resolveTargetTrackIds(polygonId, selection, polygons)
+        : [];
       const targetPolygonIds = resolveTargetPolygonIds(polygonId, selection);
       const hasUntracked = polygons.some(
-        p => targetPolygonIds.has(p.id) && !p.trackId
+        p => targetPolygonIds.has(p.id) && (!p.trackId || !hasFrames)
       );
       const thisChoice = (typeChoicesRef.current += 1);
-      const videoId = video.container?.id;
       // Which frame and visit this write is made on: a refusal that comes back
       // after the user moved on is reported, not shown as a dialog for a
       // frame no longer on screen.
@@ -2329,6 +2349,7 @@ const SegmentationEditor = () => {
     },
     [
       video.container,
+      videoContainerId,
       evictVideoFrameSegmentationCaches,
       adoptPolygonsVersion,
       checkFrameOnScreen,
@@ -2425,10 +2446,8 @@ const SegmentationEditor = () => {
     const opVisit = frameVisitRef.current;
     if (!videoId || typeof fromFrameIndex !== 'number') {
       // Reported, not swallowed — the single-track twin above says the same
-      // thing for the same condition. `PolygonContextMenu` gates this item on
-      // `isMicrotubules && multiSelectCount >= 2` with no video gate, so on an
-      // MT project of standalone images the user confirms the dialog and a
-      // bare `return` would leave the gesture looking simply broken.
+      // thing for the same condition. (A picture without a video is not offered
+      // the action; a frame whose index is not known yet is.)
       logger.warn('Cannot propagate selected microtubules', {
         hasVideo: !!videoId,
         fromFrameIndex,
@@ -2648,6 +2667,45 @@ const SegmentationEditor = () => {
     // only thing worth recomputing on.
   }, [selectedPolygonIds]);
 
+  // "Propagate to other images": the counterpart of the two above for a field
+  // that was uploaded file by file, where no frame follows.
+  const saveCanvas = useCallback(() => editorRef.current.handleSave(), []);
+  const updateEditorPolygons = useCallback(
+    (polygons: Polygon[]) => editorRef.current.updatePolygons(polygons),
+    []
+  );
+  const handlePropagatedTo = useCallback(
+    (writtenIds: string[]) => {
+      evictVideoFrameSegmentationCaches(writtenIds);
+      const written = new Set(writtenIds);
+      // As after a propagate forward: the loader reads a frame only where the
+      // listing says there is something, and the server has just put it there.
+      updateImages(prev =>
+        prev.map(img =>
+          written.has(img.id) && img.segmentationStatus !== 'segmented'
+            ? { ...img, segmentationStatus: 'segmented' }
+            : img
+        )
+      );
+      // The user may have stepped to one of them meanwhile.
+      const shown = currentImageIdRef.current;
+      if (shown && written.has(shown)) void checkFrameOnScreen();
+    },
+    [evictVideoFrameSegmentationCaches, updateImages, checkFrameOnScreen]
+  );
+  const propagateToImages = usePropagateToImages({
+    imageId,
+    source: selectedImage,
+    images: projectImages,
+    selectedPolygonIdsRef,
+    getPolygons: getEditorPolygons,
+    updatePolygons: updateEditorPolygons,
+    save: saveCanvas,
+    getVisit: readFrameVisit,
+    renameHiddenKeys,
+    onWritten: handlePropagatedTo,
+  });
+
   // ─────────────── End cross-frame track operations ───────────────
 
   // The overlay debounce moved into `FrameLoadingGate` — it needs
@@ -2791,9 +2849,16 @@ const SegmentationEditor = () => {
         handleDeletePolygonOrTrack={handleDeletePolygonOrTrack}
         handleDeletePolygonFromFrame={handleDeletePolygonFromFrame}
         deleteScopeDialog={deleteScope.scopeDialog}
-        handlePropagateTrack={handlePropagateTrack}
+        handlePropagateTrack={isOnlyFrame ? undefined : handlePropagateTrack}
+        handlePropagateToImages={
+          propagateToImages.hasTargets ? propagateToImages.request : undefined
+        }
+        propagateToImagesDialog={propagateToImages.dialog}
+        isOnlyFrame={isOnlyFrame}
         handleCanvasSelect={handleCanvasSelectWithAssignment}
-        handlePropagateSelected={handlePropagateSelected}
+        handlePropagateSelected={
+          isOnlyFrame ? undefined : handlePropagateSelected
+        }
         handleDeleteSelected={handleDeleteSelected}
         handleDeleteSelectedFromFrame={handleDeleteSelectedFromFrame}
         selectedHasTrack={selectedHasTrack}

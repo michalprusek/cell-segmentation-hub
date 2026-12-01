@@ -1000,6 +1000,25 @@ export default {
       reloadedSince:
         'Une modification a été refusée car cette image avait changé sur le serveur. Elle a été rechargée depuis ; veuillez refaire la modification.',
     },
+    propagateToImages: {
+      title: 'Propager vers d’autres images : {{count}} microtubule(s)',
+      description:
+        'Les images choisies reçoivent une copie aux mêmes coordonnées, en plus de ce qu’elles contiennent déjà. À n’utiliser que pour des images du même champ alignées spatialement (recalées) ; l’application ne les aligne pas. Une vidéo reçoit la copie sur chaque image. Cette action est irréversible.',
+      empty: 'Ce projet ne contient pas d’autres images.',
+      chosen: '{{count}} sur {{total}} choisies',
+      selectAll: 'Tout sélectionner',
+      selectNone: 'Tout désélectionner',
+      otherSize: 'dimensions différentes',
+      busy: 'segmentation en cours',
+      segmented: 'déjà segmentée',
+      frames: '{{count}} images',
+      confirm: 'Propager vers {{count}} image(s)',
+      failed: 'Échec de la propagation vers les autres images',
+      partial:
+        'Propagé vers {{done}} images sur {{total}}. Pas, ou pas entièrement : {{names}}',
+      noChange: 'Rien à modifier : les images choisies ont déjà ces formes',
+      success: 'Propagé vers {{count}} image(s)',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtubules propagés vers les images suivantes : {{count}}',
@@ -2202,7 +2221,7 @@ export default {
       typeSpecific: 'Ce qui change selon le type de projet',
       typeSpecificList: {
         microtubules:
-          'Microtubules : un panneau d’instances aux couleurs stables par piste, vos propres étiquettes de type, l’affectation à toute une piste, la propagation et la suppression de piste, et une vue kymographe.',
+          'Microtubules : un panneau d’instances aux couleurs stables par piste, vos propres étiquettes de type, l’affectation à toute une piste, la propagation vers les images suivantes ou vers d’autres images du projet, la suppression de piste, et une vue kymographe.',
         sperm:
           'Spermatozoïdes : un panneau d’instances où vous choisissez la cellule et la partie actives avant de dessiner, ainsi que la réaffectation depuis le menu contextuel.',
         disintegration:
@@ -2752,6 +2771,9 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: 'Propager vers d’autres images…',
+    propagateSelectedToImages:
+      'Propager la sélection ({{count}}) vers d’autres images…',
     propagateSelectedTracks:
       'Propager les microtubules sélectionnés ({{count}})',
     confirmPropagateSelected: 'Propager {{count}} microtubules sélectionnés ?',
