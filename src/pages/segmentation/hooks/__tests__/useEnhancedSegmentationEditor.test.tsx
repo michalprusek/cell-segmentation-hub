@@ -1697,6 +1697,54 @@ describe('useEnhancedSegmentationEditor', () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────────
+  // A same-count save does not re-seed the canvas, so ids the server minted
+  // for it must be written in — or the next save sends those polylines
+  // untracked again, which the server reads as deleted tracks.
+  describe('adoptTrackIds', () => {
+    it('writes minted ids into the canvas and its history, without dirtying it', () => {
+      const p1 = makePolygon('p1');
+      const p2 = makePolygon('p2');
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, initialPolygons: [p1] })
+      );
+      act(() => {
+        result.current.updatePolygons([p1, p2]);
+      });
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      act(() => {
+        result.current.adoptTrackIds(new Map([['p2', 'mt_minted']]));
+      });
+
+      expect(result.current.polygons.find(p => p.id === 'p2')?.trackId).toBe(
+        'mt_minted'
+      );
+      // Not an edit: the flag is whatever it was.
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      // Undo, then redo: the snapshot it returns to carries the id too.
+      act(() => {
+        result.current.handleUndo();
+      });
+      act(() => {
+        result.current.handleRedo();
+      });
+      expect(result.current.polygons.find(p => p.id === 'p2')?.trackId).toBe(
+        'mt_minted'
+      );
+    });
+
+    it('never replaces an id a polygon already has', () => {
+      const p1 = { ...makePolygon('p1'), trackId: 'mt_kept' };
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, initialPolygons: [p1] })
+      );
+      act(() => {
+        result.current.adoptTrackIds(new Map([['p1', 'mt_other']]));
+      });
+      expect(result.current.polygons[0].trackId).toBe('mt_kept');
+    });
+  });
+
   describe('Polygon sync / reloadNonce', () => {
     it('replaces canvas polygons when reloadNonce increments even with an identical count', () => {
       const oldPoly = makePolygon('p1', {

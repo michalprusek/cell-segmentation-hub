@@ -4,6 +4,8 @@ import {
   buildFrameImageUrl,
   fetchSegmentationPolygonsForCache,
   getCachedSegmentationPolygons,
+  isSameSegmentationVersion,
+  SEGMENTATION_POLYGON_QUERY_OPTIONS,
   segmentationPolygonsQueryKey,
   setCachedSegmentationPolygons,
 } from '../segmentationPolygonCache';
@@ -22,6 +24,60 @@ const mockGet = apiClient.getSegmentationResults as unknown as ReturnType<
 describe('segmentationPolygonCache', () => {
   beforeEach(() => {
     mockGet.mockReset();
+  });
+
+  // The row version only moves forward, so an older entry can only be a read
+  // that resolved late. It must not replace the newer one: the next visit
+  // would hydrate from it and have its save refused for nothing.
+  describe('the cache entry only moves forward', () => {
+    const V1 = '2026-12-01T10:00:00.000Z';
+    const V2 = '2026-12-01T10:00:00.001Z';
+
+    it('a late, OLDER write (a delayed save response) keeps the newer entry', () => {
+      const qc = new QueryClient();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    it('a newer write, and a write without a version, still replace', () => {
+      const qc = new QueryClient();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+      setCachedSegmentationPolygons(qc, 'f', {
+        polygons: null,
+        updatedAt: null,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBeNull();
+    });
+
+    it('a fetch that read before a newer write and resolved after it keeps the newer entry', async () => {
+      const qc = new QueryClient();
+      let deliver: (v: unknown) => void = () => {};
+      mockGet.mockImplementation(() => new Promise(r => (deliver = r)));
+      const fetching = qc.fetchQuery({
+        queryKey: segmentationPolygonsQueryKey('f'),
+        queryFn: () => fetchSegmentationPolygonsForCache('f'),
+        ...SEGMENTATION_POLYGON_QUERY_OPTIONS,
+      });
+      // A save lands while the prefetch is in flight...
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      // ...and then the prefetch resolves with what it read before the save.
+      deliver({ polygons: [], imageWidth: 1, imageHeight: 1, updatedAt: V1 });
+      await fetching;
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    it('compares instants, not spellings', () => {
+      expect(
+        isSameSegmentationVersion(
+          '2026-12-01T10:00:00.000Z',
+          '2026-12-01T11:00:00.000+01:00'
+        )
+      ).toBe(true);
+      expect(isSameSegmentationVersion(null, null)).toBe(false);
+    });
   });
 
   describe('fetchSegmentationPolygonsForCache', () => {

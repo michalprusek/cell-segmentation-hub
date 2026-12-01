@@ -26,8 +26,13 @@ export interface UseDeleteTrackScopeParams {
    *  precondition can follow it (see `adoptPolygonsVersion`). */
   onFrameVersion?: (report: WatchedFrameVersion) => void;
   /** The server refused the op because the frame moved (409
-   *  SEGMENTATION_STALE): the editor offers the reload, as for a stale save. */
-  onStale?: () => void;
+   *  SEGMENTATION_STALE). Told which frame the op was made on and the
+   *  editor's visit counter (`getVisit`) when it started: the editor offers
+   *  the reload only if that frame and visit are still on screen, and says
+   *  what was refused otherwise — the user may have moved on by then. */
+  onStale?: (forImageId: string, visit: number | undefined) => void;
+  /** The editor's frame-visit counter, read when an op starts (see `onStale`). */
+  getVisit?: () => number;
 }
 
 export interface DeleteTrackScopeHandlers {
@@ -106,6 +111,7 @@ export const useDeleteTrackScope = ({
   onServerMutation,
   onFrameVersion,
   onStale,
+  getVisit,
 }: UseDeleteTrackScopeParams): DeleteTrackScopeHandlers => {
   const { t } = useLanguage();
   /** The microtubules the open dialog is asking about, pinned at request
@@ -166,6 +172,7 @@ export const useDeleteTrackScope = ({
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
         return false;
       }
+      const visit = getVisit?.();
       try {
         // Asked about the frame on screen: this delete rewrites it too.
         const result = await apiClient.deleteTrack(videoId, trackId, imageId);
@@ -186,7 +193,7 @@ export const useDeleteTrackScope = ({
       } catch (error) {
         if (isSegmentationStaleError(error)) {
           logger.warn('Track delete refused: the frame changed on the server');
-          onStale?.();
+          if (imageId) onStale?.(imageId, visit);
           return false;
         }
         logger.error('Failed to delete microtubule track', error);
@@ -202,6 +209,7 @@ export const useDeleteTrackScope = ({
       onServerMutation,
       onFrameVersion,
       onStale,
+      getVisit,
       t,
     ]
   );
@@ -212,6 +220,7 @@ export const useDeleteTrackScope = ({
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
         return false;
       }
+      const visit = getVisit?.();
       try {
         const result = await apiClient.deleteTrackFromFrame(imageId, trackId);
         if (result.watchedFrame) onFrameVersion?.(result.watchedFrame);
@@ -235,7 +244,7 @@ export const useDeleteTrackScope = ({
       } catch (error) {
         if (isSegmentationStaleError(error)) {
           logger.warn('Frame delete refused: the frame changed on the server');
-          onStale?.();
+          onStale?.(imageId, visit);
           return false;
         }
         logger.error(
@@ -253,6 +262,7 @@ export const useDeleteTrackScope = ({
       onServerMutation,
       onFrameVersion,
       onStale,
+      getVisit,
       t,
     ]
   );

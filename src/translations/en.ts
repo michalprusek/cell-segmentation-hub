@@ -830,11 +830,11 @@ export default {
     // (409 SEGMENTATION_STALE); see StaleSaveDialog.
     staleSave: {
       title: 'This frame changed on the server',
-      body: 'It was updated after you opened it — for example a tracking run finished, or someone else saved it. Saving your version would overwrite that change, so nothing was saved. Reload the frame to continue from its current state; your unsaved edits on this frame will be discarded.',
+      body: 'It was updated after you opened it — for example a tracking run finished, or someone else saved it. Your unsaved edits were made on the earlier version and cannot be saved over the new one. Reload the frame to continue from its current state; your unsaved edits on this frame will be discarded.',
       reload: 'Reload frame',
       keepEditing: 'Keep editing',
       leftBehind:
-        'A save of a frame you had already left was refused: that frame changed on the server in the meantime, so the edits made on it were not saved.',
+        'A change to a frame you had already left was refused: that frame changed on the server in the meantime, so the change was not saved.',
     },
     trackOps: {
       propagateSelectedSuccess:

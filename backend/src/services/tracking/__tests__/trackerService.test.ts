@@ -716,9 +716,6 @@ describe('trackerService: a frame saved during the pass', () => {
 
   // A recovery pass exists because the previous pass left the video with
   // mixed trackIds. If ITS ML call fails, that is not convergence: the
-  // recovery request stands and is retried within the same cap.
-  // A recovery pass exists because the previous pass left the video with
-  // mixed trackIds. If ITS ML call fails, that is not convergence: the
   // request stands, retried within the same cap — after a back-off, or an ML
   // that is restarting would burn every retry in under a second.
   it('a recovery pass whose ML call fails is retried after a back-off, not taken as converged', async () => {
@@ -761,9 +758,6 @@ describe('trackerService: a frame saved during the pass', () => {
     }
   });
 
-  // A recovery pass that THROWS (a write-back error) must not leave the
-  // re-run counter behind: a later, unrelated first pass whose ML call fails
-  // would otherwise be taken for a recovery and retried.
   // A back-off retry is pending, and meanwhile another trigger runs a pass
   // that converges: the pending retry has nothing left to do and must not
   // fire (it would re-mint every trackId of a settled video for nothing).
@@ -804,6 +798,52 @@ describe('trackerService: a frame saved during the pass', () => {
     }
   });
 
+  // A back-off retry is pending, and another trigger's chain gives up at the
+  // cap. Giving up must take the pending retry with it: when it fired it would
+  // start a fresh chain with a full budget, so the cap would never hold.
+  it('a chain that gives up at the cap cancels a pending back-off retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `c${call}`,
+              '1::p': `c${call}`,
+              '2::p': `c${call}`,
+            },
+          },
+        };
+      });
+      // Passes 1, 3 and 4 find a frame that moved under them.
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: [1, 3, 4].includes(call) && args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-cap');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2); // recovery failed → retry pending
+
+      // Another trigger: pass 3 skips (re-run 3 of 3), pass 4 skips → cap.
+      await runTrackingForContainer('vid-cap');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(4);
+
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A recovery pass that THROWS (a write-back error) must not leave the
+  // re-run counter behind: a later, unrelated first pass whose ML call fails
+  // would otherwise be taken for a recovery and retried.
   it('a pass that throws resets the re-run counter', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     try {

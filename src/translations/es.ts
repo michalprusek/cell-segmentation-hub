@@ -990,11 +990,11 @@ export default {
     // (409 SEGMENTATION_STALE); see StaleSaveDialog.
     staleSave: {
       title: 'Este fotograma cambió en el servidor',
-      body: 'Se actualizó después de abrirlo; por ejemplo, terminó un seguimiento u otra persona lo guardó. Guardar su versión sobrescribiría ese cambio, así que no se guardó nada. Vuelva a cargar el fotograma para continuar desde su estado actual; se descartarán sus cambios no guardados en este fotograma.',
+      body: 'Se actualizó después de abrirlo; por ejemplo, terminó un seguimiento u otra persona lo guardó. Sus cambios no guardados se hicieron sobre la versión anterior y no se pueden guardar sobre la nueva. Vuelva a cargar el fotograma para continuar desde su estado actual; se descartarán sus cambios no guardados en este fotograma.',
       reload: 'Recargar fotograma',
       keepEditing: 'Seguir editando',
       leftBehind:
-        'Se rechazó el guardado de un fotograma que ya había dejado: ese fotograma cambió en el servidor mientras tanto, así que no se guardaron los cambios hechos en él.',
+        'Se rechazó un cambio en un fotograma que ya había dejado: ese fotograma cambió en el servidor mientras tanto, así que el cambio no se guardó.',
     },
     trackOps: {
       propagateSelectedSuccess:

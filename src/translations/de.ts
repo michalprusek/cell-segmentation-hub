@@ -996,11 +996,11 @@ export default {
     // (409 SEGMENTATION_STALE); see StaleSaveDialog.
     staleSave: {
       title: 'Dieses Bild wurde auf dem Server geändert',
-      body: 'Es wurde nach dem Öffnen aktualisiert – zum Beispiel ist ein Tracking-Lauf abgeschlossen oder jemand anderes hat es gespeichert. Das Speichern Ihrer Version würde diese Änderung überschreiben, daher wurde nichts gespeichert. Laden Sie das Bild neu, um mit dem aktuellen Stand fortzufahren; Ihre ungespeicherten Änderungen an diesem Bild werden verworfen.',
+      body: 'Es wurde nach dem Öffnen aktualisiert – zum Beispiel ist ein Tracking-Lauf abgeschlossen oder jemand anderes hat es gespeichert. Ihre ungespeicherten Änderungen beruhen auf der vorherigen Version und können nicht über die neue gespeichert werden. Laden Sie das Bild neu, um mit dem aktuellen Stand fortzufahren; Ihre ungespeicherten Änderungen an diesem Bild werden verworfen.',
       reload: 'Bild neu laden',
       keepEditing: 'Weiter bearbeiten',
       leftBehind:
-        'Das Speichern eines Bildes, das Sie bereits verlassen hatten, wurde abgelehnt: Das Bild wurde inzwischen auf dem Server geändert, daher wurden die daran vorgenommenen Änderungen nicht gespeichert.',
+        'Eine Änderung an einem Bild, das Sie bereits verlassen hatten, wurde abgelehnt: Das Bild wurde inzwischen auf dem Server geändert, daher wurde die Änderung nicht gespeichert.',
     },
     trackOps: {
       propagateSelectedSuccess:

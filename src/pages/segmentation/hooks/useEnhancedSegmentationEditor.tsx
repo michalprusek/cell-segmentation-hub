@@ -530,6 +530,39 @@ export const useEnhancedSegmentationEditor = ({
   // Get current polygons
   const getPolygons = useCallback(() => polygons, [polygons]);
 
+  // A save's response can carry `trackId`s the server minted for polylines
+  // the editor sent without one (a shared, static-source frame does this).
+  // The canvas only re-seeds when the polygon COUNT changes, so a same-count
+  // save would leave those polylines untracked here — and the next save would
+  // send them untracked again, which the server reads as "these tracks were
+  // deleted" and mirrors onto every other frame. This writes the ids in, by
+  // polygon id, into the live polygons AND every history snapshot (an undo
+  // must not bring back the untracked copy), only where no id is set yet. It
+  // is not an edit: the unsaved flag and the saved position stay as they are.
+  const adoptTrackIds = useCallback(
+    (trackIdsByPolygonId: ReadonlyMap<string, string>) => {
+      if (trackIdsByPolygonId.size === 0) return;
+      const patch = (list: Polygon[]): Polygon[] => {
+        let changed = false;
+        const next = list.map(polygon => {
+          const trackId = trackIdsByPolygonId.get(polygon.id);
+          if (!trackId || polygon.trackId) return polygon;
+          changed = true;
+          return { ...polygon, trackId };
+        });
+        return changed ? next : list;
+      };
+      setPolygons(patch);
+      setHistory(snapshots => {
+        const next = snapshots.map(patch);
+        return next.some((snapshot, i) => snapshot !== snapshots[i])
+          ? next
+          : snapshots;
+      });
+    },
+    []
+  );
+
   // History operations
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex < history.length - 1;
@@ -1429,6 +1462,7 @@ export const useEnhancedSegmentationEditor = ({
     // Core operations
     updatePolygons,
     getPolygons,
+    adoptTrackIds,
 
     // History operations
     handleUndo,

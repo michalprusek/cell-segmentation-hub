@@ -342,6 +342,17 @@ choices:
 - **Keep editing**: keep your edits on screen for now. They stay unsaved, and
   saving them is refused the same way until you reload.
 
+The editor also catches the change before you save. When the frame on screen
+is rewritten on the server, for example by your own save that finished after
+you came back to the frame, or by a refresh after a tracking run, the editor
+reloads it if you have no unsaved edits. If you have unsaved edits, it shows
+the same dialog instead of replacing them. A reload never overwrites edits
+unless you choose **Reload frame**.
+
+A save, track delete or type change that is still in progress when you move to
+another frame is not lost silently. If the server refuses it, a warning says
+that the change to the frame you left was not saved.
+
 There is no "save anyway", because on a video that write is destructive. A save
 whose tracked polylines carry the ids from before a tracking run reads the new
 ids' absence as "the user deleted these tracks", and so removes those

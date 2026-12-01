@@ -992,11 +992,11 @@ export default {
     // (409 SEGMENTATION_STALE); see StaleSaveDialog.
     staleSave: {
       title: 'Cette image a changé sur le serveur',
-      body: 'Elle a été mise à jour après son ouverture — par exemple, un suivi s’est terminé ou quelqu’un d’autre l’a enregistrée. Enregistrer votre version écraserait ce changement ; rien n’a donc été enregistré. Rechargez l’image pour reprendre à partir de son état actuel ; vos modifications non enregistrées sur cette image seront perdues.',
+      body: 'Elle a été mise à jour après son ouverture — par exemple, un suivi s’est terminé ou quelqu’un d’autre l’a enregistrée. Vos modifications non enregistrées portent sur la version précédente et ne peuvent pas être enregistrées par-dessus la nouvelle. Rechargez l’image pour reprendre à partir de son état actuel ; vos modifications non enregistrées sur cette image seront perdues.',
       reload: 'Recharger l’image',
       keepEditing: 'Continuer à modifier',
       leftBehind:
-        'L’enregistrement d’une image que vous aviez déjà quittée a été refusé : elle a changé sur le serveur entre-temps, les modifications faites dessus n’ont donc pas été enregistrées.',
+        'Une modification d’une image que vous aviez déjà quittée a été refusée : elle a changé sur le serveur entre-temps, la modification n’a donc pas été enregistrée.',
     },
     trackOps: {
       propagateSelectedSuccess:

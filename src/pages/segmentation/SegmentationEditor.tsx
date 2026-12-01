@@ -2,6 +2,7 @@ import React, {
   useMemo,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   startTransition,
@@ -60,6 +61,7 @@ import { useVideoFrames } from './hooks/useVideoFrames';
 import {
   setCachedSegmentationPolygons,
   segmentationPolygonsQueryKey,
+  isSameSegmentationVersion,
 } from './hooks/segmentationPolygonCache';
 
 /** Whether the last save fanned out to a whole static container, and which
@@ -188,10 +190,6 @@ const SegmentationEditor = () => {
     currentImageIdRef,
   });
 
-  // Bumped every time fresh segmentation data is reloaded (resegment / WS
-  // completion). The editor's polygon-sync effect keys on this so a reload
-  // that yields the SAME polygon count but new geometry still replaces the
-  // canvas — a plain length check misses same-count resegments.
   // The frame whose save the server refused as built on a stale read (409
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
@@ -206,11 +204,59 @@ const SegmentationEditor = () => {
   // Counts visits to frames: A → B → back to A is the same frame id but a
   // new visit. A save that resolves in a later visit must not stamp its
   // result onto that visit's canvas baseline (see onSave).
+  // A LAYOUT effect, like `currentImageIdRef`'s: a response handled between a
+  // frame switch's commit and its passive effects must already see the new
+  // visit. (Tests cannot tell the two apart: `act` flushes both.)
   const frameVisitRef = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     frameVisitRef.current += 1;
   }, [imageId]);
 
+  // The server refused (409 SEGMENTATION_STALE) a write made on `forImageId`
+  // during visit `visit`. On that frame and visit the reload dialog answers
+  // it. Once the user has moved on, the dialog could never show — it belongs
+  // to a frame no longer on screen — and the frame switch has discarded the
+  // edits, so say what was refused instead of failing silently.
+  const raiseStale = useCallback(
+    (forImageId: string | null | undefined, visit: number | undefined) => {
+      if (
+        forImageId &&
+        forImageId === currentImageIdRef.current &&
+        visit === frameVisitRef.current
+      ) {
+        setStaleSaveImageId(forImageId);
+        return;
+      }
+      toast.warning(t('segmentation.staleSave.leftBehind'));
+    },
+    [currentImageIdRef, t]
+  );
+
+  const readFrameVisit = useCallback(() => frameVisitRef.current, []);
+
+  // The user chose to throw their edits away (the stale dialog's "Reload
+  // frame"). Every other reload refuses to re-seed over unsaved edits — see
+  // `handleReloadedPolygons`.
+  const discardConfirmedRef = useRef(false);
+
+  // The server version the canvas holds, and for which frame. A save that
+  // resolves in a later visit compares against it: a visit that already
+  // loaded that save's version is not stale.
+  const heldVersionRef = useRef<{
+    imageId?: string;
+    version?: string | null;
+  }>({});
+  useLayoutEffect(() => {
+    heldVersionRef.current = {
+      imageId: polygonsImageId,
+      version: polygonsVersion,
+    };
+  }, [polygonsImageId, polygonsVersion]);
+
+  // Bumped every time fresh segmentation data is reloaded (resegment / WS
+  // completion). The editor's polygon-sync effect keys on this so a reload
+  // that yields the SAME polygon count but new geometry still replaces the
+  // canvas — a plain length check misses same-count resegments.
   const [reloadNonce, setReloadNonce] = useState(0);
   const handleReloadedPolygons = useCallback(
     (
@@ -226,6 +272,18 @@ const SegmentationEditor = () => {
       ) {
         return;
       }
+      // A reload re-seeds the canvas AND clears its unsaved flag. Over unsaved
+      // edits that is right only when the user asked for it. Any other reload
+      // — a refresh after a save, a tracker pass or a label change, or one the
+      // user kept editing through while it fetched — would drop those edits
+      // without a word; the frame did change on the server, so it gets the
+      // reload dialog instead and the user decides.
+      // (`editorRef` is declared further down; this only runs after render.)
+      if (editorRef.current.hasUnsavedChanges && !discardConfirmedRef.current) {
+        setStaleSaveImageId(forImageId ?? currentImageIdRef.current ?? null);
+        return;
+      }
+      discardConfirmedRef.current = false;
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
       // A reload re-seeds the canvas: a save still in flight belongs to the
@@ -628,17 +686,7 @@ const SegmentationEditor = () => {
           );
         } catch (saveError) {
           if (isSegmentationStaleError(saveError)) {
-            if (
-              saveToImageId === currentImageIdRef.current &&
-              frameVisitRef.current === visitAtStart
-            ) {
-              setStaleSaveImageId(saveToImageId);
-            } else {
-              // The user has moved on: the dialog belongs to a frame no
-              // longer on screen and would never show, while that frame's
-              // edits were discarded by the switch. Say so.
-              toast.warning(t('segmentation.staleSave.leftBehind'));
-            }
+            raiseStale(saveToImageId, visitAtStart);
           }
           throw saveError;
         }
@@ -700,6 +748,16 @@ const SegmentationEditor = () => {
             updatedResult.updatedAt,
             saveToImageId
           );
+          // The canvas re-seeds from the response only when the polygon
+          // count changed; ids the server minted for this save must reach it
+          // either way (see `adoptTrackIds`).
+          const minted = new Map<string, string>();
+          for (const polygon of updatedResult.polygons ?? []) {
+            if (polygon.id && polygon.trackId) {
+              minted.set(polygon.id, polygon.trackId);
+            }
+          }
+          editorRef.current.adoptTrackIds(minted);
           // Say so when the save went further than this frame — the whole
           // point of the feature is that no action was needed, which without
           // feedback is indistinguishable from nothing having happened.
@@ -712,11 +770,19 @@ const SegmentationEditor = () => {
           );
         } else {
           // Saved — but the user has moved on. If they are back on the saved
-          // frame in a LATER visit, that visit was loaded before this save
-          // landed: bring it up to date (or flag it, if it has edits).
+          // frame in a LATER visit that loaded an earlier version, bring it
+          // up to date (or flag it, if it has edits). A later visit that
+          // already holds THIS save's version is current: leave it alone.
           // No success toast: nothing was lost, and the toast would describe
           // a frame that is no longer on screen.
-          if (saveToImageId === currentImageIdRef.current) {
+          const held = heldVersionRef.current;
+          if (
+            saveToImageId === currentImageIdRef.current &&
+            !(
+              held.imageId === saveToImageId &&
+              isSameSegmentationVersion(held.version, updatedResult.updatedAt)
+            )
+          ) {
             displayedFrameRewrittenRef.current(saveToImageId);
           }
           logger.debug('Saved a frame the user has since left:', saveToImageId);
@@ -862,6 +928,13 @@ const SegmentationEditor = () => {
     handleSegmentationStatusUpdate();
   }, [handleSegmentationStatusUpdate]);
 
+  // The frame on screen, for callbacks that outlive their render. Set in a
+  // LAYOUT effect so a response handled right after a frame switch commits
+  // already sees the new frame (passive effects may not have run yet).
+  useLayoutEffect(() => {
+    currentImageIdRef.current = imageId;
+  }, [imageId]);
+
   // Cleanup and coordinate cancellation when imageId changes
   useEffect(() => {
     // When imageId changes, cancel all ongoing operations for the previous image
@@ -875,7 +948,6 @@ const SegmentationEditor = () => {
 
     // Update the ref
     previousImageIdRef.current = imageId;
-    currentImageIdRef.current = imageId;
 
     return () => {
       cleanupReloadOperations();
@@ -1429,7 +1501,11 @@ const SegmentationEditor = () => {
       t,
     ]
   );
-  staticShareEffectRef.current = handleStaticShare;
+  // Published once the render commits: a render React abandons must not
+  // leave its callback (for a frame that never reached the screen) behind.
+  useLayoutEffect(() => {
+    staticShareEffectRef.current = handleStaticShare;
+  }, [handleStaticShare]);
 
   // The frame on screen was rewritten on the server by a save this visit did
   // not adopt. A clean editor simply reloads it; one with unsaved edits gets
@@ -1447,7 +1523,9 @@ const SegmentationEditor = () => {
     },
     [imageId, reloadSegmentation]
   );
-  displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
+  useLayoutEffect(() => {
+    displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
+  }, [handleDisplayedFrameRewritten]);
 
   // Right-click "Propagate to following frames": stamp this microtubule's
   // current shape into every later frame of the video.
@@ -1620,7 +1698,8 @@ const SegmentationEditor = () => {
     removeLocally: handleDeletePolygonFromContextMenu,
     onServerMutation: evictVideoFrameSegmentationCaches,
     onFrameVersion: adoptPolygonsVersion,
-    onStale: () => setStaleSaveImageId(imageId ?? null),
+    onStale: raiseStale,
+    getVisit: readFrameVisit,
   });
 
   // Close the loop opened before the editor hook: scope-less delete gestures
@@ -1807,6 +1886,10 @@ const SegmentationEditor = () => {
       );
       const targetPolygonIds = resolveTargetPolygonIds(polygonId, selection);
       const videoId = video.container?.id;
+      // Which frame and visit this write is made on: a refusal that comes back
+      // after the user moved on is reported, not shown as a dialog for a
+      // frame no longer on screen.
+      const opVisit = frameVisitRef.current;
 
       // Cross-frame whole-track persistence — only for tracked targets.
       let framesAffected: number | null = null;
@@ -1840,7 +1923,7 @@ const SegmentationEditor = () => {
         } catch (error) {
           // The frame moved under the op: offer the reload, as for a stale save.
           if (isSegmentationStaleError(error)) {
-            setStaleSaveImageId(imageId ?? null);
+            raiseStale(imageId, opVisit);
             return;
           }
           logger.error('Failed to set microtubule type', error);
@@ -1921,6 +2004,7 @@ const SegmentationEditor = () => {
       video.container,
       evictVideoFrameSegmentationCaches,
       adoptPolygonsVersion,
+      raiseStale,
       imageId,
       t,
     ]
@@ -2423,8 +2507,15 @@ const SegmentationEditor = () => {
           // `reloadSegmentation` reports failure by returning false (it does
           // not throw); the dialog then stays, since the editor still holds
           // the stale version and the next save would be refused again.
-          if (await reloadSegmentation()) {
-            setStaleSaveImageId(null);
+          discardConfirmedRef.current = true;
+          try {
+            if (await reloadSegmentation()) {
+              setStaleSaveImageId(null);
+            }
+          } finally {
+            // A reload that failed here must not leave the permission behind
+            // for a later, unconfirmed one.
+            discardConfirmedRef.current = false;
           }
         }}
       />

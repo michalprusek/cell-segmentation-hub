@@ -237,6 +237,11 @@ export async function runTrackingForContainer(
         cancelPendingRerun(containerId);
       }
     } else {
+      // Whatever this outcome decides — an immediate re-run, a new back-off,
+      // or giving up at the cap — a retry armed by an EARLIER pass is now
+      // stale. Left pending, it would fire after a give-up and start a fresh
+      // chain with a full budget, so the cap would never hold.
+      cancelPendingRerun(containerId);
       const done = _consecutiveReruns.get(containerId) ?? 0;
       if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
         _consecutiveReruns.set(containerId, done + 1);

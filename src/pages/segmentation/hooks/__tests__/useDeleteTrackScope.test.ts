@@ -173,6 +173,40 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     expect(removeLocally).not.toHaveBeenCalled();
   });
 
+  // The refusal can come back after the user moved on. The editor decides
+  // between the dialog and a warning, so it is told the frame and the visit
+  // the op was MADE in — not the ones current when the answer lands.
+  it.each([
+    ['whole track', 'deleteTrack', 'deleteWholeTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+  ] as const)(
+    'a stale refusal (%s) reports the frame and visit the op started in',
+    async (_scope, route, handler) => {
+      let visit = 7;
+      let refuse: (e: unknown) => void = () => {};
+      apiMock[route].mockImplementation(
+        () => new Promise((_, reject) => (refuse = reject))
+      );
+      const onStale = vi.fn();
+      const { result } = setup({ onStale, getVisit: () => visit });
+
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      visit = 8; // the user moved on while the request was in flight
+      await act(async () => {
+        refuse({
+          isAxiosError: true,
+          response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+        });
+        await pending;
+      });
+
+      expect(onStale).toHaveBeenCalledWith('img-5', 7);
+    }
+  );
+
   it('both scopes hand the frame version report to onFrameVersion', async () => {
     const report = { imageId: 'img-5', before: 'A', after: 'B' };
     const onFrameVersion = vi.fn();

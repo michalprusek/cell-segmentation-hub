@@ -829,11 +829,11 @@ export default {
     // (409 SEGMENTATION_STALE); see StaleSaveDialog.
     staleSave: {
       title: 'Snímek se mezitím na serveru změnil',
-      body: 'Po otevření byl aktualizován – například doběhlo trackování nebo ho uložil někdo jiný. Uložením vaší verze byste tuto změnu přepsali, proto se nic neuložilo. Načtěte snímek znovu a pokračujte z jeho aktuálního stavu; neuložené úpravy tohoto snímku se zahodí.',
+      body: 'Po otevření byl aktualizován – například doběhlo trackování nebo ho uložil někdo jiný. Vaše neuložené úpravy vznikly na předchozí verzi a nelze je uložit přes novou. Načtěte snímek znovu a pokračujte z jeho aktuálního stavu; neuložené úpravy tohoto snímku se zahodí.',
       reload: 'Načíst snímek znovu',
       keepEditing: 'Pokračovat v úpravách',
       leftBehind:
-        'Uložení snímku, ze kterého jste už odešli, bylo odmítnuto: snímek se mezitím na serveru změnil, takže úpravy na něm provedené se neuložily.',
+        'Změna snímku, ze kterého jste už odešli, byla odmítnuta: snímek se mezitím na serveru změnil, takže se změna neuložila.',
     },
     trackOps: {
       propagateSelectedSuccess:

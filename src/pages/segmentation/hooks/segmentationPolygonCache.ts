@@ -14,7 +14,11 @@
  * (channel encoding + fallback to `/display`).
  */
 
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import {
+  replaceEqualDeep,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import apiClient, { SegmentationPolygon } from '@/lib/api';
 import { resolveFrameId } from '@/lib/staticFrameChannels';
 
@@ -27,6 +31,53 @@ export interface CachedSegmentationData {
    *  there is no segmentation; `undefined` = unknown (an entry written by a
    *  path that did not know it). */
   updatedAt?: string | null;
+}
+
+/** Both are server versions (`updatedAt`, ISO with a timezone) naming the
+ *  same instant. `null` / `undefined` are not versions and never match. */
+export function isSameSegmentationVersion(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ta = Date.parse(a);
+  return Number.isFinite(ta) && ta === Date.parse(b);
+}
+
+/** `incoming` is a strictly OLDER server version than `held`. Only two
+ *  versions can be ordered: `null` ("no segmentation") and `undefined`
+ *  (unknown) are never older, so an entry carrying one still replaces. */
+export function isOlderSegmentationVersion(
+  incoming: string | null | undefined,
+  held: string | null | undefined
+): boolean {
+  if (typeof incoming !== 'string' || typeof held !== 'string') return false;
+  const ti = Date.parse(incoming);
+  const th = Date.parse(held);
+  return Number.isFinite(ti) && Number.isFinite(th) && ti < th;
+}
+
+/** The cache entry only moves FORWARD. The row version strictly advances on
+ *  every write (PR #664's trigger), so an older entry can only be a read that
+ *  resolved late: a save response that lands after a prefetch already cached
+ *  a later write, or a prefetch that read before a save and resolved after
+ *  it. Replacing the newer entry with it would hand the next visit a stale
+ *  baseline, and its save would be refused for nothing. Otherwise the default
+ *  structural sharing applies, so unchanged parts keep their identity. */
+export function keepNewerSegmentationData(
+  previous: unknown,
+  incoming: unknown
+): unknown {
+  const held = previous as CachedSegmentationData | undefined;
+  const next = incoming as CachedSegmentationData | undefined;
+  if (
+    held &&
+    next &&
+    isOlderSegmentationVersion(next.updatedAt, held.updatedAt)
+  ) {
+    return previous;
+  }
+  return replaceEqualDeep(previous, incoming);
 }
 
 /** Canonical React Query key. Keep co-located with the queryFn so a
@@ -68,6 +119,9 @@ export async function fetchSegmentationPolygonsForCache(
  *  backend is the longer-lived correctness story; this is just the
  *  client-side default. */
 export const SEGMENTATION_POLYGON_QUERY_OPTIONS = {
+  // A fetch that resolves after a newer entry was written must not replace
+  // it (see `keepNewerSegmentationData`).
+  structuralSharing: keepNewerSegmentationData,
   staleTime: 60_000,
   gcTime: 5 * 60_000,
   // Only one retry — the network-error case is usually transient
@@ -98,6 +152,13 @@ export function setCachedSegmentationPolygons(
   imageId: string,
   data: CachedSegmentationData
 ): void {
+  // Never replace a newer entry with an older read (see
+  // `keepNewerSegmentationData`); checked here as well, because an entry this
+  // writes first carries none of the query options.
+  const held = getCachedSegmentationPolygons(queryClient, imageId);
+  if (held && isOlderSegmentationVersion(data.updatedAt, held.updatedAt)) {
+    return;
+  }
   queryClient.setQueryData(segmentationPolygonsQueryKey(imageId), data);
 }
 
