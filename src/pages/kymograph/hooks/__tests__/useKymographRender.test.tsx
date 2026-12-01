@@ -229,6 +229,14 @@ const mount = (initialProps: KymographRenderInput) =>
     wrapper,
   });
 
+/** What a save of that microtubule does to the cache. */
+const markInvalid = (trackId: string) =>
+  invalidateKymographSet(client, {
+    projectId: 'p1',
+    containerId: 'c1',
+    trackId,
+  });
+
 beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -451,13 +459,7 @@ describe('requests of a microtubule', () => {
     answer({ image: async () => response(), saved: async () => response() });
     mount(input('track_A'));
     await deliver();
-    act(() =>
-      invalidateKymographSet(client, {
-        projectId: 'p1',
-        containerId: 'c1',
-        trackId: 'track_A',
-      })
-    );
+    act(() => markInvalid('track_A'));
 
     act(() => {
       onlineManager.setOnline(false);
@@ -664,6 +666,38 @@ describe('metrics', () => {
     expect(bodies('measure')).toHaveLength(1);
   });
 
+  it('a save does not measure the snapshots again that the user returns to', async () => {
+    // It marks every render of the microtubule invalid, but a measurement
+    // depends on nothing that was stored: its points are in the request.
+    answer({
+      saved: async () => response([measured('a1', MA1)]),
+      measure: async body =>
+        response([measured('a1', body.trajectories?.length === 1 ? MM1 : MM2)]),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    for (const snapshot of [snap(2, ['a1']), snap(3)]) {
+      rerender(loaded({ snapshot }));
+      await tick(400);
+      await deliver();
+    }
+    expect(bodies('measure')).toHaveLength(2);
+    act(() => markInvalid('track_A'));
+
+    rerender(loaded({ snapshot: snap(2, ['a1']) }));
+    await tick(400);
+    await deliver();
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MM1);
+    expect(result.current.metrics?.current).toBe(true);
+
+    rerender(loaded({ snapshot: snap(3) }));
+    await tick(400);
+    await deliver();
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MM2);
+    expect(result.current.metrics?.current).toBe(true);
+    expect(bodies('measure')).toHaveLength(2);
+  });
+
   it('after a line-width change, an auto MT is re-measured, never matched by id against a new detection', async () => {
     answer({
       // The detection at another line width finds the same two, in the other
@@ -783,13 +817,7 @@ describe('metrics', () => {
     });
     const { result, rerender } = mount(loaded());
     await deliver();
-    act(() =>
-      invalidateKymographSet(client, {
-        projectId: 'p1',
-        containerId: 'c1',
-        trackId: 'track_A',
-      })
-    );
+    act(() => markInvalid('track_A'));
 
     rerender(input('track_B', { snapshot: snap(1) }));
     await tick(100);

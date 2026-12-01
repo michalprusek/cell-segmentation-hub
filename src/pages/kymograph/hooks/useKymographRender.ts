@@ -351,6 +351,10 @@ export function useKymographRender(
   const measure = useQuery<KymoRenderResponse, Error>({
     ...measureQuery(),
     ...RENDER_CACHE,
+    // A measurement depends on nothing that is stored: its points are in the
+    // request. So a save must not make it out of date, or every undo and redo
+    // after it would measure again.
+    staleTime: 'static',
     enabled: settled && isStill,
   });
 
