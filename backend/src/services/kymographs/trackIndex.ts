@@ -6,9 +6,14 @@
  */
 
 import { createHash } from 'crypto';
+import { prisma } from '../../db/prismaClient';
 import { KYMO_LIMITS } from '../../types/kymograph';
+import { logger } from '../../utils/logger';
+import { cacheService, CacheService } from '../cacheService';
 import {
   contextFramePolylines,
+  loadKymographContainerContext,
+  loadKymographContainerRow,
   type KymographContainerContext,
   type PolylineRecord,
 } from './kymographContext';
@@ -381,4 +386,144 @@ export function buildTrackIndexFromContext(
   stamp: string
 ): TrackIndex {
   return buildTrackIndexWithStats(context, stamp).index;
+}
+
+// ---------------------------------------------------------------------------
+// The stamp, the Redis entry and the single flight
+// ---------------------------------------------------------------------------
+
+const LOG_CONTEXT = 'KymographTrackIndex';
+
+/**
+ * DEVIATION from the kymograph editor spec (§7.2, "content-addressed key"): ONE
+ * entry per container (namespace `kymograph-index`, key `<containerId>`)
+ * holding its stamp, because production Redis runs `maxmemory 0` / `noeviction`
+ * (`CACHE_TTL_SECONDS` in kymographService.ts) and a ~1 MB index per key per
+ * edit would accumulate for the whole TTL; the stamp check (valid only when
+ * `cached.stamp === containerStamp().stamp`) gives the same never-stale
+ * guarantee. The stamp changes on every segmentation write only because of the
+ * `segmentations_updated_at_monotonic` trigger.
+ *
+ * Cold build time and polyline direction-flip rate: <MEASURED>
+ */
+export const TRACK_INDEX_CACHE_NAMESPACE = 'kymograph-index';
+const TRACK_INDEX_CACHE_TTL_SECONDS = CacheService.TTL_PRESETS.MEDIUM;
+/** An index whose JSON is larger than this is rebuilt on every read. */
+export const TRACK_INDEX_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The version of everything an index is built from, and the frames it covers.
+ *  One query that reads no polygons, so it is cheap enough to ask before every
+ *  use of a cached index. */
+export async function containerStamp(
+  containerId: string
+): Promise<{ stamp: string; frames: TrackIndexFrame[] }> {
+  const rows = await prisma.image.findMany({
+    where: { parentVideoId: containerId },
+    orderBy: [{ frameIndex: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      frameIndex: true,
+      segmentation: { select: { id: true, updatedAt: true } },
+    },
+  });
+  const lines = rows.map(({ id, frameIndex, segmentation }) => {
+    const version = segmentation
+      ? `${segmentation.id}@${segmentation.updatedAt.getTime()}`
+      : 'none';
+    return `${id}:${frameIndex ?? 'null'}:${version}`;
+  });
+  return {
+    stamp: createHash('sha1')
+      .update(`v${TRACK_INDEX_SCHEMA_VERSION}\n${lines.join('\n')}`)
+      .digest('hex'),
+    frames: firstRowPerFrame(rows).map(({ id, frameIndex }) => ({
+      frameIndex,
+      imageId: id,
+    })),
+  };
+}
+
+/** The cached index of the container, if it is the one this stamp describes. */
+async function cachedTrackIndex(
+  containerId: string,
+  stamp: string
+): Promise<TrackIndex | null> {
+  const cached = await cacheService.get<TrackIndex>(containerId, {
+    namespace: TRACK_INDEX_CACHE_NAMESPACE,
+  });
+  return cached?.stamp === stamp ? cached : null;
+}
+
+/** Make this index the container's cached one, unless it is oversized. */
+export async function cacheTrackIndex(index: TrackIndex): Promise<void> {
+  const bytes = Buffer.byteLength(JSON.stringify(index));
+  if (bytes > TRACK_INDEX_CACHE_MAX_BYTES) {
+    logger.info('Kymograph track index too large to cache', LOG_CONTEXT, {
+      containerId: index.containerId,
+      bytes,
+      limit: TRACK_INDEX_CACHE_MAX_BYTES,
+    });
+    return;
+  }
+  await cacheService.set(index.containerId, index, {
+    namespace: TRACK_INDEX_CACHE_NAMESPACE,
+    ttl: TRACK_INDEX_CACHE_TTL_SECONDS,
+  });
+}
+
+async function cachedOrBuiltTrackIndex(
+  containerId: string,
+  stamp: string
+): Promise<TrackIndex> {
+  const cached = await cachedTrackIndex(containerId, stamp);
+  if (cached) {
+    return cached;
+  }
+  const startedAt = Date.now();
+  const context = await loadKymographContainerContext(containerId);
+  const { index, stats } = buildTrackIndexWithStats(context, stamp);
+  logger.info('Kymograph track index built', LOG_CONTEXT, {
+    containerId,
+    frames: index.frames.length,
+    tracks: index.tracks.length,
+    buildMs: Date.now() - startedAt,
+    ...stats,
+  });
+  await cacheTrackIndex(index);
+  return index;
+}
+
+/** The lookups in flight, by container AND stamp: a request that saw a newer
+ *  stamp must not be answered by a build that started from an older one. */
+const inFlight = new Map<string, Promise<TrackIndex>>();
+
+/** The container's track index, as of a stamp read during this call. */
+export async function getTrackIndex(containerId: string): Promise<TrackIndex> {
+  // Before the rows, never after: an index that missed a write in between then
+  // reads as stale, where a stamp read afterwards would vouch for it.
+  const { stamp, frames } = await containerStamp(containerId);
+  if (frames.length === 0) {
+    // Nothing to scan, and no context to load: the loader refuses a container
+    // without rows. The row says whether it is a container at all.
+    await loadKymographContainerRow(containerId);
+    return { containerId, stamp, frames, tracks: [] };
+  }
+
+  const key = `${containerId}:${stamp}`;
+  let lookup = inFlight.get(key);
+  if (!lookup) {
+    lookup = cachedOrBuiltTrackIndex(containerId, stamp).finally(() =>
+      inFlight.delete(key)
+    );
+    inFlight.set(key, lookup);
+  }
+  return lookup;
+}
+
+/** The container's index if a current one is cached. Never scans. */
+export async function peekTrackIndex(
+  containerId: string
+): Promise<TrackIndex | null> {
+  const { stamp } = await containerStamp(containerId);
+  return cachedTrackIndex(containerId, stamp);
 }
