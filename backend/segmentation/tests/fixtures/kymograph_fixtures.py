@@ -9,6 +9,9 @@ KymoButler's raw order differs from the |net| order, so a missing sort shows.
 """
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, Dict, List
+
 import numpy as np
 
 # (x0, columns/frame): two anterograde, one static, one retrograde. Different
@@ -87,3 +90,31 @@ def stub_kymobutler(monkeypatch, streaks=PARITY_STREAKS) -> None:
         },
     )
     monkeypatch.setattr(kv, "_kymobutler_device", lambda: "cpu")
+
+
+def write_kymo_frames(
+    root: Path, kymo: np.ndarray, height: int = 16
+) -> List[Dict[str, Any]]:
+    """Frames whose kymograph is ``kymo``, as the ``frames`` of a request body.
+
+    Row ``t`` becomes a 16-bit PNG with that row on every image line, and the
+    polyline is horizontal from the first column to the last one: one sample per
+    column, on whole pixels, so the sampler reads the rounded row back exactly.
+    """
+    from PIL import Image as PILImage
+
+    root.mkdir(parents=True, exist_ok=True)
+    X = kymo.shape[1]
+    frames: List[Dict[str, Any]] = []
+    for t, row in enumerate(kymo):
+        line = np.clip(np.round(row), 0, 65535).astype(np.uint16)
+        path = root / f"f{t:04d}.png"
+        PILImage.fromarray(np.tile(line, (height, 1))).save(path)
+        frames.append(
+            {
+                "frame": t,
+                "polyline_rc": [[8.0, 0.0], [8.0, float(X - 1)]],
+                "image_path": str(path),
+            }
+        )
+    return frames

@@ -639,3 +639,39 @@ def test_auto_path_is_bit_identical_except_snr_on_a_real_kymograph(
         print(
             f"SNR_DELTAS {Path(path).name} {weights} " + ",".join(f"{x:.6g}" for x in d)
         )
+    if not new.tracks:
+        return
+    # The set as a person would save it unedited, measured again. Kinematics are
+    # exact. Intensities are counted, not asserted: the calibration dropped slow
+    # tracks, and without their bands in the set the background rings may grow.
+    sup = [
+        {"id": f"a{i + 1}", "source": "auto", "points": [[int(r), c] for r, c in t.points]}
+        for i, t in enumerate(new.tracks)
+    ]
+    _, back = _finish(kymo, **CALIB, tracks=sup)
+    assert back.velocity_error is None and len(back.tracks) == len(sup)
+
+    def kin(t):
+        track = ("net_pxframe", "snr", "total_run_time_frames", "total_run_displacement_px", "edge")
+        phase = ("direction", "t0", "t1", "v_pxframe", "displacement_px")
+        return (
+            [getattr(t, k) for k in track],
+            [[getattr(p, k) for k in phase] for p in t.phases],
+        )
+
+    def intensities(m):
+        return (m.intensity_signal, m.intensity_background, m.intensity_minus_bg)
+
+    assert [kin(b) for b in back.tracks] == [kin(a) for a in new.tracks]
+    pairs = list(zip(new.tracks, back.tracks))
+    n_int = sum(
+        (intensities(a), a.bright) != (intensities(b), b.bright) for a, b in pairs
+    )
+    n_ph = sum(
+        [intensities(p) for p in a.phases] != [intensities(p) for p in b.phases]
+        for a, b in pairs
+    )
+    print(
+        f"ROUND_TRIP {Path(path).name} {weights}: n={len(sup)} "
+        f"track_intensity_differs={n_int} phase_intensity_differs={n_ph}"
+    )

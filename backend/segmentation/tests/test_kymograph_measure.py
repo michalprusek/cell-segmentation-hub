@@ -10,12 +10,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
 from api import kymograph_velocity as kv  # noqa: E402
+from api import tracker_kymograph as tk  # noqa: E402
 from api.kymograph_velocity import (  # noqa: E402
     _sample_along,
     densify_track_points,
@@ -27,6 +30,7 @@ from api.kymograph_velocity import (  # noqa: E402
 from tests.fixtures.kymograph_fixtures import (  # noqa: E402
     kymo_with_streaks,
     stub_kymobutler,
+    write_kymo_frames,
 )
 
 # Exactly what ``track_kinematics`` (and so ``detect_tracks``) puts on a track.
@@ -38,6 +42,22 @@ WIRE_KEYS = {
     "total_run_displacement_px",
     "phases",
 }
+
+
+@pytest.fixture(scope="module")
+def client():
+    app = FastAPI()
+    app.include_router(tk.router, prefix="/api/v1")
+    return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _uploads_in_tmp_path(tmp_path, monkeypatch):
+    """Frames may be read from this test's directory only, and no row is cached."""
+    monkeypatch.setattr(tk, "_UPLOAD_ROOT", tmp_path.resolve())
+    tk._SAMPLE_CACHE.clear()
+    yield
+    tk._SAMPLE_CACHE.clear()
 
 
 def _flat(F: int = 12, X: int = 24) -> np.ndarray:
@@ -348,3 +368,246 @@ def test_measure_tracks_passes_every_setting_on():
     assert measure_tracks(k, slow, **M)[0][0]["total_run_time_frames"] > 0
     paused, _ = measure_tracks(k, slow, **M, pause_thresh=0.20)
     assert paused[0]["total_run_time_frames"] == 0.0
+
+
+# ── the endpoints with supplied trajectories ──────────────────────────────
+
+
+def _count_decodes(monkeypatch) -> dict:
+    """Count frame decodes: only the sampler opens an image, the PNGs of the
+    response are written with ``fromarray``."""
+    from PIL import Image as PILImage
+
+    counter = {"n": 0}
+    real_open = PILImage.open
+
+    def counting_open(*args, **kwargs):
+        counter["n"] += 1
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(PILImage, "open", counting_open)
+    return counter
+
+
+def _static_kymo(F=20, X=64, cols=(), values=(), field=40.0):
+    """A flat field with one 5-column static band per ``(column, value)``."""
+    row = np.full(X, field, np.float32)
+    for c, v in zip(cols, values):
+        row[c - 2 : c + 3] = v
+    return np.tile(row, (F, 1))
+
+
+def _post(client, frames, **body):
+    return client.post(
+        "/api/v1/kymograph", json={"frames": frames, "detect_velocity": True, **body}
+    )
+
+
+def _no_detection(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("KymoButler ran on supplied tracks")
+
+    monkeypatch.setattr(tk, "detect_tracks", boom)
+
+
+_KIN = ("net_pxframe", "snr", "total_run_time_frames", "total_run_displacement_px", "edge")
+_PKIN = ("direction", "t0", "t1", "v_pxframe", "displacement_px")
+
+
+def _kin(t):
+    return ({k: t[k] for k in _KIN}, [{k: p[k] for k in _PKIN} for p in t["phases"]])
+
+
+def _as_saved(tracks):
+    """The detected tracks of a response as an unedited saved set would post them."""
+    return [
+        {"id": f"a{i + 1}", "source": "auto", "points": [[int(r), c] for r, c in t["points"]]}
+        for i, t in enumerate(tracks)
+    ]
+
+
+def test_supplied_tracks_skip_kymobutler(client, tmp_path, monkeypatch):
+    _no_detection(monkeypatch)
+    frames = write_kymo_frames(tmp_path, _static_kymo(cols=(20,), values=(200.0,)))
+    track = {"id": "m_00000001", "source": "manual", "points": [[0, 20.0], [19, 20.0]]}
+    b = _post(client, frames, tracks=[track]).json()
+    assert b["velocity_error"] is None and b["kymobutler_weights"] is None
+    assert (len(b["tracks"]), b["filtered_track_count"], b["filtered_dim_track_count"]) == (
+        1,
+        0,
+        0,
+    )
+
+
+def test_supplied_tracks_come_back_in_request_order_with_id_and_source(
+    client, tmp_path, monkeypatch
+):
+    _no_detection(monkeypatch)
+    # |net| 0, 1.0 and 0.26 columns per frame: neither ascending nor descending.
+    sup = [
+        {"id": "m_aaaaaaaa", "source": "manual", "points": [[0, 10.0], [19, 10.0]]},
+        {"id": "a1", "source": "auto", "points": [[0, 20.0], [19, 39.0]]},
+        {"id": "s_bbbbbbbb", "source": "edited", "points": [[0, 50.0], [19, 45.0]]},
+    ]
+    b = _post(client, write_kymo_frames(tmp_path, _static_kymo()), tracks=sup).json()
+    assert [(t["id"], t["source"]) for t in b["tracks"]] == [
+        (s["id"], s["source"]) for s in sup
+    ]
+
+
+def test_supplied_tracks_are_densified_per_row(client, tmp_path):
+    frames = write_kymo_frames(tmp_path, _static_kymo())
+    track = {"id": "a1", "points": [[2, 10.0], [6, 14.0]]}
+    tr = _post(client, frames, tracks=[track]).json()["tracks"][0]
+    assert tr["points"] == [[2.0, 10.0], [3.0, 11.0], [4.0, 12.0], [5.0, 13.0], [6.0, 14.0]]
+    assert (tr["phases"][0]["t0"], tr["phases"][-1]["t1"]) == (2, 6)
+
+
+def test_supplied_rows_index_frames_sorted_by_frame(client, tmp_path):
+    bright = write_kymo_frames(tmp_path / "b", _static_kymo(F=1, field=200.0))[0]
+    dark = write_kymo_frames(tmp_path / "d", _static_kymo(F=1, field=40.0))[0]
+    frames = [dict(dark, frame=5), dict(bright, frame=2), dict(dark, frame=9)]
+    track = {"id": "a1", "points": [[1, 10.0], [2, 10.0]]}
+    tr = _post(client, frames, tracks=[track]).json()["tracks"][0]
+    # Rows 1 and 2 are frames 5 and 9; in the posted order they would read 120.
+    assert tr["intensity_signal"] == 40.0
+
+
+def test_supplied_tracks_ignore_the_velocity_cut_off(client, tmp_path, monkeypatch):
+    frames = write_kymo_frames(tmp_path, _static_kymo(cols=(20,), values=(200.0,)))
+    # A cut-off of 0.05 columns per frame.
+    calib = dict(pixel_size_um=0.1, frame_interval_ms=500.0, min_net_velocity_um_s=0.01)
+    static = [[0, 20.0], [19, 20.0]]
+    track = {"id": "m_1", "source": "manual", "points": static}
+    sup = _post(client, frames, tracks=[track], **calib).json()
+    assert (len(sup["tracks"]), sup["filtered_track_count"]) == (1, 0)
+    # The same line, detected, is cut.
+    monkeypatch.setattr(
+        tk,
+        "detect_tracks",
+        lambda kymo, **kw: [{"points": static, "net_pxframe": 0.0, "snr": 5.0}],
+    )
+    auto = _post(client, frames, **calib).json()
+    assert (auto["tracks"], auto["filtered_track_count"]) == ([], 1)
+
+
+def test_supplied_trajectory_phases_use_the_detection_rule(client, tmp_path):
+    frames = write_kymo_frames(tmp_path, _static_kymo(F=96))
+    track = {
+        "id": "m_1",
+        "source": "manual",
+        "points": [[0, 10.0], [30, 34.0], [60, 34.0], [95, 13.0]],
+    }
+    tr = _post(client, frames, tracks=[track]).json()["tracks"][0]
+    assert [(p["direction"], p["t0"], p["t1"]) for p in tr["phases"]] == [
+        (1, 0, 32),
+        (0, 33, 57),
+        (-1, 58, 95),
+    ]
+    assert tr["total_run_time_frames"] == 69.0
+    assert tr["net_pxframe"] == pytest.approx(3.0 / 95.0)
+
+
+def test_supplied_tracks_get_the_bright_flag_from_their_own_population(client, tmp_path):
+    cols = (10, 20, 30, 40, 50)
+    values = (195.0, 200.0, 205.0, 200.0, 255.0)
+    frames = write_kymo_frames(tmp_path, _static_kymo(cols=cols, values=values))
+    tracks = [
+        {"id": f"a{i}", "points": [[0, float(c)], [19, float(c)]]}
+        for i, c in enumerate(cols)
+    ]
+    b = _post(client, frames, tracks=tracks).json()
+    # 255 is above 200 + 3.5 x 1.4826 x the MAD of 5; 205 is not.
+    assert [t["bright"] for t in b["tracks"]] == [False, False, False, False, True]
+
+
+def test_supplied_track_may_touch_both_kymograph_ends(client, tmp_path):
+    frames = write_kymo_frames(tmp_path, _static_kymo())
+    r = _post(client, frames, tracks=[{"id": "a1", "points": [[0, 0.0], [19, 63.0]]}])
+    assert r.status_code == 200 and r.json()["tracks"][0]["edge"] == "both"
+
+
+@pytest.mark.parametrize(
+    "points, needle",
+    [
+        ([[0, 10.0], [20, 10.0]], "row 20"),
+        ([[0, 10.0], [5, 63.5]], "column 63.5"),
+        ([[0, -0.1], [5, 10.0]], "column -0.1"),
+    ],
+)
+def test_out_of_range_supplied_track_is_400_before_any_decode(
+    client, tmp_path, monkeypatch, points, needle
+):
+    frames = write_kymo_frames(tmp_path, _static_kymo())  # 20 frames x 64 columns
+    decodes = _count_decodes(monkeypatch)
+    r = _post(client, frames, tracks=[{"id": "m_bad", "points": points}])
+    assert r.status_code == 400
+    detail = r.json()["detail"]
+    assert detail.startswith("Supplied track m_bad:") and needle in detail
+    assert decodes["n"] == 0
+
+
+def test_empty_supplied_tracks_measure_nothing(client, tmp_path, monkeypatch):
+    _no_detection(monkeypatch)
+    b = _post(client, write_kymo_frames(tmp_path, _static_kymo()), tracks=[]).json()
+    assert (b["tracks"], b["velocity_error"]) == ([], None)
+
+
+def test_batch_reports_a_bad_supplied_track_per_item(client, tmp_path):
+    frames = write_kymo_frames(tmp_path, _static_kymo())
+    good = {
+        "frames": frames,
+        "detect_velocity": True,
+        "tracks": [{"id": "a1", "points": [[0, 10.0], [19, 10.0]]}],
+    }
+    bad = {**good, "tracks": [{"id": "m_bad", "points": [[0, 10.0], [20, 10.0]]}]}
+    res = client.post("/api/v1/kymograph/batch", json={"items": [good, bad]}).json()[
+        "results"
+    ]
+    assert len(res[0]["kymograph"]["tracks"]) == 1 and res[0]["error"] is None
+    assert res[1]["kymograph"] is None
+    assert res[1]["error"].startswith("Supplied track m_bad:")
+
+
+def test_a_saved_unedited_auto_trajectory_reproduces_every_metric(
+    client, tmp_path, monkeypatch
+):
+    """No calibration and no floor, so nothing was filtered, and the stub's tracks
+    skip no row: under exactly these conditions the round trip is exact on every
+    metric."""
+    stub_kymobutler(monkeypatch)
+    frames = write_kymo_frames(tmp_path, kymo_with_streaks())
+    auto = _post(client, frames).json()
+    assert auto["velocity_error"] is None and len(auto["tracks"]) >= 3
+    sup = _as_saved(auto["tracks"])
+    back = _post(client, frames, tracks=sup).json()["tracks"]
+
+    def strip(t):
+        return {k: v for k, v in t.items() if k not in ("id", "source", "points")}
+
+    assert [t["id"] for t in back] == [s["id"] for s in sup]
+    # snr, net, the phases with their intensity, totals, edge, intensity, bright.
+    assert [strip(t) for t in back] == [strip(t) for t in auto["tracks"]]
+    assert all(
+        p in b["points"] for a, b in zip(auto["tracks"], back) for p in a["points"]
+    )
+
+
+def test_a_saved_auto_set_after_the_velocity_cut_off_keeps_its_kinematics(
+    client, tmp_path, monkeypatch
+):
+    """With a calibration the auto path drops the static (-0.018 column/frame)
+    track. A saved set holds only the kept trajectories, so their background rings
+    stop excluding the dropped band: kinematics are reproduced exactly, intensities
+    need not be."""
+    stub_kymobutler(monkeypatch)
+    frames = write_kymo_frames(tmp_path, kymo_with_streaks())
+    calib = dict(pixel_size_um=0.1, frame_interval_ms=500.0)
+    auto = _post(client, frames, **calib).json()
+    assert (auto["filtered_track_count"], len(auto["tracks"])) == (1, 4)
+    back = _post(client, frames, tracks=_as_saved(auto["tracks"]), **calib).json()["tracks"]
+    assert [_kin(t) for t in back] == [_kin(t) for t in auto["tracks"]]
+    assert any(
+        a["intensity_background"] != b["intensity_background"]
+        for a, b in zip(auto["tracks"], back)
+    )

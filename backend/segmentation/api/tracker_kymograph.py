@@ -23,11 +23,12 @@ during per-frame segmentation:
   distance/overlap threshold outright, which fragmented tracks 3.14x on
   real data — see ``_filament_cost`` for the measurement.
 
-- ``/kymograph`` samples raw image intensity along a polyline through
-  every frame (using the tracked sibling polyline if available, the
-  selected frame's geometry as a static fallback otherwise), resamples
-  to a uniform width, and renders a viridis heatmap PNG plus the
-  underlying CSV.
+- ``/kymograph`` samples raw image intensity along each frame's own
+  polyline, as the caller sends it (Node decides which polyline a frame
+  uses), into one column per pixel of the seed polyline's arc (no fixed
+  width since 2026-09-01), and renders a heatmap PNG plus the underlying
+  CSV. On request it then either detects trajectories or measures the
+  ones supplied in ``tracks``.
 
 - ``/kymograph/batch`` renders N of those in one call, decoding each
   distinct frame ONCE and sampling every polyline from it. Same bodies,
@@ -56,11 +57,13 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.kymograph_velocity import (
+    densify_track_points,
     detect_tracks,
     enrich_tracks,
     filter_dim_tracks,
     flag_bright_outliers,
     kymograph_polarity,
+    measure_tracks,
     net_velocity_threshold,
     render_overlay,
     resolve_binet_weights,
@@ -1347,9 +1350,11 @@ class KymographResponse(BaseModel):
     # Populated only when ``render_overlay`` was set; base64 PNG of the
     # kymograph with detected tracks drawn on top.
     overlay_png_base64: Optional[str] = None
-    # Set to a non-empty string when velocity detection crashed unexpectedly.
-    # An empty/absent field means detection either succeeded or was not requested.
-    # Distinguishes "no motility detected" (tracks=[]) from "detection crashed".
+    # Set to a non-empty string when velocity detection, or the measurement of
+    # supplied trajectories, crashed unexpectedly. An empty/absent field means it
+    # either succeeded or was not requested. Distinguishes "no motility detected"
+    # (tracks=[]) from "detection crashed". Supplied trajectories come back one for
+    # one in request order ONLY while this is empty: after a crash ``tracks`` is [].
     velocity_error: Optional[str] = None
     # The BiNet weight variant that produced ``tracks`` (bidirectional mode), so a
     # result can always be traced to the weights behind it. None when no
@@ -2435,6 +2440,31 @@ def _seed_columns(polyline_rc: List[List[float]]) -> Optional[Tuple[int, float]]
     return max(2, int(round(arc)) + 1), arc
 
 
+def _check_supplied_tracks(
+    tracks: Optional[List[KymographSuppliedTrack]], n_rows: int, n_samples: int
+) -> None:
+    """Refuse a supplied trajectory with a point outside the kymograph.
+
+    A row past the last frame has nothing under it, and the SNR of a column beside
+    the kymograph would silently be read at the edge. Called while planning, so a
+    bad trajectory costs no decode.
+    """
+    for t in tracks or ():
+        for r, c in t.points:
+            if r >= n_rows:
+                raise HTTPException(
+                    400,
+                    f"Supplied track {t.id}: row {r} is past the last of the "
+                    f"{n_rows} frame(s)",
+                )
+            if not 0 <= c <= n_samples - 1:
+                raise HTTPException(
+                    400,
+                    f"Supplied track {t.id}: column {c} is outside "
+                    f"[0, {n_samples - 1}]",
+                )
+
+
 def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
     """Validate one kymograph request and resolve its rows to cache hits or
     pending decode jobs. Raises HTTPException on anything malformed."""
@@ -2456,6 +2486,7 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
             ),
         )
     n_samples, seed_arc = seeded
+    _check_supplied_tracks(req.tracks, len(frames), n_samples)
     # Image pixels spanned by one kymograph column: 1.0 to within the rounding
     # of ``round(arc)+1``, by construction, and no longer able to exceed it.
     # Kept because it is still the exact conversion the Node backend applies to
@@ -2593,7 +2624,12 @@ def _kymograph_sync(req: KymographRequest) -> KymographResponse:
 def _finish_kymograph(
     req: KymographRequest, plan: _KymographPlan
 ) -> KymographResponse:
-    """Turn sampled rows into the response: detection, render, CSV.
+    """Turn sampled rows into the response: trajectories, render, CSV.
+
+    The trajectories come from one of two places. Without ``req.tracks`` they are
+    detected, measured and filtered (velocity cut-off, intensity floor). With it,
+    exactly the supplied ones are measured, in request order: no detection and no
+    filter. Both are measured and flagged by the same code.
 
     Split out of ``_kymograph_sync`` so the batch endpoint can run the sampling
     of every item together (one decode per frame) and only then come back here,
@@ -2627,82 +2663,97 @@ def _finish_kymograph(
     unmeasured_track_count = 0
     if req.detect_velocity:
         try:
-            # Already OFF the event loop: `kymograph` hands this whole body
-            # to `_KYMOGRAPH_EXECUTOR`, so uvicorn keeps answering /segment,
-            # /track and /health while detection runs. That matters more since
-            # 2026-08-31 than it used to — detection was 0.03-0.2 s of numpy
-            # and is now KymoButler, 0.03-0.14 s on GPU but 2.6-132 s of torch
-            # on CPU, plus a one-off ~5 s onnx2torch conversion. Held inline on
-            # the loop, the CPU figure alone would trip the compose healthcheck
-            # (30 s interval, 5 retries) after ~150 s.
-            #
-            # Serialisation is already guaranteed: this body runs on
-            # `_KYMOGRAPH_EXECUTOR`, a max_workers=1 pool, so exactly one
-            # detection is in flight at a time. An explicit lock here would be
-            # redundant — and an `async` one is impossible, because this
-            # function is synchronous by construction.
-            if req.kymobutler_mode == "bidirectional":
-                # Resolved once here so the response names exactly the weights
-                # detect_tracks ran with (a bad server default raises -> velocity_error).
-                kymobutler_weights = resolve_binet_weights(req.kymobutler_weights)
-            raw_tracks = detect_tracks(
-                kymo, mode=req.kymobutler_mode, weights=kymobutler_weights
-            )
-            # Which way "signal" points on THIS kymograph. detect_tracks signs
-            # its own SNR the same way; the metrics below are measured beside
-            # those tracks and must agree, or an inverted kymograph reports a
-            # negative intensity_minus_bg and flags its dimmest trajectories as
-            # aggregates.
-            polarity = kymograph_polarity(kymo)
-            unmeasured_track_count = enrich_tracks(
-                kymo,
-                raw_tracks,
-                n_samples=n_samples,
-                intensity_width=req.intensity_width,
-                margin_multiplier=req.intensity_bg_margin,
-                polarity=polarity,
-            )
-            # Drop non-processive tracks: |net velocity| below the µm/s cut-off
-            # (oscillatory / static blobs are not directed transport). Needs the
-            # calibration to convert the µm/s threshold to a column/frame cut-off;
-            # without it we keep every track. Filter BEFORE render_overlay so the
-            # rendered overlay matches the returned table / exported velocity CSV.
-            if req.pixel_size_um and req.frame_interval_ms:
-                thr = net_velocity_threshold(
-                    req.min_net_velocity_um_s,
-                    req.frame_interval_ms,
-                    req.pixel_size_um,
-                    px_per_column,
+            if req.tracks is None:
+                # Already OFF the event loop: `kymograph` hands this whole body
+                # to `_KYMOGRAPH_EXECUTOR`, so uvicorn keeps answering /segment,
+                # /track and /health while detection runs. That matters more since
+                # 2026-08-31 than it used to — detection was 0.03-0.2 s of numpy
+                # and is now KymoButler, 0.03-0.14 s on GPU but 2.6-132 s of torch
+                # on CPU, plus a one-off ~5 s onnx2torch conversion. Held inline on
+                # the loop, the CPU figure alone would trip the compose healthcheck
+                # (30 s interval, 5 retries) after ~150 s.
+                #
+                # Serialisation is already guaranteed: this body runs on
+                # `_KYMOGRAPH_EXECUTOR`, a max_workers=1 pool, so exactly one
+                # detection is in flight at a time. An explicit lock here would be
+                # redundant — and an `async` one is impossible, because this
+                # function is synchronous by construction.
+                if req.kymobutler_mode == "bidirectional":
+                    # Resolved once here so the response names exactly the weights
+                    # detect_tracks ran with (a bad server default raises -> velocity_error).
+                    kymobutler_weights = resolve_binet_weights(req.kymobutler_weights)
+                raw_tracks = detect_tracks(
+                    kymo, mode=req.kymobutler_mode, weights=kymobutler_weights
                 )
-                kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
-                filtered_track_count = len(raw_tracks) - len(kept)
-                if filtered_track_count:
-                    logger.info(
-                        "kymograph: dropped %d/%d track(s) below %.3g um/s",
-                        filtered_track_count,
-                        len(raw_tracks),
+                # Which way "signal" points on THIS kymograph. detect_tracks signs
+                # its own SNR the same way; the metrics below are measured beside
+                # those tracks and must agree, or an inverted kymograph reports a
+                # negative intensity_minus_bg and flags its dimmest trajectories as
+                # aggregates.
+                polarity = kymograph_polarity(kymo)
+                unmeasured_track_count = enrich_tracks(
+                    kymo,
+                    raw_tracks,
+                    n_samples=n_samples,
+                    intensity_width=req.intensity_width,
+                    margin_multiplier=req.intensity_bg_margin,
+                    polarity=polarity,
+                )
+                # Drop non-processive tracks: |net velocity| below the µm/s cut-off
+                # (oscillatory / static blobs are not directed transport). Needs the
+                # calibration to convert the µm/s threshold to a column/frame cut-off;
+                # without it we keep every track. Filter BEFORE render_overlay so the
+                # rendered overlay matches the returned table / exported velocity CSV.
+                if req.pixel_size_um and req.frame_interval_ms:
+                    thr = net_velocity_threshold(
                         req.min_net_velocity_um_s,
+                        req.frame_interval_ms,
+                        req.pixel_size_um,
+                        px_per_column,
                     )
-                raw_tracks = kept
-            # Drop trajectories dimmer than the absolute intensity floor.
-            #
-            # AFTER tracks_intensity, and it has to be: the background ring is
-            # defined by the union of EVERY trajectory's band, so measuring a
-            # subset would measure each survivor as if its dropped neighbours
-            # were empty field. Before render_overlay and the bright flag, for
-            # the same reason the velocity cut-off is — overlay, returned table
-            # and exported CSV must show one set of trajectories.
-            if req.min_intensity_minus_bg > 0:
-                raw_tracks, filtered_dim_track_count = filter_dim_tracks(
-                    raw_tracks, req.min_intensity_minus_bg
+                    kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
+                    filtered_track_count = len(raw_tracks) - len(kept)
+                    if filtered_track_count:
+                        logger.info(
+                            "kymograph: dropped %d/%d track(s) below %.3g um/s",
+                            filtered_track_count,
+                            len(raw_tracks),
+                            req.min_net_velocity_um_s,
+                        )
+                    raw_tracks = kept
+                # Drop trajectories dimmer than the absolute intensity floor.
+                #
+                # AFTER tracks_intensity, and it has to be: the background ring is
+                # defined by the union of EVERY trajectory's band, so measuring a
+                # subset would measure each survivor as if its dropped neighbours
+                # were empty field. Before render_overlay and the bright flag, for
+                # the same reason the velocity cut-off is — overlay, returned table
+                # and exported CSV must show one set of trajectories.
+                if req.min_intensity_minus_bg > 0:
+                    raw_tracks, filtered_dim_track_count = filter_dim_tracks(
+                        raw_tracks, req.min_intensity_minus_bg
+                    )
+                    if filtered_dim_track_count:
+                        logger.info(
+                            "kymograph: dropped %d track(s) below %.4g counts "
+                            "above background",
+                            filtered_dim_track_count,
+                            req.min_intensity_minus_bg,
+                        )
+            else:
+                # A supplied set is what a person kept: no KymoButler, no velocity
+                # cut-off, no floor.
+                polarity = kymograph_polarity(kymo)
+                raw_tracks, unmeasured_track_count = measure_tracks(
+                    kymo,
+                    [densify_track_points(t.points) for t in req.tracks],
+                    n_samples=n_samples,
+                    intensity_width=req.intensity_width,
+                    margin_multiplier=req.intensity_bg_margin,
+                    polarity=polarity,
                 )
-                if filtered_dim_track_count:
-                    logger.info(
-                        "kymograph: dropped %d track(s) below %.4g counts "
-                        "above background",
-                        filtered_dim_track_count,
-                        req.min_intensity_minus_bg,
-                    )
+                for tr, sup in zip(raw_tracks, req.tracks):
+                    tr["id"], tr["source"] = sup.id, sup.source
             # Flag intensity outliers among the FINAL (post-filter) tracks, so
             # the "bright" flag matches the trajectories that actually appear in
             # the table / overlay / exported sheet.
@@ -2710,8 +2761,8 @@ def _finish_kymograph(
             tracks = [KymographTrack(**tr) for tr in raw_tracks]
         except Exception as _vel_exc:
             logger.exception(
-                "kymograph velocity detection failed; "
-                "returning kymograph without tracks"
+                "kymograph velocity %s failed; returning kymograph without tracks",
+                "detection" if req.tracks is None else "measurement",
             )
             velocity_error = str(_vel_exc)
             raw_tracks = []
