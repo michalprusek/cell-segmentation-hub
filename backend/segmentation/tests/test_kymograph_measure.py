@@ -19,6 +19,7 @@ from api.kymograph_velocity import (  # noqa: E402
     _sample_along,
     densify_track_points,
     detect_track_points,
+    fill_out_of_image,
     track_kinematics,
 )
 from tests.fixtures.kymograph_fixtures import (  # noqa: E402
@@ -83,27 +84,37 @@ def test_densify_refuses_non_increasing_or_short_input(pts):
 
 
 def test_track_kinematics_emits_exactly_the_wire_keys_in_input_order():
-    out = track_kinematics(
-        _flat(), [[[0, 3.0], [11, 4.1]], [[0, 10.0], [11, 21.0]]], polarity=1.0
-    )
-    assert [set(t) for t in out] == [WIRE_KEYS, WIRE_KEYS]
+    # The last one spans a single row, the shortest a person can draw: it is
+    # measured too, because the caller matches the answers to its inputs by place.
+    pts = [[[0, 3.0], [11, 4.1]], [[0, 10.0], [11, 21.0]], [[5, 10.0], [6, 11.0]]]
+    out = track_kinematics(_flat(), pts, polarity=1.0)
+    assert [set(t) for t in out] == [WIRE_KEYS, WIRE_KEYS, WIRE_KEYS]
     # Not re-sorted by |net| ...
-    assert [t["net_pxframe"] for t in out] == [pytest.approx(0.1), pytest.approx(1.0)]
+    assert [t["net_pxframe"] for t in out] == [
+        pytest.approx(0.1),
+        pytest.approx(1.0),
+        pytest.approx(1.0),
+    ]
     # ... and the points come back as given, not densified.
-    assert out[0]["points"] == [[0, 3.0], [11, 4.1]]
+    assert [t["points"] for t in out] == pts
+    assert [(p["direction"], p["t0"], p["t1"]) for p in out[2]["phases"]] == [(0, 5, 6)]
 
 
 def test_track_kinematics_phases_use_sigma_2_5_and_pause_0_10():
     # A 0.15 column/frame run between two pauses.
     pts = densify_track_points([[0, 10.0], [20, 10.0], [50, 14.5], [80, 14.5]])
-    tr = track_kinematics(np.zeros((81, 24), np.float32), [pts], polarity=1.0)[0]
+    kymo = np.zeros((81, 24), np.float32)
+    tr = track_kinematics(kymo, [pts], polarity=1.0)[0]
     assert [(p["direction"], p["t0"], p["t1"]) for p in tr["phases"]] == [
         (0, 0, 21),
         (1, 22, 48),
         (0, 49, 80),
     ]
-    # At a pause threshold of 0.20 the whole track is one pause (measured).
     assert tr["total_run_time_frames"] == 26.0
+    # The threshold is the caller's: above the run's speed it is all one pause.
+    slow = track_kinematics(kymo, [pts], polarity=1.0, pause_thresh=0.20)[0]
+    assert [(p["direction"], p["t0"], p["t1"]) for p in slow["phases"]] == [(0, 0, 80)]
+    assert slow["total_run_time_frames"] == 0.0
 
 
 def test_snr_reads_the_stored_subpixel_column():
@@ -134,6 +145,54 @@ def test_snr_is_signed_by_polarity():
     tr = [[[0, 10.0], [11, 10.0]]]
     dark = track_kinematics(1000.0 - k, tr, polarity=-1.0)[0]["snr"]
     assert dark == track_kinematics(k, tr, polarity=1.0)[0]["snr"]
+
+
+def _documented_snr(kymo, points, polarity):
+    """The SNR definition written out again, sharing no code with the module."""
+    from scipy.ndimage import gaussian_filter
+
+    k = np.asarray(kymo, dtype=np.float32)
+    S = polarity * (k - np.median(k, axis=1, keepdims=True))
+    resid = S - gaussian_filter(S, 2.0)
+    sigma = 1.4826 * np.median(np.abs(resid - np.median(resid))) + 1e-9
+    rows, cols = zip(*points)
+    path = range(rows[0], rows[-1] + 1)
+    amps = [
+        np.interp(c, np.arange(k.shape[1]), S[r])
+        for r, c in zip(path, np.interp(path, rows, cols))
+    ]
+    return np.median(amps) / sigma
+
+
+@pytest.mark.parametrize("polarity", [1.0, -1.0])
+def test_snr_is_the_documented_number(polarity):
+    """The value itself: ratios between two calls cannot see the noise scale.
+
+    Every ingredient moves it here: the row drift (a baseline per row), the
+    column gradient (along which axis), the shot noise (its MAD, after the
+    high-pass), a streak that ends halfway (the median over every row) and a
+    zero-filled corner (the raw matrix, not the detector's filled copy).
+    """
+    F, X = 60, 40
+    drift = 90.0 * np.sin(np.linspace(0.0, 6.0, F))[:, None]
+    gradient = np.linspace(0.0, 120.0, X)[None, :]
+    k = np.random.default_rng(11).poisson(300.0 + drift + gradient).astype(np.float32)
+    for t in range(36):
+        k[t] += 500.0 * np.exp(-0.5 * ((np.arange(X) - 6.0 - 0.3 * t) / 1.1) ** 2)
+    k[45:, 30:] = 0.0
+    assert fill_out_of_image(k) is not k  # the detector does fill this corner
+
+    tracks = [
+        [[3, 6.9], [20, 12.1], [21, 12.4], [52, 21.6]],  # along the streak, past its end
+        [[0, 2.5], [30, 3.25], [59, 1.75]],  # the dim side: below the row's median
+        [[40, 31.3], [58, 38.6]],  # into the corner
+        [[5, 35.2], [12, 36.9]],  # the bright side, 8 rows
+    ]
+    expected = [_documented_snr(k, t, polarity) for t in tracks]
+    # A trajectory against the polarity keeps its sign.
+    assert min(expected) < -1.0 and max(expected) > 1.0
+    got = [t["snr"] for t in track_kinematics(k, tracks, polarity=polarity)]
+    assert got == pytest.approx(expected, rel=1e-9)
 
 
 def test_track_kinematics_measures_in_float32_whatever_it_is_given():
