@@ -411,6 +411,8 @@ const SegmentationEditor = () => {
       const held = heldVersionRef.current;
       // On a frame that held no segmentation, a run that found nothing is no
       // change either: a save asserts "no polygons", which an empty row meets.
+      // (The loader empties what is held as soon as the frame changes; the frame
+      // id covers the moment before it has, which no test can tell apart.)
       const unchanged =
         held.imageId === frameId &&
         (held.version === null
