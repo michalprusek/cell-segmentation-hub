@@ -96,6 +96,7 @@ from large_images import raise_pil_pixel_limit
 raise_pil_pixel_limit()
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -244,9 +245,11 @@ app.include_router(frap_router, prefix="/api/v1")
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     logger.error(f"Validation error on {request.url.path}: {exc.errors()}")
+    # Encoded first, as FastAPI's own handler does: the error of a pydantic
+    # validator carries the exception object, which JSON cannot hold.
     return JSONResponse(
         status_code=422,
-        content={"detail": exc.errors()}
+        content={"detail": jsonable_encoder(exc.errors())}
     )
 
 # HTTP exception handler - logs all client/server errors (4xx/5xx)

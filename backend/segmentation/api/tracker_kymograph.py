@@ -49,11 +49,11 @@ import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple
+from typing import Annotated, Any, Dict, List, Literal, NamedTuple, Optional, Tuple
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.kymograph_velocity import (
     detect_tracks,
@@ -1009,6 +1009,39 @@ def _track_sync(req: TrackRequest) -> TrackResponse:
 # the 2077 columns production's longest polyline spans.
 _LINE_WIDTH_MAX = 51
 
+# Copies of the limits and names in src/types/kymograph.ts (KYMO_LIMITS and
+# KYMO_TRAJECTORY_SOURCES), which Python cannot import. A front-end test reads
+# these four lines as text and compares them:
+# src/types/__tests__/kymographMlLimits.parity.test.ts
+_SUPPLIED_TRACKS_MAX = 500  # maxTrajectoriesPerSet
+_SUPPLIED_TRACK_POINTS_MAX = 10000  # maxPointsPerTrajectory
+_SUPPLIED_TRACK_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"  # idPattern
+_SUPPLIED_TRACK_SOURCE = Literal["auto", "edited", "manual"]
+
+
+class KymographSuppliedTrack(BaseModel):
+    """One trajectory a caller wants measured instead of running the detector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., pattern=_SUPPLIED_TRACK_ID_PATTERN)
+    source: _SUPPLIED_TRACK_SOURCE = "auto"
+    # [[row, column], ...]: row = integer index into THIS request's frames sorted by
+    # ``frame`` (Node owns frameIndex <-> row); column in kymograph columns, sub-pixel.
+    points: List[Tuple[int, Annotated[float, Field(allow_inf_nan=False)]]] = Field(
+        ..., min_length=2, max_length=_SUPPLIED_TRACK_POINTS_MAX
+    )
+
+    @field_validator("points")
+    @classmethod
+    def _rows_increase(cls, v):
+        rows = [r for r, _ in v]
+        if rows[0] < 0:
+            raise ValueError("rows must be >= 0")
+        if any(b <= a for a, b in zip(rows, rows[1:])):
+            raise ValueError("rows must be strictly increasing")
+        return v
+
 
 class KymographFrameInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1067,7 +1100,8 @@ class KymographRequest(BaseModel):
     # When True, run trajectory detection (KymoButler) on the sampled intensity
     # matrix and return one KymographTrack per moving particle (velocities in
     # px/frame — the Node backend converts to um/s with the container's
-    # calibration).
+    # calibration), or, with ``tracks``, measure exactly the supplied
+    # trajectories (no KymoButler).
     detect_velocity: bool = False
     # Which KymoButler network to run. ``bidirectional`` is the default and the
     # one to keep unless you know the movie: it is the mode with a decision
@@ -1121,13 +1155,16 @@ class KymographRequest(BaseModel):
     # whose |net velocity| is below ``min_net_velocity_um_s`` (non-processive /
     # oscillatory blobs) BEFORE rendering the overlay, so overlay = tracks table =
     # exported velocity CSV (this response's csv_base64 is the intensity matrix).
+    # The cut-off applies to DETECTED tracks only: a trajectory in ``tracks`` is
+    # one a person kept, however slow.
     pixel_size_um: Optional[float] = Field(None, gt=0)
     frame_interval_ms: Optional[float] = Field(None, gt=0)
     min_net_velocity_um_s: float = Field(0.01, ge=0.0)
     # Absolute intensity floor: drop trajectories whose
     # ``intensity_minus_bg`` (band mean minus the ring's median background) is
     # below this many RAW SAMPLE UNITS. 0 disables it, which is the default and
-    # reproduces today's response exactly.
+    # reproduces today's response exactly. It applies to detection only: a floor
+    # above 0 together with ``tracks`` is refused (422), not silently ignored.
     #
     # WHY THIS FIELD AND NOT A FRACTION. The kymograph matrix is sampled at the
     # frame's native bit depth (``_sample_frame_rows`` never converts to 8-bit) and
@@ -1174,6 +1211,24 @@ class KymographRequest(BaseModel):
     # download — and ``KymographServiceResult.csvBase64`` must become
     # `string | null` in the same change, or a null reaches the download handler.
     include_csv: bool = True
+    # Trajectories to measure INSTEAD of running KymoButler. A point's row indexes
+    # THIS request's frames sorted by ``frame`` (Node owns frameIndex <-> row); its
+    # column is sub-pixel, in ``[0, n_samples - 1]``. The models cannot see
+    # ``n_samples``, so a row or column outside the kymograph is a 400 raised during
+    # planning, not a 422. None = detect; ``[]`` measures nothing and detects nothing.
+    tracks: Optional[List[KymographSuppliedTrack]] = Field(
+        None, max_length=_SUPPLIED_TRACKS_MAX
+    )
+
+    @model_validator(mode="after")
+    def _tracks_need_measurement(self):
+        if self.tracks is not None and not self.detect_velocity:
+            raise ValueError("tracks requires detect_velocity")
+        if self.tracks is not None and self.min_intensity_minus_bg > 0:
+            raise ValueError(
+                "min_intensity_minus_bg applies to detection only; refused with tracks"
+            )
+        return self
 
 
 class KymographPhase(BaseModel):
@@ -1182,8 +1237,9 @@ class KymographPhase(BaseModel):
     The phases of a track tile it end to end -- every frame belongs to exactly
     one -- so a pause is as much a row as a run. ``direction`` is +1/-1 for
     processive motion and 0 for a pause; a reversal ends a phase, because
-    reversing is a change of motion. Frames are indices into the kymograph's
-    time axis, and the Node backend converts them to seconds / µm with the
+    reversing is a change of motion. ``t0``/``t1`` are ROW indices into this
+    request's frames sorted by ``frame``, never ``Image.frameIndex``; Node maps
+    them to frame indices, and converts durations to seconds / µm with the
     container calibration, exactly as it does the track totals.
     """
 
@@ -1201,17 +1257,22 @@ class KymographPhase(BaseModel):
 
 
 class KymographTrack(BaseModel):
-    """One moving particle detected on the kymograph.
+    """One moving particle detected on the kymograph, or one supplied to it.
 
     ``phases`` carries the run segmentation that used to be internal to
     ``detect_tracks`` and surface only as the two processive totals. The totals
     are still the directed subset of that same list, computed by the same rule,
     so the two can never disagree.
+
+    ``id``/``source`` echo a supplied track and are None on a detected one.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    points: List[List[float]]  # [[frame, x_subpixel], ...], time-ordered
+    id: Optional[str] = None
+    source: Optional[_SUPPLIED_TRACK_SOURCE] = None
+    # [[row, x_subpixel], ...] — row indexes this request's frames sorted by frame
+    points: List[List[float]]
     net_pxframe: float
     snr: float
     # Aggregated over processive runs (pauses excluded): total time in directed
