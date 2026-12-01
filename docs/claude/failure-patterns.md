@@ -67,3 +67,63 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `try` (the job worker's `startJobWorker` now touches no database at all;
     its recovery runs in the first tick, where a failure is logged and
     retried).
+
+24. **A write built from an earlier read must be compare-and-set.** A save that
+    is computed from a row read some time ago (an editor that loaded a frame,
+    the tracker that read every frame before a ~95 s ML call) silently
+    overwrites whatever changed in between. On a video this is worse than a lost
+    edit: every segmentation save diffs stored `trackId`s against the payload
+    and mirrors a "deleted" track onto every sibling frame. So an editor
+    holding polygons from before a tracker pass deleted every re-tracked
+    microtubule from the whole video, reproduced on a real backend
+    (2026-11-30): 2 → 0 polylines per sibling frame, HTTP 200. The fix
+    (PR "segmentation save precondition") is
+    `updateMany … where updatedAt = <read>` for the frame and every propagated
+    sibling, inside one interactive transaction, plus a client
+    `expectedUpdatedAt` answered with `409 SEGMENTATION_STALE`. Two checks:
+    **take the version token from the moment the data was hydrated, never
+    from a cache at write time**, because a background prefetch refreshes the
+    cache under you. And **any server op that rewrites the row the client
+    mirrors locally must report the version it moved it to**, or the
+    precondition turns every later save into a false conflict. And the
+    version must **strictly advance on every write**: `updatedAt` has
+    millisecond precision, so the migration
+    `20261201_segmentation_updated_at_monotonic` adds a trigger that bumps it
+    by at least 1 ms on every UPDATE, and conditional writers stamp
+    `nextVersion(read)` (`segmentationVersion.ts`).
+
+25. **An event kept in state is delivered again and again.** The editor's
+    WebSocket handler was an effect over `lastUpdate` (the last status event,
+    kept until another arrives) that also listed `isReloading` in its
+    dependencies. Its own action, reloading the frame, flips `isReloading`
+    twice, so the effect re-ran with the same event still in hand: after ONE
+    `segmented` event the frame was re-loaded every ~0.55 s for as long as it
+    stayed open (14 requests in 8 s in the production bundle, 2026-12-01; on
+    `main` each round also replaced whatever had been edited since the last).
+    The dependency dates from 0554c828 (2025-08-21) and survived every suite, because the tests
+    mock the reload hook with a constant `isReloading`. **Consume an event once**
+    (remember the object acted on, and hand it back if leaving the frame
+    cancelled the action). Two traps when testing one: inside `act()` React
+    merges `isReloading` true→false into one render, and a mock that answers in
+    the same microtask does the same, so both show zero extra requests. Flip
+    the flag over separate renders, or leave `act` and give the mock latency.
+
+26. **A per-frame id used after an `await` names another object.** ML polygon
+    ids are ordinals within a frame (`polyline_1`, `model_loader.py`), so the
+    same id is a different microtubule on every frame. A handler that keeps a
+    polygon id across a server call, and looks it up when the call returns,
+    acts on whatever wears that id on the frame then on screen. Found in the
+    review of PR #664 (2026-12-01), all of it on `main`: the bulk delete of a
+    selection looked ids 2..n up one request at a time, so a user who stepped
+    to another frame meanwhile had THAT frame's microtubules deleted from the
+    whole video (selected a1, a2; the server was asked to delete a1, b2, b3);
+    a whole-track delete fell back to the old id and removed another polyline
+    locally, which the next save spread to every frame; a type change and a
+    propagate stamped their result onto a namesake; "New label…" resolved what
+    to label only once the label existed; "propagate selected" read the
+    selection after its save and the frame index before it. **Resolve to `trackId`
+    before the first `await`, and write a result to the canvas only in the
+    visit it was asked in** (`frameVisitRef`), otherwise read the frame again.
+    Test it by swapping the polygons for ones with the SAME ids and other
+    trackIds while the request is held; a fixture with distinct ids passes
+    against the bug.

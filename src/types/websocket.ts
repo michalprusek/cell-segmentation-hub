@@ -214,6 +214,9 @@ export interface SegmentationUpdate {
   error?: string;
   queuePosition?: number;
   projectId?: string; // Added to match backend SegmentationUpdateData
+  /** The stored result changed again after it was announced; not another
+   *  finished image. */
+  refresh?: boolean;
 }
 
 /**

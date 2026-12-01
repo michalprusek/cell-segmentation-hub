@@ -47,8 +47,8 @@ const mockEditor = vi.hoisted(() => ({
   canRedo: false,
   transform: { zoom: 1, translateX: 0, translateY: 0 },
   hoveredVertex: null,
-  vertexDragState: null,
-  tempPoints: [],
+  vertexDragState: null as null | { isDragging: boolean },
+  tempPoints: [] as any[],
   cursorPosition: null,
   interactionState: null,
   keyboardState: { isShiftPressed: vi.fn(() => false) },
@@ -70,6 +70,10 @@ const mockEditor = vi.hoisted(() => ({
   setSelectedPolygonId: vi.fn(),
   setEditMode: vi.fn(),
   getPolygons: vi.fn(() => [] as any[]),
+  adoptTrackIds: vi.fn(),
+  saveUntilStored: vi.fn(),
+  deletePolygons: vi.fn(),
+  isCanvasAt: vi.fn((_sent: unknown) => true),
   updatePolygons: vi.fn(),
 }));
 
@@ -96,6 +100,16 @@ const mockVideo = vi.hoisted(() => ({
   setFrameIndex: vi.fn(),
 }));
 
+const stableT = vi.hoisted(() => (k: string) => k);
+const capturedOverlayProps = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
+const stableAbort = vi.hoisted(() => ({
+  getSignal: vi.fn(() => ({ aborted: false })),
+  abortAllOperations: vi.fn(),
+  abortAll: vi.fn(),
+}));
+
 const mockApiClient = vi.hoisted(() => ({
   getSegmentationResults: vi.fn().mockResolvedValue(null),
   updateSegmentationResults: vi.fn().mockResolvedValue({ polygons: [] }),
@@ -109,6 +123,7 @@ const mockApiClient = vi.hoisted(() => ({
   getMtTypeLabels: vi.fn().mockResolvedValue([]),
   putMtTypeLabels: vi.fn().mockResolvedValue([]),
   deleteMtTypeLabel: vi.fn().mockResolvedValue([]),
+  assignNeuriteSomas: vi.fn(),
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
 }));
 
@@ -125,7 +140,10 @@ vi.mock('react-router-dom', async () => {
 
 vi.mock('@/contexts/exports', () => ({
   useAuth: () => ({ user: { id: 'u1', email: 'test@example.com' } }),
-  useLanguage: () => ({ t: (k: string) => k }),
+  // A STABLE `t`, as production's `useCallback` one is. A new function per
+  // render re-runs every effect that lists `t`, including the segmentation
+  // load, which then re-fetches for ever once a frame has real polygons.
+  useLanguage: () => ({ t: stableT }),
   useModel: () => ({
     selectedModel: 'hrnet',
     confidenceThreshold: 0.5,
@@ -141,9 +159,18 @@ vi.mock('@/hooks/useImageFilter', () => ({
   sortImagesBySettings: vi.fn((imgs: any[]) => imgs),
 }));
 
+/** The last WebSocket status event, as the queue hook holds it: the SAME
+ *  object on every render until another event replaces it. */
+const wsUpdate = vi.hoisted(() => ({
+  current: null as null | {
+    imageId: string;
+    projectId: string;
+    status: string;
+  },
+}));
 vi.mock('@/hooks/useSegmentationQueue', () => ({
   useSegmentationQueue: () => ({
-    lastUpdate: null,
+    lastUpdate: wsUpdate.current,
     queueStats: null,
     isConnected: true,
   }),
@@ -159,11 +186,10 @@ vi.mock('@/hooks/shared/useAbortController', () => ({
     abort: vi.fn(),
     reset: vi.fn(),
   }),
-  useCoordinatedAbortController: () => ({
-    getSignal: vi.fn(() => ({ aborted: false })),
-    abortAllOperations: vi.fn(),
-    abortAll: vi.fn(),
-  }),
+  // Stable, as the real hook's callbacks are: a new `getSignal` per render
+  // re-runs the segmentation load effect on every render, which then
+  // re-fetches for ever once a frame has real polygons.
+  useCoordinatedAbortController: () => stableAbort,
 }));
 
 /**
@@ -184,13 +210,57 @@ vi.mock('../hooks/useEnhancedSegmentationEditor', () => ({
 
 /** Stable across renders so assertions can count calls. */
 const mockReloadSegmentation = vi.hoisted(() => vi.fn());
+const mockCleanupReload = vi.hoisted(() => vi.fn());
+const reloadState = vi.hoisted(() => ({ isReloading: false }));
+/** The hook's reload is bound to a frame: one function per frame, as there. */
+const reloads = vi.hoisted(() => ({
+  of: {} as Record<string, () => unknown>,
+  /** The frames that were re-loaded, in order. */
+  asked: [] as string[],
+}));
+const reloadOf = (imageId: string) =>
+  (reloads.of[imageId] ??= () => {
+    reloads.asked.push(imageId);
+    return mockReloadSegmentation();
+  });
+const STALE_REFUSAL = {
+  isAxiosError: true,
+  response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+};
+
+/** What the real loader holds, so a test can wait for the load to land. */
+const capturedLoader = vi.hoisted(() => ({ current: null as any }));
+vi.mock('../hooks/useSegmentationLoader', async importOriginal => {
+  const real =
+    await importOriginal<typeof import('../hooks/useSegmentationLoader')>();
+  return {
+    ...real,
+    useSegmentationLoader: (
+      params: Parameters<typeof real.useSegmentationLoader>[0]
+    ) => (capturedLoader.current = real.useSegmentationLoader(params)),
+  };
+});
+
+/** The editor's reload callback, so a test can land a reload by hand. */
+const capturedReloadOptions = vi.hoisted(() => ({
+  current: null as null | {
+    onPolygonsLoaded: (
+      polygons: unknown[] | null,
+      version?: string | null,
+      forImageId?: string
+    ) => void;
+  },
+}));
 
 vi.mock('../hooks/useSegmentationReload', () => ({
-  useSegmentationReload: () => ({
-    isReloading: false,
-    reloadSegmentation: mockReloadSegmentation,
-    cleanupReloadOperations: vi.fn(),
-  }),
+  useSegmentationReload: (options: typeof capturedReloadOptions.current) => {
+    capturedReloadOptions.current = options;
+    return {
+      isReloading: reloadState.isReloading,
+      reloadSegmentation: reloadOf((options as any)?.imageId),
+      cleanupReloadOperations: mockCleanupReload,
+    };
+  },
 }));
 
 vi.mock('../hooks/useVideoFrames', () => ({
@@ -200,7 +270,11 @@ vi.mock('../hooks/useVideoFrames', () => ({
 const mockGetCached = vi.hoisted(() => vi.fn(() => undefined as any));
 const mockSetCached = vi.hoisted(() => vi.fn());
 
-vi.mock('../hooks/segmentationPolygonCache', () => ({
+vi.mock('../hooks/segmentationPolygonCache', async importOriginal => ({
+  // The real version helpers: the save path orders versions with them.
+  ...(await importOriginal<
+    typeof import('../hooks/segmentationPolygonCache')
+  >()),
   getCachedSegmentationPolygons: mockGetCached,
   setCachedSegmentationPolygons: mockSetCached,
   // The real key, not a stand-in: the eviction assertions below compare the
@@ -238,15 +312,20 @@ vi.mock('@/lib/rendering/FpsMeter', () => ({
 
 // ─── child component stubs ────────────────────────────────────────────────────
 
+const capturedHeader = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../components/EditorHeader', () => ({
-  default: ({ currentImageIndex, totalImages, imageName }: any) => (
-    <div
-      data-testid="editor-header"
-      data-index={currentImageIndex}
-      data-total={totalImages}
-      data-name={imageName}
-    />
-  ),
+  default: (props: any) => {
+    capturedHeader.current = props;
+    const { currentImageIndex, totalImages, imageName } = props;
+    return (
+      <div
+        data-testid="editor-header"
+        data-index={currentImageIndex}
+        data-total={totalImages}
+        data-name={imageName}
+      />
+    );
+  },
 }));
 
 vi.mock('../components/VerticalToolbar', () => ({
@@ -277,8 +356,20 @@ vi.mock('../components/SpermInstancePanel', () => ({
   default: () => <div data-testid="sperm-panel" />,
 }));
 
+const capturedNeuriteToggle = vi.hoisted(() => ({ current: null as any }));
+vi.mock('../components/NeuriteAssignmentToggle', () => ({
+  default: (props: any) => {
+    capturedNeuriteToggle.current = props;
+    return null;
+  },
+}));
+
+const capturedMtPanel = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../components/MicrotubuleInstancePanel', () => ({
-  default: () => <div data-testid="mt-panel" />,
+  default: (props: any) => {
+    capturedMtPanel.current = props;
+    return <div data-testid="mt-panel" />;
+  },
 }));
 
 vi.mock('../components/StatusBar', () => ({
@@ -337,18 +428,34 @@ vi.mock('../components/canvas/FrameLoadingGate', () => ({
 // and with a null stub a full revert of the untracked-label fix passes the
 // whole suite. The layout's real `polylineKind === 'microtubule'` gate still
 // runs — this only replaces the leaf.
+/** What the menu hands over instead of a label that exists: one being made. */
+const mtTypeLater = vi.hoisted(() => ({
+  current: null as null | Promise<string | undefined>,
+}));
 vi.mock('../components/canvas/CanvasPolygon', () => ({
   default: (props: {
     polygon: { id: string };
-    onChangeMtType?: (id: string, mtType: string | null) => void;
+    onChangeMtType?: (
+      id: string,
+      mtType: string | null | Promise<string | undefined>
+    ) => void;
+    onSelectPolygon?: (id: string, additive?: boolean) => void;
   }) => {
     mockChildProps.canvasPolygon = props;
-    const { polygon, onChangeMtType } = props;
+    const { polygon, onChangeMtType, onSelectPolygon } = props;
     return onChangeMtType ? (
-      <button
-        data-testid={`mt-type-${polygon.id}`}
-        onClick={() => onChangeMtType(polygon.id, 'mt_type_brain')}
-      />
+      <>
+        <button
+          data-testid={`mt-type-${polygon.id}`}
+          onClick={() =>
+            onChangeMtType(polygon.id, mtTypeLater.current ?? 'mt_type_brain')
+          }
+        />
+        <button
+          data-testid={`shift-select-${polygon.id}`}
+          onClick={() => onSelectPolygon?.(polygon.id, true)}
+        />
+      </>
     ) : null;
   },
 }));
@@ -384,7 +491,10 @@ vi.mock('../components/SegmentationErrorBoundary', () => ({
 }));
 
 vi.mock('../components/VideoModeOverlay', () => ({
-  VideoModeOverlay: () => null,
+  VideoModeOverlay: (props: Record<string, unknown>) => {
+    capturedOverlayProps.current = props;
+    return null;
+  },
 }));
 
 vi.mock('../contexts/ImageDisplayContext', () => ({
@@ -443,7 +553,7 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('rejects when the API call fails, rather than resolving', async () => {
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
 
     mockApiClient.updateSegmentationResults.mockRejectedValueOnce(
       new Error('500 from server')
@@ -454,22 +564,2156 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('rejects rather than silently no-op when the project id is missing', async () => {
     mockParams.projectId = undefined as any;
-    renderEditor();
+    renderEditor(); // and never loads: there is no project to load it from
     await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
 
     await expect(callOnSave()).rejects.toThrow(/project id/i);
     expect(mockApiClient.updateSegmentationResults).not.toHaveBeenCalled();
   });
 
-  it('resolves on a successful save', async () => {
+  // The save precondition. The version sent is the one the polygons on screen
+  // were hydrated from — NOT whatever the React Query cache holds at save time,
+  // because the frame-window prefetch can refresh that entry in the background
+  // while the editor still shows (and the user is editing) the older polygons.
+  it('sends the version the editor hydrated from, not a newer cached one', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [],
+      imageWidth: 100,
+      imageHeight: 100,
+      updatedAt: '2026-11-30T10:00:00.000Z',
+    });
+    const queryClient = makeQueryClient();
+    renderEditor(queryClient);
+    await loaded();
+    await waitFor(() =>
+      expect(mockApiClient.getSegmentationResults).toHaveBeenCalled()
+    );
+    await act(async () => {});
+
+    // A prefetch lands a NEWER version of the same frame in the cache.
+    queryClient.setQueryData(['segmentation-results', 'img-1'], {
+      polygons: [],
+      updatedAt: '2026-11-30T11:00:00.000Z',
+    });
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+
+    await callOnSave();
+
+    expect(mockApiClient.updateSegmentationResults.mock.calls[0][4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: '2026-11-30T10:00:00.000Z' })
+    );
+  });
+
+  it('a 409 SEGMENTATION_STALE opens the stale-save dialog', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    renderEditor();
+    await loaded();
+    mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    });
+
+    await act(async () => {
+      await callOnSave().catch(() => undefined);
+    });
+
+    expect(
+      await screen.findByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+    // An expected outcome the dialog explains — not an error in the console
+    // (seen in the production bundle: a stale save logged at error level).
+    const { logger } = await import('@/lib/logger');
+    expect(logger.error).not.toHaveBeenCalledWith(
+      'Failed to save segmentation:',
+      expect.anything()
+    );
+  });
+
+  const staleDialog = () => screen.queryByText('segmentation.staleSave.title');
+  /** A polygon the editor keeps (one without points is dropped on the way in,
+   *  and a test built on it cannot tell "seeded" from "emptied"). */
+  const TRIANGLE = {
+    id: 'p1',
+    type: 'external',
+    points: [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 5, y: 10 },
+    ],
+  };
+
+  const openStaleDialog = async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'other',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    const queryClient = makeQueryClient();
+    const view = renderEditor(queryClient);
+    await loaded();
+    mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    });
+    await act(async () => {
+      await callOnSave().catch(() => undefined);
+    });
+    await screen.findByText('segmentation.staleSave.title');
+    const rerender = () =>
+      view.rerender(
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+    return { rerender };
+  };
+
+  it('a frame change closes the stale-save dialog, and returning does not reopen it', async () => {
+    const { rerender } = await openStaleDialog();
+
+    mockParams.imageId = 'img-2';
+    rerender();
+    await waitFor(() =>
+      expect(
+        screen.queryByText('segmentation.staleSave.title')
+      ).not.toBeInTheDocument()
+    );
+
+    mockParams.imageId = 'img-1';
+    rerender();
+    await act(async () => {});
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // A reload that failed inside the dialog may have a retry scheduled. If the
+  // user then chooses to keep editing, that retry must not land later and
+  // replace the edits they make afterwards.
+  // Ctrl+S on frame A, then → before the response: the save resolves with A's
+  // data while B is on screen. It must not be stamped onto B (which would pair
+  // A's polygons/version with B and guarantee a false stale refusal there).
+  it("a save that resolves after a scrub does not touch the new frame's state", async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'a',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'b',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await loaded();
+    await act(async () => {});
+
+    // Ctrl+S on frame A; the request is still in flight...
+    const onSaveFromA = capturedEditorProps.current.onSave;
+    let resolveSave: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(r => (resolveSave = r))
+    );
+    const saving = onSaveFromA(
+      [],
+      'img-1',
+      { width: 100, height: 100 },
+      undefined
+    );
+
+    // ...when the user steps to frame B, which loads at version B.
+    mockParams.imageId = 'img-2';
+    view.rerender(tree());
+    await waitFor(() =>
+      expect(mockApiClient.getSegmentationResults).toHaveBeenCalledWith(
+        'img-2',
+        expect.anything()
+      )
+    );
+    await act(async () => {});
+
+    // A's save lands with A's data.
+    await act(async () => {
+      resolveSave({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+
+    // B's next save still claims B's version, not A's.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-2',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    const last = mockApiClient.updateSegmentationResults.mock.calls.at(-1);
+    expect(last?.[0]).toBe('img-2');
+    expect(last?.[4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: 'B' })
+    );
+  });
+
+  // A → B → back to A: a late save from the FIRST visit to A must not adopt
+  // its version into the SECOND visit, whose canvas was loaded at the older
+  // version — that would let the second visit overwrite the first visit's
+  // saved edits without a refusal.
+  it('a save from an earlier visit is not adopted by a later visit to the same frame', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'a',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'b',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A1' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await loaded();
+    await act(async () => {});
+
+    const onSaveFromFirstVisit = capturedEditorProps.current.onSave;
+    let resolveSave: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(r => (resolveSave = r))
+    );
+    const saving = onSaveFromFirstVisit(
+      [],
+      'img-1',
+      { width: 100, height: 100 },
+      undefined
+    );
+
+    // Away to B and back to A; the second visit loads A at A1 (no cache).
+    mockParams.imageId = 'img-2';
+    view.rerender(tree());
+    await act(async () => {});
+    queryClient.removeQueries({ queryKey: ['segmentation-results', 'img-1'] });
+    mockParams.imageId = 'img-1';
+    view.rerender(tree());
+    await waitFor(() =>
+      expect(
+        mockApiClient.getSegmentationResults.mock.calls.filter(
+          (c: any[]) => c[0] === 'img-1'
+        ).length
+      ).toBeGreaterThanOrEqual(2)
+    );
+    await act(async () => {});
+
+    // The first visit's save lands now.
+    await act(async () => {
+      resolveSave({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    const last = mockApiClient.updateSegmentationResults.mock.calls.at(-1);
+    expect(last?.[4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: 'A1' })
+    );
+  });
+
+  /** Two segmented frames, a save of img-1 left pending, and a way to move
+   *  between frames while it is in flight. */
+  const pendingSaveScenario = async (
+    Wrapper: React.ElementType = React.Fragment
+  ) => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame one',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'frame two',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A1' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree(), { wrapper: Wrapper as never });
+    await loaded();
+    await act(async () => {});
+    let settle: {
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    } = {
+      resolve: () => {},
+      reject: () => {},
+    };
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        })
+    );
+    const saving = capturedEditorProps.current
+      .onSave([], 'img-1', { width: 100, height: 100 }, undefined)
+      .catch(() => undefined);
+    const goTo = async (id: string) => {
+      mockParams.imageId = id;
+      view.rerender(tree());
+      await act(async () => {});
+    };
+    return {
+      settle: () => settle,
+      saving,
+      goTo,
+      queryClient,
+      unmount: view.unmount,
+    };
+  };
+
+  // Refused after the user moved on: the dialog belongs to a frame that is no
+  // longer on screen, so it would never show — and the edits, discarded by the
+  // frame switch, would be lost without a word. Say so instead.
+  it('a refused save of a frame the user already left warns instead of failing silently', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await act(async () => {
+      settle().reject({
+        isAxiosError: true,
+        response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+      });
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.leftBehind',
+      { id: 'stale-save-left-behind' }
+    );
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // A → B → A while the save is in flight: the later visit was loaded at the
+  // OLD version. It must catch up (reload, as it has no unsaved edits) rather
+  // than keep showing content without the save's edits.
+  it('a save landing in a later visit to the same frame refreshes that visit', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await goTo('img-1');
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    // Until that refresh delivers, the later visit keeps the version it
+    // loaded: the save's version came without its polygons.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    expect(
+      mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+    ).toEqual(expect.objectContaining({ expectedUpdatedAt: 'A1' }));
+  });
+
+  // The later visit loaded AFTER the save committed, so it already holds the
+  // save's version: it is current, and a reload (or, with edits, the dialog)
+  // would only cost the user their work.
+  it('a later visit that already holds the save’s version is left alone', async () => {
+    const V2 = '2026-12-01T10:00:00.001Z';
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? V2 : 'B',
+      })
+    );
+    await goTo('img-1');
+    await waitFor(() =>
+      expect(
+        mockApiClient.getSegmentationResults.mock.calls.filter(
+          (c: any[]) => c[0] === 'img-1'
+        ).length
+      ).toBeGreaterThanOrEqual(2)
+    );
+    await act(async () => {});
+    mockEditor.hasUnsavedChanges = true;
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: V2 });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // A same-count save does not re-seed the canvas, so the ids the server
+  // minted for it (a shared, static-source frame) have to be handed over.
+  it('a save hands the trackIds in its response to the canvas', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    await act(async () => {
+      settle().resolve({
+        polygons: [
+          { id: 'p1', points: [], type: 'external', trackId: 'mt_minted' },
+          { id: 'p2', points: [], type: 'external' },
+        ],
+        updatedAt: 'A2',
+      });
+      await saving;
+    });
+    expect(mockEditor.adoptTrackIds).toHaveBeenCalledWith(
+      new Map([['p1', 'mt_minted']])
+    );
+  });
+
+  // A track op made in the later visit moved the frame on from the save: that
+  // visit is ahead of it, not behind.
+  it('a later visit that holds a NEWER version than the save is left alone', async () => {
+    const V2 = '2026-12-01T10:00:00.001Z';
+    const V3 = '2026-12-01T10:00:00.002Z';
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? V3 : 'B',
+      })
+    );
+    await goTo('img-1');
+    await act(async () => {});
+    await act(async () => {});
+    mockEditor.hasUnsavedChanges = true;
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: V2 });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(staleDialog()).not.toBeInTheDocument();
+  });
+
+  /** The version the next save of img-1 sends. */
+  const nextExpectedVersion = async () => {
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await callOnSave();
+    });
+    return mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+      ?.expectedUpdatedAt;
+  };
+
+  // The response carries what was SENT. Seeding the canvas from it drops what
+  // was drawn since, and the editor would call the result clean.
+  it('a save whose canvas has moved on takes the version and keeps the canvas', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    const seeded = capturedEditorProps.current.initialPolygons;
+    const sent = mockApiClient.updateSegmentationResults.mock.calls.length;
+    mockEditor.isCanvasAt.mockReturnValue(false);
+    await act(async () => {
+      settle().resolve({
+        polygons: [TRIANGLE],
+        updatedAt: 'A2',
+      });
+      await saving;
+    });
+    expect(sent).toBe(1);
+    expect(capturedEditorProps.current.initialPolygons).toBe(seeded);
+    // Still the same baseline for what the server minted.
+    expect(mockEditor.adoptTrackIds).toHaveBeenCalled();
+    expect(await nextExpectedVersion()).toBe('A2');
+  });
+
+  it('asks about the very polygons the save sent', async () => {
+    renderEditor();
+    await loaded();
+    const polygons = [TRIANGLE];
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        polygons,
+        'img-1',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    expect(mockEditor.isCanvasAt.mock.calls.at(-1)?.[0]).toBe(polygons);
+  });
+
+  // The loader fetches `segmented` frames only, off the listing this page was
+  // opened with. A frame given its first polygons must count as one from then
+  // on, or the next visit shows it empty (and refuses what is drawn there).
+  it.each([
+    ['polygons', true],
+    ['no polygons', false],
+  ])(
+    'a save that stores %s: the listing marks the frame segmented = %s',
+    async (_what, marks) => {
+      const { settle, saving, goTo } = await pendingSaveScenario();
+      await goTo('img-2'); // wherever the user is by then
+      mockProjectData.updateImages.mockClear();
+      await act(async () => {
+        settle().resolve({
+          polygons: marks ? [TRIANGLE] : [],
+          updatedAt: 'A2',
+        });
+        await saving;
+      });
+      const listing = [
+        { id: 'img-1', segmentationStatus: 'no_segmentation' },
+        { id: 'img-2', segmentationStatus: 'no_segmentation' },
+      ];
+      const after = mockProjectData.updateImages.mock.calls.reduce(
+        (images, [update]) => update(images),
+        listing
+      );
+      expect(after.map((i: any) => i.segmentationStatus)).toEqual([
+        marks ? 'segmented' : 'no_segmentation',
+        'no_segmentation',
+      ]);
+    }
+  );
+
+  // What the reads are ordered against (see useSegmentationReload): it moves
+  // when a save of this editor lands, and when a track op has rewritten frames.
+  it('a landed save moves the write epoch the reload hook reads', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    const epoch = () =>
+      (capturedReloadOptions.current as any).getWriteEpoch() as number;
+    const before = epoch();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(epoch()).toBeGreaterThan(before);
+  });
+
+  // The first load of a frame, overlapped by a track op of this editor.
+  it('the loader reads the same epoch', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'f',
+        segmentationStatus: 'segmented',
+        width: 1,
+        height: 1,
+      },
+    ] as any;
+    let answer: (v: unknown) => void = () => {};
+    mockApiClient.getSegmentationResults.mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderEditor();
+    await act(async () => {});
+    mockSetCached.mockClear();
+    // A save of another frame lands while this one is being read.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+      updatedAt: 'X',
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-9',
+        undefined,
+        undefined,
+        { after: { updatedAt: 'V' } }
+      );
+    });
+    await act(async () => answer({ polygons: [], updatedAt: 'A1' }));
+    expect(mockSetCached.mock.calls.map((c: any[]) => c[1])).not.toContain(
+      'img-1'
+    );
+  });
+
+  it('the resegment poll reads the same epoch', async () => {
+    mockProjectData.projectType = 'microtubules';
+    const { rerender: _ } = await openStaleDialog();
+    vi.useFakeTimers();
+    let answer: (v: unknown) => void = () => {};
+    mockApiClient.getSegmentationResults
+      .mockReset()
+      .mockResolvedValueOnce({ polygons: [], updatedAt: 'old' })
+      .mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
+      .mockResolvedValue({
+        polygons: [{ id: 'p1', type: 'external', points: [] }],
+        updatedAt: 'new',
+      });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('resegment-btn'));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const nonce = capturedEditorProps.current.reloadNonce;
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+      updatedAt: 'X',
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-9',
+        undefined,
+        undefined,
+        { after: { updatedAt: 'V' } }
+      );
+    });
+    await act(async () => {
+      answer({ polygons: [], updatedAt: 'overlapped' });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce + 1);
+  });
+
+  it('leaving the page saves until everything on screen is stored', () => {
+    mockProjectData.images = [{ id: 'img-1', name: 'f' }] as any;
+    renderEditor();
+    expect(capturedHeader.current.onSave).toBe(mockEditor.saveUntilStored);
+  });
+
+  // Hidden under its id, then given a trackId by the save: the scribble eraser's
+  // candidates are what is visible.
+  it('a polyline the user hid stays hidden when a save gives it a track', async () => {
+    mockProjectData.projectType = 'microtubules';
+    const line = (trackId?: string) => ({
+      id: 'p1',
+      type: 'external',
+      geometry: 'polyline',
+      trackId,
+      points: [
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+      ],
+    });
+    const show = (trackId?: string) => {
+      mockEditor.polygons = [line(trackId)];
+      mockEditor.getPolygons.mockReturnValue([line(trackId)]);
+    };
+    show();
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await act(async () => capturedMtPanel.current.onToggleVisibility('p1'));
+    const visible = () =>
+      capturedEditorProps.current
+        .getScribbleCandidates()
+        .map((x: any) => x.id) as string[];
+    expect(visible()).toEqual([]);
+    await act(async () => {
+      settle().resolve({ polygons: [line('mt_minted')], updatedAt: 'A2' });
+      await saving;
+    });
+    show('mt_minted');
+    await goTo('img-1'); // re-render with the ids adopted
+    expect(visible()).toEqual([]);
+  });
+
+  // The dimensions of a frame that has been left went onto the one on screen,
+  // and the next save stored them with it.
+  it('takes the dimensions of a reload only for the frame on screen', async () => {
+    const { goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    const before = capturedEditorProps.current.imageWidth;
+    const update = (capturedReloadOptions.current as any).onDimensionsUpdated;
+    await act(async () => update({ width: 1000, height: 1000 }, 'img-1'));
+    expect(capturedEditorProps.current.imageWidth).toBe(before);
+    await act(async () => update({ width: 1000, height: 900 }, 'img-2'));
+    expect(capturedEditorProps.current.imageWidth).toBe(1000);
+  });
+
+  it('a refused save asks in StrictMode too, whose effects run twice', async () => {
+    const { settle, saving } = await pendingSaveScenario(React.StrictMode);
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(staleDialog()).toBeInTheDocument();
+  });
+
+  // The frames it rewrote are evicted; a save of one of them that is still on
+  // its way must not cache the state from before that (it checks this count).
+  it.each([
+    ['rewrote other frames', ['img-9'], true],
+    ['rewrote none', undefined, false],
+  ])(
+    'a save that %s counts as a write of the others (%s)',
+    async (_what, frameIds, counted) => {
+      const { settle, saving } = await pendingSaveScenario();
+      const answers: Array<(v: unknown) => void> = [];
+      mockApiClient.updateSegmentationResults.mockImplementation(
+        () => new Promise(resolve => answers.push(resolve))
+      );
+      const other = capturedEditorProps.current.onSave(
+        [],
+        'img-2',
+        { width: 100, height: 100 },
+        undefined,
+        { after: { updatedAt: 'B' } }
+      );
+      await act(async () => {
+        settle().resolve({
+          polygons: [],
+          updatedAt: 'A2',
+          ...(frameIds ? { propagated: { frameIds } } : {}),
+        });
+        await saving;
+      });
+      mockSetCached.mockClear();
+      await act(async () => {
+        answers[0]({ polygons: [], updatedAt: 'B1' });
+        await other;
+      });
+      const cachedOther = mockSetCached.mock.calls.some(c => c[1] === 'img-2');
+      expect(cachedOther).toBe(!counted);
+    }
+  );
+
+  // Nothing is on screen any more: a dialog could not show, and neither "it has
+  // been reloaded" nor silence is true.
+  it('a save refused after the editor was closed warns that it was not stored', async () => {
+    const { settle, saving, unmount } = await pendingSaveScenario();
+    unmount();
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.leftBehind',
+      { id: 'stale-save-left-behind' }
+    );
+  });
+
+  // Saves of this editor kept landing while the frame was being read: what is
+  // shown may be from before them, so it is read again.
+  it('a frame whose load kept being overlapped by saves is read again', async () => {
+    const { goTo } = await pendingSaveScenario();
+    mockApiClient.updateSegmentationResults.mockResolvedValue({ polygons: [] });
+    mockApiClient.getSegmentationResults.mockImplementation(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined,
+        { after: { updatedAt: 'A1' } }
+      );
+      return { polygons: [], updatedAt: 'B' };
+    });
+    reloads.asked = [];
+    await goTo('img-2');
+    await waitFor(() => expect(reloads.asked).toEqual(['img-2']));
+  });
+
+  describe('a neurite assignment', () => {
+    const start = async () => {
+      let land: (v: unknown) => void = () => {};
+      mockApiClient.assignNeuriteSomas.mockImplementationOnce(
+        () => new Promise(resolve => (land = resolve))
+      );
+      mockProjectData.projectType = 'neurite';
+      const scenario = await pendingSaveScenario();
+      const key = (id: string) => ['segmentation-results', id];
+      for (const id of ['img-1', 'img-2']) {
+        scenario.queryClient.setQueryData(key(id), { polygons: [] });
+      }
+      act(() => {
+        capturedNeuriteToggle.current.onAssign();
+      });
+      return {
+        ...scenario,
+        cached: (id: string) => scenario.queryClient.getQueryData(key(id)),
+        land: () => act(async () => land({ assigned: 1, unassigned: 0 })),
+      };
+    };
+
+    it('reloads the image it was made for', async () => {
+      const { land } = await start();
+      reloads.asked = [];
+      const epoch = () =>
+        (capturedReloadOptions.current as any).getWriteEpoch();
+      const before = epoch();
+      await land();
+      expect(reloads.asked).toEqual(['img-1']);
+      // A read of the frame that was under way is from before it.
+      expect(epoch()).not.toBe(before);
+    });
+
+    // It rewrote an image no longer on screen, whose cached polygons the next
+    // visit would show (and every save of them be refused).
+    it('that lands after the image was left reloads nothing; the next visit reads it', async () => {
+      const { goTo, land, cached } = await start();
+      await goTo('img-2');
+      reloads.asked = [];
+      await land();
+      expect(reloads.asked).toEqual([]);
+      expect(cached('img-1')).toBeUndefined();
+      expect(cached('img-2')).toBeDefined();
+    });
+  });
+
+  it('a refused save does not', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    const epoch = () =>
+      (capturedReloadOptions.current as any).getWriteEpoch() as number;
+    const before = epoch();
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    expect(epoch()).toBe(before);
+  });
+
+  // Not edited, REPLACED: the load effect emptied (or re-seeded) the canvas
+  // while the save was in flight. Giving that canvas the save's version would
+  // let the next save put it over what was just stored, unrefused — an empty
+  // one deletes every track of the video.
+  it('a save whose canvas was replaced meanwhile lends it no version', async () => {
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [TRIANGLE],
+      imageWidth: 100,
+      imageHeight: 100,
+      updatedAt: 'A1',
+    });
+    const image = (segmentationStatus: string) =>
+      [
+        { id: 'img-1', name: 'f', segmentationStatus, width: 1, height: 1 },
+      ] as any;
+    mockProjectData.images = image('segmented');
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await act(async () => {});
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    const saving = callOnSave();
+    mockProjectData.images = image('queued');
+    view.rerender(tree());
+    await act(async () => {});
+    expect(capturedEditorProps.current.initialPolygons).toEqual([]);
+    mockEditor.isCanvasAt.mockReturnValue(false);
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      land({ polygons: [TRIANGLE], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    expect(await nextExpectedVersion()).not.toBe('A2');
+  });
+
+  // Uncommitted points are not in the polygons, so the canvas still "is" what
+  // was sent; seeding it wipes them all the same.
+  it.each([
+    ['drawn', { tempPoints: [{ x: 1, y: 1 }], editMode: 'create-polyline' }],
+    ['dragged', { vertexDragState: { isDragging: true } }],
+  ])(
+    'a save does not seed the canvas while a shape is being %s',
+    async (_what, gesture) => {
+      const { settle, saving } = await pendingSaveScenario();
+      const seeded = capturedEditorProps.current.initialPolygons;
+      Object.assign(mockEditor, gesture);
+      await act(async () => {
+        settle().resolve({ polygons: [TRIANGLE], updatedAt: 'A2' });
+        await saving;
+      });
+      expect(capturedEditorProps.current.initialPolygons).toBe(seeded);
+      expect(await nextExpectedVersion()).toBe('A2');
+    }
+  );
+
+  // Until the first load answers, what the server holds is unknown: there is no
+  // version to send, and a save without one puts whatever is on the canvas over
+  // polygons the user has never seen.
+  it('a frame that has not loaded yet is not saved', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'f',
+        segmentationStatus: 'segmented',
+        width: 1,
+        height: 1,
+      },
+    ] as any;
+    let answer: (v: unknown) => void = () => {};
+    mockApiClient.getSegmentationResults.mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
     renderEditor();
     await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await act(async () => {});
+    await expect(callOnSave()).rejects.toThrow(/not loaded/i);
+    expect(mockApiClient.updateSegmentationResults).not.toHaveBeenCalled();
+    await act(async () => answer({ polygons: [], updatedAt: 'A1' }));
+    expect(await nextExpectedVersion()).toBe('A1');
+  });
+
+  it('a save tells the one that waits for it how it ended', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    let outcome: unknown;
+    void saving.then((o: unknown) => (outcome = o));
+    await act(async () => {
+      settle().resolve({
+        polygons: [{ ...TRIANGLE, trackId: 'mt_minted' }],
+        updatedAt: 'A2',
+      });
+      await saving;
+    });
+    expect(outcome).toEqual({
+      updatedAt: 'A2',
+      trackIds: new Map([['p1', 'mt_minted']]),
+    });
+  });
+
+  // The user pressed save and left; this is that canvas, not the one on screen
+  // (which can even be the same frame, visited again).
+  describe('a detached save', () => {
+    const detachedSave = (after: unknown) =>
+      capturedEditorProps.current.onSave(
+        [TRIANGLE],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined,
+        { after }
+      );
+
+    it.each(['img-2', 'img-1'])(
+      'builds on the save in front and leaves the canvas alone (on screen: %s)',
+      async onScreen => {
+        const { goTo } = await pendingSaveScenario();
+        await goTo('img-2');
+        if (onScreen === 'img-1') await goTo('img-1');
+        const seeded = capturedEditorProps.current.initialPolygons;
+        mockEditor.adoptTrackIds.mockClear();
+        mockReloadSegmentation.mockClear();
+        mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+          polygons: [TRIANGLE],
+          updatedAt: '2026-12-01T10:00:00.005Z',
+        });
+        await act(async () => {
+          await detachedSave({ updatedAt: 'V-FRONT' });
+        });
+        const call = mockApiClient.updateSegmentationResults.mock.calls.at(-1)!;
+        expect(call[0]).toBe('img-1');
+        expect(call[4].expectedUpdatedAt).toBe('V-FRONT');
+        expect(capturedEditorProps.current.initialPolygons).toBe(seeded);
+        expect(mockEditor.adoptTrackIds).not.toHaveBeenCalled();
+        // Back on the frame, its canvas is from before this save.
+        expect(mockReloadSegmentation).toHaveBeenCalledTimes(
+          onScreen === 'img-1' ? 1 : 0
+        );
+      }
+    );
+
+    it('whose front save failed keeps the version it was requested on', async () => {
+      await pendingSaveScenario();
+      const onSaveThen = capturedEditorProps.current.onSave;
+      mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+        polygons: [],
+        updatedAt: 'A9',
+      });
+      await act(async () => {
+        await onSaveThen([], 'img-1', undefined, undefined, {
+          after: undefined,
+        });
+      });
+      expect(
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt
+      ).toBe('A1');
+    });
+
+    it.each([
+      ['img-2', 'leftBehind', 'stale-save-left-behind'],
+      ['img-1', 'reloadedSince', 'stale-save-reloaded-since'],
+    ])(
+      'that is refused warns, and opens no dialog over %s',
+      async (onScreen, message, id) => {
+        const { goTo } = await pendingSaveScenario();
+        await goTo('img-2');
+        await goTo(onScreen);
+        mockApiClient.updateSegmentationResults.mockRejectedValueOnce(
+          STALE_REFUSAL
+        );
+        await act(async () => {
+          await detachedSave({ updatedAt: 'V' }).catch(() => undefined);
+        });
+        expect(staleDialog()).not.toBeInTheDocument();
+        const { toast } = await import('sonner');
+        expect(toast.warning).toHaveBeenCalledWith(
+          `segmentation.staleSave.${message}`,
+          { id }
+        );
+      }
+    );
+  });
+
+  // The canvas is seeded from the response when nothing has changed since.
+  it('a save whose canvas has not moved is seeded from the response', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    await act(async () => {
+      settle().resolve({
+        polygons: [TRIANGLE],
+        updatedAt: 'A2',
+      });
+      await saving;
+    });
+    expect(
+      capturedEditorProps.current.initialPolygons.map((x: any) => x.id)
+    ).toEqual(['p1']);
+  });
+
+  // A shared-frame save marks every sibling segmented. On a sibling opened
+  // without a segmentation, the load effect then fetched the new one over
+  // whatever was being drawn there.
+  it.each([
+    ['edits', { hasUnsavedChanges: true }],
+    [
+      'a shape being drawn',
+      { tempPoints: [{ x: 1, y: 1 }], editMode: 'create-polyline' },
+    ],
+    ['a vertex being dragged', { vertexDragState: { isDragging: true } }],
+  ])(
+    'a frame that becomes segmented is not loaded over %s',
+    async (_what, work) => {
+      const image = (segmentationStatus: string) => [
+        { id: 'img-1', name: 'f', segmentationStatus, width: 1, height: 1 },
+      ];
+      mockProjectData.images = image('no_segmentation') as any;
+      const queryClient = makeQueryClient();
+      const tree = () => (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+      const view = render(tree());
+      await act(async () => {});
+      Object.assign(mockEditor, work);
+      view.rerender(tree());
+      await act(async () => {});
+
+      mockApiClient.getSegmentationResults.mockResolvedValue({
+        polygons: [TRIANGLE],
+        updatedAt: 'A1',
+      });
+      mockProjectData.images = image('segmented') as any;
+      view.rerender(tree());
+      await act(async () => {});
+      await act(async () => {});
+
+      expect(mockApiClient.getSegmentationResults).toHaveBeenCalled();
+      expect(capturedEditorProps.current.initialPolygons).toEqual([]);
+    }
+  );
+
+  it('a frame that becomes segmented is loaded when nothing was drawn on it', async () => {
+    const image = (segmentationStatus: string) => [
+      { id: 'img-1', name: 'f', segmentationStatus, width: 1, height: 1 },
+    ];
+    mockProjectData.images = image('no_segmentation') as any;
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await act(async () => {});
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [TRIANGLE],
+      updatedAt: 'A1',
+    });
+    mockProjectData.images = image('segmented') as any;
+    view.rerender(tree());
+    await act(async () => {});
+    await act(async () => {});
+    expect(
+      capturedEditorProps.current.initialPolygons.map((x: any) => x.id)
+    ).toEqual(['p1']);
+  });
+
+  // Same, but the later visit already has edits of its own: repainting would
+  // throw them away, so it gets the reload dialog now instead of a refusal at
+  // its next save.
+  it('a save landing in a dirty later visit asks before reloading', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await goTo('img-1');
+    mockEditor.hasUnsavedChanges = true;
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
+  // A reload of the same frame lands while the save is in flight: the canvas
+  // now holds the reloaded state (and maybe edits made on it). The save's
+  // response must not be stamped over it; the frame catches up instead.
+  it('a save that resolves after a reload of the frame refreshes it instead of re-seeding', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded([], 'A1', 'img-1');
+    });
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    // Until that delivers, the canvas is the reload's, at the reload's version.
+    expect(await nextExpectedVersion()).toBe('A1');
+  });
+
+  // The save propagated a rename onto the frame now on screen: its baseline is
+  // stale, and its next save would be refused for the user's own change.
+  it('a save that propagated onto the frame on screen refreshes that frame', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: 'A2',
+        propagated: { frameIds: ['img-2'] },
+      });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['on the frame last shown', ['img-2']],
+    ['onto it from another one', ['img-9', 'img-2']],
+  ])(
+    'a save that landed (%s) after the editor was closed reads nothing',
+    async (_what, frameIds) => {
+      const { settle, saving, goTo, unmount } = await pendingSaveScenario();
+      await goTo('img-2');
+      unmount();
+      mockReloadSegmentation.mockClear();
+      await act(async () => {
+        settle().resolve({
+          polygons: [],
+          updatedAt: 'A2',
+          propagated: { frameIds },
+        });
+        await saving;
+      });
+      expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    }
+  );
+
+  // The same, while the user is in the middle of drawing on that frame: the
+  // refresh would take the points away.
+  it('a save that propagated onto the frame on screen asks when a shape is being drawn there', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockEditor.tempPoints = [{ x: 1, y: 1 }];
+    mockEditor.editMode = 'create-polyline';
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: 'A2',
+        propagated: { frameIds: ['img-2'] },
+      });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(staleDialog()).toBeInTheDocument();
+  });
+
+  // A reload re-seeds the canvas and marks it clean. One the user did not ask
+  // for — a refresh after a save or tracker pass, or one they kept editing
+  // through while it fetched — must not do that over unsaved edits.
+  it('a background reload landing on unsaved edits asks instead of replacing them', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    renderEditor();
+    await loaded();
+    await act(async () => {});
+    const nonce = capturedEditorProps.current.reloadNonce;
+    mockEditor.hasUnsavedChanges = true;
+
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [TRIANGLE],
+        'A2',
+        'img-1'
+      );
+    });
+
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
+  /** A dirty img-1 whose canvas holds `held` (undefined = nothing known). */
+  const dirtyFrame = async (held: string | null | undefined) => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockResolvedValue(
+      held === null
+        ? null
+        : { polygons: [], imageWidth: 100, imageHeight: 100, updatedAt: held }
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await loaded();
+    await act(async () => {});
+    mockEditor.hasUnsavedChanges = true;
+    return {
+      nonce: capturedEditorProps.current.reloadNonce,
+      rerender: () => view.rerender(tree()),
+    };
+  };
+
+  // Nothing changed on the server, so there is nothing to ask: a resegment
+  // whose completion event and poll both deliver it, a label change that
+  // touched no row of this frame, or a label change that failed.
+  it.each([
+    ['2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z'],
+    // the same instant written differently
+    ['2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000+01:00'],
+    // "no segmentation" both times
+    [null, null],
+  ])(
+    'a reload that delivers the version already held (%s / %s) changes nothing',
+    async (held, incoming) => {
+      const { nonce } = await dirtyFrame(held);
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded([], incoming, 'img-1');
+      });
+      expect(staleDialog()).not.toBeInTheDocument();
+      expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    }
+  );
+
+  // An unknown version proves nothing, and a row that appeared or vanished is
+  // a change.
+  it.each([
+    [undefined, undefined],
+    [null, '2026-12-01T10:00:00.000Z'],
+    ['2026-12-01T10:00:00.000Z', null],
+    ['2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.001Z'],
+  ])(
+    'a reload from version %s to %s asks before replacing edits',
+    async (held, incoming) => {
+      const { nonce } = await dirtyFrame(held);
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(
+          [TRIANGLE],
+          incoming,
+          'img-1'
+        );
+      });
+      expect(staleDialog()).toBeInTheDocument();
+      expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    }
+  );
+
+  // A shape being drawn is work in progress too, though nothing is committed
+  // yet and the editor does not count as having unsaved changes.
+  it('a reload does not discard a shape that is being drawn', async () => {
+    const { nonce } = await dirtyFrame('2026-12-01T10:00:00.000Z');
+    mockEditor.hasUnsavedChanges = false;
+    mockEditor.tempPoints = [{ x: 1, y: 1 }];
+    mockEditor.editMode = 'create-polyline';
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [],
+        '2026-12-01T10:00:00.001Z',
+        'img-1'
+      );
+    });
+    expect(staleDialog()).toBeInTheDocument();
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+  });
+
+  // Points left over from a tool the user has put down are not work: nothing
+  // can finish that shape any more, and they kept a clean frame from refreshing
+  // for as long as it stayed open.
+  it.each(['view', 'edit-vertices'])(
+    'points left behind by a tool (now in %s) do not hold a reload back',
+    async mode => {
+      const { nonce } = await dirtyFrame('2026-12-01T10:00:00.000Z');
+      mockEditor.hasUnsavedChanges = false;
+      mockEditor.tempPoints = [{ x: 1, y: 1 }];
+      mockEditor.editMode = mode;
+      await landReload('2026-12-01T10:00:00.001Z');
+      expect(staleDialog()).not.toBeInTheDocument();
+      expect(capturedEditorProps.current.reloadNonce).toBe(nonce + 1);
+    }
+  );
+
+  // "No segmentation" and "a segmentation without polygons" are the same to a
+  // save (the server accepts `null` over an empty row), so a run that found
+  // nothing changed nothing for the drawing on screen.
+  it.each([null, []])(
+    'a run that found nothing does not question a drawing on an empty frame (%s)',
+    async polys => {
+      const { nonce } = await dirtyFrame(null);
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(
+          polys,
+          '2026-12-01T10:00:00.001Z',
+          'img-1'
+        );
+      });
+      expect(staleDialog()).not.toBeInTheDocument();
+      expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    }
+  );
+
+  it('one that found something does', async () => {
+    await dirtyFrame(null);
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [TRIANGLE],
+        '2026-12-01T10:00:00.001Z',
+        'img-1'
+      );
+    });
+    expect(staleDialog()).toBeInTheDocument();
+  });
+
+  /** What the listing says after the updates the editor made to it. */
+  const listingAfter = (status: string) =>
+    mockProjectData.updateImages.mock.calls.reduce(
+      (images: any[], [update]: any[]) => update(images),
+      [
+        { id: 'img-1', segmentationStatus: status },
+        { id: 'img-2', segmentationStatus: status },
+      ]
+    );
+
+  // The loader fetches segmented frames only, going by the listing — which no
+  // event updates while the editor is open. A frame segmented in the editor
+  // showed its result once, and was empty on every visit after that.
+  describe.each(['no_segmentation', 'queued', 'processing', 'failed'])(
+    'a frame listed as %s',
+    status => {
+      it.each([
+        ['on a clean canvas', false],
+        ['held back by unsaved work', true],
+      ])(
+        'counts as segmented once a reload brought polygons, %s',
+        async (_w, dirty) => {
+          await dirtyFrame('2026-12-01T10:00:00.000Z');
+          mockEditor.hasUnsavedChanges = dirty;
+          mockProjectData.updateImages.mockClear();
+          await act(async () => {
+            capturedReloadOptions.current?.onPolygonsLoaded(
+              [TRIANGLE],
+              '2026-12-01T10:00:00.001Z',
+              'img-1'
+            );
+          });
+          expect(
+            listingAfter(status).map((i: any) => i.segmentationStatus)
+          ).toEqual(['segmented', status]);
+        }
+      );
+
+      it('does not when it brought none', async () => {
+        await dirtyFrame('2026-12-01T10:00:00.000Z');
+        mockEditor.hasUnsavedChanges = false;
+        mockProjectData.updateImages.mockClear();
+        await landReload('2026-12-01T10:00:00.001Z');
+        expect(
+          listingAfter(status).map((i: any) => i.segmentationStatus)
+        ).toEqual([status, status]);
+      });
+
+      it('counts as segmented once a save stored polygons', async () => {
+        const { settle, saving } = await pendingSaveScenario();
+        mockProjectData.updateImages.mockClear();
+        await act(async () => {
+          settle().resolve({ polygons: [TRIANGLE], updatedAt: 'A2' });
+          await saving;
+        });
+        expect(
+          listingAfter(status).map((i: any) => i.segmentationStatus)
+        ).toEqual(['segmented', status]);
+      });
+    }
+  );
+
+  it.each(['segmented', 'completed'])(
+    'a listing that already says %s is left untouched',
+    async status => {
+      await dirtyFrame('2026-12-01T10:00:00.000Z');
+      mockEditor.hasUnsavedChanges = false;
+      mockProjectData.updateImages.mockClear();
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(
+          [TRIANGLE],
+          '2026-12-01T10:00:00.001Z',
+          'img-1'
+        );
+      });
+      const before = [{ id: 'img-1', segmentationStatus: status }];
+      for (const [update] of mockProjectData.updateImages.mock.calls as any[]) {
+        // The same array: a new one re-renders the whole editor for nothing.
+        expect(update(before)).toBe(before);
+      }
+    }
+  );
+
+  // The dialog closes because the save went through. A "Reload frame" clicked
+  // before that (its request slow, or between retries) is no longer a permission
+  // to throw away what is drawn from then on.
+  it('an accepted save takes back a "Reload frame" that has not landed', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    mockEditor.hasUnsavedChanges = true;
+    await landReload('2026-12-01T10:00:00.001Z');
+    mockReloadSegmentation.mockResolvedValueOnce(false);
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: '2026-12-01T10:00:00.001Z',
+      });
+      await saving;
+    });
+    const nonce = capturedEditorProps.current.reloadNonce;
+    mockEditor.hasUnsavedChanges = true; // drawn since
+    await landReload('2026-12-01T10:00:00.002Z');
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+    expect(staleDialog()).toBeInTheDocument();
+  });
+
+  // The save's answer is late and OLDER than what the dialog is about.
+  it.each(['2026-12-01T10:00:00.002Z', null])(
+    'an accepted save does not close a dialog raised for a newer state (%s)',
+    async newer => {
+      const { settle, saving } = await pendingSaveScenario();
+      mockEditor.hasUnsavedChanges = true;
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded([], newer, 'img-1');
+      });
+      await act(async () => {
+        settle().resolve({
+          polygons: [],
+          updatedAt: '2026-12-01T10:00:00.001Z',
+        });
+        await saving;
+      });
+      expect(staleDialog()).toBeInTheDocument();
+    }
+  );
+
+  it('an accepted save closes the dialog an operation raised', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    mockEditor.hasUnsavedChanges = true;
+    await landReload('2026-12-01T10:00:00.002Z');
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.keepEditing'));
+    });
+    // Raised again, this time by a refusal, which names no version.
+    mockApiClient.updateSegmentationResults.mockRejectedValueOnce(
+      STALE_REFUSAL
+    );
+    await act(async () => {
+      await callOnSave().catch(() => undefined);
+    });
+    expect(staleDialog()).toBeInTheDocument();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: '2026-12-01T10:00:00.001Z',
+      });
+      await saving;
+    });
+    expect(staleDialog()).not.toBeInTheDocument();
+  });
+
+  it('a save the server accepted closes the dialog a reload raised meanwhile', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    mockEditor.hasUnsavedChanges = true;
+    await landReload('2026-12-01T10:00:00.001Z');
+    expect(staleDialog()).toBeInTheDocument();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: '2026-12-01T10:00:00.001Z',
+      });
+      await saving;
+    });
+    expect(staleDialog()).not.toBeInTheDocument();
+  });
+
+  describe('a status event for the frame on screen', () => {
+    const EVENT = (status: string) => ({
+      imageId: 'img-1',
+      projectId: 'proj-1',
+      status,
+    });
+    /** One segmented frame on screen (clean), a second one to scrub to. */
+    const openFrame = async () => {
+      mockProjectData.images = ['img-1', 'img-2'].map(id => ({
+        id,
+        name: id,
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      })) as any;
+      const queryClient = makeQueryClient();
+      const tree = () => (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+      const view = render(tree());
+      await act(async () => {});
+      vi.useFakeTimers();
+      mockProjectData.refreshImageSegmentation.mockResolvedValue(undefined);
+      mockReloadSegmentation.mockClear();
+      mockReloadSegmentation.mockResolvedValue(true);
+      const settleTimers = async (ms = 5000) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      const redraw = async () => {
+        await act(async () => {
+          view.rerender(tree());
+        });
+      };
+      /** What the reload hook does around every fetch. */
+      const flipReloading = async () => {
+        reloadState.isReloading = true;
+        await redraw();
+        reloadState.isReloading = false;
+        await redraw();
+      };
+      const goTo = async (id: string) => {
+        mockParams.imageId = id;
+        await redraw();
+      };
+      return { settleTimers, redraw, flipReloading, goTo };
+    };
+
+    // Production, 2026-12-01: one event re-loaded the frame every ~0.55 s for
+    // as long as it stayed open (14 requests in 8 s), because the end of each
+    // reload re-ran the effect with the same event still in hand. Every one of
+    // those reloads threw the edits made since the previous one away.
+    it.each(['segmented', 'completed', 'failed', 'no_segmentation'])(
+      '%s reloads the frame once, however often a reload starts and ends',
+      async status => {
+        const { settleTimers, redraw, flipReloading } = await openFrame();
+        wsUpdate.current = EVENT(status);
+        await redraw();
+        await settleTimers();
+        expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 3; i++) {
+          await flipReloading();
+          await settleTimers();
+        }
+        expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it.each(['queued', 'processing'])('%s reloads nothing', async status => {
+      const { settleTimers, redraw } = await openFrame();
+      wsUpdate.current = EVENT(status);
+      await redraw();
+      await settleTimers();
+      expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    });
+
+    it('the next event reloads it again', async () => {
+      const { settleTimers, redraw, flipReloading } = await openFrame();
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers();
+      await flipReloading();
+      wsUpdate.current = EVENT('segmented'); // equal, but a new event
+      await redraw();
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(2);
+    });
+
+    it('an event that arrives during a reload is acted on when that ends', async () => {
+      const { settleTimers, redraw } = await openFrame();
+      reloadState.isReloading = true;
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers();
+      expect(mockReloadSegmentation).not.toHaveBeenCalled();
+      reloadState.isReloading = false;
+      await redraw();
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    });
+
+    // The scrub cancels the reload. Without the event the next visit would
+    // show what the cache holds: the frame from before the segmentation.
+    it('an event whose reload a scrub cancelled is acted on in the next visit', async () => {
+      const { settleTimers, redraw, goTo } = await openFrame();
+      stableAbort.getSignal.mockReturnValueOnce({ aborted: true });
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await goTo('img-2');
+      await settleTimers();
+      expect(mockReloadSegmentation).not.toHaveBeenCalled();
+      await goTo('img-1');
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    });
+
+    // A → B → A within the 500 ms: the event is acted on in the new visit, and
+    // the old visit's timer must not act on it a second time.
+    it('leaving within the delay and coming back reloads once', async () => {
+      const { settleTimers, redraw, goTo } = await openFrame();
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers(100);
+      await goTo('img-2');
+      await goTo('img-1');
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    });
+
+    // Its reload failed, and leaving cancelled the retries it had scheduled.
+    it('an event whose reload did not land is acted on in the next visit', async () => {
+      const { settleTimers, redraw, flipReloading, goTo } = await openFrame();
+      mockReloadSegmentation.mockResolvedValueOnce(false);
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers();
+      await flipReloading();
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+      await goTo('img-2');
+      await goTo('img-1');
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(2);
+    });
+
+    it('an event already acted on does not reload the next visit', async () => {
+      const { settleTimers, redraw, goTo } = await openFrame();
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers();
+      await goTo('img-2');
+      await goTo('img-1');
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    });
+
+    // A segmentation that failed (or was cancelled) left the stored one alone.
+    // Emptying the canvas threw unsaved edits away without a word and left the
+    // frame unsaveable: the save asserted "no segmentation" over the stored
+    // row and was refused, and "Reload frame" was emptied again.
+    it.each(['failed', 'no_segmentation'])(
+      '%s does not empty the canvas',
+      async status => {
+        mockApiClient.getSegmentationResults.mockResolvedValue({
+          polygons: [TRIANGLE],
+          imageWidth: 100,
+          imageHeight: 100,
+          updatedAt: '2026-12-01T10:00:00.000Z',
+        });
+        const { settleTimers, redraw } = await openFrame();
+        expect(
+          capturedEditorProps.current.initialPolygons.map((x: any) => x.id)
+        ).toEqual(['p1']);
+        wsUpdate.current = EVENT(status);
+        await redraw();
+        await settleTimers();
+        expect(
+          capturedEditorProps.current.initialPolygons.map((x: any) => x.id)
+        ).toEqual(['p1']);
+      }
+    );
+  });
+
+  it('the dialog’s "Reload frame" does replace unsaved edits', async () => {
+    await openStaleDialog();
+    mockEditor.hasUnsavedChanges = true;
+    const nonce = capturedEditorProps.current.reloadNonce;
+    mockReloadSegmentation.mockImplementationOnce(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded([], 'A2', 'img-1');
+      return true;
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce + 1);
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  /** Click the dialog's "Reload frame" on a dirty editor whose reload fails
+   *  (or is superseded): the hook reports `false` and may land later. */
+  const failedConfirmedReload = async () => {
+    const opened = await openStaleDialog();
+    mockEditor.hasUnsavedChanges = true;
+    mockReloadSegmentation.mockResolvedValueOnce(false);
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+    return { ...opened, nonce: capturedEditorProps.current.reloadNonce };
+  };
+  const landReload = async (version: string) => {
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded([], version, 'img-1');
+    });
+  };
+
+  // A reload that finds the frame as it is held changes nothing, on a clean
+  // canvas too: seeding it again would wipe the undo history and the selection,
+  // and, as a new visit, keep what is on its way (a track op, a propagate's id)
+  // off the canvas it belongs to.
+  describe('a reload that finds the frame unchanged', () => {
+    const land = async (
+      polys: unknown[] | null,
+      version: string | null | undefined
+    ) => {
+      const before = capturedEditorProps.current.reloadNonce;
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(
+          polys as never,
+          version as never,
+          'img-1'
+        );
+      });
+      return capturedEditorProps.current.reloadNonce !== before;
+    };
+    const POLY = { id: 'p1', type: 'external', points: [] };
+    const V1 = '2026-12-01T10:00:00.000Z';
+    const V2 = '2026-12-01T10:00:05.000Z';
+    const openAt = async (version: string | null) => {
+      mockProjectData.images = [
+        {
+          id: 'img-1',
+          name: 'frame one',
+          segmentationStatus: 'segmented',
+          width: 100,
+          height: 100,
+        },
+      ] as any;
+      mockApiClient.getSegmentationResults.mockResolvedValue(
+        version === null ? null : { polygons: [POLY], updatedAt: version }
+      );
+      renderEditor();
+      await loaded();
+      await act(async () => {});
+    };
+
+    it.each([
+      ['the version it holds', V1, [POLY], V1, false],
+      [
+        'the same instant in another notation',
+        V1,
+        [POLY],
+        '2026-12-01T10:00:00Z',
+        false,
+      ],
+      ['another version', V1, [POLY], V2, true],
+      ['a version it cannot compare', V1, [POLY], undefined, true],
+      ['the segmentation gone', V1, null, null, true],
+      ['nothing, where it holds nothing', null, null, null, false],
+      ['a first segmentation', null, [POLY], V1, true],
+    ])('%s', async (_what, held, polys, version, seeds) => {
+      await openAt(held);
+      expect(await land(polys, version)).toBe(seeds);
+    });
+
+    // A track op moves the held version and is mirrored as an edit: undone, the
+    // canvas is clean, at the server's version, and not what the server has. The
+    // reload is what repairs it; skipped, the next save stored the undone state.
+    it('seeds a canvas that has mirrored a track op', async () => {
+      mockProjectData.projectType = 'microtubules';
+      mockVideo.container = { id: 'vid-1', frames: [] } as any;
+      const line = {
+        id: 'poly-1',
+        type: 'external',
+        geometry: 'polyline',
+        trackId: 'track-9',
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+        ],
+      };
+      mockEditor.polygons = [line] as any;
+      mockEditor.getPolygons.mockReturnValue([line]);
+      await openAt(V1);
+      mockApiClient.setTrackType.mockReset();
+      mockApiClient.setTrackType.mockResolvedValue({
+        framesAffected: 1,
+        watchedFrame: { imageId: 'img-1', before: V1, after: V2 },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('mt-type-poly-1'));
+      });
+      expect(await land([POLY], V2)).toBe(true);
+      // Seeded, so the next one that changes nothing is skipped again.
+      expect(await land([POLY], V2)).toBe(false);
+    });
+
+    // Drawn, saved, undone: held at "nothing" by a status that flipped meanwhile.
+    it('seeds a canvas that is not as empty as what it holds', async () => {
+      await openAt(null);
+      mockEditor.getPolygons.mockReturnValue([POLY] as never);
+      expect(await land(null, null)).toBe(true);
+    });
+
+    it('keeps the visit: a save on its way still ends on this canvas', async () => {
+      await openAt(V1);
+      let settle: (v: unknown) => void = () => {};
+      mockApiClient.updateSegmentationResults.mockImplementationOnce(
+        () => new Promise(resolve => (settle = resolve))
+      );
+      const save = () =>
+        capturedEditorProps.current.onSave(
+          [],
+          'img-1',
+          { width: 100, height: 100 },
+          undefined
+        );
+      const saving = save();
+      await land([POLY], V1);
+      await act(async () => {
+        settle({ polygons: [], updatedAt: V2 });
+        await saving;
+      });
+      mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+        polygons: [],
+      });
+      await act(async () => {
+        await save();
+      });
+      expect(
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt
+      ).toBe(V2);
+    });
+
+    // A refusal is raised on a clean canvas too (a bulk delete). A read that was
+    // on its way since before it may answer with the old state: it says nothing
+    // about what was refused.
+    it('leaves the dialog of a refusal open', async () => {
+      await openStaleDialog();
+      expect(await land(null, null)).toBe(false);
+      expect(staleDialog()).toBeInTheDocument();
+    });
+
+    // Stepped to, its own load still on the way: what is held is the frame
+    // before's, and saying nothing about this one.
+    it('compares with what is held of that frame, not of the one before', async () => {
+      const { rerender } = await openStaleDialog(); // holds nothing of img-1
+      mockApiClient.getSegmentationResults.mockImplementation(
+        () => new Promise(() => {})
+      );
+      mockParams.imageId = 'img-2';
+      rerender();
+      await act(async () => {});
+      const before = capturedEditorProps.current.reloadNonce;
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(null, null, 'img-2');
+      });
+      expect(capturedEditorProps.current.reloadNonce).not.toBe(before);
+    });
+
+    it('seeds the canvas all the same when the user asked for it', async () => {
+      const { nonce } = await failedConfirmedReload();
+      const held =
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt;
+      await landReload(held);
+      expect(capturedEditorProps.current.reloadNonce).not.toBe(nonce);
+    });
+  });
+
+  // `reloadSegmentation` answers `false` after scheduling its own retry and
+  // when another reload supersedes it. The user's "Reload frame" still stands:
+  // whichever reload of this frame lands next is the one they asked for.
+  it('a confirmed reload that lands later than its first answer is still applied', async () => {
+    const { nonce } = await failedConfirmedReload();
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+
+    await landReload('A3');
+
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce + 1);
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  it('a confirmed reload is used up by the reload that lands', async () => {
+    const { nonce } = await failedConfirmedReload();
+    await landReload('A3');
+    // New edits on the reloaded frame; another reload nobody asked for.
+    mockEditor.hasUnsavedChanges = true;
+    await landReload('A4');
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce + 1);
+  });
+
+  it('keeping the edits after a failed reload takes the permission back', async () => {
+    const { nonce } = await failedConfirmedReload();
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.keepEditing'));
+    });
+    await landReload('A3');
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+  });
+
+  it('the permission does not outlive the visit it was given in', async () => {
+    const { nonce, rerender } = await failedConfirmedReload();
+    for (const id of ['img-2', 'img-1']) {
+      mockParams.imageId = id;
+      rerender();
+      await act(async () => {});
+    }
+    mockEditor.hasUnsavedChanges = true;
+    await landReload('A3');
+    expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
+  });
+
+  // A reload the user did not start from the dialog (an event, a refresh) is
+  // none of its business; both buttons used to follow it.
+  it('a reload started elsewhere does not lock the dialog', async () => {
+    reloadState.isReloading = true;
+    await openStaleDialog();
+    expect(
+      screen.getByText('segmentation.staleSave.keepEditing').closest('button')
+    ).toBeEnabled();
+    expect(
+      screen.getByText('segmentation.staleSave.reload').closest('button')
+    ).toBeEnabled();
+  });
+
+  it('the dialog is locked while its own reload is in flight', async () => {
+    await openStaleDialog();
+    let answer: (ok: boolean) => void = () => {};
+    mockReloadSegmentation.mockImplementationOnce(
+      () => new Promise<boolean>(resolve => (answer = resolve))
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+    const keep = () =>
+      screen.getByText('segmentation.staleSave.keepEditing').closest('button');
+    expect(keep()).toBeDisabled();
+    await act(async () => answer(false));
+    expect(keep()).toBeEnabled();
+  });
+
+  it('keeping editing cancels a pending reload retry', async () => {
+    await openStaleDialog();
+    mockCleanupReload.mockClear();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.keepEditing'));
+    });
+
+    expect(mockCleanupReload).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  it('a failed reload keeps the stale-save dialog open', async () => {
+    await openStaleDialog();
+    mockReloadSegmentation.mockResolvedValueOnce(false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('segmentation.staleSave.reload'));
+    });
+
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
+  it('resolves on a successful save', async () => {
+    renderEditor();
+    await loaded();
 
     mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
       polygons: [],
     });
 
-    await expect(callOnSave()).resolves.toBeUndefined();
+    await expect(callOnSave()).resolves.toEqual({
+      updatedAt: undefined,
+      trackIds: new Map(),
+    });
     expect(mockApiClient.updateSegmentationResults).toHaveBeenCalledTimes(1);
   });
 });
@@ -488,6 +2732,20 @@ const renderEditor = (queryClient = makeQueryClient()) =>
     </QueryClientProvider>
   );
 
+/** The frame has loaded, whatever it holds. Rendered is not enough: a save of a
+ *  frame that has not loaded is refused before it is sent, and the response the
+ *  test prepared for it then goes to the next test. */
+async function loaded() {
+  await waitFor(() => {
+    expect(capturedEditorProps.current).not.toBeNull();
+    const held = capturedLoader.current;
+    expect(held?.polygonsImageId).toBe(mockParams.imageId);
+    expect(
+      held.polygonsVersion !== undefined || held.segmentationPolygons !== null
+    ).toBe(true);
+  });
+}
+
 // ─── suite setup ─────────────────────────────────────────────────────────────
 
 beforeEach(() => {
@@ -504,7 +2762,14 @@ beforeEach(() => {
   mockEditor.editMode = 'view';
   mockEditor.selectedPolygonId = null;
   mockEditor.hasUnsavedChanges = false;
+  mockEditor.tempPoints = [];
+  mockEditor.vertexDragState = null;
   mockEditor.getPolygons.mockReturnValue([]);
+  wsUpdate.current = null;
+  capturedLoader.current = null;
+  reloadState.isReloading = false;
+  reloads.asked = [];
+  mtTypeLater.current = null;
 
   mockVideo.container = null;
   mockVideo.frameIndex = 0;
@@ -515,6 +2780,11 @@ beforeEach(() => {
   // Re-apply stateful defaults after clearAllMocks.
   mockEditor.keyboardState.isShiftPressed.mockReturnValue(false);
   mockEditor.getPolygons.mockReturnValue([]);
+  // Reset, not only cleared: a prepared response a test did not use up would
+  // answer the next one's request.
+  mockApiClient.updateSegmentationResults.mockReset();
+  mockApiClient.updateSegmentationResults.mockResolvedValue({ polygons: [] });
+  mockApiClient.getSegmentationResults.mockReset();
   mockApiClient.getSegmentationResults.mockResolvedValue(null);
   mockApiClient.requestBatchSegmentation.mockResolvedValue({
     successful: 1,
@@ -523,6 +2793,7 @@ beforeEach(() => {
   });
   // Cache returns undefined by default (cache miss — triggers API fetch)
   mockGetCached.mockReturnValue(undefined);
+  mockEditor.isCanvasAt.mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -596,6 +2867,47 @@ describe('navContext — standalone images', () => {
     const hdr = screen.getByTestId('editor-header');
     expect(hdr.getAttribute('data-index')).toBe('0');
     expect(hdr.getAttribute('data-total')).toBe('3');
+  });
+});
+
+// ─── the kymograph is opened on the frame on screen ───────────────────────────
+
+describe('kymograph seed frame', () => {
+  // The kymograph route resolves the polyline by `Image.frameIndex`; the
+  // slider's `frameIndex` is a position in the frame ARRAY. They differ once a
+  // frame row is deleted, and the position then opened another frame's
+  // polyline. The layout must hand the overlay the row's own index.
+  it("hands the overlay the frame row's frameIndex, not its slider position", () => {
+    const FRAMES = [
+      { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
+      { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
+      { id: 'f3', frameIndex: 3, segmentationStatus: 'segmented' },
+    ];
+    mockProjectData.projectType = 'microtubules';
+    mockProjectData.images = [
+      {
+        id: 'f3',
+        name: 'frame 3',
+        parentVideoId: 'vid-1',
+        frameIndex: 3,
+        segmentationStatus: 'segmented',
+        width: 10,
+        height: 10,
+      },
+    ] as any;
+    mockParams.imageId = 'f3';
+    mockVideo.container = { id: 'vid-1', frames: FRAMES, channels: [] };
+    mockVideo.frameIndex = 2;
+    mockVideo.currentFrame = FRAMES[2];
+    capturedOverlayProps.current = null;
+
+    renderEditor();
+
+    // Read through a function: TypeScript keeps `.current` narrowed to the
+    // `null` assigned above across the render call.
+    const overlayProps = () => capturedOverlayProps.current;
+    expect(overlayProps()?.frameIndex).toBe(2);
+    expect(overlayProps()?.kymographFrameIndex).toBe(3);
   });
 });
 
@@ -1176,6 +3488,642 @@ describe('microtubule type labels', () => {
     mockEditor.getPolygons.mockReturnValue(polys as never[]);
   };
 
+  // The label change was made on img-1; the refusal comes back after the user
+  // moved to img-2. The dialog belongs to img-1 and could never show there,
+  // so the user is told the change did not persist.
+  it('a type change refused after the user left the frame warns instead', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockProjectData.images = [
+      { id: 'img-1', name: 'f.tif' },
+      { id: 'img-2', name: 'g.tif' },
+    ] as never;
+    let refuse: (e: unknown) => void = () => {};
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise((_, reject) => (refuse = reject))
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(btn);
+    });
+    mockParams.imageId = 'img-2';
+    view.rerender(tree());
+    await act(async () => {});
+
+    await act(async () => {
+      refuse(STALE_REFUSAL);
+    });
+
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.leftBehind',
+      { id: 'stale-save-left-behind' }
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // The menu stays usable while a change is on its way. Sent together, the one
+  // that ANSWERS last won the canvas, whichever the server had stored last.
+  it('label changes go out one after another, in the order they were made', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const answers: Array<(v: unknown) => void> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => answers.push(resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
+    await act(async () => answers[0]({ framesAffected: 1 }));
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1]({ framesAffected: 1 }));
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledTimes(2);
+  });
+
+  // The second one has not been sent yet, and nothing on the canvas shows it.
+  it('closing the tab asks while a label change waits for the one before it', async () => {
+    const closes = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const answers: Array<(v: unknown) => void> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => answers.push(resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    expect(closes()).toBe(false);
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    expect(closes()).toBe(true);
+    await act(async () => answers[0]({ framesAffected: 1 }));
+    expect(closes()).toBe(true);
+    await act(async () => answers[1]({ framesAffected: 1 }));
+    expect(closes()).toBe(false);
+  });
+
+  it('a label change that fails does not hold up the next one', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValue({ framesAffected: 1 });
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [
+      'made while the video is not known yet',
+      (btn: HTMLElement, rerender: () => void) => {
+        const container = mockVideo.container;
+        mockVideo.container = null;
+        rerender();
+        fireEvent.click(btn);
+        mockVideo.container = container;
+        rerender();
+      },
+    ],
+    [
+      'whose label could not be created',
+      (btn: HTMLElement) => {
+        mtTypeLater.current = Promise.resolve(undefined);
+        fireEvent.click(btn);
+        mtTypeLater.current = null;
+      },
+    ],
+  ])('a label change %s does not hold up the next one', async (_what, fail) => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockResolvedValue({ framesAffected: 1 });
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await screen.findByTestId('mt-type-poly-1');
+    const button = () => screen.getByTestId('mt-type-poly-1');
+    fail(button(), () => view.rerender(tree()));
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).not.toHaveBeenCalled();
+    fireEvent.click(button());
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
+  });
+
+  const twoFrames = async () => {
+    mockProjectData.images = ['img-1', 'img-2'].map(id => ({
+      id,
+      name: id,
+      segmentationStatus: 'segmented',
+      width: 100,
+      height: 100,
+    })) as never;
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {});
+    return {
+      btn,
+      unmount: view.unmount,
+      go: async (id: string) => {
+        mockParams.imageId = id;
+        view.rerender(tree());
+        await act(async () => {});
+      },
+    };
+  };
+  // "New label…" creates the label on the server first. What to label is pinned
+  // when the menu is used: by the time the label exists, the same polygon id can
+  // be another microtubule, which got the label across the whole video.
+  describe('a label that is still being created', () => {
+    const later = () => {
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      return (id: string | undefined) => act(async () => made(id));
+    };
+
+    it('goes to the microtubule it was asked for, wherever the user is by then', async () => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.setTrackType.mockReset();
+      mockApiClient.setTrackType.mockResolvedValue({ framesAffected: 2 });
+      const made = later();
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      setPolygons([polyline({ trackId: 'track-other' })]); // the same polygon id
+      await go('img-2');
+      mockEditor.updatePolygons.mockClear();
+      await made('mt_type_new');
+      expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
+      expect(mockApiClient.setTrackType.mock.calls[0].slice(1, 3)).toEqual([
+        ['track-9'],
+        'mt_type_new',
+      ]);
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    });
+
+    it('that could not be created changes nothing', async () => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.setTrackType.mockReset();
+      const made = later();
+      const { btn } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await made(undefined);
+      expect(mockApiClient.setTrackType).not.toHaveBeenCalled();
+      const { toast } = await import('sonner');
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('for an untracked polyline the user has left labels nothing, and says so', async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      const made = later();
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await go('img-2');
+      mockEditor.updatePolygons.mockClear();
+      await made('mt_type_new');
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      const { toast } = await import('sonner');
+      expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+    });
+  });
+
+  // The frame was loaded again under the request: the tracked one has its label
+  // from the server, the untracked one has it nowhere.
+  it('a mixed selection says so when the untracked part was not labelled', async () => {
+    setPolygons([
+      polyline({ trackId: 'track-9' }),
+      polyline({ id: 'poly-2', trackId: undefined }),
+    ]);
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => (land = resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+      fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    });
+    act(() => {
+      fireEvent.click(btn);
+    });
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [polyline()] as never,
+        'A9',
+        'img-1'
+      );
+    });
+    await act(async () => land({ framesAffected: 1 }));
+    const { toast } = await import('sonner');
+    expect(toast.success).not.toHaveBeenCalledWith('microtubule.type.updated');
+    expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+  });
+
+  // L1 for a tracked and an untracked one, L2 for the same two while it is on
+  // its way. L1 was reported as done, so it must be on both if L2 is refused.
+  it('a label is on the untracked part too when the change after it fails', async () => {
+    setPolygons([
+      polyline({ trackId: 'track-9' }),
+      polyline({ id: 'poly-2', trackId: undefined }),
+    ]);
+    const answers: Array<{
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise((resolve, reject) => answers.push({ resolve, reject }))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+      fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    });
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => answers[0].resolve({ framesAffected: 1 }));
+    await act(async () => answers[1].reject(new Error('500')));
+    expect(
+      mockEditor.updatePolygons.mock.calls.map(([polys]: any) =>
+        polys.map((p: any) => p.mtType)
+      )
+    ).toEqual([['mt_type_brain', 'mt_type_brain']]);
+  });
+
+  // An untracked polyline has no request its labels could be ordered by.
+  describe('a label chosen for an untracked polyline while another is created', () => {
+    const start = async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      const { btn } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      mtTypeLater.current = null;
+      return { btn, made: (id: string) => act(async () => made(id)) };
+    };
+    const stamped = () =>
+      mockEditor.updatePolygons.mock.calls.map(
+        ([polys]: any) => polys[0].mtType
+      );
+
+    it('is not replaced by it, and nothing is reported as failed', async () => {
+      const { btn, made } = await start();
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_brain']);
+      const { toast } = await import('sonner');
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    // A choice replaces an older one by being applied, not by being made.
+    it('applies if the newer choice comes to nothing', async () => {
+      const { btn, made } = await start();
+      mtTypeLater.current = Promise.resolve(undefined); // not created
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_new']);
+    });
+
+    it('is applied to what it was chosen for although the newer one is not here any more', async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      mtTypeLater.current = null;
+      // The same polygon id on the next frame is another polyline.
+      await go('img-2');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('mt-type-poly-1'));
+      });
+      mockEditor.updatePolygons.mockClear();
+      const { toast } = await import('sonner');
+      vi.mocked(toast.error).mockClear();
+      await act(async () => made('mt_type_new'));
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      // Its frame was left: that is said, whatever was chosen there since.
+      expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+    });
+
+    it('a created one that nothing superseded applies', async () => {
+      const { made } = await start();
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_new']);
+    });
+  });
+
+  // Nothing is on screen: no frame to read, and nobody to cancel the retries.
+  it('a label delete that lands after the editor was closed reads nothing', async () => {
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.deleteMtTypeLabel.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const { unmount } = await twoFrames();
+    let deleting: Promise<void> = Promise.resolve();
+    act(() => {
+      deleting = capturedMtPanel.current.onDeleteLabel('mt_type_brain');
+    });
+    unmount();
+    reloads.asked = [];
+    await act(async () => {
+      land([]);
+      await deleting;
+    });
+    expect(reloads.asked).toEqual([]);
+  });
+
+  // It reloaded the frame it was asked on: the one on screen, whose labels had
+  // just been cleared on the server, kept them and could not be saved.
+  it('a label delete that lands on another frame reloads that one', async () => {
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.deleteMtTypeLabel.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const { go } = await twoFrames();
+    let deleting: Promise<void> = Promise.resolve();
+    act(() => {
+      deleting = capturedMtPanel.current.onDeleteLabel('mt_type_brain');
+    });
+    await go('img-2');
+    reloads.asked = [];
+    await act(async () => {
+      land([]);
+      await deleting;
+    });
+    expect(reloads.asked).toEqual(['img-2']);
+  });
+
+  // Never left: a reload of the frame landed while the change was being
+  // refused. "A frame you had already left" would be wrong, and there is
+  // nothing to reload — only the one change to make again.
+  it('a type change refused after a reload of the frame asks for it again', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    let refuse: (e: unknown) => void = () => {};
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise((_, reject) => (refuse = reject))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(btn);
+    });
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [polyline()] as never,
+        'A9',
+        'img-1'
+      );
+    });
+    await act(async () => {
+      refuse(STALE_REFUSAL);
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.reloadedSince',
+      { id: 'stale-save-reloaded-since' }
+    );
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // Polygon ids are per frame: on the next frame `poly-1` is another
+  // microtubule, and the label would have been stamped onto it. Even on the
+  // same frame loaded again, a later write may have set another label since;
+  // stamping the older one over it, at the newer version, would store it.
+  it.each([
+    [
+      'another frame',
+      async (go: (id: string) => Promise<void>) => {
+        await go('img-2');
+      },
+    ],
+    [
+      'the same frame, visited again',
+      async (go: (id: string) => Promise<void>) => {
+        await go('img-2');
+        await go('img-1');
+      },
+    ],
+  ])(
+    'a type change that lands on %s stamps nothing and checks the frame',
+    async (_where, moveOn) => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.getSegmentationResults.mockResolvedValue({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: 'A1',
+      });
+      mockProjectData.images = ['img-1', 'img-2'].map(id => ({
+        id,
+        name: id,
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      })) as never;
+      let land: (v: unknown) => void = () => {};
+      mockApiClient.setTrackType.mockImplementation(
+        () => new Promise(resolve => (land = resolve))
+      );
+      const queryClient = makeQueryClient();
+      const tree = () => (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+      const view = render(tree());
+      const btn = await screen.findByTestId('mt-type-poly-1');
+      await act(async () => {});
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await moveOn(async id => {
+        mockParams.imageId = id;
+        view.rerender(tree());
+        await act(async () => {});
+      });
+      mockEditor.updatePolygons.mockClear();
+      mockReloadSegmentation.mockClear();
+      await act(async () => {
+        land({
+          framesAffected: 3,
+          watchedFrame: { imageId: 'img-1', before: 'A1', after: 'A2' },
+        });
+      });
+
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+      // The frame on SCREEN, not the one the operation was made on.
+      expect(reloads.asked.at(-1)).toBe(mockParams.imageId);
+      // Not mirrored, so not followed either.
+      mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+        polygons: [],
+      });
+      await act(async () => {
+        await capturedEditorProps.current.onSave(
+          [],
+          mockParams.imageId,
+          { width: 100, height: 100 },
+          undefined
+        );
+      });
+      expect(
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt
+      ).toBe('A1');
+      const { toast } = await import('sonner');
+      expect(toast.success).toHaveBeenCalledWith('microtubule.type.updated');
+    }
+  );
+
+  // The change reached the server after a save did and answered before it.
+  // The save's answer is then one version behind: adopting it as it is, or
+  // caching it, gets every later save of this frame refused.
+  it('a type change that overtakes a save in flight leaves the canvas on the newest version', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [],
+      imageWidth: 100,
+      imageHeight: 100,
+      updatedAt: 'A1',
+    });
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'f.tif',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as never;
+    mockApiClient.setTrackType.mockResolvedValue({
+      framesAffected: 1,
+      watchedFrame: { imageId: 'img-1', before: 'A2', after: 'A3' },
+    });
+    const queryClient = makeQueryClient();
+    const evicted = vi.spyOn(queryClient, 'removeQueries');
+    renderEditor(queryClient);
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {});
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    const save = () =>
+      capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined
+      );
+    const saving = save();
+    const epochBeforeOp = (
+      capturedReloadOptions.current as any
+    ).getWriteEpoch() as number;
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(
+      (capturedReloadOptions.current as any).getWriteEpoch()
+    ).toBeGreaterThan(epochBeforeOp);
+    mockSetCached.mockClear();
+    evicted.mockClear();
+    mockEditor.isCanvasAt.mockReturnValue(false); // the change was stamped here
+    await act(async () => {
+      land({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockSetCached).not.toHaveBeenCalled();
+    expect(evicted).toHaveBeenCalledWith({
+      queryKey: ['segmentation-results', 'img-1'],
+    });
+
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await save();
+    });
+    expect(
+      mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+        ?.expectedUpdatedAt
+    ).toBe('A3');
+  });
+
+  it('a type change refused on the frame on screen offers the reload', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.setTrackType.mockRejectedValue(STALE_REFUSAL);
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(
+      await screen.findByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
   it('types an UNTRACKED polyline without any cross-frame write', async () => {
     setPolygons([polyline()]);
     renderEditor();
@@ -1239,7 +4187,10 @@ describe('microtubule type labels', () => {
     expect(mockApiClient.setTrackType).toHaveBeenCalledWith(
       'vid-1',
       ['track-9'],
-      'mt_type_brain'
+      'mt_type_brain',
+      // The frame on screen: the stamp mirrors this write locally, so the
+      // response's version report must reach the save precondition.
+      'img-1'
     );
     expect(mockEditor.updatePolygons).toHaveBeenCalledTimes(1);
   });
@@ -1354,15 +4305,19 @@ describe('static-channel share on save', () => {
       ...(frameIds ? { staticShare: { frameIds } } : {}),
     });
 
-  const save = (targetImageId: string) =>
-    act(async () => {
+  const save = async (targetImageId: string) => {
+    await loaded();
+    await act(async () => {
       await capturedEditorProps.current.onSave(
         [],
         targetImageId,
         { width: 10, height: 10 },
-        undefined
+        undefined,
+        // A frame that is not on screen is saved as the user left it.
+        targetImageId === 'img-1' ? undefined : { after: { updatedAt: 'V' } }
       );
     });
+  };
 
   const evictedFrames = (removeQueries: ReturnType<typeof vi.spyOn>) =>
     removeQueries.mock.calls.map((c: any) => (c[0]?.queryKey ?? [])[1]);
@@ -1387,6 +4342,22 @@ describe('static-channel share on save', () => {
     expect(toast.success).toHaveBeenCalledWith(
       'segmentation.toolbar.sharedAcrossFrames'
     );
+  });
+
+  // A save that renames / deletes a track rewrites the sibling frames that
+  // carry it. Their cached copies (frame-window prefetch) still hold the OLD
+  // version, so the next save on one of them would be refused as stale for a
+  // change this very editor made. Evict exactly the frames the server wrote.
+  it('evicts the sibling frames a propagated track op rewrote', async () => {
+    mockApiClient.updateSegmentationResults.mockResolvedValue({
+      polygons: [],
+      propagated: { frameIds: ['f2'] },
+    });
+    const removeQueries = renderWithFrames();
+
+    await save('img-1');
+
+    expect(evictedFrames(removeQueries)).toEqual(['f2']);
   });
 
   it('leaves a frame the server did NOT write alone', async () => {
@@ -1449,12 +4420,18 @@ describe('static-channel share on save', () => {
     expect(mockReloadSegmentation).not.toHaveBeenCalled();
   });
 
-  it('warns instead of re-reading over work in progress', async () => {
+  it.each([
+    ['edits', { hasUnsavedChanges: true }],
+    [
+      'a shape being drawn',
+      { tempPoints: [{ x: 1, y: 1 }], editMode: 'create-polyline' },
+    ],
+  ])('warns instead of re-reading over %s', async (_what, work) => {
     // Same autosave, except the user has already started editing the frame they
     // scrubbed to. Repainting from the server would throw that away and there
     // is no undo past a reload — but staying silent is what let the original
     // bug through, and their next save will broadcast what this canvas shows.
-    mockEditor.hasUnsavedChanges = true;
+    Object.assign(mockEditor, work);
     respondWith(['img-1', 'f3']);
     renderWithFrames();
 

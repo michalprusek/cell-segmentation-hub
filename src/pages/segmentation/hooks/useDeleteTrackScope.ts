@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import apiClient from '@/lib/api';
+import apiClient, { type WatchedFrameVersion } from '@/lib/api';
 import { logger } from '@/lib/logger';
+import { isSegmentationStaleError } from '@/lib/errorUtils';
 import { useLanguage } from '@/contexts/useLanguage';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { Polygon } from '@/lib/segmentation';
@@ -18,9 +19,42 @@ export interface UseDeleteTrackScopeParams {
    *  `silent` suppresses its generic toast; the scope handlers raise their own,
    *  which says which frames were touched. */
   removeLocally: (polygonId: string, options?: { silent?: boolean }) => void;
+  /** The same for several at once, silently: one update, because each is made
+   *  from the polygons as last rendered. */
+  removeManyLocally?: (polygonIds: string[]) => void;
   /** Evict cached sibling-frame segmentations after the server changed them. */
   onServerMutation: () => void;
+  /** Both deletes rewrite the frame on screen, which `removeLocally` mirrors;
+   *  the server reports that frame's version move so the editor's save
+   *  precondition can follow it (see `adoptPolygonsVersion`). */
+  onFrameVersion?: (report: WatchedFrameVersion) => void;
+  /** The server refused the op because the frame moved (409
+   *  SEGMENTATION_STALE). Told which frame the op was made on and the
+   *  editor's visit counter (`getVisit`) when it started: the editor offers
+   *  the reload only if that frame and visit are still on screen, and says
+   *  what was refused otherwise — the user may have moved on by then. */
+  onStale?: (forImageId: string, visit: number | undefined) => void;
+  /** The editor's frame-visit counter, read when the user confirms an op: an
+   *  answer is mirrored on the canvas only while that visit lasts. */
+  getVisit?: () => number;
+  /** The canvas may not show what the server has: an op succeeded but the canvas
+   *  is no longer the one it was made on (another frame, or this one loaded
+   *  again), so nothing was mirrored, or its answer was lost. Check what is on
+   *  screen against the server. */
+  onMovedOn?: () => void;
 }
+
+/** `refused`: the server answered that it did not do it. `lost`: no answer, or
+ *  one from something in between, so it may have. */
+type DeleteOutcome = 'done' | 'refused' | 'lost';
+
+const outcomeOf = (error: unknown): DeleteOutcome => {
+  const status = (error as { response?: { status?: number } })?.response
+    ?.status;
+  return typeof status === 'number' && status >= 400 && status < 500
+    ? 'refused'
+    : 'lost';
+};
 
 export interface DeleteTrackScopeHandlers {
   /**
@@ -49,6 +83,9 @@ export interface DeleteTrackScopeHandlers {
    * returned ids are the ones NOT claimed, which the caller deletes itself.
    */
   requestDeleteMany: (polygonIds: string[]) => string[];
+  /** Delete several with the scope already chosen. Returns the ids that have no
+   *  track, which the caller removes locally. */
+  deleteMany: (polygonIds: string[], scope: 'track' | 'frame') => string[];
   /** Props for the editor-level {@link DeleteTrackScopeDialog}. */
   scopeDialog: {
     open: boolean;
@@ -95,7 +132,12 @@ export const useDeleteTrackScope = ({
   imageId,
   getPolygons,
   removeLocally,
+  removeManyLocally,
   onServerMutation,
+  onFrameVersion,
+  onStale,
+  getVisit,
+  onMovedOn,
 }: UseDeleteTrackScopeParams): DeleteTrackScopeHandlers => {
   const { t } = useLanguage();
   /** The microtubules the open dialog is asking about, pinned at request
@@ -105,6 +147,10 @@ export const useDeleteTrackScope = ({
   // ref rather than re-creating the handlers whenever it changes.
   const pendingRef = useRef<typeof pending>(null);
   pendingRef.current = pending;
+  // Asked about the frame it was opened on. The arrow keys step frames behind the
+  // dialog, and "this frame" would then be another one. (A LAYOUT effect: no
+  // click gets in between the new frame's commit and it.)
+  useLayoutEffect(() => setPending(null), [imageId]);
   // The frame open NOW. A frame-scoped delete is addressed to the frame the
   // dialog was answered on (its closure's `imageId`); this tells it whether
   // the editor is still showing that frame when the request comes back.
@@ -135,34 +181,58 @@ export const useDeleteTrackScope = ({
   );
 
   /**
-   * The id the track currently has on this frame. A WebSocket reload can
-   * replace `editor.polygons` with freshly-id'd copies while the dialog is
-   * open, so the id captured at request time may be stale — the trackId is not.
+   * Remove the track from the canvas, by the id it has there NOW: a WebSocket
+   * reload can replace `editor.polygons` with freshly-id'd copies while the
+   * dialog is open. Found by trackId only — polygon ids are per frame, so the
+   * id captured at request time can belong to another microtubule, and removing
+   * that one is a delete the next save spreads over the whole video. Not found
+   * means it is already gone.
    */
-  const currentIdForTrack = useCallback(
-    (trackId: string, fallbackId: string): string =>
-      getPolygons().find(p => p.trackId === trackId)?.id ?? fallbackId,
-    [getPolygons]
+  const removeTrackLocally = useCallback(
+    (trackId: string) => {
+      // All of them, as on the server: one left on the canvas goes back there
+      // with the next save.
+      const ids = getPolygons()
+        .filter(p => p.trackId === trackId)
+        .map(p => p.id);
+      if (ids.length > 1 && removeManyLocally) removeManyLocally(ids);
+      else if (ids.length > 0) removeLocally(ids[0], { silent: true });
+    },
+    [getPolygons, removeLocally, removeManyLocally]
   );
 
   // `quiet` is the bulk path: it reports the whole batch in one toast, so
-  // neither the per-item success nor the per-item failure toast is raised.
-  // Both return whether the delete went through.
+  // neither the per-item success nor the per-item failure toast is raised; and
+  // it checks a frame the user has moved on to once, not after every answer.
+  // Both return how the delete ended. A lost one has the frame on screen read
+  // again; the cache is kept, because in an outage every evicted frame would
+  // open empty and refuse what is drawn there.
   const runWholeTrackDelete = useCallback(
-    async (polygonId: string, trackId: string, quiet = false) => {
+    async (
+      trackId: string,
+      quiet = false,
+      visit = getVisit?.()
+    ): Promise<DeleteOutcome> => {
       if (!videoId) {
         // Container not resolved yet. Refusing costs the user a retry; deleting
         // locally would cost them the track on every other frame.
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
-        return false;
+        return 'refused';
       }
       try {
-        const result = await apiClient.deleteTrack(videoId, trackId);
+        // Asked about the frame on screen: this delete rewrites it too.
+        const result = await apiClient.deleteTrack(videoId, trackId, imageId);
         // Remove it from the current frame + hidden-set locally for instant
         // feedback; the backend already purged every sibling frame. Silent —
-        // the scope-aware toast below is the one worth reading.
-        removeLocally(currentIdForTrack(trackId, polygonId), { silent: true });
+        // the scope-aware toast below is the one worth reading. The frame's
+        // version follows only together with that removal.
+        const stillHere = getVisit?.() === visit;
+        if (stillHere) {
+          if (result.watchedFrame) onFrameVersion?.(result.watchedFrame);
+          removeTrackLocally(trackId);
+        }
         onServerMutation();
+        if (!stillHere && !quiet) onMovedOn?.();
         if (!quiet) {
           toast.success(
             t('segmentation.trackOps.deleteTrackSuccess', {
@@ -170,51 +240,95 @@ export const useDeleteTrackScope = ({
             })
           );
         }
-        return true;
+        return 'done';
       } catch (error) {
+        if (isSegmentationStaleError(error)) {
+          logger.warn('Track delete refused: the frame changed on the server');
+          if (imageId) onStale?.(imageId, visit);
+          return 'refused';
+        }
         logger.error('Failed to delete microtubule track', error);
-        if (!quiet) toast.error(t('segmentation.trackOps.deleteTrackFailed'));
-        return false;
+        const outcome = outcomeOf(error);
+        if (!quiet) {
+          if (outcome === 'lost') onMovedOn?.();
+          toast.error(t('segmentation.trackOps.deleteTrackFailed'));
+        }
+        return outcome;
       }
     },
-    [videoId, removeLocally, currentIdForTrack, onServerMutation, t]
+    [
+      videoId,
+      imageId,
+      removeTrackLocally,
+      onServerMutation,
+      onFrameVersion,
+      onStale,
+      getVisit,
+      onMovedOn,
+      t,
+    ]
   );
 
   const runFrameDelete = useCallback(
-    async (polygonId: string, trackId: string, quiet = false) => {
+    async (
+      trackId: string,
+      quiet = false,
+      visit = getVisit?.()
+    ): Promise<DeleteOutcome> => {
       if (!imageId) {
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
-        return false;
+        return 'refused';
       }
       try {
-        await apiClient.deleteTrackFromFrame(imageId, trackId);
-        // Only while the editor still shows that frame. A bulk delete is a
-        // run of requests, and a scrub during it puts the NEXT frame's
-        // polygons in the editor — carrying the same track. Removing it there
-        // is a local drop of a tracked microtubule, which the next save turns
-        // into a delete on every frame: the very thing this scope refused.
-        // The server row is right either way; the eviction below repaints it.
-        if (currentImageIdRef.current === imageId) {
-          removeLocally(currentIdForTrack(trackId, polygonId), {
-            silent: true,
-          });
+        const result = await apiClient.deleteTrackFromFrame(imageId, trackId);
+        // Only while the editor still shows that frame, in that visit. A bulk
+        // delete is a run of requests, and a scrub during it puts the NEXT
+        // frame's polygons in the editor — carrying the same track. Removing it
+        // there is a local drop of a tracked microtubule, which the next save
+        // turns into a delete on every frame: the very thing this scope
+        // refused. The server row is right either way; the eviction below
+        // repaints it.
+        const stillHere =
+          currentImageIdRef.current === imageId && getVisit?.() === visit;
+        if (stillHere) {
+          if (result.watchedFrame) onFrameVersion?.(result.watchedFrame);
+          removeTrackLocally(trackId);
         }
         // This frame's stored polygons changed under the cache; a scrub away
         // and back would otherwise repaint the deleted microtubule.
         onServerMutation();
+        if (!stillHere && !quiet) onMovedOn?.();
         if (!quiet)
           toast.success(t('segmentation.trackOps.deleteFrameSuccess'));
-        return true;
+        return 'done';
       } catch (error) {
+        if (isSegmentationStaleError(error)) {
+          logger.warn('Frame delete refused: the frame changed on the server');
+          onStale?.(imageId, visit);
+          return 'refused';
+        }
         logger.error(
           'Failed to delete microtubule from the current frame',
           error
         );
-        if (!quiet) toast.error(t('segmentation.trackOps.deleteFrameFailed'));
-        return false;
+        const outcome = outcomeOf(error);
+        if (!quiet) {
+          if (outcome === 'lost') onMovedOn?.();
+          toast.error(t('segmentation.trackOps.deleteFrameFailed'));
+        }
+        return outcome;
       }
     },
-    [imageId, removeLocally, currentIdForTrack, onServerMutation, t]
+    [
+      imageId,
+      removeTrackLocally,
+      onServerMutation,
+      onFrameVersion,
+      onStale,
+      getVisit,
+      onMovedOn,
+      t,
+    ]
   );
 
   const deleteWholeTrack = useCallback(
@@ -224,7 +338,7 @@ export const useDeleteTrackScope = ({
         removeLocally(polygonId);
         return;
       }
-      await runWholeTrackDelete(polygonId, trackId);
+      await runWholeTrackDelete(trackId);
     },
     [ambiguousTrackId, removeLocally, runWholeTrackDelete]
   );
@@ -236,7 +350,7 @@ export const useDeleteTrackScope = ({
         removeLocally(polygonId);
         return;
       }
-      await runFrameDelete(polygonId, trackId);
+      await runFrameDelete(trackId);
     },
     [ambiguousTrackId, removeLocally, runFrameDelete]
   );
@@ -258,15 +372,27 @@ export const useDeleteTrackScope = ({
     [ambiguousTrackId, videoId, imageId, t]
   );
 
-  const requestDeleteMany = useCallback(
-    (polygonIds: string[]): string[] => {
+  /** Which of these polygons have a track (and which), as of now. */
+  const splitTargets = useCallback(
+    (polygonIds: string[]) => {
       const tracked: PendingTarget[] = [];
       const unclaimed: string[] = [];
       for (const polygonId of polygonIds) {
         const trackId = ambiguousTrackId(polygonId);
-        if (trackId) tracked.push({ polygonId, trackId });
-        else unclaimed.push(polygonId);
+        if (!trackId) unclaimed.push(polygonId);
+        // One request per track, however many of its polylines are selected.
+        else if (!tracked.some(target => target.trackId === trackId)) {
+          tracked.push({ polygonId, trackId });
+        }
       }
+      return { tracked, unclaimed };
+    },
+    [ambiguousTrackId]
+  );
+
+  const requestDeleteMany = useCallback(
+    (polygonIds: string[]): string[] => {
+      const { tracked, unclaimed } = splitTargets(polygonIds);
       if (tracked.length === 0) return unclaimed;
       if (!videoId || !imageId) {
         // Claimed, not deleted — same refusal as the single path.
@@ -276,7 +402,7 @@ export const useDeleteTrackScope = ({
       setPending(tracked);
       return unclaimed;
     },
-    [ambiguousTrackId, videoId, imageId, t]
+    [splitTargets, videoId, imageId, t]
   );
 
   /**
@@ -288,20 +414,25 @@ export const useDeleteTrackScope = ({
     async (
       targets: PendingTarget[],
       run: (
-        polygonId: string,
         trackId: string,
-        quiet: boolean
-      ) => Promise<boolean>,
+        quiet: boolean,
+        visit: number | undefined
+      ) => Promise<DeleteOutcome>,
       successKey: string
     ) => {
+      // The visit the user confirmed the batch in, for every request of it: the
+      // later ones go out after the earlier have answered.
+      const visit = getVisit?.();
       if (targets.length === 1) {
-        await run(targets[0].polygonId, targets[0].trackId, false);
+        await run(targets[0].trackId, false, visit);
         return;
       }
-      let done = 0;
+      const outcomes: DeleteOutcome[] = [];
       for (const target of targets) {
-        if (await run(target.polygonId, target.trackId, true)) done++;
+        outcomes.push(await run(target.trackId, true, visit));
       }
+      const done = outcomes.filter(outcome => outcome === 'done').length;
+      if (outcomes.includes('lost') || getVisit?.() !== visit) onMovedOn?.();
       if (done === targets.length) {
         toast.success(t(successKey, { count: done }));
       } else {
@@ -313,7 +444,7 @@ export const useDeleteTrackScope = ({
         );
       }
     },
-    [t]
+    [getVisit, onMovedOn, t]
   );
 
   const onOpenChange = useCallback((open: boolean) => {
@@ -346,6 +477,47 @@ export const useDeleteTrackScope = ({
     }
   }, [runPending, runWholeTrackDelete]);
 
+  /**
+   * Delete several at once, the scope already chosen (the context menu of a
+   * multi-selection asks it). Every id is resolved to its track NOW: the
+   * requests go out one after another, and by the time the second one does the
+   * user can be on another frame, where the same id is another microtubule.
+   * Looking it up then deleted THAT track from the whole video.
+   *
+   * Returns the ids that have no track — plain local deletes, the caller's.
+   */
+  const deleteMany = useCallback(
+    (polygonIds: string[], scope: 'track' | 'frame'): string[] => {
+      const { tracked, unclaimed } = splitTargets(polygonIds);
+      if (tracked.length === 0) return unclaimed;
+      if (!videoId || !imageId) {
+        toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
+        return unclaimed;
+      }
+      void (scope === 'track'
+        ? runPending(
+            tracked,
+            runWholeTrackDelete,
+            'segmentation.trackOps.deleteManyTrackSuccess'
+          )
+        : runPending(
+            tracked,
+            runFrameDelete,
+            'segmentation.trackOps.deleteManyFrameSuccess'
+          ));
+      return unclaimed;
+    },
+    [
+      splitTargets,
+      videoId,
+      imageId,
+      runPending,
+      runWholeTrackDelete,
+      runFrameDelete,
+      t,
+    ]
+  );
+
   const scopeDialog = useMemo(
     () => ({
       open: pending !== null,
@@ -362,6 +534,7 @@ export const useDeleteTrackScope = ({
     deleteFromCurrentFrame,
     requestDelete,
     requestDeleteMany,
+    deleteMany,
     scopeDialog,
   };
 };

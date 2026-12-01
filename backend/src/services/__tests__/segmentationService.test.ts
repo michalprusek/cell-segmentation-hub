@@ -92,10 +92,14 @@ import {
 // ─── shared fixtures / helpers ────────────────────────────────────────────────
 
 function makePrisma() {
-  return {
+  const prisma: any = {
     segmentation: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
+      // The save path's compare-and-set writes run inside an interactive
+      // transaction against these.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: vi.fn(),
       upsert: vi.fn(),
       create: vi.fn(),
       update: vi.fn(() => ({ __op: 'update' })),
@@ -114,9 +118,16 @@ function makePrisma() {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
     },
-    $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
+    // Both overloads: an array of ops, or an interactive callback that gets
+    // this same mock as its transaction client.
+    $transaction: vi.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (tx: unknown) => unknown)(prisma)
+        : Promise.all(arg as unknown[])
+    ),
     $queryRaw: vi.fn(),
   };
+  return prisma;
 }
 
 function makeImageService() {
@@ -1179,19 +1190,17 @@ describe('SegmentationService — updateSegmentationResults', () => {
       imageHeight: 600,
     });
     prisma.image.findMany.mockResolvedValue([]); // no siblings
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'existing-seg-1',
-        imageId,
-        model: 'hrnet',
-        threshold: 0.5,
-        confidence: 0.88,
-        imageWidth: 800,
-        imageHeight: 600,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'existing-seg-1',
+      imageId,
+      model: 'hrnet',
+      threshold: 0.5,
+      confidence: 0.88,
+      imageWidth: 800,
+      imageHeight: 600,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const result = await svc.updateSegmentationResults(
       imageId,
@@ -1284,6 +1293,93 @@ describe('SegmentationService — updateSegmentationResults', () => {
     expect(dbPolygons[0].name).toBe('MT-42');
   });
 
+  describe('the status of a frame annotated by hand', () => {
+    const stored = {
+      id: 'seg-1',
+      imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
+      polygons: '[]',
+      model: 'spheroid',
+      threshold: 0.5,
+      confidence: 0,
+      imageWidth: 10,
+      imageHeight: 10,
+    };
+    const drawn = [
+      {
+        id: 'p1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 5, y: 0 },
+          { x: 5, y: 5 },
+        ],
+        type: 'external' as const,
+        area: 12,
+        confidence: 1,
+      },
+    ];
+    const save = async (segmentationStatus: string, polygons: unknown[]) => {
+      imageService.getImageById.mockResolvedValue({
+        id: imageId,
+        name: 'f.png',
+        projectId: 'p',
+        parentVideoId: null,
+        segmentationStatus,
+      });
+      prisma.segmentation.findUnique.mockResolvedValue(stored);
+      prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+        ...stored,
+        createdAt: new Date(),
+        updatedAt: storedAt,
+      });
+      return svc.updateSegmentationResults(imageId, polygons as any, userId);
+    };
+    // What the database answers the write with.
+    const storedAt = new Date('2026-12-01T10:00:07.000Z');
+
+    // The model found nothing (or failed) and left an empty row. The editor
+    // loads `segmented` frames only, so without the status what the user drew
+    // is gone from the canvas on the next visit. Whatever the status was when
+    // the save READ it: a run that failed while the save was on its way leaves
+    // `failed` behind. Conditional, so one that is queued or processing keeps
+    // its status; that run settles it.
+    it.each(['no_segmentation', 'failed', 'queued', 'processing', 'segmented'])(
+      'a save of polygons onto a frame read as %s makes it segmented unless a run has it',
+      async status => {
+        await save(status, drawn);
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledTimes(1);
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledWith(
+          imageId,
+          'segmented',
+          userId,
+          {
+            from: ['no_segmentation', 'failed'],
+            segmentationAt: storedAt,
+          }
+        );
+      }
+    );
+
+    it.each(['no_segmentation', 'failed'])(
+      'a save of no polygons leaves a %s frame as it is',
+      async status => {
+        await save(status, []);
+        expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+      }
+    );
+
+    // The polygons are committed by then; reporting the save as failed would
+    // make the user repeat it.
+    it('a status that cannot be written does not fail the save', async () => {
+      imageService.updateSegmentationStatus.mockRejectedValueOnce(
+        new Error('db')
+      );
+      await expect(save('no_segmentation', drawn)).resolves.toEqual(
+        expect.objectContaining({ id: 'seg-1' })
+      );
+    });
+  });
+
   it('propagates track renames and deletes to sibling frames', async () => {
     imageService.getImageById.mockResolvedValue({
       id: imageId,
@@ -1323,6 +1419,7 @@ describe('SegmentationService — updateSegmentationResults', () => {
     prisma.segmentation.findUnique.mockResolvedValue({
       id: 'seg-vid-1',
       imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
       polygons: JSON.stringify(previousPolygons),
       model: 'microtubule',
       threshold: 0.5,
@@ -1386,29 +1483,34 @@ describe('SegmentationService — updateSegmentationResults', () => {
       },
     ];
 
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'seg-vid-1',
-        imageId,
-        model: 'microtubule',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 512,
-        imageHeight: 512,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-vid-1',
+      imageId,
+      model: 'microtubule',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 512,
+      imageHeight: 512,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
+    // A save that deletes a track across the video must carry the version it
+    // was built on (here: the stored row's).
     const result = await svc.updateSegmentationResults(
       imageId,
       newPolys as any,
-      userId
+      userId,
+      undefined,
+      undefined,
+      '2026-11-30T10:00:00.000Z'
     );
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();
-    // main update + at least one sibling update
-    expect(prisma.$transaction.mock.calls[0][0].length).toBeGreaterThanOrEqual(2);
+    // main update + at least one sibling update, both compare-and-set
+    expect(
+      prisma.segmentation.updateMany.mock.calls.length
+    ).toBeGreaterThanOrEqual(2);
     expect(result.id).toBe('seg-vid-1');
   });
 });
@@ -2522,23 +2624,21 @@ describe('polygon-field SSOT round-trip', () => {
       model: 'manual',
       threshold: 0.5,
     });
-    prisma.segmentation.update.mockImplementation((args: any) => {
+    prisma.segmentation.updateMany.mockImplementation(async (args: any) => {
       updatedJson = args.data.polygons;
-      return { __op: 'update' };
+      return { count: 1 };
     });
-    prisma.$transaction.mockImplementation(async (ops: any[]) =>
-      ops.map(() => ({
-        id: 'seg-1',
-        imageId: IMAGE_ID,
-        model: 'manual',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 640,
-        imageHeight: 480,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }))
-    );
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-1',
+      imageId: IMAGE_ID,
+      model: 'manual',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 640,
+      imageHeight: 480,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const wirePoly = {
       ...fullPolygon(),

@@ -790,6 +790,86 @@ describe('segmentation', () => {
     );
   });
 
+  it('updateSegmentationResults — sends expectedUpdatedAt and forwards the signal', async () => {
+    mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
+    const signal = new AbortController().signal;
+
+    await c().updateSegmentationResults('image1', [], undefined, undefined, {
+      signal,
+      expectedUpdatedAt: '2026-11-30T10:00:00.000Z',
+    });
+    expect(mockAxiosInstance.put).toHaveBeenCalledWith(
+      '/segmentation/images/image1/results',
+      { polygons: [], expectedUpdatedAt: '2026-11-30T10:00:00.000Z' },
+      { signal }
+    );
+  });
+
+  it('updateSegmentationResults — passes the propagated frame ids through', async () => {
+    mockAxiosInstance.put.mockResolvedValue(
+      ok({ polygons: [], propagated: { frameIds: ['f2', 'f3'] } })
+    );
+    const res = await c().updateSegmentationResults('image1', []);
+    expect(res.propagated).toEqual({ frameIds: ['f2', 'f3'] });
+  });
+
+  it('updateSegmentationResults — sends a null expectedUpdatedAt as null', async () => {
+    mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
+    await c().updateSegmentationResults('image1', [], undefined, undefined, {
+      expectedUpdatedAt: null,
+    });
+    expect(mockAxiosInstance.put.mock.calls[0][1]).toEqual({
+      polygons: [],
+      expectedUpdatedAt: null,
+    });
+  });
+
+  it('deleteTrack — asks about the watched frame and returns its versions', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.delete.mockResolvedValue(
+      ok({ framesAffected: 3, watchedFrame })
+    );
+    const res = await c().deleteTrack('vid-1', 'mt_a', 'img-5');
+    expect(mockAxiosInstance.delete).toHaveBeenCalledWith(
+      '/segmentation/videos/vid-1/tracks/mt_a?watch=img-5'
+    );
+    expect(res).toEqual({ framesAffected: 3, watchedFrame });
+  });
+
+  it('setTrackType — sends watchImageId and returns watchedFrame', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.patch.mockResolvedValue(
+      ok({ framesAffected: 2, watchedFrame })
+    );
+    const res = await c().setTrackType('vid-1', ['mt_a'], 'x', 'img-5');
+    expect(mockAxiosInstance.patch).toHaveBeenCalledWith(
+      '/segmentation/videos/vid-1/tracks/type',
+      { trackIds: ['mt_a'], mtType: 'x', watchImageId: 'img-5' }
+    );
+    expect(res.watchedFrame).toEqual(watchedFrame);
+  });
+
+  it('deleteTrackFromFrame — returns the frame version report', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.delete.mockResolvedValue(
+      ok({ removed: 1, watchedFrame })
+    );
+    const res = await c().deleteTrackFromFrame('img-5', 'mt_a');
+    expect(res).toEqual({ removed: 1, watchedFrame });
+  });
+
   it('updateSegmentationResults — omits non-positive dimensions', async () => {
     mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
 

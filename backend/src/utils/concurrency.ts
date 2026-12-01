@@ -143,3 +143,43 @@ export async function runGated<T>(
 ): Promise<T> {
   return gate ? gate.run(task) : task();
 }
+
+/**
+ * A queue per key: tasks given the same key run one at a time, in the order
+ * they were given; tasks of different keys do not wait for each other. A task
+ * that fails fails its own caller only. Holds within this process.
+ *
+ * No task waits longer than `maxWaitMs`: one that never ends (a database
+ * connection that went silent) must not block its key until a restart. It is
+ * for tasks that are safe side by side, and only better in order.
+ */
+export function createKeyedQueue(
+  maxWaitMs: number
+): <T>(key: string, task: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<void>>();
+  const withinLimit = (previous: Promise<void>): Promise<void> =>
+    new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, maxWaitMs);
+      void previous.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  return (key, task) => {
+    const previous = tails.get(key);
+    const run = (
+      previous ? withinLimit(previous) : Promise.resolve()
+    ).then(task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) {
+        tails.delete(key);
+      }
+    });
+    return run;
+  };
+}

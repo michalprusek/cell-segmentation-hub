@@ -444,6 +444,21 @@ describe('EditorHeader', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/project/proj-1');
     });
 
+    it('navigates in StrictMode too, whose effects run twice', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn().mockResolvedValue(true);
+      render(
+        <React.StrictMode>
+          <EditorHeader {...dirtyProps(onSave)} />
+        </React.StrictMode>
+      );
+
+      await clickFolderButton(user);
+      await user.click(screen.getByTestId('unsaved-changes-save'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('/project/proj-1');
+    });
+
     it('keeps the prompt open and reports the failure when the save rejects', async () => {
       const user = userEvent.setup();
       const onSave = vi.fn().mockRejectedValue(new Error('boom'));
@@ -470,6 +485,29 @@ describe('EditorHeader', () => {
       await user.click(screen.getByTestId('unsaved-changes-save'));
 
       await screen.findByTestId('unsaved-changes-save-failed');
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    // Browser Back works while the save is on its way. Wherever the user is by
+    // then (another image, with edits of its own), they must not be pulled out.
+    it('does not navigate once the editor was left by other means', async () => {
+      const user = userEvent.setup();
+      let resolveSave: (saved: boolean) => void = () => {};
+      const onSave = vi.fn(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveSave = resolve;
+          })
+      );
+      const { unmount } = render(<EditorHeader {...dirtyProps(onSave)} />);
+
+      await clickFolderButton(user);
+      await user.click(screen.getByTestId('unsaved-changes-save'));
+      unmount();
+      await act(async () => {
+        resolveSave(true);
+      });
+
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 

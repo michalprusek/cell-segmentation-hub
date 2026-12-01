@@ -136,6 +136,9 @@ beforeEach(() => {
         imageHeight: 1476,
       }),
       update: vi.fn(x => x),
+      // The save's compare-and-set write, shared with the transaction client
+      // below so `storedPolygons` reads what was written whichever path wrote.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       create: vi.fn().mockResolvedValue({ ...STORED_ROW, id: 'seg-new' }),
     },
     image: {
@@ -143,9 +146,15 @@ beforeEach(() => {
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(x => x),
     },
-    $transaction: vi.fn(async () => {
+    // The save is an interactive transaction of compare-and-set writes.
+    $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => {
       sequence.push('write');
-      return [STORED_ROW];
+      return cb({
+        segmentation: {
+          updateMany: prismaMock.segmentation.updateMany,
+          findUniqueOrThrow: vi.fn().mockResolvedValue(STORED_ROW),
+        },
+      });
     }),
   };
 
@@ -177,9 +186,10 @@ const save = (polygons: unknown[] = [polyline()]) =>
 
 /** The polygons array actually written to this frame's row. */
 const storedPolygons = (): Array<Record<string, unknown>> => {
-  const call = prismaMock.segmentation.update.mock.calls.find(
-    (c: any) => c[0]?.data?.polygons
-  );
+  const call = [
+    ...prismaMock.segmentation.updateMany.mock.calls,
+    ...prismaMock.segmentation.update.mock.calls,
+  ].find((c: any) => c[0]?.data?.polygons);
   expect(call).toBeDefined();
   return JSON.parse(call[0].data.polygons);
 };
@@ -214,6 +224,132 @@ describe('updateSegmentationResults — sharing a save across a static channel',
     expect(prismaMock.segmentation.create).toHaveBeenCalled();
     expect(projectStaticChannelResult).toHaveBeenCalledTimes(1);
     expect(result.staticShare).toEqual({ frameIds: PROJECTED_IDS });
+  });
+});
+
+// ─── one video, one writer at a time ─────────────────────────────────────────
+
+describe('updateSegmentationResults — two saves of one video', () => {
+  /** What the frame and container lookups answer, by the fields they ask for. */
+  const lookups = ({
+    parentVideoId = 'container-1' as string | null,
+    channels = [IRM_STATIC] as unknown[],
+  } = {}) =>
+    prismaMock.image.findUnique.mockImplementation(async ({ select }: any) =>
+      select?.parentVideoId ? { parentVideoId } : { channels }
+    );
+  beforeEach(() => {
+    lookups();
+  });
+  /** The first write does not end until told to. */
+  const holdFirstWrite = () => {
+    let end: () => void = () => {};
+    const write = prismaMock.$transaction.getMockImplementation();
+    prismaMock.$transaction.mockImplementationOnce(async (cb: unknown) => {
+      const stored = await write(cb);
+      await new Promise<void>(resolve => {
+        end = resolve;
+      });
+      sequence.push('write-end');
+      return stored;
+    });
+    return () => end();
+  };
+  const settle = () => new Promise<void>(r => setImmediate(r));
+  const saveOther = () =>
+    service.updateSegmentationResults('f1', [polyline()] as never[], 'user');
+
+  // Read while the first one is still writing, its row is not rewritten yet:
+  // it passes, commits, and the long one is refused for a row that moved; or,
+  // on a static channel, each frame ends up with the other's annotation.
+  it.each([
+    ['of a static channel', [IRM_STATIC]],
+    ['of an ordinary video', [IRM_NOT_STATIC]],
+  ])(
+    'the second one, %s, reads nothing until the first has ended',
+    async (_what, channels) => {
+      lookups({ channels });
+      const endFirst = holdFirstWrite();
+      const first = save();
+      await settle();
+      prismaMock.segmentation.findUnique.mockClear();
+      imageServiceMock.getImageById.mockClear();
+      const second = saveOther();
+      await settle();
+      expect(prismaMock.segmentation.findUnique).not.toHaveBeenCalled();
+      // Nor whether the user may: that can end while it waits.
+      expect(imageServiceMock.getImageById).not.toHaveBeenCalled();
+      expect(sequence).toEqual(['write']);
+      endFirst();
+      await Promise.all([first, second]);
+      expect(sequence.filter(s => s !== 'project')).toEqual([
+        'write',
+        'write-end',
+        'write',
+      ]);
+    }
+  );
+
+  it('on a static channel it waits for the share too', async () => {
+    let endShare: () => void = () => {};
+    projectStaticChannelResult.mockImplementationOnce(async () => {
+      sequence.push('project');
+      await new Promise<void>(resolve => {
+        endShare = resolve;
+      });
+      return { applied: true, projected: 0, skipped: 0, projectedIds: [] };
+    });
+    const first = save();
+    await settle();
+    const second = saveOther();
+    await settle();
+    expect(sequence).toEqual(['write', 'project']);
+    endShare();
+    await Promise.all([first, second]);
+  });
+
+  it('it is refused if the first moved its row', async () => {
+    const endFirst = holdFirstWrite();
+    const first = save();
+    await settle();
+    const second = service.updateSegmentationResults(
+      'f1',
+      [polyline()] as never[],
+      'user',
+      undefined,
+      undefined,
+      '2026-12-01T10:00:00.000Z'
+    );
+    await settle();
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      id: 'seg-f1',
+      polygons: '[]',
+      updatedAt: new Date('2026-12-01T10:00:02.000Z'),
+    });
+    endFirst();
+    await first;
+    await expect(second).rejects.toMatchObject({ code: 'SEGMENTATION_STALE' });
+  });
+
+  it('a save that fails does not block the next one', async () => {
+    prismaMock.$transaction.mockRejectedValueOnce(new Error('db gone'));
+    await expect(save()).rejects.toThrow('db gone');
+    await expect(saveOther()).resolves.toMatchObject({ imageId: 'f0' });
+  });
+
+  it.each([
+    ['of another video', { parentVideoId: 'container-2' }],
+    ['of a still', { parentVideoId: null }],
+  ])('a save %s does not wait', async (_what, where) => {
+    const endFirst = holdFirstWrite();
+    const first = save();
+    await settle();
+    lookups(where);
+    await saveOther();
+    expect(sequence.filter(s => s === 'write')).toHaveLength(2);
+    expect(sequence).not.toContain('write-end');
+    endFirst();
+    await first;
   });
 });
 
@@ -282,7 +418,11 @@ describe('updateSegmentationResults — what is NOT shared', () => {
     });
     await expectNoShare();
     // Not even the container lookup runs for an ordinary image.
-    expect(prismaMock.image.findUnique).not.toHaveBeenCalled();
+    expect(
+      prismaMock.image.findUnique.mock.calls.filter(
+        ([{ select }]: any) => select?.channels
+      )
+    ).toEqual([]);
   });
 
   it('a container whose channels JSON is missing or not an array', async () => {
@@ -349,6 +489,15 @@ describe('updateSegmentationResults — the share is best-effort', () => {
     expect(result.status).toBe('completed');
     expect(projectStaticChannelResult).not.toHaveBeenCalled();
     expect(result.staticShare).toBeUndefined();
+  });
+
+  // Its repetition would assert "no polygons" over the row it just created.
+  it('a first save whose status cannot be written is still a success', async () => {
+    prismaMock.segmentation.findUnique.mockResolvedValue(null);
+    imageServiceMock.updateSegmentationStatus.mockRejectedValue(
+      new Error('db')
+    );
+    await expect(save()).resolves.toMatchObject({ id: 'seg-new' });
   });
 
   it('omits staticShare when the projection wrote nothing', async () => {

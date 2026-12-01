@@ -286,13 +286,33 @@ export class QueueService {
 
       const result = await this.segmentationService.assignNeuriteSomas(
         imageId,
-        userId
+        userId,
+        { keepAssigned: true }
       );
       logger.info(
         `Auto-assigned neurites: ${result.assigned} assigned, ${result.unassigned} unassigned, ${result.changed} polygon(s) changed`,
         'QueueService',
         { imageId, projectId: image.project.id }
       );
+      // The row moved after its `segmented` event went out: say so again, or
+      // an editor open on it keeps the version from before the assignment. Not
+      // while another run of it is queued or under way: that one announces its
+      // own end, and this event would show the frame as done meanwhile.
+      const now =
+        result.changed > 0
+          ? await this.prisma.image.findUnique({
+              where: { id: imageId },
+              select: { segmentationStatus: true },
+            })
+          : null;
+      if (now?.segmentationStatus === 'segmented') {
+        this.websocketService?.emitSegmentationUpdate(userId, {
+          imageId,
+          projectId: image.project.id,
+          status: 'segmented',
+          refresh: true,
+        });
+      }
     } catch (err) {
       logger.warn(
         `Automatic neurite assignment skipped: ${(err as Error).message}`,

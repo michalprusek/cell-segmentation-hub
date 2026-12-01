@@ -28,6 +28,7 @@ import { useLanguage } from '@/contexts/useLanguage';
 import { colorFromInstanceId } from '../../utils/instanceColors';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../../utils/mtTypeTargets';
 import MtTypeLabelDialog from './MtTypeLabelDialog';
 import DeleteTrackScopeDialog from '../DeleteTrackScopeDialog';
 import {
@@ -105,7 +106,7 @@ interface PolygonContextMenuProps {
   currentMtType?: string;
   /** Assign (or clear, with null) the microtubule type. Applies to the whole
    *  multi-selection when ≥2 MTs are selected. */
-  onChangeMtType?: (mtType: string | null) => void;
+  onChangeMtType?: (mtType: MtTypeChoice) => void;
   /** Create a new type label (name + colour); the returned label is assigned. */
   onCreateMtLabel?: (
     name: string,
@@ -177,13 +178,16 @@ const PolygonContextMenu = ({
   const [showPropagateSelectedDialog, setShowPropagateSelectedDialog] =
     React.useState(false);
   const [showNewLabelDialog, setShowNewLabelDialog] = React.useState(false);
-  // Create a label from the "+ New label…" dialog, then immediately assign it
-  // to this microtubule (and the rest of the multi-selection).
+  // Create a label from the "+ New label…" dialog and assign it to this
+  // microtubule (and the rest of the multi-selection). Handed over while it is
+  // still being created: what to label is what is selected NOW, not once the
+  // server has answered.
   const handleCreateAndAssign = React.useCallback(
     async (name: string, color: string) => {
       if (!onCreateMtLabel) return;
-      const created = await onCreateMtLabel(name, color);
-      if (created) onChangeMtType?.(created.id);
+      const created = onCreateMtLabel(name, color);
+      onChangeMtType?.(created.then(label => label?.id));
+      await created;
     },
     [onCreateMtLabel, onChangeMtType]
   );

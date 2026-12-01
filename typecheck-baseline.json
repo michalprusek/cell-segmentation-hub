@@ -5,10 +5,10 @@
   "_doNotEditByHand": true,
   "typescriptVersion": "5.9.3",
   "totals": {
-    "tsconfig.app.json": 346,
+    "tsconfig.app.json": 345,
     "tsconfig.node.json": 21,
-    "tsconfig.test.json": 832,
-    "all": 1199
+    "tsconfig.test.json": 820,
+    "all": 1186
   },
   "projects": {
     "tsconfig.app.json": {
@@ -287,8 +287,7 @@
         "TS2322: Type 'ProjectImage | undefined' is not assignable to type 'SelectedImageSlice | undefined'.": 1,
         "TS2322: Type 'null | number | undefined' is not assignable to type 'number | undefined'.": 2,
         "TS2345: Argument of type 'null | string' is not assignable to parameter of type 'string'.": 1,
-        "TS2554: Expected 1-2 arguments, but got 4.": 4,
-        "TS2554: Expected 2-4 arguments, but got 5.": 1
+        "TS2554: Expected 1-2 arguments, but got 4.": 4
       },
       "src/pages/segmentation/components/ChannelOverlayList.tsx": {
         "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 2,
@@ -350,7 +349,7 @@
         "TS2554: Expected 1-2 arguments, but got 4.": 1
       },
       "src/pages/segmentation/hooks/useSegmentationReload.tsx": {
-        "TS2322: Type 'null | undefined | {polygons: SegmentationPolygon[]; imageWidth: number | undefined; imageHeight: number | undefined; } | {polygons: null; imageWidth?: undefined; imageHeight?: undefined; }' is not assignable to type 'null | {polygons: SegmentationPolygon[] | null; imageWidth?: number | undefined; imageHeight?: number | undefined; }'.": 1
+        "TS2322: Type 'null | undefined | {polygons: SegmentationPolygon[]; imageWidth: number | undefined; imageHeight: number | undefined; updatedAt: string | undefined; } | {polygons: null; updatedAt: null | string | undefined; imageWidth?: undefined; imageHeight?: undefined; }' is not assignable to type 'null | {polygons: SegmentationPolygon[] | null; imageWidth?: number | undefined; imageHeight?: number | undefined; updatedAt?: null | string | undefined; }'.": 1
       },
       "src/pages/segmentation/hooks/useVideoFrames.ts": {
         "TS2339: Property 'data' does not exist on type '{}'.": 1
@@ -857,8 +856,7 @@
         "TS2322: Type 'ProjectImage | undefined' is not assignable to type 'SelectedImageSlice | undefined'.": 1,
         "TS2322: Type 'null | number | undefined' is not assignable to type 'number | undefined'.": 2,
         "TS2345: Argument of type 'null | string' is not assignable to parameter of type 'string'.": 1,
-        "TS2554: Expected 1-2 arguments, but got 4.": 4,
-        "TS2554: Expected 2-4 arguments, but got 5.": 1
+        "TS2554: Expected 1-2 arguments, but got 4.": 4
       },
       "src/pages/segmentation/__tests__/EventHandling.test.tsx": {
         "TS2339: Property 'focus' does not exist on type 'Element'.": 1
@@ -972,15 +970,8 @@
       "src/pages/segmentation/hooks/usePolygonSelection.ts": {
         "TS2554: Expected 1-2 arguments, but got 4.": 1
       },
-      "src/pages/segmentation/hooks/useResegment.ts": {
-        "TS2322: Type 'SegmentationResultData | null' is not assignable to type 'null'.": 1,
-        "TS2339: Property 'imageHeight' does not exist on type 'never'.": 3,
-        "TS2339: Property 'imageWidth' does not exist on type 'never'.": 3,
-        "TS2339: Property 'polygons' does not exist on type 'never'.": 2,
-        "TS2339: Property 'updatedAt' does not exist on type 'never'.": 2
-      },
       "src/pages/segmentation/hooks/useSegmentationReload.tsx": {
-        "TS2322: Type 'null | undefined | {polygons: SegmentationPolygon[]; imageWidth: number | undefined; imageHeight: number | undefined; } | {polygons: null; imageWidth?: undefined; imageHeight?: undefined; }' is not assignable to type 'null | {polygons: SegmentationPolygon[] | null; imageWidth?: number | undefined; imageHeight?: number | undefined; }'.": 1
+        "TS2322: Type 'null | undefined | {polygons: SegmentationPolygon[]; imageWidth: number | undefined; imageHeight: number | undefined; updatedAt: string | undefined; } | {polygons: null; updatedAt: null | string | undefined; imageWidth?: undefined; imageHeight?: undefined; }' is not assignable to type 'null | {polygons: SegmentationPolygon[] | null; imageWidth?: number | undefined; imageHeight?: number | undefined; updatedAt?: null | string | undefined; }'.": 1
       },
       "src/pages/segmentation/hooks/useVideoFrames.ts": {
         "TS2339: Property 'data' does not exist on type '{}'.": 1

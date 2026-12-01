@@ -19,6 +19,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { StrictMode, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { renderHook, act } from '@testing-library/react';
 import { useEnhancedSegmentationEditor } from '../useEnhancedSegmentationEditor';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
@@ -96,7 +98,8 @@ vi.mock('@/lib/logger', () => ({
   },
 }));
 
-vi.mock('@/lib/errorUtils', () => ({
+vi.mock('@/lib/errorUtils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/errorUtils')>()),
   handleCancelledError: vi.fn(() => false),
 }));
 
@@ -1064,6 +1067,148 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.isSaving).toBe(false);
     });
 
+    it("a save that resolves after a frame switch leaves the new frame's unsaved edits flagged", async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        {
+          initialProps: {
+            ...baseProps,
+            onSave: mockOnSave,
+            imageId: 'frameA',
+            polygonsImageId: 'frameA',
+            initialPolygons: [a],
+          },
+        }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+      // Step to frame B while A's save is in flight, and edit B.
+      const b = makePolygon('b1');
+      rerender({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: 'frameB',
+        polygonsImageId: 'frameB',
+        initialPolygons: [b],
+      });
+      act(() => result.current.updatePolygons([b, makePolygon('b2')]));
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    // A → B → back to A: the SAME frame id, a DIFFERENT visit. A save from the
+    // first visit must not clear the dirty flag of the second.
+    it("a save from an earlier visit to the frame leaves a later visit's edits flagged", async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const propsFor = (frame: string, polys: Polygon[]) => ({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: frame,
+        polygonsImageId: frame,
+        initialPolygons: polys,
+      });
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        { initialProps: propsFor('frameA', [a]) }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+
+      rerender(propsFor('frameB', [makePolygon('b1')]));
+      rerender(propsFor('frameA', [a]));
+      act(() => result.current.updatePolygons([a, makePolygon('a3')]));
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    // A reload of the SAME frame (resegment over WebSocket) re-seeds history:
+    // a save that started before it must not mark the reloaded state saved.
+    it('a save that resolves after a reload of the frame leaves the new edits flagged', async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const propsAt = (nonce: number, polys: Polygon[]) => ({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: 'frameA',
+        polygonsImageId: 'frameA',
+        reloadNonce: nonce,
+        initialPolygons: polys,
+      });
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        { initialProps: propsAt(0, [a]) }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+
+      rerender(propsAt(1, [makePolygon('r1')])); // the reload lands
+      act(() =>
+        result.current.updatePolygons([makePolygon('r1'), makePolygon('r2')])
+      );
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    it('a stale save keeps the edits and leaves the message to the stale-save dialog', async () => {
+      const stale = {
+        isAxiosError: true,
+        response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+      };
+      const mockOnSave = vi.fn().mockRejectedValue(stale);
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onSave: mockOnSave })
+      );
+      act(() => result.current.updatePolygons([makePolygon('p2')]));
+
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.handleSave();
+      });
+
+      expect(saved).toBe(false);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
     it('saves successfully: onSave signature, clears unsaved flag, success toast', async () => {
       const mockOnSave = vi.fn().mockResolvedValue(undefined);
       const { result } = renderHook(() =>
@@ -1077,13 +1222,9 @@ describe('useEnhancedSegmentationEditor', () => {
         await result.current.handleSave();
       });
 
-      // onSave is called with (polygons, imageId, dimensions, signal); no imageId here
-      expect(mockOnSave).toHaveBeenCalledWith(
-        [],
-        undefined,
-        undefined,
-        expect.any(AbortSignal)
-      );
+      // No imageId here, and no signal: a save the user asked for is not
+      // something leaving the editor should cancel.
+      expect(mockOnSave).toHaveBeenCalledWith([], undefined);
       expect(result.current.hasUnsavedChanges).toBe(false);
       expect(result.current.isSaving).toBe(false);
       expect(toast.success).toHaveBeenCalled();
@@ -1219,64 +1360,26 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
-    it('handleSave reports failure when the save is aborted mid-flight', async () => {
-      // This is the exact shape that used to lose edits: the editor unmounts,
-      // its unmount effect calls abortAll(), and the in-flight manual save is
-      // cancelled. The promise still RESOLVES, so only `signal.aborted`
-      // separates it from a real save — report success here and the leave
-      // prompt navigates away from unsaved work.
-      const created: AbortController[] = [];
-      const RealAbortController = globalThis.AbortController;
-      class SpyAbortController extends RealAbortController {
-        constructor() {
-          super();
-          created.push(this);
-        }
-      }
-      vi.stubGlobal('AbortController', SpyAbortController);
-      try {
-        let release: () => void = () => {};
-        // The parameters are spelled out so `mock.calls[0][3]` is typed as the
-        // AbortSignal the hook hands down, rather than an empty tuple.
-        const onSave = vi.fn(
-          (
-            _polygons: Polygon[],
-            _imageId?: string,
-            _dimensions?: { width: number; height: number },
-            _signal?: AbortSignal
-          ) =>
-            new Promise<void>(resolve => {
-              release = resolve;
-            })
-        );
-        const { result } = renderHook(() =>
-          useEnhancedSegmentationEditor({ ...baseProps, onSave })
-        );
-
-        act(() => result.current.updatePolygons([makePolygon('p2')]));
-
-        let savePromise: Promise<boolean> | undefined;
-        act(() => {
-          savePromise = result.current.handleSave();
-        });
-        expect(onSave).toHaveBeenCalledTimes(1);
-
-        const signal = onSave.mock.calls[0][3];
-        const controller = created.find(c => c.signal === signal);
-        expect(controller).toBeDefined();
-
-        let saved: boolean | undefined;
-        await act(async () => {
-          controller?.abort();
-          release();
-          saved = await savePromise;
-        });
-
-        expect(saved).toBe(false);
-        expect(result.current.hasUnsavedChanges).toBe(true);
-      } finally {
-        vi.unstubAllGlobals();
-      }
+    // Closing the editor used to abort the save in flight: the user had asked
+    // for it, and whether it reached the server was a matter of milliseconds.
+    it('a save in flight is not cancelled when the editor closes', async () => {
+      let release: (v?: unknown) => void = () => {};
+      const onSave = vi.fn(
+        (..._args: unknown[]) => new Promise<unknown>(r => (release = r))
+      );
+      const { result, unmount } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onSave: onSave as any })
+      );
+      act(() => result.current.updatePolygons([makePolygon('p2')]));
+      let saved: boolean | undefined;
+      act(() => {
+        void result.current.handleSave().then(v => (saved = v));
+      });
+      // Nothing to cancel it with.
+      expect(onSave.mock.calls[0].slice(2)).toEqual([]);
+      await act(async () => unmount());
+      await act(async () => release({ updatedAt: 'A1' }));
+      expect(saved).toBe(true);
     });
 
     it('handleSave resolves true with nothing to save, false with no handler', async () => {
@@ -1554,6 +1657,1168 @@ describe('useEnhancedSegmentationEditor', () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────────
+  // ────────────────────────────────────────────────────────────────────────────
+  // A save takes ~2 s on a shared (static) container, and the user keeps
+  // working. What lands is the state that was SENT: only that may be marked
+  // saved, and a second save must not go out on the version the first one has
+  // already replaced on the server (it was refused as the user's own conflict,
+  // after which the first answer marked the unsaved second edit clean).
+  describe('while a save is in flight', () => {
+    const A = makePolygon('p1');
+    const B = makePolygon('p1', { name: 'b' });
+    const C = makePolygon('p1', { name: 'c' });
+
+    // A save that never ends would keep the tab guarded for the next test.
+    const open: Array<(v?: unknown) => void> = [];
+    afterEach(async () => {
+      while (open.length > 0) {
+        const all = open.splice(0);
+        await act(async () => all.forEach(answer => answer()));
+        await act(async () => {});
+      }
+    });
+
+    const setup = () => {
+      const answers: Array<(v?: unknown) => void> = [];
+      const failures: Array<(e: unknown) => void> = [];
+      const onSave = vi.fn(
+        (..._args: unknown[]) =>
+          new Promise<unknown>((resolve, reject) => {
+            answers.push(resolve);
+            open.push(resolve);
+            failures.push(reject);
+          })
+      );
+      /** Runs once, in the commit it is set for: what it shows is on screen,
+       *  its passive effects have not run yet. */
+      const onCommit: {
+        current:
+          | null
+          | ((e: ReturnType<typeof useEnhancedSegmentationEditor>) => void);
+      } = { current: null };
+      const hook = renderHook(
+        props => {
+          const editor = useEnhancedSegmentationEditor(props);
+          useLayoutEffect(() => {
+            const run = onCommit.current;
+            onCommit.current = null;
+            run?.(editor);
+          });
+          return editor;
+        },
+        {
+          initialProps: {
+            ...baseProps,
+            initialPolygons: [A],
+            imageId: 'img-1',
+            onSave: onSave as any,
+          },
+        }
+      );
+      const edit = (...polys: Polygon[]) =>
+        act(() => hook.result.current.updatePolygons(polys));
+      /** A save settles, and `then` runs before the render that shows it. */
+      const answerAndBeforeItShows = (
+        i: number,
+        value: unknown,
+        then: () => void
+      ) =>
+        act(async () => {
+          answers[i](value);
+          for (let n = 0; n < 5; n++) await Promise.resolve();
+          then();
+        });
+      /** Press save; the result arrives in `settled`. */
+      const press = () => {
+        const settled: { value?: boolean } = {};
+        act(() => {
+          void hook.result.current.handleSave().then(v => {
+            settled.value = v;
+          });
+        });
+        return settled;
+      };
+      const answer = (i: number) => act(async () => answers[i]());
+      const fail = (i: number, e: unknown) => act(async () => failures[i](e));
+      return {
+        ...hook,
+        onSave,
+        edit,
+        press,
+        answer,
+        fail,
+        answers,
+        onCommit,
+        answerAndBeforeItShows,
+      };
+    };
+
+    it('an edit made meanwhile stays unsaved', async () => {
+      const { result, edit, press, answer } = setup();
+      edit(B);
+      const saved = press();
+      edit(C);
+      await answer(0);
+      expect(saved.value).toBe(true);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(result.current.polygons).toEqual([C]);
+      // The state that WAS saved is the clean one.
+      act(() => result.current.handleUndo());
+      expect(result.current.polygons).toEqual([B]);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('an undo made meanwhile leaves the canvas unsaved, the redo clean', async () => {
+      const { result, edit, press, answer } = setup();
+      edit(B);
+      press();
+      act(() => result.current.handleUndo());
+      await answer(0);
+      expect(result.current.polygons).toEqual([A]);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      act(() => result.current.handleRedo());
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('no history position counts as saved once the saved state was overwritten', async () => {
+      const { result, edit, press, answer } = setup();
+      edit(B);
+      press();
+      act(() => result.current.handleUndo());
+      edit(C); // takes B's place in the history
+      await answer(0);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      act(() => result.current.handleUndo());
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      act(() => result.current.handleRedo());
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    // A position in the history is not a state: after an undo, the next edit
+    // puts something else at the index that was saved.
+    it('an edit at the saved position of the history is not the saved state', async () => {
+      const { result, edit, press, answer, onSave } = setup();
+      const D = makePolygon('p1', { name: 'd' });
+      edit(B);
+      press();
+      await answer(0); // B is stored, at index 1
+      act(() => result.current.handleUndo());
+      edit(C); // index 1 is C now
+      edit(D);
+      act(() => result.current.handleUndo());
+      expect(result.current.polygons).toEqual([C]);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      act(() => result.current.handleUndo());
+      act(() => result.current.handleRedo());
+      expect(result.current.polygons).toEqual([C]);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      press();
+      expect(onSave).toHaveBeenCalledTimes(2);
+    });
+
+    it('an edit that keeps out of the history stays unsaved too', async () => {
+      const { result, edit, press, answer } = setup();
+      edit(B);
+      press();
+      act(() => result.current.updatePolygons([C], false));
+      await answer(0);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    it('trackIds adopted meanwhile are not an edit', async () => {
+      const { result, edit, press, answer } = setup();
+      edit(B);
+      press();
+      act(() => result.current.adoptTrackIds(new Map([['p1', 'mt_minted']])));
+      await answer(0);
+      expect(result.current.polygons[0].trackId).toBe('mt_minted');
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      act(() => result.current.handleUndo());
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      act(() => result.current.handleRedo());
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('isCanvasAt tells the state a save sent from what came after it', () => {
+      const { result, edit } = setup();
+      edit(B);
+      const sent = result.current.polygons;
+      expect(result.current.isCanvasAt(sent)).toBe(true);
+      act(() => result.current.adoptTrackIds(new Map([['p1', 'mt_minted']])));
+      expect(result.current.polygons).not.toBe(sent);
+      expect(result.current.isCanvasAt(sent)).toBe(true);
+      edit(C);
+      expect(result.current.isCanvasAt(sent)).toBe(false);
+      act(() => result.current.handleUndo());
+      expect(result.current.isCanvasAt(sent)).toBe(true);
+    });
+
+    // Asked between the edit and the render that shows it.
+    it('isCanvasAt sees an edit, an undo and a redo before they render', () => {
+      const { result, edit } = setup();
+      edit(B);
+      const sent = result.current.polygons;
+      const editor = result.current;
+      act(() => {
+        editor.updatePolygons([C]);
+        expect(editor.isCanvasAt(sent)).toBe(false);
+      });
+      const afterEdit = result.current;
+      act(() => {
+        afterEdit.handleUndo();
+        expect(afterEdit.isCanvasAt(sent)).toBe(true);
+      });
+      const afterUndo = result.current;
+      act(() => {
+        afterUndo.handleRedo();
+        expect(afterUndo.isCanvasAt(sent)).toBe(false);
+      });
+    });
+
+    it('a second save waits for the first and sends what is on screen then', async () => {
+      const { result, rerender, edit, press, answer, onSave } = setup();
+      edit(B);
+      press();
+      edit(C);
+      const second = press();
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(second.value).toBeUndefined();
+
+      // The handler the render after the first answer carries — in production
+      // the one that knows the version the first save was stored as.
+      const later = vi.fn((..._args: unknown[]) => Promise.resolve());
+      rerender({
+        ...baseProps,
+        initialPolygons: [A],
+        imageId: 'img-1',
+        onSave: later as any,
+      });
+      await answer(0);
+
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(later).toHaveBeenCalledTimes(1);
+      expect(later.mock.calls[0][0]).toEqual([C]);
+      expect(second.value).toBe(true);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(result.current.isSaving).toBe(false);
+    });
+
+    it('a second save with nothing new to store sends nothing', async () => {
+      const { edit, press, answer, onSave } = setup();
+      edit(B);
+      press();
+      const again = press(); // key auto-repeat
+      const andAgain = press();
+      await answer(0);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(again.value).toBe(true);
+      expect(andAgain.value).toBe(true);
+    });
+
+    it('several waiting saves become one', async () => {
+      const { edit, press, answer, onSave } = setup();
+      edit(B);
+      press();
+      edit(C);
+      const second = press();
+      const third = press();
+      await answer(0);
+      expect(onSave).toHaveBeenCalledTimes(2);
+      await answer(1);
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect([second.value, third.value]).toEqual([true, true]);
+    });
+
+    it('a second save is tried even when the first one failed', async () => {
+      const { result, edit, press, answer, fail, onSave } = setup();
+      edit(B);
+      const first = press();
+      edit(C);
+      const second = press();
+      await fail(0, new Error('500'));
+      expect(first.value).toBe(false);
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1][0]).toEqual([C]);
+      await answer(1);
+      expect(second.value).toBe(true);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    // The user pressed save BEFORE leaving. What they saved is stored, as it was
+    // then, once the save in front has given it a version to build on.
+    describe('a save requested before leaving the frame', () => {
+      const leave = (
+        hook: ReturnType<typeof setup>,
+        imageId = 'img-2',
+        polys = [makePolygon('q1')]
+      ) =>
+        hook.rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          onSave: hook.onSave as any,
+        });
+      const flush = async () => {
+        for (let i = 0; i < 4; i++) await act(async () => {});
+      };
+
+      it('is stored, with what was on screen when it was requested', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        edit(C);
+        const second = press();
+        leave(hook);
+        edit(makePolygon('q1', { name: 'edited' }));
+        const OUTCOME = {
+          updatedAt: 'A1',
+          trackIds: new Map([['p1', 'mt_minted']]),
+        };
+        await act(async () => answers[0](OUTCOME));
+        await flush();
+
+        expect(onSave).toHaveBeenCalledTimes(2);
+        const [polys, imageId, , , detached] = onSave.mock.calls[1] as any[];
+        // With the ids the first save was given: sent without them, the server
+        // reads those tracks as deleted.
+        expect(polys).toEqual([{ ...C, trackId: 'mt_minted' }]);
+        expect(imageId).toBe('img-1');
+        // And on the version it made.
+        expect(detached.after).toEqual(expect.objectContaining(OUTCOME));
+        expect(second.value).toBeUndefined();
+
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect(second.value).toBe(true);
+        // The frame on screen is none of its business.
+        expect(result.current.hasUnsavedChanges).toBe(true);
+        expect(result.current.polygons).toEqual([
+          makePolygon('q1', { name: 'edited' }),
+        ]);
+      });
+
+      it('is stored when the user is back on the frame by then', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        edit(C);
+        const second = press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        const [polys, , , , detached] = onSave.mock.calls[1] as any[];
+        expect(polys).toEqual([C]);
+        expect(detached).toBeDefined();
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect(second.value).toBe(true);
+      });
+
+      it('is tried on the old version when the save in front failed', async () => {
+        const hook = setup();
+        const { edit, press, fail, onSave } = hook;
+        edit(B);
+        press();
+        edit(C);
+        press();
+        leave(hook);
+        await fail(0, new Error('500'));
+        await flush();
+        const [polys, , , , detached] = onSave.mock.calls[1] as any[];
+        expect(polys).toEqual([C]);
+        expect(detached.after).toBeUndefined();
+      });
+
+      it('does not take the version of a save before the one that failed', async () => {
+        const hook = setup();
+        const { edit, press, answers, fail, onSave } = hook;
+        edit(B);
+        press();
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        edit(C);
+        press();
+        edit(makePolygon('p1', { name: 'd' }));
+        press();
+        leave(hook);
+        await fail(1, new Error('500'));
+        await flush();
+        expect((onSave.mock.calls[2] as any[])[4]).toEqual({
+          after: undefined,
+        });
+      });
+
+      it('takes an edit made in the same breath', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        act(() => {
+          const editor = result.current;
+          editor.updatePolygons([C]);
+          void editor.handleSave(); // before the edit has rendered
+        });
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect((onSave.mock.calls[1] as any[])[0]).toEqual([C]);
+      });
+
+      it('reports its own failure', async () => {
+        const hook = setup();
+        const { edit, press, answers, fail } = hook;
+        edit(B);
+        press();
+        edit(C);
+        const second = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        vi.mocked(toast.error).mockClear();
+        await fail(1, new Error('500'));
+        await flush();
+        expect(second.value).toBe(false);
+        expect(toast.error).toHaveBeenCalledWith('toast.segmentation.failed');
+      });
+
+      it('is not repeated when the save in front already stored that state', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        const again = press(); // key auto-repeat
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(again.value).toBe(true);
+      });
+
+      it('several become one, with the last state', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const D = makePolygon('p1', { name: 'd' });
+        edit(B);
+        press();
+        edit(C);
+        const second = press();
+        edit(D);
+        const third = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect((onSave.mock.calls[1] as any[])[0]).toEqual([D]);
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect([second.value, third.value]).toEqual([true, true]);
+      });
+
+      // Left, came back and loaded the frame AGAIN: that draft has never seen
+      // what the first visit's save stored. With that save's version it would
+      // replace it unrefused; with its own, the server asks.
+      it('of a later visit does not take the version of an earlier visit’s save', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const LATER = makePolygon('p1', { name: 'later' });
+        edit(B);
+        press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        edit(LATER);
+        press();
+        leave(hook);
+        await act(async () =>
+          answers[0]({
+            updatedAt: 'A2',
+            trackIds: new Map([['p1', 'mt_first_visit']]),
+          })
+        );
+        await flush();
+        const [polys, , , , detached] = onSave.mock.calls[1] as any[];
+        expect(polys).toEqual([LATER]);
+        expect(detached).toEqual({ after: undefined });
+      });
+
+      // Back on the frame, the user sees it without their edit (the save is
+      // slow), presses save again and leaves. Nothing was changed on THAT canvas:
+      // sent, it would put the state from before the edit back.
+      it('of a canvas that was not changed is not sent', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        const again = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(again.value).toBe(true);
+      });
+
+      // The state on its way is B; going back to what the server had before is
+      // a change like any other.
+      it('of the state from before the save in front is sent', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        act(() => result.current.handleUndo());
+        press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [A]]);
+      });
+
+      // A handler from a render that is not on screen: one that never was (a
+      // frame change is a transition) has the next frame's id with this frame's
+      // polygons, one that no longer is has a canvas the user left.
+      it('a handler of another render saves what is on screen', async () => {
+        const hook = setup();
+        const { result, edit, onSave } = hook;
+        edit(B);
+        const old = result.current.handleSave;
+        leave(hook);
+        const Q = makePolygon('q1', { name: 'edited' });
+        edit(Q);
+        act(() => {
+          void old();
+        });
+        expect(onSave.mock.calls.map(c => [c[0], c[1]])).toEqual([
+          [[Q], 'img-2'],
+        ]);
+      });
+
+      it('of two visits are two saves, the earlier first', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const LATER = makePolygon('p1', { name: 'later' });
+        edit(B);
+        press();
+        edit(C);
+        const first = press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        edit(LATER);
+        const later = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C]]);
+        expect((onSave.mock.calls[1] as any[])[4].after.updatedAt).toBe('A1');
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C], [LATER]]);
+        expect((onSave.mock.calls[2] as any[])[4]).toEqual({
+          after: undefined,
+        });
+        await act(async () => answers[2]({ updatedAt: 'A3' }));
+        await flush();
+        expect([first.value, later.value]).toEqual([true, true]);
+      });
+
+      // Two saves of one frame at once conflict with each other, whichever
+      // visit they come from: the older goes first.
+      it('goes before one requested in a later visit to the frame', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const LATER = makePolygon('p1', { name: 'later' });
+        edit(B);
+        press();
+        edit(C);
+        press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        edit(LATER);
+        press();
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C]]);
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C], [LATER]]);
+        // That one is of the canvas on screen.
+        expect((onSave.mock.calls[2] as any[])[4]).toBeUndefined();
+      });
+
+      // "Reload frame" discards the unsaved edits; one that still waited to be
+      // saved must not come back after it.
+      it('is dropped when the frame is loaded again before it went out', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        edit(C);
+        const second = press();
+        hook.rerender({
+          ...baseProps,
+          initialPolygons: [A],
+          imageId: 'img-1',
+          onSave: hook.onSave as any,
+          reloadNonce: 1,
+        } as any);
+        await flush();
+        expect(second.value).toBe(false);
+        leave(hook); // and leaving afterwards does not revive it
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(1);
+      });
+
+      // A save undone while in flight leaves a clean canvas, which a refresh
+      // replaces: what is drawn then was loaded without that save's result, so
+      // it must not go out on its version (and replace it unrefused).
+      it('of a frame that was loaded again keeps its own version', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, rerender, onSave } = hook;
+        edit(B);
+        press();
+        act(() => result.current.handleUndo());
+        expect(result.current.hasUnsavedChanges).toBe(false);
+        rerender({
+          ...baseProps,
+          initialPolygons: [makePolygon('p1', { name: 'reloaded' })],
+          imageId: 'img-1',
+          reloadNonce: 1,
+          onSave: onSave as any,
+        } as any);
+        edit(makePolygon('p1', { name: 'd' }));
+        press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'V2' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect((onSave.mock.calls[1] as any[])[4]).toEqual({
+          after: undefined,
+        });
+      });
+
+      // Another frame's row and version: nothing to wait for. It waited, and
+      // stepping on once more then dropped it without a word.
+      it('a save of the NEXT frame does not wait for it', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        leave(hook);
+        edit(makePolygon('q1', { name: 'edited' }));
+        const next = press();
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect((onSave.mock.calls[1] as any[])[1]).toBe('img-2');
+        leave(hook, 'img-3', [makePolygon('r1')]);
+        await act(async () => answers[1]({ updatedAt: 'B1' }));
+        expect(next.value).toBe(true);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+      });
+    });
+
+    it('nor does what waits for a save of its own frame', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      edit(B);
+      press();
+      edit(C);
+      press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      edit(makePolygon('q1', { name: 'edited' }));
+      press(); // and this one does not end
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave.mock.calls.map(c => c[1])).toEqual([
+        'img-1',
+        'img-2',
+        'img-1',
+      ]);
+    });
+
+    // React runs effects twice in development: closing the editor must be told
+    // from that.
+    it('saves in StrictMode', async () => {
+      const onSave = vi.fn().mockResolvedValue({ updatedAt: 'A1' });
+      const { result } = renderHook(
+        () =>
+          useEnhancedSegmentationEditor({
+            ...baseProps,
+            initialPolygons: [A],
+            imageId: 'img-1',
+            onSave,
+          }),
+        { wrapper: StrictMode }
+      );
+      act(() => result.current.updatePolygons([B]));
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.handleSave();
+      });
+      expect(saved).toBe(true);
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    // The flag is about the frame on screen.
+    it('isSaving follows the frame on screen, not whichever save ends first', async () => {
+      const hook = setup();
+      const { result, edit, press, answers, rerender, onSave } = hook;
+      const show = (imageId: string, polys: Polygon[]) =>
+        rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          onSave: onSave as any,
+        });
+      edit(B);
+      press();
+      expect(result.current.isSaving).toBe(true);
+      show('img-2', [makePolygon('q1')]);
+      expect(result.current.isSaving).toBe(false);
+      edit(makePolygon('q1', { name: 'edited' }));
+      press();
+      expect(result.current.isSaving).toBe(true);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(result.current.isSaving).toBe(true);
+      await act(async () => answers[1]({ updatedAt: 'B1' }));
+      expect(result.current.isSaving).toBe(false);
+    });
+
+    // Neither the leave prompt nor "Save and leave" knows about a frame that is
+    // no longer on screen, and browser Back asks nothing at all.
+    it('a waiting save is stored after the editor has closed', async () => {
+      const { unmount, edit, press, answers, onSave } = setup();
+      edit(B);
+      press();
+      edit(C);
+      const second = press();
+      await act(async () => unmount());
+      expect(onSave).toHaveBeenCalledTimes(1);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave).toHaveBeenCalledTimes(2);
+      const [polys, imageId, , , detached] = onSave.mock.calls[1] as any[];
+      expect([polys, imageId]).toEqual([[C], 'img-1']);
+      expect(detached.after.updatedAt).toBe('A1');
+      await act(async () => answers[1]({ updatedAt: 'A2' }));
+      expect(second.value).toBe(true);
+    });
+
+    it('closing the tab asks while something saved is still on its way', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      const closes = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      edit(B);
+      press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      expect(hook.result.current.hasUnsavedChanges).toBe(false);
+      expect(closes()).toBe(true);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(closes()).toBe(false);
+    });
+
+    // The editor is gone by then, the saves are not.
+    it('closing the tab asks also after the editor was closed, until all of it is stored', async () => {
+      const { edit, press, answers, unmount } = setup();
+      const closes = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      edit(B);
+      press();
+      edit(C);
+      press();
+      await act(async () => unmount());
+      expect(closes()).toBe(true);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(closes()).toBe(true);
+      await act(async () => answers[1]({ updatedAt: 'A2' }));
+      expect(closes()).toBe(false);
+    });
+
+    it('nothing is saved through a closed editor', async () => {
+      const { result, edit, press, unmount, onSave, answers } = setup();
+      edit(B);
+      press();
+      const { handleSave } = result.current;
+      await act(async () => unmount());
+      expect(await handleSave()).toBe(false);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    // The delete of a track reports its own scope; a second toast would not say
+    // which frames were touched.
+    it.each([
+      [undefined, 1],
+      [{ silent: true }, 0],
+    ])('deletePolygons(ids, %j) raises %i toast(s)', (options, toasts) => {
+      const { result } = setup();
+      vi.mocked(toast.success).mockClear();
+      act(() => result.current.deletePolygons(['p1'], options));
+      expect(result.current.polygons).toEqual([]);
+      expect(toast.success).toHaveBeenCalledTimes(toasts);
+    });
+
+    // One synchronous sequence (a gesture that commits and a shortcut that
+    // saves): the edit is on the canvas, the render that knows it is not.
+    it.each([
+      ['a clean', undefined],
+      ['an already edited', B],
+    ])(
+      'an edit made in the same breath on %s canvas is what is saved',
+      async (_what, first) => {
+        const { result, edit, answer, onSave } = setup();
+        if (first) edit(first);
+        const settled: { value?: boolean } = {};
+        act(() => {
+          result.current.updatePolygons([C]);
+          void result.current.handleSave().then(v => {
+            settled.value = v;
+          });
+        });
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(onSave.mock.calls[0][0]).toEqual([C]);
+        await answer(0);
+        expect(settled.value).toBe(true);
+        expect(result.current.hasUnsavedChanges).toBe(false);
+      }
+    );
+
+    // A caller that kept `handleSave` from before the last save: its round is
+    // over, and nothing would send what it made wait.
+    it('a handler kept from an earlier render saves what is on screen', async () => {
+      const { result, edit, press, answer, onSave } = setup();
+      const kept = result.current.handleSave;
+      edit(B);
+      press();
+      await answer(0);
+      edit(C);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void kept().then(v => {
+          settled.value = v;
+        });
+      });
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1][0]).toEqual([C]);
+      await answer(1);
+      expect(settled.value).toBe(true);
+    });
+
+    // Between a save settling and the render that shows it, this render's
+    // handler still holds the version that save replaced.
+    describe('between a save settling and its render', () => {
+      it('a save waits for the render', async () => {
+        const { result, edit, press, onSave, answerAndBeforeItShows } = setup();
+        edit(B);
+        press();
+        edit(C);
+        let sentMeanwhile = 0;
+        await answerAndBeforeItShows(0, { updatedAt: 'A1' }, () => {
+          void result.current.handleSave();
+          sentMeanwhile = onSave.mock.calls.length;
+        });
+        expect(sentMeanwhile).toBe(1);
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect(onSave.mock.calls[1][0]).toEqual([C]);
+      });
+
+      it('another render does not send what waits', async () => {
+        const { result, edit, press, onSave, answerAndBeforeItShows } = setup();
+        edit(B);
+        press();
+        edit(C);
+        press();
+        let sentMeanwhile = 0;
+        await answerAndBeforeItShows(0, { updatedAt: 'A1' }, () => {
+          flushSync(() =>
+            result.current.updatePolygons([makePolygon('p1', { name: 'd' })])
+          );
+          sentMeanwhile = onSave.mock.calls.length;
+        });
+        expect(sentMeanwhile).toBe(1);
+        expect(onSave).toHaveBeenCalledTimes(2);
+      });
+
+      it('closing the editor sends what waits', async () => {
+        const { edit, press, onSave, unmount, answerAndBeforeItShows } =
+          setup();
+        edit(B);
+        press();
+        edit(C);
+        press();
+        await answerAndBeforeItShows(0, { updatedAt: 'A1' }, unmount);
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect(onSave.mock.calls[1][0]).toEqual([C]);
+        expect((onSave.mock.calls[1] as any[])[4]).toEqual({
+          after: { updatedAt: 'A1', trackIds: undefined },
+        });
+      });
+
+      it('a canvas that only got the minted ids is not sent again', async () => {
+        const hook = setup();
+        const { result, edit, press, onSave, answerAndBeforeItShows } = hook;
+        edit(B);
+        press();
+        const trackIds = new Map([['p1', 'mt_minted']]);
+        await answerAndBeforeItShows(0, { updatedAt: 'A1', trackIds }, () => {
+          result.current.adoptTrackIds(trackIds);
+          void result.current.handleSave();
+          hook.unmount();
+        });
+        expect(onSave).toHaveBeenCalledTimes(1);
+      });
+
+      it('closing the tab still asks for what waits', async () => {
+        const hook = setup();
+        const { edit, press, rerender, onSave, answerAndBeforeItShows } = hook;
+        edit(B);
+        press();
+        edit(C);
+        press();
+        rerender({
+          ...baseProps,
+          initialPolygons: [makePolygon('q1')],
+          imageId: 'img-2',
+          onSave: onSave as any,
+        });
+        expect(hook.result.current.hasUnsavedChanges).toBe(false);
+        let asked = false;
+        await answerAndBeforeItShows(0, { updatedAt: 'A1' }, () => {
+          const event = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(event);
+          asked = event.defaultPrevented;
+        });
+        expect(asked).toBe(true);
+      });
+    });
+
+    it('a save made before what waits has gone out stays behind it', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave, onCommit } = hook;
+      const show = (imageId: string, polys: Polygon[]) =>
+        rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          onSave: onSave as any,
+        });
+      const D = makePolygon('p1', { name: 'd' });
+      edit(B);
+      press();
+      edit(C);
+      press();
+      show('img-2', [makePolygon('q1')]);
+      show('img-1', [A]);
+      edit(D);
+      onCommit.current = editor => void editor.handleSave();
+      for (let i = 0; i < 3; i++) {
+        await act(async () => answers[i]({ updatedAt: `V${i}` }));
+        await act(async () => {});
+      }
+      expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C], [D]]);
+    });
+
+    // A frame change commits with the new id and the previous frame's canvas.
+    it('what the previous frame showed is never saved under the next one', async () => {
+      const { edit, rerender, onSave, onCommit } = setup();
+      edit(B);
+      let saved: Promise<boolean> | undefined;
+      onCommit.current = editor => {
+        saved = editor.handleSave();
+      };
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      expect(onSave).not.toHaveBeenCalled();
+      expect(await saved).toBe(false);
+    });
+
+    // The state before a save that FAILED is what the server still has. The ids
+    // it minted for that state rebuilt the array, which is no change either.
+    it('undone back to what is stored, nothing is sent after leaving', async () => {
+      const hook = setup();
+      const { result, edit, press, fail, answers, rerender, onSave } = hook;
+      edit(B);
+      press();
+      await act(async () => {
+        answers[0]({ updatedAt: 'A1' });
+        result.current.adoptTrackIds(new Map([['p1', 'mt_minted']]));
+      });
+      edit(C);
+      press();
+      act(() => result.current.handleUndo());
+      expect(result.current.polygons).toEqual([{ ...B, trackId: 'mt_minted' }]);
+      const last = press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      await fail(1, new Error('500'));
+      await act(async () => {});
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(last.value).toBe(true);
+    });
+
+    // The handler knows its frame's version, size and whether it had loaded.
+    it('a frame that was left is stored by its own handler', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      const other = vi.fn();
+      edit(B);
+      press();
+      edit(C);
+      press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: other as any,
+      });
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      await act(async () => {});
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1].slice(0, 2)).toEqual([[C], 'img-1']);
+      expect(other).not.toHaveBeenCalled();
+    });
+
+    // "Save and leave" navigates on `true`. An edit that gets in while its save
+    // is on the way (a keyboard shortcut behind the dialog) must go along.
+    it('saveUntilStored saves again what changed meanwhile', async () => {
+      const { result, edit, answer, onSave } = setup();
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      edit(C);
+      await answer(0);
+      expect(settled.value).toBeUndefined();
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1][0]).toEqual([C]);
+      await answer(1);
+      expect(settled.value).toBe(true);
+    });
+
+    it('saveUntilStored fails with the save', async () => {
+      const { result, edit, fail, onSave } = setup();
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      await fail(0, new Error('500'));
+      expect(settled.value).toBe(false);
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    it('saveUntilStored has nothing to do on a clean frame, also one loaded again', async () => {
+      const { result, rerender, onSave } = setup();
+      await act(async () => {
+        expect(await result.current.saveUntilStored()).toBe(true);
+      });
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      await act(async () => {
+        expect(await result.current.saveUntilStored()).toBe(true);
+      });
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('saveUntilStored gives up on a canvas that will not hold still', async () => {
+      const { result, edit, onSave } = setup();
+      onSave.mockImplementation(async () => {
+        result.current.updatePolygons([makePolygon('p1', { name: 'again' })]);
+      });
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      // One act per round: a waiting save runs after the render between them.
+      for (let i = 0; i < 6; i++) await act(async () => {});
+      expect(settled.value).toBe(false);
+      expect(onSave).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  // A same-count save does not re-seed the canvas, so ids the server minted
+  // for it must be written in — or the next save sends those polylines
+  // untracked again, which the server reads as deleted tracks.
+  describe('adoptTrackIds', () => {
+    it('writes minted ids into the canvas and its history, without dirtying it', () => {
+      const p1 = makePolygon('p1');
+      const p2 = makePolygon('p2');
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, initialPolygons: [p1] })
+      );
+      act(() => {
+        result.current.updatePolygons([p1, p2]);
+      });
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      act(() => {
+        result.current.adoptTrackIds(new Map([['p2', 'mt_minted']]));
+      });
+
+      expect(result.current.polygons.find(p => p.id === 'p2')?.trackId).toBe(
+        'mt_minted'
+      );
+      // Not an edit: the flag is whatever it was.
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      // Undo, then redo: the snapshot it returns to carries the id too.
+      act(() => {
+        result.current.handleUndo();
+      });
+      act(() => {
+        result.current.handleRedo();
+      });
+      expect(result.current.polygons.find(p => p.id === 'p2')?.trackId).toBe(
+        'mt_minted'
+      );
+    });
+
+    it('never replaces an id a polygon already has', () => {
+      const p1 = { ...makePolygon('p1'), trackId: 'mt_kept' };
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, initialPolygons: [p1] })
+      );
+      act(() => {
+        result.current.adoptTrackIds(new Map([['p1', 'mt_other']]));
+      });
+      expect(result.current.polygons[0].trackId).toBe('mt_kept');
+    });
+  });
+
   describe('Polygon sync / reloadNonce', () => {
     it('replaces canvas polygons when reloadNonce increments even with an identical count', () => {
       const oldPoly = makePolygon('p1', {

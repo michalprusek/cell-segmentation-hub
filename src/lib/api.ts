@@ -184,6 +184,26 @@ export interface SegmentationPolygon {
   somaId?: string;
 }
 
+/** What a track op did to the frame the editor shows: the server version it
+ *  read and the one it wrote (ISO strings). The editor adopts `after` as its
+ *  save precondition only when `before` is the version it holds. */
+export interface WatchedFrameVersion {
+  imageId: string;
+  before: string;
+  after: string;
+}
+
+/** A well-formed `watchedFrame` from a response, or undefined. */
+function readWatchedFrame(raw: unknown): WatchedFrameVersion | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const w = raw as Record<string, unknown>;
+  return typeof w.imageId === 'string' &&
+    typeof w.before === 'string' &&
+    typeof w.after === 'string'
+    ? { imageId: w.imageId, before: w.before, after: w.after }
+    : undefined;
+}
+
 export interface SegmentationResultData {
   polygons: SegmentationPolygon[];
   imageWidth?: number;
@@ -202,6 +222,9 @@ export interface SegmentationResultData {
    *  "every frame of the container" would be a claim about rows it never
    *  touched. Absent on every other response. */
   staticShare?: { frameIds: string[] };
+  /** The sibling frames a propagated rename / reclassify / track delete
+   *  rewrote; their cached copies are stale (see the editor's onSave). */
+  propagated?: { frameIds: string[] };
 }
 
 export interface SegmentationResult {
@@ -1992,7 +2015,14 @@ class ApiClient {
     imageId: string,
     polygons: SegmentationPolygon[],
     imageWidth?: number,
-    imageHeight?: number
+    imageHeight?: number,
+    options: {
+      signal?: AbortSignal;
+      /** The save precondition: the server `updatedAt` this edit is based on,
+       *  or `null` for "I loaded no segmentation". Omitted = no precondition.
+       *  A mismatch is refused with 409 `SEGMENTATION_STALE`. */
+      expectedUpdatedAt?: string | null;
+    } = {}
   ): Promise<SegmentationResultData> {
     const payload: any = { polygons };
 
@@ -2009,10 +2039,20 @@ class ApiClient {
       payload.imageHeight = imageHeight;
     }
 
-    const response = await this.instance.put(
-      `/segmentation/images/${imageId}/results`,
-      payload
-    );
+    if (options.expectedUpdatedAt !== undefined) {
+      payload.expectedUpdatedAt = options.expectedUpdatedAt;
+    }
+
+    const response = options.signal
+      ? await this.instance.put(
+          `/segmentation/images/${imageId}/results`,
+          payload,
+          { signal: options.signal }
+        )
+      : await this.instance.put(
+          `/segmentation/images/${imageId}/results`,
+          payload
+        );
     const data = this.extractData(response);
 
     // Return the full segmentation result data
@@ -2031,6 +2071,7 @@ class ApiClient {
         // channel's frames; leaving it undefined otherwise is what lets the
         // caller test it as a plain truthiness check.
         ...(data.staticShare ? { staticShare: data.staticShare } : {}),
+        ...(data.propagated ? { propagated: data.propagated } : {}),
       };
       return result;
     }
@@ -2186,13 +2227,22 @@ class ApiClient {
    */
   async deleteTrack(
     videoId: string,
-    trackId: string
-  ): Promise<{ framesAffected: number }> {
+    trackId: string,
+    /** The frame the editor shows; the response reports its version move. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
+    const watch = watchImageId
+      ? `?watch=${encodeURIComponent(watchImageId)}`
+      : '';
     const response = await this.instance.delete(
-      `/segmentation/videos/${videoId}/tracks/${encodeURIComponent(trackId)}`
+      `/segmentation/videos/${videoId}/tracks/${encodeURIComponent(trackId)}${watch}`
     );
     const data = this.extractData(response);
-    return { framesAffected: Number(data?.framesAffected ?? 0) };
+    const watchedFrame = readWatchedFrame(data?.watchedFrame);
+    return {
+      framesAffected: Number(data?.framesAffected ?? 0),
+      ...(watchedFrame ? { watchedFrame } : {}),
+    };
   }
 
   /**
@@ -2209,12 +2259,16 @@ class ApiClient {
   async deleteTrackFromFrame(
     imageId: string,
     trackId: string
-  ): Promise<{ removed: number }> {
+  ): Promise<{ removed: number; watchedFrame?: WatchedFrameVersion }> {
     const response = await this.instance.delete(
       `/segmentation/images/${imageId}/tracks/${encodeURIComponent(trackId)}`
     );
     const data = this.extractData(response);
-    return { removed: Number(data?.removed ?? 0) };
+    const watchedFrame = readWatchedFrame(data?.watchedFrame);
+    return {
+      removed: Number(data?.removed ?? 0),
+      ...(watchedFrame ? { watchedFrame } : {}),
+    };
   }
 
   /**
@@ -2247,11 +2301,16 @@ class ApiClient {
   async setTrackType(
     videoId: string,
     trackIds: string[],
-    mtType: string | null
-  ): Promise<{ framesAffected: number | null }> {
+    mtType: string | null,
+    /** The frame the editor shows; the response reports its version move. */
+    watchImageId?: string
+  ): Promise<{
+    framesAffected: number | null;
+    watchedFrame?: WatchedFrameVersion;
+  }> {
     const response = await this.instance.patch(
       `/segmentation/videos/${videoId}/tracks/type`,
-      { trackIds, mtType }
+      watchImageId ? { trackIds, mtType, watchImageId } : { trackIds, mtType }
     );
     const data = this.extractData(response);
     // NULL, not 0, when the response carries no usable count. The caller reads
@@ -2260,9 +2319,13 @@ class ApiClient {
     // moment the response shape changed, and a non-numeric value coerced to NaN
     // would silently disable the check instead (NaN === 0 is false).
     const raw = (data as { framesAffected?: unknown } | null)?.framesAffected;
+    const watchedFrame = readWatchedFrame(
+      (data as { watchedFrame?: unknown } | null)?.watchedFrame
+    );
     return {
       framesAffected:
         typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
+      ...(watchedFrame ? { watchedFrame } : {}),
     };
   }
 

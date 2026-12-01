@@ -20,6 +20,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const {
   prismaImageFindMany,
   prismaSegmentationUpdate,
+  prismaSegmentationUpdateMany,
   prismaTransaction,
   axiosPostMock,
   loggerErrorMock,
@@ -27,6 +28,7 @@ const {
 } = vi.hoisted(() => ({
   prismaImageFindMany: vi.fn(),
   prismaSegmentationUpdate: vi.fn(),
+  prismaSegmentationUpdateMany: vi.fn(),
   prismaTransaction: vi.fn(),
   axiosPostMock: vi.fn(),
   loggerErrorMock: vi.fn(),
@@ -38,7 +40,10 @@ vi.mock('../temporalVote', () => ({ runTemporalVote: runTemporalVoteMock }));
 vi.mock('../../../db/prismaClient', () => ({
   prisma: {
     image: { findMany: prismaImageFindMany },
-    segmentation: { update: prismaSegmentationUpdate },
+    segmentation: {
+      update: prismaSegmentationUpdate,
+      updateMany: prismaSegmentationUpdateMany,
+    },
     $transaction: prismaTransaction,
   },
 }));
@@ -60,25 +65,36 @@ vi.mock('../../../utils/logger', () => ({
   },
 }));
 
-import { runTrackingForContainer } from '../trackerService';
+import {
+  runTrackingForContainer,
+  MAX_CONSECUTIVE_TRACKER_RERUNS,
+  MAX_TRACKER_BATCH_WAITS,
+  TRACKER_RECOVERY_RETRY_DELAY_MS,
+} from '../trackerService';
 
 describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
     // Default $transaction: invoke the callback with a stub tx.
     prismaTransaction.mockImplementation(async (cb: unknown) => {
       if (typeof cb === 'function') {
-        return cb({ segmentation: { update: prismaSegmentationUpdate } });
+        return cb({
+          segmentation: {
+            update: prismaSegmentationUpdate,
+            updateMany: prismaSegmentationUpdateMany,
+          },
+        });
       }
       return undefined;
     });
   });
 
   it('skips a malformed-JSON frame but still tracks the valid ones', async () => {
-    // All 3 frames "segmented" so isBatchComplete returns true.
+    // All 3 frames "segmented" so batchState returns complete.
     prismaImageFindMany.mockImplementation(async ({ select }) => {
       if (select?.segmentationStatus) {
-        // isBatchComplete call
+        // batchState call
         return [
           { segmentationStatus: 'segmented' },
           { segmentationStatus: 'segmented' },
@@ -93,6 +109,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -113,6 +131,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-1',
             imageId: 'img-1',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: '{NOT VALID JSON',
           },
         },
@@ -122,6 +142,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-2',
             imageId: 'img-2',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p2',
@@ -155,9 +177,9 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
     expect(polylineCounts).toEqual([1, 0, 1]);
 
     // Write-back: the malformed row should NOT be updated with `[]`.
-    // We expect prismaSegmentationUpdate (called via the $transaction
+    // We expect prismaSegmentationUpdateMany (called via the $transaction
     // callback) to never receive seg-1 as a where.id.
-    const updateCalls = prismaSegmentationUpdate.mock.calls.map(
+    const updateCalls = prismaSegmentationUpdateMany.mock.calls.map(
       c => (c[0] as { where: { id: string } }).where.id
     );
     expect(updateCalls).not.toContain('seg-1');
@@ -190,6 +212,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -223,7 +247,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
   });
 
   it('proceeds when a mix of segmented / no_segmentation / failed reaches final states', async () => {
-    // Regression: previously isBatchComplete required strict
+    // Regression: previously batchState required strict
     // 'segmented' across all frames, so one no_segmentation or failed
     // frame would block the tracker on the OTHER 600+ frames. The
     // cross-frame color then went random (instanceId is per-inference
@@ -245,6 +269,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p0',
@@ -266,6 +292,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-3',
             imageId: 'img-3',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'p3',
@@ -289,7 +317,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
     await runTrackingForContainer('vid-mixed');
 
     expect(axiosPostMock).toHaveBeenCalledOnce();
-    const updateCalls = prismaSegmentationUpdate.mock.calls.map(
+    const updateCalls = prismaSegmentationUpdateMany.mock.calls.map(
       c => (c[0] as { where: { id: string } }).where.id
     );
     expect(updateCalls).toContain('seg-0');
@@ -312,23 +340,24 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
 
     expect(axiosPostMock).not.toHaveBeenCalled();
     expect(prismaSegmentationUpdate).not.toHaveBeenCalled();
+    expect(prismaSegmentationUpdateMany).not.toHaveBeenCalled();
   });
 
-  it('drops duplicate runs even when both callers race inside isBatchComplete', async () => {
+  it('drops duplicate runs even when both callers race inside batchState', async () => {
     // Round-3 review caught: an in-flight guard that does
     //   has() -> await ... -> add()
     // can be defeated by two callers entering simultaneously, both
     // seeing has()===false, both awaiting, both adding. The guard
     // must claim the slot synchronously BEFORE the first await — this
     // test exercises that exact overlap window by holding the FIRST
-    // call's isBatchComplete suspended until AFTER the SECOND call
+    // call's batchState suspended until AFTER the SECOND call
     // has reached its own guard check.
     let releaseFirstBatchCheck: (() => void) | null = null;
-    let isBatchCompleteCallCount = 0;
+    let batchStateCallCount = 0;
     prismaImageFindMany.mockImplementation(async ({ select }) => {
       if (select?.segmentationStatus) {
-        isBatchCompleteCallCount++;
-        if (isBatchCompleteCallCount === 1) {
+        batchStateCallCount++;
+        if (batchStateCallCount === 1) {
           // First call suspends here, giving the second call a chance
           // to enter runTrackingForContainer concurrently.
           await new Promise<void>(r => {
@@ -343,16 +372,16 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
 
     const first = runTrackingForContainer('vid-2');
     // Yield the microtask so first call reaches the suspended
-    // isBatchComplete before we trigger the second.
+    // batchState before we trigger the second.
     await new Promise(r => setImmediate(r));
     const second = runTrackingForContainer('vid-2');
 
-    // Second must short-circuit BEFORE its own isBatchComplete fires.
+    // Second must short-circuit BEFORE its own batchState fires.
     await second;
     // At this point the first is still suspended; only its single
-    // isBatchComplete call has been made. The second never even
-    // entered isBatchComplete — the guard caught it synchronously.
-    expect(isBatchCompleteCallCount).toBe(1);
+    // batchState call has been made. The second never even
+    // entered batchState — the guard caught it synchronously.
+    expect(batchStateCallCount).toBe(1);
 
     releaseFirstBatchCheck?.();
     await first;
@@ -379,6 +408,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-0',
             imageId: 'img-0',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'polyline_1',
@@ -397,6 +428,8 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
           segmentation: {
             id: 'seg-1',
             imageId: 'img-1',
+            // Every real read selects it; the write-back is conditional on it.
+            updatedAt: new Date('2026-11-30T10:00:00.000Z'),
             polygons: JSON.stringify([
               {
                 id: 'polyline_1',
@@ -431,7 +464,7 @@ describe('trackerService.runTrackingForContainer (round-2 GAP-5)', () => {
 
     // 2) Write-back applies DISTINCT trackIds per frame (not one collapsed id).
     const byId = new Map(
-      prismaSegmentationUpdate.mock.calls.map(c => {
+      prismaSegmentationUpdateMany.mock.calls.map(c => {
         const arg = c[0] as {
           where: { id: string };
           data: { polygons: string };
@@ -491,6 +524,8 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
       segmentation: {
         id: 'seg-0',
         imageId: 'img-0',
+        // Every real read selects it; the write-back is conditional on it.
+        updatedAt: new Date('2026-11-30T10:00:00.000Z'),
         polygons: JSON.stringify([
           {
             id: 'p0',
@@ -509,7 +544,12 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
     vi.clearAllMocks();
     prismaTransaction.mockImplementation(async (cb: unknown) =>
       typeof cb === 'function'
-        ? cb({ segmentation: { update: prismaSegmentationUpdate } })
+        ? cb({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
         : undefined
     );
   });
@@ -569,5 +609,645 @@ describe('trackerService: the temporal vote runs first, in the same pass', () =>
 
     expect(runTemporalVoteMock).not.toHaveBeenCalled();
     expect(axiosPostMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── the write-back is compare-and-set ───────────────────────────────────────
+//
+// A pass reads every frame, waits for the ML (~95 s on a 300-frame container)
+// and writes back JSON built from that first read. A user save landing in that
+// window used to be overwritten silently. Each frame's write is now conditional
+// on the `updatedAt` the pass read; a frame that moved is left alone and the
+// container is tracked once more.
+describe('trackerService: a frame saved during the pass', () => {
+  const READ_AT = [
+    new Date('2026-11-30T10:00:00.000Z'),
+    new Date('2026-11-30T10:00:01.000Z'),
+    new Date('2026-11-30T10:00:02.000Z'),
+  ];
+  const framesFixture = () =>
+    [0, 1, 2].map(i => ({
+      id: `img-${i}`,
+      frameIndex: i,
+      segmentation: {
+        id: `seg-${i}`,
+        imageId: `img-${i}`,
+        updatedAt: READ_AT[i],
+        polygons: JSON.stringify([
+          {
+            id: 'p',
+            geometry: 'polyline',
+            points: [
+              { x: 1, y: 1 },
+              { x: 2, y: 2 },
+            ],
+          },
+        ]),
+      },
+    }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaTransaction.mockImplementation(async (cb: unknown) =>
+      typeof cb === 'function'
+        ? cb({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
+        : undefined
+    );
+    prismaImageFindMany.mockImplementation(async ({ select }) =>
+      select?.segmentationStatus
+        ? [0, 1, 2].map(() => ({ segmentationStatus: 'segmented' }))
+        : framesFixture()
+    );
+    axiosPostMock.mockResolvedValue({
+      data: {
+        assignments: { '0::p': 'track-A', '1::p': 'track-A', '2::p': 'track-A' },
+      },
+    });
+  });
+
+  it('is not overwritten: its write is conditional and nothing writes it plainly', async () => {
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-cas');
+
+    expect(prismaSegmentationUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'seg-1', updatedAt: READ_AT[1] },
+      })
+    );
+    expect(prismaSegmentationUpdate).not.toHaveBeenCalled();
+    // seg-1 "moves" on every pass here, so the re-runs stop at the cap:
+    // the first pass plus MAX_CONSECUTIVE_TRACKER_RERUNS (3) more.
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(4));
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('schedules exactly one more pass', async () => {
+    // First pass: seg-1 moved under us. Second pass: nothing moves.
+    let pass = 0;
+    axiosPostMock.mockImplementation(async () => {
+      pass += 1;
+      return {
+        data: {
+          assignments: {
+            '0::p': `track-${pass}`,
+            '1::p': `track-${pass}`,
+            '2::p': `track-${pass}`,
+          },
+        },
+      };
+    });
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: pass === 1 && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-rerun');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+    // Let any further (wrong) re-run get scheduled before asserting it did not.
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(2);
+  });
+
+  // A recovery pass exists because the previous pass left the video with
+  // mixed trackIds. If ITS ML call fails, that is not convergence: the
+  // request stands, retried within the same cap — after a back-off, or an ML
+  // that is restarting would burn every retry in under a second.
+  it('a recovery pass whose ML call fails is retried after a back-off, not taken as converged', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `track-${call}`,
+              '1::p': `track-${call}`,
+              '2::p': `track-${call}`,
+            },
+          },
+        };
+      });
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-recovery-fails');
+      // The immediate recovery pass runs (and fails).
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+      // Nothing more until the back-off has passed...
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS - 1);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+      // ...then it is retried, converges, and stops.
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A back-off retry is pending, and meanwhile another trigger runs a pass
+  // that converges: the pending retry has nothing left to do and must not
+  // fire (it would re-mint every trackId of a settled video for nothing).
+  it('a pass that converges cancels a pending back-off retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `t${call}`,
+              '1::p': `t${call}`,
+              '2::p': `t${call}`,
+            },
+          },
+        };
+      });
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-cancel');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2); // recovery failed → retry pending
+
+      // An unrelated trigger tracks the video cleanly in the meantime.
+      await runTrackingForContainer('vid-cancel');
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A back-off retry is pending, and another trigger's chain gives up at the
+  // cap. Giving up must take the pending retry with it: when it fired it would
+  // start a fresh chain with a full budget, so the cap would never hold.
+  it('a chain that gives up at the cap cancels a pending back-off retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `c${call}`,
+              '1::p': `c${call}`,
+              '2::p': `c${call}`,
+            },
+          },
+        };
+      });
+      // Every pass that reaches the write-back finds a frame that moved.
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-cap');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2); // recovery failed → retry pending
+
+      // Another trigger: pass 3 takes the pending retry's place (re-run 2 of
+      // 3), pass 4 is re-run 3, and after pass 5 the chain gives up.
+      await runTrackingForContainer('vid-cap');
+      for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(5);
+
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Pass numbers that skip a frame / whose ML call fails, and whether a frame
+   *  is queued (the batch gate is then shut). */
+  const script = (opts: { skips?: number[]; fails?: number[] }) => {
+    const state = { pass: 0, queued: false, frames: 3 };
+    axiosPostMock.mockImplementation(async () => {
+      state.pass += 1;
+      const pass = state.pass;
+      if (opts.fails?.includes(pass)) throw new Error('ML down');
+      return {
+        data: {
+          assignments: {
+            '0::p': `s${pass}`,
+            '1::p': `s${pass}`,
+            '2::p': `s${pass}`,
+          },
+        },
+      };
+    });
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: opts.skips?.includes(state.pass) && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+    prismaImageFindMany.mockImplementation(async ({ select }) =>
+      select?.segmentationStatus
+        ? Array.from({ length: state.frames }, (_, i) => ({
+            segmentationStatus: state.queued && i === 2 ? 'queued' : 'segmented',
+          }))
+        : framesFixture()
+    );
+    return state;
+  };
+  const flush = async (ms = 0) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
+  };
+  const withFakeTimers = async (body: () => Promise<void>) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  // A pending back-off retry has already been counted. A pass from another
+  // trigger that ends up in its place must not be charged for it again: the
+  // chain used to give up with "after 3 re-runs" when only two had run.
+  it('a pass that replaces a pending retry takes over its place in the budget', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2, 4], fails: [3] });
+      await runTrackingForContainer('vid-slot');
+      await flush();
+      expect(state.pass).toBe(3); // 3 failed: re-run 3 of 3 is pending
+
+      await runTrackingForContainer('vid-slot'); // pass 4 skips
+      await flush();
+      expect(state.pass).toBe(5); // it got the re-run the retry was promised
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(state.pass).toBe(5);
+    }));
+
+  // A real pass takes longer (~95 s) than the back-off, so the retry comes due
+  // while another trigger's pass is running. The in-flight guard turned it
+  // away, and with it the place in the budget it had been counted for.
+  it('a retry that comes due during a pass is not lost', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2, 4], fails: [3] });
+      await runTrackingForContainer('vid-slow');
+      await flush();
+      expect(state.pass).toBe(3); // re-run 3 of 3 is pending
+
+      let mlAnswers: () => void = () => {};
+      const call = axiosPostMock.getMockImplementation()!;
+      axiosPostMock.mockImplementationOnce(async (...args: unknown[]) => {
+        const answer = call(...args);
+        await new Promise<void>(resolve => (mlAnswers = resolve));
+        return answer;
+      });
+      void runTrackingForContainer('vid-slow'); // pass 4, will skip
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(4);
+      mlAnswers();
+      await flush();
+      expect(state.pass).toBe(5); // converges
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(5); // and takes the retry with it
+    }));
+
+  // The re-run a skip asks for finds a frame queued. Nothing else would bring
+  // it back: a frame that ends with no polygons, fails, or is taken off the
+  // queue triggers no tracking, and the video keeps mixed trackIds.
+  it('a re-run the batch gate turns away waits for the batch', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true; // the user queues a frame during the pass
+        return { data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } } };
+      });
+      await runTrackingForContainer('vid-gate');
+      await flush();
+      expect(state.pass).toBe(1);
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(1);
+
+      state.queued = false; // it ended as no_segmentation: no trigger
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(2);
+    }));
+
+  it('the wait also covers a pass that cancelled a pending retry', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 3], fails: [2] });
+      await runTrackingForContainer('vid-gate-retry');
+      await flush();
+      expect(state.pass).toBe(2); // failed: a retry is pending
+
+      const call = axiosPostMock.getMockImplementation()!;
+      axiosPostMock.mockImplementationOnce(async (...args: unknown[]) => {
+        state.queued = true;
+        return call(...args);
+      });
+      await runTrackingForContainer('vid-gate-retry'); // pass 3 skips
+      await flush();
+      expect(state.pass).toBe(3);
+
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(4);
+    }));
+
+  it('waiting for the batch does not use up the re-run budget', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2, 3] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return { data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } } };
+      });
+      await runTrackingForContainer('vid-gate-budget');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 10);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(4); // first pass + all three re-runs
+    }));
+
+  it('the wait for the batch is bounded, and leaves nothing behind', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1], fails: [2] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true; // and it never leaves the queue
+        return { data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } } };
+      });
+      await runTrackingForContainer('vid-gate-stuck');
+      await flush();
+      const readsBefore = prismaImageFindMany.mock.calls.length;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * (MAX_TRACKER_BATCH_WAITS + 1));
+      // The last check is the one that finds the hour used up.
+      expect(prismaImageFindMany.mock.calls.length - readsBefore).toBe(
+        MAX_TRACKER_BATCH_WAITS + 1
+      );
+      const checks = () =>
+        prismaImageFindMany.mock.calls.filter(
+          (c: any[]) => c[0]?.select?.segmentationStatus
+        ).length;
+      const asked = checks();
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 10);
+      expect(checks()).toBe(asked);
+
+      // A later trigger is a FIRST pass: its ML failure is not retried.
+      state.queued = false;
+      await runTrackingForContainer('vid-gate-stuck');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(state.pass).toBe(2);
+    }));
+
+  it('each wait for the batch has the whole hour', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2] });
+      const call = axiosPostMock.getMockImplementation()!;
+      const queueDuring = async (...args: unknown[]) => {
+        state.queued = true;
+        return call(...args);
+      };
+      const most = TRACKER_RECOVERY_RETRY_DELAY_MS * (MAX_TRACKER_BATCH_WAITS - 5);
+      axiosPostMock.mockImplementationOnce(queueDuring);
+      await runTrackingForContainer('vid-gate-twice');
+      await flush(most);
+      // The batch completes; that pass skips a frame and is shut out again.
+      axiosPostMock.mockImplementationOnce(queueDuring);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+      await flush(most);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(3);
+    }));
+
+  // Every frame the queue segments triggers tracking and is turned away while
+  // the rest are queued. Counting those used the hour up in 120 frames, and
+  // re-arming on each would keep pushing the check into the future.
+  it('triggers turned away meanwhile neither use the wait up nor delay it', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-busy');
+      await flush();
+      // Two frames a second for three minutes less five seconds: 350 triggers,
+      // the sixth check is five seconds away.
+      for (let i = 0; i < 350; i++) {
+        await runTrackingForContainer('vid-gate-busy');
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(state.pass).toBe(1);
+      // The rest is cancelled: no trigger follows, only the check that is due.
+      state.queued = false;
+      await flush(5_000);
+      expect(state.pass).toBe(2);
+    }));
+
+  // The check comes due while a trigger is reading the batch, and that trigger
+  // is then turned away: neither of them may take the wait along.
+  it('a check that comes due while a trigger is at the gate is not lost', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-slow-read');
+      await flush();
+      let read: (rows: unknown) => void = () => {};
+      prismaImageFindMany.mockImplementationOnce(
+        () => new Promise(resolve => (read = resolve))
+      );
+      const trigger = runTrackingForContainer('vid-gate-slow-read');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS); // due now, gate busy
+      read([{ segmentationStatus: 'queued' }]);
+      await trigger;
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+    }));
+
+  // One failed read in an hour of them (a Postgres restart) must not end it.
+  it('a check that fails to read the batch does not end the wait', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-db');
+      await flush();
+      prismaImageFindMany.mockRejectedValueOnce(new Error('db restarting'));
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+    }));
+
+  it('an ordinary trigger that fails to read the batch just fails', () =>
+    withFakeTimers(async () => {
+      script({});
+      prismaImageFindMany.mockRejectedValueOnce(new Error('db restarting'));
+      await expect(runTrackingForContainer('vid-gate-db2')).rejects.toThrow(
+        'db restarting'
+      );
+      const asked = prismaImageFindMany.mock.calls.length;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(prismaImageFindMany.mock.calls.length).toBe(asked);
+    }));
+
+  it('the wait ends when the video is gone', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.frames = 0; // deleted during the pass
+        return { data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } } };
+      });
+      await runTrackingForContainer('vid-gate-gone');
+      await flush();
+      const asked = prismaImageFindMany.mock.calls.length;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 5);
+      expect(prismaImageFindMany.mock.calls.length).toBe(asked);
+    }));
+
+  it('an ordinary trigger on an unfinished batch does not wait for it', () =>
+    withFakeTimers(async () => {
+      const state = script({});
+      state.queued = true;
+      await runTrackingForContainer('vid-gate-plain');
+      const asked = prismaImageFindMany.mock.calls.length;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 5);
+      expect(prismaImageFindMany.mock.calls.length).toBe(asked);
+      expect(state.pass).toBe(0);
+    }));
+
+  // A pass that THROWS half-way (a write-back chunk, a read) may have left the
+  // video with mixed trackIds just like one that skipped a frame. A recovery
+  // pass that does is tried again after the back-off, within the same budget.
+  const throwing = (state: { pass: number }, passes: number[]) => {
+    const write = prismaSegmentationUpdateMany.getMockImplementation()!;
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => {
+      if (passes.includes(state.pass)) throw new Error('disk full');
+      return write(args);
+    });
+  };
+
+  it('a recovery pass that throws is tried again after the back-off', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      throwing(state, [2]);
+      await runTrackingForContainer('vid-throws');
+      await flush();
+      expect(state.pass).toBe(2);
+      expect(loggerErrorMock).toHaveBeenCalled();
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS - 1);
+      expect(state.pass).toBe(2);
+      await flush(1);
+      expect(state.pass).toBe(3);
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(3);
+    }));
+
+  it('one that keeps throwing uses up the budget and leaves nothing behind', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1], fails: [5] });
+      throwing(state, [2, 3, 4]);
+      await runTrackingForContainer('vid-throws-on');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 10);
+      expect(state.pass).toBe(1 + MAX_CONSECUTIVE_TRACKER_RERUNS);
+      // A later trigger is a FIRST pass: its ML failure is not retried.
+      await runTrackingForContainer('vid-throws-on');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(5);
+    }));
+
+  it('a first pass that throws fails, and is not tried again', () =>
+    withFakeTimers(async () => {
+      const state = script({});
+      throwing(state, [1]);
+      await expect(runTrackingForContainer('vid-throws-1st')).rejects.toThrow(
+        'disk full'
+      );
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(1);
+    }));
+
+  it('a pass with nothing skipped does not run again', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+
+    await runTrackingForContainer('vid-clean');
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chunk that loses a deadlock is retried by a re-run, not left half-tracked', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    let calls = 0;
+    prismaTransaction.mockImplementation(async (cb: unknown) => {
+      calls += 1;
+      if (calls === 1) {
+        const { Prisma } = await import('@prisma/client');
+        throw new Prisma.PrismaClientUnknownRequestError(
+          'QueryError(PostgresError { code: "40P01", message: "deadlock detected" })',
+          { clientVersion: 'test' }
+        );
+      }
+      return typeof cb === 'function'
+        ? (cb as (tx: unknown) => unknown)({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
+        : undefined;
+    });
+
+    await expect(runTrackingForContainer('vid-deadlock')).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('writes an explicit updatedAt, never relying on an implicit bump', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    await runTrackingForContainer('vid-explicit');
+    for (const call of prismaSegmentationUpdateMany.mock.calls) {
+      expect((call[0] as any).data.updatedAt).toBeInstanceOf(Date);
+    }
+    expect(prismaSegmentationUpdateMany).toHaveBeenCalled();
   });
 });

@@ -60,6 +60,55 @@ describe('usePolygonHandlers', () => {
 
   // ─── handleTogglePolygonVisibility ────────────────────────────────────────
 
+  // Hidden before it had a track, so under its id. A save on a shared frame (or
+  // a propagate) then mints a trackId, which becomes its key: it must not
+  // reappear because of that.
+  it('a hidden polyline stays hidden when it receives a trackId', () => {
+    const poly = makePoly({ id: 'p1' });
+    const other = makePoly({ id: 'p2', trackId: 'track-2' });
+    const { result } = renderHook(() =>
+      usePolygonHandlers({
+        editor: makeEditor([poly, other]),
+        imageId: 'img-1',
+      })
+    );
+    act(() => {
+      result.current.handleTogglePolygonVisibility('p1');
+    });
+    act(() =>
+      result.current.renameHiddenKeys(
+        new Map([
+          ['p1', 'track-1'],
+          ['p2', 'track-2'],
+        ])
+      )
+    );
+    expect([...result.current.hiddenPolygonIds]).toEqual(['track-1']);
+  });
+
+  // Ids are per-frame ordinals: `p1` with a track on the NEXT frame is another
+  // microtubule, not the hidden one having received its track.
+  it('a polyline of another frame that wears the same id is not hidden by it', () => {
+    const { result, rerender } = renderHook(
+      props => usePolygonHandlers(props),
+      {
+        initialProps: {
+          editor: makeEditor([makePoly({ id: 'p1' })]),
+          imageId: 'img-1',
+        },
+      }
+    );
+    act(() => {
+      result.current.handleTogglePolygonVisibility('p1');
+    });
+    const next = makePoly({ id: 'p1', trackId: 'track-7' });
+    rerender({ editor: makeEditor([next]), imageId: 'img-2' });
+    expect(result.current.hiddenPolygonIds.has(polygonKey(next))).toBe(false);
+    // Not even when the save of that frame reports its tracks.
+    act(() => result.current.renameHiddenKeys(new Map([['p1', 'track-7']])));
+    expect([...result.current.hiddenPolygonIds]).toEqual(['p1']);
+  });
+
   it('toggles a polygon into hidden set (by stable key)', () => {
     const poly = makePoly({ id: 'p1' });
     editor = makeEditor([poly]);

@@ -992,6 +992,18 @@ export default {
       selected: '{{count}} ausgewählt',
     },
     resizeSidebar: 'Panelbreite ändern',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Dieses Bild wurde auf dem Server geändert',
+      body: 'Es wurde nach dem Öffnen aktualisiert – zum Beispiel ist ein Tracking-Lauf abgeschlossen oder jemand anderes hat es gespeichert. Ihre ungespeicherten Änderungen beruhen auf der vorherigen Version und können nicht über die neue gespeichert werden. Laden Sie das Bild neu, um mit dem aktuellen Stand fortzufahren; Ihre ungespeicherten Änderungen an diesem Bild werden verworfen.',
+      reload: 'Bild neu laden',
+      keepEditing: 'Weiter bearbeiten',
+      leftBehind:
+        'Eine Änderung an einem Bild, das Sie bereits verlassen hatten, wurde abgelehnt: Das Bild wurde inzwischen auf dem Server geändert, daher wurde die Änderung nicht gespeichert.',
+      reloadedSince:
+        'Eine Änderung wurde abgelehnt, weil sich dieses Bild auf dem Server geändert hatte. Es wurde inzwischen neu geladen; bitte nehmen Sie die Änderung erneut vor.',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'In die folgenden Frames übertragene Mikrotubuli: {{count}}',
@@ -2147,7 +2159,7 @@ export default {
         undoRedo:
           'Rückgängig und Wiederholen für Geometrie und Eigenschaften. Die Historie gilt je Einzelbild und wird beim Bildwechsel zurückgesetzt.',
         saving:
-          'Speichern auf Zuruf: Schaltfläche Speichern, Strg+S, oder automatisch beim Wechsel zu einem anderen Bild.',
+          'Gespeichert wird ausdrücklich: mit der Schaltfläche Speichern oder Strg+S. Wer den Editor mit ungespeicherten Änderungen über die Brotkrümelnavigation verlässt, wird gefragt, ob zuerst gespeichert werden soll.',
         zoomPan:
           'Zoom am Mauszeiger, Verschieben per Ziehen und Einpassen mit R oder 0. Konturen, Punkte und ihre Hervorhebung behalten ab Zoom 0,7× dieselbe Größe auf dem Bildschirm; weiter herausgezoomt werden die Konturen dünner, damit sie ein verkleinert dargestelltes großes Bild nicht verdecken. Bei jedem Zoom lässt sich das Bild verschieben, bis jeder seiner Ränder die Mitte der Ansicht erreicht.',
         polygonManagement:
@@ -2194,7 +2206,7 @@ export default {
       },
       saveNote: 'Es gibt kein fortlaufendes automatisches Speichern.',
       saveNoteText:
-        'Gespeichert wird beim Klick auf Speichern oder mit Strg+S sowie im Hintergrund beim Wechsel zu einem anderen Bild. Ein Klick in der Brotkrumennavigation wechselt sofort und speichert im Hintergrund — drücken Sie bei umfangreichen Änderungen also zuerst Strg+S. Bei einem Video entfernt das Löschen einer getrackten Form samt Speichern sie aus allen Einzelbildern.',
+        'Ihre Arbeit wird nur gespeichert, wenn Sie Speichern oder Strg+S drücken oder „Speichern und verlassen“ wählen, wenn die Brotkrümelnavigation nachfragt. Der Wechsel zu einem anderen Bild oder Frame speichert nicht — ungespeicherte Änderungen am aktuellen Bild werden verworfen. Wurde das Bild nach dem Öffnen auf dem Server geändert (ein Tracking-Lauf wurde abgeschlossen oder jemand anderes hat gespeichert), wird das Speichern abgelehnt und ein Neuladen angeboten: Überschreiben könnte getrackte Mikrotubuli auf den anderen Bildern löschen. In einem Video entfernt das Löschen einer getrackten Form und Speichern sie aus allen Bildern.',
       typeSpecific: 'Was sich je nach Projekttyp ändert',
       typeSpecificList: {
         microtubules:
@@ -2467,7 +2479,7 @@ export default {
         lostEdits: {
           symptom: 'Änderungen sind verschwunden',
           cause:
-            'Eine erneute Segmentierung ersetzt die Segmentierung des Bildes, und ein Klick in der Brotkrumennavigation wechselt, bevor das Speichern im Hintergrund zwingend abgeschlossen ist. Drücken Sie vor dem Verlassen Strg+S.',
+            'Der Wechsel zu einem anderen Bild speichert nicht, und eine erneute Segmentierung ersetzt die Segmentierung des Bildes. Drücken Sie Strg+S, bevor Sie weitergehen. Wurde ein Speichern abgelehnt, weil sich das Bild auf dem Server geändert hat, laden Sie es neu und wiederholen Sie die Änderung.',
         },
       },
       helpNote: 'Immer noch nicht gelöst?',

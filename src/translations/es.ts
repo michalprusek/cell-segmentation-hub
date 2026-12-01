@@ -986,6 +986,18 @@ export default {
       selected: '{{count}} seleccionados',
     },
     resizeSidebar: 'Redimensionar panel',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Este fotograma cambió en el servidor',
+      body: 'Se actualizó después de abrirlo; por ejemplo, terminó un seguimiento u otra persona lo guardó. Sus cambios no guardados se hicieron sobre la versión anterior y no se pueden guardar sobre la nueva. Vuelva a cargar el fotograma para continuar desde su estado actual; se descartarán sus cambios no guardados en este fotograma.',
+      reload: 'Recargar fotograma',
+      keepEditing: 'Seguir editando',
+      leftBehind:
+        'Se rechazó un cambio en un fotograma que ya había dejado: ese fotograma cambió en el servidor mientras tanto, así que el cambio no se guardó.',
+      reloadedSince:
+        'Se rechazó un cambio porque este fotograma había cambiado en el servidor. Ya se ha vuelto a cargar; vuelva a realizar el cambio.',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtúbulos propagados a los fotogramas siguientes: {{count}}',
@@ -2130,7 +2142,7 @@ export default {
         undoRedo:
           'Deshacer y rehacer sobre la geometría y las propiedades de las formas. El historial es por fotograma y se reinicia al cambiar de imagen.',
         saving:
-          'Guardado a petición: el botón Guardar, Ctrl+S, o automáticamente al pasar a otra imagen.',
+          'El guardado es explícito: el botón Guardar o Ctrl+S. Al salir por la ruta de navegación con cambios sin guardar, se pregunta si guardar primero.',
         zoomPan:
           'Zoom en el puntero del ratón, desplazamiento arrastrando y ajuste a la vista con R o 0. Los contornos, los puntos y su resaltado mantienen el mismo tamaño en pantalla a partir de un zoom de 0,7×; más lejos, los contornos se afinan para no tapar una imagen grande mostrada en pequeño. Con cualquier zoom, la imagen se puede desplazar hasta que cualquiera de sus bordes llegue al centro de la vista.',
         polygonManagement:
@@ -2177,7 +2189,7 @@ export default {
       },
       saveNote: 'No hay guardado automático continuo.',
       saveNoteText:
-        'Su trabajo se guarda al pulsar Guardar o Ctrl+S, y en segundo plano al pasar a otra imagen o fotograma. Al pulsar en las migas de pan se navega de inmediato y se guarda en segundo plano, así que pulse antes Ctrl+S si ha hecho cambios importantes. En un vídeo, eliminar una forma con seguimiento y guardar la borra de todos los fotogramas.',
+        'Su trabajo se guarda solo al pulsar Guardar o Ctrl+S, o al elegir «Guardar y salir» cuando la ruta de navegación lo pregunta. Pasar a otro fotograma o imagen no guarda: se descartan los cambios no guardados del fotograma actual. Si el fotograma cambió en el servidor después de abrirlo (terminó un seguimiento u otra persona lo guardó), el guardado se rechaza y se ofrece recargar: sobrescribirlo podría eliminar microtúbulos rastreados en los demás fotogramas. En un vídeo, eliminar una forma rastreada y guardar la elimina de todos los fotogramas.',
       typeSpecific: 'Qué cambia según el tipo de proyecto',
       typeSpecificList: {
         microtubules:
@@ -2448,7 +2460,7 @@ export default {
         lostEdits: {
           symptom: 'Las ediciones han desaparecido',
           cause:
-            'Volver a segmentar reemplaza la segmentación del fotograma, y pulsar en las migas de pan navega antes de que el guardado en segundo plano haya terminado necesariamente. Pulse Ctrl+S antes de salir.',
+            'Pasar a otro fotograma o imagen no guarda, y volver a segmentar reemplaza la segmentación del fotograma. Pulse Ctrl+S antes de continuar. Si un guardado se rechazó porque el fotograma cambió en el servidor, recargue el fotograma y repita el cambio.',
         },
       },
       helpNote: '¿Sigue atascado?',

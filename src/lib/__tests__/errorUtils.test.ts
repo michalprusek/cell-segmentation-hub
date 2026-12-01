@@ -7,6 +7,7 @@ import {
   isAuthError,
   getErrorTranslationKey,
   getLocalizedErrorMessage,
+  isSegmentationStaleError,
 } from '@/lib/errorUtils';
 
 describe('Error Utils', () => {
@@ -687,5 +688,31 @@ describe('Error Utils', () => {
         code: 'DYNAMIC_CODE',
       });
     });
+  });
+});
+
+describe('isSegmentationStaleError', () => {
+  const axiosLike = (status: number, data: unknown) => ({
+    isAxiosError: true,
+    response: { status, data },
+  });
+
+  test('is true for a 409 carrying the SEGMENTATION_STALE code', () => {
+    expect(
+      isSegmentationStaleError(
+        axiosLike(409, { success: false, code: 'SEGMENTATION_STALE' })
+      )
+    ).toBe(true);
+  });
+
+  test('is false for any other 409 and for other statuses', () => {
+    expect(isSegmentationStaleError(axiosLike(409, { code: 'CONFLICT' }))).toBe(
+      false
+    );
+    expect(
+      isSegmentationStaleError(axiosLike(500, { code: 'SEGMENTATION_STALE' }))
+    ).toBe(false);
+    expect(isSegmentationStaleError(new Error('x'))).toBe(false);
+    expect(isSegmentationStaleError(null)).toBe(false);
   });
 });

@@ -1439,7 +1439,16 @@ export class ImageService {
       | 'processing'
       | 'segmented'
       | 'failed',
-    userId?: string
+    userId?: string,
+    /** Replace only these statuses, and only while the stored segmentation is
+     *  this version, in one statement: nothing is written (or announced) when
+     *  either moved since the caller wrote it. */
+    only?: {
+      from: ReadonlyArray<
+        'no_segmentation' | 'queued' | 'processing' | 'segmented' | 'failed'
+      >;
+      segmentationAt: Date;
+    }
   ): Promise<void> {
     let where: Prisma.ImageWhereInput = { id: imageId };
 
@@ -1480,10 +1489,24 @@ export class ImageService {
       throw ApiError.forbidden('Access denied to this project');
     }
 
-    await this.prisma.image.update({
-      where: { id: imageId },
-      data: { segmentationStatus: status },
-    });
+    if (only) {
+      const written = await this.prisma.image.updateMany({
+        where: {
+          id: imageId,
+          segmentationStatus: { in: [...only.from] },
+          segmentation: { updatedAt: only.segmentationAt },
+        },
+        data: { segmentationStatus: status },
+      });
+      if (written.count === 0) {
+        return;
+      }
+    } else {
+      await this.prisma.image.update({
+        where: { id: imageId },
+        data: { segmentationStatus: status },
+      });
+    }
 
     logger.info('Image segmentation status updated', 'ImageService', {
       imageId,

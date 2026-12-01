@@ -12,6 +12,7 @@ import PolygonContextMenu from '../context-menu/PolygonContextMenu';
 import { VertexDragState, EditMode } from '@/pages/segmentation/types';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../../utils/mtTypeTargets';
 import {
   colorFromInstanceId,
   darkenHex,
@@ -106,7 +107,7 @@ interface CanvasPolygonProps {
   /** This polyline's current type-label id (check-marks the active label). */
   currentMtType?: string;
   /** Assign (or clear, with null) the microtubule type for this polyline. */
-  onChangeMtType?: (polygonId: string, mtType: string | null) => void;
+  onChangeMtType?: (polygonId: string, mtType: MtTypeChoice) => void;
   /** Create a new type label (name + colour) and return it for immediate assign. */
   onCreateMtLabel?: (
     name: string,
@@ -560,7 +561,7 @@ const CanvasPolygon = React.memo(
       [onEditPolygon, id]
     );
     const handleChangeMtType = useCallback(
-      (mtType: string | null) => onChangeMtType?.(id, mtType),
+      (mtType: MtTypeChoice) => onChangeMtType?.(id, mtType),
       [onChangeMtType, id]
     );
     const handleChangePartClass = useCallback(

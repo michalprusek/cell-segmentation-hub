@@ -5,6 +5,7 @@ import {
   validationResult,
   body,
   param,
+  query,
   ValidationError,
 } from 'express-validator';
 import { ResponseHelper } from '../../utils/response';
@@ -91,6 +92,20 @@ router.put(
       .optional()
       .isInt({ min: 1 })
       .withMessage('Výška obrázku musí být kladné číslo'),
+    // The precondition: null ("I hold no polygons") or the ISO `updatedAt` the
+    // edit is based on. Absent = no precondition. STRICT ISO 8601: `Date.parse`
+    // normalises an impossible date (Feb 30 → Mar 2), which could then match a
+    // different stored version.
+    body('expectedUpdatedAt')
+      .optional({ values: 'null' })
+      .isString()
+      .bail()
+      .isISO8601({ strict: true, strictSeparator: true })
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601')
+      .bail()
+      // ...WITH a timezone: without one it would be read as server-local time.
+      .matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601'),
   ],
   handleValidation,
   segmentationController.updateSegmentationResults
@@ -227,6 +242,16 @@ router.delete(
       .notEmpty()
       .isLength({ max: 200 })
       .withMessage('trackId musí být neprázdný řetězec'),
+    // The frame the editor shows (see `WatchedFrameVersion`).
+    // ONE scalar UUID: a repeated `?watch=` arrives as an array, which a
+    // per-element UUID check would accept and the controller then drops.
+    query('watch')
+      .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watch musí být jedno UUID')
+      .bail()
+      .isUUID()
+      .withMessage('watch musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.deleteTrack
@@ -276,6 +301,13 @@ router.patch(
       .isString()
       .isLength({ max: 100 })
       .withMessage('mtType musí být řetězec'),
+    body('watchImageId')
+      .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watchImageId musí být jedno UUID')
+      .bail()
+      .isUUID()
+      .withMessage('watchImageId musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.setTrackType

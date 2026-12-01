@@ -41,10 +41,15 @@ avoid delivering the same event twice to a client that is in both rooms.
 | Event                   | Meaning                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------- |
 | `segmentationStatus`    | An image's status changed (`queued` → `processing` → `segmented` / `failed`) |
-| `segmentation-update`   | A richer update for one image                                                |
+| `segmentation-update`   | A richer update for one image; see `refresh` below                           |
 | `segmentationProgress`  | Progress within a running segmentation                                       |
 | `segmentationCompleted` | An image finished successfully                                               |
 | `segmentationFailed`    | An image failed, with the error                                              |
+
+A `segmentation-update` with `refresh: true` says that the stored result of an
+image already announced changed again (neurites were assigned to somas after the
+segmentation). It is not another finished image: reload the image, count
+nothing.
 
 ### Queue
 

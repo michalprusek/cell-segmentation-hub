@@ -313,20 +313,98 @@ current frame — the other frames keep the label.
 
 ## Saving
 
-**There is no continuous autosave.** Saving happens on exactly four occasions:
+**There is no autosave.** Edits reach the server only when you save:
 
-1. **Manually** — the Save button or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
-2. **Switching image or frame** — saved in the background before the editor
-   resets.
-3. **Clicking a breadcrumb** — navigation happens _immediately_ and the save
-   races a 3-second timeout in the background. **A slow save can be dropped
-   here.** If you have substantial edits, press <kbd>Ctrl</kbd>+<kbd>S</kbd>
-   before clicking away.
-4. **Closing or reloading the tab** — the browser's native "unsaved changes"
-   prompt appears. In-app navigation is _not_ guarded by it.
+1. **Manually**: the Save button or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
+2. **When you leave through a breadcrumb** (back to the project, or to the
+   dashboard) with unsaved edits. A dialog asks you to save and leave, leave
+   without saving, or stay. If that save fails, the dialog stays open and says
+   so.
+
+**Moving to another frame or image does not save.** Scrubbing the frame slider,
+the <kbd>←</kbd>/<kbd>→</kbd> keys and the Back/Next buttons all discard the
+current frame's unsaved edits, so save first. Closing or reloading the tab
+raises the browser's own "unsaved changes" prompt.
 
 Everything on a shape is persisted: points, external/internal type, class,
 geometry, sperm part class and instance, track id, name and microtubule type.
+
+### When the frame changed on the server
+
+Every save carries the version of the frame the editor loaded. A frame can
+change on the server after you opened it, for example when a tracking run
+finishes after a resegment, or when someone else saves the same frame. If that
+happened, the save is **refused** and a dialog explains why. It offers two
+choices:
+
+- **Reload frame**: load the frame as the server has it now. Your unsaved edits
+  on this frame are discarded.
+- **Keep editing**: keep your edits on screen for now. They stay unsaved, and
+  saving them is refused the same way until you reload.
+
+The editor also catches the change before you save. When the frame on screen
+is rewritten on the server, for example by your own save that finished after
+you came back to the frame, or by a refresh after a tracking run, the editor
+reloads it if you have no unsaved work. If you have unsaved work (edits, or a
+shape you are drawing or dragging right now), it shows the same dialog instead
+of replacing it. A reload never overwrites your work unless you choose **Reload
+frame**. A reload that finds the frame unchanged says nothing and changes
+nothing. If **Reload frame** fails at first (the server is restarting), the
+editor retries it; the dialog closes when the frame has arrived, and **Keep
+editing** calls it off.
+
+The end of a segmentation reloads the frame once per event. A segmentation that
+fails, finds nothing or is cancelled reloads it too: what is stored for the
+frame is shown, never an empty canvas over it. On a neurite project the frame
+is announced a second time when the automatic soma assignment has changed it.
+An assignment never overwrites what was saved while it was computing: it
+computes once more on the saved state, and gives up if that changes too. The
+automatic one only fills in: a neurite you assigned by hand meanwhile keeps
+your assignment.
+
+You can keep working while a save is in progress. What the save stores is the
+state you saved; an edit or undo made meanwhile stays on screen and stays
+unsaved. Saves of one frame run one at a time: a second save waits for the
+first, then stores what is on screen. If you have moved to another frame, or
+left the editor, by the time its turn comes, it stores what you saved, as it was
+when you saved it. Saves of other frames do not wait. Closing or reloading the
+browser tab while a save has not reached the server asks for confirmation first,
+also after you left the editor. A frame that has not loaded yet is not saved.
+
+A save can rewrite other frames of the video (a renamed or deleted track, or all
+of them when one picture is shared by the whole video). The server therefore
+takes the saves of one video one at a time, in the order they arrive. If a save
+rewrites a frame you have edited meanwhile, the save of that frame is the one
+that is refused, with the dialog above.
+
+A save, track delete or type change that is still in progress when you move to
+another frame is not lost silently. If the server refuses it, a warning says
+that the change to the frame you left was not saved. If you stayed on the frame
+but it was reloaded in the meantime, the warning asks you to make the change
+again.
+
+There is no "save anyway", because on a video that write is destructive. A save
+whose tracked polylines carry the ids from before a tracking run reads the new
+ids' absence as "the user deleted these tracks", and so removes those
+microtubules from **every** frame. That was reproduced on a real backend before
+this check existed: 2 → 0 polylines per frame.
+
+Your own track operations (delete a track, delete it from this frame, set its
+type) do not trigger the refusal. Each reports the version it moved the frame
+to, and the editor follows it. They apply to the microtubules you chose, even if
+you move to another frame while they run: the canvas you moved to is not
+touched, only read again. The same holds for propagating a microtubule, for a
+label you are just creating (**New label…**) and for deleting one. Two things
+need the frame you started them on, and report a failure if you leave it first:
+propagating a selection, until its save is done, and labelling a microtubule
+that is not tracked yet.
+
+The opposite direction is covered as well. A tracking pass never overwrites a
+frame you saved while it was running: that frame is left as you saved it, and
+the video is tracked once more. After three consecutive re-runs that still
+found a frame changing, the pass stops, logs it, and leaves that frame with its
+previous track ids until tracking is next triggered. A re-run that finds frames
+of the video queued or processing waits for them, for up to an hour.
 
 ### Saving a video frame has cross-frame effects
 

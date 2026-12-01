@@ -4,6 +4,8 @@ import {
   buildFrameImageUrl,
   fetchSegmentationPolygonsForCache,
   getCachedSegmentationPolygons,
+  isSameSegmentationVersion,
+  SEGMENTATION_POLYGON_QUERY_OPTIONS,
   segmentationPolygonsQueryKey,
   setCachedSegmentationPolygons,
 } from '../segmentationPolygonCache';
@@ -24,11 +26,133 @@ describe('segmentationPolygonCache', () => {
     mockGet.mockReset();
   });
 
+  // The row version only moves forward, so an older entry can only be a read
+  // that resolved late. It must not replace the newer one: the next visit
+  // would hydrate from it and have its save refused for nothing.
+  describe('the cache entry only moves forward', () => {
+    const V1 = '2026-12-01T10:00:00.000Z';
+    const V2 = '2026-12-01T10:00:00.001Z';
+
+    // Late (a delayed save response), or a row deleted and created again at an
+    // earlier instant? It cannot be told, so neither version is kept and the
+    // next visit asks the server.
+    it('an OLDER write drops the entry instead of replacing or keeping it', () => {
+      const qc = new QueryClient();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      expect(getCachedSegmentationPolygons(qc, 'f')).toBeUndefined();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V1);
+    });
+
+    it('a newer write, and a write without a version, still replace', () => {
+      const qc = new QueryClient();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+      setCachedSegmentationPolygons(qc, 'f', {
+        polygons: null,
+        updatedAt: null,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBeNull();
+    });
+
+    it('a fetch that read before a newer write and resolved after it keeps the newer entry', async () => {
+      const qc = new QueryClient();
+      let deliver: (v: unknown) => void = () => {};
+      mockGet.mockImplementation(() => new Promise(r => (deliver = r)));
+      const fetching = qc.fetchQuery({
+        queryKey: segmentationPolygonsQueryKey('f'),
+        queryFn: () => fetchSegmentationPolygonsForCache('f'),
+        ...SEGMENTATION_POLYGON_QUERY_OPTIONS,
+      });
+      // A save lands while the prefetch is in flight...
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
+      // ...and then the prefetch resolves with what it read before the save.
+      deliver({ polygons: [], imageWidth: 1, imageHeight: 1, updatedAt: V1 });
+      await fetching;
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    /** A prefetch of 'f' under way, with whatever `write` puts in the cache
+     *  before it is answered with `read`. */
+    const prefetchAround = async (
+      qc: QueryClient,
+      write: () => void,
+      read: unknown
+    ) => {
+      let deliver: (v: unknown) => void = () => {};
+      mockGet.mockImplementation(() => new Promise(r => (deliver = r)));
+      const fetching = qc.fetchQuery({
+        queryKey: segmentationPolygonsQueryKey('f'),
+        queryFn: () => fetchSegmentationPolygonsForCache('f'),
+        ...SEGMENTATION_POLYGON_QUERY_OPTIONS,
+      });
+      write();
+      deliver(read);
+      await fetching;
+    };
+
+    it('a prefetch that still saw NO segmentation does not empty a newer entry', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(
+        qc,
+        () =>
+          setCachedSegmentationPolygons(qc, 'f', {
+            polygons: [],
+            updatedAt: V2,
+          }),
+        null
+      );
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    it('a prefetch of a frame nothing else wrote lands, absence included', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(qc, () => {}, null);
+      expect(getCachedSegmentationPolygons(qc, 'f')).toEqual(
+        expect.objectContaining({ polygons: null, updatedAt: null })
+      );
+    });
+
+    // `setQueryData` runs the options the prefetch installed on the entry, so
+    // the rule above must not reach an explicit write.
+    it('an explicit "no segmentation" replaces an entry a prefetch created', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(qc, () => {}, {
+        polygons: [],
+        imageWidth: 1,
+        imageHeight: 1,
+        updatedAt: V1,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V1);
+      setCachedSegmentationPolygons(qc, 'f', {
+        polygons: null,
+        updatedAt: null,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBeNull();
+    });
+
+    it('compares instants, not spellings', () => {
+      expect(
+        isSameSegmentationVersion(
+          '2026-12-01T10:00:00.000Z',
+          '2026-12-01T11:00:00.000+01:00'
+        )
+      ).toBe(true);
+      expect(isSameSegmentationVersion(null, null)).toBe(false);
+    });
+  });
+
   describe('fetchSegmentationPolygonsForCache', () => {
-    it('returns { polygons: null } when apiClient returns null (404 case)', async () => {
+    it('returns a known absence when apiClient returns null (404 case)', async () => {
       mockGet.mockResolvedValue(null);
       const result = await fetchSegmentationPolygonsForCache('frame-1');
-      expect(result).toEqual({ polygons: null });
+      // `updatedAt: null` = "the server has no segmentation for this frame":
+      // the editor sends it as its save precondition, so a frame segmented
+      // meanwhile refuses the save instead of being overwritten.
+      expect(result).toEqual({ polygons: null, updatedAt: null });
+      expect(result.updatedAt).toBeNull();
     });
 
     it('returns { polygons: null } when payload has no polygons field', async () => {
@@ -45,12 +169,14 @@ describe('segmentationPolygonCache', () => {
         polygons,
         imageWidth: 320,
         imageHeight: 240,
+        updatedAt: '2026-11-30T10:00:00.000Z',
       });
       const result = await fetchSegmentationPolygonsForCache('frame-1');
       expect(result).toEqual({
         polygons,
         imageWidth: 320,
         imageHeight: 240,
+        updatedAt: '2026-11-30T10:00:00.000Z',
       });
     });
 

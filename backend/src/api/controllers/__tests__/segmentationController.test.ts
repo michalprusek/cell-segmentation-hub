@@ -3,7 +3,10 @@ import express from 'express';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { MockedFunction } from 'vitest';
 import { segmentationController } from '../segmentationController';
-import { VideoAccessError } from '../../../services/segmentationService';
+import {
+  SegmentationConflictError,
+  VideoAccessError,
+} from '../../../services/segmentationService';
 import { authenticate } from '../../../middleware/auth';
 import { logger } from '../../../utils/logger';
 import { ResponseHelper } from '../../../utils/response';
@@ -114,6 +117,16 @@ describe('SegmentationController', () => {
         return res.status(500).json({ success: false, error: message });
       }
     );
+    (MockedResponseHelper.conflict as Mock).mockImplementation(
+      (
+        res: express.Response,
+        message: string,
+        _context?: string,
+        code = 'CONFLICT'
+      ) => {
+        return res.status(409).json({ success: false, error: message, code });
+      }
+    );
   }
 
   beforeEach(() => {
@@ -169,6 +182,16 @@ describe('SegmentationController', () => {
       '/segmentation/images/:imageId/tracks/:trackId',
       mockAuthMiddleware,
       segmentationController.deleteTrackFromFrame
+    );
+    app.delete(
+      '/segmentation/videos/:videoId/tracks/:trackId',
+      mockAuthMiddleware,
+      segmentationController.deleteTrack
+    );
+    app.patch(
+      '/segmentation/videos/:videoId/tracks/type',
+      mockAuthMiddleware,
+      segmentationController.setTrackType
     );
     app.post(
       '/segmentation/:imageId/assign-neurites',
@@ -275,6 +298,39 @@ describe('SegmentationController', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
+    });
+
+    it('answers 409 with SEGMENTATION_STALE when the save was built on a stale read', async () => {
+      mockMethod('updateSegmentationResults').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+
+      const response = await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({
+          polygons: mockPolygons,
+          expectedUpdatedAt: '2026-11-30T10:00:00.000Z',
+        })
+        .expect(409);
+
+      expect(response.body.code).toBe('SEGMENTATION_STALE');
+    });
+
+    it('passes expectedUpdatedAt through to the service, null included', async () => {
+      const update = mockMethod('updateSegmentationResults');
+      update.mockResolvedValue(mockSegmentationResults);
+
+      await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({ polygons: mockPolygons, expectedUpdatedAt: null })
+        .expect(200);
+      await request(app)
+        .put(`/segmentation/images/${imageId}/results`)
+        .send({ polygons: mockPolygons })
+        .expect(200);
+
+      expect(update.mock.calls[0][5]).toBeNull();
+      expect(update.mock.calls[1][5]).toBeUndefined();
     });
 
     it('should return 400 when polygons are not an array', async () => {
@@ -529,6 +585,52 @@ describe('SegmentationController', () => {
     });
   });
 
+  // The editor's save precondition survives its own track ops only if these
+  // reach the service with the frame it shows — see `WatchedFrameVersion`.
+  describe('track ops carry the watched frame', () => {
+    const videoId = '22222222-2222-4222-8222-222222222222';
+
+    it('deleteTrack passes ?watch= to the service', async () => {
+      const fn = mockMethod('deleteTrackAcrossVideo').mockResolvedValueOnce({
+        framesAffected: 1,
+      });
+      installResponseMocks();
+      await request(app)
+        .delete(`/segmentation/videos/${videoId}/tracks/t1?watch=${imageId}`)
+        .expect(200);
+      expect(fn).toHaveBeenCalledWith(videoId, 't1', mockUser.id, imageId);
+    });
+
+    it('a track op that lost its compare-and-set answers 409 SEGMENTATION_STALE', async () => {
+      mockMethod('deleteTrackAcrossVideo').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+      installResponseMocks();
+      const response = await request(app)
+        .delete(`/segmentation/videos/${videoId}/tracks/t1`)
+        .expect(409);
+      expect(response.body.code).toBe('SEGMENTATION_STALE');
+    });
+
+    it('setTrackType passes body.watchImageId to the service', async () => {
+      const fn = mockMethod('setTrackTypeAcrossVideo').mockResolvedValueOnce({
+        framesAffected: 1,
+      });
+      installResponseMocks();
+      await request(app)
+        .patch(`/segmentation/videos/${videoId}/tracks/type`)
+        .send({ trackIds: ['t1'], mtType: 'x', watchImageId: imageId })
+        .expect(200);
+      expect(fn).toHaveBeenCalledWith(
+        videoId,
+        ['t1'],
+        'x',
+        mockUser.id,
+        imageId
+      );
+    });
+  });
+
   describe('deleteTrackFromFrame', () => {
     const trackId = 'mt_a1b2c3';
 
@@ -620,6 +722,19 @@ describe('SegmentationController', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.error).toContain('no segmentation');
+    });
+
+    // Not a statement about the input: the frame moved under the computation.
+    it('answers 409 SEGMENTATION_STALE when the frame would not hold still', async () => {
+      mockMethod('assignNeuriteSomas').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+      installResponseMocks();
+      const res = await request(app)
+        .post(`/segmentation/${imageId}/assign-neurites`)
+        .send({})
+        .expect(409);
+      expect(res.body.code).toBe('SEGMENTATION_STALE');
     });
   });
 });

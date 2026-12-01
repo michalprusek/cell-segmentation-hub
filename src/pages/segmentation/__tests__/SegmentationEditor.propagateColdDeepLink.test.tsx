@@ -26,7 +26,13 @@
  * canvas/ML import graph.
  */
 import React from 'react';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import {
+  act,
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+} from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -78,7 +84,10 @@ const mockEditor = vi.hoisted(() => ({
   setSelectedPolygonId: vi.fn(),
   setEditMode: vi.fn(),
   getPolygons: vi.fn(() => [] as any[]),
+  adoptTrackIds: vi.fn(),
+  isCanvasAt: vi.fn(() => true),
   updatePolygons: vi.fn(),
+  deletePolygons: vi.fn(),
 }));
 
 const mockProjectData = vi.hoisted(() => ({
@@ -125,6 +134,8 @@ const mockApiClient = vi.hoisted(() => ({
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
   propagateTrackForward: vi.fn().mockResolvedValue(PROPAGATED_TO_FOUR),
   propagateTracksForward: vi.fn(),
+  deleteTrack: vi.fn(),
+  deleteTrackFromFrame: vi.fn(),
 }));
 
 /** The batch endpoint's default answer: every polyline sent changed four
@@ -194,17 +205,21 @@ vi.mock('@/hooks/useDebounce', () => ({
   default: (v: any) => v,
 }));
 
+// Stable, as the real hook's callbacks are: a new `getSignal` per render re-runs
+// the load effect on every render, and with a frame that HAS data each run sets
+// its dimensions again — for ever.
+const stableAbort = vi.hoisted(() => ({
+  getSignal: vi.fn(() => ({ aborted: false })),
+  abortAllOperations: vi.fn(),
+  abortAll: vi.fn(),
+}));
 vi.mock('@/hooks/shared/useAbortController', () => ({
   useAbortController: () => ({
     signal: { aborted: false },
     abort: vi.fn(),
     reset: vi.fn(),
   }),
-  useCoordinatedAbortController: () => ({
-    getSignal: vi.fn(() => ({ aborted: false })),
-    abortAllOperations: vi.fn(),
-    abortAll: vi.fn(),
-  }),
+  useCoordinatedAbortController: () => stableAbort,
 }));
 
 /** The props the editor handed to the (stubbed) editor hook. Captured for the
@@ -219,11 +234,20 @@ vi.mock('../hooks/useEnhancedSegmentationEditor', () => ({
   },
 }));
 
+/** The frames that were read again, in order. One stable function per frame. */
+const reloads = vi.hoisted(() => ({
+  of: {} as Record<string, () => Promise<boolean>>,
+  asked: [] as string[],
+}));
+const stableCleanup = vi.hoisted(() => vi.fn());
 vi.mock('../hooks/useSegmentationReload', () => ({
-  useSegmentationReload: () => ({
+  useSegmentationReload: ({ imageId }: { imageId: string }) => ({
     isReloading: false,
-    reloadSegmentation: vi.fn(),
-    cleanupReloadOperations: vi.fn(),
+    reloadSegmentation: (reloads.of[imageId] ??= async () => {
+      reloads.asked.push(imageId);
+      return true;
+    }),
+    cleanupReloadOperations: stableCleanup,
   }),
 }));
 
@@ -343,13 +367,19 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onPropagateTrack,
     onPropagateSelected,
     onSelectPolygon,
+    onDeleteSelected,
+    onDeleteSelectedFromFrame,
+    multiSelectCount,
   }: {
     polygon: { id: string };
+    multiSelectCount?: number;
     onPropagateTrack?: (polygonId: string) => void;
     onPropagateSelected?: () => void;
+    onDeleteSelected?: () => void;
+    onDeleteSelectedFromFrame?: () => void;
     onSelectPolygon?: (polygonId: string, additive?: boolean) => void;
   }) => (
-    <g>
+    <g data-testid={`polygon-${polygon.id}`} data-selected={multiSelectCount}>
       <text
         data-testid={`propagate-${polygon.id}`}
         onClick={() => onPropagateTrack?.(polygon.id)}
@@ -361,6 +391,14 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
       <text
         data-testid={`propagate-selected-${polygon.id}`}
         onClick={() => onPropagateSelected?.()}
+      />
+      <text
+        data-testid={`delete-selected-${polygon.id}`}
+        onClick={() => onDeleteSelected?.()}
+      />
+      <text
+        data-testid={`delete-selected-frame-${polygon.id}`}
+        onClick={() => onDeleteSelectedFromFrame?.()}
       />
     </g>
   ),
@@ -482,6 +520,7 @@ beforeEach(() => {
   mockVideo.isPlaying = false;
 
   vi.clearAllMocks();
+  reloads.asked = [];
   // `clearAllMocks` keeps implementations, but re-assert the ones this file
   // depends on so a `mockResolvedValue` set by one test cannot leak into the
   // next.
@@ -496,7 +535,9 @@ beforeEach(() => {
   mockEditor.handleSave.mockReset();
   mockEditor.handleSave.mockResolvedValue(true);
   mockT.mockImplementation((key: string) => key);
-  mockGetCached.mockReturnValue(undefined);
+  // The frame has LOADED (what is cold here is the container): one that has not
+  // is not saved, and these tests propagate, which saves first.
+  mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A1' });
 });
 
 afterEach(() => {
@@ -1334,4 +1375,339 @@ describe('propagate that changes nothing', () => {
     expect((await toasts()).info).not.toHaveBeenCalled();
     expect(mockApiClient.propagateTrackForward).not.toHaveBeenCalled();
   });
+});
+
+// Polygon ids are per-frame ordinals (`polyline_1` is another microtubule on
+// every frame) and these operations await the server, during which the user can
+// step to another frame. Whatever an id means THEN is not what was asked.
+describe('an operation the user walked away from', () => {
+  const A = () => [
+    polyline({ id: 'poly-1', trackId: 'track-a1' }),
+    polyline({ id: 'poly-2', trackId: 'track-a2' }),
+    polyline({ id: 'poly-3', trackId: undefined }),
+  ];
+  /** The same ids on the next frame, worn by other microtubules. */
+  const B = () => [
+    polyline({ id: 'poly-1', trackId: 'track-b1' }),
+    polyline({ id: 'poly-2', trackId: 'track-b2' }),
+    polyline({ id: 'poly-3', trackId: 'track-b3' }),
+  ];
+  const drain = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+  const stepTo = (view: ReturnType<typeof render>, client: QueryClient) => {
+    setPolygons(B());
+    mockParams.imageId = 'img-2';
+    mockProjectData.images = [
+      COLD_DEEP_LINK_FRAME,
+      { ...COLD_DEEP_LINK_FRAME, id: 'img-2', frameIndex: 8 },
+    ];
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+  };
+  const open = () => {
+    const client = new QueryClient();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    return { view, walkAway: () => stepTo(view, client) };
+  };
+  const held = (route: ReturnType<typeof vi.fn>) => {
+    const answers: Array<(v: unknown) => void> = [];
+    route.mockReset();
+    route.mockImplementation(() => new Promise(r => answers.push(r)));
+    return answers;
+  };
+  const select = (...ids: string[]) =>
+    ids.forEach(id =>
+      fireEvent.click(screen.getByTestId(`shift-select-${id}`))
+    );
+
+  // This one deleted, on the server and from EVERY frame, microtubules the user
+  // had never selected: ids 2..n were looked up when their turn came.
+  it.each([
+    ['from every frame', 'delete-selected-poly-1', 'deleteTrack', 1],
+    [
+      'from this frame',
+      'delete-selected-frame-poly-1',
+      'deleteTrackFromFrame',
+      1,
+    ],
+  ] as const)(
+    'a bulk delete %s deletes the tracks that were selected, not their namesakes',
+    async (_scope, button, route, trackArg) => {
+      const answers = held(mockApiClient[route]);
+      setPolygons(A());
+      const { walkAway } = open();
+      select('poly-1', 'poly-2', 'poly-3');
+      fireEvent.click(screen.getByTestId(button));
+      await drain();
+      expect(mockApiClient[route]).toHaveBeenCalledTimes(1);
+      // The untracked one has no other frame: it goes at once, from this frame.
+      expect(mockEditor.deletePolygons).toHaveBeenCalledWith(['poly-3']);
+
+      walkAway();
+      mockEditor.deletePolygons.mockClear();
+      mockEditor.handleDeletePolygon.mockClear();
+      mockEditor.updatePolygons.mockClear();
+      answers[0]({ framesAffected: 2, removed: 1 });
+      await drain();
+      answers[1]?.({ framesAffected: 2, removed: 1 });
+      await drain();
+
+      expect(
+        mockApiClient[route].mock.calls.map((c: unknown[]) => c[trackArg])
+      ).toEqual(['track-a1', 'track-a2']);
+      expect(mockEditor.handleDeletePolygon).not.toHaveBeenCalled();
+      expect(mockEditor.deletePolygons).not.toHaveBeenCalled();
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a bulk delete asks the server about every track and reports it once', async () => {
+    const answers = held(mockApiClient.deleteTrack);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('delete-selected-poly-1'));
+    await drain();
+    answers[0]({ framesAffected: 2 });
+    await drain();
+    answers[1]({ framesAffected: 2 });
+    await drain();
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith(
+      'segmentation.trackOps.deleteManyTrackSuccess'
+    );
+    expect(mockEditor.handleDeletePolygon.mock.calls).toEqual([
+      ['poly-1', { silent: true }],
+      ['poly-2', { silent: true }],
+    ]);
+  });
+
+  it('a propagate gives its trackId to no polygon of another frame', async () => {
+    const answers = held(mockApiClient.propagateTrackForward);
+    setPolygons([polyline({ id: 'poly-1', trackId: undefined })]);
+    const { walkAway } = open();
+    fireEvent.click(screen.getByTestId('propagate-poly-1'));
+    await drain();
+    walkAway();
+    answers[0](PROPAGATED_TO_FOUR);
+    await drain();
+    expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+  });
+
+  // The selection and the polygons were read AFTER the save it waits for, the
+  // frame it starts from before: another frame's microtubules went over the
+  // following ones, under a success toast.
+  it('a bulk propagate sends what was selected, from the frame it was selected on', async () => {
+    let saved: (v: boolean) => void = () => {};
+    mockEditor.handleSave.mockReset();
+    mockEditor.handleSave.mockImplementation(
+      () => new Promise<boolean>(r => (saved = r))
+    );
+    setPolygons(A());
+    const { walkAway } = open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    walkAway();
+    select('poly-1', 'poly-2'); // on the other frame now
+    saved(true);
+    await drain();
+    expect(mockApiClient.propagateTracksForward).not.toHaveBeenCalled();
+    const { toast } = await import('sonner');
+    expect(toast.error).toHaveBeenCalledWith(
+      'segmentation.trackOps.propagateFailed'
+    );
+  });
+
+  it('a bulk propagate is not changed by selecting something else during its save', async () => {
+    let saved: (v: boolean) => void = () => {};
+    mockEditor.handleSave.mockReset();
+    mockEditor.handleSave.mockImplementation(
+      () => new Promise<boolean>(r => (saved = r))
+    );
+    setPolygons([
+      polyline({ id: 'poly-1', trackId: 'track-a1' }),
+      polyline({ id: 'poly-2', trackId: 'track-a2' }),
+      polyline({ id: 'poly-3', trackId: 'track-a3' }),
+    ]);
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    select('poly-1', 'poly-3'); // toggles 1 off, 3 on
+    saved(true);
+    await drain();
+    expect(
+      mockApiClient.propagateTracksForward.mock.calls[0][2].map(
+        (p: { trackId: string }) => p.trackId
+      )
+    ).toEqual(['track-a1', 'track-a2']);
+  });
+
+  // The frame stepped to is one of those just rewritten: without being read
+  // again it stays stale, and what is edited there can never be saved.
+  it.each([
+    ['propagate-poly-1', 'propagateTrackForward', PROPAGATED_TO_FOUR],
+    [
+      'propagate-selected-poly-1',
+      'propagateTracksForward',
+      [PROPAGATED_TO_FOUR],
+    ],
+  ] as const)(
+    'the frame on screen when a propagate (%s) lands is read again',
+    async (button, route, answer) => {
+      const answers = held(mockApiClient[route]);
+      setPolygons([polyline({ id: 'poly-1', trackId: 'track-a1' })]);
+      const { walkAway } = open();
+      select('poly-1');
+      fireEvent.click(screen.getByTestId(button));
+      await drain();
+      walkAway();
+      reloads.asked = [];
+      answers[0](answer);
+      await drain();
+      expect(reloads.asked).toEqual(['img-2']);
+    }
+  );
+
+  // Removed from the server's frame both, so from the canvas both, at once: each
+  // local delete starts from the polygons as last rendered.
+  it('a track that is on the frame twice leaves the canvas twice', async () => {
+    const answers = held(mockApiClient.deleteTrack);
+    setPolygons([
+      polyline({ id: 'poly-1', trackId: 'track-a1' }),
+      polyline({ id: 'poly-2', trackId: 'track-a1' }),
+      polyline({ id: 'poly-3', trackId: 'track-a3' }),
+    ]);
+    open();
+    select('poly-1', 'poly-3');
+    fireEvent.click(screen.getByTestId('delete-selected-poly-1'));
+    await drain();
+    mockEditor.deletePolygons.mockClear();
+    answers[0]({ framesAffected: 1 });
+    await drain();
+    expect(mockEditor.deletePolygons).toHaveBeenCalledTimes(1);
+    expect(mockEditor.deletePolygons).toHaveBeenCalledWith(
+      ['poly-1', 'poly-2'],
+      { silent: true }
+    );
+  });
+
+  const selectedCount = () =>
+    Number(screen.getByTestId('polygon-poly-1').dataset.selected);
+
+  // Selected on the frame stepped to meanwhile: not the selection that was sent.
+  it('a bulk propagate that lands elsewhere leaves the selection there alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    const { walkAway } = open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    walkAway();
+    select('poly-1', 'poly-2');
+    expect(selectedCount()).toBe(2);
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(2);
+  });
+
+  // Selected since, for something else.
+  it('one that lands where it was made leaves a newer selection alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    select('poly-1', 'poly-3'); // poly-1 off, poly-3 on: again two
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(2);
+  });
+
+  it('one that lands where it was made leaves a grown selection alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    select('poly-3');
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(3);
+  });
+
+  it('one that lands where it was made clears it', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    expect(selectedCount()).toBe(2);
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(0);
+  });
+
+  it.each([
+    ['propagate-poly-1', 'propagateTrackForward', PROPAGATED_TO_FOUR],
+    [
+      'propagate-selected-poly-1',
+      'propagateTracksForward',
+      [PROPAGATED_TO_FOUR],
+    ],
+  ] as const)(
+    'the frame a propagate (%s) was made on is not',
+    async (button, route, answer) => {
+      const answers = held(mockApiClient[route]);
+      setPolygons([polyline({ id: 'poly-1', trackId: 'track-a1' })]);
+      open();
+      select('poly-1');
+      fireEvent.click(screen.getByTestId(button));
+      await drain();
+      reloads.asked = [];
+      answers[0](answer);
+      await drain();
+      expect(reloads.asked).toEqual([]);
+    }
+  );
+
+  it.each(['answered', 'unanswered'])(
+    'a bulk propagate that is %s later gives no id to another frame',
+    async how => {
+      let resolve: (v: unknown) => void = () => {};
+      let reject: (e: unknown) => void = () => {};
+      mockApiClient.propagateTracksForward.mockReset();
+      mockApiClient.propagateTracksForward.mockImplementation(
+        () =>
+          new Promise((res, rej) => {
+            resolve = res;
+            reject = rej;
+          })
+      );
+      setPolygons([polyline({ id: 'poly-1', trackId: undefined })]);
+      const { walkAway } = open();
+      select('poly-1');
+      fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+      await drain();
+      expect(mockApiClient.propagateTracksForward).toHaveBeenCalledTimes(1);
+      walkAway();
+      if (how === 'answered') resolve([PROPAGATED_TO_FOUR]);
+      else reject({ response: { status: 502 } });
+      await drain();
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    }
+  );
 });

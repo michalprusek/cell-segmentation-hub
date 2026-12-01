@@ -151,13 +151,104 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     expect(toastMock.success).toHaveBeenCalledTimes(1);
   });
 
+  // A track op the server refused because the frame moved (409
+  // SEGMENTATION_STALE) is the same situation as a stale save: the editor
+  // offers the reload, instead of a generic "delete failed" the user would
+  // just retry.
+  it('a stale refusal goes to onStale, not to the generic failure toast', async () => {
+    const stale = {
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+    };
+    apiMock.deleteTrack.mockRejectedValue(stale);
+    const onStale = vi.fn();
+    const { result } = setup({ onStale });
+
+    await act(async () => {
+      await result.current.deleteWholeTrack('poly-1');
+    });
+
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(removeLocally).not.toHaveBeenCalled();
+  });
+
+  // The refusal can come back after the user moved on. The editor decides
+  // between the dialog and a warning, so it is told the frame and the visit
+  // the op was MADE in — not the ones current when the answer lands.
+  it.each([
+    ['whole track', 'deleteTrack', 'deleteWholeTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+  ] as const)(
+    'a stale refusal (%s) reports the frame and visit the op started in',
+    async (_scope, route, handler) => {
+      let visit = 7;
+      let refuse: (e: unknown) => void = () => {};
+      apiMock[route].mockImplementation(
+        () => new Promise((_, reject) => (refuse = reject))
+      );
+      const onStale = vi.fn();
+      const { result } = setup({ onStale, getVisit: () => visit });
+
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      visit = 8; // the user moved on while the request was in flight
+      await act(async () => {
+        refuse({
+          isAxiosError: true,
+          response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+        });
+        await pending;
+      });
+
+      expect(onStale).toHaveBeenCalledWith('img-5', 7);
+    }
+  );
+
+  it('both scopes hand the frame version report to onFrameVersion', async () => {
+    const report = { imageId: 'img-5', before: 'A', after: 'B' };
+    const onFrameVersion = vi.fn();
+    apiMock.deleteTrack.mockResolvedValue({
+      framesAffected: 2,
+      watchedFrame: report,
+    });
+    apiMock.deleteTrackFromFrame.mockResolvedValue({
+      removed: 1,
+      watchedFrame: report,
+    });
+    const { result } = setup({ onFrameVersion });
+
+    await act(async () => {
+      await result.current.deleteWholeTrack('poly-1');
+    });
+    // The whole-track route is asked about the frame on screen.
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
+    await act(async () => {
+      await result.current.deleteFromCurrentFrame('poly-1');
+    });
+    expect(onFrameVersion).toHaveBeenCalledTimes(2);
+    expect(onFrameVersion).toHaveBeenCalledWith(report);
+  });
+
   it('"all frames" calls the video-scoped route and never the frame one', async () => {
     const { result } = setup();
     await act(async () => {
       await result.current.deleteWholeTrack('poly-1');
     });
 
-    expect(apiMock.deleteTrack).toHaveBeenCalledWith('vid-1', 'mt_a1b2c3');
+    // Asked about the frame on screen, so the editor's save precondition can
+    // follow the write it is about to mirror locally.
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
     expect(apiMock.deleteTrackFromFrame).not.toHaveBeenCalled();
     expect(removeLocally).toHaveBeenCalledWith('poly-1', { silent: true });
   });
@@ -182,7 +273,11 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     await act(async () => {
       result.current.scopeDialog.onDeleteTrack();
     });
-    expect(apiMock.deleteTrack).toHaveBeenCalledWith('vid-1', 'mt_a1b2c3');
+    expect(apiMock.deleteTrack).toHaveBeenCalledWith(
+      'vid-1',
+      'mt_a1b2c3',
+      'img-5'
+    );
   });
 
   it('survives a reload that re-ids the polygon while the dialog is open', async () => {
@@ -217,6 +312,334 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
     expect(apiMock.deleteTrack).not.toHaveBeenCalled();
     expect(removeLocally).toHaveBeenCalledWith('poly-2');
   });
+});
+
+// A whole-track delete rewrites hundreds of frames and answers seconds later.
+// By then the canvas can show another frame, or this one loaded again.
+describe('useDeleteTrackScope — an answer that arrives after the user moved on', () => {
+  const REPORT = { imageId: 'img-5', before: 'A1', after: 'A2' };
+  const held = (route: 'deleteTrack' | 'deleteTrackFromFrame') => {
+    const answers: Array<() => void> = [];
+    apiMock[route].mockImplementation(
+      () =>
+        new Promise(resolve =>
+          answers.push(() =>
+            resolve({ framesAffected: 2, removed: 1, watchedFrame: REPORT })
+          )
+        )
+    );
+    return answers;
+  };
+  const SCOPES = [
+    ['whole track', 'deleteTrack', 'deleteWholeTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+  ] as const;
+
+  // Polygon ids are per frame (`polyline_1` is a DIFFERENT microtubule on every
+  // frame). Falling back to the id from the old frame removed whatever wears it
+  // on the new one, and the next save deleted THAT track from the whole video.
+  it.each(SCOPES)(
+    '%s: removes nothing from a canvas that is no longer the one it was asked on',
+    async (_scope, route, handler) => {
+      const answers = held(route);
+      let visit = 7;
+      const onFrameVersion = vi.fn();
+      const onMovedOn = vi.fn();
+      const { result } = setup({
+        getVisit: () => visit,
+        onFrameVersion,
+        onMovedOn,
+      });
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      visit = 8;
+      polygons = [
+        { ...TRACKED, trackId: 'mt_innocent' }, // wears the same polygon id
+        { ...TRACKED, id: 'poly-9' }, // and the track itself, not removed yet
+      ];
+      await act(async () => {
+        answers[0]();
+        await pending;
+      });
+
+      expect(removeLocally).not.toHaveBeenCalled();
+      // Nothing mirrored, so the version must not move either: a save would
+      // then put the track back, unrefused.
+      expect(onFrameVersion).not.toHaveBeenCalled();
+      expect(onServerMutation).toHaveBeenCalled();
+      expect(onMovedOn).toHaveBeenCalledTimes(1);
+      // The caches are evicted before the canvas is checked against the server.
+      expect(onServerMutation.mock.invocationCallOrder[0]).toBeLessThan(
+        onMovedOn.mock.invocationCallOrder[0]
+      );
+    }
+  );
+
+  it.each(SCOPES)(
+    '%s: a track that is already gone from the canvas takes no other polygon with it',
+    async (_scope, route, handler) => {
+      const answers = held(route);
+      const onMovedOn = vi.fn();
+      const { result } = setup({ getVisit: () => 7, onMovedOn });
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      polygons = [{ ...TRACKED, trackId: 'mt_innocent' }];
+      await act(async () => {
+        answers[0]();
+        await pending;
+      });
+      expect(removeLocally).not.toHaveBeenCalled();
+      expect(onMovedOn).not.toHaveBeenCalled();
+    }
+  );
+
+  // The requests of a batch go out one after another; the second one is still
+  // about the frame and visit the user confirmed it on.
+  it.each([
+    ['whole track', 'deleteTrack', 'onDeleteTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'onDeleteFrame'],
+  ] as const)(
+    '%s: every request of a batch belongs to the visit it was confirmed in',
+    async (_scope, route, button) => {
+      const SECOND = { ...TRACKED, id: 'poly-3', trackId: 'mt_second' };
+      polygons = [TRACKED, SECOND];
+      let visit = 7;
+      const answers: Array<{
+        ok: () => void;
+        refuse: () => void;
+      }> = [];
+      apiMock[route].mockImplementation(
+        () =>
+          new Promise((resolve, reject) =>
+            answers.push({
+              ok: () => resolve({ framesAffected: 1, removed: 1 }),
+              refuse: () =>
+                reject({
+                  isAxiosError: true,
+                  response: {
+                    status: 409,
+                    data: { code: 'SEGMENTATION_STALE' },
+                  },
+                }),
+            })
+          )
+      );
+      const onStale = vi.fn();
+      const { result } = setup({ onStale, getVisit: () => visit });
+      act(() => {
+        result.current.requestDeleteMany(['poly-1', 'poly-3']);
+      });
+      act(() => {
+        result.current.scopeDialog[button]();
+      });
+      visit = 9; // away and back while the first request is in flight
+      await act(async () => answers[0].ok());
+      await act(async () => answers[1].refuse());
+      expect(onStale).toHaveBeenCalledWith('img-5', 7);
+    }
+  );
+});
+
+// Each check reads the frame again and can ask about unsaved work there: once
+// per answer, a bulk delete of 80 asked 80 times.
+it.each([
+  ['whole track', 'deleteTrack', 'onDeleteTrack'],
+  ['this frame', 'deleteTrackFromFrame', 'onDeleteFrame'],
+] as const)(
+  '%s: a batch the user moved on from checks the frame once, at its end',
+  async (_scope, route, button) => {
+    polygons = [1, 2, 3].map(i => ({
+      ...TRACKED,
+      id: `poly-${i}`,
+      trackId: `mt_${i}`,
+    }));
+    let visit = 7;
+    const answers: Array<() => void> = [];
+    apiMock[route].mockImplementation(
+      () =>
+        new Promise(resolve =>
+          answers.push(() => resolve({ framesAffected: 1, removed: 1 }))
+        )
+    );
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => visit, onMovedOn });
+    act(() => {
+      result.current.requestDeleteMany(['poly-1', 'poly-2', 'poly-3']);
+    });
+    act(() => {
+      result.current.scopeDialog[button]();
+    });
+    visit = 8;
+    await act(async () => answers[0]());
+    await act(async () => answers[1]());
+    expect(onMovedOn).not.toHaveBeenCalled();
+    await act(async () => answers[2]());
+    expect(onMovedOn).toHaveBeenCalledTimes(1);
+  }
+);
+
+// The arrow keys step frames behind the dialog. "This frame only" would then
+// take the microtubule from the frame stepped to, not from the one it was asked
+// about; the question is over with the frame.
+it.each([
+  ['a single one', ['poly-1']],
+  ['several', ['poly-1', 'poly-8']],
+])('the scope question (%s) closes when the frame changes', (_what, ids) => {
+  polygons = [TRACKED, { ...TRACKED, id: 'poly-8', trackId: 'mt_other' }];
+  const { result, rerender } = renderHook(
+    ({ imageId }: { imageId: string }) =>
+      useDeleteTrackScope({
+        projectType: 'microtubules',
+        videoId: 'vid-1',
+        imageId,
+        getPolygons: () => polygons as never,
+        removeLocally,
+        onServerMutation,
+      } as never),
+    { initialProps: { imageId: 'img-5' } }
+  );
+  act(() => {
+    result.current.requestDeleteMany(ids);
+  });
+  rerender({ imageId: 'img-5' });
+  expect(result.current.scopeDialog.open).toBe(true);
+  const { onDeleteFrame } = result.current.scopeDialog;
+  rerender({ imageId: 'img-6' });
+  expect(result.current.scopeDialog.open).toBe(false);
+  // A click on its way while it closes deletes nothing either.
+  act(() => {
+    result.current.scopeDialog.onDeleteFrame();
+    onDeleteFrame();
+  });
+  expect(apiMock.deleteTrackFromFrame).not.toHaveBeenCalled();
+});
+
+// Two polylines of one track are one delete: the second request would find
+// nothing, and count as another microtubule in the toast.
+it('a selection that holds a track twice sends one request for it', async () => {
+  polygons = [
+    TRACKED,
+    { ...TRACKED, id: 'poly-9' },
+    { ...TRACKED, id: 'poly-8', trackId: 'mt_other' },
+    UNTRACKED,
+  ];
+  const { result } = setup({ removeManyLocally: vi.fn() });
+  let unclaimed: string[] = [];
+  await act(async () => {
+    unclaimed = result.current.deleteMany(
+      ['poly-1', 'poly-9', 'poly-8', 'poly-2'],
+      'track'
+    );
+  });
+  expect(apiMock.deleteTrack.mock.calls.map(c => c[1])).toEqual([
+    TRACKED.trackId,
+    'mt_other',
+  ]);
+  expect(unclaimed).toEqual(['poly-2']);
+  expect(toastMock.success).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    result.current.requestDeleteMany(['poly-1', 'poly-9', 'poly-8']);
+  });
+  expect(result.current.scopeDialog.count).toBe(2);
+});
+
+// The server removes every polyline of the track from the frame. One left on
+// the canvas goes back there with the next save.
+it.each([
+  ['whole track', 'deleteWholeTrack'],
+  ['this frame', 'deleteFromCurrentFrame'],
+] as const)(
+  '%s: a track that is on the frame twice is removed twice, in one update',
+  async (_scope, run) => {
+    polygons = [TRACKED, { ...TRACKED, id: 'poly-9' }, UNTRACKED];
+    const removeManyLocally = vi.fn();
+    const { result } = setup({ removeManyLocally });
+    await act(async () => {
+      await result.current[run]('poly-1');
+    });
+    expect(removeManyLocally).toHaveBeenCalledTimes(1);
+    expect(removeManyLocally).toHaveBeenCalledWith(['poly-1', 'poly-9']);
+    expect(removeLocally).not.toHaveBeenCalled();
+  }
+);
+
+// The answer can be lost and the delete done. The frame on screen is read again;
+// the cache is kept, because in an outage every evicted frame would open empty
+// and refuse what is drawn there. An answer that refused it wrote nothing.
+const LOST = new Error('Network Error');
+const REJECTED = { isAxiosError: true, response: { status: 400 } };
+// From a proxy, after the backend did it.
+const GATEWAY = { isAxiosError: true, response: { status: 502 } };
+it.each([
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', LOST, 1],
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', GATEWAY, 1],
+  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', LOST, 1],
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', REJECTED, 0],
+  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', REJECTED, 0],
+] as const)(
+  '%s: after a failure (%#) the frame is read again if it may have happened',
+  async (_scope, route, run, error, checks) => {
+    apiMock[route].mockRejectedValue(error);
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => 7, onMovedOn });
+    await act(async () => {
+      await result.current[run]('poly-1');
+    });
+    expect(onMovedOn).toHaveBeenCalledTimes(checks);
+    expect(onServerMutation).not.toHaveBeenCalled();
+    expect(removeLocally).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each([
+  ['whole track', 'deleteTrack', 'track', LOST, 1],
+  ['whole track', 'deleteTrack', 'track', GATEWAY, 1],
+  ['this frame', 'deleteTrackFromFrame', 'frame', LOST, 1],
+  ['whole track', 'deleteTrack', 'track', REJECTED, 0],
+  ['this frame', 'deleteTrackFromFrame', 'frame', REJECTED, 0],
+] as const)(
+  '%s: a batch that failed in part (%#) reads the frame again at most once',
+  async (_scope, route, scope, error, checks) => {
+    polygons = [1, 2, 3].map(i => ({
+      ...TRACKED,
+      id: `poly-${i}`,
+      trackId: `mt_${i}`,
+    }));
+    apiMock[route]
+      .mockResolvedValueOnce({ framesAffected: 1, removed: 1 })
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ framesAffected: 1, removed: 1 });
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => 7, onMovedOn });
+    await act(async () => {
+      result.current.deleteMany(['poly-1', 'poly-2', 'poly-3'], scope);
+    });
+    expect(apiMock[route]).toHaveBeenCalledTimes(3);
+    expect(onMovedOn).toHaveBeenCalledTimes(checks);
+    expect(onServerMutation).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('a batch on the frame still on screen checks nothing: it mirrored each answer', async () => {
+  polygons = [1, 2].map(i => ({
+    ...TRACKED,
+    id: `poly-${i}`,
+    trackId: `mt_${i}`,
+  }));
+  apiMock.deleteTrack.mockResolvedValue({ framesAffected: 1 });
+  const onMovedOn = vi.fn();
+  const { result } = setup({ getVisit: () => 7, onMovedOn });
+  await act(async () => {
+    result.current.deleteMany(['poly-1', 'poly-2'], 'track');
+  });
+  expect(apiMock.deleteTrack).toHaveBeenCalledTimes(2);
+  expect(onMovedOn).not.toHaveBeenCalled();
 });
 
 describe('useDeleteTrackScope — a failed request keeps the polygon', () => {
