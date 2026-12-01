@@ -229,6 +229,16 @@ describe('Segmentation Routes', () => {
         .expect(400);
     });
 
+    it('reports a non-ISO expectedUpdatedAt with the field message, once', async () => {
+      const response = await request(app)
+        .put(`/api/segmentation/images/${validImageId}/results`)
+        .send({ polygons: validPolygons, expectedUpdatedAt: 'yesterday' })
+        .expect(400);
+      const messages = JSON.stringify(response.body.errors);
+      expect(messages).toContain('expectedUpdatedAt');
+      expect(messages).not.toContain('Invalid value');
+    });
+
     it.each([
       ['a server timestamp', '2026-11-30T23:00:17.179Z'],
       ['null ("I hold no polygons")', null],

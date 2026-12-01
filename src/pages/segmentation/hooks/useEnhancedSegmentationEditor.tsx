@@ -630,9 +630,11 @@ export const useEnhancedSegmentationEditor = ({
   // not enough: A → B → back to A is the same id but a different visit, whose
   // unsaved state a save from the first visit must not touch.
   const visitRef = useRef(0);
+  // A reload of the same frame (reloadNonce) re-seeds the history too, so it
+  // starts a new visit as well.
   useEffect(() => {
     visitRef.current += 1;
-  }, [imageId]);
+  }, [imageId, reloadNonce]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     if (!onSave || !hasUnsavedChanges) {

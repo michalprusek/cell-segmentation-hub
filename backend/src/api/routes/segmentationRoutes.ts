@@ -101,6 +101,8 @@ router.put(
       .isString()
       .bail()
       .isISO8601({ strict: true, strictSeparator: true })
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601')
+      .bail()
       // ...WITH a timezone: without one it would be read as server-local time.
       .matches(/(?:Z|[+-]\d{2}:\d{2})$/)
       .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601'),

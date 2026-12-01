@@ -832,6 +832,8 @@ export default {
       body: 'Po otevření byl aktualizován – například doběhlo trackování nebo ho uložil někdo jiný. Uložením vaší verze byste tuto změnu přepsali, proto se nic neuložilo. Načtěte snímek znovu a pokračujte z jeho aktuálního stavu; neuložené úpravy tohoto snímku se zahodí.',
       reload: 'Načíst snímek znovu',
       keepEditing: 'Pokračovat v úpravách',
+      leftBehind:
+        'Uložení snímku, ze kterého jste už odešli, bylo odmítnuto: snímek se mezitím na serveru změnil, takže úpravy na něm provedené se neuložily.',
     },
     trackOps: {
       propagateSelectedSuccess:

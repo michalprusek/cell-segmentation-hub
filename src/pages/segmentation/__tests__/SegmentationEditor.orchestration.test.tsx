@@ -197,13 +197,26 @@ vi.mock('../hooks/useEnhancedSegmentationEditor', () => ({
 /** Stable across renders so assertions can count calls. */
 const mockReloadSegmentation = vi.hoisted(() => vi.fn());
 const mockCleanupReload = vi.hoisted(() => vi.fn());
+/** The editor's reload callback, so a test can land a reload by hand. */
+const capturedReloadOptions = vi.hoisted(() => ({
+  current: null as null | {
+    onPolygonsLoaded: (
+      polygons: unknown[] | null,
+      version?: string | null,
+      forImageId?: string
+    ) => void;
+  },
+}));
 
 vi.mock('../hooks/useSegmentationReload', () => ({
-  useSegmentationReload: () => ({
-    isReloading: false,
-    reloadSegmentation: mockReloadSegmentation,
-    cleanupReloadOperations: mockCleanupReload,
-  }),
+  useSegmentationReload: (options: typeof capturedReloadOptions.current) => {
+    capturedReloadOptions.current = options;
+    return {
+      isReloading: false,
+      reloadSegmentation: mockReloadSegmentation,
+      cleanupReloadOperations: mockCleanupReload,
+    };
+  },
 }));
 
 vi.mock('../hooks/useVideoFrames', () => ({
@@ -794,6 +807,157 @@ describe('SegmentationEditor onSave contract', () => {
     expect(last?.[4]).toEqual(
       expect.objectContaining({ expectedUpdatedAt: 'A1' })
     );
+  });
+
+  /** Two segmented frames, a save of img-1 left pending, and a way to move
+   *  between frames while it is in flight. */
+  const pendingSaveScenario = async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame one',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'frame two',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A1' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await act(async () => {});
+    let settle: {
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    } = {
+      resolve: () => {},
+      reject: () => {},
+    };
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        })
+    );
+    const saving = capturedEditorProps.current
+      .onSave([], 'img-1', { width: 100, height: 100 }, undefined)
+      .catch(() => undefined);
+    const goTo = async (id: string) => {
+      mockParams.imageId = id;
+      view.rerender(tree());
+      await act(async () => {});
+    };
+    return { settle: () => settle, saving, goTo, queryClient };
+  };
+
+  // Refused after the user moved on: the dialog belongs to a frame that is no
+  // longer on screen, so it would never show — and the edits, discarded by the
+  // frame switch, would be lost without a word. Say so instead.
+  it('a refused save of a frame the user already left warns instead of failing silently', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await act(async () => {
+      settle().reject({
+        isAxiosError: true,
+        response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
+      });
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.leftBehind'
+    );
+    expect(
+      screen.queryByText('segmentation.staleSave.title')
+    ).not.toBeInTheDocument();
+  });
+
+  // A → B → A while the save is in flight: the later visit was loaded at the
+  // OLD version. It must catch up (reload, as it has no unsaved edits) rather
+  // than keep showing content without the save's edits.
+  it('a save landing in a later visit to the same frame refreshes that visit', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await goTo('img-1');
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+  });
+
+  // Same, but the later visit already has edits of its own: repainting would
+  // throw them away, so it gets the reload dialog now instead of a refusal at
+  // its next save.
+  it('a save landing in a dirty later visit asks before reloading', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    await goTo('img-1');
+    mockEditor.hasUnsavedChanges = true;
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('segmentation.staleSave.title')
+    ).toBeInTheDocument();
+  });
+
+  // A reload of the same frame lands while the save is in flight: the canvas
+  // now holds the reloaded state (and maybe edits made on it). The save's
+  // response must not be stamped over it; the frame catches up instead.
+  it('a save that resolves after a reload of the frame refreshes it instead of re-seeding', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded([], 'A1', 'img-1');
+    });
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+  });
+
+  // The save propagated a rename onto the frame now on screen: its baseline is
+  // stale, and its next save would be refused for the user's own change.
+  it('a save that propagated onto the frame on screen refreshes that frame', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: 'A2',
+        propagated: { frameIds: ['img-2'] },
+      });
+      await saving;
+    });
+    expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
   });
 
   it('keeping editing cancels a pending reload retry', async () => {

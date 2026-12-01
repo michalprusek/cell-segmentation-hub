@@ -833,6 +833,8 @@ export default {
       body: 'It was updated after you opened it — for example a tracking run finished, or someone else saved it. Saving your version would overwrite that change, so nothing was saved. Reload the frame to continue from its current state; your unsaved edits on this frame will be discarded.',
       reload: 'Reload frame',
       keepEditing: 'Keep editing',
+      leftBehind:
+        'A save of a frame you had already left was refused: that frame changed on the server in the meantime, so the edits made on it were not saved.',
     },
     trackOps: {
       propagateSelectedSuccess:

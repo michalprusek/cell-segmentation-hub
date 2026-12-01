@@ -1147,6 +1147,45 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
+    // A reload of the SAME frame (resegment over WebSocket) re-seeds history:
+    // a save that started before it must not mark the reloaded state saved.
+    it('a save that resolves after a reload of the frame leaves the new edits flagged', async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const propsAt = (nonce: number, polys: Polygon[]) => ({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: 'frameA',
+        polygonsImageId: 'frameA',
+        reloadNonce: nonce,
+        initialPolygons: polys,
+      });
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        { initialProps: propsAt(0, [a]) }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+
+      rerender(propsAt(1, [makePolygon('r1')])); // the reload lands
+      act(() =>
+        result.current.updatePolygons([makePolygon('r1'), makePolygon('r2')])
+      );
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
     it('a stale save keeps the edits and leaves the message to the stale-save dialog', async () => {
       const stale = {
         isAxiosError: true,

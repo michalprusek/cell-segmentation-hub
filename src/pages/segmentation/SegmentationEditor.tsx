@@ -228,6 +228,9 @@ const SegmentationEditor = () => {
       }
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
+      // A reload re-seeds the canvas: a save still in flight belongs to the
+      // state before it, like a save from an earlier visit.
+      frameVisitRef.current += 1;
       // The frame now holds the server's state: a stale-save refusal raised
       // on it is answered (also when a background retry, not the dialog's own
       // button, is what landed).
@@ -490,6 +493,13 @@ const SegmentationEditor = () => {
   const staticShareEffectRef = useRef<
     (savedImageId: string, sharedFrameIds: string[]) => void
   >(() => {});
+  // A save rewrote the frame now on screen without this visit adopting it (a
+  // later visit to the saved frame, or a sibling the save propagated onto).
+  // A ref, assigned below: `onSave` lives in the editor hook's options, which
+  // run before `editorRef` (and so the handler) exist — see pattern #11 (TDZ).
+  const displayedFrameRewrittenRef = useRef<(frameId: string) => void>(
+    () => {}
+  );
 
   // Initialize enhanced editor
   const editor = useEnhancedSegmentationEditor({
@@ -618,7 +628,17 @@ const SegmentationEditor = () => {
           );
         } catch (saveError) {
           if (isSegmentationStaleError(saveError)) {
-            setStaleSaveImageId(saveToImageId);
+            if (
+              saveToImageId === currentImageIdRef.current &&
+              frameVisitRef.current === visitAtStart
+            ) {
+              setStaleSaveImageId(saveToImageId);
+            } else {
+              // The user has moved on: the dialog belongs to a frame no
+              // longer on screen and would never show, while that frame's
+              // edits were discarded by the switch. Say so.
+              toast.warning(t('segmentation.staleSave.leftBehind'));
+            }
           }
           throw saveError;
         }
@@ -645,6 +665,14 @@ const SegmentationEditor = () => {
           queryClient.removeQueries({
             queryKey: segmentationPolygonsQueryKey(frameId),
           });
+        }
+        const shownFrame = currentImageIdRef.current;
+        if (
+          shownFrame &&
+          shownFrame !== saveToImageId &&
+          (updatedResult.propagated?.frameIds ?? []).includes(shownFrame)
+        ) {
+          displayedFrameRewrittenRef.current(shownFrame);
         }
 
         // Keep the shared React Query cache in sync with the just-saved
@@ -683,8 +711,15 @@ const SegmentationEditor = () => {
               : t('toast.dataSaved')
           );
         } else {
-          // This is an autosave for a different image, don't show success toast or update UI
-          logger.debug('✅ Autosaved polygons for image:', saveToImageId);
+          // Saved — but the user has moved on. If they are back on the saved
+          // frame in a LATER visit, that visit was loaded before this save
+          // landed: bring it up to date (or flag it, if it has edits).
+          // No success toast: nothing was lost, and the toast would describe
+          // a frame that is no longer on screen.
+          if (saveToImageId === currentImageIdRef.current) {
+            displayedFrameRewrittenRef.current(saveToImageId);
+          }
+          logger.debug('Saved a frame the user has since left:', saveToImageId);
         }
       } catch (error) {
         // Do NOT swallow. `handleSave` infers "persisted" from "this promise
@@ -1395,6 +1430,24 @@ const SegmentationEditor = () => {
     ]
   );
   staticShareEffectRef.current = handleStaticShare;
+
+  // The frame on screen was rewritten on the server by a save this visit did
+  // not adopt. A clean editor simply reloads it; one with unsaved edits gets
+  // the stale-save dialog now, rather than a refusal at its next save.
+  const handleDisplayedFrameRewritten = useCallback(
+    (frameId: string) => {
+      if (!imageId || frameId !== imageId) {
+        return;
+      }
+      if (editorRef.current.hasUnsavedChanges) {
+        setStaleSaveImageId(imageId);
+        return;
+      }
+      void reloadSegmentation();
+    },
+    [imageId, reloadSegmentation]
+  );
+  displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
 
   // Right-click "Propagate to following frames": stamp this microtubule's
   // current shape into every later frame of the video.
