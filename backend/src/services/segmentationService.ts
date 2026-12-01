@@ -34,6 +34,7 @@ import {
 } from '../utils/polygonValidation';
 import { ImageService } from './imageService';
 import { previewService } from './previews/previewService';
+import { nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
 import { mapWithConcurrency } from '../utils/concurrency';
@@ -2092,7 +2093,7 @@ export class SegmentationService {
       const updateData: Prisma.SegmentationUpdateInput = {
         polygons: polygonsJson,
         confidence: avgConfidence,
-        updatedAt: new Date(),
+        updatedAt: nextVersion(existingSegmentation.updatedAt),
       };
 
       // Update image dimensions if provided
@@ -2175,7 +2176,7 @@ export class SegmentationService {
           readUpdatedAt: op.readUpdatedAt,
           data: {
             polygons: op.polygonsJson,
-            updatedAt: new Date(),
+            updatedAt: nextVersion(op.readUpdatedAt),
           } as Prisma.SegmentationUpdateManyMutationInput,
           frameIndex: op.frameIndex ?? unordered,
           isFrame: false,
@@ -3087,7 +3088,8 @@ export class SegmentationService {
       frameIndex: number | null;
     }>
   ): Promise<Date> {
-    const writtenAt = new Date();
+    // One stamp for every row, strictly after every version read.
+    const writtenAt = nextVersion(...writes.map(w => w.readUpdatedAt));
     if (writes.length === 0) {
       return writtenAt;
     }
@@ -3267,7 +3269,7 @@ export class SegmentationService {
 
     // Compare-and-set: a tracker chunk or a save that rewrote this frame since
     // the read above must not be overwritten with this older copy.
-    const writtenAt = new Date();
+    const writtenAt = nextVersion(segmentation.updatedAt);
     const written = await this.prisma.segmentation.updateMany({
       where: { id: segmentation.id, updatedAt: segmentation.updatedAt },
       data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },

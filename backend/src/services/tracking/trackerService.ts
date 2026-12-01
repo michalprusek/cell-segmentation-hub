@@ -23,6 +23,7 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { Prisma } from '@prisma/client';
 import { runTemporalVote } from './temporalVote';
+import { nextVersion } from '../segmentationVersion';
 
 interface PolygonRecord {
   id: string;
@@ -467,7 +468,10 @@ async function _runTrackingForContainerInner(
               where: { id: u.segmentationId, updatedAt: u.readUpdatedAt },
               // Explicit, like every other compare-and-set writer: the save's
               // precondition depends on this bump.
-              data: { polygons: u.polygonsJson, updatedAt: new Date() },
+              data: {
+                polygons: u.polygonsJson,
+                updatedAt: nextVersion(u.readUpdatedAt),
+              },
             });
             if (written.count === 0) {
               skippedFrames++;

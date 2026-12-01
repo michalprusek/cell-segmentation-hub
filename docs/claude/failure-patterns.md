@@ -85,4 +85,9 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     from a cache at write time**, because a background prefetch refreshes the
     cache under you. And **any server op that rewrites the row the client
     mirrors locally must report the version it moved it to**, or the
-    precondition turns every later save into a false conflict.
+    precondition turns every later save into a false conflict. And the
+    version must **strictly advance on every write**: `updatedAt` has
+    millisecond precision, so the migration
+    `20261201_segmentation_updated_at_monotonic` adds a trigger that bumps it
+    by at least 1 ms on every UPDATE, and conditional writers stamp
+    `nextVersion(read)` (`segmentationVersion.ts`).

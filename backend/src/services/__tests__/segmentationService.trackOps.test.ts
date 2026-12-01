@@ -1786,6 +1786,38 @@ describe('track ops are compare-and-set', () => {
     ).rejects.toBeInstanceOf(SegmentationConflictError);
   });
 
+  // `updatedAt` is the row's version. A version a writer reports must be
+  // strictly after the one it read, even when the clock lags behind it (two
+  // writes in one millisecond, a clock stepped back): an equal version would
+  // let a later compare-and-set against the OLD value still pass.
+  it('a reported version is strictly after the read one even if the clock lags', async () => {
+    const future = new Date(Date.now() + 60_000);
+    prismaMock.image.findMany.mockResolvedValue([
+      {
+        id: 'f1',
+        frameIndex: 1,
+        segmentation: { ...seg('1', [line('t1')]), updatedAt: future },
+      },
+    ]);
+    const res = await service.deleteTrackAcrossVideo('vid', 't1', 'user', 'f1');
+    const written = tx.segmentation.updateMany.mock.calls[0][0].data.updatedAt;
+    expect(written.getTime()).toBeGreaterThan(future.getTime());
+    expect(res.watchedFrame?.after).toEqual(written);
+  });
+
+  it('a frame delete reports a version strictly after the read one even if the clock lags', async () => {
+    const future = new Date(Date.now() + 60_000);
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      ...seg('f1', [line('t1'), line('t2')]),
+      updatedAt: future,
+    });
+    const res = await service.deleteTrackFromFrame('f1', 't1', 'user');
+    const written =
+      prismaMock.segmentation.updateMany.mock.calls[0][0].data.updatedAt;
+    expect(written.getTime()).toBeGreaterThan(future.getTime());
+    expect(res.watchedFrame?.after).toEqual(written);
+  });
+
   it('deleteTrackFromFrame is a conflict when the frame moved', async () => {
     prismaMock.segmentation.findUnique.mockResolvedValue({
       ...seg('f1', [line('t1'), line('t2')]),
