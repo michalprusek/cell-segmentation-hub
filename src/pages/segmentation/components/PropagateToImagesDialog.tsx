@@ -46,7 +46,7 @@ const PropagateToImagesDialog = ({
   // Chosen once, when the dialog opens: the listing is refreshed while it is
   // open, and that must not tick a row again which the user has cleared.
   useEffect(() => {
-    if (open) setChosen(defaultPropagateTargets(targets));
+    setChosen(defaultPropagateTargets(targets));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 

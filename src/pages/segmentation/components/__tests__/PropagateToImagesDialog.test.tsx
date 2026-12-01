@@ -116,6 +116,13 @@ describe('PropagateToImagesDialog', () => {
     expect((confirm() as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('"select all" does not reach one that cannot be chosen, also later', () => {
+    const view = render(ui());
+    fireEvent.click(screen.getByText(`${K}.selectAll`));
+    view.rerender(ui({ targets: TARGETS.map(t => ({ ...t, blocked: null })) }));
+    expect([isTicked('busy'), isTicked('small')]).toEqual(['false', 'false']);
+  });
+
   it('keeps what the user ticked while the listing is refreshed', () => {
     const view = render(ui());
     fireEvent.click(box('free'));
