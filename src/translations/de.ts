@@ -1004,6 +1004,27 @@ export default {
       reloadedSince:
         'Eine Änderung wurde abgelehnt, weil sich dieses Bild auf dem Server geändert hatte. Es wurde inzwischen neu geladen; bitte nehmen Sie die Änderung erneut vor.',
     },
+    propagateToImages: {
+      title: 'Auf andere Bilder übertragen: {{count}} Mikrotubuli',
+      description:
+        'Die gewählten Bilder erhalten eine Kopie an denselben Koordinaten, zusätzlich zu dem, was sie bereits enthalten; eine frühere Kopie desselben Mikrotubulus wird ersetzt, das Original nie. Nur für Bilder desselben Feldes verwenden, die räumlich ausgerichtet (registriert) sind; die Anwendung richtet sie nicht aus. Ein Video erhält die Kopie auf jedem Frame. Dies kann nicht rückgängig gemacht werden.',
+      empty: 'Dieses Projekt enthält keine weiteren Bilder.',
+      chosen: '{{count}} von {{total}} gewählt',
+      selectAll: 'Alle auswählen',
+      selectNone: 'Auswahl aufheben',
+      otherSize: 'andere Größe',
+      busy: 'wird segmentiert',
+      segmented: 'bereits segmentiert',
+      frames: '{{count}} Frames',
+      confirm: 'Auf {{count}} Bild(er) übertragen',
+      failed: 'Übertragung auf andere Bilder fehlgeschlagen',
+      partial:
+        '{{done}} von {{total}} Bildern enthalten die Mikrotubuli jetzt. Nicht oder nicht vollständig: {{names}}',
+      origin: 'Unverändert, weil die Mikrotubuli von dort stammen: {{names}}',
+      noChange:
+        'Nichts zu ändern – die gewählten Bilder haben diese Formen bereits',
+      success: 'Auf {{count}} Bild(er) übertragen',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'In die folgenden Frames übertragene Mikrotubuli: {{count}}',
@@ -2210,7 +2231,7 @@ export default {
       typeSpecific: 'Was sich je nach Projekttyp ändert',
       typeSpecificList: {
         microtubules:
-          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Fortschreiben und Löschen eines Tracks sowie eine Kymograf-Ansicht.',
+          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Übertragen in die folgenden Frames oder auf andere Bilder des Projekts, Löschen eines Tracks sowie eine Kymograf-Ansicht.',
         sperm:
           'Spermien: ein Instanz-Panel, in dem Sie vor dem Zeichnen aktive Zelle und Teil wählen, sowie Neuzuordnung über das Kontextmenü.',
         disintegration:
@@ -2761,6 +2782,9 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: 'Auf andere Bilder übertragen…',
+    propagateSelectedToImages:
+      'Ausgewählte ({{count}}) auf andere Bilder übertragen…',
     propagateSelectedTracks: 'Ausgewählte Mikrotubuli übertragen ({{count}})',
     confirmPropagateSelected: '{{count}} ausgewählte Mikrotubuli übertragen?',
     propagateSelectedDescription:

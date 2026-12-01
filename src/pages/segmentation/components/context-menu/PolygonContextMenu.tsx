@@ -20,6 +20,7 @@ import {
   ChevronsRight,
   Tag,
   Plus,
+  Images,
 } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
 // The same hash the canvas paints a soma with. Imported rather than passed in
@@ -98,6 +99,9 @@ interface PolygonContextMenuProps {
   videoFrameCount?: number;
   /** Propagate ALL Shift-selected microtubules to the following frames. */
   onPropagateSelected?: () => void;
+  /** Propagate this microtubule (or the whole multi-selection, when there is
+   *  one) to other images of the project. Asks which ones. */
+  onPropagateToImages?: () => void;
   /** Size of the Shift+click multi-selection (gates the bulk-propagate item). */
   multiSelectCount?: number;
   /** Microtubule type-label palette (drives the "Set type" submenu, MT only). */
@@ -137,6 +141,7 @@ const PolygonContextMenu = ({
   trackId,
   videoFrameCount,
   onPropagateSelected,
+  onPropagateToImages,
   multiSelectCount = 0,
   mtTypeLabels,
   currentMtType,
@@ -320,6 +325,21 @@ const PolygonContextMenu = ({
                     {t('contextMenu.propagateSelectedTracks', {
                       count: multiSelectCount,
                     })}
+                  </span>
+                </ContextMenuItem>
+              )}
+              {onPropagateToImages && (
+                <ContextMenuItem
+                  onClick={onPropagateToImages}
+                  className="cursor-pointer"
+                >
+                  <Images className="mr-2 h-4 w-4" />
+                  <span>
+                    {multiSelectCount >= 2
+                      ? t('contextMenu.propagateSelectedToImages', {
+                          count: multiSelectCount,
+                        })
+                      : t('contextMenu.propagateToImages')}
                   </span>
                 </ContextMenuItem>
               )}

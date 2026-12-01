@@ -837,6 +837,26 @@ export default {
       reloadedSince:
         'Změna byla odmítnuta, protože se tento snímek mezitím změnil na serveru. Od té doby byl znovu načten, proveďte prosím změnu znovu.',
     },
+    propagateToImages: {
+      title: 'Propagovat do dalších obrázků: {{count}} mikrotubul(ů)',
+      description:
+        'Zvolené obrázky dostanou kopii na stejných souřadnicích, vedle toho, co už obsahují; dřívější kopie téhož mikrotubulu se nahradí, originál nikdy. Používejte jen pro obrázky téhož pole, které jsou prostorově zarovnané (registrované); aplikace je nezarovnává. Video dostane kopii na každý snímek. Akci nelze vrátit.',
+      empty: 'V projektu nejsou žádné další obrázky.',
+      chosen: 'Vybráno {{count}} z {{total}}',
+      selectAll: 'Vybrat vše',
+      selectNone: 'Zrušit výběr',
+      otherSize: 'jiné rozměry',
+      busy: 'právě se segmentuje',
+      segmented: 'už má segmentaci',
+      frames: 'snímků: {{count}}',
+      confirm: 'Propagovat (obrázků: {{count}})',
+      failed: 'Propagace do dalších obrázků se nezdařila',
+      partial:
+        'Mikrotubuly jsou teď v {{done}} z {{total}} obrázků. Nikoli, nebo jen zčásti: {{names}}',
+      origin: 'Beze změny, protože mikrotubuly pocházejí odtud: {{names}}',
+      noChange: 'Není co měnit – zvolené obrázky už tyto tvary mají',
+      success: 'Propagováno do obrázků: {{count}}',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Mikrotubuly propagované do dalších snímků: {{count}}',
@@ -2162,7 +2182,7 @@ export default {
       typeSpecific: 'Co se mění podle typu projektu',
       typeSpecificList: {
         microtubules:
-          'Mikrotubuly: panel instancí se stabilními barvami podle stopy, vlastní typové štítky, přiřazení celé stopě, propagace a mazání stopy a zobrazení kymografu.',
+          'Mikrotubuly: panel instancí se stabilními barvami podle stopy, vlastní typové štítky, přiřazení celé stopě, propagace do následujících snímků nebo do dalších obrázků projektu, mazání stopy a zobrazení kymografu.',
         sperm:
           'Spermie: panel instancí, kde před kreslením zvolíte aktivní buňku a část, plus přeřazení z kontextové nabídky.',
         disintegration:
@@ -2711,6 +2731,9 @@ export default {
     disconnected: 'Odpojeno od aktualizací v reálném čase',
   },
   contextMenu: {
+    propagateToImages: 'Propagovat do dalších obrázků…',
+    propagateSelectedToImages:
+      'Propagovat vybrané ({{count}}) do dalších obrázků…',
     propagateSelectedTracks: 'Propagovat vybrané mikrotubuly ({{count}})',
     confirmPropagateSelected: 'Propagovat vybrané mikrotubuly ({{count}})?',
     propagateSelectedDescription:

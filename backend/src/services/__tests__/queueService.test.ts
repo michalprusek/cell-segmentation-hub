@@ -388,6 +388,11 @@ describe('addBatchToQueue', () => {
     );
 
     expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    // It can wait for a propagate that holds the rows of a long video.
+    expect(prismaMock.$transaction.mock.calls[0]![1]).toEqual({
+      timeout: 60_000,
+      maxWait: 10_000,
+    });
     expect(segDeleteMany).toHaveBeenCalled();
     expect(results).toHaveLength(1);
     expect(results[0].imageId).toBe('img-1');

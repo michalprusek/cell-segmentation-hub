@@ -20,6 +20,7 @@ import {
   type StaticChannelLike,
 } from './staticChannelProjection';
 import { projectStaticChannelResult } from './staticChannelProjectionService';
+import { inContainerOrder } from './containerOrder';
 import type { KnownModelId } from '../constants/modelRegistry';
 
 export interface QueueStats {
@@ -76,6 +77,10 @@ export interface QueueItem {
   status: string;
   createdAt: Date;
 }
+
+/** A propagate into a long video holds the rows of its images while it writes them:
+ *  7 s for 600 frames of 140 microtubules. With Prisma's 5 s the batch was refused. */
+const ENQUEUE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
 
 export class QueueService {
   private static instance: QueueService;
@@ -560,7 +565,7 @@ export class QueueService {
           where: { batchId },
           orderBy: { createdAt: 'asc' },
         });
-      });
+      }, ENQUEUE_TX_OPTIONS);
 
       // A forced resegment deleted the old result: until the new one lands,
       // the preview is the bare image, not the result being replaced.
@@ -1182,11 +1187,15 @@ export class QueueService {
                 // when the suppression was written — the model emits no
                 // track_id — and the result was a container segmented end to
                 // end with no cross-frame identity anywhere.
-                const projected = await projectStaticChannelResult({
-                  containerId: imageMeta.parentVideoId,
-                  sourceImageId: item.imageId,
-                  channel: item.channel ?? null,
-                });
+                const containerId = imageMeta.parentVideoId;
+                // In turn with the saves of the video and the propagates into it.
+                const projected = await inContainerOrder(containerId, () =>
+                  projectStaticChannelResult({
+                    containerId,
+                    sourceImageId: item.imageId,
+                    channel: item.channel ?? null,
+                  })
+                );
                 if (!projected.applied) {
                   // A microtubule frame segmented here is what the temporal
                   // vote may re-decode before the tracker runs; nothing else

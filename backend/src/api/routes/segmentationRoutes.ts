@@ -131,6 +131,9 @@ router.delete(
 const isFiniteNumber = (value: unknown): boolean =>
   typeof value === 'number' && Number.isFinite(value);
 
+// `isString()` also accepts an array of strings.
+const isString = (value: unknown): value is string => typeof value === 'string';
+
 /**
  * @route POST /api/segmentation/videos/:videoId/tracks/propagate
  * @description Propagate a microtubule polyline into all following frames
@@ -225,6 +228,72 @@ router.post(
   ],
   handleValidation,
   segmentationController.propagateTracks
+);
+
+// Far above the largest project on record (624 images, 2026-10-24).
+const MAX_PROPAGATE_TARGETS = 2000;
+
+/**
+ * @route POST /api/segmentation/images/:imageId/tracks/propagate-to-images
+ * @description Copy microtubules into other images of the project: pictures
+ *   uploaded as separate files, or videos (every frame). Each says what it is
+ *   known by (`key`), so a repeated request replaces its own copies.
+ * @access Private
+ */
+router.post(
+  '/images/:imageId/tracks/propagate-to-images',
+  [
+    param('imageId').isUUID().withMessage('ID obrázku musí být platné UUID'),
+    body('targetIds')
+      .isArray({ min: 1, max: MAX_PROPAGATE_TARGETS })
+      .withMessage(
+        `targetIds musí být pole s 1 až ${MAX_PROPAGATE_TARGETS} položkami`
+      ),
+    // A string first: a UUID check alone also accepts ['<uuid>'].
+    body('targetIds.*')
+      .custom(isString)
+      .bail()
+      .isUUID()
+      .withMessage('targetIds musí být platná UUID'),
+    // Those of them the caller believes hold no segmentation.
+    body('emptyTargetIds')
+      .optional()
+      .isArray({ max: MAX_PROPAGATE_TARGETS })
+      .withMessage('emptyTargetIds musí být pole'),
+    body('emptyTargetIds.*')
+      .custom(isString)
+      .bail()
+      .isUUID()
+      .withMessage('emptyTargetIds musí být platná UUID'),
+    body('polylines')
+      .isArray({ min: 1, max: MAX_PROPAGATED_POLYLINES })
+      .withMessage(
+        `polylines musí být pole s 1 až ${MAX_PROPAGATED_POLYLINES} položkami`
+      ),
+    body('polylines.*').isObject().withMessage('polyline musí být objekt'),
+    body('polylines.*.points')
+      .isArray({ min: 2 })
+      .withMessage('polyline musí mít alespoň 2 body'),
+    body('polylines.*.points.*.x')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice x musí být číslo'),
+    body('polylines.*.points.*.y')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice y musí být číslo'),
+    body('polylines.*.key')
+      .custom((v: unknown) => isString(v) && v.length >= 1 && v.length <= 200)
+      .withMessage('key musí být neprázdný řetězec'),
+    body('polylines.*.name')
+      .optional({ nullable: true })
+      .custom(isString)
+      .withMessage('name musí být řetězec'),
+    body('polylines.*.mtType')
+      .optional({ nullable: true })
+      .custom((v: unknown) => isString(v) && v.length <= 200)
+      .withMessage('mtType musí být řetězec'),
+  ],
+  handleValidation,
+  segmentationController.propagateTracksToImages
 );
 
 /**

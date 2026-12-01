@@ -158,6 +158,8 @@ export async function projectStaticChannelResult(
     const allFrames = await prisma.image.findMany({
       where: { parentVideoId: containerId },
       select: { id: true, frameIndex: true },
+      // One order for every bulk writer of a video, so that two cannot deadlock.
+      orderBy: { frameIndex: 'asc' },
     });
     const siblings = allFrames.filter(f => f.id !== sourceImageId);
 
