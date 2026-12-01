@@ -3,6 +3,7 @@ import { segmentationTimeoutMs } from '../constants/imageLimits';
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import FormData from 'form-data';
 import { v4 as uuidv4 } from 'uuid';
+import { isDeepStrictEqual } from 'util';
 import { Agent as HttpAgent } from 'http';
 import { Agent as HttpsAgent } from 'https';
 import { logger } from '../utils/logger';
@@ -97,6 +98,9 @@ export interface SegmentationPolygon {
    *  Neurite projects only; see OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
   somaIds?: string[];
+  /** A microtubule copied here from another image: what it is a copy of (see
+   *  `CopiedPolyline.keys`). Its own ids are its own. */
+  copyOf?: string[];
   /** The model's own semantic class (`microcapsule`, `membrane`, `sperm`, ...).
    *  `metricsCalculator` splits membranes from capsules on it. */
   class?: string;
@@ -237,10 +241,6 @@ export interface PropagatedPolyline {
    *  one gets no "MT{n}" badge on the propagated frames. */
   instanceId?: string | null;
   name?: string | null;
-  /** The type label to give the copy. Only a propagate to OTHER IMAGES sends
-   *  it: within a video the label is set on every frame of the track, so the
-   *  copy keeps what its frame already has. */
-  mtType?: string | null;
   geometry?: 'polygon' | 'polyline';
   points: Array<{ x: number; y: number }>;
 }
@@ -269,30 +269,57 @@ export class VideoAccessError extends Error {
   }
 }
 
-/** What happened to ONE image (or video) microtubules were propagated to. */
+/** A microtubule to copy into other images of the project. */
+export interface CopiedPolyline {
+  /**
+   * What it is known by: its `instanceId` and `trackId`, and when it is itself a
+   * copy, what it is a copy of. The microtubule model names every instance at
+   * random and nothing renames one afterwards, the tracker included (it re-mints
+   * `trackId`s), so a copy is found again by these however its own ids changed.
+   */
+  keys: string[];
+  name?: string | null;
+  /** The type label; null or absent clears it on an earlier copy. */
+  mtType?: string | null;
+  points: Array<{ x: number; y: number }>;
+}
+
+/** What happened to ONE image (or video) microtubules were copied into. */
 export interface PropagateTargetResult {
   targetId: string;
   /**
-   * - `changed`: at least one image was written (`changedImageIds`)
+   * - `changed`: at least one image was written
    * - `unchanged`: it already held exactly these microtubules
+   * - `original`: the microtubules come from there; an original is never
+   *   replaced by its own copy, nor doubled
+   * - `segmented`: the caller took it for empty, and it is not any more
    * - `size_differs`: not the source's width and height, so the coordinates
    *   mean another place there (also when either size is unknown)
-   * - `busy`: queued for segmentation or being segmented; the result would
-   *   replace what was written
+   * - `busy`: a segmentation is waiting or running; its result would replace
+   *   what was written
    * - `unreadable`: its stored polygons cannot be parsed
-   * - `conflict`: somebody else kept writing it; nothing was written
+   * - `conflict`: somebody else kept writing it
+   * - `failed`: the write failed; nothing is known about the reason here
+   *
+   * Only `changed` wrote anything.
    */
   outcome:
     | 'changed'
     | 'unchanged'
+    | 'original'
+    | 'segmented'
     | 'size_differs'
     | 'busy'
     | 'unreadable'
-    | 'conflict';
-  /** The rows written: the image itself, or the frames of a video. */
-  changedImageIds: string[];
+    | 'conflict'
+    | 'failed';
+  /** The rows that hold the microtubules now, written or already: the image
+   *  itself, or the frames of a video. */
+  imageIds: string[];
   /** Frames of a video left alone: another size, or unreadable. */
   skippedFrames: number;
+  /** Microtubules left alone, because this is where they come from. */
+  skippedOriginals: number;
 }
 
 /** A propagate to other images named a target it cannot have: not in the
@@ -374,7 +401,10 @@ export function parsePolygonsForWrite(json: string): {
 } {
   try {
     const parsed = JSON.parse(json);
-    return Array.isArray(parsed)
+    // An entry that is no polygon is as unreadable as broken JSON: the writers
+    // look into every entry, and dropping it would be a guess.
+    return Array.isArray(parsed) &&
+      parsed.every(p => typeof p === 'object' && p !== null)
       ? { polygons: parsed, corrupt: false }
       : { polygons: [], corrupt: true };
   } catch {
@@ -566,9 +596,15 @@ export function upsertTrackPolyline(
   if (polyline.instanceId) {
     copy.instanceId = polyline.instanceId;
   }
-  const mtType = polyline.mtType || priorMtType;
-  if (typeof mtType === 'string' && mtType) {
-    copy.mtType = mtType;
+  if (typeof priorMtType === 'string' && priorMtType) {
+    copy.mtType = priorMtType;
+  }
+  // Nor does it send what the track on that frame is a copy of: without it, a
+  // propagate from the other image would no longer find this copy.
+  const priorCopyOf = (polys[place] as Record<string, unknown> | undefined)
+    ?.copyOf;
+  if (Array.isArray(priorCopyOf) && priorCopyOf.length > 0) {
+    copy.copyOf = priorCopyOf;
   }
   // (Nothing before the first of them was removed, so its index still holds.)
   polygons.splice(place === -1 ? polygons.length : place, 0, copy);
@@ -578,7 +614,9 @@ export function upsertTrackPolyline(
 /** Every propagated polyline is at least two finite points. Checked before any
  *  frame is read, so a bad one cannot cost the read and then fail half way, and
  *  the answer does not depend on whether there is a frame to write. */
-function assertPropagatable(polylines: readonly PropagatedPolyline[]): void {
+function assertPropagatable(
+  polylines: ReadonlyArray<{ points: Array<{ x: number; y: number }> }>
+): void {
   for (const { points } of polylines) {
     if (!Array.isArray(points) || points.length < 2) {
       throw new Error('Propagated polyline needs at least 2 points');
@@ -624,6 +662,89 @@ function stampTracks(
   return changed ? polygons : null;
 }
 
+/** A copy remembers the latest of the ids it is known by. A re-tracked source
+ *  adds one each time; the request carries at most 64. */
+const MAX_COPY_KEYS = 60;
+
+/** The ids a copy gets in one target, the same on every frame of a video. */
+interface CopyIdentity {
+  instanceId: string;
+  /** Only in a video of several frames, where it joins the copies to a track. */
+  trackId?: string;
+}
+
+const nonEmpty = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+const copyOfKeys = (polygon: unknown): string[] => {
+  const keys = (polygon as Record<string, unknown> | null)?.copyOf;
+  return Array.isArray(keys) ? keys.filter(nonEmpty) : [];
+};
+
+/** Is this polygon the microtubule itself, not a copy of it? */
+const isOriginalOf = (polygon: unknown, keys: ReadonlySet<string>): boolean => {
+  const p = polygon as Record<string, unknown>;
+  return (
+    copyOfKeys(p).length === 0 &&
+    ((nonEmpty(p.instanceId) && keys.has(p.instanceId)) ||
+      (nonEmpty(p.trackId) && keys.has(p.trackId)))
+  );
+};
+
+const isCopyOf = (polygon: unknown, keys: ReadonlySet<string>): boolean =>
+  copyOfKeys(polygon).some(key => keys.has(key));
+
+/**
+ * One frame's polygons with a copy of the microtubule in them, or the same array
+ * when it already holds exactly that. Pure.
+ *
+ * An earlier copy is changed where it stands: it keeps its ids (the editor's
+ * hidden state, the track) and its place in the list, because the exports number
+ * the microtubules of a picture in list order. Other copies of the same one are
+ * dropped. What it is a copy of only grows, so one reached by two ways (A to B
+ * to C, and A to C) is found by both.
+ */
+export function placeCopy(
+  stored: unknown[],
+  polyline: CopiedPolyline,
+  identity: CopyIdentity,
+  makeId: () => string
+): unknown[] {
+  const keys = new Set(polyline.keys);
+  const at = stored.findIndex(p => isCopyOf(p, keys));
+  const prior = (at === -1 ? {} : stored[at]) as Record<string, unknown>;
+  const copyOf = [...new Set([...copyOfKeys(prior), ...polyline.keys])].slice(
+    -MAX_COPY_KEYS
+  );
+  // (Dropped first, so a name or label the source no longer has goes too.)
+  const { name: _name, mtType: _mtType, ...kept } = prior;
+  const copy: Record<string, unknown> = {
+    id: makeId(),
+    type: 'external',
+    class: 'microtubule',
+    area: 0,
+    confidence: 1,
+    instanceId: identity.instanceId,
+    ...(identity.trackId ? { trackId: identity.trackId } : {}),
+    ...kept,
+    geometry: 'polyline',
+    points: polyline.points.map(pt => ({ x: pt.x, y: pt.y })),
+    ...(polyline.name ? { name: polyline.name } : {}),
+    ...(polyline.mtType ? { mtType: polyline.mtType } : {}),
+    ...(copyOf.length > 0 ? { copyOf } : {}),
+  };
+  if (at === -1) {
+    return [...stored, copy];
+  }
+  const doubled = stored.some((p, i) => i > at && isCopyOf(p, keys));
+  if (!doubled && isDeepStrictEqual(prior, copy)) {
+    return stored;
+  }
+  return stored.flatMap((p, i) =>
+    i === at ? [copy] : isCopyOf(p, keys) ? [] : [p]
+  );
+}
+
 /**
  * True when a frame ALREADY holds exactly what `upsertTrackPolyline` would
  * write for this track, so the caller can skip the DB write — the same
@@ -641,9 +762,8 @@ function stampTracks(
  *    (an empty or missing value is "none"). A propagate after a rename with
  *    untouched geometry must still land.
  *
- * Fields the upsert does not write from the request (`id`, ...) are not
- * compared: skipping the write keeps them, which is what a no-op means. The type
- * label is one of them unless the request carries one.
+ * Fields the upsert does not write from the request (`id`, `mtType`, ...) are
+ * not compared: skipping the write keeps them, which is what a no-op means.
  */
 export function trackPolylineMatches(
   polys: unknown[],
@@ -666,9 +786,7 @@ export function trackPolylineMatches(
   if (
     storedGeometry !== nextGeometry ||
     text(rec.name) !== text(polyline.name) ||
-    text(rec.instanceId) !== text(polyline.instanceId) ||
-    (text(polyline.mtType) !== undefined &&
-      text(rec.mtType) !== text(polyline.mtType))
+    text(rec.instanceId) !== text(polyline.instanceId)
   ) {
     return false;
   }
@@ -798,6 +916,17 @@ export interface StoredSegmentation {
    *  of them would otherwise be refused as stale. */
   propagated?: { frameIds: string[] };
 }
+
+/** Statuses of an image whose segmentation is waiting or running. */
+const BUSY_STATUSES = ['queued', 'processing'];
+
+/** How long a cancelled segmentation can still be at the ML service. */
+const CANCELLED_RUN_MAX_MS = 15 * 60_000;
+
+/** A propagate is read and tried again when the frames moved under it. */
+const MAX_PROPAGATE_ATTEMPTS = 3;
+
+const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
 
 /** The longest a save waits for the one before it. Far above a save that works
  *  (a share of 300 frames takes up to 2.6 s), below the client's 120 s. */
@@ -3675,13 +3804,43 @@ export class SegmentationService {
       throw new VideoAccessError();
     }
     assertPropagatable(polylines);
+    // Chosen once: a second attempt must not name the microtubules anew.
+    const trackIds = polylines.map(polyline =>
+      nonEmpty(polyline.trackId) ? polyline.trackId : `mt_${shortId()}`
+    );
+    // In turn with the saves of the video, and against the versions read, like
+    // them: a save, a tracker chunk or a copy from another image that commits in
+    // between would otherwise be overwritten with the frames as they were before.
+    return inContainerOrder(videoId, async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await this.writeForward(
+            videoId,
+            fromFrameIndex,
+            polylines,
+            trackIds
+          );
+        } catch (err) {
+          if (
+            !(err instanceof SegmentationConflictError) ||
+            attempt === MAX_PROPAGATE_ATTEMPTS
+          ) {
+            throw err;
+          }
+        }
+      }
+    });
+  }
 
-    const tracks: StampedTrack[] = polylines.map(polyline => ({
+  private async writeForward(
+    videoId: string,
+    fromFrameIndex: number,
+    polylines: PropagatedPolyline[],
+    trackIds: string[]
+  ): Promise<PropagateTrackResult[]> {
+    const tracks: StampedTrack[] = polylines.map((polyline, i) => ({
       polyline,
-      trackId:
-        typeof polyline.trackId === 'string' && polyline.trackId.length > 0
-          ? polyline.trackId
-          : `mt_${uuidv4().replace(/-/g, '').slice(0, 8)}`,
+      trackId: trackIds[i] as string,
       framesChanged: 0,
       framesUnchanged: 0,
     }));
@@ -3692,13 +3851,16 @@ export class SegmentationService {
         id: true,
         width: true,
         height: true,
-        segmentation: { select: { id: true, polygons: true } },
+        segmentation: { select: { id: true, polygons: true, updatedAt: true } },
       },
+      // One order for every bulk writer, so that two cannot deadlock.
+      orderBy: { frameIndex: 'asc' },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
-    let framesRewritten = 0;
-    let framesCreated = 0;
+    const writes: Array<{
+      frame: (typeof frames)[number];
+      polygonsJson: string;
+    }> = [];
     let corruptFrames = 0;
     for (const frame of frames) {
       let stored: unknown[] = [];
@@ -3721,62 +3883,31 @@ export class SegmentationService {
         stored = parsed;
       }
 
-      // A frame with no row starts from an empty list, so the first polyline
-      // never matches, and a second one carrying the same track and shape is
-      // counted as unchanged — as it was when each polyline was its own request
-      // and the row existed by then.
+      // A frame with no row (never segmented, or its annotations were deleted)
+      // starts from an empty list and gets one carrying just the propagated
+      // polylines, so the microtubules appear in EVERY following frame (the
+      // whole point of "propagate to following frames"). A second polyline
+      // carrying the same track and shape is counted as unchanged — as it was
+      // when each polyline was its own request and the row existed by then.
       const polygons = stampTracks(stored, tracks);
-      if (!polygons) {
-        continue;
-      }
-
-      if (frame.segmentation) {
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
-          })
-        );
-        framesRewritten++;
-      } else {
-        // No segmentation row yet — the frame was never segmented or its
-        // annotations were deleted. Create a row carrying just the propagated
-        // polylines so the microtubules still appear in EVERY following frame
-        // (the whole point of "propagate to following frames"), and mark the
-        // frame segmented.
-        const createData: Prisma.SegmentationCreateInput = {
-          image: { connect: { id: frame.id } },
-          polygons: JSON.stringify(polygons),
-          model: 'manual',
-          threshold: 0.5,
-        };
-        if (frame.width && frame.height) {
-          createData.imageWidth = frame.width;
-          createData.imageHeight = frame.height;
-        }
-        ops.push(this.prisma.segmentation.create({ data: createData }));
-        ops.push(
-          this.prisma.image.update({
-            where: { id: frame.id },
-            data: { segmentationStatus: 'segmented' },
-          })
-        );
-        framesCreated++;
+      if (polygons) {
+        writes.push({ frame, polygonsJson: JSON.stringify(polygons) });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    if (writes.length > 0) {
+      await this.commitPropagated(writes, { refuseBusy: false });
       previewService.notifyContainerChanged(videoId);
     }
 
+    const framesRewritten = writes.filter(w => w.frame.segmentation).length;
     logger.info('Propagated microtubule track forward', 'SegmentationService', {
       videoId,
       trackId: tracks.length === 1 ? tracks[0]?.trackId : undefined,
       trackCount: tracks.length,
       fromFrameIndex,
       framesRewritten,
-      framesCreated,
+      framesCreated: writes.length - framesRewritten,
       // Summed over the microtubules: (frame, microtubule) pairs left alone.
       framesUnchanged: tracks.reduce((n, t) => n + t.framesUnchanged, 0),
       corruptFramesSkipped: corruptFrames,
@@ -3791,25 +3922,29 @@ export class SegmentationService {
   }
 
   /**
-   * Stamp microtubules into OTHER images of the project: the counterpart of
+   * Copy microtubules into OTHER images of the project: the counterpart of
    * `propagateTracksGeometryForward` for a field that was uploaded as separate
    * files. Such a file has no following frame (a one-timepoint stack is a video
    * of one frame, a plain picture no video at all), so "propagate to following
    * frames" had nothing to write to and each file had to be segmented again.
    *
-   * A target is an image, or a video, which takes the microtubules on every
-   * frame. Coordinates are copied as they are, so only a picture of the source's
-   * exact size is written; that the pictures show the same field, registered, is
-   * the user's statement. Like the forward propagate it ADDS to what a target
-   * holds and overwrites only the same track. The copies keep the source's
-   * `trackId` (all ids are random, so one cannot meet a foreign track): that is
-   * what makes a second propagate of a corrected shape replace the first copy
-   * instead of doubling it. No other operation follows a `trackId` across files.
+   * A target is an image, or a video, which gets the copies on every frame.
+   * Coordinates are copied as they are, so only a picture of the source's exact
+   * size is written; that the pictures show the same field, registered, is the
+   * user's statement.
    *
-   * Each target is written on its own, compare-and-set, so one that cannot be
-   * written never takes the others down with it; the result says what happened
-   * to each.
+   * A copy has ids of its OWN and says what it is a copy of (`copyOf`, see
+   * {@link CopiedPolyline.keys}). Sharing the source's ids instead would let a
+   * copy propagated back replace the original on every frame of its video, be
+   * lost on the next tracker pass (which re-mints `trackId`s), and put two files'
+   * microtubules under one name in the exports.
    *
+   * It ADDS to what a target holds and replaces only its own earlier copies. Each
+   * target is written on its own, compare-and-set, so one that cannot be written
+   * never takes the others down with it; the result says what happened to each.
+   *
+   * @param emptyTargetIds targets the caller believes hold no segmentation. One
+   *   that does by now is left alone (`segmented`).
    * @throws {VideoAccessError} if the source image is not found / not owned.
    * @throws {PropagateTargetError} if a target is not another image of the
    *   project — before anything is written.
@@ -3817,8 +3952,9 @@ export class SegmentationService {
   async propagateTracksToImages(
     sourceImageId: string,
     targetIds: string[],
-    polylines: Array<PropagatedPolyline & { trackId: string }>,
-    userId: string
+    polylines: CopiedPolyline[],
+    userId: string,
+    emptyTargetIds: string[] = []
   ): Promise<PropagateTargetResult[]> {
     const source = await this.imageService.getImageById(sourceImageId, userId);
     if (!source) {
@@ -3828,6 +3964,7 @@ export class SegmentationService {
 
     // By value: the caller's letter case is not the stored one.
     const ids = [...new Set(targetIds.map(id => id.toLowerCase()))];
+    const empty = new Set(emptyTargetIds.map(id => id.toLowerCase()));
     const rows = await this.prisma.image.findMany({
       where: { id: { in: ids }, projectId: source.projectId },
       select: { id: true, isVideoContainer: true, parentVideoId: true },
@@ -3852,7 +3989,7 @@ export class SegmentationService {
     const results: PropagateTargetResult[] = [];
     for (const target of targets) {
       const write = (): Promise<PropagateTargetResult> =>
-        this.propagateToTarget(source, target, polylines);
+        this.copyToTarget(source, target, polylines, empty.has(target.id));
       // In turn with the saves of that video, see `updateSegmentationResults`.
       results.push(
         target.isVideoContainer
@@ -3861,36 +3998,48 @@ export class SegmentationService {
       );
     }
 
-    logger.info(
-      'Propagated microtubules to other images',
-      'SegmentationService',
-      {
-        sourceImageId,
-        trackCount: polylines.length,
-        targets: results.length,
-        imagesChanged: results.reduce((n, r) => n + r.changedImageIds.length, 0),
-        notWritten: results
-          .filter(r => !['changed', 'unchanged'].includes(r.outcome))
-          .map(r => `${r.targetId}: ${r.outcome}`),
-      }
-    );
+    logger.info('Copied microtubules to other images', 'SegmentationService', {
+      sourceImageId,
+      trackCount: polylines.length,
+      targets: results.length,
+      changed: results.filter(r => r.outcome === 'changed').length,
+      notWritten: results
+        .filter(r => !['changed', 'unchanged'].includes(r.outcome))
+        .map(r => `${r.targetId}: ${r.outcome}`),
+    });
     return results;
   }
 
-  /** One target of `propagateTracksToImages`. A lost race is tried once more:
-   *  the operation adds to what is stored, so starting over from a fresh read
-   *  is always right. */
-  private async propagateToTarget(
+  /** One target of `propagateTracksToImages`; never throws. A lost race is tried
+   *  again: the operation adds to what is stored, so starting over from a fresh
+   *  read is always right. */
+  private async copyToTarget(
     source: { width: number | null; height: number | null },
     target: { id: string; isVideoContainer: boolean },
-    polylines: Array<PropagatedPolyline & { trackId: string }>
+    polylines: CopiedPolyline[],
+    mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const nothing = (
+      outcome: PropagateTargetResult['outcome']
+    ): PropagateTargetResult => ({
+      targetId: target.id,
+      outcome,
+      imageIds: [],
+      skippedFrames: 0,
+      skippedOriginals: 0,
+    });
+    for (let attempt = 0; attempt < MAX_PROPAGATE_ATTEMPTS; attempt++) {
       try {
-        return await this.writeTracksToTarget(source, target, polylines);
+        return await this.writeCopies(source, target, polylines, mustBeEmpty);
       } catch (err) {
         if (!(err instanceof SegmentationConflictError)) {
-          throw err;
+          logger.error(
+            'Could not copy microtubules into an image',
+            err instanceof Error ? err : undefined,
+            'SegmentationService',
+            { targetId: target.id }
+          );
+          return nothing('failed');
         }
         logger.info(
           'A propagate target changed while it was being written',
@@ -3899,18 +4048,14 @@ export class SegmentationService {
         );
       }
     }
-    return {
-      targetId: target.id,
-      outcome: 'conflict',
-      changedImageIds: [],
-      skippedFrames: 0,
-    };
+    return nothing('conflict');
   }
 
-  private async writeTracksToTarget(
+  private async writeCopies(
     source: { width: number | null; height: number | null },
     target: { id: string; isVideoContainer: boolean },
-    polylines: Array<PropagatedPolyline & { trackId: string }>
+    polylines: CopiedPolyline[],
+    mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
     const frames = await this.prisma.image.findMany({
       where: target.isVideoContainer
@@ -3927,18 +4072,17 @@ export class SegmentationService {
     });
     const result = (
       outcome: PropagateTargetResult['outcome'],
-      changedImageIds: string[] = [],
-      skippedFrames = 0
+      over: Partial<PropagateTargetResult> = {}
     ): PropagateTargetResult => ({
       targetId: target.id,
       outcome,
-      changedImageIds,
-      skippedFrames,
+      imageIds: [],
+      skippedFrames: 0,
+      skippedOriginals: 0,
+      ...over,
     });
 
-    if (
-      frames.some(f => ['queued', 'processing'].includes(f.segmentationStatus))
-    ) {
+    if (await this.isBeingSegmented(frames)) {
       return result('busy');
     }
     const sameSize = frames.filter(
@@ -3949,59 +4093,154 @@ export class SegmentationService {
         f.height === source.height
     );
     if (sameSize.length === 0) {
-      return result('size_differs', [], frames.length);
+      return result('size_differs', { skippedFrames: frames.length });
     }
 
-    const tracks: StampedTrack[] = polylines.map(polyline => ({
-      polyline,
-      trackId: polyline.trackId,
-      framesChanged: 0,
-      framesUnchanged: 0,
-    }));
-    let skipped = frames.length - sameSize.length;
-    let unreadable = 0;
-    const writes: Array<{
+    const readable: Array<{
       frame: (typeof frames)[number];
-      polygonsJson: string;
+      stored: unknown[];
     }> = [];
     for (const frame of sameSize) {
-      let stored: unknown[] = [];
-      if (frame.segmentation) {
-        const { polygons, corrupt } = parsePolygonsForWrite(
-          frame.segmentation.polygons
+      const { polygons, corrupt } = frame.segmentation
+        ? parsePolygonsForWrite(frame.segmentation.polygons)
+        : { polygons: [], corrupt: false };
+      if (corrupt) {
+        // Never overwritten with the copies alone.
+        logger.warn(
+          'Skipping image with unreadable polygons during propagate',
+          'SegmentationService',
+          { imageId: frame.id, targetId: target.id }
         );
-        if (corrupt) {
-          // Never overwritten with the propagated lines alone.
-          unreadable++;
-          logger.warn(
-            'Skipping image with unreadable polygons during propagate',
-            'SegmentationService',
-            { imageId: frame.id, targetId: target.id }
-          );
-          continue;
-        }
-        stored = polygons;
-      }
-      const polygons = stampTracks(stored, tracks);
-      if (polygons) {
-        writes.push({ frame, polygonsJson: JSON.stringify(polygons) });
+      } else {
+        readable.push({ frame, stored: polygons });
       }
     }
-    skipped += unreadable;
-    if (unreadable === sameSize.length) {
-      return result('unreadable', [], skipped);
+    const skippedFrames = frames.length - readable.length;
+    if (readable.length === 0) {
+      return result('unreadable', { skippedFrames });
     }
-    if (writes.length === 0) {
-      return result('unchanged', [], skipped);
+    const held = readable.flatMap(({ stored }) => stored);
+    const sent = polylines.map(polyline => ({
+      polyline,
+      keys: new Set(polyline.keys),
+    }));
+    if (
+      mustBeEmpty &&
+      held.some(p => !sent.some(({ keys }) => isCopyOf(p, keys)))
+    ) {
+      return result('segmented');
     }
 
+    // Judged over the whole target: after a tracker pass only some frames of a
+    // video may still carry an id the original is known by.
+    const toCopy = sent.filter(
+      ({ keys }) => !held.some(p => isOriginalOf(p, keys))
+    );
+    const skippedOriginals = sent.length - toCopy.length;
+    if (toCopy.length === 0) {
+      return result('original', { skippedOriginals });
+    }
+    const copies = toCopy.map(({ polyline, keys }) => {
+      // A copy some frames lack joins the one the others have.
+      const prior = held.find(p => isCopyOf(p, keys)) as
+        | Record<string, unknown>
+        | undefined;
+      const identity: CopyIdentity = {
+        instanceId: nonEmpty(prior?.instanceId)
+          ? prior.instanceId
+          : `mt_${shortId()}`,
+      };
+      if (frames.length > 1) {
+        identity.trackId = nonEmpty(prior?.trackId)
+          ? prior.trackId
+          : `mt_${shortId()}`;
+      }
+      return { polyline, identity };
+    });
+
+    const writes = readable.flatMap(({ frame, stored }) => {
+      const polygons = copies.reduce(
+        (list, { polyline, identity }) =>
+          placeCopy(list, polyline, identity, uuidv4),
+        stored
+      );
+      if (polygons !== stored) {
+        return [{ frame, polygonsJson: JSON.stringify(polygons) }];
+      }
+      // It holds them, but says it holds nothing (a re-segmentation that failed
+      // leaves the row and that status), and then the editor does not show them.
+      return frame.segmentationStatus !== 'segmented'
+        ? [{ frame, polygonsJson: null }]
+        : [];
+    });
+    const imageIds = readable.map(({ frame }) => frame.id);
+    if (writes.length === 0) {
+      return result('unchanged', { imageIds, skippedFrames, skippedOriginals });
+    }
+
+    await this.commitPropagated(writes, { refuseBusy: true });
+    if (target.isVideoContainer) {
+      previewService.notifyContainerChanged(target.id);
+    } else {
+      previewService.notifyChanged([target.id]);
+    }
+    return result('changed', { imageIds, skippedFrames, skippedOriginals });
+  }
+
+  /** A segmentation of one of these is waiting or running. A cancelled one that
+   *  was already at the ML service runs on and stores its result, although the
+   *  image no longer says so. */
+  private async isBeingSegmented(
+    frames: ReadonlyArray<{ id: string; segmentationStatus: string }>
+  ): Promise<boolean> {
+    if (frames.some(f => BUSY_STATUSES.includes(f.segmentationStatus))) {
+      return true;
+    }
+    const running = await this.prisma.segmentationQueue.findFirst({
+      where: {
+        imageId: { in: frames.map(f => f.id) },
+        OR: [
+          { status: { in: BUSY_STATUSES } },
+          // Bounded: the row of a run the backend did not live to finish stays.
+          {
+            status: 'cancelled',
+            startedAt: { gt: new Date(Date.now() - CANCELLED_RUN_MAX_MS) },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    return running !== null;
+  }
+
+  /**
+   * Store frames a propagate has changed, all or none, each against the version
+   * it was read at (`null` polygons: only the status is wrong).
+   *
+   * `refuseBusy`: a frame a segmentation was started on since the read is a
+   * conflict too, because its result would replace this write.
+   *
+   * @throws {SegmentationConflictError} when a frame moved since the read.
+   */
+  private async commitPropagated(
+    writes: ReadonlyArray<{
+      frame: {
+        id: string;
+        width: number | null;
+        height: number | null;
+        segmentation: { id: string; updatedAt: Date } | null;
+      };
+      polygonsJson: string | null;
+    }>,
+    { refuseBusy }: { refuseBusy: boolean }
+  ): Promise<void> {
     const writtenAt = nextVersion(
       ...writes.map(w => w.frame.segmentation?.updatedAt)
     );
     try {
       await this.prisma.$transaction(async tx => {
         for (const { frame, polygonsJson } of writes) {
-          if (frame.segmentation) {
+          if (polygonsJson !== null && frame.segmentation) {
             const written = await tx.segmentation.updateMany({
               where: {
                 id: frame.segmentation.id,
@@ -4012,55 +4251,51 @@ export class SegmentationService {
             if (written.count !== 1) {
               throw new SegmentationConflictError();
             }
-          } else {
+          } else if (polygonsJson !== null) {
+            // By the scalar id: through the relation Prisma looks for a row
+            // first and reports one that is there as P2014, not P2002.
             await tx.segmentation.create({
               data: {
-                image: { connect: { id: frame.id } },
+                imageId: frame.id,
                 polygons: polygonsJson,
                 model: 'manual',
                 threshold: 0.5,
-                imageWidth: frame.width,
-                imageHeight: frame.height,
+                ...(frame.width && frame.height
+                  ? { imageWidth: frame.width, imageHeight: frame.height }
+                  : {}),
               },
             });
           }
           // The editor loads a segmentation only for an image whose status says
-          // there is one. A run queued since the read keeps its status, and the
-          // whole target is a conflict: its result would replace this write.
-          const marked = await tx.image.updateMany({
-            where: {
-              id: frame.id,
-              segmentationStatus: { notIn: ['queued', 'processing'] },
-            },
-            data: { segmentationStatus: 'segmented' },
-          });
-          if (marked.count !== 1) {
-            throw new SegmentationConflictError();
+          // there is one.
+          if (refuseBusy || !frame.segmentation) {
+            const marked = await tx.image.updateMany({
+              where: {
+                id: frame.id,
+                ...(refuseBusy
+                  ? { segmentationStatus: { notIn: BUSY_STATUSES } }
+                  : {}),
+              },
+              data: { segmentationStatus: 'segmented' },
+            });
+            if (marked.count !== 1) {
+              throw new SegmentationConflictError();
+            }
           }
         }
       }, SAVE_TX_OPTIONS);
     } catch (err) {
-      // P2002: somebody segmented the image since the read.
+      // P2002: somebody segmented the image since the read. P2003: the image is
+      // gone.
       if (
         isWriteConflict(err) ||
         (err instanceof Prisma.PrismaClientKnownRequestError &&
-          err.code === 'P2002')
+          (err.code === 'P2002' || err.code === 'P2003'))
       ) {
         throw new SegmentationConflictError();
       }
       throw err;
     }
-
-    if (target.isVideoContainer) {
-      previewService.notifyContainerChanged(target.id);
-    } else {
-      previewService.notifyChanged([target.id]);
-    }
-    return result(
-      'changed',
-      writes.map(w => w.frame.id),
-      skipped
-    );
   }
 
   /**

@@ -182,6 +182,9 @@ export interface SegmentationPolygon {
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *  Neurite projects only; registered in OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
+  /** A microtubule copied here from another image: what it is a copy of. The
+   *  server writes it; a save only has to carry it back. */
+  copyOf?: string[];
 }
 
 /** What a propagate to other images can do to one of them (see the server's

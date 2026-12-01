@@ -10,9 +10,9 @@ import {
   PropagateTargetError,
   SegmentationService,
   VideoAccessError,
-  trackPolylineMatches,
   upsertTrackPolyline,
 } from '../segmentationService';
+import { PolygonValidator } from '../../utils/polygonValidation';
 import { ImageService } from '../imageService';
 import { previewService } from '../previews/previewService';
 
@@ -54,6 +54,7 @@ interface SegRow {
 
 let images: ImageRow[];
 let segs: SegRow[];
+let queue: Array<{ imageId: string; status: string; startedAt: Date | null }>;
 /** Runs once, between the read of a target and its transaction. */
 let beforeWrite: (() => void) | null;
 
@@ -83,11 +84,9 @@ const statusOf = (imageId: string): string =>
 // Two bent microtubules sharing no coordinate, so one cannot stand in for the
 // other and a swapped x/y would show.
 const MT_A = {
-  trackId: 'track_a',
-  instanceId: 'mt_a',
+  keys: ['mt_a', 'track_a'],
   name: 'alpha',
   mtType: 'label-1',
-  geometry: 'polyline' as const,
   points: [
     { x: 10, y: 40 },
     { x: 25.5, y: 31.25 },
@@ -95,16 +94,26 @@ const MT_A = {
   ],
 };
 const MT_B = {
-  trackId: 'mt_b0b0b0b0',
-  geometry: 'polyline' as const,
+  keys: ['mt_b'],
   points: [
     { x: 301, y: 7 },
     { x: 333, y: 99.5 },
   ],
 };
+/** The microtubules as they are in the picture they come from. */
+const ORIGINAL_A = {
+  id: 'polyline_1',
+  type: 'external',
+  geometry: 'polyline',
+  class: 'microtubule',
+  instanceId: 'mt_a',
+  trackId: 'track_a',
+  points: MT_A.points,
+};
 const other = {
   id: 'other-1',
   trackId: 'track_other',
+  instanceId: 'mt_other',
   type: 'external',
   geometry: 'polyline',
   points: [
@@ -112,6 +121,11 @@ const other = {
     { x: 3, y: 4 },
   ],
 };
+/** What each polygon of an image is a copy of; null for an original. */
+const copiesIn = (imageId: string) =>
+  polygonsOf(imageId).map(p => p.copyOf ?? null);
+const COPY_A = ['mt_a', 'track_a'];
+const COPY_B = ['mt_b'];
 
 const select = (row: ImageRow) => {
   const s = segs.find(x => x.imageId === row.id);
@@ -132,14 +146,13 @@ function database() {
         return { count: 1 };
       }),
       create: vi.fn(async ({ data }) => {
-        const imageId = data.image.connect.id;
+        const { imageId, ...rest } = data;
         if (segs.some(s => s.imageId === imageId)) {
           throw new Prisma.PrismaClientKnownRequestError('unique', {
             code: 'P2002',
             clientVersion: 'test',
           });
         }
-        const { image: _image, ...rest } = data;
         segs.push({
           id: `seg-${imageId}`,
           imageId,
@@ -163,6 +176,21 @@ function database() {
   };
   return {
     ...tx,
+    segmentationQueue: {
+      findFirst: vi.fn(async ({ where }) => {
+        const [running, cancelled] = where.OR;
+        return (
+          queue.find(
+            row =>
+              where.imageId.in.includes(row.imageId) &&
+              (running.status.in.includes(row.status) ||
+                (row.status === cancelled.status &&
+                  row.startedAt !== null &&
+                  row.startedAt > cancelled.startedAt.gt))
+          ) ?? null
+        );
+      }),
+    },
     image: {
       ...tx.image,
       findMany: vi.fn(async ({ where, orderBy }) => {
@@ -206,12 +234,21 @@ describe('propagateTracksToImages', () => {
   let service: SegmentationService;
   let getImageById: ReturnType<typeof vi.fn>;
 
-  const run = (targetIds: string[], polylines: any[] = [MT_A, MT_B]) =>
-    service.propagateTracksToImages('src', targetIds, polylines, 'user');
+  const run = (targetIds: string[], polylines: any[] = [MT_A, MT_B], empty?: string[]) =>
+    service.propagateTracksToImages('src', targetIds, polylines, 'user', empty);
+  const result = (targetId: string, over: object = {}) => ({
+    targetId,
+    outcome: 'changed',
+    imageIds: [targetId],
+    skippedFrames: 0,
+    skippedOriginals: 0,
+    ...over,
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
     beforeWrite = null;
+    queue = [];
     images = [
       image('src', { segmentationStatus: 'segmented' }),
       image('a'),
@@ -219,11 +256,13 @@ describe('propagateTracksToImages', () => {
       image('vid', { isVideoContainer: true }),
       image('v0', { parentVideoId: 'vid', frameIndex: 0 }),
       image('v1', { parentVideoId: 'vid', frameIndex: 1 }),
+      image('one', { isVideoContainer: true }),
+      image('o0', { parentVideoId: 'one', frameIndex: 0 }),
     ];
-    segs = [seg('src', [other])];
+    segs = [seg('src', [ORIGINAL_A])];
     db = database();
-    getImageById = vi.fn(async (id: string) =>
-      images.find(i => i.id === id) ?? null
+    getImageById = vi.fn(
+      async (id: string) => images.find(i => i.id === id) ?? null
     );
     service = new SegmentationService(
       db as unknown as PrismaClient,
@@ -231,30 +270,27 @@ describe('propagateTracksToImages', () => {
     );
   });
 
-  it('gives an image without a segmentation one that holds the microtubules', async () => {
-    const res = await run(['a']);
+  it('gives an image without a segmentation one that holds the copies', async () => {
+    expect(await run(['a'])).toEqual([result('a')]);
 
-    expect(res).toEqual([
-      {
-        targetId: 'a',
-        outcome: 'changed',
-        changedImageIds: ['a'],
-        skippedFrames: 0,
-      },
-    ]);
     const [a, b] = polygonsOf('a');
-    expect(a).toMatchObject({
-      trackId: 'track_a',
-      instanceId: 'mt_a',
+    expect(a).toEqual({
+      id: expect.any(String),
+      type: 'external',
+      class: 'microtubule',
+      geometry: 'polyline',
+      area: 0,
+      confidence: 1,
+      instanceId: expect.stringMatching(/^mt_[0-9a-f]{8}$/),
       name: 'alpha',
       mtType: 'label-1',
-      type: 'external',
-      geometry: 'polyline',
+      copyOf: COPY_A,
       points: MT_A.points,
     });
-    expect(b).toMatchObject({ trackId: 'mt_b0b0b0b0', points: MT_B.points });
+    expect(b).toMatchObject({ copyOf: COPY_B, points: MT_B.points });
     expect(b).not.toHaveProperty('mtType');
-    expect(a.id).not.toBe(b.id);
+    expect(b).not.toHaveProperty('name');
+    expect(a!.id).not.toBe(b!.id);
     expect(segs.find(s => s.imageId === 'a')).toMatchObject({
       model: 'manual',
       imageWidth: 640,
@@ -263,6 +299,35 @@ describe('propagateTracksToImages', () => {
     // The editor loads a segmentation only where the status says there is one.
     expect(statusOf('a')).toBe('segmented');
     expect(previewService.notifyChanged).toHaveBeenCalledWith(['a']);
+  });
+
+  // Shared ids would let a copy stand in for the original wherever something
+  // goes by them: the exports name microtubules by them across files.
+  it('a copy has ids of its own, different in every target', async () => {
+    await run(['a', 'b', 'vid']);
+    const ids = ['a', 'b', 'v0'].flatMap(id =>
+      polygonsOf(id).map(p => p.instanceId)
+    );
+    expect(new Set(ids).size).toBe(6);
+    expect(ids).not.toContain('mt_a');
+    expect(ids).not.toContain('mt_b');
+    for (const id of ['a', 'b', 'v0', 'v1']) {
+      for (const p of polygonsOf(id)) {
+        expect(p.trackId).not.toBe('track_a');
+      }
+    }
+  });
+
+  it('a picture has no tracks, a video of several frames does: one per microtubule', async () => {
+    await run(['a', 'one', 'vid']);
+    for (const id of ['a', 'o0']) {
+      for (const p of polygonsOf(id)) expect(p).not.toHaveProperty('trackId');
+    }
+    const [v0, v1] = [polygonsOf('v0'), polygonsOf('v1')];
+    expect(v0.map(p => p.trackId)).toEqual(v1.map(p => p.trackId));
+    expect(v0.map(p => p.instanceId)).toEqual(v1.map(p => p.instanceId));
+    expect(new Set(v0.map(p => p.trackId)).size).toBe(2);
+    expect(v0[0]!.trackId).toMatch(/^mt_[0-9a-f]{8}$/);
   });
 
   it('writes every named image and nothing else, the source included', async () => {
@@ -278,62 +343,210 @@ describe('propagateTracksToImages', () => {
 
   it('puts them on every frame of a video', async () => {
     segs.push(seg('v1', [other]));
-    const res = await run(['vid']);
-
-    expect(res[0]).toEqual({
-      targetId: 'vid',
-      outcome: 'changed',
-      changedImageIds: ['v0', 'v1'],
-      skippedFrames: 0,
-    });
-    expect(polygonsOf('v0').map(p => p.trackId)).toEqual([
-      'track_a',
-      'mt_b0b0b0b0',
+    expect(await run(['vid'])).toEqual([
+      result('vid', { imageIds: ['v0', 'v1'] }),
     ]);
-    expect(polygonsOf('v1').map(p => p.trackId)).toEqual([
-      'track_other',
-      'track_a',
-      'mt_b0b0b0b0',
-    ]);
-    expect([statusOf('v0'), statusOf('v1')]).toEqual([
-      'segmented',
-      'segmented',
-    ]);
+    expect(copiesIn('v0')).toEqual([COPY_A, COPY_B]);
+    expect(copiesIn('v1')).toEqual([null, COPY_A, COPY_B]);
+    expect([statusOf('v0'), statusOf('v1')]).toEqual(['segmented', 'segmented']);
     expect(previewService.notifyContainerChanged).toHaveBeenCalledWith('vid');
     expect(previewService.notifyChanged).not.toHaveBeenCalled();
   });
 
-  it('adds to what an image holds and overwrites only the same track', async () => {
-    segs.push(
-      seg('a', [
+  describe('propagating again', () => {
+    const moved = { ...MT_A, points: [{ x: 90, y: 91 }, { x: 92, y: 93 }] };
+
+    it('writes nothing when the images already hold exactly these', async () => {
+      await run(['a', 'vid']);
+      const before = JSON.stringify(segs);
+      vi.mocked(previewService.notifyChanged).mockClear();
+      db.$transaction.mockClear();
+      expect(await run(['a', 'vid'])).toEqual([
+        result('a', { outcome: 'unchanged' }),
+        result('vid', { outcome: 'unchanged', imageIds: ['v0', 'v1'] }),
+      ]);
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(JSON.stringify(segs)).toBe(before);
+      expect(previewService.notifyChanged).not.toHaveBeenCalled();
+    });
+
+    it('changes the copy where it stands, and only the copy', async () => {
+      segs.push(seg('a', [other]));
+      await run(['a']);
+      const before = polygonsOf('a');
+      await run(['a'], [moved]);
+      const after = polygonsOf('a');
+      expect(after[0]).toEqual(other);
+      expect(after[1]).toEqual({ ...before[1], points: moved.points });
+      expect(after[2]).toEqual(before[2]);
+    });
+
+    it('finds it by any one of the ids the microtubule had', async () => {
+      await run(['a'], [MT_A]);
+      // From another frame of the video: another instance, the same track.
+      await run(['a'], [{ ...moved, keys: ['mt_frame2', 'track_a'] }]);
+      // After a tracker pass: another track, the same instance.
+      await run(['a'], [{ ...moved, keys: ['mt_a', 'track_new'] }]);
+      expect(copiesIn('a')).toEqual([
+        ['mt_a', 'track_a', 'mt_frame2', 'track_new'],
+      ]);
+    });
+
+    it('finds it although the tracker has renamed the copy', async () => {
+      await run(['vid'], [MT_A]);
+      for (const id of ['v0', 'v1']) {
+        const row = segs.find(s => s.imageId === id)!;
+        row.polygons = JSON.stringify(
+          polygonsOf(id).map(p => ({ ...p, trackId: 'track_reminted' }))
+        );
+      }
+      await run(['vid'], [moved]);
+      for (const id of ['v0', 'v1']) {
+        expect(polygonsOf(id)).toMatchObject([
+          { trackId: 'track_reminted', points: moved.points },
+        ]);
+      }
+    });
+
+    it('a frame that lost its copy gets it back as part of the same track', async () => {
+      await run(['vid'], [MT_A]);
+      const { trackId, instanceId } = polygonsOf('v0')[0]!;
+      segs.find(s => s.imageId === 'v1')!.polygons = '[]';
+      await run(['vid'], [MT_A]);
+      expect(polygonsOf('v1')).toMatchObject([{ trackId, instanceId }]);
+    });
+
+    it('takes the name and the label along, also when the source has none any more', async () => {
+      await run(['a'], [MT_A]);
+      await run(['a'], [{ ...MT_A, name: 'beta', mtType: 'label-2' }]);
+      expect(polygonsOf('a')).toMatchObject([
+        { name: 'beta', mtType: 'label-2' },
+      ]);
+      const res = await run(['a'], [{ ...MT_A, name: null, mtType: null }]);
+      expect(res[0]!.outcome).toBe('changed');
+      expect(polygonsOf('a')[0]).not.toHaveProperty('name');
+      expect(polygonsOf('a')[0]).not.toHaveProperty('mtType');
+    });
+
+    it('leaves one copy where there were two', async () => {
+      await run(['a'], [MT_A]);
+      const [copy] = polygonsOf('a');
+      segs.find(s => s.imageId === 'a')!.polygons = JSON.stringify([
+        copy,
         other,
-        { ...other, id: 'old-copy', trackId: 'track_a', mtType: 'label-9' },
-      ])
-    );
-    await run(['a']);
-    const polygons = polygonsOf('a');
-    expect(polygons).toHaveLength(3);
-    expect(polygons[0]).toEqual(other);
-    const copies = polygons.filter(p => p.trackId === 'track_a');
-    expect(copies).toHaveLength(1);
-    expect(copies[0]).toMatchObject({
-      points: MT_A.points,
-      mtType: 'label-1',
+        { ...copy, id: 'second' },
+      ]);
+      await run(['a'], [MT_A]);
+      expect(polygonsOf('a').map(p => p.id)).toEqual([copy!.id, 'other-1']);
+    });
+
+    it('from a copy reaches the same copies', async () => {
+      await run(['a', 'b'], [MT_A]);
+      const keysOfCopyInA = [...COPY_A, polygonsOf('a')[0]!.instanceId as string];
+      const before = polygonsOf('b')[0]!;
+      images.find(i => i.id === 'a')!.segmentationStatus = 'segmented';
+      await service.propagateTracksToImages(
+        'a',
+        ['b'],
+        [{ ...moved, keys: keysOfCopyInA }],
+        'user'
+      );
+      expect(polygonsOf('b')).toEqual([
+        { ...before, points: moved.points, copyOf: keysOfCopyInA },
+      ]);
+    });
+
+    // The editor shows a segmentation only where the status says there is one.
+    it('puts a status right that says there is nothing', async () => {
+      await run(['a'], [MT_A]);
+      images.find(i => i.id === 'a')!.segmentationStatus = 'failed';
+      const before = JSON.stringify(segs);
+      expect(await run(['a'], [MT_A])).toEqual([result('a')]);
+      expect(statusOf('a')).toBe('segmented');
+      expect(JSON.stringify(segs)).toBe(before);
     });
   });
 
-  it('writes nothing when the image already holds exactly these microtubules', async () => {
-    await run(['a']);
-    const before = JSON.stringify(segs);
-    vi.mocked(previewService.notifyChanged).mockClear();
-    db.$transaction.mockClear();
+  describe('the images the microtubules come from', () => {
+    const back = (targetIds: string[], keys: string[], more: any[] = []) =>
+      service.propagateTracksToImages(
+        'a',
+        targetIds,
+        [{ ...MT_A, keys, points: [{ x: 0, y: 0 }, { x: 9, y: 9 }] }, ...more],
+        'user'
+      );
 
-    const res = await run(['a']);
+    beforeEach(() => {
+      // A video in which the microtubule moves, and a copy of it in `a`.
+      segs.push(
+        seg('v0', [{ ...ORIGINAL_A, instanceId: 'mt_v0' }]),
+        seg('v1', [
+          { ...ORIGINAL_A, instanceId: 'mt_v1', points: [{ x: 11, y: 0 }, { x: 12, y: 5 }] },
+        ]),
+        seg('a', [])
+      );
+    });
 
-    expect(res[0]).toMatchObject({ outcome: 'unchanged', changedImageIds: [] });
-    expect(db.$transaction).not.toHaveBeenCalled();
-    expect(JSON.stringify(segs)).toBe(before);
-    expect(previewService.notifyChanged).not.toHaveBeenCalled();
+    it('are never overwritten by their own copy, on any frame', async () => {
+      const before = JSON.stringify(segs);
+      expect(await back(['vid'], ['mt_v0', 'track_a', 'mt_copy'])).toEqual([
+        result('vid', { outcome: 'original', imageIds: [], skippedOriginals: 1 }),
+      ]);
+      expect(JSON.stringify(segs)).toBe(before);
+    });
+
+    it('also after a tracker pass, when only one frame is still known by its id', async () => {
+      for (const id of ['v0', 'v1']) {
+        segs.find(s => s.imageId === id)!.polygons = JSON.stringify(
+          polygonsOf(id).map(p => ({ ...p, trackId: 'track_new' }))
+        );
+      }
+      const before = JSON.stringify(segs);
+      const res = await back(['vid'], ['mt_v0', 'track_a']);
+      expect(res[0]!.outcome).toBe('original');
+      expect(JSON.stringify(segs)).toBe(before);
+    });
+
+    it('take the others, and say that one was left alone', async () => {
+      const res = await back(['vid'], ['mt_v0', 'track_a'], [MT_B]);
+      expect(res).toEqual([
+        result('vid', { imageIds: ['v0', 'v1'], skippedOriginals: 1 }),
+      ]);
+      expect(copiesIn('v1')).toEqual([null, COPY_B]);
+      expect(polygonsOf('v1')[0]!.points).toEqual([
+        { x: 11, y: 0 },
+        { x: 12, y: 5 },
+      ]);
+    });
+  });
+
+  describe('an image the caller took for empty', () => {
+    it('is left alone when it has been segmented since', async () => {
+      segs.push(seg('a', [other]));
+      expect(await run(['a', 'b'], [MT_A], ['a', 'b'])).toEqual([
+        result('a', { outcome: 'segmented', imageIds: [] }),
+        result('b'),
+      ]);
+      expect(polygonsOf('a')).toEqual([other]);
+    });
+
+    it('a video is, when one frame has been', async () => {
+      segs.push(seg('v1', [other]));
+      const res = await run(['vid'], [MT_A], ['VID']);
+      expect(res[0]!.outcome).toBe('segmented');
+      expect(segs.some(s => s.imageId === 'v0')).toBe(false);
+    });
+
+    it('is written when all it holds are these copies: the request was sent twice', async () => {
+      await run(['a'], [MT_A, MT_B], ['a']);
+      const res = await run(['a'], [MT_A, MT_B], ['a']);
+      expect(res[0]!.outcome).toBe('unchanged');
+    });
+
+    it('is written when it holds a row without polygons', async () => {
+      segs.push(seg('a', []));
+      expect((await run(['a'], [MT_A], ['a']))[0]!.outcome).toBe('changed');
+    });
   });
 
   it.each<[string, Partial<ImageRow>]>([
@@ -344,62 +557,78 @@ describe('propagateTracksToImages', () => {
     ['an unknown height', { height: null }],
   ])('leaves an image of %s alone', async (_name, over) => {
     Object.assign(images.find(i => i.id === 'a')!, over);
-    const res = await run(['a', 'b']);
-    expect(res.map(r => r.outcome)).toEqual(['size_differs', 'changed']);
+    expect(await run(['a', 'b'])).toEqual([
+      result('a', { outcome: 'size_differs', imageIds: [], skippedFrames: 1 }),
+      result('b'),
+    ]);
     expect(segs.some(s => s.imageId === 'a')).toBe(false);
     expect(statusOf('a')).toBe('no_segmentation');
   });
 
   it('does not take two unknown sizes for the same size', async () => {
     for (const id of ['src', 'a']) {
-      Object.assign(images.find(i => i.id === id)!, {
-        width: null,
-        height: null,
-      });
+      Object.assign(images.find(i => i.id === id)!, { width: null, height: null });
     }
     expect((await run(['a']))[0]?.outcome).toBe('size_differs');
   });
 
-  it.each(['queued', 'processing'])(
-    'leaves an image that is %s alone: the result would replace the copies',
-    async status => {
+  it('a frame of another size in a video is left out and counted', async () => {
+    images.find(i => i.id === 'v1')!.width = 10;
+    expect(await run(['vid'])).toEqual([
+      result('vid', { imageIds: ['v0'], skippedFrames: 1 }),
+    ]);
+  });
+
+  describe('a segmentation that is waiting or running: its result would replace the copies', () => {
+    it.each(['queued', 'processing'])('status %s', async status => {
       images.find(i => i.id === 'a')!.segmentationStatus = status;
       const res = await run(['a', 'b']);
       expect(res.map(r => r.outcome)).toEqual(['busy', 'changed']);
       expect(segs.some(s => s.imageId === 'a')).toBe(false);
       expect(statusOf('a')).toBe(status);
+    });
+
+    it('on one frame holds for the whole video', async () => {
+      images.find(i => i.id === 'v1')!.segmentationStatus = 'processing';
+      expect((await run(['vid']))[0]).toMatchObject({
+        outcome: 'busy',
+        imageIds: [],
+      });
+      expect(segs.some(s => s.imageId === 'v0')).toBe(false);
+    });
+
+    const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
+    it.each<[string, string, Date | null, string]>([
+      ['queued, though the status says nothing', 'queued', null, 'busy'],
+      ['running', 'processing', minutesAgo(1), 'busy'],
+      // Cancelled, it still runs at the ML service and stores its result.
+      ['cancelled a minute ago while running', 'cancelled', minutesAgo(1), 'busy'],
+      ['cancelled before it started', 'cancelled', null, 'changed'],
+      // The row of a run the backend did not live to finish.
+      ['cancelled long ago', 'cancelled', minutesAgo(16), 'changed'],
+      ['failed', 'failed', minutesAgo(1), 'changed'],
+    ])('a queue row that is %s', async (_name, status, startedAt, outcome) => {
+      queue = [{ imageId: 'v1', status, startedAt }];
+      expect((await run(['vid', 'a'])).map(r => r.outcome)).toEqual([
+        outcome,
+        'changed',
+      ]);
+    });
+  });
+
+  it.each(['{broken', '{}', '[null]', '[1]', '["x"]'])(
+    'never overwrites polygons it cannot read: %s',
+    async stored => {
+      segs.push(seg('a', stored), seg('v0', stored));
+      expect(await run(['a', 'vid', 'b'])).toEqual([
+        result('a', { outcome: 'unreadable', imageIds: [], skippedFrames: 1 }),
+        result('vid', { imageIds: ['v1'], skippedFrames: 1 }),
+        result('b'),
+      ]);
+      expect(segs.find(s => s.imageId === 'a')?.polygons).toBe(stored);
+      expect(segs.find(s => s.imageId === 'v0')?.polygons).toBe(stored);
     }
   );
-
-  it('leaves a whole video alone while one of its frames is being segmented', async () => {
-    images.find(i => i.id === 'v1')!.segmentationStatus = 'processing';
-    expect((await run(['vid']))[0]).toMatchObject({
-      outcome: 'busy',
-      changedImageIds: [],
-    });
-    expect(segs.some(s => s.imageId === 'v0')).toBe(false);
-  });
-
-  it('never overwrites polygons it cannot read', async () => {
-    segs.push(seg('a', '{broken'), seg('v0', '{broken'));
-    const res = await run(['a', 'vid']);
-    expect(res).toEqual([
-      {
-        targetId: 'a',
-        outcome: 'unreadable',
-        changedImageIds: [],
-        skippedFrames: 1,
-      },
-      {
-        targetId: 'vid',
-        outcome: 'changed',
-        changedImageIds: ['v1'],
-        skippedFrames: 1,
-      },
-    ]);
-    expect(segs.find(s => s.imageId === 'a')?.polygons).toBe('{broken');
-    expect(segs.find(s => s.imageId === 'v0')?.polygons).toBe('{broken');
-  });
 
   describe('a target written by somebody else meanwhile', () => {
     it('is read again, so nothing of theirs is lost', async () => {
@@ -409,31 +638,21 @@ describe('propagateTracksToImages', () => {
         row.polygons = JSON.stringify([other]);
         row.updatedAt = at(5);
       };
-      const res = await run(['a']);
-      expect(res[0]?.outcome).toBe('changed');
-      expect(polygonsOf('a').map(p => p.trackId)).toEqual([
-        'track_other',
-        'track_a',
-        'mt_b0b0b0b0',
-      ]);
+      expect((await run(['a']))[0]?.outcome).toBe('changed');
+      expect(copiesIn('a')).toEqual([null, COPY_A, COPY_B]);
     });
 
     it('is read again when it was segmented for the first time', async () => {
       beforeWrite = () => segs.push(seg('a', [other], 5));
       await run(['a']);
-      expect(polygonsOf('a').map(p => p.trackId)).toEqual([
-        'track_other',
-        'track_a',
-        'mt_b0b0b0b0',
-      ]);
+      expect(copiesIn('a')).toEqual([null, COPY_A, COPY_B]);
     });
 
     it('is not written when a segmentation was started on it', async () => {
       beforeWrite = () => {
         images.find(i => i.id === 'v1')!.segmentationStatus = 'queued';
       };
-      const res = await run(['vid']);
-      expect(res[0]?.outcome).toBe('busy');
+      expect((await run(['vid']))[0]?.outcome).toBe('busy');
       // Rolled back: v0 was written before v1 was found queued.
       expect(segs.some(s => s.imageId === 'v0')).toBe(false);
     });
@@ -441,30 +660,51 @@ describe('propagateTracksToImages', () => {
     it('is a conflict when that keeps happening, and the others are written', async () => {
       segs.push(seg('a', []));
       const commit = db.$transaction.getMockImplementation()!;
+      let tries = 0;
       db.$transaction.mockImplementation(async fn => {
         const row = segs.find(s => s.imageId === 'a')!;
         row.updatedAt = new Date(row.updatedAt.getTime() + 1);
+        tries += 1;
         return commit(fn);
       });
       const res = await run(['a', 'b']);
-      expect(res.map(r => [r.targetId, r.outcome])).toEqual([
-        ['a', 'conflict'],
-        ['b', 'changed'],
+      expect(res).toEqual([
+        result('a', { outcome: 'conflict', imageIds: [] }),
+        result('b'),
       ]);
       expect(polygonsOf('a')).toEqual([]);
+      expect(tries).toBe(4);
     });
 
-    it('a lost deadlock is a race too, anything else is an error', async () => {
-      db.$transaction.mockRejectedValueOnce(
+    const known = (code: string) =>
+      new Prisma.PrismaClientKnownRequestError('x', {
+        code,
+        clientVersion: 'test',
+      });
+    it.each<[string, Error]>([
+      [
+        'a lost deadlock',
         new Prisma.PrismaClientUnknownRequestError(
           'Error: PostgresError { code: "40P01", message: "deadlock detected" }',
           { clientVersion: 'test' }
-        )
-      );
+        ),
+      ],
+      ['a write conflict', known('P2034')],
+      ['a row that is there by now', known('P2002')],
+      ['an image that is gone', known('P2003')],
+    ])('%s is a race: read and tried again', async (_name, error) => {
+      db.$transaction.mockRejectedValueOnce(error);
       expect((await run(['a']))[0]?.outcome).toBe('changed');
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
+    });
 
+    it('any other error concerns that image alone', async () => {
       db.$transaction.mockRejectedValueOnce(new Error('connection lost'));
-      await expect(run(['b'])).rejects.toThrow('connection lost');
+      expect(await run(['a', 'b'])).toEqual([
+        result('a', { outcome: 'failed', imageIds: [] }),
+        result('b'),
+      ]);
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -506,75 +746,82 @@ describe('propagateTracksToImages', () => {
       ['one point', [{ x: 1, y: 1 }]],
       ['a coordinate that is not finite', [{ x: 1, y: 1 }, { x: NaN, y: 2 }]],
     ])('a polyline of %s, also behind a good one', async (_name, points) => {
-      await expect(
-        run(['a'], [MT_A, { ...MT_B, points }])
-      ).rejects.toThrow(/at least 2/);
+      await expect(run(['a'], [MT_A, { ...MT_B, points }])).rejects.toThrow(
+        /at least 2/
+      );
       expect(db.image.findMany).not.toHaveBeenCalled();
     });
   });
 
   it('names a target once however often it was sent', async () => {
-    const res = await run(['a', 'A', 'a']);
-    expect(res).toHaveLength(1);
+    expect(await run(['a', 'A', 'a'])).toHaveLength(1);
     expect(polygonsOf('a')).toHaveLength(2);
   });
 });
 
-describe('the place of a propagated copy', () => {
-  // The exports number the microtubules of a picture in list order.
-  const list = (...tracks: string[]) =>
-    tracks.map(trackId => ({ ...other, id: `id-${trackId}`, trackId }));
-  const after = (stored: unknown[]) =>
+// Survives the untrusted path (a save sends the polygons back): losing it would
+// make the next propagate add a second copy instead of changing this one.
+describe('copyOf on the save path', () => {
+  const through = (copyOf: unknown) =>
     (
-      upsertTrackPolyline(stored, 'track_a', MT_A, () => 'copy') as Array<
-        Record<string, unknown>
-      >
-    ).map(p => [p.id, p.trackId]);
+      PolygonValidator.parsePolygonData(
+        JSON.stringify([{ ...other, copyOf }])
+      ).polygons[0] as unknown as Record<string, unknown>
+    ).copyOf;
 
-  it('is that of the one it replaces', () => {
-    expect(after(list('t1', 'track_a', 't3'))).toEqual([
-      ['id-t1', 't1'],
-      ['copy', 'track_a'],
-      ['id-t3', 't3'],
-    ]);
-    expect(after(list('track_a', 't2'))[0]).toEqual(['copy', 'track_a']);
+  it('is kept', () => {
+    expect(through(COPY_A)).toEqual(COPY_A);
   });
 
-  it('is that of the FIRST one where the track was held twice', () => {
-    expect(after(list('t1', 'track_a', 't3', 'track_a', 't5'))).toEqual([
-      ['id-t1', 't1'],
-      ['copy', 'track_a'],
-      ['id-t3', 't3'],
-      ['id-t5', 't5'],
-    ]);
-  });
-
-  it('is the end where the track is new', () => {
-    expect(after(list('t1', 't2')).at(-1)).toEqual(['copy', 'track_a']);
-  });
+  it.each([[undefined], [null], ['mt_a'], [[]], [[1, null]], [{}]])(
+    'is dropped when it is no list of ids: %j',
+    value => {
+      expect(through(value)).toBeUndefined();
+    }
+  );
 });
 
-describe('the type label of a propagated copy', () => {
-  const typed = { ...other, mtType: 'label-9' };
-  const bare = { ...MT_B, trackId: 'track_other', points: other.points };
+describe('a copy on a frame that is overwritten by a propagate forward', () => {
+  const stored = [
+    { ...other, copyOf: COPY_A },
+    { ...other, id: 'x', trackId: 't2' },
+  ];
+  const forward = (trackId: string) =>
+    upsertTrackPolyline(
+      stored,
+      trackId,
+      { points: MT_B.points },
+      () => 'new'
+    ) as Array<Record<string, unknown>>;
 
-  it('is the one sent, else the one the frame already has', () => {
-    const copy = (polyline: any) =>
-      (upsertTrackPolyline([typed], 'track_other', polyline, () => 'n').at(
-        -1
-      ) as any).mtType;
-    expect(copy({ ...bare, mtType: 'label-1' })).toBe('label-1');
-    expect(copy(bare)).toBe('label-9');
-    expect(copy({ ...bare, mtType: null })).toBe('label-9');
-    expect(copy({ ...bare, mtType: '' })).toBe('label-9');
+  it('is still a copy of the same microtubule', () => {
+    expect(forward('track_other')[0]).toMatchObject({
+      id: 'new',
+      copyOf: COPY_A,
+      points: MT_B.points,
+    });
   });
 
-  it('is compared only when one is sent', () => {
-    const matches = (polyline: any) =>
-      trackPolylineMatches([typed], 'track_other', polyline);
-    expect(matches(bare)).toBe(true);
-    expect(matches({ ...bare, mtType: null })).toBe(true);
-    expect(matches({ ...bare, mtType: 'label-9' })).toBe(true);
-    expect(matches({ ...bare, mtType: 'label-1' })).toBe(false);
+  it('and another track does not become one', () => {
+    expect(forward('t2')[1]).not.toHaveProperty('copyOf');
+    expect(forward('t3')[2]).not.toHaveProperty('copyOf');
+  });
+
+  // The exports number the microtubules of a picture in list order.
+  it('keeps its place in the list', () => {
+    expect(forward('track_other').map(p => p.id)).toEqual(['new', 'x']);
+    expect(forward('t2').map(p => p.id)).toEqual(['other-1', 'new']);
+    expect(forward('t3').map(p => p.id)).toEqual(['other-1', 'x', 'new']);
+    const twice = [...stored, { ...other, id: 'again' }];
+    expect(
+      (
+        upsertTrackPolyline(
+          twice,
+          'track_other',
+          { points: MT_B.points },
+          () => 'new'
+        ) as Array<Record<string, unknown>>
+      ).map(p => p.id)
+    ).toEqual(['new', 'x']);
   });
 });

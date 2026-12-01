@@ -406,7 +406,7 @@ class SegmentationController {
   ): Promise<void> => {
     try {
       const { imageId } = req.params;
-      const { targetIds, polylines } = req.body;
+      const { targetIds, polylines, emptyTargetIds } = req.body;
 
       const userId = this.validateUser(req, res);
       if (!userId) {
@@ -420,7 +420,8 @@ class SegmentationController {
         imageId as string,
         targetIds,
         polylines,
-        userId
+        userId,
+        emptyTargetIds
       );
 
       ResponseHelper.success(

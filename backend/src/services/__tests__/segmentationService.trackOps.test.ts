@@ -392,9 +392,11 @@ describe('trackPolylineMatches', () => {
 
 // ─── orchestration: propagate / delete / setType (mocked Prisma) ──────────────
 
+const SEG_VERSION = new Date(1_700_000_000_000);
 const seg = (id: string, polygons: unknown[]) => ({
   id: `seg-${id}`,
   polygons: JSON.stringify(polygons),
+  updatedAt: SEG_VERSION,
 });
 const line = (trackId?: string) => ({
   id: `p-${Math.random().toString(36).slice(2, 7)}`,
@@ -431,9 +433,10 @@ describe('SegmentationService track ops (orchestration)', () => {
         findMany: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(x => x),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
-      // Array form (propagate) resolves []; the interactive form (the
-      // compare-and-set ops) runs its callback against this same mock.
+      // The interactive form (the compare-and-set ops) runs its callback
+      // against this same mock.
       $transaction: vi.fn((arg: unknown) =>
         typeof arg === 'function'
           ? (arg as (t: unknown) => unknown)(prismaMock)
@@ -485,7 +488,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
 
       // Every written frame carries the SAME generated trackId on the new line.
-      const calls = prismaMock.segmentation.update.mock.calls;
+      const calls = prismaMock.segmentation.updateMany.mock.calls;
       expect(calls).toHaveLength(2);
       for (const call of calls) {
         const added = writtenPolys(call).filter(p => p.trackId === res.trackId);
@@ -509,7 +512,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       expect(res.trackId).toBe('t7');
       // Overwrite: the frame ends with exactly one 't7' line (no duplicate).
       expect(
-        writtenPolys(prismaMock.segmentation.update.mock.calls[0]).filter(
+        writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0]).filter(
           p => p.trackId === 't7'
         )
       ).toHaveLength(1);
@@ -534,8 +537,8 @@ describe('SegmentationService track ops (orchestration)', () => {
         framesUnchanged: 0,
         framesSkipped: 1,
       });
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(1);
-      expect(prismaMock.segmentation.update.mock.calls[0][0].where.id).toBe(
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.segmentation.updateMany.mock.calls[0][0].where.id).toBe(
         'seg-good'
       );
     });
@@ -553,7 +556,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       // The microtubule now appears in the previously-empty frame. A created
       // row is a change.
       expect(res).toMatchObject({ framesUpdated: 1, framesChanged: 1 });
-      expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+      expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
       // A new segmentation row was created carrying just the propagated line...
       expect(prismaMock.segmentation.create).toHaveBeenCalledTimes(1);
       const created = prismaMock.segmentation.create.mock.calls[0][0].data;
@@ -563,7 +566,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       expect(created.imageWidth).toBe(512);
       // ...and the frame was marked segmented, all in one transaction.
       expect(
-        prismaMock.image.update.mock.calls[0][0].data.segmentationStatus
+        prismaMock.image.updateMany.mock.calls[0][0].data.segmentationStatus
       ).toBe('segmented');
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
     });
@@ -639,9 +642,9 @@ describe('SegmentationService track ops (orchestration)', () => {
       });
       // No row touched: no rewrite (which would mint a new polygon id and bump
       // updatedAt), no create, and no transaction opened for an empty batch.
-      expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+      expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.segmentation.create).not.toHaveBeenCalled();
-      expect(prismaMock.image.update).not.toHaveBeenCalled();
+      expect(prismaMock.image.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
 
@@ -672,21 +675,118 @@ describe('SegmentationService track ops (orchestration)', () => {
         framesSkipped: 1,
       });
       expect(
-        prismaMock.segmentation.update.mock.calls.map(
+        prismaMock.segmentation.updateMany.mock.calls.map(
           (c: any) => c[0].where.id
         )
       ).toEqual(['seg-moved', 'seg-absent']);
       expect(prismaMock.segmentation.create).toHaveBeenCalledTimes(1);
       // The rewritten frame ends with the NEW last point.
       expect(
-        writtenPolys(prismaMock.segmentation.update.mock.calls[0]).find(
+        writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0]).find(
           p => p.trackId === 't7'
         ).points
       ).toEqual(bent.points);
       // One transaction carrying exactly the changed frames' operations:
       // 2 updates + 1 create + its status flip.
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-      expect(prismaMock.$transaction.mock.calls[0][0]).toHaveLength(4);
+      expect(
+        prismaMock.image.updateMany.mock.calls.map((c: any) => c[0])
+      ).toEqual([
+        { where: { id: 'norow' }, data: { segmentationStatus: 'segmented' } },
+      ]);
+    });
+
+    // A save, a tracker chunk or a copy from another image can commit between the
+    // read and the write.
+    describe('a frame that moved since it was read', () => {
+      const read = () => [
+        { id: 'f1', segmentation: seg('1', [line('other')]) },
+        { id: 'f2', segmentation: seg('2', []) },
+      ];
+      const untracked = { ...srcPolyline, trackId: undefined };
+
+      it('is written only at the version it was read at', async () => {
+        prismaMock.image.findMany.mockResolvedValue(read());
+        await service.propagateTrackGeometryForward('vid', 0, untracked, 'user');
+        const writes = prismaMock.segmentation.updateMany.mock.calls.map(
+          (c: any) => c[0]
+        );
+        expect(writes.map((w: any) => w.where)).toEqual([
+          { id: 'seg-1', updatedAt: SEG_VERSION },
+          { id: 'seg-2', updatedAt: SEG_VERSION },
+        ]);
+        for (const w of writes) {
+          expect(w.data.updatedAt.getTime()).toBeGreaterThan(
+            SEG_VERSION.getTime()
+          );
+        }
+      });
+
+      it('has the propagate start over from a fresh read, with the same id', async () => {
+        const moved = read();
+        moved[1]!.segmentation = seg('2', [line('drawn-meanwhile')]);
+        prismaMock.image.findMany
+          .mockResolvedValueOnce(read())
+          .mockResolvedValueOnce(moved);
+        prismaMock.segmentation.updateMany
+          .mockResolvedValueOnce({ count: 1 })
+          .mockResolvedValueOnce({ count: 0 })
+          .mockResolvedValue({ count: 1 });
+
+        const res = await service.propagateTrackGeometryForward(
+          'vid',
+          0,
+          untracked,
+          'user'
+        );
+
+        const written = prismaMock.segmentation.updateMany.mock.calls;
+        expect(written).toHaveLength(4);
+        expect(
+          writtenPolys(written[3]).map((p: any) => p.trackId)
+        ).toEqual(['drawn-meanwhile', res.trackId]);
+        expect(
+          writtenPolys(written[0]).some((p: any) => p.trackId === res.trackId)
+        ).toBe(true);
+        // Counted once, not once per attempt.
+        expect(res.framesChanged).toBe(2);
+      });
+
+      it('is a conflict when that keeps happening', async () => {
+        prismaMock.image.findMany.mockImplementation(async () => read());
+        prismaMock.segmentation.updateMany.mockResolvedValue({ count: 0 });
+        await expect(
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user')
+        ).rejects.toBeInstanceOf(SegmentationConflictError);
+        expect(prismaMock.$transaction).toHaveBeenCalledTimes(3);
+      });
+
+      it('any other error is not tried again', async () => {
+        prismaMock.image.findMany.mockImplementation(async () => read());
+        prismaMock.$transaction.mockRejectedValue(new Error('db gone'));
+        await expect(
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user')
+        ).rejects.toThrow('db gone');
+        expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      });
+
+      it('two propagates of one video run one after another', async () => {
+        const order: string[] = [];
+        prismaMock.image.findMany.mockImplementation(async () => {
+          order.push('read');
+          return read();
+        });
+        prismaMock.$transaction.mockImplementation(async (run: any) => {
+          await new Promise(resolve => setImmediate(resolve));
+          await run(prismaMock);
+          order.push('written');
+        });
+        await Promise.all([
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user'),
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user'),
+        ]);
+        expect(order).toEqual(['read', 'written', 'read', 'written']);
+      });
     });
 
     it.each([
@@ -706,7 +806,7 @@ describe('SegmentationService track ops (orchestration)', () => {
         );
         expect(res).toMatchObject({ framesChanged: 1, framesUnchanged: 0 });
         const written = writtenPolys(
-          prismaMock.segmentation.update.mock.calls[0]
+          prismaMock.segmentation.updateMany.mock.calls[0]
         ).find(p => p.trackId === 't7');
         expect(written).toMatchObject({ name: 'MT7', instanceId: 'mt_abc' });
       }
@@ -727,7 +827,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       );
       expect(res).toMatchObject({ framesChanged: 1, framesUnchanged: 0 });
       expect(
-        writtenPolys(prismaMock.segmentation.update.mock.calls[0]).filter(
+        writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0]).filter(
           p => p.trackId === 't7'
         )
       ).toHaveLength(1);
@@ -802,9 +902,9 @@ describe('SegmentationService track ops (orchestration)', () => {
 
       expect(prismaMock.image.findMany).toHaveBeenCalledTimes(1);
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(3);
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(3);
       expect(res.map(r => r.trackId)).toEqual(['a', 'b', 'c']);
-      for (const call of prismaMock.segmentation.update.mock.calls) {
+      for (const call of prismaMock.segmentation.updateMany.mock.calls) {
         const polys = writtenPolys(call);
         for (const [trackId, dx] of [
           ['a', 0],
@@ -818,7 +918,7 @@ describe('SegmentationService track ops (orchestration)', () => {
       }
       // The unrelated track on f1 survives all three upserts.
       expect(
-        writtenPolys(prismaMock.segmentation.update.mock.calls[0]).some(
+        writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0]).some(
           p => p.trackId === 'other'
         )
       ).toBe(true);
@@ -845,9 +945,9 @@ describe('SegmentationService track ops (orchestration)', () => {
           segmentation: { id: k, polygons: state[k] },
         }))
       );
-      prismaMock.segmentation.update.mockImplementation((arg: any) => {
+      prismaMock.segmentation.updateMany.mockImplementation((arg: any) => {
         state[arg.where.id] = arg.data.polygons;
-        return arg;
+        return { count: 1 };
       });
       const looped = [];
       for (const polyline of polylines) {
@@ -915,8 +1015,8 @@ describe('SegmentationService track ops (orchestration)', () => {
           framesSkipped: 1,
         },
       ]);
-      expect(prismaMock.segmentation.update).toHaveBeenCalledTimes(1);
-      expect(prismaMock.segmentation.update.mock.calls[0][0].where.id).toBe(
+      expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.segmentation.updateMany.mock.calls[0][0].where.id).toBe(
         'seg-2'
       );
     });

@@ -199,6 +199,9 @@ export const OPTIONAL_POLYGON_FIELDS: readonly OptionalPolygonField[] = [
   // assignment; the editor reads both through `neuriteSomaIds()` and writes
   // only this one.
   { key: 'somaIds', coerce: coerceIdArray },
+  // What a microtubule copied from another image is a copy of. Losing it makes
+  // the next propagate add a second copy instead of replacing this one.
+  { key: 'copyOf', coerce: coerceIdArray },
 ] as const;
 
 export interface ParsedPolygonResult {
