@@ -1359,6 +1359,11 @@ describe('segmentation', () => {
       [copied, { ...busy, skippedOriginals: 0.5 }],
     ],
     ['a null entry', [copied, null]],
+    ['"changed" without a row', [{ ...copied, imageIds: [] }, busy]],
+    [
+      '"unchanged" without a row',
+      [{ ...copied, outcome: 'unchanged', imageIds: [] }, busy],
+    ],
   ])(
     'propagateTracksToImages — %s in the reply is an error, not "done"',
     async (_n, targets) => {

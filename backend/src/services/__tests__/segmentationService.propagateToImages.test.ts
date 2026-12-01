@@ -135,6 +135,14 @@ const select = (row: ImageRow) => {
 function database() {
   const tx = {
     segmentation: {
+      findFirst: vi.fn(
+        async ({ where }) =>
+          segs.find(
+            s =>
+              s.imageId === where.imageId &&
+              s.updatedAt.getTime() === where.updatedAt?.getTime()
+          ) ?? null
+      ),
       updateMany: vi.fn(async ({ where, data }) => {
         const row = segs.find(
           s =>
@@ -494,6 +502,20 @@ describe('propagateTracksToImages', () => {
         expect(copy!.trackId).not.toBe(joined.trackId);
       });
 
+      it('two copies that come with one track get two', async () => {
+        // The tracker joined the one on this frame with the other on that.
+        await run(['vid'], [MT_A, MT_B]);
+        const track = polygonsOf('v0')[0]!.trackId;
+        segs.find(s => s.imageId === 'v0')!.polygons = JSON.stringify(
+          polygonsOf('v0').map(p => ({ ...p, trackId: track }))
+        );
+        segs.find(s => s.imageId === 'v1')!.polygons = '[]';
+        await run(['vid'], [MT_A, MT_B]);
+        const tracks = polygonsOf('v1').map(p => p.trackId);
+        expect(new Set(tracks).size).toBe(2);
+        expect(tracks).toContain(track);
+      });
+
       it('and an instance of its own', async () => {
         await run(['vid'], [MT_A]);
         const twin = {
@@ -514,6 +536,17 @@ describe('propagateTracksToImages', () => {
       expect(await run(['a'], [MT_A])).toEqual([result('a')]);
       expect(statusOf('a')).toBe('segmented');
       expect(JSON.stringify(segs)).toBe(before);
+    });
+
+    it('but not when the copies are gone by then: those are placed anew', async () => {
+      await run(['a'], [MT_A]);
+      images.find(i => i.id === 'a')!.segmentationStatus = 'no_segmentation';
+      beforeWrite = () => {
+        segs = segs.filter(s => s.imageId !== 'a');
+      };
+      expect(await run(['a'], [MT_A])).toEqual([result('a')]);
+      expect(copiesIn('a')).toEqual([COPY_A]);
+      expect(statusOf('a')).toBe('segmented');
     });
   });
 
@@ -645,6 +678,32 @@ describe('propagateTracksToImages', () => {
         id: copy!.id,
         copyOf: ['mt_v0', 'track_1', 'mt_v1', 'track_2nd_pass'],
       });
+    });
+
+    // Nothing the two were sent with is the same, and the video is not at hand
+    // when one is propagated to the other.
+    it('copies made from different frames are of one family all the same', async () => {
+      frames('track_1');
+      await from('v0', ['a'], ['mt_v0', 'track_1']);
+      frames('track_2nd_pass');
+      await from('v1', ['b'], ['mt_v1', 'track_2nd_pass']);
+      const copy = polygonsOf('a')[0]!;
+      await service.propagateTracksToImages(
+        'b',
+        ['a'],
+        [{ keys: polygonsOf('b')[0]!.copyOf as string[], points: MT_B.points }],
+        'user'
+      );
+      expect(polygonsOf('a')).toMatchObject([
+        { id: copy.id, points: MT_B.points },
+      ]);
+    });
+
+    it('the name it has on the first frame is kept, whatever order they are stored in', async () => {
+      frames('track_1');
+      images.reverse();
+      await from('v1', ['a'], ['mt_v1', 'track_1']);
+      expect(copiesIn('a')).toEqual([['mt_v1', 'track_1', 'mt_v0']]);
     });
 
     it('another microtubule of the video is not taken for it', async () => {
@@ -937,6 +996,21 @@ describe('propagateTracksToImages', () => {
     expect(segs.some(s => s.imageId === 'x')).toBe(false);
     expect(statusOf('x')).toBe('no_segmentation');
   });
+
+  it.each(['a', 'vid'])(
+    'a target that is gone by the time it is read: %s',
+    async id => {
+      const read = db.image.findMany.getMockImplementation()!;
+      let reads = 0;
+      db.image.findMany.mockImplementation(async query => {
+        reads += 1;
+        return reads === 1 ? read(query) : [];
+      });
+      expect(await run([id])).toEqual([
+        result(id, { outcome: 'missing', imageIds: [] }),
+      ]);
+    }
+  );
 
   it('names a target once however often it was sent', async () => {
     expect(await run(['a', 'A', 'a'])).toHaveLength(1);

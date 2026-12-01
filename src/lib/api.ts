@@ -2295,7 +2295,10 @@ class ApiClient {
         !Array.isArray(target.imageIds) ||
         !target.imageIds.every((id: unknown) => typeof id === 'string') ||
         !isCount(target.skippedFrames) ||
-        !isCount(target.skippedOriginals)
+        !isCount(target.skippedOriginals) ||
+        // Without a row there is nothing it could be true of.
+        (['changed', 'unchanged'].includes(target.outcome) &&
+          target.imageIds.length === 0)
       ) {
         throw mismatch();
       }

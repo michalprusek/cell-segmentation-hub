@@ -7,7 +7,10 @@ import type { Polygon } from '@/lib/segmentation';
 import type { ProjectImage } from '@/types';
 import { mintTrackId } from '../utils/mintTrackId';
 import { resolveTargetPolygonIds } from '../utils/mtTypeTargets';
-import { listPropagateTargets } from '../utils/propagateTargets';
+import {
+  listPropagateTargets,
+  type PropagateTarget,
+} from '../utils/propagateTargets';
 import { savePending } from './useSaveQueue';
 
 export interface UsePropagateToImagesParams {
@@ -64,6 +67,27 @@ function keysOf(polygon: Polygon, all: readonly Polygon[]): string[] {
         polygon.instanceId?.startsWith('mt_') ? polygon.instanceId : undefined,
         polygon.trackId,
       ]);
+}
+
+/** What one request may ask for. A long video takes seconds and the client waits
+ *  120 s for an answer, so many of them go one after another. */
+const MAX_BATCH_FRAMES = 300;
+const MAX_BATCH_TARGETS = 200;
+
+function batchesOf(targets: readonly PropagateTarget[]): PropagateTarget[][] {
+  const batches: PropagateTarget[][] = [];
+  let frames = 0;
+  for (const target of targets) {
+    const last = batches[batches.length - 1];
+    frames += target.imageIds.length;
+    if (last && frames <= MAX_BATCH_FRAMES && last.length < MAX_BATCH_TARGETS) {
+      last.push(target);
+    } else {
+      batches.push([target]);
+      frames = target.imageIds.length;
+    }
+  }
+  return batches;
 }
 
 /** Every microtubule asked for is there (all frames of a video). */
@@ -201,26 +225,47 @@ export function usePropagateToImages({
         return;
       }
 
-      let results: PropagateTargetResult[];
-      try {
-        results = await apiClient.propagateTracksToImages(
-          imageId as string,
-          targetIds,
-          polylines,
-          emptyIds
-        );
-      } catch (error) {
-        logger.error('Failed to propagate to other images', error);
-        const status = (error as { response?: { status?: number } })?.response
-          ?.status;
-        // Each image is written on its own, so a request that was not answered,
-        // or failed on the server, may have written some of them. (The client
-        // sends one again by itself: a refusal can be of the second attempt.)
-        if (status !== 400) {
-          onCopied([...chosen.values()].flatMap(target => target.imageIds));
+      const results: PropagateTargetResult[] = [];
+      for (const batch of batchesOf([...chosen.values()])) {
+        const ids = batch.map(target => target.id);
+        try {
+          results.push(
+            ...(await apiClient.propagateTracksToImages(
+              imageId as string,
+              ids,
+              polylines,
+              ids.filter(id => emptyIds.includes(id))
+            ))
+          );
+        } catch (error) {
+          logger.error('Failed to propagate to other images', error);
+          const status = (error as { response?: { status?: number } })?.response
+            ?.status;
+          // Each image is written on its own, so a request that was not answered,
+          // or failed on the server, may have written some of them. (The client
+          // sends one again by itself: a refusal can be of the second attempt.)
+          if (status !== 400) {
+            onCopied(batch.flatMap(target => target.imageIds));
+          }
+          // The rest would most likely go the same way.
+          break;
         }
+      }
+      if (results.length === 0) {
         toast.error(t('segmentation.propagateToImages.failed'));
         return;
+      }
+      const answered = new Set(results.map(result => result.targetId));
+      for (const id of chosen.keys()) {
+        if (!answered.has(id)) {
+          results.push({
+            targetId: id,
+            outcome: 'failed',
+            imageIds: [],
+            skippedFrames: 0,
+            skippedOriginals: 0,
+          });
+        }
       }
 
       const holding = results.flatMap(result => result.imageIds);

@@ -626,6 +626,82 @@ describe('usePropagateToImages: what the user is told', () => {
     expect(api.propagateTracksToImages.mock.calls[1][3]).toEqual([]);
   });
 
+  describe('many images, or long videos', () => {
+    const pictures = Array.from({ length: 450 }, (_, i) => row(`i${i}`));
+    const video = (id: string, frames: number) =>
+      Array.from({ length: frames }, (_, i) =>
+        row(`${id}-${i}`, {
+          parentVideoId: id,
+          frameIndex: i,
+          name: `${id}.nd2 (frame ${i + 1})`,
+        })
+      );
+    const sentIds = () =>
+      api.propagateTracksToImages.mock.calls.map(c => c[1] as string[]);
+    const all = (images: ProjectImage[]) => [
+      ...new Set(images.map(i => i.parentVideoId ?? i.id)),
+    ];
+
+    it('go in several requests, one after another, and are told as one', async () => {
+      const { result } = setup([row('src'), ...pictures]);
+      let running = 0;
+      api.propagateTracksToImages.mockImplementation(
+        async (_id: string, ids: string[]) => {
+          expect(++running).toBe(1);
+          await Promise.resolve();
+          running -= 1;
+          return ids.map(id => answer(id));
+        }
+      );
+      await run(result, 'p1', all(pictures));
+      expect(sentIds().map(ids => ids.length)).toEqual([200, 200, 50]);
+      expect(sentIds().flat().sort()).toEqual(all(pictures).sort());
+      // What the user took for empty goes with the request it belongs to.
+      for (const call of api.propagateTracksToImages.mock.calls) {
+        expect(call[3]).toEqual(call[1]);
+      }
+      expect(told()).toEqual({
+        ...quiet,
+        success: [`${K}.success {"count":450}`],
+      });
+      expect(onCopied.mock.calls).toHaveLength(1);
+      expect(log.filter(entry => entry === 'save')).toHaveLength(1);
+    });
+
+    it('a request takes 300 frames at most, or one video that is longer', async () => {
+      const images = [
+        ...video('a1', 150),
+        ...video('a2', 150),
+        ...video('a3', 1),
+        ...video('a4', 700),
+        ...video('a5', 2),
+      ];
+      const { result } = setup([row('src'), ...images]);
+      await run(result, 'p1', all(images));
+      expect(sentIds()).toEqual([['a1', 'a2'], ['a3'], ['a4'], ['a5']]);
+    });
+
+    it('one that is not answered ends it, and what was not reached is named', async () => {
+      const images = ['a1', 'a2', 'a3', 'a4'].flatMap(id => video(id, 300));
+      api.propagateTracksToImages
+        .mockImplementationOnce(async (_id, ids) =>
+          ids.map((id: string) => answer(id, { imageIds: [`${id}-0`] }))
+        )
+        .mockRejectedValueOnce(new Error('Network Error'));
+      const { result } = setup([row('src'), ...images]);
+      await run(result, 'p1', all(images));
+      expect(sentIds()).toEqual([['a1'], ['a2']]);
+      expect(told()).toEqual({
+        ...quiet,
+        warning: [
+          `${K}.partial {"done":1,"total":4,"names":"a2.nd2, a3.nd2, a4.nd2"}`,
+        ],
+      });
+      // a2 may hold them, a1 does.
+      expect(onCopied.mock.calls.map(c => c[0].length)).toEqual([300, 1]);
+    });
+  });
+
   it('a request that was refused as malformed wrote nothing', async () => {
     api.propagateTracksToImages.mockRejectedValue({
       response: { status: 400 },

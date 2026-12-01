@@ -831,7 +831,13 @@ export function placeCopies(
       return [instanceId, trackId].filter(nonEmpty);
     })
   );
-  const free = (id: string): string => (taken.has(id) ? `mt_${shortId()}` : id);
+  // (Remembered at once: two copies can come with one track, when the tracker has
+  // joined the one on this frame with the other on that.)
+  const free = (id: string): string => {
+    const own = taken.has(id) ? `mt_${shortId()}` : id;
+    taken.add(own);
+    return own;
+  };
   for (const { polyline, identity } of missing) {
     polygons.push({
       id: makeId(),
@@ -4112,6 +4118,13 @@ export class SegmentationService {
     }
 
     const known = await this.alsoKnownAs(source, polylines);
+    // Copies made from different frames of a video, tracker passes apart, have no
+    // sent key in common. The name the microtubule has on its first frame joins
+    // them, also where the video is not at hand (from one picture to the other).
+    const named = polylines.map((polyline, i) => ({
+      ...polyline,
+      keys: [...polyline.keys, ...(known[i]?.slice(0, 1) ?? [])],
+    }));
     const results: PropagateTargetResult[] = [];
     for (const id of ids) {
       const target = byId.get(id);
@@ -4124,7 +4137,7 @@ export class SegmentationService {
         this.copyToTarget(
           source,
           target,
-          polylines,
+          named,
           known,
           empty.has(target.id)
         );
@@ -4153,7 +4166,7 @@ export class SegmentationService {
    * frame it has another `instanceId`, and the `trackId` that joins them is a new
    * one after each tracker pass. A copy made from one frame would otherwise not
    * be found from another, nor an original be recognised on the frames that were
-   * not segmented again. Read for this request only; a copy stores the keys sent.
+   * not segmented again. The name on the first frame comes first.
    */
   private async alsoKnownAs(
     source: { id: string; parentVideoId: string | null },
@@ -4166,6 +4179,7 @@ export class SegmentationService {
     const frames = await this.prisma.image.findMany({
       where: { parentVideoId: source.parentVideoId },
       select: { segmentation: { select: { polygons: true } } },
+      orderBy: { frameIndex: 'asc' },
     });
     if (frames.length < 2) {
       return none;
@@ -4195,15 +4209,21 @@ export class SegmentationService {
         byTrack.set(track, index);
       }
     }
-    const known = none.map(() => new Set<string>());
+    const instances = none.map(() => new Set<string>());
+    const tracks = none.map(() => new Set<string>());
     for (const { track, id } of ids) {
-      const names = known[byTrack.get(track) ?? -1];
-      names?.add(track);
-      if (nonEmpty(id)) {
-        names?.add(id);
+      const i = byTrack.get(track);
+      if (i !== undefined) {
+        tracks[i]?.add(track);
+        if (nonEmpty(id)) {
+          instances[i]?.add(id);
+        }
       }
     }
-    return known.map(names => [...names]);
+    return none.map((_, i) => [
+      ...(instances[i] ?? []),
+      ...(tracks[i] ?? []),
+    ]);
   }
 
   /** One target of `propagateTracksToImages`; never throws. A lost race is tried
@@ -4273,6 +4293,10 @@ export class SegmentationService {
       ...over,
     });
 
+    if (frames.length === 0) {
+      // Deleted since the request came.
+      return result('missing');
+    }
     if (await this.isBeingSegmented(frames)) {
       return result('busy');
     }
@@ -4462,6 +4486,19 @@ export class SegmentationService {
                   : {}),
               },
             });
+          }
+          if (polygonsJson === null) {
+            // The status is put right because of this row: still there, unchanged?
+            const held = await tx.segmentation.findFirst({
+              where: {
+                imageId: frame.id,
+                updatedAt: frame.segmentation?.updatedAt,
+              },
+              select: { id: true },
+            });
+            if (!held) {
+              throw new SegmentationConflictError();
+            }
           }
           // The editor loads a segmentation only for an image whose status says
           // there is one.
