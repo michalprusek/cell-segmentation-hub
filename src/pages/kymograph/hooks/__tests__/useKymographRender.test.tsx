@@ -29,6 +29,7 @@ import {
   useKymographRender,
   type KymographRenderInput,
   type KymoMeasureSettings,
+  type KymoMetricsView,
 } from '../useKymographRender';
 
 vi.mock('@/lib/kymographApi', async o => ({
@@ -218,6 +219,20 @@ const held = () => {
   });
   return { promise, resolve, reject };
 };
+
+/** No number to show, and some on their way. */
+const PENDING: KymoMetricsView = {
+  byId: new Map(),
+  current: false,
+  error: null,
+};
+const NOTHING_TO_MEASURE: KymoMetricsView = { ...PENDING, current: true };
+/** No number to show, and none on its way. */
+const failed = (error: string): KymoMetricsView => ({
+  byId: new Map(),
+  current: true,
+  error,
+});
 
 let client: QueryClient;
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -542,7 +557,7 @@ describe('live measurement', () => {
     rerender(loaded({ snapshot: snap(2, []) }));
     await tick(5000);
     expect(bodies('measure')).toHaveLength(0);
-    expect(result.current.metrics).toEqual({ byId: new Map(), current: true });
+    expect(result.current.metrics).toEqual(NOTHING_TO_MEASURE);
   });
 
   it('aborts the measurement an edit supersedes', async () => {
@@ -775,6 +790,101 @@ describe('metrics', () => {
     ]);
   });
 
+  it('says that a measurement failed, instead of that it is on its way', async () => {
+    const boom = 'Request failed with status code 422';
+    answer({
+      saved: async () => response([measured('a1', MA1)]),
+      measure: () => Promise.reject(new Error(boom)),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    rerender(loaded({ snapshot: snap(2) }));
+    await tick(399);
+    expect(result.current.metrics?.current).toBe(false);
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MA1);
+
+    // The numbers of the state before go: nothing will replace them now.
+    await tick(1);
+    await deliver();
+    expect(result.current.metrics).toEqual(failed(boom));
+    await tick(600_000);
+    expect(result.current.metrics).toEqual(failed(boom));
+    expect(bodies('measure')).toHaveLength(1);
+
+    rerender(loaded({ snapshot: snap(3, []) }));
+    expect(result.current.metrics).toEqual(NOTHING_TO_MEASURE);
+  });
+
+  it('measures again what the user returns to after its measurement failed', async () => {
+    answer({
+      saved: async () => response([measured('a1', MA1)]),
+      measure: () => Promise.reject(new Error('boom')),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    rerender(loaded({ snapshot: snap(2) }));
+    await tick(400);
+    await deliver();
+    expect(result.current.metrics?.error).toBe('boom');
+
+    rerender(loaded({ snapshot: snap(3) }));
+    expect(result.current.metrics).toEqual(PENDING);
+    await tick(400);
+    await deliver();
+
+    // It will be asked for again, so what came of it before says nothing.
+    answer({ measure: async () => response([measured('a1', MM1)]) });
+    rerender(loaded({ snapshot: snap(2) }));
+    expect(result.current.metrics).toEqual(PENDING);
+    await tick(399);
+    expect(result.current.metrics).toEqual(PENDING);
+    await tick(1);
+    await deliver();
+    expect(bodies('measure')).toHaveLength(3);
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MM1);
+    expect(result.current.metrics?.current).toBe(true);
+  });
+
+  it('takes an answer that says the measurement failed for a failure', async () => {
+    // The ML service answers 200 then, with a null for every trajectory. That
+    // null would read as one that has too few points to be measured.
+    answer({
+      saved: async () => response([measured('a1', MA1)]),
+      measure: async () =>
+        response([measured('a1', null)], { velocityError: 'CUDA OOM' }),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    rerender(loaded({ snapshot: snap(2) }));
+    await tick(400);
+    await deliver();
+    expect(result.current.metrics).toEqual(failed('CUDA OOM'));
+
+    // Nor is it served as the answer later.
+    answer({ measure: async () => response([measured('a1', MM1)]) });
+    rerender(loaded({ snapshot: snap(3) }));
+    await tick();
+    rerender(loaded({ snapshot: snap(2) }));
+    await tick(400);
+    await deliver();
+    expect(bodies('measure')).toHaveLength(2);
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MM1);
+  });
+
+  it('says so too when the set was loaded without its measurement', async () => {
+    answer({
+      saved: async () =>
+        response([measured('a1', null)], { velocityError: 'CUDA OOM' }),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    expect(result.current.metrics).toEqual(failed('CUDA OOM'));
+
+    // Until the next state is measured.
+    rerender(loaded({ snapshot: snap(2) }));
+    expect(result.current.metrics).toEqual(PENDING);
+  });
+
   it('shows nothing for the ids of a new detection until they are measured', async () => {
     // `a1` names the first trajectory of one detection, and another one in
     // the next.
@@ -785,7 +895,7 @@ describe('metrics', () => {
     const second = { ...DET, minIntensityMinusBg: 12 };
     rerender(loaded({ snapshot: snap(2, ['a1'], second) }));
 
-    expect(result.current.metrics).toEqual({ byId: new Map(), current: false });
+    expect(result.current.metrics).toEqual(PENDING);
   });
 
   it('shows nothing of the MT before for the ids of the one just loaded', async () => {
@@ -803,7 +913,7 @@ describe('metrics', () => {
       })
     );
 
-    expect(result.current.metrics).toEqual({ byId: new Map(), current: false });
+    expect(result.current.metrics).toEqual(PENDING);
   });
 
   it('keeps the metrics the set was loaded with when its request is answered again', async () => {
@@ -936,6 +1046,7 @@ describe('an untracked polyline', () => {
     expect(result.current.metrics).toEqual({
       byId: new Map([['a1', MA1]]),
       current: true,
+      error: null,
     });
     await expect(result.current.fetchMatrixCsv()).resolves.toBe('Y3N2');
 
@@ -1017,7 +1128,7 @@ describe('an untracked polyline', () => {
     );
     await tick();
 
-    expect(result.current.metrics).toEqual({ byId: new Map(), current: false });
+    expect(result.current.metrics).toEqual(PENDING);
   });
 
   it('shows no metrics for a set that was not loaded from it', async () => {

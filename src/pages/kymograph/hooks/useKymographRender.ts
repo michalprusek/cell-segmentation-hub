@@ -73,11 +73,14 @@ export interface KymographRenderInput {
 type MetricsById = ReadonlyMap<string, KymoTrajectoryMetrics | null>;
 
 export interface KymoMetricsView {
-  /** A trajectory that is missing has not been measured yet; one with null
-   *  could not be measured. */
+  /** A trajectory that is missing has no numbers (yet); one with null has too
+   *  few points to be measured. */
   byId: MetricsById;
   /** false: numbers of an earlier state, shown until the new ones are there. */
   current: boolean;
+  /** Why this state has no numbers, else null. Nothing is on its way then
+   *  (`current` is true); the next edit or change of the settings measures. */
+  error: string | null;
 }
 
 export interface KymographRender {
@@ -138,8 +141,17 @@ const noQuery = (name: string): RenderQuery => ({
 
 const NO_METRICS: MetricsById = new Map();
 
-const metricsById = (r: KymoRenderResponse): MetricsById =>
-  new Map(r.trajectories.map(t => [t.id, t.metrics]));
+type Outcome = Pick<KymoMetricsView, 'byId' | 'error'>;
+
+/** An answer whose measurement failed has null for every trajectory, which is
+ *  not the null of one that has too few points. */
+const outcomeOf = (r: KymoRenderResponse): Outcome => ({
+  byId:
+    r.velocityError === null
+      ? new Map(r.trajectories.map(t => [t.id, t.metrics]))
+      : NO_METRICS,
+  error: r.velocityError,
+});
 
 const HEX_COLOUR = /^#[0-9A-Fa-f]{6}$/;
 
@@ -291,14 +303,14 @@ export function useKymographRender(
   // the same and whose points are not.
   const [loadedFrom, setLoadedFrom] = useState<{
     seq: number;
-    byId: MetricsById;
+    outcome: Outcome;
   } | null>(null);
   if (
     loadedSeq !== null &&
     loadedFrom?.seq !== loadedSeq &&
     trajectories.data
   ) {
-    setLoadedFrom({ seq: loadedSeq, byId: metricsById(trajectories.data) });
+    setLoadedFrom({ seq: loadedSeq, outcome: outcomeOf(trajectories.data) });
   }
 
   // As loaded: the same points, and the same settings. Other settings can also
@@ -338,16 +350,31 @@ export function useKymographRender(
     };
     // Keyed by `seq` and not by the body: a set can hold thousands of points,
     // and the key is hashed on every render.
-    return trackQuery(containerId, trackId, body, [
-      ...kymographKeys.renders(containerId, trackId),
-      'measure',
-      channel,
-      settingsKey,
-      snapshot.seq,
-      epoch,
-      reloadNonce,
-    ]);
+    return {
+      queryKey: [
+        ...kymographKeys.renders(containerId, trackId),
+        'measure',
+        channel,
+        settingsKey,
+        snapshot.seq,
+        epoch,
+        reloadNonce,
+      ],
+      // An answer without a measurement is not kept as one: the snapshot is
+      // measured again when the user returns to it.
+      queryFn: async ({ signal }) => {
+        const res = await renderKymographTrack(
+          containerId,
+          trackId,
+          body,
+          signal
+        );
+        if (res.velocityError !== null) throw new Error(res.velocityError);
+        return res;
+      },
+    };
   };
+  const isMeasuring = settled && isStill;
   const measure = useQuery<KymoRenderResponse, Error>({
     ...measureQuery(),
     ...RENDER_CACHE,
@@ -355,20 +382,23 @@ export function useKymographRender(
     // request. So a save must not make it out of date, or every undo and redo
     // after it would measure again.
     staleTime: 'static',
-    enabled: settled && isStill,
+    enabled: isMeasuring,
   });
 
   const fromTrajectories = useMemo(
-    () => (trajectories.data ? metricsById(trajectories.data) : null),
+    () => (trajectories.data ? outcomeOf(trajectories.data) : null),
     [trajectories.data]
   );
-  const fromMeasure = useMemo(
-    () => (measure.data ? metricsById(measure.data) : null),
-    [measure.data]
-  );
+  const fromMeasure = useMemo((): Outcome | null => {
+    if (measure.data) return outcomeOf(measure.data);
+    // Until it is asked for again: then it is on its way once more.
+    return measure.error && isMeasuring
+      ? { byId: NO_METRICS, error: measure.error.message }
+      : null;
+  }, [measure.data, measure.error, isMeasuring]);
   const fromLoad =
     loadedFrom !== null && loadedFrom.seq === loadedSeq
-      ? loadedFrom.byId
+      ? loadedFrom.outcome
       : null;
   const resolved = isAsLoaded ? fromLoad : fromMeasure;
 
@@ -382,7 +412,7 @@ export function useKymographRender(
   } | null>(null);
   useLayoutEffect(() => {
     if (resolved)
-      lastResolved.current = { loadedSeq, detection, byId: resolved };
+      lastResolved.current = { loadedSeq, detection, byId: resolved.byId };
   }, [resolved, loadedSeq, detection]);
   const last = lastResolved.current;
   const outdated =
@@ -394,23 +424,25 @@ export function useKymographRender(
     if (snapshot === null || loadedSettings === null) return null;
     if (isTransient) {
       return {
-        byId: fromTrajectories ?? NO_METRICS,
+        byId: fromTrajectories?.byId ?? NO_METRICS,
         current: !trajectories.isFetching,
+        error: fromTrajectories?.error ?? null,
       };
     }
     if (!isAsLoaded && snapshot.trajectories.length === 0) {
-      return { byId: NO_METRICS, current: true };
+      return { byId: NO_METRICS, current: true, error: null };
     }
     return resolved
-      ? { byId: resolved, current: true }
-      : { byId: outdated, current: false };
+      ? { ...resolved, current: true }
+      : { byId: outdated, current: false, error: null };
   })();
-  const byId = view?.byId;
-  const current = view?.current;
+  const { byId, current, error } = view ?? {};
   const metrics = useMemo(
     () =>
-      byId === undefined || current === undefined ? null : { byId, current },
-    [byId, current]
+      byId === undefined || current === undefined || error === undefined
+        ? null
+        : { byId, current, error },
+    [byId, current, error]
   );
 
   const redetect = useCallback(
