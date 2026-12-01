@@ -54,6 +54,8 @@ const mockLoadContext = loadKymographContainerContext as unknown as ReturnType<
 interface FakeInput {
   videoContainerId: string;
   polylineId: string;
+  frameIndex: number;
+  frameFilter?: number[];
   sourceChannel: string;
   containerContext: unknown;
   includeCsv?: boolean;
@@ -109,12 +111,18 @@ interface FakeContainer {
   polylineIds: string[];
 }
 
-/** Wire `prisma.image.findMany` for both queries the exporter makes: the
- *  container list, and one container's segmented frames. */
+/** Wire `prisma.image.findMany` for the queries the exporter makes: the
+ *  container list, and one container's frames, with the two filters an image
+ *  selection puts on them. */
 function mockDb(containers: FakeContainer[]): void {
   mockFindMany.mockImplementation(
     async (args: {
-      where: { isVideoContainer?: boolean; parentVideoId?: string };
+      where: {
+        isVideoContainer?: boolean;
+        parentVideoId?: string;
+        id?: { in: string[] };
+        frameIndex?: { in: number[] };
+      };
     }) => {
       if (args.where.isVideoContainer) {
         return containers.map(c => ({
@@ -136,11 +144,16 @@ function mockDb(containers: FakeContainer[]): void {
           ],
         }))
       );
+      const { id, frameIndex } = args.where;
       return Array.from({ length: c.frameCount }, (_, i) => ({
         id: `${c.id}-f${i}`,
         frameIndex: i,
         segmentation: { polygons },
-      }));
+      })).filter(
+        f =>
+          (!id || id.in.includes(f.id)) &&
+          (!frameIndex || frameIndex.in.includes(f.frameIndex))
+      );
     }
   );
 }
@@ -338,6 +351,60 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     // 483 KB of base64 per microtubule on a real 300-frame container, built,
     // shipped and dropped on the floor.
     expect(dispatchedInputs().map(i => i.includeCsv)).toEqual([false]);
+  });
+
+  it('renders only the selected frames, and reads no other polygons', async () => {
+    const video = (id: string) => ({
+      id,
+      name: id,
+      channels: [{ name: 'g', type: 'fluorescent' }],
+      frameCount: 4,
+      polylineIds: ['p1'],
+    });
+    mockDb([video('vidA'), video('vidB')]);
+
+    await exportMicrotubuleKymographs('proj', outDir, OPTS, [
+      'vidA-f1',
+      'vidA-f3',
+    ]);
+
+    expect(dispatchedInputs()).toHaveLength(1);
+    expect(dispatchedInputs()[0]).toMatchObject({
+      videoContainerId: 'vidA',
+      polylineId: 'p1',
+      frameIndex: 1,
+      frameFilter: [1, 3],
+    });
+    // The polygons are the expensive column (tens of MB for a long video): they
+    // are read for the selected frames, and not at all for the other video.
+    expect(
+      mockFindMany.mock.calls
+        .map(c => c[0])
+        .filter(args => args.select.segmentation)
+        .map(args => args.where)
+    ).toEqual([{ parentVideoId: 'vidA', frameIndex: { in: [1, 3] } }]);
+  });
+
+  it('reads every frame, with no frame filter, when nothing is selected', async () => {
+    mockDb([
+      {
+        id: 'vidA',
+        name: 'A',
+        channels: [{ name: 'g', type: 'fluorescent' }],
+        frameCount: 4,
+        polylineIds: ['p1'],
+      },
+    ]);
+
+    await exportMicrotubuleKymographs('proj', outDir, OPTS, []);
+
+    expect(dispatchedInputs().map(i => i.frameFilter)).toEqual([undefined]);
+    expect(
+      mockFindMany.mock.calls
+        .map(c => c[0])
+        .filter(args => args.where.parentVideoId)
+        .map(args => args.where)
+    ).toEqual([{ parentVideoId: 'vidA' }]);
   });
 
   it('loads rows once PER CONTAINER, never shared across containers', async () => {

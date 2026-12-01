@@ -364,6 +364,60 @@ async function writeVelocityWorkbook(
   await workbook.xlsx.writeFile(filePath);
 }
 
+/**
+ * A container's segmented frames, one row per frame index, in frame order.
+ * With an image selection: only the frame indices it names.
+ *
+ * `(parentVideoId, frameIndex)` is indexed but not unique. A duplicated frame
+ * resolves to the same row the kymograph builder reads, the first by id,
+ * whether or not that row is segmented and whichever of the duplicates is
+ * selected. A polyline id taken from the other row would not be found by the
+ * builder, and the whole video would be missing from the export. That is why
+ * neither filter can go into the query that reads the polygons.
+ */
+async function segmentedFramesOf(
+  containerId: string,
+  selectedImageIds: string[] | null
+): Promise<
+  Array<{
+    frameIndex: number | null;
+    segmentation: { polygons: string } | null;
+  }>
+> {
+  let frameIndices: number[] | null = null;
+  if (selectedImageIds) {
+    const picked = await prisma.image.findMany({
+      where: { parentVideoId: containerId, id: { in: selectedImageIds } },
+      select: { frameIndex: true },
+    });
+    frameIndices = picked
+      .map(f => f.frameIndex)
+      .filter((i): i is number => i != null);
+    if (frameIndices.length === 0) {
+      return [];
+    }
+  }
+  const rows = await prisma.image.findMany({
+    where: {
+      parentVideoId: containerId,
+      ...(frameIndices ? { frameIndex: { in: frameIndices } } : {}),
+    },
+    orderBy: [{ frameIndex: 'asc' }, { id: 'asc' }],
+    select: {
+      frameIndex: true,
+      segmentation: { select: { polygons: true } },
+    },
+  });
+  const seen = new Set<number | null>();
+  return rows.filter(row => {
+    if (seen.has(row.frameIndex)) {
+      return false;
+    }
+    seen.add(row.frameIndex);
+    return row.segmentation != null;
+  });
+}
+
 export async function exportMicrotubuleKymographs(
   projectId: string,
   exportDir: string,
@@ -457,19 +511,10 @@ export async function exportMicrotubuleKymographs(
       // tracked polylines only appear from frame 1 on, so picking merely "the
       // first frame that has a segmentation record" would skip the whole
       // container. Scan in frameIndex order and take the first non-empty one.
-      const segmentedFrames = await prisma.image.findMany({
-        where: {
-          parentVideoId: container.id,
-          segmentation: { isNot: null },
-          // Restrict to the selected frames when the export carried a selection.
-          ...(hasSelection ? { id: { in: selectedImageIds! } } : {}),
-        },
-        orderBy: { frameIndex: 'asc' },
-        select: {
-          frameIndex: true,
-          segmentation: { select: { polygons: true } },
-        },
-      });
+      const segmentedFrames = await segmentedFramesOf(
+        container.id,
+        hasSelection ? selectedImageIds! : null
+      );
 
       // Frames to render: the selected (+segmented) frames when a selection is
       // active, else undefined = every frame (buildKymograph's full-video path).
