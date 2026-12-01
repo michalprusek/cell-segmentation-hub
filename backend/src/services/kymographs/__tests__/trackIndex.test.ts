@@ -854,16 +854,18 @@ describe('getTrackIndex', () => {
     writeSegmentation('f3');
     const stampB = await currentStamp();
     expect(stampB).not.toBe(stampA);
-    // Raced, so that a call that does join the held build fails here instead
-    // of hanging the test.
-    const second = await Promise.race([
-      getTrackIndex('c1'),
-      new Promise<null>(r => setImmediate(() => setImmediate(() => r(null)))),
-    ]);
-    expect(contextLoads()).toBe(2);
-    expect(second?.stamp).toBe(stampB);
-
-    held.resolve();
+    try {
+      // Raced, so that a call that does join the held build fails here instead
+      // of hanging the test.
+      const second = await Promise.race([
+        getTrackIndex('c1'),
+        new Promise<null>(r => setImmediate(() => setImmediate(() => r(null)))),
+      ]);
+      expect(contextLoads()).toBe(2);
+      expect(second?.stamp).toBe(stampB);
+    } finally {
+      held.resolve();
+    }
     expect((await first).stamp).toBe(stampA);
   });
 
