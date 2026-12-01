@@ -598,6 +598,10 @@ def test_kymograph_accepts_supplied_tracks_in_single_and_batch_bodies():
     req = tracker_kymograph.KymographRequest(**_sup_body())
     assert req.tracks[0].points == [(0, 1.0), (1, 2.5)]
     assert req.tracks[0].source == "auto"
+    for sent, kept in (({"source": "manual"}, "manual"), ({}, "auto")):
+        track = {"id": "m_1", "points": _SUP["points"], **sent}
+        req = tracker_kymograph.KymographRequest(**_sup_body(tracks=[track]))
+        assert (req.tracks[0].id, req.tracks[0].source) == ("m_1", kept)
     assert tracker_kymograph.KymographRequest(**_sup_body(tracks=[])).tracks == []
     assert tracker_kymograph.KymographRequest(**_sup_body(tracks=None)).tracks is None
     batch = tracker_kymograph.KymographBatchRequest(
@@ -615,6 +619,9 @@ def test_kymograph_accepts_supplied_tracks_in_single_and_batch_bodies():
     [
         (dict(detect_velocity=False), "value_error", None),
         (dict(min_intensity_minus_bg=5.0), "value_error", None),
+        # An empty list is still a request to measure.
+        (dict(tracks=[], detect_velocity=False), "value_error", None),
+        (dict(tracks=[], min_intensity_minus_bg=5.0), "value_error", None),
         (dict(tracks=[{**_SUP, "rogue": 1}]), "extra_forbidden", "rogue"),
         (dict(tracks=[{**_SUP, "id": "a 1"}]), "string_pattern_mismatch", "id"),
         (dict(tracks=[{**_SUP, "id": ""}]), "string_pattern_mismatch", "id"),
