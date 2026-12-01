@@ -1,0 +1,447 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  skipToken,
+  useQuery,
+  type QueryFunction,
+  type QueryKey,
+  type UseQueryResult,
+} from '@tanstack/react-query';
+import { useDebounce } from '@/hooks/useDebounce';
+import {
+  kymographKeys,
+  renderKymographTrack,
+  renderTransientKymograph,
+  type TransientKymographRequest,
+} from '@/lib/kymographApi';
+import type {
+  KymoChannelDto,
+  KymoRenderRequest,
+  KymoRenderResponse,
+  KymoTrajectory,
+  KymoTrajectoryMetrics,
+} from '@/types/kymograph';
+import type { TrajectorySnapshot } from './useTrajectoryEditor';
+
+/** How long the user must stay on a microtubule (or channel) before anything
+ *  expensive is asked for: stepping through a list must not queue a render for
+ *  every microtubule that was only passed. */
+export const KYMO_SETTLE_MS = 250;
+
+/** How long the working set must stand still before it is measured. */
+export const KYMO_MEASURE_DEBOUNCE_MS = 400;
+
+export type KymoRenderTarget =
+  | { kind: 'track'; trackId: string }
+  | { kind: 'transient'; polylineId: string; frameIndex: number };
+
+/** The settings a measurement depends on. */
+export interface KymoMeasureSettings {
+  lineWidth: number;
+  lineReduce: 'mean' | 'max';
+  intensityWidth: number;
+}
+
+export function kymoSettingsKey(s: KymoMeasureSettings): string {
+  return JSON.stringify([s.lineWidth, s.lineReduce, s.intensityWidth]);
+}
+
+export interface KymographRenderInput {
+  containerId: string;
+  /** Scopes the cache to one visit of the page: the geometry can change in the
+   *  video editor between two visits. */
+  epoch: number;
+  /** A new value reads the trajectories from the server again. */
+  reloadNonce: number;
+  target: KymoRenderTarget | null;
+  channel: string | null;
+  /** '#RRGGBB'; undefined renders the image in viridis. */
+  channelColor: string | undefined;
+  // The numeric settings arrive already debounced.
+  lineWidth: number;
+  lineReduce: 'mean' | 'max';
+  intensityWidth: number;
+  /** Applied by `redetect` only. */
+  minIntensityMinusBg: number;
+  snapshot: TrajectorySnapshot | null;
+  /** `seq` the working set of this target was loaded under, else null. */
+  loadedSeq: number | null;
+  /** The settings it was loaded with; null until it has loaded, that is as long
+   *  as `snapshot` may still be the working set of the target before. */
+  loadedSettings: KymoMeasureSettings | null;
+}
+
+type MetricsById = ReadonlyMap<string, KymoTrajectoryMetrics | null>;
+
+export interface KymoMetricsView {
+  /** A trajectory that is missing has not been measured yet; one with null
+   *  could not be measured. */
+  byId: MetricsById;
+  /** false: numbers of an earlier state, shown until the new ones are there. */
+  current: boolean;
+}
+
+export interface KymographRender {
+  settled: boolean;
+  image: UseQueryResult<KymoRenderResponse, Error>;
+  trajectories: UseQueryResult<KymoRenderResponse, Error>;
+  /** null: the working set on screen was not loaded from this target. */
+  metrics: KymoMetricsView | null;
+  redetect(signal?: AbortSignal): Promise<KymoRenderResponse>;
+  /** The intensity matrix, base64; null when there is none. */
+  fetchMatrixCsv(): Promise<string | null>;
+}
+
+/** A render does not change by itself, so nothing is refetched on its own. A
+ *  save marks the renders of its microtubule invalid, and those would be
+ *  refetched on a reconnect: a full ML run for an answer nobody loads. `retry`
+ *  is off because the axios client already retries 429/502/503/504. */
+const RENDER_CACHE = {
+  staleTime: Infinity,
+  gcTime: 60_000,
+  retry: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+} as const;
+
+interface RenderQuery {
+  queryKey: QueryKey;
+  queryFn: QueryFunction<KymoRenderResponse> | typeof skipToken;
+}
+
+// Every queryFn reads `signal`: that is what makes React Query abort a request
+// whose last observer has moved on, and the abort is what takes a render that
+// is still queued off the server.
+
+const trackQuery = (
+  containerId: string,
+  trackId: string,
+  body: KymoRenderRequest,
+  queryKey: QueryKey
+): RenderQuery => ({
+  queryKey,
+  queryFn: ({ signal }) =>
+    renderKymographTrack(containerId, trackId, body, signal),
+});
+
+const transientQuery = (
+  body: TransientKymographRequest,
+  queryKey: QueryKey
+): RenderQuery => ({
+  queryKey,
+  queryFn: ({ signal }) => renderTransientKymograph(body, signal),
+});
+
+const noQuery = (name: string): RenderQuery => ({
+  queryKey: [...kymographKeys.all, 'none', name],
+  queryFn: skipToken,
+});
+
+const NO_METRICS: MetricsById = new Map();
+
+const metricsById = (r: KymoRenderResponse): MetricsById =>
+  new Map(r.trajectories.map(t => [t.id, t.metrics]));
+
+const HEX_COLOUR = /^#[0-9A-Fa-f]{6}$/;
+
+/** The colour the image is drawn in: the user's own for that channel, else the
+ *  channel's, else none (viridis). The server refuses anything but '#RRGGBB'. */
+export function kymographChannelColour(
+  channel: KymoChannelDto | undefined,
+  userColours: Record<string, string>
+): string | undefined {
+  if (!channel) return undefined;
+  return [userColours[channel.name], channel.displayColor].find(
+    colour => colour !== undefined && HEX_COLOUR.test(colour)
+  );
+}
+
+/** What one kymograph needs from the server: its image, the trajectories its
+ *  working set is loaded from, and the metrics of the working set as edited. */
+export function useKymographRender(
+  input: KymographRenderInput
+): KymographRender {
+  const {
+    containerId,
+    epoch,
+    reloadNonce,
+    target,
+    channel,
+    channelColor,
+    lineWidth,
+    lineReduce,
+    intensityWidth,
+    minIntensityMinusBg,
+    snapshot,
+    loadedSeq,
+    loadedSettings,
+  } = input;
+  const trackId = target?.kind === 'track' ? target.trackId : null;
+  const isTransient = target?.kind === 'transient';
+  const settings: KymoMeasureSettings = {
+    lineWidth,
+    lineReduce,
+    intensityWidth,
+  };
+  const settingsKey = kymoSettingsKey(settings);
+
+  // The queries take the new key at once, which aborts what the old one was
+  // waiting for; only fetching it waits.
+  const selectionKey = JSON.stringify([target, channel]);
+  const settled = useDebounce(selectionKey, KYMO_SETTLE_MS) === selectionKey;
+
+  const imageQuery = (): RenderQuery => {
+    if (target === null || channel === null) return noQuery('image');
+    if (target.kind === 'transient') {
+      const body: TransientKymographRequest = {
+        videoContainerId: containerId,
+        polylineId: target.polylineId,
+        frameIndex: target.frameIndex,
+        sourceChannel: channel,
+        channelColor,
+        detectVelocity: false,
+        lineWidth,
+        lineReduce,
+      };
+      return transientQuery(body, [...kymographKeys.transient(body), epoch]);
+    }
+    const body: KymoRenderRequest = {
+      channel,
+      mode: 'image',
+      channelColor,
+      lineWidth,
+      lineReduce,
+      includeImage: true,
+      includeCsv: false,
+    };
+    return trackQuery(containerId, target.trackId, body, [
+      ...kymographKeys.render(containerId, target.trackId, body),
+      epoch,
+    ]);
+  };
+
+  // No colour here, or a recolour would detect again; and no intensity floor,
+  // which is a choice the user makes when re-detecting.
+  const trajectoriesQuery = (): RenderQuery => {
+    if (target === null || channel === null) return noQuery('trajectories');
+    if (target.kind === 'transient') {
+      const body: TransientKymographRequest = {
+        videoContainerId: containerId,
+        polylineId: target.polylineId,
+        frameIndex: target.frameIndex,
+        sourceChannel: channel,
+        detectVelocity: true,
+        lineWidth,
+        lineReduce,
+        intensityWidth,
+        minIntensityMinusBg: 0,
+      };
+      return transientQuery(body, [
+        ...kymographKeys.transient(body),
+        epoch,
+        reloadNonce,
+      ]);
+    }
+    // Once loaded, it stays on the settings it was loaded with: other settings
+    // would detect again, for a working set that is not loaded a second time.
+    const s = loadedSettings ?? settings;
+    const body: KymoRenderRequest = {
+      channel,
+      mode: 'saved',
+      lineWidth: s.lineWidth,
+      lineReduce: s.lineReduce,
+      intensityWidth: s.intensityWidth,
+      minIntensityMinusBg: 0,
+      includeImage: false,
+      includeCsv: false,
+    };
+    return trackQuery(containerId, target.trackId, body, [
+      ...kymographKeys.render(containerId, target.trackId, body),
+      epoch,
+      reloadNonce,
+    ]);
+  };
+
+  const image = useQuery<KymoRenderResponse, Error>({
+    ...imageQuery(),
+    ...RENDER_CACHE,
+    enabled: settled,
+  });
+  const trajectories = useQuery<KymoRenderResponse, Error>({
+    ...trajectoriesQuery(),
+    ...RENDER_CACHE,
+    enabled: settled,
+  });
+
+  // The answer the working set was loaded from. Kept, because the query can be
+  // answered again without anything being loaded: a save marks it invalid, and
+  // coming back to it fetches it. That answer is the saved set, whose ids are
+  // the same and whose points are not.
+  const [loadedFrom, setLoadedFrom] = useState<{
+    seq: number;
+    byId: MetricsById;
+  } | null>(null);
+  if (
+    loadedSeq !== null &&
+    loadedFrom?.seq !== loadedSeq &&
+    trajectories.data
+  ) {
+    setLoadedFrom({ seq: loadedSeq, byId: metricsById(trajectories.data) });
+  }
+
+  // As loaded: the same points, and the same settings. Other settings can also
+  // change which trajectory is called `a1`, so nothing but a measurement of
+  // these very points tells their metrics then.
+  const isAsLoaded =
+    snapshot !== null &&
+    snapshot.seq === loadedSeq &&
+    loadedSettings !== null &&
+    kymoSettingsKey(loadedSettings) === settingsKey;
+
+  const seq = snapshot?.seq ?? null;
+  const isStill = useDebounce(seq, KYMO_MEASURE_DEBOUNCE_MS) === seq;
+
+  const measureQuery = (): RenderQuery => {
+    if (
+      trackId === null ||
+      channel === null ||
+      snapshot === null ||
+      snapshot.trajectories.length === 0 ||
+      // It is the working set of the microtubule the user came from.
+      loadedSettings === null ||
+      isAsLoaded
+    ) {
+      return noQuery('measure');
+    }
+    const body: KymoRenderRequest = {
+      channel,
+      mode: 'measure',
+      // The wire type is not readonly; nothing on the way changes the list.
+      trajectories: snapshot.trajectories as KymoTrajectory[],
+      lineWidth,
+      lineReduce,
+      intensityWidth,
+      includeImage: false,
+      includeCsv: false,
+    };
+    // Keyed by `seq` and not by the body: a set can hold thousands of points,
+    // and the key is hashed on every render.
+    return trackQuery(containerId, trackId, body, [
+      ...kymographKeys.renders(containerId, trackId),
+      'measure',
+      channel,
+      settingsKey,
+      snapshot.seq,
+      epoch,
+      reloadNonce,
+    ]);
+  };
+  const measure = useQuery<KymoRenderResponse, Error>({
+    ...measureQuery(),
+    ...RENDER_CACHE,
+    enabled: settled && isStill,
+  });
+
+  const fromTrajectories = useMemo(
+    () => (trajectories.data ? metricsById(trajectories.data) : null),
+    [trajectories.data]
+  );
+  const fromMeasure = useMemo(
+    () => (measure.data ? metricsById(measure.data) : null),
+    [measure.data]
+  );
+  const fromLoad =
+    loadedFrom !== null && loadedFrom.seq === loadedSeq
+      ? loadedFrom.byId
+      : null;
+  const resolved = isAsLoaded ? fromLoad : fromMeasure;
+
+  // The last numbers of this working set, for the time a measurement takes.
+  // They hold for the ids of one detection only, see `isAsLoaded`.
+  const detection = snapshot?.detection ?? null;
+  const lastResolved = useRef<{
+    loadedSeq: number | null;
+    detection: TrajectorySnapshot['detection'];
+    byId: MetricsById;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (resolved)
+      lastResolved.current = { loadedSeq, detection, byId: resolved };
+  }, [resolved, loadedSeq, detection]);
+  const last = lastResolved.current;
+  const outdated =
+    last && last.loadedSeq === loadedSeq && last.detection === detection
+      ? last.byId
+      : NO_METRICS;
+
+  const view = ((): KymoMetricsView | null => {
+    if (snapshot === null || loadedSettings === null) return null;
+    if (isTransient) {
+      return {
+        byId: fromTrajectories ?? NO_METRICS,
+        current: !trajectories.isFetching,
+      };
+    }
+    if (!isAsLoaded && snapshot.trajectories.length === 0) {
+      return { byId: NO_METRICS, current: true };
+    }
+    return resolved
+      ? { byId: resolved, current: true }
+      : { byId: outdated, current: false };
+  })();
+  const byId = view?.byId;
+  const current = view?.current;
+  const metrics = useMemo(
+    () =>
+      byId === undefined || current === undefined ? null : { byId, current },
+    [byId, current]
+  );
+
+  const redetect = useCallback(
+    async (signal?: AbortSignal) => {
+      if (trackId === null || channel === null) {
+        throw new Error('Only a tracked microtubule can be re-detected');
+      }
+      return renderKymographTrack(
+        containerId,
+        trackId,
+        {
+          channel,
+          mode: 'auto',
+          lineWidth,
+          lineReduce,
+          intensityWidth,
+          minIntensityMinusBg,
+          includeImage: false,
+          includeCsv: false,
+        },
+        signal
+      );
+    },
+    [
+      containerId,
+      trackId,
+      channel,
+      lineWidth,
+      lineReduce,
+      intensityWidth,
+      minIntensityMinusBg,
+    ]
+  );
+
+  // The transient route always sends the matrix along with the image.
+  const transientCsv = isTransient ? (image.data?.csvBase64 ?? null) : null;
+  const fetchMatrixCsv = useCallback(async () => {
+    if (trackId === null || channel === null) return transientCsv;
+    const res = await renderKymographTrack(containerId, trackId, {
+      channel,
+      mode: 'image',
+      lineWidth,
+      lineReduce,
+      includeImage: false,
+      includeCsv: true,
+    });
+    return res.csvBase64;
+  }, [containerId, trackId, channel, lineWidth, lineReduce, transientCsv]);
+
+  return { settled, image, trajectories, metrics, redetect, fetchMatrixCsv };
+}

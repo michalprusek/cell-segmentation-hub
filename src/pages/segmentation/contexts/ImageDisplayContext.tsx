@@ -433,7 +433,10 @@ const clampOpacity = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 const COLOR_PREFS_KEY_PREFIX = 'spheroseg.channelColors.';
 const OPACITY_PREFS_KEY_PREFIX = 'spheroseg.channelOpacities.';
 
-function loadColorPrefs(userId: string | undefined): Record<string, string> {
+// eslint-disable-next-line react-refresh/only-export-components
+export function loadColorPrefs(
+  userId: string | undefined
+): Record<string, string> {
   if (!userId || typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(COLOR_PREFS_KEY_PREFIX + userId);
