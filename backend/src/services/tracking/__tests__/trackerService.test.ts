@@ -67,6 +67,7 @@ vi.mock('../../../utils/logger', () => ({
 
 import {
   runTrackingForContainer,
+  MAX_CONSECUTIVE_TRACKER_RERUNS,
   MAX_TRACKER_BATCH_WAITS,
   TRACKER_RECOVERY_RETRY_DELAY_MS,
 } from '../trackerService';
@@ -1156,46 +1157,56 @@ describe('trackerService: a frame saved during the pass', () => {
       expect(state.pass).toBe(0);
     }));
 
-  // A recovery pass that THROWS (a write-back error) must not leave the
-  // re-run counter behind: a later, unrelated first pass whose ML call fails
-  // would otherwise be taken for a recovery and retried.
-  it('a pass that throws resets the re-run counter', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    try {
-      let call = 0;
-      axiosPostMock.mockImplementation(async () => {
-        call += 1;
-        if (call === 3) throw new Error('ML down');
-        return {
-          data: {
-            assignments: {
-              '0::p': `t${call}`,
-              '1::p': `t${call}`,
-              '2::p': `t${call}`,
-            },
-          },
-        };
-      });
-      // Pass 1 skips seg-1 (recovery requested); pass 2's write-back throws.
-      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => {
-        if (call === 2) throw new Error('disk full');
-        return { count: call === 1 && args.where.id === 'seg-1' ? 0 : 1 };
-      });
-      await runTrackingForContainer('vid-throws');
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(axiosPostMock).toHaveBeenCalledTimes(2);
+  // A pass that THROWS half-way (a write-back chunk, a read) may have left the
+  // video with mixed trackIds just like one that skipped a frame. A recovery
+  // pass that does is tried again after the back-off, within the same budget.
+  const throwing = (state: { pass: number }, passes: number[]) => {
+    const write = prismaSegmentationUpdateMany.getMockImplementation()!;
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => {
+      if (passes.includes(state.pass)) throw new Error('disk full');
+      return write(args);
+    });
+  };
 
-      // A fresh, unrelated trigger whose ML call fails is a FIRST pass: no
-      // retry, not even after the back-off. A leaked counter would make it a
-      // "recovery" and retry it 30 s later.
+  it('a recovery pass that throws is tried again after the back-off', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      throwing(state, [2]);
       await runTrackingForContainer('vid-throws');
-      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
-      expect(axiosPostMock).toHaveBeenCalledTimes(3);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+      await flush();
+      expect(state.pass).toBe(2);
+      expect(loggerErrorMock).toHaveBeenCalled();
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS - 1);
+      expect(state.pass).toBe(2);
+      await flush(1);
+      expect(state.pass).toBe(3);
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(3);
+    }));
+
+  it('one that keeps throwing uses up the budget and leaves nothing behind', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1], fails: [5] });
+      throwing(state, [2, 3, 4]);
+      await runTrackingForContainer('vid-throws-on');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 10);
+      expect(state.pass).toBe(1 + MAX_CONSECUTIVE_TRACKER_RERUNS);
+      // A later trigger is a FIRST pass: its ML failure is not retried.
+      await runTrackingForContainer('vid-throws-on');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(5);
+    }));
+
+  it('a first pass that throws fails, and is not tried again', () =>
+    withFakeTimers(async () => {
+      const state = script({});
+      throwing(state, [1]);
+      await expect(runTrackingForContainer('vid-throws-1st')).rejects.toThrow(
+        'disk full'
+      );
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(1);
+    }));
 
   it('a pass with nothing skipped does not run again', async () => {
     prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });

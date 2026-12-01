@@ -1336,13 +1336,15 @@ describe('SegmentationService — updateSegmentationResults', () => {
 
     // The model found nothing (or failed) and left an empty row. The editor
     // loads `segmented` frames only, so without the status what the user drew
-    // is gone from the canvas on the next visit.
-    it.each(['no_segmentation', 'failed'])(
-      'a save onto a %s frame makes it segmented',
+    // is gone from the canvas on the next visit. Whatever the status was when
+    // the save READ it: a run that failed while the save was on its way leaves
+    // `failed` behind. Conditional, so one that is queued or processing keeps
+    // its status; that run settles it.
+    it.each(['no_segmentation', 'failed', 'queued', 'processing', 'segmented'])(
+      'a save of polygons onto a frame read as %s makes it segmented unless a run has it',
       async status => {
         await save(status, drawn);
-        // Only from these: a run that queued the frame since this save read it
-        // settles the status itself.
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledTimes(1);
         expect(imageService.updateSegmentationStatus).toHaveBeenCalledWith(
           imageId,
           'segmented',
@@ -1352,17 +1354,13 @@ describe('SegmentationService — updateSegmentationResults', () => {
       }
     );
 
-    it.each([
-      ['segmented', drawn],
-      // Another segmentation of this frame is on its way; its status is not
-      // this save's to settle.
-      ['queued', drawn],
-      ['processing', drawn],
-      ['no_segmentation', []],
-    ])('a save onto a %s frame otherwise leaves it', async (status, polygons) => {
-      await save(status, polygons);
-      expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
-    });
+    it.each(['no_segmentation', 'failed'])(
+      'a save of no polygons leaves a %s frame as it is',
+      async status => {
+        await save(status, []);
+        expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+      }
+    );
 
     // The polygons are committed by then; reporting the save as failed would
     // make the user repeat it.

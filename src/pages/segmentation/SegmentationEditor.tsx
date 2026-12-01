@@ -1034,8 +1034,12 @@ const SegmentationEditor = () => {
     update: typeof debouncedLastUpdate;
     done: boolean;
   } | null>(null);
+  const eventTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(
     () => () => {
+      // The delay before the reload belongs to this visit: back on the frame
+      // within it, the next visit acts on the event itself.
+      clearTimeout(eventTimerRef.current);
       if (handledUpdateRef.current && !handledUpdateRef.current.done) {
         handledUpdateRef.current = null;
       }
@@ -1079,7 +1083,7 @@ const SegmentationEditor = () => {
 
     const signal = getSignal('websocket-reload');
     // Start with initial delay to ensure API is ready
-    setTimeout(() => {
+    eventTimerRef.current = setTimeout(() => {
       if (signal.aborted || imageId !== currentImageIdRef.current) {
         return;
       }
@@ -2070,6 +2074,7 @@ const SegmentationEditor = () => {
   // through the normal save (`mtType` survives every stage of the polygon
   // validator), so drawing an MT by hand and typing it must NOT error with
   // "no track".
+  const lastTypeChangeRef = useRef<Promise<void>>(Promise.resolve());
   const handleChangeMtType = useCallback(
     async (polygonId: string, mtType: string | null) => {
       // Snapshot the target selection ONCE, before the await. A frame scrub or
@@ -2088,6 +2093,19 @@ const SegmentationEditor = () => {
       // after the user moved on is reported, not shown as a dialog for a
       // frame no longer on screen.
       const opVisit = frameVisitRef.current;
+
+      // One label change at a time, in the order they were made. The menu stays
+      // usable while one is on its way, and of two sent together the one that
+      // ANSWERED last won the canvas, whichever the server had stored last.
+      // (What to label, and where, is pinned above.)
+      let finished = () => {};
+      if (trackIds.length > 0) {
+        const before = lastTypeChangeRef.current;
+        lastTypeChangeRef.current = new Promise<void>(resolve => {
+          finished = resolve;
+        });
+        await before;
+      }
 
       // Cross-frame whole-track persistence — only for tracked targets.
       let framesAffected: number | null = null;
@@ -2108,6 +2126,7 @@ const SegmentationEditor = () => {
           logger.error(
             'Cannot set microtubule type: no video container for a tracked polyline'
           );
+          finished();
           toast.error(t('microtubule.type.updateFailed'));
           return;
         }
@@ -2135,6 +2154,8 @@ const SegmentationEditor = () => {
           logger.error('Failed to set microtubule type', error);
           toast.error(t('microtubule.type.updateFailed'));
           return;
+        } finally {
+          finished();
         }
       }
 

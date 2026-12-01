@@ -307,7 +307,11 @@ export const useEnhancedSegmentationEditor = ({
   const [history, setHistory] = useState<Polygon[][]>([initialPolygons]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  // The frames with a save on its way. The flag is about the one on screen.
+  const [savingFrames, setSavingFrames] = useState<
+    ReadonlySet<string | undefined>
+  >(() => new Set());
+  const isSaving = savingFrames.has(imageId);
   const [isUndoRedoInProgress, setIsUndoRedoInProgress] = useState(false);
   // Ref mirror of historyIndex so updatePolygons can append to history via a
   // functional setState without listing history/historyIndex in its deps —
@@ -749,9 +753,16 @@ export const useEnhancedSegmentationEditor = ({
   // its version. If the user has left the frame by then, it goes out DETACHED:
   // what they saved, as it was when they saved it. Other frames do not wait.
   const inFlightRef = useRef(new Set<string | undefined>());
-  // How the last save of a frame ended, for the one that waited for it.
+  // How the last save of a frame ended, for the one that waited for it. Only
+  // one from the same STAY may use it: a draft made after leaving and coming
+  // back was loaded before that save answered, and with its version it would
+  // replace what that save stored, unrefused. Dropped once nobody waits: it
+  // holds the polygons that were sent.
   const outcomesRef = useRef(
-    new Map<string | undefined, SaveOutcome & { sent: Polygon[] }>()
+    new Map<
+      string | undefined,
+      SaveOutcome & { sent: Polygon[]; stay: number }
+    >()
   );
   const saveRoundRef = useRef(0);
   // The round this render knows about; behind `saveRoundRef` between a save
@@ -772,9 +783,11 @@ export const useEnhancedSegmentationEditor = ({
   const saveStarted = useCallback((forImageId: string | undefined) => {
     inFlightRef.current.add(forImageId);
     outcomesRef.current.delete(forImageId);
+    setSavingFrames(new Set(inFlightRef.current));
   }, []);
   const saveEnded = useCallback((forImageId: string | undefined) => {
     inFlightRef.current.delete(forImageId);
+    setSavingFrames(new Set(inFlightRef.current));
     saveRoundRef.current += 1;
     setSaveRound(saveRoundRef.current);
   }, []);
@@ -837,12 +850,12 @@ export const useEnhancedSegmentationEditor = ({
     // Get abort signal for manual save operation
     const signal = getSignal('manual-save');
     const visitAtStart = visitRef.current;
+    const stay = stayRef.current;
 
     saveStarted(imageId);
-    setIsSaving(true);
     try {
       const outcome = await onSave(polygons, imageId, undefined, signal);
-      outcomesRef.current.set(imageId, { ...outcome, sent: polygons });
+      outcomesRef.current.set(imageId, { ...outcome, sent: polygons, stay });
 
       // Only update state if not cancelled
       if (signal.aborted) {
@@ -867,7 +880,6 @@ export const useEnhancedSegmentationEditor = ({
       reportSaveError(error);
       return false;
     } finally {
-      setIsSaving(false);
       saveEnded(imageId);
     }
   }, [
@@ -887,8 +899,9 @@ export const useEnhancedSegmentationEditor = ({
   /** Store what the user saved before leaving the frame (see above). */
   const saveDetached = useCallback(
     async (request: (typeof waitingSavesRef.current)[number]) => {
-      const { imageId: forImageId, polygons: saved } = request;
-      const before = outcomesRef.current.get(forImageId);
+      const { imageId: forImageId, polygons: saved, stay } = request;
+      const last = outcomesRef.current.get(forImageId);
+      const before = last?.stay === stay ? last : undefined;
       // The save in front stored exactly this already (key auto-repeat).
       if (before && originOf(before.sent) === originOf(saved)) return true;
       const signal = getSignal('manual-save');
@@ -901,9 +914,14 @@ export const useEnhancedSegmentationEditor = ({
           forImageId,
           undefined,
           signal,
-          { after: before }
+          {
+            after: before && {
+              updatedAt: before.updatedAt,
+              trackIds: before.trackIds,
+            },
+          }
         );
-        outcomesRef.current.set(forImageId, { ...outcome, sent: saved });
+        outcomesRef.current.set(forImageId, { ...outcome, sent: saved, stay });
         return !signal.aborted;
       } catch (error) {
         reportSaveError(error);
@@ -930,7 +948,7 @@ export const useEnhancedSegmentationEditor = ({
   }, [isCanvasAt]);
 
   // A save settled and its result has rendered: run the requests that waited
-  // for it, each frame's as one.
+  // for it, those of one stay on a frame as one, the earlier stay first.
   useEffect(() => {
     if (saveRound !== saveRoundRef.current) return;
     const ready = waitingSavesRef.current.filter(
@@ -946,13 +964,26 @@ export const useEnhancedSegmentationEditor = ({
     const here = ready.filter(w => w.visit === visitRef.current);
     const left = ready.filter(w => w.visit !== visitRef.current);
     for (const frame of new Set(left.map(w => w.imageId))) {
-      const requests = left.filter(w => w.imageId === frame);
+      const ofFrame = left.filter(w => w.imageId === frame);
+      const stay = ofFrame[0].stay;
+      const requests = ofFrame.filter(w => w.stay === stay);
       settle(requests, saveDetached(requests[requests.length - 1]));
+      // A later stay's come after this one, like any save of the same frame.
+      waitingSavesRef.current.push(...ofFrame.filter(w => w.stay !== stay));
     }
     // After those: if one of them is an earlier visit's save of this frame,
     // this one waits for it like any other.
     if (here.length > 0) settle(here, handleSave());
   }, [saveRound, handleSave, saveDetached]);
+
+  useEffect(() => {
+    if (saveRound !== saveRoundRef.current) return;
+    for (const frame of [...outcomesRef.current.keys()]) {
+      if (!waitingSavesRef.current.some(w => w.imageId === frame)) {
+        outcomesRef.current.delete(frame);
+      }
+    }
+  }, [saveRound]);
 
   useEffect(
     () => () => {

@@ -1606,6 +1606,8 @@ describe('SegmentationEditor onSave contract', () => {
       await saving;
     });
     expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    // Until that delivers, the canvas is the reload's, at the reload's version.
+    expect(await nextExpectedVersion()).toBe('A1');
   });
 
   // The save propagated a rename onto the frame now on screen: its baseline is
@@ -2105,6 +2107,19 @@ describe('SegmentationEditor onSave contract', () => {
       await goTo('img-2');
       await settleTimers();
       expect(mockReloadSegmentation).not.toHaveBeenCalled();
+      await goTo('img-1');
+      await settleTimers();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+    });
+
+    // A → B → A within the 500 ms: the event is acted on in the new visit, and
+    // the old visit's timer must not act on it a second time.
+    it('leaving within the delay and coming back reloads once', async () => {
+      const { settleTimers, redraw, goTo } = await openFrame();
+      wsUpdate.current = EVENT('segmented');
+      await redraw();
+      await settleTimers(100);
+      await goTo('img-2');
       await goTo('img-1');
       await settleTimers();
       expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
@@ -3109,6 +3124,46 @@ describe('microtubule type labels', () => {
       { id: 'stale-save-left-behind' }
     );
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // The menu stays usable while a change is on its way. Sent together, the one
+  // that ANSWERS last won the canvas, whichever the server had stored last.
+  it('label changes go out one after another, in the order they were made', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const answers: Array<(v: unknown) => void> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => answers.push(resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
+    await act(async () => answers[0]({ framesAffected: 1 }));
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
+    await act(async () => answers[1]({ framesAffected: 1 }));
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledTimes(2);
+  });
+
+  it('a label change that fails does not hold up the next one', async () => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValue({ framesAffected: 1 });
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
   });
 
   // Never left: a reload of the frame landed while the change was being

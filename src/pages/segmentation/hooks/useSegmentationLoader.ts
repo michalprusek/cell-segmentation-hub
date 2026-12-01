@@ -107,6 +107,9 @@ interface UseSegmentationLoaderResult {
  *   - The imageId-change abort/cleanup effect (dual-writes previousImageIdRef)
  *     stays in the orchestrator.
  */
+/** Reads per load, while writes of this editor keep overlapping them. */
+const MAX_OVERLAPPED_LOADS = 5;
+
 interface LoadedSegmentation {
   imageId: string | undefined;
   polygons: SegmentationPolygon[] | null;
@@ -455,12 +458,28 @@ export function useSegmentationLoader({
       }
 
       try {
-        const epoch = getWriteEpoch?.();
-        const segmentationData = await apiClient.getSegmentationResults(
-          imageId,
-          {
+        // A read that a write of this editor overlapped may be from before it (a
+        // 404 above all, which no version orders): read again, using nothing of
+        // it. A canvas without a baseline would show an empty frame, and have
+        // what is drawn there refused.
+        let segmentationData: Awaited<
+          ReturnType<typeof apiClient.getSegmentationResults>
+        >;
+        let overlapped: boolean;
+        let reads = 0;
+        do {
+          const epoch = getWriteEpoch?.();
+          segmentationData = await apiClient.getSegmentationResults(imageId, {
             signal,
-          }
+          });
+          overlapped = getWriteEpoch?.() !== epoch;
+          reads += 1;
+        } while (
+          overlapped &&
+          reads < MAX_OVERLAPPED_LOADS &&
+          isMounted &&
+          imageId === currentImageIdRef.current &&
+          !signal.aborted
         );
 
         // Verify we're still on the same image and component is mounted
@@ -494,10 +513,9 @@ export function useSegmentationLoader({
         // save must be able to assert ("I loaded no segmentation").
         const fetchedVersion =
           segmentationData === null ? null : segmentationData?.updatedAt;
-        // Not when this editor wrote something meanwhile: the answer may be
-        // from before it (a 404 above all, which no version orders). The canvas
-        // is guarded by its held baseline; the next visit asks the server.
-        if (getWriteEpoch?.() === epoch) {
+        // Still overlapped after all those reads: shown, because a frame with
+        // nothing loaded cannot be worked on, but not kept for the next visit.
+        if (!overlapped) {
           setCachedSegmentationPolygons(queryClient, imageId, {
             polygons: segmentationData?.polygons ?? null,
             imageWidth: segmentationData?.imageWidth,

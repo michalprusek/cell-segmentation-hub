@@ -2106,6 +2106,60 @@ describe('useEnhancedSegmentationEditor', () => {
         expect([second.value, third.value]).toEqual([true, true]);
       });
 
+      // Left, came back and loaded the frame AGAIN: that draft has never seen
+      // what the first visit's save stored. With that save's version it would
+      // replace it unrefused; with its own, the server asks.
+      it('of a later visit does not take the version of an earlier visit’s save', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const LATER = makePolygon('p1', { name: 'later' });
+        edit(B);
+        press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        edit(LATER);
+        press();
+        leave(hook);
+        await act(async () =>
+          answers[0]({
+            updatedAt: 'A2',
+            trackIds: new Map([['p1', 'mt_first_visit']]),
+          })
+        );
+        await flush();
+        const [polys, , , , detached] = onSave.mock.calls[1] as any[];
+        expect(polys).toEqual([LATER]);
+        expect(detached).toEqual({ after: undefined });
+      });
+
+      it('of two visits are two saves, the earlier first', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        const LATER = makePolygon('p1', { name: 'later' });
+        edit(B);
+        press();
+        edit(C);
+        const first = press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        edit(LATER);
+        const later = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C]]);
+        expect((onSave.mock.calls[1] as any[])[4].after.updatedAt).toBe('A1');
+        await act(async () => answers[1]({ updatedAt: 'A2' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C], [LATER]]);
+        expect((onSave.mock.calls[2] as any[])[4]).toEqual({
+          after: undefined,
+        });
+        await act(async () => answers[2]({ updatedAt: 'A3' }));
+        await flush();
+        expect([first.value, later.value]).toEqual([true, true]);
+      });
+
       // Two saves of one frame at once conflict with each other, whichever
       // visit they come from: the older goes first.
       it('goes before one requested in a later visit to the frame', async () => {
@@ -2171,6 +2225,31 @@ describe('useEnhancedSegmentationEditor', () => {
         expect(next.value).toBe(true);
         await act(async () => answers[0]({ updatedAt: 'A1' }));
       });
+    });
+
+    // The flag is about the frame on screen.
+    it('isSaving follows the frame on screen, not whichever save ends first', async () => {
+      const hook = setup();
+      const { result, edit, press, answers, rerender, onSave } = hook;
+      const show = (imageId: string, polys: Polygon[]) =>
+        rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          onSave: onSave as any,
+        });
+      edit(B);
+      press();
+      expect(result.current.isSaving).toBe(true);
+      show('img-2', [makePolygon('q1')]);
+      expect(result.current.isSaving).toBe(false);
+      edit(makePolygon('q1', { name: 'edited' }));
+      press();
+      expect(result.current.isSaving).toBe(true);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(result.current.isSaving).toBe(true);
+      await act(async () => answers[1]({ updatedAt: 'B1' }));
+      expect(result.current.isSaving).toBe(false);
     });
 
     it('a waiting save ends unsaved when the editor closes', async () => {
@@ -2251,17 +2330,6 @@ describe('useEnhancedSegmentationEditor', () => {
       for (let i = 0; i < 6; i++) await act(async () => {});
       expect(settled.value).toBe(false);
       expect(onSave).toHaveBeenCalledTimes(3);
-    });
-
-    it('a waiting save ends unsaved when the editor closes', async () => {
-      const { unmount, edit, press, onSave } = setup();
-      edit(B);
-      press();
-      edit(C);
-      const second = press();
-      await act(async () => unmount());
-      expect(second.value).toBe(false);
-      expect(onSave).toHaveBeenCalledTimes(1);
     });
   });
 

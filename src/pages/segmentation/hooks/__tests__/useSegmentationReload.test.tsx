@@ -477,14 +477,31 @@ describe('useSegmentationReload', () => {
       });
     });
 
-    it('is not read for ever', async () => {
+    // Three reads, all overlapped: none of them is known to be current, so none
+    // is delivered, and the reload has not landed. Its own retry comes later.
+    it('is not read for ever, and an answer still overlapped is not delivered', async () => {
       answers('1', '2', '3', '4', '5');
       let epoch = 0;
-      expect(await reload(() => (epoch += 1))).toEqual({
-        ok: true,
-        delivered: ['3'],
-        reads: 3,
+      let moving = true;
+      const onPolygonsLoaded = vi.fn();
+      const { result } = renderReload({
+        onPolygonsLoaded,
+        getWriteEpoch: () => (moving ? (epoch += 1) : epoch),
       });
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await result.current.reloadSegmentation();
+      });
+      expect(ok).toBe(false);
+      expect(apiClient.getSegmentationResults).toHaveBeenCalledTimes(3);
+      expect(onPolygonsLoaded).not.toHaveBeenCalled();
+      expect(result.current.isReloading).toBe(false);
+
+      moving = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(onPolygonsLoaded.mock.calls.map(c => c[1])).toEqual(['4']);
     });
   });
 

@@ -276,6 +276,19 @@ export function useSegmentationReload({
           return false; // Request was aborted
         }
 
+        // Overlapped to the last: not known to be current, so not delivered.
+        // This reload has not landed; a later one will not be in the way of
+        // whatever is writing.
+        if (getWriteEpoch?.() !== epoch) {
+          setIsReloading(false);
+          if (retryCount < maxRetries) {
+            scheduleRetry(retryCount, () => {
+              void reloadSegmentation(retryCount + 1);
+            });
+          }
+          return false;
+        }
+
         // Process the data
         processSegmentationData(data);
         setIsReloading(false);

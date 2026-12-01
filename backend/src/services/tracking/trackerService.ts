@@ -299,10 +299,18 @@ export async function runTrackingForContainer(
     try {
       outcome = await _runTrackingForContainerInner(containerId);
     } catch (err) {
-      // Whatever the reason, this pass is over: a counter left behind would
-      // make a later, unrelated first pass look like a recovery.
-      _consecutiveReruns.delete(containerId);
-      throw err;
+      // A first pass fails as it always did. A RECOVERY pass that threw (a read,
+      // a write-back chunk) has repaired nothing: the video still has the mixed
+      // trackIds it was to settle, so it counts as a failed one below.
+      if ((_consecutiveReruns.get(containerId) ?? 0) === 0) {
+        throw err;
+      }
+      logger.error(
+        `Tracker: a recovery pass for ${containerId} threw`,
+        err as Error,
+        'TrackerService'
+      );
+      outcome = { skippedFrames: 0, failed: true };
     }
     const { skippedFrames, failed } = outcome;
     // A RECOVERY pass (one a previous pass's skip requested) that failed has

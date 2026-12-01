@@ -2230,13 +2230,10 @@ export class SegmentationService {
       // just drawn is gone from the canvas on the next visit. A frame that is
       // queued or processing keeps its status — that run settles it. The
       // polygons are committed, so a failure here must not fail the save.
-      if (
-        savedPolygons.length > 0 &&
-        (image.segmentationStatus === 'no_segmentation' ||
-          image.segmentationStatus === 'failed')
-      ) {
+      // Decided by the status as it is NOW, not as this save read it: a run can
+      // have failed since, and one that was queued since keeps its own.
+      if (savedPolygons.length > 0) {
         try {
-          // Conditional: a run queued since the status was read keeps its own.
           await this.imageService.updateSegmentationStatus(
             imageId,
             'segmented',

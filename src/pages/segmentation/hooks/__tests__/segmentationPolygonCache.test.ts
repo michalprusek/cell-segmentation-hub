@@ -90,7 +90,7 @@ describe('segmentationPolygonCache', () => {
       });
       write();
       deliver(read);
-      await fetching.catch(() => undefined);
+      await fetching;
     };
 
     it('a prefetch that still saw NO segmentation does not empty a newer entry', async () => {

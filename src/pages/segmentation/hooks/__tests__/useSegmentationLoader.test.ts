@@ -587,7 +587,10 @@ describe('useSegmentationLoader', () => {
       params.currentImageIdRef.current = 'img-2';
     });
 
-    expect(result.current.polygonsImageId).not.toBe('img-2');
+    // It landed, and on the frame it was fetched for.
+    expect(result.current.polygonsImageId).toBe('img-1');
+    expect(result.current.polygonsVersion).toBe('A1');
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
   });
 
   // ─── unsaved work outranks the load effect ───────────────────────────────
@@ -825,18 +828,46 @@ describe('useSegmentationLoader', () => {
     expect(result.current.polygonsVersion).toBe('A1');
   });
 
-  // A 404 read before a save and answered after it: caching it would show the
-  // next visit an empty frame whose save is refused.
-  it('a load that overlapped a write of this editor is not cached', async () => {
+  // A 404 read before a save (of this frame, or one propagated onto it) and
+  // answered after it: the canvas would show an empty frame, and the cache would
+  // go on doing so. It is read again; nothing of the first answer is used.
+  it('a load that overlapped a write of this editor is read again', async () => {
+    let epoch = 0;
+    mockGetSegmentationResults
+      .mockImplementationOnce(async () => {
+        epoch += 1;
+        return null;
+      })
+      .mockResolvedValue({
+        polygons: POLY_A,
+        imageWidth: 7,
+        imageHeight: 7,
+        updatedAt: 'A1',
+      });
+    const params: any = { ...makeParams(), getWriteEpoch: () => epoch };
+    const seen: unknown[] = [];
+    const { result } = renderHook(() => {
+      const loader = useSegmentationLoader(params);
+      seen.push(loader.polygonsVersion);
+      return loader;
+    });
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A1'));
+    expect(mockGetSegmentationResults).toHaveBeenCalledTimes(2);
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
+    expect(seen).not.toContain(null);
+    expect(mockSetCached).toHaveBeenCalledTimes(1);
+  });
+
+  it('a load that keeps being overlapped shows its last answer, uncached', async () => {
     let epoch = 0;
     mockGetSegmentationResults.mockImplementation(async () => {
       epoch += 1;
-      return null;
+      return { polygons: POLY_A, updatedAt: `A${epoch}` };
     });
     const params: any = { ...makeParams(), getWriteEpoch: () => epoch };
-    renderHook(() => useSegmentationLoader(params));
-    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
-    await act(async () => {});
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBeTruthy());
+    expect(mockGetSegmentationResults).toHaveBeenCalledTimes(5);
     expect(mockSetCached).not.toHaveBeenCalled();
   });
 
