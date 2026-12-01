@@ -1322,6 +1322,26 @@ describe('SegmentationEditor onSave contract', () => {
     expect(capturedEditorProps.current.imageWidth).toBe(1000);
   });
 
+  // Saves of one video run one at a time; a still has nothing to wait for.
+  it.each([
+    ['the video a frame belongs to', 'vid-1', 'vid-1'],
+    ['a still itself', null, 'img-1'],
+  ])('saves are grouped by %s', async (_what, parentVideoId, group) => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'frame one',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+        parentVideoId,
+      },
+    ] as any;
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    expect(capturedEditorProps.current.saveGroup).toBe(group);
+  });
+
   describe('a neurite assignment', () => {
     const start = async () => {
       let land: (v: unknown) => void = () => {};
