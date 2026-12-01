@@ -568,6 +568,22 @@ describe('useSegmentationReload', () => {
       });
       expect(onPolygonsLoaded.mock.calls.map(c => c[1])).toEqual(['4']);
     });
+
+    it('says so when it is given up', async () => {
+      answers('1');
+      let epoch = 0;
+      const { result } = renderReload({ getWriteEpoch: () => (epoch += 1) });
+      await act(async () => {
+        await result.current.reloadSegmentation();
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(apiClient.getSegmentationResults).toHaveBeenCalledTimes(9);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining('toast.segmentation.reloadFailed')
+      );
+      expect(result.current.isReloading).toBe(false);
+    });
   });
 
   describe('isReloading belongs to this page', () => {

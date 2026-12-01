@@ -949,7 +949,13 @@ describe('SegmentationEditor onSave contract', () => {
       view.rerender(tree());
       await act(async () => {});
     };
-    return { settle: () => settle, saving, goTo, queryClient };
+    return {
+      settle: () => settle,
+      saving,
+      goTo,
+      queryClient,
+      unmount: view.unmount,
+    };
   };
 
   // Refused after the user moved on: the dialog belongs to a frame that is no
@@ -1322,24 +1328,20 @@ describe('SegmentationEditor onSave contract', () => {
     expect(capturedEditorProps.current.imageWidth).toBe(1000);
   });
 
-  // Saves of one video run one at a time; a still has nothing to wait for.
-  it.each([
-    ['the video a frame belongs to', 'vid-1', 'vid-1'],
-    ['a still itself', null, 'img-1'],
-  ])('saves are grouped by %s', async (_what, parentVideoId, group) => {
-    mockProjectData.images = [
-      {
-        id: 'img-1',
-        name: 'frame one',
-        segmentationStatus: 'segmented',
-        width: 100,
-        height: 100,
-        parentVideoId,
-      },
-    ] as any;
-    renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
-    expect(capturedEditorProps.current.saveGroup).toBe(group);
+  // Nothing is on screen any more: a dialog could not show, and neither "it has
+  // been reloaded" nor silence is true.
+  it('a save refused after the editor was closed warns that it was not stored', async () => {
+    const { settle, saving, unmount } = await pendingSaveScenario();
+    unmount();
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'segmentation.staleSave.leftBehind',
+      { id: 'stale-save-left-behind' }
+    );
   });
 
   describe('a neurite assignment', () => {
@@ -3256,6 +3258,33 @@ describe('microtubule type labels', () => {
     await act(async () => answers[1]({ framesAffected: 1 }));
     const { toast } = await import('sonner');
     expect(toast.success).toHaveBeenCalledTimes(2);
+  });
+
+  // The second one has not been sent yet, and nothing on the canvas shows it.
+  it('closing the tab asks while a label change waits for the one before it', async () => {
+    const closes = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const answers: Array<(v: unknown) => void> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => answers.push(resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    expect(closes()).toBe(false);
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    expect(closes()).toBe(true);
+    await act(async () => answers[0]({ framesAffected: 1 }));
+    expect(closes()).toBe(true);
+    await act(async () => answers[1]({ framesAffected: 1 }));
+    expect(closes()).toBe(false);
   });
 
   it('a label change that fails does not hold up the next one', async () => {

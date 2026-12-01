@@ -1668,6 +1668,16 @@ describe('useEnhancedSegmentationEditor', () => {
     const B = makePolygon('p1', { name: 'b' });
     const C = makePolygon('p1', { name: 'c' });
 
+    // A save that never ends would keep the tab guarded for the next test.
+    const open: Array<(v?: unknown) => void> = [];
+    afterEach(async () => {
+      while (open.length > 0) {
+        const all = open.splice(0);
+        await act(async () => all.forEach(answer => answer()));
+        await act(async () => {});
+      }
+    });
+
     const setup = () => {
       const answers: Array<(v?: unknown) => void> = [];
       const failures: Array<(e: unknown) => void> = [];
@@ -1675,6 +1685,7 @@ describe('useEnhancedSegmentationEditor', () => {
         (..._args: unknown[]) =>
           new Promise<unknown>((resolve, reject) => {
             answers.push(resolve);
+            open.push(resolve);
             failures.push(reject);
           })
       );
@@ -2344,70 +2355,35 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(closes()).toBe(false);
     });
 
-    // Frames of a static container share one annotation: two of them saved at
-    // once each overwrite the other, and both report success.
-    it('frames of one group wait for each other', async () => {
-      const hook = setup();
-      const { result, edit, press, answers, rerender, onSave } = hook;
-      const Q = makePolygon('q1', { name: 'edited' });
-      const show = (imageId: string, polys: Polygon[]) =>
-        rerender({
-          ...baseProps,
-          initialPolygons: polys,
-          imageId,
-          saveGroup: 'vid-1',
-          onSave: onSave as any,
-        } as any);
-      show('img-1', [A]);
+    // The editor is gone by then, the saves are not.
+    it('closing the tab asks also after the editor was closed, until all of it is stored', async () => {
+      const { edit, press, answers, unmount } = setup();
+      const closes = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
       edit(B);
       press();
-      show('img-2', [makePolygon('q1')]);
-      edit(Q);
-      const next = press();
-      expect(onSave).toHaveBeenCalledTimes(1);
+      edit(C);
+      press();
+      await act(async () => unmount());
+      expect(closes()).toBe(true);
       await act(async () => answers[0]({ updatedAt: 'A1' }));
-      await act(async () => {});
-      expect(onSave).toHaveBeenCalledTimes(2);
-      expect(onSave.mock.calls[1].slice(0, 2)).toEqual([[Q], 'img-2']);
-      // It is of the canvas on screen, so not detached.
-      expect((onSave.mock.calls[1] as any[])[4]).toBeUndefined();
-      await act(async () => answers[1]({ updatedAt: 'B1' }));
-      expect(next.value).toBe(true);
-      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(closes()).toBe(true);
+      await act(async () => answers[1]({ updatedAt: 'A2' }));
+      expect(closes()).toBe(false);
     });
 
-    it('a group is served in the order it was asked, also from a frame left since', async () => {
-      const hook = setup();
-      const { edit, press, answers, rerender, onSave } = hook;
-      const show = (imageId: string, polys: Polygon[]) =>
-        rerender({
-          ...baseProps,
-          initialPolygons: polys,
-          imageId,
-          saveGroup: 'vid-1',
-          onSave: onSave as any,
-        } as any);
-      const Q = makePolygon('q1', { name: 'edited' });
-      const R = makePolygon('r1', { name: 'edited' });
-      show('img-1', [A]);
+    it('nothing is saved through a closed editor', async () => {
+      const { result, edit, press, unmount, onSave, answers } = setup();
       edit(B);
       press();
-      show('img-2', [makePolygon('q1')]);
-      edit(Q);
-      const q = press();
-      show('img-3', [makePolygon('r1')]);
-      edit(R);
-      const r = press();
-      for (let i = 0; i < 3; i++) {
-        await act(async () => answers[i]({ updatedAt: `V${i}` }));
-        await act(async () => {});
-      }
-      expect(onSave.mock.calls.map(c => [c[0], c[1]])).toEqual([
-        [[B], 'img-1'],
-        [[Q], 'img-2'],
-        [[R], 'img-3'],
-      ]);
-      expect([q.value, r.value]).toEqual([true, true]);
+      const { handleSave } = result.current;
+      await act(async () => unmount());
+      expect(await handleSave()).toBe(false);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave).toHaveBeenCalledTimes(1);
     });
 
     // Between a save settling and the render that shows it, this render's
@@ -2506,27 +2482,22 @@ describe('useEnhancedSegmentationEditor', () => {
           ...baseProps,
           initialPolygons: polys,
           imageId,
-          saveGroup: 'vid-1',
           onSave: onSave as any,
-        } as any);
-      const Q = makePolygon('q1', { name: 'edited' });
-      show('img-1', [A]);
+        });
+      const D = makePolygon('p1', { name: 'd' });
       edit(B);
       press();
       edit(C);
       press();
       show('img-2', [makePolygon('q1')]);
-      edit(Q);
+      show('img-1', [A]);
+      edit(D);
       onCommit.current = editor => void editor.handleSave();
       for (let i = 0; i < 3; i++) {
         await act(async () => answers[i]({ updatedAt: `V${i}` }));
         await act(async () => {});
       }
-      expect(onSave.mock.calls.map(c => [c[0], c[1]])).toEqual([
-        [[B], 'img-1'],
-        [[C], 'img-1'],
-        [[Q], 'img-2'],
-      ]);
+      expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [C], [D]]);
     });
 
     // A frame change commits with the new id and the previous frame's canvas.

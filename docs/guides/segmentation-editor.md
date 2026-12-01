@@ -365,12 +365,16 @@ your assignment.
 You can keep working while a save is in progress. What the save stores is the
 state you saved; an edit or undo made meanwhile stays on screen and stays
 unsaved. Saves of one frame run one at a time: a second save waits for the
-first, then stores what is on screen. So do the saves of one video, because a
-save can rewrite its other frames. If you have moved to another frame, or left
-the editor, by the time a save's turn comes, it stores what you saved, as it
-was when you saved it. Closing or reloading the browser tab while a save has
-not reached the server asks for confirmation first. A frame that has not loaded
-yet is not saved.
+first, then stores what is on screen. If you have moved to another frame, or
+left the editor, by the time its turn comes, it stores what you saved, as it was
+when you saved it. Saves of other frames do not wait. Closing or reloading the
+browser tab while a save has not reached the server asks for confirmation first,
+also after you left the editor. A frame that has not loaded yet is not saved.
+
+The frames of a channel that is one picture for the whole video share one
+annotation, and saving one of them rewrites the others. The server takes such
+saves one at a time: if you edit and save the next frame before the first save
+has reached it, the second save is refused, because the frame has changed.
 
 A save, track delete or type change that is still in progress when you move to
 another frame is not lost silently. If the server refuses it, a warning says

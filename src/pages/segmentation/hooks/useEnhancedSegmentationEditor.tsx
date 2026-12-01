@@ -65,8 +65,6 @@ interface UseEnhancedSegmentationEditorProps {
   canvasWidth: number;
   canvasHeight: number;
   onSave?: SaveHandler;
-  /** Saves of one group run one at a time (see `useSaveQueue`). */
-  saveGroup?: string;
   onPolygonsChange?: (polygons: Polygon[]) => void;
   imageId?: string; // Add imageId to detect image changes
   isFromGallery?: boolean; // Add flag to trigger auto-reset
@@ -104,7 +102,6 @@ export const useEnhancedSegmentationEditor = ({
   onSave,
   onPolygonsChange,
   imageId,
-  saveGroup,
   isFromGallery = false,
   activePartClassRef,
   activeInstanceIdRef,
@@ -272,9 +269,9 @@ export const useEnhancedSegmentationEditor = ({
   const historyIndexRef = useRef(historyIndex);
   historyIndexRef.current = historyIndex;
 
-  // What the canvas shows, for a save that resolves renders later. An edit, an undo and a redo write the canvas ref themselves,
-  // so it is right even before they render.
-  const hasPendingSavesRef = useRef<() => boolean>(() => false);
+  // What the canvas shows, for a save that resolves renders later. An edit, an
+  // undo and a redo write the canvas ref themselves, so it is right even before
+  // they render.
   const shownPolygonsRef = useRef(polygons);
   useLayoutEffect(() => {
     shownPolygonsRef.current = polygons;
@@ -497,9 +494,8 @@ export const useEnhancedSegmentationEditor = ({
   // plain `<BrowserRouter>`. Back still drops unsaved edits.
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      // What the user saved and then left (another frame) is on its way, or
-      // waits for its turn: closing the tab would cancel it.
-      if (hasUnsavedChanges || hasPendingSavesRef.current()) {
+      // (A save that has not reached the server asks too: `useSaveQueue`.)
+      if (hasUnsavedChanges) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -669,25 +665,20 @@ export const useEnhancedSegmentationEditor = ({
     }
   }, [canRedo, historyIndex, history, isCanvasAt, onPolygonsChange]);
 
-  const { handleSave, saveUntilStored, hasPendingSaves, isSaving } =
-    useSaveQueue({
-      imageId,
-      saveGroup,
-      reloadNonce,
-      polygons,
-      hasUnsavedChanges,
-      onSave,
-      seededFrameRef: currentImageIdRef,
-      shownPolygonsRef,
-      storedSnapshotRef,
-      originOf,
-      isCanvasAt,
-      setHasUnsavedChanges,
-      t,
-    });
-  useLayoutEffect(() => {
-    hasPendingSavesRef.current = hasPendingSaves;
-  }, [hasPendingSaves]);
+  const { handleSave, saveUntilStored, isSaving } = useSaveQueue({
+    imageId,
+    reloadNonce,
+    polygons,
+    hasUnsavedChanges,
+    onSave,
+    seededFrameRef: currentImageIdRef,
+    shownPolygonsRef,
+    storedSnapshotRef,
+    originOf,
+    isCanvasAt,
+    setHasUnsavedChanges,
+    t,
+  });
 
   // The viewport `constrainTransform` keeps the image in is the canvas
   // container as laid out, NOT `canvasWidth` x `canvasHeight`: those are an

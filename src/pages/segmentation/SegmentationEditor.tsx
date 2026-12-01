@@ -44,6 +44,7 @@ import {
 import { planAdditiveToggle } from './utils/multiSelect';
 import { mintTrackId } from './utils/mintTrackId';
 import { usePolygonHandlers } from './hooks/usePolygonHandlers';
+import { savePending } from './hooks/useSaveQueue';
 import { useDeleteTrackScope } from './hooks/useDeleteTrackScope';
 import { useCanvasBackgroundDeselect } from './hooks/useCanvasBackgroundDeselect';
 import { shouldPreventCanvasDeselection } from './config/modeConfig';
@@ -249,6 +250,16 @@ const SegmentationEditor = () => {
     frameVisitRef.current += 1;
   }, [imageId]);
 
+  // Saves and track operations outlive the editor: once it is closed, no frame
+  // is on screen, whatever the refs last said.
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
+
   // The server refused (409 SEGMENTATION_STALE) a write made on `forImageId`
   // during visit `visit`. On that frame and visit the reload dialog answers
   // it. Once the user has moved on, the dialog could never show — it belongs
@@ -259,7 +270,10 @@ const SegmentationEditor = () => {
   // refused track by track says so once.)
   const raiseStale = useCallback(
     (forImageId: string | null | undefined, visit: number | undefined) => {
-      const onScreen = !!forImageId && forImageId === currentImageIdRef.current;
+      const onScreen =
+        !closedRef.current &&
+        !!forImageId &&
+        forImageId === currentImageIdRef.current;
       if (onScreen && visit === frameVisitRef.current) {
         staleVersionRef.current = undefined;
         setStaleSaveImageId(forImageId);
@@ -721,7 +735,6 @@ const SegmentationEditor = () => {
     canvasHeight,
     imageId, // Pass imageId to track image changes
     // The frames of a video rewrite each other when they are saved.
-    saveGroup: selectedImage?.parentVideoId ?? imageId,
     isFromGallery: shouldAutoCenter.current, // Use our auto-center flag
     activePartClassRef,
     activeInstanceIdRef,
@@ -2102,7 +2115,7 @@ const SegmentationEditor = () => {
   // validator), so drawing an MT by hand and typing it must NOT error with
   // "no track".
   const lastTypeChangeRef = useRef<Promise<void>>(Promise.resolve());
-  const handleChangeMtType = useCallback(
+  const changeMtType = useCallback(
     async (polygonId: string, choice: MtTypeChoice) => {
       // Snapshot the target selection ONCE, before the await. A frame scrub or
       // selection change during setTrackType must not skew which polygons we
@@ -2275,6 +2288,20 @@ const SegmentationEditor = () => {
       imageId,
       t,
     ]
+  );
+
+  // A change that waits for the one before it has not been sent, and one for a
+  // label still being created has not been stamped: closing the tab loses both.
+  const handleChangeMtType = useCallback(
+    async (polygonId: string, choice: MtTypeChoice) => {
+      const settled = savePending();
+      try {
+        await changeMtType(polygonId, choice);
+      } finally {
+        settled();
+      }
+    },
+    [changeMtType]
   );
 
   // Delete a label: the backend nulls every `mtType` reference to it, so evict

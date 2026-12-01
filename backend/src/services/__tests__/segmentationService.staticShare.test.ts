@@ -227,6 +227,102 @@ describe('updateSegmentationResults — sharing a save across a static channel',
   });
 });
 
+// ─── one annotation, one writer at a time ────────────────────────────────────
+
+describe('updateSegmentationResults — two saves of one static container', () => {
+  /** The first share does not end until told to. */
+  const holdFirstShare = () => {
+    let end: () => void = () => {};
+    projectStaticChannelResult.mockImplementationOnce(async () => {
+      sequence.push('project');
+      await new Promise<void>(resolve => {
+        end = resolve;
+      });
+      sequence.push('project-end');
+      return { applied: true, projected: 0, skipped: 0, projectedIds: [] };
+    });
+    return () => end();
+  };
+  const settle = () => new Promise<void>(r => setImmediate(r));
+  const inContainer = (containerId: string | null) =>
+    imageServiceMock.getImageById.mockResolvedValueOnce({
+      id: 'f1',
+      parentVideoId: containerId,
+    });
+  const saveOther = () =>
+    service.updateSegmentationResults('f1', [polyline()] as never[], 'user');
+
+  // Checked while the first one is still sharing, the second passes (its row
+  // not rewritten yet) and each frame ends up with the other's annotation.
+  it('the second is not even checked until the first has shared', async () => {
+    const endFirstShare = holdFirstShare();
+    const first = save();
+    await settle();
+    prismaMock.segmentation.findUnique.mockClear();
+    const second = saveOther();
+    await settle();
+    expect(prismaMock.segmentation.findUnique).not.toHaveBeenCalled();
+    expect(sequence).toEqual(['write', 'project']);
+    endFirstShare();
+    await Promise.all([first, second]);
+    expect(sequence).toEqual([
+      'write',
+      'project',
+      'project-end',
+      'write',
+      'project',
+    ]);
+  });
+
+  it('and is refused if the share moved its row', async () => {
+    const endFirstShare = holdFirstShare();
+    const first = save();
+    await settle();
+    const second = service.updateSegmentationResults(
+      'f1',
+      [polyline()] as never[],
+      'user',
+      undefined,
+      undefined,
+      '2026-12-01T10:00:00.000Z'
+    );
+    await settle();
+    prismaMock.segmentation.findUnique.mockResolvedValue({
+      id: 'seg-f1',
+      polygons: '[]',
+      updatedAt: new Date('2026-12-01T10:00:02.000Z'),
+    });
+    endFirstShare();
+    await first;
+    await expect(second).rejects.toMatchObject({ code: 'SEGMENTATION_STALE' });
+  });
+
+  it('a save that fails does not block the next one', async () => {
+    prismaMock.$transaction.mockRejectedValueOnce(new Error('db gone'));
+    await expect(save()).rejects.toThrow('db gone');
+    await expect(saveOther()).resolves.toMatchObject({ imageId: 'f0' });
+  });
+
+  it.each([
+    ['of another container', () => inContainer('container-2')],
+    [
+      'of a container that shares nothing',
+      () => prismaMock.image.findUnique.mockResolvedValue({ channels: [] }),
+    ],
+    ['of a still', () => inContainer(null)],
+  ])('a save %s does not wait', async (_what, arrange) => {
+    const endFirstShare = holdFirstShare();
+    const first = save();
+    await settle();
+    arrange();
+    await saveOther();
+    expect(sequence.filter(s => s === 'write')).toHaveLength(2);
+    expect(sequence).not.toContain('project-end');
+    endFirstShare();
+    await first;
+  });
+});
+
 // ─── the gate: every fixture below differs in ONE fact ───────────────────────
 
 describe('updateSegmentationResults — what is NOT shared', () => {

@@ -1,4 +1,10 @@
-import React, { startTransition, useCallback, useState } from 'react';
+import React, {
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '@/contexts/useLanguage';
 import { motion } from 'framer-motion';
@@ -95,6 +101,13 @@ const EditorHeader = ({
   );
   const [isSavingBeforeLeave, setIsSavingBeforeLeave] = useState(false);
   const [saveBeforeLeaveFailed, setSaveBeforeLeaveFailed] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // startTransition is kept from the original handlers: it stops React 18 from
   // blocking the route change behind the editor's heavy re-render, which is
@@ -169,6 +182,9 @@ const EditorHeader = ({
       setIsSavingBeforeLeave(false);
     }
 
+    // Left by other means meanwhile (browser Back): the user is somewhere else,
+    // maybe in another image, and must not be pulled out of it.
+    if (!mountedRef.current) return;
     if (!saved) {
       setSaveBeforeLeaveFailed(true);
       return;

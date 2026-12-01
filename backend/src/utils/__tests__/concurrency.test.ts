@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mapWithConcurrency, Semaphore, runGated } from '../concurrency';
+import {
+  createKeyedQueue,
+  mapWithConcurrency,
+  Semaphore,
+  runGated,
+} from '../concurrency';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -188,5 +193,74 @@ describe('runGated', () => {
       )
     );
     expect(peak).toBe(1);
+  });
+});
+
+describe('createKeyedQueue', () => {
+  const setup = () => {
+    const inOrder = createKeyedQueue();
+    const log: string[] = [];
+    const ends = new Map<string, (err?: Error) => void>();
+    const task = (key: string, name: string) =>
+      inOrder(
+        key,
+        () =>
+          new Promise<string>((resolve, reject) => {
+            log.push(name);
+            ends.set(name, err => (err ? reject(err) : resolve(name)));
+          })
+      );
+    const settle = () => new Promise<void>(r => setImmediate(r));
+    return { log, ends, task, settle };
+  };
+
+  it('runs tasks of one key one at a time, in the order given', async () => {
+    const { log, ends, task, settle } = setup();
+    const a = task('k', 'a');
+    const b = task('k', 'b');
+    const c = task('k', 'c');
+    await settle();
+    expect(log).toEqual(['a']);
+    ends.get('a')!();
+    expect(await a).toBe('a');
+    await settle();
+    expect(log).toEqual(['a', 'b']);
+    ends.get('b')!();
+    await settle();
+    ends.get('c')!();
+    expect(await Promise.all([b, c])).toEqual(['b', 'c']);
+  });
+
+  it('does not make another key wait', async () => {
+    const { log, task, settle } = setup();
+    void task('k', 'a');
+    void task('other', 'x');
+    await settle();
+    expect(log).toEqual(['a', 'x']);
+  });
+
+  it('a task that fails fails its own caller only', async () => {
+    const { ends, task, settle } = setup();
+    const a = task('k', 'a');
+    const b = task('k', 'b');
+    await settle();
+    ends.get('a')!(new Error('boom'));
+    await expect(a).rejects.toThrow('boom');
+    await settle();
+    ends.get('b')!();
+    expect(await b).toBe('b');
+  });
+
+  it('runs a task given after the key was idle', async () => {
+    const { ends, task, settle } = setup();
+    const a = task('k', 'a');
+    await settle();
+    ends.get('a')!();
+    await a;
+    await settle();
+    const b = task('k', 'b');
+    await settle();
+    ends.get('b')!();
+    expect(await b).toBe('b');
   });
 });

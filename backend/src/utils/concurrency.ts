@@ -143,3 +143,29 @@ export async function runGated<T>(
 ): Promise<T> {
   return gate ? gate.run(task) : task();
 }
+
+/**
+ * A queue per key: tasks given the same key run one at a time, in the order
+ * they were given; tasks of different keys do not wait for each other. A task
+ * that fails fails its own caller only. Holds within this process.
+ */
+export function createKeyedQueue(): <T>(
+  key: string,
+  task: () => Promise<T>
+) => Promise<T> {
+  const tails = new Map<string, Promise<void>>();
+  return (key, task) => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) {
+        tails.delete(key);
+      }
+    });
+    return run;
+  };
+}

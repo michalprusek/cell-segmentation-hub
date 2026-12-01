@@ -37,7 +37,7 @@ import { previewService } from './previews/previewService';
 import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
-import { mapWithConcurrency } from '../utils/concurrency';
+import { createKeyedQueue, mapWithConcurrency } from '../utils/concurrency';
 import {
   findStaticChannel,
   withMintedTrackIds,
@@ -668,6 +668,40 @@ export interface ImageForSegmentation {
   width?: number | null;
   height?: number | null;
 }
+
+/** What a save answers. */
+export interface StoredSegmentation {
+  id: string;
+  imageId: string;
+  polygons: SegmentationPolygon[];
+  model: string;
+  threshold: number;
+  confidence: number | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+  /** Present ONLY when this save was shared onto a static channel's other
+   *  frames — see `resolveStaticShareChannel`. Omitted otherwise, so the
+   *  response shape is unchanged for every image that is not a frame of a
+   *  static-source container.
+   *
+   *  The frame ids, not just a count: the client has to invalidate exactly
+   *  the frames that changed. A channel with partial coverage, or a frame
+   *  whose alignment shift was never recorded, is deliberately left alone,
+   *  and telling the editor those rows are now `segmented` would send its
+   *  loader after segmentation that does not exist. */
+  staticShare?: { frameIds: string[] };
+  /** Present ONLY when a rename / reclassify / delete-by-track propagated
+   *  onto sibling frames: the frames it rewrote. Their cached copies hold
+   *  the version from before this save, and the editor's next save on one
+   *  of them would otherwise be refused as stale. */
+  propagated?: { frameIds: string[] };
+}
+
+/** Saves that rewrite a whole static container, one at a time per container. */
+const inContainerOrder = createKeyedQueue();
 
 export class SegmentationService {
   private httpClient: AxiosInstance;
@@ -1968,35 +2002,7 @@ export class SegmentationService {
      *  throws `SegmentationConflictError` before anything is read or written
      *  beyond the frame itself. */
     expectedUpdatedAt?: string | null
-  ): Promise<{
-    id: string;
-    imageId: string;
-    polygons: SegmentationPolygon[];
-    model: string;
-    threshold: number;
-    confidence: number | null;
-    imageWidth: number | null;
-    imageHeight: number | null;
-    status: string;
-    createdAt: Date;
-    updatedAt: Date;
-    /** Present ONLY when this save was shared onto a static channel's other
-     *  frames — see `resolveStaticShareChannel`. Omitted otherwise, so the
-     *  response shape is unchanged for every image that is not a frame of a
-     *  static-source container.
-     *
-     *  The frame ids, not just a count: the client has to invalidate exactly
-     *  the frames that changed. A channel with partial coverage, or a frame
-     *  whose alignment shift was never recorded, is deliberately left alone,
-     *  and telling the editor those rows are now `segmented` would send its
-     *  loader after segmentation that does not exist. */
-    staticShare?: { frameIds: string[] };
-    /** Present ONLY when a rename / reclassify / delete-by-track propagated
-     *  onto sibling frames: the frames it rewrote. Their cached copies hold
-     *  the version from before this save, and the editor's next save on one
-     *  of them would otherwise be refused as stale. */
-    propagated?: { frameIds: string[] };
-  }> {
+  ): Promise<StoredSegmentation> {
     // Verify image ownership
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
@@ -2011,7 +2017,39 @@ export class SegmentationService {
       imageId,
       image.parentVideoId
     );
+    const store = (): Promise<StoredSegmentation> =>
+      this.storeSegmentationResults(
+        imageId,
+        image,
+        shareChannel,
+        polygons,
+        userId,
+        imageWidth,
+        imageHeight,
+        expectedUpdatedAt
+      );
+    // The frames of a static channel hold ONE annotation, and a save rewrites
+    // them all after it has stored its own. A save of another frame that was
+    // checked meanwhile would pass (its row not rewritten yet) and share itself
+    // over the first one's writes, each ending up with the other's annotation
+    // (executed 2026-12-01: a window of 0.6 to 2.6 s on 300 frames). In turn,
+    // the second one finds its row rewritten and is refused like any other
+    // save built on a stale read.
+    return shareChannel && image.parentVideoId
+      ? inContainerOrder(image.parentVideoId, store)
+      : store();
+  }
 
+  private async storeSegmentationResults(
+    imageId: string,
+    image: NonNullable<Awaited<ReturnType<ImageService['getImageById']>>>,
+    shareChannel: StaticChannelLike | null,
+    polygons: SegmentationPolygon[],
+    userId: string,
+    imageWidth: number | undefined,
+    imageHeight: number | undefined,
+    expectedUpdatedAt: string | null | undefined
+  ): Promise<StoredSegmentation> {
     // Check if segmentation exists
     const existingSegmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },

@@ -473,6 +473,29 @@ describe('EditorHeader', () => {
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
+    // Browser Back works while the save is on its way. Wherever the user is by
+    // then (another image, with edits of its own), they must not be pulled out.
+    it('does not navigate once the editor was left by other means', async () => {
+      const user = userEvent.setup();
+      let resolveSave: (saved: boolean) => void = () => {};
+      const onSave = vi.fn(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveSave = resolve;
+          })
+      );
+      const { unmount } = render(<EditorHeader {...dirtyProps(onSave)} />);
+
+      await clickFolderButton(user);
+      await user.click(screen.getByTestId('unsaved-changes-save'));
+      unmount();
+      await act(async () => {
+        resolveSave(true);
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
     it('"leave without saving" navigates and never calls onSave', async () => {
       const user = userEvent.setup();
       const onSave = vi.fn().mockResolvedValue(true);

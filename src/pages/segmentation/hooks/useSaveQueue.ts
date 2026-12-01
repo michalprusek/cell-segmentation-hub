@@ -56,10 +56,6 @@ export function withTrackIds(
 
 interface UseSaveQueueParams {
   imageId: string | undefined;
-  /** Saves of one group run one at a time: the frames of a video, whose saves
-   *  rewrite each other (a propagated rename or delete, and on a static
-   *  container the whole annotation). Defaults to the frame itself. */
-  saveGroup: string | undefined;
   /** Bumped when the frame is loaded again. */
   reloadNonce: number;
   polygons: Polygon[];
@@ -82,7 +78,6 @@ interface SaveRequest {
   visit: number;
   stay: number;
   imageId: string | undefined;
-  group: string | undefined;
   /** The canvas, what the server had, and the handler, as of the request. */
   polygons: Polygon[];
   stored: Polygon[];
@@ -90,13 +85,34 @@ interface SaveRequest {
   resolve: (saved: boolean) => void;
 }
 
+// A save outlives the editor it was made in, so what asks before the tab is
+// closed cannot belong to one.
+let pendingSaves = 0;
+const askBeforeClosing = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  event.returnValue = '';
+};
+/** Something the user did is not on the server yet; call the result when it is,
+ *  or when it will not be. Until then closing the tab asks first. */
+export function savePending(): () => void {
+  if (pendingSaves === 0) {
+    window.addEventListener('beforeunload', askBeforeClosing);
+  }
+  pendingSaves += 1;
+  return () => {
+    pendingSaves -= 1;
+    if (pendingSaves === 0) {
+      window.removeEventListener('beforeunload', askBeforeClosing);
+    }
+  };
+}
+
 /**
  * The editor's saves.
  *
- * One at a time per group. A save sent while another one of the same frame is
+ * One at a time per frame. A save sent while another one of the same frame is
  * in flight carries the version that one is replacing, so the server refuses it
- * as a conflict with the user's own change; and two frames of a static container
- * saved at once each overwrite the other. A request made meanwhile waits, and
+ * as a conflict with the user's own change. A request made meanwhile waits, and
  * goes out from the render that has the first one's result: its polygons (with
  * any ids the server minted), its unsaved flag and its version.
  *
@@ -109,7 +125,6 @@ interface SaveRequest {
  */
 export function useSaveQueue({
   imageId,
-  saveGroup,
   reloadNonce,
   polygons,
   hasUnsavedChanges,
@@ -122,11 +137,9 @@ export function useSaveQueue({
   setHasUnsavedChanges,
   t,
 }: UseSaveQueueParams) {
-  const group = saveGroup ?? imageId;
-
   const waitingRef = useRef<SaveRequest[]>([]);
-  /** The frame being saved, per group. */
-  const inFlightRef = useRef(new Map<string | undefined, string | undefined>());
+  /** The frames being saved. */
+  const inFlightRef = useRef(new Set<string | undefined>());
   /** How the save that has just ended went, for the one that waited for it. */
   const outcomesRef = useRef(
     new Map<
@@ -169,18 +182,15 @@ export function useSaveQueue({
     dropped.forEach(w => w.resolve(false));
   }, [imageId, reloadNonce]);
 
-  const started = useCallback(
-    (inGroup: string | undefined, frame: string | undefined) => {
-      inFlightRef.current.set(inGroup, frame);
-      setSavingFrames(new Set(inFlightRef.current.values()));
-    },
-    []
-  );
+  const started = useCallback((frame: string | undefined) => {
+    inFlightRef.current.add(frame);
+    setSavingFrames(new Set(inFlightRef.current));
+  }, []);
   // The editor is closed: no render will come to run what waits.
   const drainRef = useRef<() => void>(() => {});
-  const ended = useCallback((inGroup: string | undefined) => {
-    inFlightRef.current.delete(inGroup);
-    setSavingFrames(new Set(inFlightRef.current.values()));
+  const ended = useCallback((frame: string | undefined) => {
+    inFlightRef.current.delete(frame);
+    setSavingFrames(new Set(inFlightRef.current));
     saveRoundRef.current += 1;
     setSaveRound(saveRoundRef.current);
     if (!mountedRef.current) drainRef.current();
@@ -225,7 +235,8 @@ export function useSaveQueue({
     });
     const visit = visitRef.current;
     const stay = stayRef.current;
-    started(group, imageId);
+    const settled = savePending();
+    started(imageId);
     try {
       // No abort signal: the user asked for this to be stored, and leaving the
       // frame or the editor is no reason not to.
@@ -251,14 +262,14 @@ export function useSaveQueue({
       reportError(error);
       return false;
     } finally {
-      ended(group);
+      settled();
+      ended(imageId);
     }
   }, [
     onSave,
     hasUnsavedChanges,
     polygons,
     imageId,
-    group,
     storedSnapshotRef,
     isCanvasAt,
     setHasUnsavedChanges,
@@ -274,7 +285,8 @@ export function useSaveQueue({
       request: SaveRequest,
       before: SaveOutcome | undefined
     ): Promise<boolean> => {
-      started(request.group, request.imageId);
+      const settled = savePending();
+      started(request.imageId);
       try {
         await request.onSave(
           // Sent without the ids the save before it was given, those polylines
@@ -295,18 +307,19 @@ export function useSaveQueue({
         reportError(error);
         return false;
       } finally {
-        ended(request.group);
+        settled();
+        ended(request.imageId);
       }
     },
     [started, ended, reportError]
   );
 
-  /** Run what waits, each group in the order it was asked for; requests of one
-   *  visit to a frame are one save. */
+  /** Run what waits, each frame in the order it was asked for; requests of one
+   *  visit are one save. */
   const drain = useCallback(() => {
     for (;;) {
       const next = waitingRef.current.find(
-        w => !inFlightRef.current.has(w.group)
+        w => !inFlightRef.current.has(w.imageId)
       );
       if (!next) break;
       const batch = waitingRef.current.filter(
@@ -336,6 +349,9 @@ export function useSaveQueue({
   }, [saveNow, saveDetached, originOf]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
+    // The editor is closed: there is no canvas any more, and no render to come
+    // that would send what waits.
+    if (!mountedRef.current) return false;
     // A closure of a render that is not on screen: one that never was (a frame
     // change is a transition, whose render can be interrupted) has the NEXT
     // frame's id with this one's polygons; one that no longer is has a canvas
@@ -349,27 +365,29 @@ export function useSaveQueue({
     // it shows must not be saved, nor queued, under this one's id.
     if (seededFrameRef.current !== imageId) return !hasUnsavedChanges;
     if (
-      inFlightRef.current.has(group) ||
-      waitingRef.current.some(w => w.group === group) ||
+      inFlightRef.current.has(imageId) ||
+      waitingRef.current.some(w => w.imageId === imageId) ||
       saveRound !== saveRoundRef.current
     ) {
+      const settled = savePending();
       return new Promise<boolean>(resolve => {
         waitingRef.current.push({
           visit: visitRef.current,
           stay: stayRef.current,
           imageId,
-          group,
           polygons: shownPolygonsRef.current,
           stored: storedSnapshotRef.current,
           onSave,
-          resolve,
+          resolve: saved => {
+            settled();
+            resolve(saved);
+          },
         });
       });
     }
     return saveNow();
   }, [
     imageId,
-    group,
     onSave,
     hasUnsavedChanges,
     saveRound,
@@ -415,16 +433,9 @@ export function useSaveQueue({
     return false;
   }, [isCanvasAt, storedSnapshotRef]);
 
-  /** Something the user saved has not reached the server yet. */
-  const hasPendingSaves = useCallback(
-    () => waitingRef.current.length > 0 || inFlightRef.current.size > 0,
-    []
-  );
-
   return {
     handleSave,
     saveUntilStored,
-    hasPendingSaves,
     /** The frame on screen is being saved. */
     isSaving: savingFrames.has(imageId),
   };

@@ -291,16 +291,12 @@ export function useSegmentationReload({
         }
 
         // Overlapped to the last: not known to be current, so not delivered.
-        // This reload has not landed; a later one will not be in the way of
-        // whatever is writing.
+        // This reload has failed, like one that could not read: it is retried
+        // later, out of the way of whatever is writing, and then reported.
         if (getWriteEpoch?.() !== epoch) {
-          setIsReloading(false);
-          if (retryCount < maxRetries) {
-            scheduleRetry(retryCount, () => {
-              void reloadSegmentation(retryCount + 1);
-            });
-          }
-          return false;
+          throw new Error(
+            'Every read was overlapped by a write of this editor'
+          );
         }
 
         // Process the data
