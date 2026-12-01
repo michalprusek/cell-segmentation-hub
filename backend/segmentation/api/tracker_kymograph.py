@@ -2764,7 +2764,9 @@ def _finish_kymograph(
                 "kymograph velocity %s failed; returning kymograph without tracks",
                 "detection" if req.tracks is None else "measurement",
             )
-            velocity_error = str(_vel_exc)
+            # Some exceptions carry no message (MemoryError, a bare assert), and
+            # an empty text means "no error" to the caller.
+            velocity_error = str(_vel_exc) or type(_vel_exc).__name__
             raw_tracks = []
             tracks = []
             filtered_track_count = 0

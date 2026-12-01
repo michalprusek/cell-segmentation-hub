@@ -595,21 +595,25 @@ def test_memory_does_not_grow_with_the_phases_of_the_supplied_tracks(client, tmp
     assert many - few < 0.1 * (many_phases - few_phases) * F * X
 
 
+@pytest.mark.parametrize(
+    "error, text",
+    [
+        (RuntimeError("measurement exploded"), "measurement exploded"),
+        # No message: an empty text would read as a set without a trajectory.
+        (MemoryError(), "MemoryError"),
+    ],
+)
 def test_a_failed_measurement_costs_the_tracks_and_not_the_kymograph(
-    client, tmp_path, monkeypatch
+    client, tmp_path, monkeypatch, error, text
 ):
     def boom(*a, **k):
-        raise RuntimeError("measurement exploded")
+        raise error
 
     monkeypatch.setattr(tk, "measure_tracks", boom)
     frames = write_kymo_frames(tmp_path, _static_kymo())
     r = _post(client, frames, tracks=[{"id": "a1", "points": [[0, 10.0], [19, 10.0]]}])
     b = r.json()
-    assert (r.status_code, b["velocity_error"], b["tracks"]) == (
-        200,
-        "measurement exploded",
-        [],
-    )
+    assert (r.status_code, b["velocity_error"], b["tracks"]) == (200, text, [])
     assert b["png_base64"] and b["kymobutler_weights"] is None
 
 
