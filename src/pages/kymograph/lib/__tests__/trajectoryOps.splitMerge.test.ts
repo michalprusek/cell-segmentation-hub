@@ -469,6 +469,22 @@ describe('mergeTrajectories', () => {
     expect(merge('m_9', 25)).toEqual({ ok: false, refusal: 'not_found' });
     expect(merge('m_B', 31)).toEqual({ ok: false, refusal: 'outside_span' });
     expect(merge('m_B', 12)).toEqual({ ok: false, refusal: 'outside_span' });
+    expect(
+      mergeTrajectories(
+        [A, B],
+        { id: 'm_A', row: 12 },
+        { id: 'm_B', row: 25 },
+        G
+      )
+    ).toEqual({ ok: false, refusal: 'outside_span' });
+    expect(
+      mergeTrajectories(
+        [A, B],
+        { id: 'm_9', row: 5 },
+        { id: 'm_B', row: 25 },
+        G
+      )
+    ).toEqual({ ok: false, refusal: 'not_found' });
   });
 
   it('refuses a result of more points than a trajectory may hold', () => {
