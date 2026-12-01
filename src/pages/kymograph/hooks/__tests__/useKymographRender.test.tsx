@@ -656,6 +656,10 @@ describe('metrics', () => {
     expect(result.current.metrics?.byId.get('a1')).toEqual(MM1);
     expect(result.current.metrics?.current).toBe(true);
     expect(bodies('saved')).toStrictEqual([SAVED_BODY]);
+    expect(bodies('image')).toStrictEqual([
+      IMAGE_BODY,
+      { ...IMAGE_BODY, lineWidth: 3 },
+    ]);
   });
 
   it('an intensity-width change also re-measures', async () => {
@@ -696,6 +700,11 @@ describe('metrics', () => {
     await tick();
 
     expect(bodies('measure')[1]).toMatchObject({ lineReduce: 'max' });
+    expect(bodies('saved')).toStrictEqual([SAVED_BODY]);
+    expect(bodies('image')).toStrictEqual([
+      { ...IMAGE_BODY, lineWidth: 3 },
+      { ...IMAGE_BODY, lineWidth: 3, lineReduce: 'max' },
+    ]);
   });
 
   it('shows nothing for the ids of a new detection until they are measured', async () => {
@@ -898,6 +907,30 @@ describe('an untracked polyline', () => {
     expect(transient.mock.calls.slice(2).map(call => call[0])).toStrictEqual([
       { ...TRAJECTORIES, intensityWidth: 9 },
     ]);
+
+    const line = { lineWidth: 3, lineReduce: 'max' } as const;
+    rerender(untracked({ intensityWidth: 9, ...line }));
+    await tick();
+
+    expect(transient.mock.calls.slice(3).map(call => call[0])).toStrictEqual([
+      { ...IMAGE, ...line },
+      { ...TRAJECTORIES, intensityWidth: 9, ...line },
+    ]);
+  });
+
+  it.each([
+    ['channel', { channel: 'IRM' }],
+    ['polyline', { target: { ...TARGET, polylineId: 'polyline_4' } }],
+    ['frame', { target: { ...TARGET, frameIndex: 13 } }],
+  ])('waits on another %s too', async (_what, change) => {
+    const { rerender } = mount(untracked());
+    await tick();
+
+    rerender(untracked(change));
+    await tick(249);
+    expect(transient).toHaveBeenCalledTimes(2);
+    await tick(1);
+    expect(transient).toHaveBeenCalledTimes(4);
   });
 
   it('keys the requests as transient ones', async () => {
