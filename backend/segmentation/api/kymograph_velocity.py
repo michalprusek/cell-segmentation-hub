@@ -196,11 +196,14 @@ def densify_track_points(points: Sequence[Sequence[float]]) -> List[List[float]]
     ``segment_phases`` (``np.interp`` onto the same integer grid) and
     ``mt_measure.rasterize_band`` (filled straight segments) already interpolate
     between points, so densifying a straight segment does not move the path they
-    measure. Sparse against densified on 1800 synthetic gapped trajectories:
-    phases bit-identical on all, ``tracks_intensity`` on all 900 with sub-pixel
-    anchors and on 867 of the 900 whose anchors are whole columns. There a pixel
-    can lie exactly on the band's edge, where rounding decides it (the band mean
-    moved by at most 0.08 %).
+    measure. Sparse against densified on 1800 synthetic gapped trajectories, each
+    drawn as a Gaussian streak (900 counts, sigma 1.1 columns) on Poisson(300)
+    noise and measured at band widths 1 to 8: phases bit-identical on all,
+    ``tracks_intensity`` on all 900 with sub-pixel anchors and on 866 of the 900
+    whose anchors are whole columns. There a pixel can lie exactly on the band's
+    edge, where rounding decides it, and the background ring moves with the band.
+    On those 34 the band mean moved by at most 0.43 %, the background by 0.33 %
+    and ``intensity_minus_bg`` by 0.61 %.
     The anchors survive exactly, because ``np.interp`` at a knot returns the
     knot's own value.
 
