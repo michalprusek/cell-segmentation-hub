@@ -150,6 +150,24 @@ describe('SegmentationStatusIndicator', () => {
     expect(screen.getByTestId('loader-icon')).toBeInTheDocument();
   });
 
+  // "The stored result changed again" says nothing about a run: one that started
+  // meanwhile is still under way.
+  it('a refresh event does not decide the status', () => {
+    render(
+      <SegmentationStatusIndicator
+        imageId="test-image-1"
+        segmentationStatus="processing"
+        lastUpdate={{
+          imageId: 'test-image-1',
+          status: 'segmented',
+          timestamp: Date.now(),
+          refresh: true,
+        }}
+      />
+    );
+    expect(screen.getByText('Processing')).toBeInTheDocument();
+  });
+
   it('should use segmentationStatus when lastUpdate imageId does not match', () => {
     const lastUpdate: SegmentationUpdate = {
       imageId: 'different-image',

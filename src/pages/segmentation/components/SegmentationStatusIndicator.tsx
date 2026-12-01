@@ -74,8 +74,14 @@ export const SegmentationStatusIndicator: React.FC<SegmentationStatusIndicatorPr
 
       // Memoize status calculation for performance
       const currentStatus = useMemo(() => {
-        // If we have a recent update for this specific image, use its status
-        if (lastUpdate && lastUpdate.imageId === imageId) {
+        // If we have a recent update for this specific image, use its status.
+        // Not of a refresh: it is about the stored result, not about a run, and
+        // one can have started since.
+        if (
+          lastUpdate &&
+          !lastUpdate.refresh &&
+          lastUpdate.imageId === imageId
+        ) {
           return lastUpdate.status;
         }
         return segmentationStatus;
