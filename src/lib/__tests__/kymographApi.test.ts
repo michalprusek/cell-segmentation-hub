@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type {
   KymoRenderRequest,
   KymoSaveSetRequest,
@@ -622,6 +622,109 @@ describe('kymographApi', () => {
       });
 
       expect(qc.getQueryData(kymographKeys.tracks('c9'))).toBeUndefined();
+    });
+
+    describe('a preview update while the track list is on its way', () => {
+      const key = kymographKeys.tracks('c1');
+      const list = (url: string, ready: boolean) =>
+        ({
+          containerId: 'c1',
+          tracks: [{ trackId: 'A', previews: { GFP: { url, ready } } }],
+        }) as unknown as KymoTracksResponse;
+      const update = (previewUrl: string) => ({
+        projectId: 'p1',
+        containerId: 'c1',
+        channel: 'GFP',
+        previews: [{ trackId: 'A', previewUrl }],
+      });
+
+      /** An open page: `gets[n]` settles the n-th request for the list. */
+      const open = (qc: QueryClient) => {
+        const gets: Array<{
+          resolve: (answer: KymoTracksResponse) => void;
+          reject: (error: Error) => void;
+        }> = [];
+        const observer = new QueryObserver<KymoTracksResponse>(qc, {
+          queryKey: key,
+          queryFn: () =>
+            new Promise((resolve, reject) => gets.push({ resolve, reject })),
+          retry: false,
+        });
+        return { gets, close: observer.subscribe(() => undefined) };
+      };
+      const gfp = (qc: QueryClient) =>
+        qc.getQueryData<KymoTracksResponse>(key)?.tracks[0].previews.GFP;
+      const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+
+      it('outlives an answer that was read before it', async () => {
+        const qc = new QueryClient();
+        qc.setQueryData(key, list('/old', false));
+        const { gets, close } = open(qc);
+        expect(gets).toHaveLength(1);
+
+        applyKymographPreviewUpdate(qc, update('/new'));
+        expect(gfp(qc)).toEqual({ url: '/new', ready: true });
+        expect(gets).toHaveLength(2);
+
+        gets[0].resolve(list('/old', false));
+        await settled();
+        expect(gfp(qc)).toEqual({ url: '/new', ready: true });
+
+        gets[1].resolve(list('/newer', true));
+        await settled();
+        expect(gfp(qc)).toEqual({ url: '/newer', ready: true });
+        expect(gets).toHaveLength(2);
+        close();
+      });
+
+      it('has the list read once more when it came during the first load', async () => {
+        const qc = new QueryClient();
+        const { gets, close } = open(qc);
+
+        applyKymographPreviewUpdate(qc, update('/new'));
+        applyKymographPreviewUpdate(qc, update('/new'));
+        expect(gets).toHaveLength(1);
+        gets[0].resolve(list('/old', false));
+        await settled();
+        expect(gets).toHaveLength(2);
+
+        gets[1].resolve(list('/new', true));
+        await settled();
+        expect(gfp(qc)).toEqual({ url: '/new', ready: true });
+        expect(gets).toHaveLength(2);
+        close();
+      });
+
+      it('asks for nothing more when the first load fails', async () => {
+        const qc = new QueryClient();
+        const { gets, close } = open(qc);
+
+        applyKymographPreviewUpdate(qc, update('/new'));
+        gets[0].reject(new Error('Network Error'));
+        await settled();
+
+        expect(qc.getQueryState(key)?.status).toBe('error');
+        expect(gets).toHaveLength(1);
+        close();
+      });
+
+      it('is only a patch when no list is on its way', async () => {
+        const qc = new QueryClient();
+        const { gets, close } = open(qc);
+        gets[0].resolve(list('/old', false));
+        await settled();
+
+        applyKymographPreviewUpdate(qc, update('/new'));
+        await settled();
+
+        expect(gfp(qc)).toEqual({ url: '/new', ready: true });
+        expect(qc.getQueryState(key)).toMatchObject({
+          fetchStatus: 'idle',
+          isInvalidated: false,
+        });
+        expect(gets).toHaveLength(1);
+        close();
+      });
     });
 
     it('invalidates what a saved set changes, without refetching the renders', () => {

@@ -341,14 +341,17 @@ export async function requestKymographPreviews(
 
 /** Puts freshly rendered previews into the cached track list of their video.
  *  Tracks the message does not name keep their reference, so their cards do not
- *  re-render. */
+ *  re-render. The list is read again only if it is being read right now: that
+ *  answer may be older than the previews, and the server sends no second
+ *  message. */
 export function applyKymographPreviewUpdate(
   queryClient: QueryClient,
   data: KymographPreviewsUpdatedData
 ): void {
+  const queryKey = kymographKeys.tracks(data.containerId);
   const urls = new Map(data.previews.map(p => [p.trackId, p.previewUrl]));
   queryClient.setQueryData<KymoTracksResponse>(
-    kymographKeys.tracks(data.containerId),
+    queryKey,
     cached =>
       cached && {
         ...cached,
@@ -365,6 +368,20 @@ export function applyKymographPreviewUpdate(
         }),
       }
   );
+
+  const query = queryClient.getQueryCache().find({ queryKey });
+  if (query?.state.fetchStatus !== 'fetching') return;
+  if (query.state.data !== undefined) {
+    void queryClient.invalidateQueries({ queryKey }); // restarts the request
+  } else {
+    // React Query does not restart a first load, so this waits for it. One
+    // more read answers every message that came meanwhile.
+    query.promise?.then(
+      () =>
+        queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }),
+      () => undefined
+    );
+  }
 }
 
 /** Marks everything a set mutation changed as out of date. The renders are only
