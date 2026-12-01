@@ -283,6 +283,27 @@ export const useEnhancedSegmentationEditor = ({
   const historyIndexRef = useRef(historyIndex);
   historyIndexRef.current = historyIndex;
 
+  // What the canvas shows and what it can go back to, for a save that resolves
+  // renders later. An edit, an undo and a redo write the canvas ref themselves,
+  // so it is right even before they render.
+  const shownPolygonsRef = useRef(polygons);
+  shownPolygonsRef.current = polygons;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  // `adoptTrackIds` rebuilds snapshots that are, as far as saving goes, the
+  // same state. This maps each rebuilt one to the original it stands for.
+  const snapshotOriginRef = useRef(new WeakMap<Polygon[], Polygon[]>());
+  const originOf = useCallback(
+    (snapshot: Polygon[]) =>
+      snapshotOriginRef.current.get(snapshot) ?? snapshot,
+    []
+  );
+  const isCanvasAt = useCallback(
+    (snapshot: Polygon[]) =>
+      originOf(shownPolygonsRef.current) === originOf(snapshot),
+    [originOf]
+  );
+
   // Cancel any pending RAF / undo-redo timer on unmount.
   useEffect(() => {
     return () => {
@@ -501,6 +522,7 @@ export const useEnhancedSegmentationEditor = ({
   const updatePolygons = useCallback(
     (newPolygons: Polygon[], addToHistory = true) => {
       setPolygons(newPolygons);
+      shownPolygonsRef.current = newPolygons;
       setHasUnsavedChanges(true);
 
       if (addToHistory) {
@@ -550,7 +572,9 @@ export const useEnhancedSegmentationEditor = ({
           changed = true;
           return { ...polygon, trackId };
         });
-        return changed ? next : list;
+        if (!changed) return list;
+        snapshotOriginRef.current.set(next, originOf(list));
+        return next;
       };
       setPolygons(patch);
       setHistory(snapshots => {
@@ -560,7 +584,7 @@ export const useEnhancedSegmentationEditor = ({
           : snapshots;
       });
     },
-    []
+    [originOf]
   );
 
   // History operations
@@ -575,6 +599,7 @@ export const useEnhancedSegmentationEditor = ({
       const newIndex = historyIndex - 1;
       setHistoryIndex(newIndex);
       setPolygons(history[newIndex]);
+      shownPolygonsRef.current = history[newIndex];
       // Check if we're at a different state than the saved state
       setHasUnsavedChanges(newIndex !== savedHistoryIndex);
 
@@ -618,6 +643,7 @@ export const useEnhancedSegmentationEditor = ({
       const newIndex = historyIndex + 1;
       setHistoryIndex(newIndex);
       setPolygons(history[newIndex]);
+      shownPolygonsRef.current = history[newIndex];
       // Check if we're at a different state than the saved state
       setHasUnsavedChanges(newIndex !== savedHistoryIndex);
 
@@ -669,7 +695,27 @@ export const useEnhancedSegmentationEditor = ({
     visitRef.current += 1;
   }, [imageId, reloadNonce]);
 
+  // ONE save at a time. A save sent while another is in flight carries the
+  // version that one is replacing, so the server refuses it as a conflict with
+  // the user's own change. A request made meanwhile waits, and goes out from
+  // the render that has the first one's result: its polygons (with any ids the
+  // server minted), its unsaved flag and its version.
+  const savingRef = useRef(false);
+  const saveRoundRef = useRef(0);
+  // The round this render knows about; behind `saveRoundRef` between a save
+  // settling and the render that shows it.
+  const [saveRound, setSaveRound] = useState(0);
+  const waitingSavesRef = useRef<
+    Array<{ visit: number; resolve: (saved: boolean) => void }>
+  >([]);
+
   const handleSave = useCallback(async (): Promise<boolean> => {
+    if (savingRef.current || saveRound !== saveRoundRef.current) {
+      return new Promise<boolean>(resolve => {
+        waitingSavesRef.current.push({ visit: visitRef.current, resolve });
+      });
+    }
+
     if (!onSave || !hasUnsavedChanges) {
       logger.debug('💾 Save skipped', {
         hasOnSave: !!onSave,
@@ -695,6 +741,7 @@ export const useEnhancedSegmentationEditor = ({
     const signal = getSignal('manual-save');
     const visitAtStart = visitRef.current;
 
+    savingRef.current = true;
     setIsSaving(true);
     try {
       await onSave(polygons, imageId, undefined, signal);
@@ -710,9 +757,15 @@ export const useEnhancedSegmentationEditor = ({
       if (visitRef.current !== visitAtStart) {
         return true;
       }
-      setHasUnsavedChanges(false);
-      // Update the saved history index to current position
-      setSavedHistoryIndex(historyIndex);
+      // What was stored is the state that was SENT. An edit or an undo made
+      // while the save was in flight is not part of it: the canvas stays
+      // unsaved, and the clean position in the history is the sent state's —
+      // none (-1) when an edit has overwritten it since.
+      setHasUnsavedChanges(!isCanvasAt(polygons));
+      const sent = originOf(polygons);
+      setSavedHistoryIndex(
+        historyRef.current.findIndex(snapshot => originOf(snapshot) === sent)
+      );
       toast.success(t('toast.segmentation.saved'));
       logger.debug('✅ Save completed successfully');
       return true;
@@ -733,17 +786,52 @@ export const useEnhancedSegmentationEditor = ({
       logger.error('Save error:', error);
       return false;
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
+      saveRoundRef.current += 1;
+      setSaveRound(saveRoundRef.current);
     }
   }, [
     onSave,
     hasUnsavedChanges,
     polygons,
-    historyIndex,
     t,
     imageId,
     getSignal,
+    saveRound,
+    isCanvasAt,
+    originOf,
   ]);
+
+  // A save settled and its result has rendered: run the request(s) that waited
+  // for it, as one. A request made on a frame the user has left since ends
+  // unsaved — leaving discarded those edits.
+  useEffect(() => {
+    if (
+      waitingSavesRef.current.length === 0 ||
+      savingRef.current ||
+      saveRound !== saveRoundRef.current
+    ) {
+      return;
+    }
+    const waiting = waitingSavesRef.current;
+    waitingSavesRef.current = [];
+    const current = waiting.filter(w => w.visit === visitRef.current);
+    waiting
+      .filter(w => w.visit !== visitRef.current)
+      .forEach(w => w.resolve(false));
+    if (current.length > 0) {
+      void handleSave().then(saved => current.forEach(w => w.resolve(saved)));
+    }
+  }, [saveRound, handleSave]);
+
+  useEffect(
+    () => () => {
+      waitingSavesRef.current.forEach(w => w.resolve(false));
+      waitingSavesRef.current = [];
+    },
+    []
+  );
 
   // The viewport `constrainTransform` keeps the image in is the canvas
   // container as laid out, NOT `canvasWidth` x `canvasHeight`: those are an
@@ -1463,6 +1551,7 @@ export const useEnhancedSegmentationEditor = ({
     updatePolygons,
     getPolygons,
     adoptTrackIds,
+    isCanvasAt,
 
     // History operations
     handleUndo,

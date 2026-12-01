@@ -33,6 +33,9 @@ interface UseSegmentationLoaderParams {
   t: (key: string) => string;
   /** Ref tracking the currently-active imageId (written by orchestrator). */
   currentImageIdRef: React.MutableRefObject<string | undefined>;
+  /** The frame whose canvas holds unsaved work (edits, or a shape being
+   *  drawn), if any. The load effect never replaces that canvas. */
+  unsavedFrameRef?: React.MutableRefObject<string | undefined>;
 }
 
 interface UseSegmentationLoaderResult {
@@ -66,6 +69,13 @@ interface UseSegmentationLoaderResult {
    *  frame): adopt `after` only when `before` is the version held, so a frame
    *  that had already moved under the editor still fails its next save. */
   adoptPolygonsVersion: (report: WatchedFrameVersion) => void;
+  /** A save of `forImageId` landed as `version` while the canvas had moved on
+   *  (edited, undone, or changed by a track op): take its version and leave
+   *  the polygons alone. Track ops reported meanwhile are followed from there. */
+  adoptSavedVersion: (
+    forImageId: string,
+    version: string | null | undefined
+  ) => void;
   imageDimensions: { width: number; height: number } | null;
   setImageDimensions: React.Dispatch<
     React.SetStateAction<{ width: number; height: number } | null>
@@ -87,21 +97,35 @@ interface UseSegmentationLoaderResult {
  *   - The imageId-change abort/cleanup effect (dual-writes previousImageIdRef)
  *     stays in the orchestrator.
  */
-/** A held baseline: polygons the canvas was seeded from, for the frame on
- *  screen, with the server version they were read at (see `hydrateFromLoad`). */
+interface LoadedSegmentation {
+  imageId: string | undefined;
+  polygons: SegmentationPolygon[] | null;
+  version: string | null | undefined;
+}
+
+/** A held baseline: polygons the canvas was seeded from, for `frameId`, with
+ *  the server version they were read at (see `hydrateFromLoad`). */
 function holdsBaseline(
-  prev: {
-    imageId: string | undefined;
-    polygons: SegmentationPolygon[] | null;
-    version: string | null | undefined;
-  },
-  currentImageId: string | undefined
+  prev: LoadedSegmentation,
+  frameId: string | undefined
 ): boolean {
   return (
-    prev.imageId === currentImageId &&
+    prev.imageId === frameId &&
     prev.polygons !== null &&
     prev.version !== undefined
   );
+}
+
+/** `next`, or `prev` itself when nothing differs, so React can bail out. */
+function changedOrSame(
+  prev: LoadedSegmentation,
+  next: LoadedSegmentation
+): LoadedSegmentation {
+  return prev.polygons === next.polygons &&
+    prev.imageId === next.imageId &&
+    prev.version === next.version
+    ? prev
+    : next;
 }
 
 export function useSegmentationLoader({
@@ -112,6 +136,7 @@ export function useSegmentationLoader({
   queryClient,
   t,
   currentImageIdRef,
+  unsavedFrameRef,
 }: UseSegmentationLoaderParams): UseSegmentationLoaderResult {
   // Polygons AND the frame they were loaded for, in ONE piece of state.
   //
@@ -121,11 +146,16 @@ export function useSegmentationLoader({
   // useStates could be written a render apart, which is precisely the bug this
   // stamp exists to fix. One setter, one object, no window in which the stamp
   // describes the wrong array.
-  const [loadedSegmentation, setLoadedSegmentation] = useState<{
-    imageId: string | undefined;
-    polygons: SegmentationPolygon[] | null;
-    version: string | null | undefined;
-  }>({ imageId: undefined, polygons: null, version: undefined });
+  const [loadedSegmentation, setLoadedSegmentation] =
+    useState<LoadedSegmentation>({
+      imageId: undefined,
+      polygons: null,
+      version: undefined,
+    });
+  // Versions track ops reported for the frame on screen since its polygons
+  // were last replaced (see `adoptSavedVersion`).
+  const trackOpReportsRef = useRef<WatchedFrameVersion[]>([]);
+  const reportsFrameRef = useRef<string | undefined>(undefined);
   const segmentationPolygons = loadedSegmentation.polygons;
   const polygonsImageId = loadedSegmentation.imageId;
   const polygonsVersion = loadedSegmentation.version;
@@ -142,24 +172,28 @@ export function useSegmentationLoader({
   // infinite render loop that OOMs the tab (and did OOM the CI suite before
   // this guard was added). Compare both fields and hand back the same object
   // when neither moved.
+  //
+  // Every writer below names its frame when it is CALLED. An updater runs when
+  // React renders it, and by then the ref can name the next frame: during a
+  // navigation transition an answer for frame A, accepted while A was on
+  // screen, was stamped onto B — polygons and version together, a baseline the
+  // rule below then defended against B's own data. B showed A's microtubules,
+  // its saves were refused, and a propagate from it wrote A's geometry forward
+  // (review of #664, reproduced under React Router 7). Updaters here must
+  // never read a ref.
   const setSegmentationPolygons = useCallback(
     (
       polygons: SegmentationPolygon[] | null,
       version?: string | null,
       forImageId?: string
     ) => {
-      if (
-        forImageId !== undefined &&
-        forImageId !== currentImageIdRef.current
-      ) {
+      const frameId = currentImageIdRef.current;
+      if (forImageId !== undefined && forImageId !== frameId) {
         return;
       }
+      trackOpReportsRef.current = [];
       setLoadedSegmentation(prev =>
-        prev.polygons === polygons &&
-        prev.imageId === currentImageIdRef.current &&
-        prev.version === version
-          ? prev
-          : { imageId: currentImageIdRef.current, polygons, version }
+        changedOrSame(prev, { imageId: frameId, polygons, version })
       );
     },
     [currentImageIdRef]
@@ -180,44 +214,99 @@ export function useSegmentationLoader({
   // report — move a held baseline; they go through `setSegmentationPolygons` /
   // `adoptPolygonsVersion`. The no-fetch branch empties deliberately (null,
   // null), which is consistent: "I hold nothing" at no version.
-  const clearSegmentationPolygons = useCallback(() => {
+  const clearSegmentationPolygons = useCallback((frameId: string) => {
     setLoadedSegmentation(prev => {
-      if (prev.imageId !== currentImageIdRef.current) {
-        return {
-          imageId: currentImageIdRef.current,
-          polygons: null,
-          version: undefined,
-        };
+      if (prev.imageId !== frameId) {
+        return { imageId: frameId, polygons: null, version: undefined };
       }
       return prev;
     });
-  }, [currentImageIdRef]);
+  }, []);
 
-  /** What the load effect found, applied unless a baseline is held for this
-   *  frame (see above). */
+  /** Whether `frameId`'s canvas holds unsaved work. Read when called, never
+   *  inside an updater (see above). */
+  const hasUnsavedWork = useCallback(
+    (frameId: string) => unsavedFrameRef?.current === frameId,
+    [unsavedFrameRef]
+  );
+
+  /** What the load effect found for `frameId`, applied unless a baseline is
+   *  held for it (see above) or its canvas holds unsaved work. The second
+   *  covers a frame opened WITHOUT a segmentation, which is no baseline: a
+   *  save on a shared container gives it one while the user draws there.
+   *  Keeping the known absence (`null`) makes that user's save be refused and
+   *  asked about. An UNKNOWN version must not be kept — a save would then
+   *  carry no precondition at all over polygons the user never saw. */
   const hydrateFromLoad = useCallback(
     (
+      frameId: string,
       polygons: SegmentationPolygon[] | null,
       version: string | null | undefined
     ) => {
-      setLoadedSegmentation(prev => {
-        if (holdsBaseline(prev, currentImageIdRef.current)) return prev;
-        return prev.polygons === polygons &&
-          prev.imageId === currentImageIdRef.current &&
-          prev.version === version
+      const unsaved = hasUnsavedWork(frameId);
+      setLoadedSegmentation(prev =>
+        holdsBaseline(prev, frameId) ||
+        (unsaved && prev.imageId === frameId && prev.version !== undefined)
           ? prev
-          : { imageId: currentImageIdRef.current, polygons, version };
-      });
+          : changedOrSame(prev, { imageId: frameId, polygons, version })
+      );
     },
-    [currentImageIdRef]
+    [hasUnsavedWork]
   );
+
+  /** The load effect found nothing to fetch for `frameId` (its status is not
+   *  segmented): hold nothing, at no version — unless the canvas holds unsaved
+   *  work, which keeps the polygons and the version it was built on. */
+  const emptyFromLoad = useCallback(
+    (frameId: string) => {
+      const unsaved = hasUnsavedWork(frameId);
+      setLoadedSegmentation(prev =>
+        unsaved && prev.imageId === frameId && prev.version !== undefined
+          ? prev
+          : changedOrSame(prev, {
+              imageId: frameId,
+              polygons: null,
+              version: null,
+            })
+      );
+    },
+    [hasUnsavedWork]
+  );
+
   const adoptPolygonsVersion = useCallback((report: WatchedFrameVersion) => {
+    trackOpReportsRef.current.push(report);
     setLoadedSegmentation(prev =>
       prev.imageId === report.imageId && prev.version === report.before
         ? { ...prev, version: report.after }
         : prev
     );
   }, []);
+
+  // A track op that ran on the server AFTER a save can answer before it. Its
+  // report (A1 → A2) then names a version not held yet, and the save's own
+  // answer (A1) would leave the canvas there for good: every later save of the
+  // frame refused, for changes this editor made. So the reports are kept and
+  // followed. Only here: a canvas that moved on has mirrored those ops, one
+  // whose polygons were replaced (a reload, a frame change) has not, and for
+  // it the list starts over.
+  const adoptSavedVersion = useCallback(
+    (forImageId: string, version: string | null | undefined) => {
+      let landed = version;
+      const reports = trackOpReportsRef.current.filter(
+        report => report.imageId === forImageId
+      );
+      // Versions strictly advance, so following them cannot loop.
+      for (;;) {
+        const next = reports.find(report => report.before === landed);
+        if (!next || next.after === landed) break;
+        landed = next.after;
+      }
+      setLoadedSegmentation(prev =>
+        prev.imageId === forImageId ? { ...prev, version: landed } : prev
+      );
+    },
+    []
+  );
   const [imageDimensions, setImageDimensions] = useState<{
     width: number;
     height: number;
@@ -248,6 +337,11 @@ export function useSegmentationLoader({
     // Update current image ref immediately
     currentImageIdRef.current = imageId;
 
+    if (reportsFrameRef.current !== imageId) {
+      reportsFrameRef.current = imageId;
+      trackOpReportsRef.current = [];
+    }
+
     const loadSegmentation = async () => {
       if (!projectId || !imageId) return;
 
@@ -255,7 +349,7 @@ export function useSegmentationLoader({
       const signal = getSignal('main-loading');
 
       // Immediately clear polygons when switching images to prevent showing old data
-      clearSegmentationPolygons();
+      clearSegmentationPolygons(imageId);
       // Dimensions belong to the IMAGE, so they are cleared only when it
       // changes; every branch below still overwrites them with a better
       // source (segmentation data, then the project row) when it has one.
@@ -287,7 +381,7 @@ export function useSegmentationLoader({
         // the server would read their absence as deleting them from every
         // frame (a status flip to `processing` mid-resegment reaches here).
         if (isMounted && imageId === currentImageIdRef.current) {
-          setSegmentationPolygons(null, null);
+          emptyFromLoad(imageId);
         }
 
         // Set image dimensions from project data if available
@@ -328,7 +422,7 @@ export function useSegmentationLoader({
             height: selectedImage.height,
           });
         }
-        hydrateFromLoad(cached.polygons, cached.updatedAt);
+        hydrateFromLoad(imageId, cached.polygons, cached.updatedAt);
         return;
       }
 
@@ -382,7 +476,7 @@ export function useSegmentationLoader({
         if (!segmentationData || !segmentationData.polygons) {
           logger.debug('No segmentation data found for image:', imageId);
           if (isMounted && imageId === currentImageIdRef.current) {
-            hydrateFromLoad(null, fetchedVersion);
+            hydrateFromLoad(imageId, null, fetchedVersion);
           }
 
           // Still try to set image dimensions from project data if available
@@ -454,7 +548,7 @@ export function useSegmentationLoader({
 
         // Final check before setting state
         if (isMounted && imageId === currentImageIdRef.current) {
-          hydrateFromLoad(polygons, segmentationData.updatedAt);
+          hydrateFromLoad(imageId, polygons, segmentationData.updatedAt);
         }
       } catch (error: unknown) {
         // Handle cancellation gracefully - don't show errors for cancelled requests
@@ -474,13 +568,13 @@ export function useSegmentationLoader({
               404
           ) {
             logger.debug('No segmentation found for image (404):', imageId);
-            hydrateFromLoad(null, null);
+            hydrateFromLoad(imageId, null, null);
           } else {
             toast.error(t('toast.operationFailed'));
             // Nothing loaded: the save must not claim a version (see the
             // no-fetch branch above) — unless a baseline is held, which a
             // failed re-fetch is no reason to drop.
-            hydrateFromLoad(null, null);
+            hydrateFromLoad(imageId, null, null);
           }
         }
       }
@@ -551,6 +645,7 @@ export function useSegmentationLoader({
     setSegmentationPolygons,
     polygonsVersion,
     adoptPolygonsVersion,
+    adoptSavedVersion,
     polygonsImageId,
     imageDimensions,
     setImageDimensions,

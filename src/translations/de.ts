@@ -1001,6 +1001,8 @@ export default {
       keepEditing: 'Weiter bearbeiten',
       leftBehind:
         'Eine Änderung an einem Bild, das Sie bereits verlassen hatten, wurde abgelehnt: Das Bild wurde inzwischen auf dem Server geändert, daher wurde die Änderung nicht gespeichert.',
+      reloadedSince:
+        'Eine Änderung wurde abgelehnt, weil sich dieses Bild auf dem Server geändert hatte. Es wurde inzwischen neu geladen; bitte nehmen Sie die Änderung erneut vor.',
     },
     trackOps: {
       propagateSelectedSuccess:

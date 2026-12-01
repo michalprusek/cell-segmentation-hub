@@ -995,6 +995,8 @@ export default {
       keepEditing: 'Seguir editando',
       leftBehind:
         'Se rechazó un cambio en un fotograma que ya había dejado: ese fotograma cambió en el servidor mientras tanto, así que el cambio no se guardó.',
+      reloadedSince:
+        'Se rechazó un cambio porque este fotograma había cambiado en el servidor. Ya se ha vuelto a cargar; vuelva a realizar el cambio.',
     },
     trackOps: {
       propagateSelectedSuccess:

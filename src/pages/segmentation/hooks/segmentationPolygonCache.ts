@@ -57,13 +57,14 @@ export function isOlderSegmentationVersion(
   return Number.isFinite(ti) && Number.isFinite(th) && ti < th;
 }
 
-/** The cache entry only moves FORWARD. The row version strictly advances on
- *  every write (PR #664's trigger), so an older entry can only be a read that
- *  resolved late: a save response that lands after a prefetch already cached
- *  a later write, or a prefetch that read before a save and resolved after
- *  it. Replacing the newer entry with it would hand the next visit a stale
- *  baseline, and its save would be refused for nothing. Otherwise the default
- *  structural sharing applies, so unchanged parts keep their identity. */
+/** For a FETCH into the cache. Only `useFrameWindowPrefetch` fetches, and only
+ *  for a frame that has no entry, so an entry found when its answer arrives was
+ *  written while it was under way: a save response, a reload, the frame's own
+ *  load. A read that is older than that entry, or that still saw no
+ *  segmentation at all (404 → `null`), resolved late; letting it replace the
+ *  entry would hand the next visit a stale baseline whose save is refused for
+ *  nothing. Otherwise the default structural sharing applies, so unchanged
+ *  parts keep their identity. */
 export function keepNewerSegmentationData(
   previous: unknown,
   incoming: unknown
@@ -73,7 +74,8 @@ export function keepNewerSegmentationData(
   if (
     held &&
     next &&
-    isOlderSegmentationVersion(next.updatedAt, held.updatedAt)
+    (isOlderSegmentationVersion(next.updatedAt, held.updatedAt) ||
+      (next.updatedAt === null && typeof held.updatedAt === 'string'))
   ) {
     return previous;
   }
@@ -152,12 +154,27 @@ export function setCachedSegmentationPolygons(
   imageId: string,
   data: CachedSegmentationData
 ): void {
-  // Never replace a newer entry with an older read (see
-  // `keepNewerSegmentationData`); checked here as well, because an entry this
-  // writes first carries none of the query options.
+  // An older version than the entry holds. Usually a late answer (a save whose
+  // response arrives after a prefetch cached a later write), but a row deleted
+  // and created again can also start EARLIER than its predecessor when the
+  // clock stepped back or a backup was restored: the version trigger sees
+  // updates only. Which one it is cannot be told here, and keeping the wrong
+  // one hands every visit a baseline the server refuses. Keep neither: the
+  // next visit asks the server.
   const held = getCachedSegmentationPolygons(queryClient, imageId);
   if (held && isOlderSegmentationVersion(data.updatedAt, held.updatedAt)) {
+    queryClient.removeQueries({
+      queryKey: segmentationPolygonsQueryKey(imageId),
+    });
     return;
+  }
+  // Here `null` is an answer ("the server has no segmentation"), not a late
+  // read. A fresh entry, because an entry a prefetch created carries that
+  // prefetch's `keepNewerSegmentationData`, which `setQueryData` runs too.
+  if (held && data.updatedAt === null) {
+    queryClient.removeQueries({
+      queryKey: segmentationPolygonsQueryKey(imageId),
+    });
   }
   queryClient.setQueryData(segmentationPolygonsQueryKey(imageId), data);
 }

@@ -228,6 +228,42 @@ describe('useSegmentationQueue', () => {
       expect(toast.error).toHaveBeenCalled();
     });
 
+    // The result of an image already counted changed once more (its neurites
+    // were assigned): the editor needs the event, the batch count does not.
+    it('a refresh is handed on but not counted as another finished image', async () => {
+      const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
+        wrapper: createWrapper(),
+      });
+      const seg = (status: string, extra = {}) =>
+        getHandler('segmentation-update')!({
+          imageId: 'image-1',
+          projectId: PROJECT,
+          status,
+          ...extra,
+        });
+      const stats = (queued: number, processing: number) =>
+        getHandler('queue-stats-update')!({
+          projectId: PROJECT,
+          queued,
+          processing,
+          total: queued + processing,
+        });
+      await act(async () => {
+        seg('processing');
+        stats(0, 1);
+        seg('segmented');
+        seg('segmented', { refresh: true });
+      });
+      expect(result.current.lastUpdate).toEqual(
+        expect.objectContaining({ refresh: true })
+      );
+      vi.mocked(toast.success).mockClear();
+      await act(async () => stats(0, 0));
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      // One image: the single-image wording, not "2 images segmented".
+      expect(vi.mocked(toast.success).mock.calls[0][0]).not.toContain('2');
+    });
+
     it('keeps the last of multiple rapid updates', async () => {
       const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
         wrapper: createWrapper(),

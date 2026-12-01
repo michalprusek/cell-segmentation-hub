@@ -112,26 +112,30 @@ const FINAL_SEGMENTATION_STATUSES = new Set([
   'no_segmentation',
   'failed',
 ]);
-async function isBatchComplete(containerId: string): Promise<boolean> {
+type BatchState = 'complete' | 'pending' | 'no-frames';
+
+async function batchState(containerId: string): Promise<BatchState> {
   const frames = await prisma.image.findMany({
     where: { parentVideoId: containerId },
     select: { segmentationStatus: true },
   });
   if (frames.length === 0) {
-    return false;
+    return 'no-frames';
   }
   return frames.every(
     f =>
       f.segmentationStatus != null &&
       FINAL_SEGMENTATION_STATUSES.has(f.segmentationStatus)
-  );
+  )
+    ? 'complete'
+    : 'pending';
 }
 
 /**
  * In-flight guard against the race that round 2 found: each `'segmented'`
  * webhook for a frame in the same container fires
  * scheduleTrackingForContainer; with a 200-frame video, the last few
- * `'segmented'` events all observe isBatchComplete()==true concurrently
+ * `'segmented'` events all observe batchState()=='complete' concurrently
  * and overlap. Two concurrent runTrackingForContainer passes write
  * different trackIds to the same Segmentation rows ("last writer wins"
  * looks like flapping trackIds to the editor). A module-scope Set keeps
@@ -161,17 +165,63 @@ export const TRACKER_RECOVERY_RETRY_DELAY_MS = 30_000;
 /** Re-runs that wait for the back-off (see above). */
 const _rerunDelayed = new Set<string>();
 
-/** The pending back-off timer per container. A later pass that converges
- *  (another trigger tracked the video cleanly meanwhile) cancels it: the retry
- *  would only re-mint every trackId of a settled video. */
+/** How often a re-run the batch gate turned away looks again (every
+ *  `TRACKER_RECOVERY_RETRY_DELAY_MS`) before it gives up: an hour. */
+export const MAX_TRACKER_BATCH_WAITS = 120;
+const _batchWaits = new Map<string, number>();
+
+/** The pending retry timer per container: a re-run that waits for the back-off
+ *  or for the batch. It is already counted in `_consecutiveReruns`. Any pass
+ *  that runs to the end settles it: a converging one needs no retry (it would
+ *  only re-mint every trackId of a settled video), an unconverged one takes
+ *  over its place. */
 const _rerunTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function cancelPendingRerun(containerId: string): void {
+/** Returns whether a retry was pending. */
+function cancelPendingRerun(containerId: string): boolean {
   const timer = _rerunTimers.get(containerId);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    _rerunTimers.delete(containerId);
+  if (timer === undefined) {
+    return false;
   }
+  clearTimeout(timer);
+  _rerunTimers.delete(containerId);
+  return true;
+}
+
+function armPendingRerun(containerId: string): void {
+  cancelPendingRerun(containerId);
+  const timer = setTimeout(() => {
+    _rerunTimers.delete(containerId);
+    scheduleTrackingForContainer(containerId);
+  }, TRACKER_RECOVERY_RETRY_DELAY_MS);
+  timer.unref?.();
+  _rerunTimers.set(containerId, timer);
+}
+
+/** The batch gate turned a pass away. For an ordinary trigger that is the end:
+ *  the frames still pending trigger again when they are segmented. A RE-RUN has
+ *  no such promise — a frame that ends with no polygons, fails, or is taken off
+ *  the queue triggers nothing, and the video would keep the mixed trackIds the
+ *  re-run was to repair — so it waits for the batch itself. */
+function waitForBatch(containerId: string, state: BatchState): void {
+  if (!_consecutiveReruns.has(containerId)) {
+    return;
+  }
+  const waits = (_batchWaits.get(containerId) ?? 0) + 1;
+  if (state === 'no-frames' || waits > MAX_TRACKER_BATCH_WAITS) {
+    if (state !== 'no-frames') {
+      logger.warn(
+        `Tracker: ${containerId} still had frames queued after ${MAX_TRACKER_BATCH_WAITS} checks; its frames keep mixed trackIds until the next tracking trigger`,
+        'TrackerService'
+      );
+    }
+    cancelPendingRerun(containerId);
+    _batchWaits.delete(containerId);
+    _consecutiveReruns.delete(containerId);
+    return;
+  }
+  _batchWaits.set(containerId, waits);
+  armPendingRerun(containerId);
 }
 
 export async function runTrackingForContainer(
@@ -181,7 +231,7 @@ export async function runTrackingForContainer(
   // Round-3 review caught: doing `has()` then `await ...` then `add()`
   // creates a check-then-act race in Node's single-threaded async model
   // — two near-simultaneous triggers both see `has() === false`, both
-  // await isBatchComplete (which yields the microtask), both reach add,
+  // await batchState (which yields the microtask), both reach add,
   // and both proceed. Set.add is idempotent for membership but the two
   // coroutines have already passed the gate. Claiming the slot before
   // the first await closes the window: the second caller observes the
@@ -195,13 +245,16 @@ export async function runTrackingForContainer(
   }
   _inFlightTrackers.add(containerId);
   try {
-    if (!(await isBatchComplete(containerId))) {
+    const batch = await batchState(containerId);
+    if (batch !== 'complete') {
       logger.debug(
         `Tracker: batch ${containerId} not yet complete, skipping`,
         'TrackerService'
       );
+      waitForBatch(containerId, batch);
       return;
     }
+    _batchWaits.delete(containerId);
     // The vote first, inside the same in-flight slot: it replaces geometry, and
     // the write-back below rewrites the polygons it read, so a vote running
     // beside a tracker pass could have its curves overwritten. It only acts on
@@ -237,12 +290,14 @@ export async function runTrackingForContainer(
         cancelPendingRerun(containerId);
       }
     } else {
-      // Whatever this outcome decides — an immediate re-run, a new back-off,
-      // or giving up at the cap — a retry armed by an EARLIER pass is now
-      // stale. Left pending, it would fire after a give-up and start a fresh
-      // chain with a full budget, so the cap would never hold.
-      cancelPendingRerun(containerId);
-      const done = _consecutiveReruns.get(containerId) ?? 0;
+      // This outcome decides what comes next, so a retry armed earlier (this
+      // pass came from another trigger) is settled here. Left pending it would
+      // fire after a give-up and start a fresh chain with a full budget, so
+      // the cap would never hold. But it WAS counted and never ran: this pass
+      // is not charged for it, or the chain gives up one re-run early.
+      const pendingNeverRan = cancelPendingRerun(containerId);
+      const requested = _consecutiveReruns.get(containerId) ?? 0;
+      const done = pendingNeverRan ? Math.max(0, requested - 1) : requested;
       if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
         _consecutiveReruns.set(containerId, done + 1);
         _rerunRequested.add(containerId);
@@ -271,13 +326,7 @@ export async function runTrackingForContainer(
         `Tracker: recovery pass for ${containerId} failed; retrying in ${TRACKER_RECOVERY_RETRY_DELAY_MS / 1000} s`,
         'TrackerService'
       );
-      cancelPendingRerun(containerId);
-      const timer = setTimeout(() => {
-        _rerunTimers.delete(containerId);
-        scheduleTrackingForContainer(containerId);
-      }, TRACKER_RECOVERY_RETRY_DELAY_MS);
-      timer.unref?.();
-      _rerunTimers.set(containerId, timer);
+      armPendingRerun(containerId);
     } else {
       logger.info(
         `Tracker: re-running ${containerId} — a frame changed during the pass`,

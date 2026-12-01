@@ -2225,6 +2225,31 @@ export class SegmentationService {
         );
       }
 
+      // A frame whose segmentation found nothing (or failed) has an empty row,
+      // and the editor loads `segmented` frames only: without this what was
+      // just drawn is gone from the canvas on the next visit. A frame that is
+      // queued or processing keeps its status — that run settles it. The
+      // polygons are committed, so a failure here must not fail the save.
+      if (
+        savedPolygons.length > 0 &&
+        (image.segmentationStatus === 'no_segmentation' ||
+          image.segmentationStatus === 'failed')
+      ) {
+        try {
+          await this.imageService.updateSegmentationStatus(
+            imageId,
+            'segmented',
+            userId
+          );
+        } catch (err) {
+          logger.warn(
+            `Could not mark a hand-annotated frame as segmented: ${(err as Error).message}`,
+            'SegmentationService',
+            { imageId }
+          );
+        }
+      }
+
       previewService.notifyChanged([imageId]);
       if (siblingUpdateOps.length > 0) {
         // A delete-by-track removes polylines from the siblings, which is a

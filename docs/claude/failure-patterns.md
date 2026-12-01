@@ -91,3 +91,19 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `20261201_segmentation_updated_at_monotonic` adds a trigger that bumps it
     by at least 1 ms on every UPDATE, and conditional writers stamp
     `nextVersion(read)` (`segmentationVersion.ts`).
+
+25. **An event kept in state is delivered again and again.** The editor's
+    WebSocket handler was an effect over `lastUpdate` (the last status event,
+    kept until another arrives) that also listed `isReloading` in its
+    dependencies. Its own action, reloading the frame, flips `isReloading`
+    twice, so the effect re-ran with the same event still in hand: after ONE
+    `segmented` event the frame was re-loaded every ~0.55 s for as long as it
+    stayed open (14 requests in 8 s in the production bundle, 2026-12-01; on
+    `main` each round also replaced whatever had been edited since the last).
+    The dependency dates from 0554c828 (2025-08-21) and survived every suite, because the tests
+    mock the reload hook with a constant `isReloading`. **Consume an event once**
+    (remember the object acted on, and hand it back if leaving the frame
+    cancelled the action). Two traps when testing one: inside `act()` React
+    merges `isReloading` true→false into one render, and a mock that answers in
+    the same microtask does the same, so both show zero extra requests. Flip
+    the flag over separate renders, or leave `act` and give the mock latency.

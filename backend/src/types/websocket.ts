@@ -138,6 +138,9 @@ export interface SegmentationUpdateData {
   progress?: number;
   polygonCount?: number;
   processingTime?: number;
+  /** The stored result changed again after it was announced (neurites were
+   *  assigned). Not another finished image: batch counters ignore it. */
+  refresh?: boolean;
 }
 
 /**

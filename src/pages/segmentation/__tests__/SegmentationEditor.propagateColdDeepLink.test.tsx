@@ -79,6 +79,7 @@ const mockEditor = vi.hoisted(() => ({
   setEditMode: vi.fn(),
   getPolygons: vi.fn(() => [] as any[]),
   adoptTrackIds: vi.fn(),
+  isCanvasAt: vi.fn(() => true),
   updatePolygons: vi.fn(),
 }));
 

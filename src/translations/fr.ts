@@ -997,6 +997,8 @@ export default {
       keepEditing: 'Continuer à modifier',
       leftBehind:
         'Une modification d’une image que vous aviez déjà quittée a été refusée : elle a changé sur le serveur entre-temps, la modification n’a donc pas été enregistrée.',
+      reloadedSince:
+        'Une modification a été refusée car cette image avait changé sur le serveur. Elle a été rechargée depuis ; veuillez refaire la modification.',
     },
     trackOps: {
       propagateSelectedSuccess:

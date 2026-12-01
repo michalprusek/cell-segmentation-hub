@@ -834,6 +834,8 @@ export default {
       keepEditing: 'Pokračovat v úpravách',
       leftBehind:
         'Změna snímku, ze kterého jste už odešli, byla odmítnuta: snímek se mezitím na serveru změnil, takže se změna neuložila.',
+      reloadedSince:
+        'Změna byla odmítnuta, protože se tento snímek mezitím změnil na serveru. Od té doby byl znovu načten, proveďte prosím změnu znovu.',
     },
     trackOps: {
       propagateSelectedSuccess:

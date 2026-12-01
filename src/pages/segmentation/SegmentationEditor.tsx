@@ -61,6 +61,7 @@ import { useVideoFrames } from './hooks/useVideoFrames';
 import {
   setCachedSegmentationPolygons,
   segmentationPolygonsQueryKey,
+  isOlderSegmentationVersion,
   isSameSegmentationVersion,
 } from './hooks/segmentationPolygonCache';
 
@@ -168,6 +169,10 @@ const SegmentationEditor = () => {
     height: 600,
   });
 
+  // The frame whose canvas holds unsaved work. Written after each commit, once
+  // the editor exists (see `hasUnsavedWork`); the loader reads it.
+  const unsavedFrameRef = useRef<string | undefined>(undefined);
+
   // Segmentation data-load cluster: polygons + dimensions + loadedFrameKey state
   // + the primary loadSegmentation effect (cache-first → API) + handleImageLoad.
   const {
@@ -175,6 +180,7 @@ const SegmentationEditor = () => {
     polygonsImageId,
     polygonsVersion,
     adoptPolygonsVersion,
+    adoptSavedVersion,
     setSegmentationPolygons,
     imageDimensions,
     setImageDimensions,
@@ -188,12 +194,17 @@ const SegmentationEditor = () => {
     queryClient,
     t,
     currentImageIdRef,
+    unsavedFrameRef,
   });
 
   // The frame whose save the server refused as built on a stale read (409
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
   const [staleSaveImageId, setStaleSaveImageId] = useState<string | null>(null);
+  // The dialog's OWN reload is in flight. Not the hook's `isReloading`: that is
+  // restored from localStorage, so after an F5 in the middle of a reload it can
+  // be true with nothing running, and a dialog locked by it cannot be left.
+  const [isStaleReloading, setIsStaleReloading] = useState(false);
   // The refusal belongs to the frame it was raised on. Leaving that frame
   // (arrow keys still reach the frame stepper while the dialog is open) ends
   // it; coming back must not resurrect a dialog the user never answered.
@@ -216,18 +227,26 @@ const SegmentationEditor = () => {
   // during visit `visit`. On that frame and visit the reload dialog answers
   // it. Once the user has moved on, the dialog could never show — it belongs
   // to a frame no longer on screen — and the frame switch has discarded the
-  // edits, so say what was refused instead of failing silently.
+  // edits, so say what was refused instead of failing silently. Still the same
+  // frame but a later visit means a reload has landed since: there is nothing
+  // to reload, only the one change to make again. (A toast id: a bulk delete
+  // refused track by track says so once.)
   const raiseStale = useCallback(
     (forImageId: string | null | undefined, visit: number | undefined) => {
-      if (
-        forImageId &&
-        forImageId === currentImageIdRef.current &&
-        visit === frameVisitRef.current
-      ) {
+      const onScreen = !!forImageId && forImageId === currentImageIdRef.current;
+      if (onScreen && visit === frameVisitRef.current) {
         setStaleSaveImageId(forImageId);
         return;
       }
-      toast.warning(t('segmentation.staleSave.leftBehind'));
+      if (onScreen) {
+        toast.warning(t('segmentation.staleSave.reloadedSince'), {
+          id: 'stale-save-reloaded-since',
+        });
+        return;
+      }
+      toast.warning(t('segmentation.staleSave.leftBehind'), {
+        id: 'stale-save-left-behind',
+      });
     },
     [currentImageIdRef, t]
   );
@@ -235,9 +254,29 @@ const SegmentationEditor = () => {
   const readFrameVisit = useCallback(() => frameVisitRef.current, []);
 
   // The user chose to throw their edits away (the stale dialog's "Reload
-  // frame"). Every other reload refuses to re-seed over unsaved edits — see
-  // `handleReloadedPolygons`.
-  const discardConfirmedRef = useRef(false);
+  // frame"), on this frame, in this visit. It stands until a reload of the
+  // frame lands, they keep the edits after all, or they leave: the reload they
+  // started can answer "failed" and land later — from its own retry, or as
+  // another reload that superseded it. Every other reload refuses to replace
+  // unsaved work — see `handleReloadedPolygons`.
+  const discardConfirmedRef = useRef<{
+    imageId: string | undefined;
+    visit: number;
+  } | null>(null);
+
+  /** Work a reload would destroy: unsaved edits, or a gesture not committed
+   *  yet (the points of a shape being drawn, a vertex being dragged), which
+   *  the unsaved flag does not count. (`editorRef` is declared further down;
+   *  this only runs after render.) */
+  const hasUnsavedWork = useCallback(() => {
+    const { hasUnsavedChanges, tempPoints, vertexDragState } =
+      editorRef.current;
+    return (
+      hasUnsavedChanges ||
+      tempPoints.length > 0 ||
+      !!vertexDragState?.isDragging
+    );
+  }, []);
 
   // The server version the canvas holds, and for which frame. A save that
   // resolves in a later visit compares against it: a visit that already
@@ -272,18 +311,34 @@ const SegmentationEditor = () => {
       ) {
         return;
       }
+      const frameId = currentImageIdRef.current;
+      const confirmed = discardConfirmedRef.current;
+      const discardConfirmed =
+        confirmed !== null &&
+        confirmed.imageId === frameId &&
+        confirmed.visit === frameVisitRef.current;
       // A reload re-seeds the canvas AND clears its unsaved flag. Over unsaved
-      // edits that is right only when the user asked for it. Any other reload
+      // work that is right only when the user asked for it. Any other reload
       // — a refresh after a save, a tracker pass or a label change, or one the
-      // user kept editing through while it fetched — would drop those edits
-      // without a word; the frame did change on the server, so it gets the
-      // reload dialog instead and the user decides.
-      // (`editorRef` is declared further down; this only runs after render.)
-      if (editorRef.current.hasUnsavedChanges && !discardConfirmedRef.current) {
-        setStaleSaveImageId(forImageId ?? currentImageIdRef.current ?? null);
+      // user kept editing through while it fetched — would drop that work
+      // without a word. If the frame did change on the server it gets the
+      // reload dialog instead and the user decides. If it did not — a resegment
+      // is announced twice, a label change may touch no row of this frame —
+      // there is nothing to decide, and a dialog saying the edits cannot be
+      // saved would be false.
+      if (hasUnsavedWork() && !discardConfirmed) {
+        const held = heldVersionRef.current;
+        const unchanged =
+          held.imageId === frameId &&
+          (version === null
+            ? held.version === null
+            : isSameSegmentationVersion(held.version, version));
+        if (!unchanged) {
+          setStaleSaveImageId(frameId ?? null);
+        }
         return;
       }
-      discardConfirmedRef.current = false;
+      discardConfirmedRef.current = null;
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
       // A reload re-seeds the canvas: a save still in flight belongs to the
@@ -296,7 +351,7 @@ const SegmentationEditor = () => {
         prev !== null && prev === currentImageIdRef.current ? null : prev
       );
     },
-    [setSegmentationPolygons, currentImageIdRef]
+    [setSegmentationPolygons, currentImageIdRef, hasUnsavedWork]
   );
 
   // Use custom hook for segmentation reload logic
@@ -548,6 +603,10 @@ const SegmentationEditor = () => {
   // append a duplicate alongside the copy the save already wrote.
   const lastSaveShareRef = useRef<SaveShareOutcome>(null);
 
+  // Counts the evictions below (`evictVideoFrameSegmentationCaches`): a server
+  // write that changed cached frames. A save compares it across its request.
+  const cacheEpochRef = useRef(0);
+
   const staticShareEffectRef = useRef<
     (savedImageId: string, sharedFrameIds: string[]) => void
   >(() => {});
@@ -670,6 +729,7 @@ const SegmentationEditor = () => {
         const expectedUpdatedAt =
           saveToImageId === polygonsImageId ? polygonsVersion : undefined;
         const visitAtStart = frameVisitRef.current;
+        const cacheEpochAtStart = cacheEpochRef.current;
         let updatedResult: Awaited<
           ReturnType<typeof apiClient.updateSegmentationResults>
         >;
@@ -690,6 +750,10 @@ const SegmentationEditor = () => {
           }
           throw saveError;
         }
+        // Something else rewrote frames of this video while the save was in
+        // flight (a track op, a propagate): which of the two the server wrote
+        // last is not known here, so this response must not enter the cache.
+        const cacheMoved = cacheEpochRef.current !== cacheEpochAtStart;
         // A frame whose segmentation channel is ONE picture stamped onto the
         // whole container (`ChannelMeta.staticSource` — Denisa's single IRM
         // frame glued onto 300 fluorescence timepoints) has no per-frame
@@ -728,12 +792,38 @@ const SegmentationEditor = () => {
         // (cache hit short-circuits the network), so without this a
         // delete-then-reopen within gcTime would resurrect the removed
         // polygons from the stale cache entry seeded on initial load.
-        setCachedSegmentationPolygons(queryClient, saveToImageId, {
-          polygons: updatedResult.polygons ?? [],
-          imageWidth: saveWidth,
-          imageHeight: saveHeight,
-          updatedAt: updatedResult.updatedAt,
-        });
+        if (cacheMoved) {
+          queryClient.removeQueries({
+            queryKey: segmentationPolygonsQueryKey(saveToImageId),
+          });
+        } else {
+          setCachedSegmentationPolygons(queryClient, saveToImageId, {
+            polygons: updatedResult.polygons ?? [],
+            imageWidth: saveWidth,
+            imageHeight: saveHeight,
+            updatedAt: updatedResult.updatedAt,
+          });
+        }
+        // The loader fetches segmented frames only, going by this listing. A
+        // frame that just got its first polygons must count as one, or the
+        // next visit shows it empty and has what is drawn there refused. (A
+        // frame queued or processing is left to the run that will settle it.)
+        if ((updatedResult.polygons?.length ?? 0) > 0) {
+          const unlisted = (img: (typeof projectImages)[number]) =>
+            img.id === saveToImageId &&
+            !['segmented', 'completed', 'queued', 'processing'].includes(
+              img.segmentationStatus ?? ''
+            );
+          updateImages(prev =>
+            prev.some(unlisted)
+              ? prev.map(img =>
+                  unlisted(img)
+                    ? { ...img, segmentationStatus: 'segmented' }
+                    : img
+                )
+              : prev
+          );
+        }
         // Only update UI state if the saved frame is STILL the one on screen,
         // in the SAME visit: `imageId` here is this render's value, a save can
         // resolve after the user stepped to another frame, and a later visit
@@ -743,11 +833,20 @@ const SegmentationEditor = () => {
           saveToImageId === currentImageIdRef.current &&
           frameVisitRef.current === visitAtStart
         ) {
-          setSegmentationPolygons(
-            updatedResult.polygons || [],
-            updatedResult.updatedAt,
-            saveToImageId
-          );
+          // The server accepted it, so a dialog some reload raised meanwhile
+          // (the edits were still unsaved then) no longer applies.
+          setStaleSaveImageId(prev => (prev === saveToImageId ? null : prev));
+          if (editorRef.current.isCanvasAt(polygons)) {
+            setSegmentationPolygons(
+              updatedResult.polygons || [],
+              updatedResult.updatedAt,
+              saveToImageId
+            );
+          } else {
+            // Edited (or undone, or changed by a track op) since: re-seeding
+            // from what was SENT would drop that. Take the version only.
+            adoptSavedVersion(saveToImageId, updatedResult.updatedAt);
+          }
           // The canvas re-seeds from the response only when the polygon
           // count changed; ids the server minted for this save must reach it
           // either way (see `adoptTrackIds`).
@@ -772,7 +871,8 @@ const SegmentationEditor = () => {
           // Saved — but the user has moved on. If they are back on the saved
           // frame in a LATER visit that loaded an earlier version, bring it
           // up to date (or flag it, if it has edits). A later visit that
-          // already holds THIS save's version is current: leave it alone.
+          // already holds this save's version, or a newer one (a track op
+          // since), is current: leave it alone.
           // No success toast: nothing was lost, and the toast would describe
           // a frame that is no longer on screen.
           const held = heldVersionRef.current;
@@ -780,7 +880,14 @@ const SegmentationEditor = () => {
             saveToImageId === currentImageIdRef.current &&
             !(
               held.imageId === saveToImageId &&
-              isSameSegmentationVersion(held.version, updatedResult.updatedAt)
+              (isSameSegmentationVersion(
+                held.version,
+                updatedResult.updatedAt
+              ) ||
+                isOlderSegmentationVersion(
+                  updatedResult.updatedAt,
+                  held.version
+                ))
             )
           ) {
             displayedFrameRewrittenRef.current(saveToImageId);
@@ -812,116 +919,81 @@ const SegmentationEditor = () => {
     // and the user decides; that is the only place work is protected.
   });
 
-  // Listen for segmentation completion and auto-reload polygons (debounced) with cancellation
+  // The status event already acted on. The queue hook keeps handing the SAME
+  // event until another arrives, and the effect below re-runs whenever a reload
+  // starts or ends: without this one event re-loaded the frame every ~0.55 s
+  // for as long as it stayed open, replacing whatever had been edited since
+  // the previous round (measured 2026-12-01: 14 requests in 8 s).
+  // `done` — its reload has finished; until then leaving the frame, which
+  // cancels that reload, gives the event back for the next visit.
+  const handledUpdateRef = useRef<{
+    update: typeof debouncedLastUpdate;
+    done: boolean;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      if (handledUpdateRef.current && !handledUpdateRef.current.done) {
+        handledUpdateRef.current = null;
+      }
+    },
+    [imageId]
+  );
+
+  // Listen for the end of a segmentation and re-load the frame (debounced) with
+  // cancellation. A segmentation that failed, found nothing or was cancelled is
+  // re-loaded too, not emptied: the stored result may well be untouched, and an
+  // empty canvas over it both dropped unsaved edits and could never be saved.
   const handleSegmentationStatusUpdate = useCallback(() => {
     // Only proceed if we have a WebSocket update for the current image
     if (!debouncedLastUpdate || debouncedLastUpdate.imageId !== imageId) {
       return;
     }
-
-    // Auto-reload polygons when segmentation is completed
+    const isFinal =
+      debouncedLastUpdate.status === 'segmented' ||
+      debouncedLastUpdate.status === 'completed' ||
+      debouncedLastUpdate.status === 'failed' ||
+      debouncedLastUpdate.status === 'no_segmentation';
+    // One that arrives during a reload is acted on when that ends (the reload
+    // may have read the frame before this event's write).
     if (
-      !isReloading &&
-      (debouncedLastUpdate.status === 'segmented' ||
-        debouncedLastUpdate.status === 'completed')
+      !isFinal ||
+      isReloading ||
+      handledUpdateRef.current?.update === debouncedLastUpdate
     ) {
-      logger.debug(
-        '🎯 Segmentation completed via WebSocket, auto-reloading polygons:',
-        {
-          imageId: debouncedLastUpdate.imageId,
-          status: debouncedLastUpdate.status,
-          polygonCount: debouncedLastUpdate.polygonCount,
-        }
-      );
-
-      // Get abort signal for WebSocket reload operations
-      const signal = getSignal('websocket-reload');
-
-      // Add retry mechanism to handle race condition between WebSocket status and API availability
-      const tryReloadWithRetry = async (attempt = 1, maxAttempts = 3) => {
-        if (
-          isReloading ||
-          signal.aborted ||
-          imageId !== currentImageIdRef.current
-        ) {
-          logger.debug('🛑 WebSocket reload cancelled');
-          return;
-        }
-
-        try {
-          await reloadSegmentation();
-        } catch (error) {
-          // Handle cancellation gracefully
-          if (handleCancelledError(error, 'websocket reload')) {
-            return;
-          }
-
-          logger.warn(
-            `Segmentation reload attempt ${attempt} failed, will retry in ${attempt * 1000}ms`,
-            { imageId: debouncedLastUpdate.imageId, error }
-          );
-
-          if (
-            attempt < maxAttempts &&
-            !signal.aborted &&
-            imageId === currentImageIdRef.current
-          ) {
-            setTimeout(() => {
-              if (!signal.aborted && imageId === currentImageIdRef.current) {
-                tryReloadWithRetry(attempt + 1, maxAttempts);
-              }
-            }, attempt * 1000); // Exponential backoff: 1s, 2s, 3s
-          } else {
-            logger.error(
-              `Failed to reload segmentation after ${maxAttempts} attempts`,
-              { imageId: debouncedLastUpdate.imageId }
-            );
-            // Surface a recovery action to the user. Note: reloadSegmentation()
-            // already fires this toast via useSegmentationReload when its own
-            // internal retries exhaust. This catch fires only for unexpected
-            // throws that bypass that path (e.g. network abort outside the
-            // hook's guard), so there is no double-toast risk.
-            toast.error(
-              t('toast.segmentation.reloadFailed') ||
-                'Failed to load segmentation results. Please refresh the page.'
-            );
-          }
-        }
-      };
-
-      // Start with initial delay to ensure API is ready
-      setTimeout(() => {
-        if (!signal.aborted && imageId === currentImageIdRef.current) {
-          tryReloadWithRetry();
-        }
-      }, 500);
-
       return;
     }
-
-    // Also handle failed segmentation
-    if (
-      debouncedLastUpdate.status === 'failed' ||
-      debouncedLastUpdate.status === 'no_segmentation'
-    ) {
-      logger.debug('❌ Segmentation failed/empty, clearing polygons:', {
+    const handled = { update: debouncedLastUpdate, done: false };
+    handledUpdateRef.current = handled;
+    logger.debug(
+      '🎯 Segmentation settled via WebSocket, auto-reloading polygons:',
+      {
         imageId: debouncedLastUpdate.imageId,
         status: debouncedLastUpdate.status,
-      });
-      // Only update if we're still on the same image. `null` version: the
-      // canvas now holds nothing, and a save must not claim otherwise.
-      if (imageId === currentImageIdRef.current) {
-        setSegmentationPolygons(null, null);
+        polygonCount: debouncedLastUpdate.polygonCount,
       }
-    }
+    );
+
+    const signal = getSignal('websocket-reload');
+    // Start with initial delay to ensure API is ready
+    setTimeout(() => {
+      if (signal.aborted || imageId !== currentImageIdRef.current) {
+        return;
+      }
+      // Never rejects: it retries, reports the failure and answers `false`.
+      // A failure on the frame still open counts as done — retrying it here as
+      // well is what made the loop endless.
+      void reloadSegmentation().then(() => {
+        if (imageId === currentImageIdRef.current) {
+          handled.done = true;
+        }
+      });
+    }, 500);
   }, [
     debouncedLastUpdate,
     imageId,
     isReloading,
     reloadSegmentation,
-    setSegmentationPolygons,
     getSignal,
-    t,
   ]);
 
   useEffect(() => {
@@ -930,9 +1002,8 @@ const SegmentationEditor = () => {
 
   // The frame on screen, for callbacks that outlive their render. Set in a
   // LAYOUT effect so a response handled right after a frame switch commits
-  // already sees the new frame (passive effects may not have run yet). Not
-  // observable in tests, where `act` flushes both kinds: measured, swapping
-  // in `useEffect` leaves the orchestration suite green.
+  // already sees the new frame (passive effects may not have run yet). Tests
+  // cannot tell the two apart: `act` flushes both kinds.
   useLayoutEffect(() => {
     currentImageIdRef.current = imageId;
   }, [imageId]);
@@ -1372,6 +1443,11 @@ const SegmentationEditor = () => {
   // each cursor/hover/zoom tick (CLAUDE.md failure pattern #5).
   const editorRef = useRef(editor);
   editorRef.current = editor;
+  // Stamped with the frame the canvas was seeded for, which is still the one
+  // being left during the first render of a scrub (see the loader).
+  useLayoutEffect(() => {
+    unsavedFrameRef.current = hasUnsavedWork() ? polygonsImageId : undefined;
+  });
 
   // Evict the cached segmentation of the video's frames after a track op so a
   // scrub refetches the mutated data. MUST be removeQueries, not
@@ -1388,6 +1464,7 @@ const SegmentationEditor = () => {
   // not silently skip the eviction for it.
   const evictVideoFrameSegmentationCaches = useCallback(
     (frameIds?: readonly string[]) => {
+      cacheEpochRef.current += 1;
       const ids = frameIds ?? videoFrameRows?.map(f => f.id);
       if (!ids) return;
       for (const id of ids) {
@@ -1489,7 +1566,7 @@ const SegmentationEditor = () => {
       if (savedImageId === imageId || !imageId || !shared.has(imageId)) {
         return;
       }
-      if (editorRef.current.hasUnsavedChanges) {
+      if (hasUnsavedWork()) {
         toast.warning(t('segmentation.toolbar.sharedElsewhereReload'));
         return;
       }
@@ -1500,6 +1577,7 @@ const SegmentationEditor = () => {
       markFramesSegmented,
       imageId,
       reloadSegmentation,
+      hasUnsavedWork,
       t,
     ]
   );
@@ -1517,13 +1595,13 @@ const SegmentationEditor = () => {
       if (!imageId || frameId !== imageId) {
         return;
       }
-      if (editorRef.current.hasUnsavedChanges) {
+      if (hasUnsavedWork()) {
         setStaleSaveImageId(imageId);
         return;
       }
       void reloadSegmentation();
     },
-    [imageId, reloadSegmentation]
+    [imageId, reloadSegmentation, hasUnsavedWork]
   );
   useLayoutEffect(() => {
     displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
@@ -2498,26 +2576,27 @@ const SegmentationEditor = () => {
           if (!open) {
             // A reload that failed in the dialog may have a retry scheduled;
             // keeping the edits must not let it land later and replace them.
+            discardConfirmedRef.current = null;
             cleanupReloadOperations();
             setStaleSaveImageId(null);
           }
         }}
-        isReloading={isReloading}
+        isReloading={isStaleReloading}
         onReload={async () => {
           // Throws the local edits away: the reload re-seeds the editor's
-          // history and clears its unsaved flag from the server's frame.
-          // `reloadSegmentation` reports failure by returning false (it does
-          // not throw); the dialog then stays, since the editor still holds
-          // the stale version and the next save would be refused again.
-          discardConfirmedRef.current = true;
+          // history and clears its unsaved flag from the server's frame. The
+          // dialog closes when that LANDS (`handleReloadedPolygons`), whichever
+          // reload delivers it; until then it stays, since the editor still
+          // holds the stale version and the next save would be refused again.
+          discardConfirmedRef.current = {
+            imageId,
+            visit: frameVisitRef.current,
+          };
+          setIsStaleReloading(true);
           try {
-            if (await reloadSegmentation()) {
-              setStaleSaveImageId(null);
-            }
+            await reloadSegmentation();
           } finally {
-            // A reload that failed here must not leave the permission behind
-            // for a later, unconfirmed one.
-            discardConfirmedRef.current = false;
+            setIsStaleReloading(false);
           }
         }}
       />

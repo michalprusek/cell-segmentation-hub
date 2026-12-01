@@ -541,4 +541,237 @@ describe('useSegmentationLoader', () => {
     expect(result.current.segmentationPolygons).not.toBeNull();
     expect(result.current.polygonsVersion).toBe('A');
   });
+
+  // ─── which frame a late answer belongs to ────────────────────────────────
+  //
+  // React runs a `setState` updater when it renders, not when it is queued
+  // (unless the queue was empty, hence the first call in each of these). Under
+  // a navigation transition the ref naming the frame on screen moves in
+  // between: an updater reading it stamped frame A's polygons AND version onto
+  // frame B, where the held-baseline rule then kept them (review of #664,
+  // reproduced under React Router's concurrent navigation).
+
+  const POLY_A = [{ id: 'a1', points: [], type: 'external' }] as any;
+
+  it('a save or reload answer is stamped with the frame it was accepted for', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A0' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A0'));
+
+    act(() => {
+      result.current.setSegmentationPolygons([], 'A1', 'img-1');
+      result.current.setSegmentationPolygons(POLY_A, 'A2', 'img-1');
+      params.currentImageIdRef.current = 'img-2';
+    });
+
+    expect(result.current.polygonsImageId).toBe('img-1');
+  });
+
+  it('an answer to a load is stamped with the frame it was fetched for', async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockGetSegmentationResults.mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+
+    await act(async () => {
+      // A pending update, so the load's updater runs at the next render.
+      result.current.setSegmentationPolygons(null, undefined, 'img-1');
+      result.current.setSegmentationPolygons([], undefined, 'img-1');
+      answer({ polygons: POLY_A, updatedAt: 'A1' });
+      await Promise.resolve();
+      await Promise.resolve();
+      params.currentImageIdRef.current = 'img-2';
+    });
+
+    expect(result.current.polygonsImageId).not.toBe('img-2');
+  });
+
+  // ─── unsaved work outranks the load effect ───────────────────────────────
+  //
+  // The effect re-runs for the same frame when its status flips — a save on a
+  // shared (static) container marks every sibling segmented, a resegment flips
+  // it to processing — and on a frame opened WITHOUT a segmentation nothing
+  // else protected what the user was drawing there.
+
+  const statusOf = (status: string) => ({
+    segmentationStatus: status,
+    width: 800,
+    height: 600,
+  });
+
+  it('a status flip does not hydrate over unsaved work on a frame that had no segmentation', async () => {
+    const unsavedFrameRef = { current: undefined as string | undefined };
+    let params: any = {
+      ...makeParams(),
+      unsavedFrameRef,
+      selectedImage: statusOf('no_segmentation'),
+    };
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+
+    unsavedFrameRef.current = 'img-1';
+    mockGetSegmentationResults.mockResolvedValue({
+      polygons: POLY_A,
+      updatedAt: 'A1',
+    });
+    params = { ...params, selectedImage: statusOf('segmented') };
+    rerender();
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+    await act(async () => {});
+
+    // Polygons AND version stay as they were: the next save then asserts "no
+    // segmentation", is refused, and the user is asked.
+    expect(result.current.segmentationPolygons).toBeNull();
+    expect(result.current.polygonsVersion).toBeNull();
+  });
+
+  it('a status flip does not empty a frame that has unsaved work', async () => {
+    const unsavedFrameRef = { current: undefined as string | undefined };
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    let params: any = { ...makeParams(), unsavedFrameRef };
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    unsavedFrameRef.current = 'img-1';
+    params = { ...params, selectedImage: statusOf('processing') };
+    rerender();
+    await act(async () => {});
+
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
+    expect(result.current.polygonsVersion).toBe('A');
+  });
+
+  // A frame whose first load has not answered holds an UNKNOWN version, with
+  // which a save sends no precondition at all. Keeping that (and hiding the
+  // server's polygons) would let the save delete them: the load must land.
+  it('unsaved work does not stop the first load of a frame', async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockGetSegmentationResults.mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    const unsavedFrameRef = { current: 'img-1' as string | undefined };
+    const params: any = { ...makeParams(), unsavedFrameRef };
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+    await act(async () => answer({ polygons: POLY_A, updatedAt: 'A1' }));
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
+    expect(result.current.polygonsVersion).toBe('A1');
+  });
+
+  // The flag still names the frame being LEFT while the new frame's load
+  // effect runs; it must not stop the new frame from loading.
+  it('unsaved work on the frame being left does not stop the next one loading', async () => {
+    mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A' });
+    const unsavedFrameRef = { current: 'img-1' as string | undefined };
+    const ref = { current: 'img-1' as string | undefined };
+    let params: any = {
+      ...makeParams(),
+      unsavedFrameRef,
+      currentImageIdRef: ref,
+    };
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'B' });
+    ref.current = 'img-2';
+    params = { ...params, imageId: 'img-2' };
+    rerender();
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('B'));
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
+  });
+
+  // ─── a save whose canvas has moved on ────────────────────────────────────
+
+  it('adoptSavedVersion moves the version and leaves the polygons alone', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    act(() => result.current.adoptSavedVersion('img-2', 'X'));
+    expect(result.current.polygonsVersion).toBe('A');
+
+    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    expect(result.current.polygonsVersion).toBe('A1');
+    expect(result.current.segmentationPolygons).toBe(POLY_A);
+  });
+
+  // The op ran on the server after the save and answered before it, so its
+  // report (A1 → A2) named a version not held yet. Dropping it left the canvas
+  // at A1 for good, and every later save of that frame was refused.
+  it('adoptSavedVersion follows the track ops reported while the save was in flight', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+
+    act(() => {
+      // Out of order, and one for another frame that names the same version.
+      for (const [imageId, before, after] of [
+        ['img-1', 'A2', 'A3'],
+        ['img-2', 'A1', 'X'],
+        ['img-1', 'A1', 'A2'],
+      ]) {
+        result.current.adoptPolygonsVersion({ imageId, before, after });
+      }
+    });
+    expect(result.current.polygonsVersion).toBe('A');
+
+    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    expect(result.current.polygonsVersion).toBe('A3');
+  });
+
+  // The canvas mirrored those ops; a canvas loaded afresh did not.
+  it('track ops reported in an earlier visit are not followed', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const ref = { current: 'img-1' as string | undefined };
+    let params: any = { ...makeParams(), currentImageIdRef: ref };
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-1',
+        before: 'A1',
+        after: 'A2',
+      })
+    );
+    for (const id of ['img-2', 'img-1']) {
+      ref.current = id;
+      params = { ...params, imageId: id };
+      rerender();
+      await waitFor(() => expect(result.current.polygonsImageId).toBe(id));
+    }
+
+    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    expect(result.current.polygonsVersion).toBe('A1');
+  });
+
+  it('a reload forgets the track ops its polygons do not mirror', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-1',
+        before: 'A1',
+        after: 'A2',
+      })
+    );
+    act(() => result.current.setSegmentationPolygons([], 'A0', 'img-1'));
+    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    expect(result.current.polygonsVersion).toBe('A1');
+  });
 });

@@ -33,11 +33,16 @@ describe('segmentationPolygonCache', () => {
     const V1 = '2026-12-01T10:00:00.000Z';
     const V2 = '2026-12-01T10:00:00.001Z';
 
-    it('a late, OLDER write (a delayed save response) keeps the newer entry', () => {
+    // Late (a delayed save response), or a row deleted and created again at an
+    // earlier instant? It cannot be told, so neither version is kept and the
+    // next visit asks the server.
+    it('an OLDER write drops the entry instead of replacing or keeping it', () => {
       const qc = new QueryClient();
       setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V2 });
       setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
-      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+      expect(getCachedSegmentationPolygons(qc, 'f')).toBeUndefined();
+      setCachedSegmentationPolygons(qc, 'f', { polygons: [], updatedAt: V1 });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V1);
     });
 
     it('a newer write, and a write without a version, still replace', () => {
@@ -67,6 +72,65 @@ describe('segmentationPolygonCache', () => {
       deliver({ polygons: [], imageWidth: 1, imageHeight: 1, updatedAt: V1 });
       await fetching;
       expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    /** A prefetch of 'f' under way, with whatever `write` puts in the cache
+     *  before it is answered with `read`. */
+    const prefetchAround = async (
+      qc: QueryClient,
+      write: () => void,
+      read: unknown
+    ) => {
+      let deliver: (v: unknown) => void = () => {};
+      mockGet.mockImplementation(() => new Promise(r => (deliver = r)));
+      const fetching = qc.fetchQuery({
+        queryKey: segmentationPolygonsQueryKey('f'),
+        queryFn: () => fetchSegmentationPolygonsForCache('f'),
+        ...SEGMENTATION_POLYGON_QUERY_OPTIONS,
+      });
+      write();
+      deliver(read);
+      await fetching.catch(() => undefined);
+    };
+
+    it('a prefetch that still saw NO segmentation does not empty a newer entry', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(
+        qc,
+        () =>
+          setCachedSegmentationPolygons(qc, 'f', {
+            polygons: [],
+            updatedAt: V2,
+          }),
+        null
+      );
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V2);
+    });
+
+    it('a prefetch of a frame nothing else wrote lands, absence included', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(qc, () => {}, null);
+      expect(getCachedSegmentationPolygons(qc, 'f')).toEqual(
+        expect.objectContaining({ polygons: null, updatedAt: null })
+      );
+    });
+
+    // `setQueryData` runs the options the prefetch installed on the entry, so
+    // the rule above must not reach an explicit write.
+    it('an explicit "no segmentation" replaces an entry a prefetch created', async () => {
+      const qc = new QueryClient();
+      await prefetchAround(qc, () => {}, {
+        polygons: [],
+        imageWidth: 1,
+        imageHeight: 1,
+        updatedAt: V1,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBe(V1);
+      setCachedSegmentationPolygons(qc, 'f', {
+        polygons: null,
+        updatedAt: null,
+      });
+      expect(getCachedSegmentationPolygons(qc, 'f')?.updatedAt).toBeNull();
     });
 
     it('compares instants, not spellings', () => {

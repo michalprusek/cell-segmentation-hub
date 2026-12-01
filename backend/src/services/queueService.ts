@@ -293,6 +293,16 @@ export class QueueService {
         'QueueService',
         { imageId, projectId: image.project.id }
       );
+      // The row moved after its `segmented` event went out: say so again, or
+      // an editor open on it keeps the version from before the assignment.
+      if (result.changed > 0) {
+        this.websocketService?.emitSegmentationUpdate(userId, {
+          imageId,
+          projectId: image.project.id,
+          status: 'segmented',
+          refresh: true,
+        });
+      }
     } catch (err) {
       logger.warn(
         `Automatic neurite assignment skipped: ${(err as Error).message}`,

@@ -66,6 +66,26 @@ export function usePolygonHandlers({
   const [hiddenPolygonIds, setHiddenPolygonIds] = useState<Set<PolygonKey>>(
     new Set()
   );
+  // A polyline hidden before it had a track is hidden under its id. Once it
+  // receives a trackId (a save on a shared frame, or a propagate, mints one)
+  // its key is the trackId, and without this it would reappear — and become a
+  // target for the delete scribble again.
+  const { polygons } = editor;
+  useEffect(() => {
+    setHiddenPolygonIds(hidden => {
+      if (hidden.size === 0) return hidden;
+      const renamed = polygons.filter(
+        p => p.trackId && hidden.has(p.id as PolygonKey)
+      );
+      if (renamed.length === 0) return hidden;
+      const next = new Set(hidden);
+      for (const polygon of renamed) {
+        next.delete(polygon.id as PolygonKey);
+        next.add(polygonKey(polygon));
+      }
+      return next;
+    });
+  }, [polygons]);
   // Cross-frame selection persistence: when the user picks an MT
   // polyline, remember its trackId so frame scrubs can re-select the
   // same MT instance on the new frame. null = no persistent selection.

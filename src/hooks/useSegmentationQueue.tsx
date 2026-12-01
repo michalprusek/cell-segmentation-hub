@@ -59,6 +59,12 @@ export const useSegmentationQueue = (
     // ALWAYS set the last update to ensure UI updates occur
     setLastUpdate(update);
 
+    // Not another finished image: the counters and toasts below are done with
+    // this one (see `SegmentationUpdate.refresh`).
+    if (update.refresh) {
+      return;
+    }
+
     const now = Date.now();
     const batchState = batchStateRef.current;
 

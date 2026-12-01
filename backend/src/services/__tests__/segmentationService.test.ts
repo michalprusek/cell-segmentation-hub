@@ -1293,6 +1293,86 @@ describe('SegmentationService — updateSegmentationResults', () => {
     expect(dbPolygons[0].name).toBe('MT-42');
   });
 
+  describe('the status of a frame annotated by hand', () => {
+    const stored = {
+      id: 'seg-1',
+      imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
+      polygons: '[]',
+      model: 'spheroid',
+      threshold: 0.5,
+      confidence: 0,
+      imageWidth: 10,
+      imageHeight: 10,
+    };
+    const drawn = [
+      {
+        id: 'p1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 5, y: 0 },
+          { x: 5, y: 5 },
+        ],
+        type: 'external' as const,
+        area: 12,
+        confidence: 1,
+      },
+    ];
+    const save = async (segmentationStatus: string, polygons: unknown[]) => {
+      imageService.getImageById.mockResolvedValue({
+        id: imageId,
+        name: 'f.png',
+        projectId: 'p',
+        parentVideoId: null,
+        segmentationStatus,
+      });
+      prisma.segmentation.findUnique.mockResolvedValue(stored);
+      prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+        ...stored,
+        createdAt: new Date(),
+      });
+      return svc.updateSegmentationResults(imageId, polygons as any, userId);
+    };
+
+    // The model found nothing (or failed) and left an empty row. The editor
+    // loads `segmented` frames only, so without the status what the user drew
+    // is gone from the canvas on the next visit.
+    it.each(['no_segmentation', 'failed'])(
+      'a save onto a %s frame makes it segmented',
+      async status => {
+        await save(status, drawn);
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledWith(
+          imageId,
+          'segmented',
+          userId
+        );
+      }
+    );
+
+    it.each([
+      ['segmented', drawn],
+      // Another segmentation of this frame is on its way; its status is not
+      // this save's to settle.
+      ['queued', drawn],
+      ['processing', drawn],
+      ['no_segmentation', []],
+    ])('a save onto a %s frame otherwise leaves it', async (status, polygons) => {
+      await save(status, polygons);
+      expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+    });
+
+    // The polygons are committed by then; reporting the save as failed would
+    // make the user repeat it.
+    it('a status that cannot be written does not fail the save', async () => {
+      imageService.updateSegmentationStatus.mockRejectedValueOnce(
+        new Error('db')
+      );
+      await expect(save('no_segmentation', drawn)).resolves.toEqual(
+        expect.objectContaining({ id: 'seg-1' })
+      );
+    });
+  });
+
   it('propagates track renames and deletes to sibling frames', async () => {
     imageService.getImageById.mockResolvedValue({
       id: imageId,

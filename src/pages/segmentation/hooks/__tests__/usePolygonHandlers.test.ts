@@ -60,6 +60,26 @@ describe('usePolygonHandlers', () => {
 
   // ─── handleTogglePolygonVisibility ────────────────────────────────────────
 
+  // Hidden before it had a track, so under its id. A save on a shared frame (or
+  // a propagate) then mints a trackId, which becomes its key: it must not
+  // reappear because of that.
+  it('a hidden polyline stays hidden when it receives a trackId', () => {
+    const poly = makePoly({ id: 'p1' });
+    const other = makePoly({ id: 'p2', trackId: 'track-2' });
+    const { result, rerender } = renderHook(
+      props => usePolygonHandlers({ ...props, imageId: 'img-1' }),
+      { initialProps: { editor: makeEditor([poly, other]) } }
+    );
+    act(() => {
+      result.current.handleTogglePolygonVisibility('p1');
+    });
+
+    const tracked = { ...poly, trackId: 'track-1' };
+    rerender({ editor: makeEditor([tracked, other]) });
+
+    expect([...result.current.hiddenPolygonIds]).toEqual([polygonKey(tracked)]);
+  });
+
   it('toggles a polygon into hidden set (by stable key)', () => {
     const poly = makePoly({ id: 'p1' });
     editor = makeEditor([poly]);

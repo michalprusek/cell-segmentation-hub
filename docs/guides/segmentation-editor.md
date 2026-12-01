@@ -345,13 +345,29 @@ choices:
 The editor also catches the change before you save. When the frame on screen
 is rewritten on the server, for example by your own save that finished after
 you came back to the frame, or by a refresh after a tracking run, the editor
-reloads it if you have no unsaved edits. If you have unsaved edits, it shows
-the same dialog instead of replacing them. A reload never overwrites edits
-unless you choose **Reload frame**.
+reloads it if you have no unsaved work. If you have unsaved work (edits, or a
+shape you are drawing or dragging right now), it shows the same dialog instead
+of replacing it. A reload never overwrites your work unless you choose **Reload
+frame**. A reload that finds the frame unchanged says nothing and changes
+nothing. If **Reload frame** fails at first (the server is restarting), the
+editor retries it; the dialog closes when the frame has arrived, and **Keep
+editing** calls it off.
+
+The end of a segmentation reloads the frame once per event. A segmentation that
+fails, finds nothing or is cancelled reloads it too: what is stored for the
+frame is shown, never an empty canvas over it. On a neurite project the frame
+is announced a second time when the automatic soma assignment has changed it.
+
+You can keep working while a save is in progress. What the save stores is the
+state you saved; an edit or undo made meanwhile stays on screen and stays
+unsaved. Saves run one at a time: a second save waits for the first, then
+stores what is on screen.
 
 A save, track delete or type change that is still in progress when you move to
 another frame is not lost silently. If the server refuses it, a warning says
-that the change to the frame you left was not saved.
+that the change to the frame you left was not saved. If you stayed on the frame
+but it was reloaded in the meantime, the warning asks you to make the change
+again.
 
 There is no "save anyway", because on a video that write is destructive. A save
 whose tracked polylines carry the ids from before a tracking run reads the new
@@ -367,7 +383,8 @@ The opposite direction is covered as well. A tracking pass never overwrites a
 frame you saved while it was running: that frame is left as you saved it, and
 the video is tracked once more. After three consecutive re-runs that still
 found a frame changing, the pass stops, logs it, and leaves that frame with its
-previous track ids until tracking is next triggered.
+previous track ids until tracking is next triggered. A re-run that finds frames
+of the video queued or processing waits for them, for up to an hour.
 
 ### Saving a video frame has cross-frame effects
 

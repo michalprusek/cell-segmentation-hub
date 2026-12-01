@@ -955,6 +955,58 @@ describe('processBatch', () => {
     );
   });
 
+  // The assignment rewrites the row AFTER its `segmented` event went out. An
+  // editor open on the frame loads it once per event: without one of its own
+  // it would keep showing the unassigned neurites, and refuse its next save.
+  it('announces the frame again once the assignment has changed it', async () => {
+    const item = makeQueueEntry();
+    primeCompletion(item, 'neurite');
+    let assigned: (v: unknown) => void = () => {};
+    segmentationServiceMock.assignNeuriteSomas.mockReturnValueOnce(
+      new Promise(resolve => (assigned = resolve))
+    );
+    const refreshes = () =>
+      wsServiceMock.emitSegmentationUpdate.mock.calls.filter(
+        (c: any[]) => c[1]?.refresh
+      );
+
+    await service.processBatch([item]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(refreshes()).toEqual([]);
+
+    assigned({ assigned: 3, unassigned: 1, changed: 3 });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(refreshes()).toEqual([
+      [
+        'user-id',
+        {
+          imageId: 'img-1',
+          projectId: 'project-id',
+          status: 'segmented',
+          refresh: true,
+        },
+      ],
+    ]);
+  });
+
+  it('announces nothing when the assignment changed nothing', async () => {
+    const item = makeQueueEntry();
+    primeCompletion(item, 'neurite');
+    segmentationServiceMock.assignNeuriteSomas.mockResolvedValueOnce({
+      assigned: 3,
+      unassigned: 1,
+      changed: 0,
+    });
+    await service.processBatch([item]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(segmentationServiceMock.assignNeuriteSomas).toHaveBeenCalled();
+    expect(
+      wsServiceMock.emitSegmentationUpdate.mock.calls.filter(
+        (c: any[]) => c[1]?.refresh
+      )
+    ).toEqual([]);
+  });
+
   it('does NOT assign on a project type that has no somas', async () => {
     const item = makeQueueEntry();
     primeCompletion(item, 'spheroid');

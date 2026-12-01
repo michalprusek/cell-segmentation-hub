@@ -927,6 +927,8 @@ export default {
       keepEditing: '继续编辑',
       leftBehind:
         '您已离开的一帧上的更改被拒绝：该帧在此期间已在服务器上更改，因此该更改未被保存。',
+      reloadedSince:
+        '由于该帧在服务器上已发生变化，更改被拒绝。该帧现已重新加载，请再次进行更改。',
     },
     trackOps: {
       propagateSelectedSuccess: '传播到后续帧的微管数：{{count}}',

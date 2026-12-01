@@ -835,6 +835,8 @@ export default {
       keepEditing: 'Keep editing',
       leftBehind:
         'A change to a frame you had already left was refused: that frame changed on the server in the meantime, so the change was not saved.',
+      reloadedSince:
+        'A change was refused because this frame had changed on the server. It has been reloaded since, so please make the change again.',
     },
     trackOps: {
       propagateSelectedSuccess:
