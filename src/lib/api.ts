@@ -182,9 +182,9 @@ export interface SegmentationPolygon {
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *  Neurite projects only; registered in OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
-  /** A microtubule copied here from another image: what it is a copy of. The
-   *  server writes it; a save only has to carry it back. */
-  copyOf?: string[];
+  /** A microtubule copied here from another image: the `instanceId` of what it is
+   *  a copy of. The server writes it; a save only has to carry it back. */
+  copyOf?: string;
 }
 
 /** What a propagate to other images can do to one of them (see the server's
@@ -2256,9 +2256,9 @@ class ApiClient {
 
   /**
    * Copy microtubules into OTHER images of the project (pictures, or videos:
-   * every frame), for files that are not frames of one video. Each says what it
-   * is known by, so the same request sent twice changes its own copies instead of
-   * adding a second set. `emptyTargetIds` are the targets the caller believes
+   * every frame), for files that are not frames of one video. Each says what its
+   * copies are copies of, so the same request sent twice changes its own copies
+   * instead of adding a second set. `emptyTargetIds` are the targets the caller believes
    * hold no segmentation: one that does by now is left alone.
    *
    * Exactly one well-formed result per target, or an error: the caller tells the
@@ -2268,7 +2268,8 @@ class ApiClient {
     imageId: string,
     targetIds: string[],
     polylines: Array<{
-      keys: string[];
+      /** What its copies are copies of. */
+      key: string;
       name?: string | null;
       mtType?: string | null;
       points: Array<{ x: number; y: number }>;

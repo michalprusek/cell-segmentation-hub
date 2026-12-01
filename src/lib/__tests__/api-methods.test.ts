@@ -1305,7 +1305,7 @@ describe('segmentation', () => {
     skippedOriginals: 1,
   };
   const toCopy = {
-    keys: ['mt_1', 'track_1'],
+    key: 'mt_1',
     name: null,
     mtType: 'label-1',
     points: bentLine.points,

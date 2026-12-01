@@ -2657,8 +2657,9 @@ const SegmentationEditor = () => {
   // "Propagate to other images": the counterpart of the two above for a field
   // that was uploaded file by file, where no frame follows.
   const saveCanvas = useCallback(() => editorRef.current.handleSave(), []);
-  const updateEditorPolygons = useCallback(
-    (polygons: Polygon[]) => editorRef.current.updatePolygons(polygons),
+  const nameInstances = useCallback(
+    (names: ReadonlyMap<string, string>) =>
+      editorRef.current.nameInstances(names),
     []
   );
   // The images hold the copies now: what is cached of them is stale, and the
@@ -2693,7 +2694,7 @@ const SegmentationEditor = () => {
     images: projectImages,
     selectedPolygonIdsRef,
     getPolygons: getEditorPolygons,
-    updatePolygons: updateEditorPolygons,
+    nameInstances,
     save: saveCanvas,
     getVisit: readFrameVisit,
     readListing,

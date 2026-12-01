@@ -23,6 +23,9 @@ export interface PropagateTarget {
 /** A frame is listed as "<file name> (frame 3)"; a picture keeps its name. */
 const FRAME_SUFFIX = / \(frame \d+\)$/;
 
+/** One for all: `localeCompare` with options builds one for every comparison. */
+const byName = new Intl.Collator(undefined, { numeric: true });
+
 const isBusy = (image: ProjectImage): boolean =>
   image.segmentationStatus === 'queued' ||
   image.segmentationStatus === 'processing';
@@ -30,6 +33,23 @@ const isBusy = (image: ProjectImage): boolean =>
 const isSegmented = (image: ProjectImage): boolean =>
   image.segmentationStatus === 'segmented' ||
   image.segmentationStatus === 'completed';
+
+/** The picture an image is, or the video it is a frame of. */
+const fileOf = (image: ProjectImage): string => image.parentVideoId ?? image.id;
+
+/** Is there any other picture or video? (Asked on every step of the editor, so
+ *  without listing them.) */
+export function hasPropagateTargets(
+  images: readonly ProjectImage[],
+  source: ProjectImage | undefined
+): boolean {
+  return (
+    !!source &&
+    images.some(
+      image => !image.isVideoContainer && fileOf(image) !== fileOf(source)
+    )
+  );
+}
 
 /**
  * The other pictures and videos of the project, by name ("frame 10" after
@@ -42,12 +62,12 @@ export function listPropagateTargets(
   source: ProjectImage | undefined
 ): PropagateTarget[] {
   if (!source) return [];
-  const own = source.parentVideoId ?? source.id;
+  const own = fileOf(source);
   const groups = new Map<string, ProjectImage[]>();
   for (const image of images) {
     // The container row of a video has no picture of its own.
     if (image.isVideoContainer) continue;
-    const key = image.parentVideoId ?? image.id;
+    const key = fileOf(image);
     if (key === own) continue;
     const group = groups.get(key);
     if (group) group.push(image);
@@ -78,7 +98,7 @@ export function listPropagateTargets(
   return targets
     .sort(
       (a, b) =>
-        a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+        byName.compare(a.name, b.name) ||
         Number(a.uploadedAt) - Number(b.uploadedAt)
     )
     .map(target =>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectImage } from '@/types';
 import {
   defaultPropagateTargets,
+  hasPropagateTargets,
   listPropagateTargets,
 } from '../propagateTargets';
 
@@ -165,5 +166,27 @@ describe('defaultPropagateTargets', () => {
       'free',
       'vid',
     ]);
+  });
+});
+
+describe('hasPropagateTargets', () => {
+  it.each<[string, ProjectImage[]]>([
+    ['nothing else', [row('src')]],
+    ['another picture', [row('src'), row('a')]],
+    [
+      'a container row alone',
+      [row('src'), row('v', { isVideoContainer: true })],
+    ],
+    ['a video', [row('src'), frame('f', 'v', 0)]],
+    ['frames of its own video', [frame('a0', 'a', 0), frame('a1', 'a', 1)]],
+    ['a picture beside its own video', [frame('a0', 'a', 0), row('p')]],
+  ])('agrees with the list: %s', (_name, images) => {
+    expect(hasPropagateTargets(images, images[0])).toBe(
+      list(images).length > 0
+    );
+  });
+
+  it('is false without a source', () => {
+    expect(hasPropagateTargets([row('a')], undefined)).toBe(false);
   });
 });

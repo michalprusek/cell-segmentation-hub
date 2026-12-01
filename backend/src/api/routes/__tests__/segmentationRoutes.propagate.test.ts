@@ -259,11 +259,11 @@ describe('propagate routes', () => {
     const target = (n: number) =>
       `c3d4e5f6-a7b8-4012-8def-${String(n).padStart(12, '0')}`;
     const URL = `/api/segmentation/images/${imageId}/tracks/propagate-to-images`;
-    const line = (keys: unknown) => ({ keys, points: bent().points });
-    const typed = { ...line(['mt_1', 't1']), mtType: 'label-1', name: 'a' };
+    const line = (key: unknown) => ({ key, points: bent().points });
+    const typed = { ...line('mt_1'), mtType: 'label-1', name: 'a' };
     const body = (over: object = {}) => ({
       targetIds: [target(1), target(2)],
-      polylines: [typed, line(['mt_2'])],
+      polylines: [typed, line('mt_2')],
       ...over,
     });
 
@@ -308,14 +308,12 @@ describe('propagate routes', () => {
       ['x a numeric STRING', body({ polylines: [{ ...typed, points: [{ x: '5', y: 1 }, { x: 2, y: 2 }] }] })],
       ['y missing', body({ polylines: [{ ...typed, points: [{ x: 5 }, { x: 2, y: 2 }] }] })],
       // Known by nothing, the same request sent twice would leave two copies.
-      ['no keys', body({ polylines: [line(undefined)] })],
-      ['an empty list of keys', body({ polylines: [line([])] })],
-      ['keys that are a string', body({ polylines: [line('mt_1')] })],
-      ['65 keys', body({ polylines: [line(Array.from({ length: 65 }, (_, i) => `k${i}`))] })],
-      ['an empty key', body({ polylines: [line(['mt_1', ''])] })],
-      ['a key that is a number', body({ polylines: [line([1])] })],
-      ['a key that is an array', body({ polylines: [line([['mt_1']])] })],
-      ['a key of 201 characters', body({ polylines: [line(['x'.repeat(201)])] })],
+      ['no key', body({ polylines: [line(undefined)] })],
+      ['an empty key', body({ polylines: [line('')] })],
+      ['a key that is null', body({ polylines: [line(null)] })],
+      ['a key that is a number', body({ polylines: [line(1)] })],
+      ['a key that is an array', body({ polylines: [line(['mt_1'])] })],
+      ['a key of 201 characters', body({ polylines: [line('x'.repeat(201))] })],
       ['an mtType that is a number', body({ polylines: [{ ...typed, mtType: 3 }] })],
       ['an mtType that is an array', body({ polylines: [{ ...typed, mtType: ['a'] }] })],
       ['an mtType of 201 characters', body({ polylines: [{ ...typed, mtType: 'x'.repeat(201) }] })],

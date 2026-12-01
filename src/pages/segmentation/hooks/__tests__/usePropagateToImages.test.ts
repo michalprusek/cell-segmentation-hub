@@ -62,9 +62,11 @@ const readListing = vi.fn(() => listed());
 const onCopied = vi.fn();
 
 const getPolygons = () => canvas;
-const updatePolygons = (next: Polygon[]) => {
-  log.push('update');
-  canvas = next;
+const nameInstances = (names: ReadonlyMap<string, string>) => {
+  log.push('name');
+  canvas = canvas.map(p =>
+    names.has(p.id) ? { ...p, instanceId: names.get(p.id) } : p
+  );
 };
 const save = async () => {
   log.push('save');
@@ -87,7 +89,7 @@ const setup = (initial = IMAGES) =>
         images,
         selectedPolygonIdsRef,
         getPolygons,
-        updatePolygons,
+        nameInstances,
         save,
         getVisit,
         readListing,
@@ -155,9 +157,26 @@ beforeEach(() => {
 });
 
 describe('usePropagateToImages: asking', () => {
+  // The images change with every step and every prefetched neighbour.
+  it('lists the images only for the open dialog, and keeps the list while it closes', () => {
+    const { result, rerender } = setup();
+    const ids = () => result.current.dialog.targets.map(t => t.id);
+    expect(ids()).toEqual([]);
+    expect(result.current.hasTargets).toBe(true);
+    ask(result, 'p1');
+    expect(ids()).toEqual(['a', 'b', 'vid']);
+    act(() => result.current.dialog.onOpenChange(false));
+    const shown = result.current.dialog.targets;
+    rerender({ imageId: 'src', images: [IMAGES[0], row('other')] });
+    expect(result.current.dialog.targets).toBe(shown);
+    ask(result, 'p1');
+    expect(ids()).toEqual(['other']);
+  });
+
   it('offers every other image of the project', () => {
     const { result } = setup();
     expect(result.current.hasTargets).toBe(true);
+    ask(result, 'p1');
     expect(result.current.dialog.targets.map(t => t.id)).toEqual([
       'a',
       'b',
@@ -304,7 +323,7 @@ describe('usePropagateToImages: propagating', () => {
         ['a', 'vid'],
         [
           {
-            keys: ['mt_1', 'track_1'],
+            key: 'mt_1',
             name: 'alpha',
             mtType: 'label-1',
             points: [
@@ -323,10 +342,10 @@ describe('usePropagateToImages: propagating', () => {
     const { result } = setup();
     selected = new Set(['p3', 'p1', 'p2']);
     await run(result, 'p2', ['a']);
-    expect(sent().map((p: { keys: string[] }) => p.keys)).toEqual([
-      ['mt_1', 'track_1'],
-      ['mt_2'],
-      ['track_3'],
+    expect(sent().map((p: { key: string }) => p.key)).toEqual([
+      'mt_1',
+      'mt_2',
+      canvas.find(p => p.id === 'p3')!.instanceId,
     ]);
   });
 
@@ -342,13 +361,26 @@ describe('usePropagateToImages: propagating', () => {
       mt('p1', 0, {
         instanceId: 'mt_own',
         trackId: 'mt_own_track',
-        copyOf: ['mt_1', 'track_1'],
+        copyOf: 'mt_1',
       }),
     ];
     const { result } = setup();
     await run(result, 'p1', ['a']);
-    expect(sent()[0].keys).toEqual(['mt_1', 'track_1']);
-    expect(log).not.toContain('update');
+    expect(sent()[0].key).toBe('mt_1');
+    expect(log).not.toContain('name');
+  });
+
+  // The tracker replaces them, and joins microtubules it takes for the same.
+  it('a track is nothing to know a microtubule by', async () => {
+    canvas = [
+      mt('p1', 0, { instanceId: 'mt_1', trackId: 'joined' }),
+      mt('p2', 100, { instanceId: 'mt_2', trackId: 'joined' }),
+    ];
+    selected = new Set(['p1', 'p2']);
+    const { result } = setup();
+    await run(result, 'p1', ['a']);
+    expect(sent().map((p: { key: string }) => p.key)).toEqual(['mt_1', 'mt_2']);
+    expect(log).not.toContain('name');
   });
 
   it('says which images the user took for empty', async () => {
@@ -370,9 +402,9 @@ describe('usePropagateToImages: propagating', () => {
         stored = idOf('nameless');
       };
       await run(result, 'nameless', ['a']);
-      expect(log).toEqual(['update', 'save', 'send']);
+      expect(log).toEqual(['name', 'save', 'send']);
       expect(stored).toMatch(/^mt_./);
-      expect(sent()).toMatchObject([{ keys: [stored] }]);
+      expect(sent()).toMatchObject([{ key: stored }]);
       // And only that one changed.
       expect(canvas.slice(0, 3).map(p => p.instanceId)).toEqual([
         'mt_1',
@@ -386,66 +418,46 @@ describe('usePropagateToImages: propagating', () => {
       await run(result, 'nameless', ['a']);
       await run(result, 'nameless', ['a']);
       const [first, second] = api.propagateTracksToImages.mock.calls.map(
-        c => c[2][0].keys
+        c => c[2][0].key
       );
-      expect(second).toEqual(first);
-      expect(log.filter(entry => entry === 'update')).toHaveLength(1);
-    });
-
-    // What was drawn by hand before 2026-07-10 is all called that.
-    it('has none when its id was made for something else', async () => {
-      canvas = [mt('p1', 0, { instanceId: 'sperm_1' })];
-      const { result } = setup();
-      await run(result, 'p1', ['a']);
-      expect(sent()[0].keys).toEqual([idOf('p1')]);
-      expect(idOf('p1')).not.toBe('sperm_1');
+      expect(second).toBe(first);
+      expect(log.filter(entry => entry === 'name')).toHaveLength(1);
     });
 
     it.each<[string, Partial<Polygon>, Partial<Polygon>]>([
-      ['instance', { instanceId: 'mt_x' }, { instanceId: 'mt_x' }],
-      ['track', { trackId: 'mt_x' }, { trackId: 'mt_x' }],
-      ['origin', { copyOf: ['mt_x'] }, { copyOf: ['mt_x'] }],
-      ['origin and instance', { copyOf: ['mt_x'] }, { instanceId: 'mt_x' }],
-      ['origin and track', { copyOf: ['mt_x'] }, { trackId: 'mt_x' }],
+      // What was drawn by hand before 2026-07-10 is all called that.
+      ['made for something else', { instanceId: 'sperm_1' }, {}],
+      ['another one has it', { instanceId: 'mt_x' }, { instanceId: 'mt_x' }],
+      [
+        'another one is a copy of it',
+        { instanceId: 'mt_x' },
+        { copyOf: 'mt_x' },
+      ],
+      ['it has none', { trackId: 'mt_x' }, {}],
+    ])('has none when %s', async (_name, over, otherOver) => {
+      canvas = [mt('p1', 0, over), mt('p2', 100, otherOver)];
+      const { result } = setup();
+      await run(result, 'p1', ['a']);
+      expect(sent()[0].key).toBe(idOf('p1'));
+      expect(idOf('p1')).not.toBe(over.instanceId);
+    });
+
+    it.each<[string, Partial<Polygon>]>([
+      ['two copies of one', { instanceId: 'mt_p2', copyOf: 'mt_x' }],
+      ['a copy beside its original', { instanceId: 'mt_x' }],
     ])(
-      'has none when another one in the picture shares it: %s',
-      async (_name, over, otherOver) => {
-        canvas = [mt('p1', 0, over), mt('p2', 100, otherOver)];
+      'goes by its own when what it is a copy of is ambiguous: %s',
+      async (_n, over) => {
+        canvas = [
+          mt('p1', 0, { instanceId: 'mt_p1', copyOf: 'mt_x' }),
+          mt('p2', 100, over),
+        ];
         const { result } = setup();
         await run(result, 'p1', ['a']);
-        expect(sent()[0].keys).toEqual([idOf('p1')]);
-        expect(idOf('p1')).not.toBe('mt_x');
+        expect(sent()[0].key).toBe('mt_p1');
+        expect(log).not.toContain('name');
       }
     );
-
-    it('two copies of one go by their own ids', async () => {
-      canvas = ['p1', 'p2'].map((id, i) =>
-        mt(id, 100 * i, { instanceId: `mt_${id}`, copyOf: ['mt_x'] })
-      );
-      selected = new Set(['p1', 'p2']);
-      const { result } = setup();
-      await run(result, 'p1', ['a']);
-      expect(sent().map((p: { keys: string[] }) => p.keys)).toEqual([
-        ['mt_p1'],
-        ['mt_p2'],
-      ]);
-      expect(log).not.toContain('update');
-    });
-
-    it('keeps what is its own beside what is shared', async () => {
-      canvas = [
-        mt('p1', 0, { instanceId: 'mt_1', trackId: 'twice' }),
-        mt('p2', 100, { instanceId: 'mt_2', trackId: 'twice' }),
-      ];
-      selected = new Set(['p1', 'p2']);
-      const { result } = setup();
-      await run(result, 'p1', ['a']);
-      expect(sent().map((p: { keys: string[] }) => p.keys)).toEqual([
-        ['mt_1'],
-        ['mt_2'],
-      ]);
-      expect(log).not.toContain('update');
-    });
   });
 
   it('sends nothing when the picture could not be saved', async () => {
@@ -464,7 +476,7 @@ describe('usePropagateToImages: propagating', () => {
     };
     await run(result, 'p1', ['a']);
     expect(sent()).toMatchObject([
-      { keys: ['mt_1', 'track_1'], points: [{ x: 1 }, { x: 5 }] },
+      { key: 'mt_1', points: [{ x: 1 }, { x: 5 }] },
     ]);
   });
 
@@ -566,7 +578,7 @@ describe('usePropagateToImages: what the user is told', () => {
       ...quiet,
       warning: [`${K}.partial {"done":1,"total":2,"names":"m.nd2"}`],
     });
-    expect(onCopied.mock.calls).toEqual([[['a']]]);
+    expect(onCopied.mock.calls[0]).toEqual([['a']]);
   });
 
   it('that a video took them only in part', async () => {
@@ -604,6 +616,15 @@ describe('usePropagateToImages: what the user is told', () => {
   });
 
   // Its status says it is empty, and will go on saying so.
+  it('an image that was not empty is read again, too', async () => {
+    api.propagateTracksToImages.mockResolvedValue([
+      answer('vid', { outcome: 'segmented', ...none }),
+    ]);
+    const { result } = setup();
+    await run(result, 'p1', ['vid']);
+    expect(onCopied.mock.calls).toEqual([[['v0', 'v1']]]);
+  });
+
   it('an image that was not empty is not taken for empty again', async () => {
     api.propagateTracksToImages.mockResolvedValue([
       answer('a', { outcome: 'segmented', ...none }),

@@ -289,12 +289,11 @@ microtubules" uses the batch.
 `{ targetIds, polylines, emptyTargetIds? }`, 1–2000 targets and polylines) copies
 microtubules into other images of the same project. A target is a picture or a
 video CONTAINER, of which every frame is considered; a single frame, the source
-itself, its own video, or two polylines with a key in common are refused with 400
-before anything is written. A polyline is `{ keys, points, name?, mtType? }`: `keys` (1–64
-strings) is what the microtubule is known by, its `instanceId` and `trackId` or, when
-it is a copy itself, its `copyOf`. The copy gets ids of its own and stores the keys
-as `copyOf`, which is how a repeated request finds it; for a frame of a video the
-server also looks for the ids the microtubule has on the other frames. A
+itself, its own video, or two polylines with the same key are refused with 400
+before anything is written. A polyline is `{ key, points, name?, mtType? }`: `key` (1–200
+characters) is what its copies are copies of, the `instanceId` of the original. It is
+stored on the copy as `copyOf`, beside ids of its own, and is how a repeated request
+finds it. A
 missing or null `name` or `mtType` is taken off an earlier copy. `emptyTargetIds`
 names the targets the caller believes hold no segmentation; one that holds anything
 but these copies by now is left alone. The answer is `{ targets }`, one entry per

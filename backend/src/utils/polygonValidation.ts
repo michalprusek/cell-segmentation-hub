@@ -201,7 +201,7 @@ export const OPTIONAL_POLYGON_FIELDS: readonly OptionalPolygonField[] = [
   { key: 'somaIds', coerce: coerceIdArray },
   // What a microtubule copied from another image is a copy of. Losing it makes
   // the next propagate add a second copy instead of replacing this one.
-  { key: 'copyOf', coerce: coerceIdArray },
+  { key: 'copyOf', coerce: coerceNonEmptyString },
 ] as const;
 
 export interface ParsedPolygonResult {

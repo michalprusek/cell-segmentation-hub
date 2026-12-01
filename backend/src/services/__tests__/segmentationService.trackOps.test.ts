@@ -694,7 +694,10 @@ describe('SegmentationService track ops (orchestration)', () => {
       expect(
         prismaMock.image.updateMany.mock.calls.map((c: any) => c[0])
       ).toEqual([
-        { where: { id: 'norow' }, data: { segmentationStatus: 'segmented' } },
+        {
+          where: { id: { in: ['norow'] } },
+          data: { segmentationStatus: 'segmented' },
+        },
       ]);
     });
 
@@ -718,12 +721,12 @@ describe('SegmentationService track ops (orchestration)', () => {
       };
 
       it('stays one on the frames it is written to', async () => {
-        const copy = stored({ copyOf: ['mt_a'] });
-        for (const following of [[], [stored()], [stored({ copyOf: ['mt_b'] })]]) {
+        const copy = stored({ copyOf: 'mt_a' });
+        for (const following of [[], [stored()], [stored({ copyOf: 'mt_b' })]]) {
           prismaMock.segmentation.updateMany.mockClear();
           expect(await write(copy, following)).toMatchObject({
             points: bent.points,
-            copyOf: ['mt_a'],
+            copyOf: 'mt_a',
           });
         }
         expect(prismaMock.image.findFirst.mock.calls[0][0].where).toEqual({
@@ -733,22 +736,22 @@ describe('SegmentationService track ops (orchestration)', () => {
       });
 
       it('one that is none takes the mark off what it replaces', async () => {
-        const written = await write(stored(), [stored({ copyOf: ['mt_a'] })]);
+        const written = await write(stored(), [stored({ copyOf: 'mt_a' })]);
         expect(written).toMatchObject({ points: bent.points });
         expect(written).not.toHaveProperty('copyOf');
         expect(
-          await write(null, [stored({ copyOf: ['mt_a'] })])
+          await write(null, [stored({ copyOf: 'mt_a' })])
         ).not.toHaveProperty('copyOf');
       });
 
       it('is a reason to write a frame that differs in nothing else', async () => {
-        const copy = stored({ copyOf: ['mt_a'] });
+        const copy = stored({ copyOf: 'mt_a' });
         expect(await write(copy, [heldBent()])).toMatchObject({
-          copyOf: ['mt_a'],
+          copyOf: 'mt_a',
         });
         prismaMock.segmentation.updateMany.mockClear();
         expect(
-          await write(copy, [heldBent({ copyOf: ['mt_a'] })])
+          await write(copy, [heldBent({ copyOf: 'mt_a' })])
         ).toBeUndefined();
       });
 
@@ -765,7 +768,7 @@ describe('SegmentationService track ops (orchestration)', () => {
         await service.propagateTrackGeometryForward(
           'vid',
           4,
-          { ...bent, copyOf: ['mt_forged'] },
+          { ...bent, copyOf: 'mt_forged' },
           'user'
         );
         expect(

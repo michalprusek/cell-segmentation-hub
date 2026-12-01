@@ -510,10 +510,12 @@ a copy of the microtubules.
   copy concerns that image (or video) only, and the exports tell the files apart.
 - A copy remembers what it is a copy of. Propagating a corrected shape again
   therefore **replaces** its earlier copies where they stand, also from another
-  copy and after the video was tracked again. An **original is never replaced** by
-  its own copy, nor doubled: an image the microtubules come from is left alone and
-  named. After a new segmentation of the source, or a split, its microtubules are
-  new ones: the copies of the old ones stay, and have to be deleted by hand.
+  copy and whatever the tracker calls them. An **original is never replaced** by
+  its own copy: an image the microtubules come from is left alone and named.
+  In a video a microtubule is known by the frame it was propagated from: from
+  another frame it adds another copy. After a new segmentation of the source, or a
+  split, its microtubules are new ones. The copies of the old ones stay and have to
+  be deleted by hand.
 - Each image is written on its own, and never over a change somebody made
   meanwhile. The toast counts the images written; if some did not take the
   microtubules, or not on every frame, it names up to three of them. It cannot be

@@ -237,7 +237,7 @@ const MAX_PROPAGATE_TARGETS = 2000;
  * @route POST /api/segmentation/images/:imageId/tracks/propagate-to-images
  * @description Copy microtubules into other images of the project: pictures
  *   uploaded as separate files, or videos (every frame). Each says what it is
- *   known by (`keys`), so a repeated request replaces its own copies.
+ *   known by (`key`), so a repeated request replaces its own copies.
  * @access Private
  */
 router.post(
@@ -280,12 +280,9 @@ router.post(
     body('polylines.*.points.*.y')
       .custom(isFiniteNumber)
       .withMessage('Souřadnice y musí být číslo'),
-    body('polylines.*.keys')
-      .isArray({ min: 1, max: 64 })
-      .withMessage('keys musí být pole s 1 až 64 položkami'),
-    body('polylines.*.keys.*')
+    body('polylines.*.key')
       .custom((v: unknown) => isString(v) && v.length >= 1 && v.length <= 200)
-      .withMessage('keys musí být neprázdné řetězce'),
+      .withMessage('key musí být neprázdný řetězec'),
     body('polylines.*.name')
       .optional({ nullable: true })
       .custom(isString)

@@ -85,6 +85,7 @@ const mockEditor = vi.hoisted(() => ({
   setEditMode: vi.fn(),
   getPolygons: vi.fn(() => [] as any[]),
   adoptTrackIds: vi.fn(),
+  nameInstances: vi.fn(),
   isCanvasAt: vi.fn(() => true),
   updatePolygons: vi.fn(),
   deletePolygons: vi.fn(),
@@ -1857,7 +1858,7 @@ describe('propagate to other images', () => {
         ['img-2'],
         [
           {
-            keys: ['mt_1', 'track-1'],
+            key: 'mt_1',
             name: 'MT7',
             mtType: 'label-1',
             points: polyline().points,
@@ -1871,6 +1872,7 @@ describe('propagate to other images', () => {
     );
     // Nothing on this picture changes: it has an id to be found by.
     expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    expect(mockEditor.nameInstances).not.toHaveBeenCalled();
     const { toast } = await import('sonner');
     expect(toast.success).toHaveBeenCalledWith(
       'segmentation.propagateToImages.success'
@@ -1969,22 +1971,22 @@ describe('propagate to other images', () => {
     await propagate();
     expect(
       mockApiClient.propagateTracksToImages.mock.calls[0][2]
-    ).toMatchObject([
-      { keys: ['mt_1'], name: 'renamed since' },
-      { keys: ['mt_2'] },
-    ]);
+    ).toMatchObject([{ key: 'mt_1', name: 'renamed since' }, { key: 'mt_2' }]);
   });
 
   it('gives a microtubule without an id one, on the canvas, before the save', async () => {
     setPolygons([polyline()]);
     renderEditor();
     await propagate();
-    const [[updated]] = mockEditor.updatePolygons.mock.calls;
-    const { keys } = mockApiClient.propagateTracksToImages.mock.calls[0][2][0];
-    expect(updated).toMatchObject([{ id: 'poly-1', instanceId: keys[0] }]);
-    expect(mockEditor.updatePolygons.mock.invocationCallOrder[0]).toBeLessThan(
+    const { key } = mockApiClient.propagateTracksToImages.mock.calls[0][2][0];
+    expect(mockEditor.nameInstances.mock.calls).toEqual([
+      [new Map([['poly-1', key]])],
+    ]);
+    expect(mockEditor.nameInstances.mock.invocationCallOrder[0]).toBeLessThan(
       mockEditor.handleSave.mock.invocationCallOrder[0]
     );
+    // No step of the user's that an undo would take back.
+    expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
   });
 
   it('goes by the image on screen, wherever it is in the listing', async () => {

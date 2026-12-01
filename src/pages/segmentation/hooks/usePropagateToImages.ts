@@ -8,6 +8,7 @@ import type { ProjectImage } from '@/types';
 import { mintTrackId } from '../utils/mintTrackId';
 import { resolveTargetPolygonIds } from '../utils/mtTypeTargets';
 import {
+  hasPropagateTargets,
   listPropagateTargets,
   type PropagateTarget,
 } from '../utils/propagateTargets';
@@ -23,7 +24,9 @@ export interface UsePropagateToImagesParams {
   selectedPolygonIdsRef: React.MutableRefObject<ReadonlySet<string>>;
   /** Reads the CURRENT polygons (an `editorRef` read, never a render snapshot). */
   getPolygons: () => Polygon[];
-  updatePolygons: (polygons: Polygon[]) => void;
+  /** Gives polygons an id, by polygon id: no step of the user's, so nothing an
+   *  undo takes back. The canvas is unsaved until it is saved. */
+  nameInstances: (names: ReadonlyMap<string, string>) => void;
   /** Stores the canvas as it is now; `true` only when it is known to be stored. */
   save: () => Promise<boolean>;
   /** The editor's frame-visit counter. */
@@ -31,7 +34,8 @@ export interface UsePropagateToImagesParams {
   /** The project's images as the server lists them NOW. The editor reads its own
    *  list once, when it opens. */
   readListing: () => Promise<ProjectImage[]>;
-  /** These images hold the copies now, or may: the server is to be asked. */
+  /** These images hold the copies now, or may, or hold something nobody knew of:
+   *  the server is to be asked. */
   onCopied: (imageIds: string[]) => void;
 }
 
@@ -39,34 +43,26 @@ const isMicrotubule = (polygon: Polygon): boolean =>
   polygon.geometry === 'polyline' && polygon.points.length >= 2;
 
 /**
- * What a microtubule is known by, for a later propagate to find its copies. A copy
- * is known by what it is a copy of, so that all copies of one original are one
- * family; an original by its own ids. `instanceId` is random and nothing renames
- * it; `trackId` joins the frames of a video until the next tracker pass.
+ * What the copies of a microtubule are copies of: for one that is a copy itself,
+ * what it is a copy of, so that all copies of one original are one family; else
+ * its `instanceId`, which is random and renamed by nothing. (Not its `trackId`:
+ * the tracker replaces those, and joins microtubules it takes for the same.)
  *
- * Not an id that another one in the picture has as well, or that was not made for
- * a microtubule: what was drawn by hand before 2026-07-10 is called 'sperm_1',
- * all of it.
+ * Not an id that another one in the picture goes by as well, or that was not made
+ * for a microtubule: what was drawn by hand before 2026-07-10 is called
+ * 'sperm_1', all of it.
  */
-function keysOf(polygon: Polygon, all: readonly Polygon[]): string[] {
-  const isShared = (key: string) =>
-    all.some(
+function keyOf(polygon: Polygon, all: readonly Polygon[]): string | undefined {
+  const isItsOwn = (key: string | undefined): key is string =>
+    !!key &&
+    !all.some(
       other =>
-        other !== polygon &&
-        (other.instanceId === key ||
-          other.trackId === key ||
-          other.copyOf?.includes(key))
+        other !== polygon && (other.instanceId === key || other.copyOf === key)
     );
-  const unshared = (keys: Array<string | undefined>) => [
-    ...new Set(keys.filter((key): key is string => !!key && !isShared(key))),
-  ];
-  const origin = unshared(polygon.copyOf ?? []);
-  return origin.length > 0
-    ? origin
-    : unshared([
-        polygon.instanceId?.startsWith('mt_') ? polygon.instanceId : undefined,
-        polygon.trackId,
-      ]);
+  if (isItsOwn(polygon.copyOf)) return polygon.copyOf;
+  return polygon.instanceId?.startsWith('mt_') && isItsOwn(polygon.instanceId)
+    ? polygon.instanceId
+    : undefined;
 }
 
 /** What one request may ask for. A long video takes seconds and the client waits
@@ -106,7 +102,7 @@ export function usePropagateToImages({
   images,
   selectedPolygonIdsRef,
   getPolygons,
-  updatePolygons,
+  nameInstances,
   save,
   getVisit,
   readListing,
@@ -143,13 +139,17 @@ export function usePropagateToImages({
    *  do not (a re-segmentation that failed leaves the polygons). */
   const [found, setFound] = useState<ReadonlySet<string>>(new Set());
 
-  const targets = useMemo(
-    () =>
-      listPropagateTargets(listing ?? images, source).map(target =>
+  // Only for the open dialog: the images change with every step and every
+  // prefetched neighbour, and a project can have hundreds. Kept while it closes.
+  const shownRef = useRef<PropagateTarget[]>([]);
+  const targets = useMemo(() => {
+    if (!open) return shownRef.current;
+    shownRef.current = listPropagateTargets(listing ?? images, source).map(
+      target =>
         found.has(target.id) ? { ...target, isSegmented: true } : target
-      ),
-    [listing, images, source, found]
-  );
+    );
+    return shownRef.current;
+  }, [open, listing, images, source, found]);
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
 
@@ -173,23 +173,25 @@ export function usePropagateToImages({
     [selectedPolygonIdsRef, getPolygons, getVisit, refreshListing, t]
   );
 
-  /** The microtubules as they are on the canvas, each with something to find its
-   *  copies by: one that has nothing of its own gets an id first (and the save
-   *  stores it). */
+  /** The microtubules as they are on the canvas, each with what its copies are
+   *  copies of. One that has nothing of its own gets an id first, and the save
+   *  stores it: with it the next propagate finds these copies. */
   const readSources = useCallback(
-    (polygonIds: readonly string[]): Polygon[] => {
+    (polygonIds: readonly string[]) => {
       const onCanvas = getPolygons();
-      const named = onCanvas.map(p =>
-        polygonIds.includes(p.id) &&
-        isMicrotubule(p) &&
-        keysOf(p, onCanvas).length === 0
-          ? { ...p, instanceId: mintTrackId() }
-          : p
-      );
-      if (named.some((p, i) => p !== onCanvas[i])) updatePolygons(named);
-      return named.filter(p => polygonIds.includes(p.id) && isMicrotubule(p));
+      const names = new Map<string, string>();
+      const sources = onCanvas
+        .filter(p => polygonIds.includes(p.id) && isMicrotubule(p))
+        .map(polygon => {
+          const known = keyOf(polygon, onCanvas);
+          const key = known ?? mintTrackId();
+          if (!known) names.set(polygon.id, key);
+          return { polygon, key };
+        });
+      if (names.size > 0) nameInstances(names);
+      return sources;
     },
-    [getPolygons, updatePolygons]
+    [getPolygons, nameInstances]
   );
 
   const propagate = useCallback(
@@ -201,12 +203,8 @@ export function usePropagateToImages({
       }
       // What the user confirmed, and on what they confirmed it: an edit made, or
       // a listing read, while the save runs is not part of it.
-      const everything = [
-        ...getPolygons().filter(p => !sources.some(src => src.id === p.id)),
-        ...sources,
-      ];
-      const polylines = sources.map(polygon => ({
-        keys: keysOf(polygon, everything),
+      const polylines = sources.map(({ polygon, key }) => ({
+        key,
         name: polygon.name ?? null,
         mtType: polygon.mtType ?? null,
         points: polygon.points.map(p => ({ x: p.x, y: p.y })),
@@ -273,6 +271,7 @@ export function usePropagateToImages({
       const taken = results.filter(result => result.outcome === 'segmented');
       if (taken.length > 0) {
         setFound(prev => new Set([...prev, ...taken.map(r => r.targetId)]));
+        onCopied(taken.flatMap(r => chosen.get(r.targetId)?.imageIds ?? []));
       }
       const left = results.filter(result => !isComplete(result));
       const changed = results.filter(r => r.outcome === 'changed').length;
@@ -305,7 +304,7 @@ export function usePropagateToImages({
         );
       }
     },
-    [imageId, getPolygons, readSources, save, onCopied, t]
+    [imageId, readSources, save, onCopied, t]
   );
 
   const onOpenChange = useCallback((next: boolean) => {
@@ -332,7 +331,7 @@ export function usePropagateToImages({
   );
 
   const hasTargets = useMemo(
-    () => listPropagateTargets(images, source).length > 0,
+    () => hasPropagateTargets(images, source),
     [images, source]
   );
 
