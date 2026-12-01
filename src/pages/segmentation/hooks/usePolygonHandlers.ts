@@ -69,23 +69,30 @@ export function usePolygonHandlers({
   // A polyline hidden before it had a track is hidden under its id. Once it
   // receives a trackId (a save on a shared frame, or a propagate, mints one)
   // its key is the trackId, and without this it would reappear — and become a
-  // target for the delete scribble again.
-  const { polygons } = editor;
-  useEffect(() => {
-    setHiddenPolygonIds(hidden => {
-      if (hidden.size === 0) return hidden;
-      const renamed = polygons.filter(
-        p => p.trackId && hidden.has(p.id as PolygonKey)
-      );
-      if (renamed.length === 0) return hidden;
-      const next = new Set(hidden);
-      for (const polygon of renamed) {
-        next.delete(polygon.id as PolygonKey);
-        next.add(polygonKey(polygon));
-      }
-      return next;
-    });
-  }, [polygons]);
+  // target for the delete scribble again. Called where the ids are handed out,
+  // BEFORE the canvas has them, and only for polygons on it that have none:
+  // ids are per-frame ordinals, so a key from another frame can name a
+  // different microtubule here.
+  const renameHiddenKeys = useCallback(
+    (trackIds: ReadonlyMap<string, string>) => {
+      const untracked = editorRef.current
+        .getPolygons()
+        .filter(p => !p.trackId && trackIds.has(p.id));
+      setHiddenPolygonIds(hidden => {
+        const renamed = untracked.filter(p => hidden.has(polygonKey(p)));
+        if (renamed.length === 0) return hidden;
+        const next = new Set(hidden);
+        for (const polygon of renamed) {
+          next.delete(polygonKey(polygon));
+          next.add(
+            polygonKey({ ...polygon, trackId: trackIds.get(polygon.id) })
+          );
+        }
+        return next;
+      });
+    },
+    []
+  );
   // Cross-frame selection persistence: when the user picks an MT
   // polyline, remember its trackId so frame scrubs can re-select the
   // same MT instance on the new frame. null = no persistent selection.
@@ -280,6 +287,7 @@ export function usePolygonHandlers({
   return {
     hiddenPolygonIds,
     setHiddenPolygonIds,
+    renameHiddenKeys,
     hoveredPolygonId,
     setHoveredPolygonId,
     persistedSelectionTrackId,

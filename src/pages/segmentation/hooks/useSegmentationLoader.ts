@@ -72,11 +72,18 @@ interface UseSegmentationLoaderResult {
    *  frame): adopt `after` only when `before` is the version held, so a frame
    *  that had already moved under the editor still fails its next save. */
   adoptPolygonsVersion: (report: WatchedFrameVersion) => void;
+  /** Which polygons the canvas was seeded from (see `adoptSavedVersion`). */
+  polygonsGeneration: number;
   /** A save of `forImageId` landed as `version` while the canvas had moved on
    *  (edited, undone, or changed by a track op): take its version and leave
-   *  the polygons alone. Track ops reported meanwhile are followed from there. */
+   *  the polygons alone. Only if the canvas still builds on the polygons the
+   *  save was sent from (`generation`): one that was emptied or re-seeded
+   *  meanwhile has nothing to do with what was stored, and with its version it
+   *  would replace that at the next save, unrefused. Track ops reported
+   *  meanwhile are followed from there. */
   adoptSavedVersion: (
     forImageId: string,
+    generation: number,
     version: string | null | undefined
   ) => void;
   imageDimensions: { width: number; height: number } | null;
@@ -104,6 +111,10 @@ interface LoadedSegmentation {
   imageId: string | undefined;
   polygons: SegmentationPolygon[] | null;
   version: string | null | undefined;
+  /** Counts the replacements of `polygons`. A version can move on its own (a
+   *  track op, a save of a canvas that has moved on); the generation says which
+   *  polygons it moved on FROM. */
+  generation: number;
 }
 
 /** A held baseline: polygons the canvas was seeded from, for `frameId`, with
@@ -119,16 +130,17 @@ function holdsBaseline(
   );
 }
 
-/** `next`, or `prev` itself when nothing differs, so React can bail out. */
+/** `next` as a new generation, or `prev` itself when nothing differs, so React
+ *  can bail out. */
 function changedOrSame(
   prev: LoadedSegmentation,
-  next: LoadedSegmentation
+  next: Omit<LoadedSegmentation, 'generation'>
 ): LoadedSegmentation {
   return prev.polygons === next.polygons &&
     prev.imageId === next.imageId &&
     prev.version === next.version
     ? prev
-    : next;
+    : { ...next, generation: prev.generation + 1 };
 }
 
 export function useSegmentationLoader({
@@ -155,6 +167,7 @@ export function useSegmentationLoader({
       imageId: undefined,
       polygons: null,
       version: undefined,
+      generation: 0,
     });
   // Versions track ops reported for the frame on screen since its polygons
   // were last replaced (see `adoptSavedVersion`).
@@ -163,6 +176,7 @@ export function useSegmentationLoader({
   const segmentationPolygons = loadedSegmentation.polygons;
   const polygonsImageId = loadedSegmentation.imageId;
   const polygonsVersion = loadedSegmentation.version;
+  const polygonsGeneration = loadedSegmentation.generation;
   // Stamps with the frame the loader is currently working on, which every
   // caller means: the load path writes results for the frame it just read, and
   // the save/reload paths write results for the frame on screen.
@@ -221,7 +235,11 @@ export function useSegmentationLoader({
   const clearSegmentationPolygons = useCallback((frameId: string) => {
     setLoadedSegmentation(prev => {
       if (prev.imageId !== frameId) {
-        return { imageId: frameId, polygons: null, version: undefined };
+        return changedOrSame(prev, {
+          imageId: frameId,
+          polygons: null,
+          version: undefined,
+        });
       }
       return prev;
     });
@@ -294,7 +312,11 @@ export function useSegmentationLoader({
   // whose polygons were replaced (a reload, a frame change) has not, and for
   // it the list starts over.
   const adoptSavedVersion = useCallback(
-    (forImageId: string, version: string | null | undefined) => {
+    (
+      forImageId: string,
+      generation: number,
+      version: string | null | undefined
+    ) => {
       let landed = version;
       const reports = trackOpReportsRef.current.filter(
         report => report.imageId === forImageId
@@ -306,7 +328,9 @@ export function useSegmentationLoader({
         landed = next.after;
       }
       setLoadedSegmentation(prev =>
-        prev.imageId === forImageId ? { ...prev, version: landed } : prev
+        prev.imageId === forImageId && prev.generation === generation
+          ? { ...prev, version: landed }
+          : prev
       );
     },
     []
@@ -654,6 +678,7 @@ export function useSegmentationLoader({
     segmentationPolygons,
     setSegmentationPolygons,
     polygonsVersion,
+    polygonsGeneration,
     adoptPolygonsVersion,
     adoptSavedVersion,
     polygonsImageId,

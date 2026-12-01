@@ -199,17 +199,21 @@ vi.mock('@/hooks/useDebounce', () => ({
   default: (v: any) => v,
 }));
 
+// Stable, as the real hook's callbacks are: a new `getSignal` per render re-runs
+// the load effect on every render, and with a frame that HAS data each run sets
+// its dimensions again — for ever.
+const stableAbort = vi.hoisted(() => ({
+  getSignal: vi.fn(() => ({ aborted: false })),
+  abortAllOperations: vi.fn(),
+  abortAll: vi.fn(),
+}));
 vi.mock('@/hooks/shared/useAbortController', () => ({
   useAbortController: () => ({
     signal: { aborted: false },
     abort: vi.fn(),
     reset: vi.fn(),
   }),
-  useCoordinatedAbortController: () => ({
-    getSignal: vi.fn(() => ({ aborted: false })),
-    abortAllOperations: vi.fn(),
-    abortAll: vi.fn(),
-  }),
+  useCoordinatedAbortController: () => stableAbort,
 }));
 
 /** The props the editor handed to the (stubbed) editor hook. Captured for the
@@ -513,7 +517,9 @@ beforeEach(() => {
   mockEditor.handleSave.mockReset();
   mockEditor.handleSave.mockResolvedValue(true);
   mockT.mockImplementation((key: string) => key);
-  mockGetCached.mockReturnValue(undefined);
+  // The frame has LOADED (what is cold here is the container): one that has not
+  // is not saved, and these tests propagate, which saves first.
+  mockGetCached.mockReturnValue({ polygons: [], updatedAt: 'A1' });
 });
 
 afterEach(() => {

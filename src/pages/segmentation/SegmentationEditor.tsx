@@ -65,6 +65,14 @@ import {
   isSameSegmentationVersion,
 } from './hooks/segmentationPolygonCache';
 
+/** The modes whose clicks collect points of a shape (`tempPoints`). */
+const DRAWING_MODES: ReadonlySet<EditMode> = new Set([
+  EditMode.AddPoints,
+  EditMode.CreatePolygon,
+  EditMode.CreatePolyline,
+  EditMode.Slice,
+]);
+
 /** Whether the last save fanned out to a whole static container, and which
  *  frame produced it. `null` means "no save has reported yet". */
 type SaveShareOutcome = { imageId: string; frameCount: number } | null;
@@ -190,6 +198,7 @@ const SegmentationEditor = () => {
     segmentationPolygons,
     polygonsImageId,
     polygonsVersion,
+    polygonsGeneration,
     adoptPolygonsVersion,
     adoptSavedVersion,
     setSegmentationPolygons,
@@ -213,6 +222,10 @@ const SegmentationEditor = () => {
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
   const [staleSaveImageId, setStaleSaveImageId] = useState<string | null>(null);
+  // The server state the open dialog is about: a version, `null` (gone, or
+  // written by something that did not say) or undefined (a refusal, which names
+  // none). An accepted save closes the dialog unless that state is newer.
+  const staleVersionRef = useRef<string | null | undefined>(undefined);
   // The dialog's OWN reload is in flight. Not the hook's `isReloading`, which
   // any reload of the frame sets: the dialog must not lock for one the user did
   // not start from it, and an answer it did not ask for must not unlock it.
@@ -247,6 +260,7 @@ const SegmentationEditor = () => {
     (forImageId: string | null | undefined, visit: number | undefined) => {
       const onScreen = !!forImageId && forImageId === currentImageIdRef.current;
       if (onScreen && visit === frameVisitRef.current) {
+        staleVersionRef.current = undefined;
         setStaleSaveImageId(forImageId);
         return;
       }
@@ -276,19 +290,45 @@ const SegmentationEditor = () => {
     visit: number;
   } | null>(null);
 
-  /** Work a reload would destroy: unsaved edits, or a gesture not committed
-   *  yet (the points of a shape being drawn, a vertex being dragged), which
-   *  the unsaved flag does not count. (`editorRef` is declared further down;
+  /** A gesture not committed yet: the points of a shape being drawn, a vertex
+   *  being dragged. Points a tool left behind are not one — with the tool put
+   *  down nothing can finish that shape. (`editorRef` is declared further down;
    *  this only runs after render.) */
-  const hasUnsavedWork = useCallback(() => {
-    const { hasUnsavedChanges, tempPoints, vertexDragState } =
-      editorRef.current;
+  const hasOpenGesture = useCallback(() => {
+    const { editMode, tempPoints, vertexDragState } = editorRef.current;
     return (
-      hasUnsavedChanges ||
-      tempPoints.length > 0 ||
+      (tempPoints.length > 0 && DRAWING_MODES.has(editMode)) ||
       !!vertexDragState?.isDragging
     );
   }, []);
+
+  /** Work a reload would destroy: unsaved edits, or an open gesture, which the
+   *  unsaved flag does not count. */
+  const hasUnsavedWork = useCallback(() => {
+    return editorRef.current.hasUnsavedChanges || hasOpenGesture();
+  }, [hasOpenGesture]);
+
+  // The loader fetches segmented frames only, going by the listing this page
+  // was opened with, and no event updates that one while the editor is open. A
+  // frame whose polygons the editor has seen on the server must count as
+  // segmented from then on, or the next visit shows it empty and has what is
+  // drawn there refused.
+  const markListedSegmented = useCallback(
+    (frameId: string) => {
+      const unlisted = (img: (typeof images)[number]) =>
+        img.id === frameId &&
+        img.segmentationStatus !== 'segmented' &&
+        img.segmentationStatus !== 'completed';
+      updateImages(prev =>
+        prev.some(unlisted)
+          ? prev.map(img =>
+              unlisted(img) ? { ...img, segmentationStatus: 'segmented' } : img
+            )
+          : prev
+      );
+    },
+    [updateImages]
+  );
 
   // The server version the canvas holds, and for which frame. A save that
   // resolves in a later visit compares against it: a visit that already
@@ -296,13 +336,15 @@ const SegmentationEditor = () => {
   const heldVersionRef = useRef<{
     imageId?: string;
     version?: string | null;
+    generation?: number;
   }>({});
   useLayoutEffect(() => {
     heldVersionRef.current = {
       imageId: polygonsImageId,
       version: polygonsVersion,
+      generation: polygonsGeneration,
     };
-  }, [polygonsImageId, polygonsVersion]);
+  }, [polygonsImageId, polygonsVersion, polygonsGeneration]);
 
   // Bumped every time fresh segmentation data is reloaded (resegment / WS
   // completion). The editor's polygon-sync effect keys on this so a reload
@@ -338,14 +380,19 @@ const SegmentationEditor = () => {
       // is announced twice, a label change may touch no row of this frame —
       // there is nothing to decide, and a dialog saying the edits cannot be
       // saved would be false.
+      const hasPolygons = (polys?.length ?? 0) > 0;
+      if (frameId && hasPolygons) markListedSegmented(frameId);
       if (hasUnsavedWork() && !discardConfirmed) {
         const held = heldVersionRef.current;
+        // On a frame that held no segmentation, a run that found nothing is no
+        // change either: a save asserts "no polygons", which an empty row meets.
         const unchanged =
           held.imageId === frameId &&
-          (version === null
-            ? held.version === null
+          (held.version === null
+            ? !hasPolygons
             : isSameSegmentationVersion(held.version, version));
         if (!unchanged) {
+          staleVersionRef.current = version ?? null;
           setStaleSaveImageId(frameId ?? null);
         }
         return;
@@ -363,7 +410,12 @@ const SegmentationEditor = () => {
         prev !== null && prev === currentImageIdRef.current ? null : prev
       );
     },
-    [setSegmentationPolygons, currentImageIdRef, hasUnsavedWork]
+    [
+      setSegmentationPolygons,
+      currentImageIdRef,
+      hasUnsavedWork,
+      markListedSegmented,
+    ]
   );
 
   // Use custom hook for segmentation reload logic
@@ -376,6 +428,18 @@ const SegmentationEditor = () => {
       getWriteEpoch,
       maxRetries: 2,
     });
+
+  // The canvas may not show what the server has: read the frame on screen
+  // again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and asks
+  // only if the frame really differs. (A ref: the caller's closure can belong
+  // to a frame the user has left.)
+  const reloadOnScreenRef = useRef(reloadSegmentation);
+  useLayoutEffect(() => {
+    reloadOnScreenRef.current = reloadSegmentation;
+  }, [reloadSegmentation]);
+  const checkFrameOnScreen = useCallback(() => {
+    void reloadOnScreenRef.current();
+  }, []);
 
   // Smart prefetching for adjacent images with cancellation support
   // This ensures smooth navigation without loading all 640 images upfront
@@ -626,6 +690,10 @@ const SegmentationEditor = () => {
   const displayedFrameRewrittenRef = useRef<(frameId: string) => void>(
     () => {}
   );
+  // Same reason: `usePolygonHandlers` takes the editor this one's options build.
+  const renameHiddenKeysRef = useRef<
+    (trackIds: ReadonlyMap<string, string>) => void
+  >(() => {});
 
   // Initialize enhanced editor
   const editor = useEnhancedSegmentationEditor({
@@ -650,7 +718,13 @@ const SegmentationEditor = () => {
     onRequestDeletePolygon: handleRequestDeletePolygon,
     onRequestDeletePolygons: handleRequestDeletePolygons,
     getScribbleCandidates,
-    onSave: async (polygons, targetImageId, targetDimensions, signal) => {
+    onSave: async (
+      polygons,
+      targetImageId,
+      targetDimensions,
+      signal,
+      detached
+    ) => {
       const saveToImageId = targetImageId || imageId;
       if (!projectId || !saveToImageId) {
         // Returning here would RESOLVE, and `handleSave` reads "did not
@@ -735,9 +809,25 @@ const SegmentationEditor = () => {
         // were hydrated from. Sent only for the frame those polygons belong
         // to, and only when known — `undefined` sends none (today's
         // behaviour), `null` asserts "this frame had no segmentation".
-        const expectedUpdatedAt =
-          saveToImageId === polygonsImageId ? polygonsVersion : undefined;
-        const visitAtStart = frameVisitRef.current;
+        // A detached save builds on the one it waited for.
+        const expectedUpdatedAt = detached?.after
+          ? detached.after.updatedAt
+          : saveToImageId === polygonsImageId
+            ? polygonsVersion
+            : undefined;
+        // Until the first load answers, what the server holds is unknown, and
+        // a save without a version would put this canvas over it.
+        if (
+          !detached &&
+          saveToImageId === polygonsImageId &&
+          segmentationPolygons === null &&
+          polygonsVersion === undefined
+        ) {
+          throw new Error('Cannot save a frame that has not loaded yet');
+        }
+        // A detached save is not of the canvas on screen, whichever that is.
+        const visitAtStart = detached ? undefined : frameVisitRef.current;
+        const generationAtStart = polygonsGeneration;
         const cacheEpochAtStart = cacheEpochRef.current;
         let updatedResult: Awaited<
           ReturnType<typeof apiClient.updateSegmentationResults>
@@ -814,25 +904,15 @@ const SegmentationEditor = () => {
             updatedAt: updatedResult.updatedAt,
           });
         }
-        // The loader fetches segmented frames only, going by this listing. A
-        // frame that just got its first polygons must count as one, or the
-        // next visit shows it empty and has what is drawn there refused. (A
-        // frame queued or processing is left to the run that will settle it.)
         if ((updatedResult.polygons?.length ?? 0) > 0) {
-          const unlisted = (img: (typeof projectImages)[number]) =>
-            img.id === saveToImageId &&
-            !['segmented', 'completed', 'queued', 'processing'].includes(
-              img.segmentationStatus ?? ''
-            );
-          updateImages(prev =>
-            prev.some(unlisted)
-              ? prev.map(img =>
-                  unlisted(img)
-                    ? { ...img, segmentationStatus: 'segmented' }
-                    : img
-                )
-              : prev
-          );
+          markListedSegmented(saveToImageId);
+        }
+        // The ids of what is stored now, those minted for this save included.
+        const trackIds = new Map<string, string>();
+        for (const polygon of updatedResult.polygons ?? []) {
+          if (polygon.id && polygon.trackId) {
+            trackIds.set(polygon.id, polygon.trackId);
+          }
         }
         // Only update UI state if the saved frame is STILL the one on screen,
         // in the SAME visit: `imageId` here is this render's value, a save can
@@ -844,29 +924,44 @@ const SegmentationEditor = () => {
           frameVisitRef.current === visitAtStart
         ) {
           // The server accepted it, so a dialog some reload raised meanwhile
-          // (the edits were still unsaved then) no longer applies.
-          setStaleSaveImageId(prev => (prev === saveToImageId ? null : prev));
-          if (editorRef.current.isCanvasAt(polygons)) {
+          // (the edits were still unsaved then) no longer applies — unless it
+          // is about a state newer than this save. A "Reload frame" the user
+          // clicked there goes with it: what they draw from now on is not what
+          // they agreed to discard.
+          const about = staleVersionRef.current;
+          if (
+            about === undefined ||
+            (about !== null &&
+              !isOlderSegmentationVersion(updatedResult.updatedAt, about))
+          ) {
+            discardConfirmedRef.current = null;
+            setStaleSaveImageId(prev => (prev === saveToImageId ? null : prev));
+          }
+          if (editorRef.current.isCanvasAt(polygons) && !hasOpenGesture()) {
             setSegmentationPolygons(
               updatedResult.polygons || [],
               updatedResult.updatedAt,
               saveToImageId
             );
+          } else if (heldVersionRef.current.generation === generationAtStart) {
+            // Edited (or undone, or changed by a track op) since, or something
+            // is being drawn: re-seeding from what was SENT would drop that.
+            // Take the version only.
+            adoptSavedVersion(
+              saveToImageId,
+              generationAtStart,
+              updatedResult.updatedAt
+            );
           } else {
-            // Edited (or undone, or changed by a track op) since: re-seeding
-            // from what was SENT would drop that. Take the version only.
-            adoptSavedVersion(saveToImageId, updatedResult.updatedAt);
+            // Not edited but REPLACED, by a load that answered meanwhile: this
+            // save's version is not that canvas's.
+            checkFrameOnScreen();
           }
           // The canvas re-seeds from the response only when the polygon
           // count changed; ids the server minted for this save must reach it
           // either way (see `adoptTrackIds`).
-          const minted = new Map<string, string>();
-          for (const polygon of updatedResult.polygons ?? []) {
-            if (polygon.id && polygon.trackId) {
-              minted.set(polygon.id, polygon.trackId);
-            }
-          }
-          editorRef.current.adoptTrackIds(minted);
+          renameHiddenKeysRef.current(trackIds);
+          editorRef.current.adoptTrackIds(trackIds);
           // Say so when the save went further than this frame — the whole
           // point of the feature is that no action was needed, which without
           // feedback is indistinguishable from nothing having happened.
@@ -904,6 +999,7 @@ const SegmentationEditor = () => {
           }
           logger.debug('Saved a frame the user has since left:', saveToImageId);
         }
+        return { updatedAt: updatedResult.updatedAt, trackIds };
       } catch (error) {
         // Do NOT swallow. `handleSave` infers "persisted" from "this promise
         // did not reject", and the leave prompt navigates away on that answer
@@ -934,8 +1030,8 @@ const SegmentationEditor = () => {
   // starts or ends: without this one event re-loaded the frame every ~0.55 s
   // for as long as it stayed open, replacing whatever had been edited since
   // the previous round (measured 2026-12-01: 14 requests in 8 s).
-  // `done` — its reload has finished; until then leaving the frame, which
-  // cancels that reload, gives the event back for the next visit.
+  // `done` — its reload has landed; until then leaving the frame, which cancels
+  // that reload and its retries, gives the event back for the next visit.
   const handledUpdateRef = useRef<{
     update: typeof debouncedLastUpdate;
     done: boolean;
@@ -990,12 +1086,10 @@ const SegmentationEditor = () => {
         return;
       }
       // Never rejects: it retries, reports the failure and answers `false`.
-      // A failure on the frame still open counts as done — retrying it here as
+      // The event stays handled for this visit either way; retrying it here as
       // well is what made the loop endless.
-      void reloadSegmentation().then(() => {
-        if (imageId === currentImageIdRef.current) {
-          handled.done = true;
-        }
+      void reloadSegmentation().then(landed => {
+        handled.done = landed;
       });
     }, 500);
   }, [
@@ -1103,6 +1197,7 @@ const SegmentationEditor = () => {
   // as a parameter.
   const {
     hiddenPolygonIds,
+    renameHiddenKeys,
     hoveredPolygonId,
     setHoveredPolygonId,
     handleTogglePolygonVisibility,
@@ -1121,6 +1216,9 @@ const SegmentationEditor = () => {
     clearMultiSelect,
     selectAllMultiSelect,
   } = usePolygonHandlers({ editor, imageId });
+  useLayoutEffect(() => {
+    renameHiddenKeysRef.current = renameHiddenKeys;
+  }, [renameHiddenKeys]);
 
   // Type-label palette (SSOT for the class name + colour) and the canvas
   // colour mode (instance hash vs semantic/by-label).
@@ -1607,6 +1705,7 @@ const SegmentationEditor = () => {
         return;
       }
       if (hasUnsavedWork()) {
+        staleVersionRef.current = null;
         setStaleSaveImageId(imageId);
         return;
       }
@@ -1617,19 +1716,6 @@ const SegmentationEditor = () => {
   useLayoutEffect(() => {
     displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
   }, [handleDisplayedFrameRewritten]);
-
-  // A track op answered after the canvas it was made on was gone, and mirrored
-  // nothing there. Whatever is on screen now may be from before it: read the
-  // frame again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and
-  // asks only if the frame really differs. (A ref: the caller's closure can
-  // belong to the frame the user has left.)
-  const reloadOnScreenRef = useRef(reloadSegmentation);
-  useLayoutEffect(() => {
-    reloadOnScreenRef.current = reloadSegmentation;
-  }, [reloadSegmentation]);
-  const checkFrameOnScreen = useCallback(() => {
-    void reloadOnScreenRef.current();
-  }, []);
 
   // Right-click "Propagate to following frames": stamp this microtubule's
   // current shape into every later frame of the video.
@@ -1747,6 +1833,7 @@ const SegmentationEditor = () => {
           result.trackId &&
           result.trackId !== source.trackId
         ) {
+          renameHiddenKeys(new Map([[polygonId, result.trackId]]));
           handleUpdatePolygonField(polygonId, { trackId: result.trackId });
         }
         if (result.framesChanged === 0) {
@@ -1779,6 +1866,7 @@ const SegmentationEditor = () => {
       videoContainerId,
       currentFrameIndex,
       commitBeforePropagate,
+      renameHiddenKeys,
       handleUpdatePolygonField,
       evictVideoFrameSegmentationCaches,
       markFollowingFramesSegmented,
@@ -2269,6 +2357,7 @@ const SegmentationEditor = () => {
           .map(s => [s.src.id, s.trackId])
       );
       if (minted.size === 0) return;
+      renameHiddenKeys(minted);
       editorRef.current.updatePolygons(
         editorRef.current
           .getPolygons()
@@ -2368,6 +2457,7 @@ const SegmentationEditor = () => {
     commitBeforePropagate,
     evictVideoFrameSegmentationCaches,
     markFollowingFramesSegmented,
+    renameHiddenKeys,
     clearMultiSelect,
     t,
   ]);

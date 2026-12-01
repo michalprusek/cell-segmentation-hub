@@ -718,10 +718,22 @@ describe('useSegmentationLoader', () => {
     const { result } = renderHook(() => useSegmentationLoader(params));
     await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
 
-    act(() => result.current.adoptSavedVersion('img-2', 'X'));
+    act(() =>
+      result.current.adoptSavedVersion(
+        'img-2',
+        result.current.polygonsGeneration,
+        'X'
+      )
+    );
     expect(result.current.polygonsVersion).toBe('A');
 
-    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    act(() =>
+      result.current.adoptSavedVersion(
+        'img-1',
+        result.current.polygonsGeneration,
+        'A1'
+      )
+    );
     expect(result.current.polygonsVersion).toBe('A1');
     expect(result.current.segmentationPolygons).toBe(POLY_A);
   });
@@ -747,7 +759,13 @@ describe('useSegmentationLoader', () => {
     });
     expect(result.current.polygonsVersion).toBe('A');
 
-    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    act(() =>
+      result.current.adoptSavedVersion(
+        'img-1',
+        result.current.polygonsGeneration,
+        'A1'
+      )
+    );
     expect(result.current.polygonsVersion).toBe('A3');
   });
 
@@ -774,7 +792,13 @@ describe('useSegmentationLoader', () => {
       await waitFor(() => expect(result.current.polygonsImageId).toBe(id));
     }
 
-    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    act(() =>
+      result.current.adoptSavedVersion(
+        'img-1',
+        result.current.polygonsGeneration,
+        'A1'
+      )
+    );
     expect(result.current.polygonsVersion).toBe('A1');
   });
 
@@ -791,7 +815,13 @@ describe('useSegmentationLoader', () => {
       })
     );
     act(() => result.current.setSegmentationPolygons([], 'A0', 'img-1'));
-    act(() => result.current.adoptSavedVersion('img-1', 'A1'));
+    act(() =>
+      result.current.adoptSavedVersion(
+        'img-1',
+        result.current.polygonsGeneration,
+        'A1'
+      )
+    );
     expect(result.current.polygonsVersion).toBe('A1');
   });
 
@@ -808,5 +838,53 @@ describe('useSegmentationLoader', () => {
     await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
     await act(async () => {});
     expect(mockSetCached).not.toHaveBeenCalled();
+  });
+
+  // Every replacement of the polygons is a new generation; moving the version
+  // alone is not. A save's version belongs to the generation it was sent from.
+  it('adoptSavedVersion ignores a canvas that was replaced since', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const segmented = makeParams();
+    let params: any = segmented;
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+    const sentFrom = result.current.polygonsGeneration;
+
+    act(() =>
+      result.current.adoptPolygonsVersion({
+        imageId: 'img-1',
+        before: 'A',
+        after: 'A0',
+      })
+    );
+    expect(result.current.polygonsGeneration).toBe(sentFrom);
+
+    params = { ...segmented, selectedImage: statusOf('queued') };
+    rerender();
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+    expect(result.current.polygonsGeneration).not.toBe(sentFrom);
+    act(() => result.current.adoptSavedVersion('img-1', sentFrom, 'A1'));
+    expect(result.current.polygonsVersion).toBeNull();
+  });
+
+  it.each([
+    [
+      'a save or reload',
+      (r: any) => r.setSegmentationPolygons([], 'A', 'img-1'),
+    ],
+    [
+      'polygons that only look the same',
+      (r: any) => r.setSegmentationPolygons([...POLY_A], 'A', 'img-1'),
+    ],
+  ])('%s starts a new generation', async (_what, replace) => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A'));
+    const before = result.current.polygonsGeneration;
+    act(() => replace(result.current));
+    expect(result.current.polygonsGeneration).not.toBe(before);
   });
 });
