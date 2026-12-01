@@ -706,6 +706,50 @@ describe('propagateTracksToImages', () => {
       expect(copiesIn('a')).toEqual([['mt_v1', 'track_1', 'mt_v0']]);
     });
 
+    // Two of them on one track: the names there could be either's.
+    it('two microtubules the tracker has joined stay apart', async () => {
+      segs.push(
+        seg('v0', [native('mt_x', 'twice'), native('mt_y', 'twice', 50)]),
+        seg('v1', [native('mt_z', 'twice', 99)])
+      );
+      const both = (dx: number) =>
+        service.propagateTracksToImages(
+          'v0',
+          ['a'],
+          ['mt_x', 'mt_y'].map((key, i) => ({
+            keys: [key],
+            points: [
+              { x: dx + 100 * i, y: 0 },
+              { x: dx + 100 * i + 5, y: 5 },
+            ],
+          })),
+          'user'
+        );
+      await both(0);
+      await both(1);
+      expect(copiesIn('a')).toEqual([['mt_x'], ['mt_y']]);
+      expect(
+        polygonsOf('a').map(p => (p.points as Array<{ x: number }>)[0]!.x)
+      ).toEqual([1, 101]);
+    });
+
+    it('a name that another of them was sent with is that one’s', async () => {
+      segs.push(
+        seg('v0', [native('mt_x', 'track_x')]),
+        seg('v1', [native('mt_y', 'track_x', 9)])
+      );
+      await service.propagateTracksToImages(
+        'v0',
+        ['a'],
+        [
+          { keys: ['track_x'], points: MT_A.points },
+          { keys: ['mt_y'], points: MT_B.points },
+        ],
+        'user'
+      );
+      expect(copiesIn('a')).toEqual([['track_x'], ['mt_y']]);
+    });
+
     it('another microtubule of the video is not taken for it', async () => {
       frames('track_1');
       await from('v0', ['a'], ['mt_v0', 'track_1']);
@@ -718,9 +762,8 @@ describe('propagateTracksToImages', () => {
 
     it('reads no other frames for a picture, or for a video of one frame', async () => {
       await run(['a']);
-      expect(
-        db.image.findMany.mock.calls.filter(([q]) => q.where.parentVideoId)
-      ).toEqual([]);
+      // The targets, then what `a` holds.
+      expect(db.image.findMany).toHaveBeenCalledTimes(2);
       segs.push(seg('o0', [native('mt_o', 'track_o')]));
       await from('o0', ['a'], ['mt_o', 'track_o']);
       expect(copiesIn('a')[2]).toEqual(['mt_o', 'track_o']);

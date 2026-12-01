@@ -4172,21 +4172,20 @@ export class SegmentationService {
     source: { id: string; parentVideoId: string | null },
     polylines: CopiedPolyline[]
   ): Promise<string[][]> {
-    const none = polylines.map(() => [] as string[]);
+    const known = polylines.map(() => new Set<string>());
     if (!source.parentVideoId) {
-      return none;
+      return known.map(() => []);
     }
     const frames = await this.prisma.image.findMany({
       where: { parentVideoId: source.parentVideoId },
       select: { segmentation: { select: { polygons: true } } },
       orderBy: { frameIndex: 'asc' },
     });
-    if (frames.length < 2) {
-      return none;
-    }
     const byKey = indexKeys(polylines.map(({ keys }) => keys));
-    const ids: Array<{ index: number | undefined; track: string; id: unknown }> =
-      [];
+    const named: Array<{ track: string; id: string }> = [];
+    // Whose track it is. None's, if two of the microtubules are on it (the tracker
+    // has joined them): the names on it could be either's.
+    const ofTrack = new Map<string, number | null>();
     for (const [n, { segmentation }] of frames.entries()) {
       await breathe(n);
       if (!segmentation) {
@@ -4194,36 +4193,27 @@ export class SegmentationService {
       }
       for (const p of parsePolygonsForWrite(segmentation.polygons).polygons) {
         const { trackId, instanceId } = p as Record<string, unknown>;
-        if (nonEmpty(trackId)) {
-          ids.push({
-            index: copyIndex(p, byKey) ?? originalIndex(p, byKey),
-            track: trackId,
-            id: instanceId,
-          });
+        if (!nonEmpty(trackId) || !nonEmpty(instanceId)) {
+          continue;
+        }
+        named.push({ track: trackId, id: instanceId });
+        const i = originalIndex(p, byKey);
+        if (i !== undefined) {
+          const whose = ofTrack.get(trackId);
+          ofTrack.set(
+            trackId,
+            whose === undefined || whose === i ? i : null
+          );
         }
       }
     }
-    const byTrack = new Map<string, number>();
-    for (const { index, track } of ids) {
-      if (index !== undefined && !byTrack.has(track)) {
-        byTrack.set(track, index);
+    for (const { track, id } of named) {
+      const i = ofTrack.get(track);
+      if (typeof i === 'number' && (byKey.get(id) ?? i) === i) {
+        known[i]?.add(id);
       }
     }
-    const instances = none.map(() => new Set<string>());
-    const tracks = none.map(() => new Set<string>());
-    for (const { track, id } of ids) {
-      const i = byTrack.get(track);
-      if (i !== undefined) {
-        tracks[i]?.add(track);
-        if (nonEmpty(id)) {
-          instances[i]?.add(id);
-        }
-      }
-    }
-    return none.map((_, i) => [
-      ...(instances[i] ?? []),
-      ...(tracks[i] ?? []),
-    ]);
+    return known.map(names => [...names]);
   }
 
   /** One target of `propagateTracksToImages`; never throws. A lost race is tried

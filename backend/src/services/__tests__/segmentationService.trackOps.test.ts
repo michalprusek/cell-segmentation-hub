@@ -752,9 +752,12 @@ describe('SegmentationService track ops (orchestration)', () => {
         ).toBeUndefined();
       });
 
-      it('is told by the stored frame, not by the client', async () => {
+      it.each([
+        ['which says it is none', [stored()]],
+        ['which does not hold it', [line('x')]],
+      ])('is told by the stored frame, not by the client: %s', async (_name, held) => {
         prismaMock.image.findFirst.mockResolvedValue({
-          segmentation: seg('0', [stored()]),
+          segmentation: seg('0', held),
         });
         prismaMock.image.findMany.mockResolvedValue([
           { id: 'f1', segmentation: seg('1', []) },
