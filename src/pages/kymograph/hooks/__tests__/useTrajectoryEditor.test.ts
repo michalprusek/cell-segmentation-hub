@@ -223,17 +223,46 @@ describe('history', () => {
   });
 
   it('seq is never reused', () => {
-    let s = loaded(MOVE, UNDO, MOVE2);
-    const seen = s.history.map(h => h.seq);
-    seen.push(seqOf(loaded(MOVE))); // the snapshot MOVE2 replaced
-    s = run(s, LOAD);
-    expect(s.history).toHaveLength(1);
-    expect(seqOf(s)).toBeGreaterThan(Math.max(...seen));
-    expect(selectIsDirty(s)).toBe(false);
-    expect(s.loadedSeq).toBe(seqOf(s));
-    // A dropped redo branch does not give its number away either.
-    const replaced = loaded(MOVE, UNDO, MOVE2);
-    expect(seqOf(replaced)).toBeGreaterThan(seqOf(loaded(MOVE)));
+    const REPLACE: TrajectoryEditorAction = {
+      type: 'replaceAll',
+      trajectories: [A],
+      detection: DET2,
+    };
+    const named = new Map<number, unknown>();
+    let s = initialTrajectoryEditorState;
+    for (const action of [
+      LOAD,
+      MOVE,
+      MOVE2,
+      UNDO,
+      UNDO,
+      // Both dropped snapshots keep their numbers.
+      MOVE,
+      MOVE2,
+      MOVE,
+      LOAD,
+      MOVE,
+      REPLACE,
+      UNDO,
+      draftPoint(40, 5),
+      draftPoint(45, 9),
+      FINISH,
+      LOAD,
+    ]) {
+      const earlier = Math.max(-1, ...named.keys());
+      s = run(s, action);
+      for (const snapshot of s.history) {
+        if (!named.has(snapshot.seq)) named.set(snapshot.seq, snapshot);
+        expect(named.get(snapshot.seq)).toBe(snapshot);
+      }
+      if (action.type === 'load') {
+        expect(seqOf(s)).toBeGreaterThan(earlier);
+        expect(s.loadedSeq).toBe(seqOf(s));
+        expect(selectIsDirty(s)).toBe(false);
+      }
+    }
+    // Three loads, eight edits.
+    expect(named.size).toBe(11);
   });
 
   it('is pure', () => {
