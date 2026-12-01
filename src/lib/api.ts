@@ -182,7 +182,40 @@ export interface SegmentationPolygon {
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *  Neurite projects only; registered in OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
+  /** A microtubule copied here from another image: the `instanceId` of what it is
+   *  a copy of. The server writes it; a save only has to carry it back. */
+  copyOf?: string;
 }
+
+/** What a propagate to other images can do to one of them (see the server's
+ *  `PropagateTargetResult`). */
+const PROPAGATE_OUTCOMES = [
+  'changed',
+  'unchanged',
+  'original',
+  'segmented',
+  'size_differs',
+  'missing',
+  'busy',
+  'unreadable',
+  'conflict',
+  'failed',
+] as const;
+
+export interface PropagateTargetResult {
+  targetId: string;
+  outcome: (typeof PROPAGATE_OUTCOMES)[number];
+  /** The rows that hold the microtubules now, written or already: the picture
+   *  itself, or the frames of a video. */
+  imageIds: string[];
+  /** Frames of a video left alone (another size, or unreadable). */
+  skippedFrames: number;
+  /** Microtubules left alone, because this is where they come from. */
+  skippedOriginals: number;
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
 /** What a track op did to the frame the editor shows: the server version it
  *  read and the one it wrote (ISO strings). The editor adopts `after` as its
@@ -2217,6 +2250,65 @@ class ApiClient {
         framesChanged: r.framesChanged as number,
         framesUnchanged: r.framesUnchanged as number,
         framesSkipped: r.framesSkipped as number,
+      };
+    });
+  }
+
+  /**
+   * Copy microtubules into OTHER images of the project (pictures, or videos:
+   * every frame), for files that are not frames of one video. Each says what its
+   * copies are copies of, so the same request sent twice changes its own copies
+   * instead of adding a second set. `emptyTargetIds` are the targets the caller believes
+   * hold no segmentation: one that does by now is left alone.
+   *
+   * Exactly one well-formed result per target, or an error: the caller tells the
+   * user which images took them, and a missing entry would read as "all of them".
+   */
+  async propagateTracksToImages(
+    imageId: string,
+    targetIds: string[],
+    polylines: Array<{
+      /** What its copies are copies of. */
+      key: string;
+      name?: string | null;
+      mtType?: string | null;
+      points: Array<{ x: number; y: number }>;
+    }>,
+    emptyTargetIds: string[] = []
+  ): Promise<PropagateTargetResult[]> {
+    const response = await this.instance.post(
+      `/segmentation/images/${imageId}/tracks/propagate-to-images`,
+      { targetIds, polylines, emptyTargetIds }
+    );
+    const mismatch = () =>
+      new Error('Propagate reply does not match the request');
+    const targets = this.extractData(response)?.targets;
+    // As the server sees them: each once, whatever the letter case.
+    const expected = new Set(targetIds.map(id => id.toLowerCase()));
+    if (!Array.isArray(targets) || targets.length !== expected.size) {
+      throw mismatch();
+    }
+    return targets.map(target => {
+      // (`delete`: an id answered twice leaves another one without an answer.)
+      if (
+        !expected.delete(target?.targetId) ||
+        !PROPAGATE_OUTCOMES.includes(target.outcome) ||
+        !Array.isArray(target.imageIds) ||
+        !target.imageIds.every((id: unknown) => typeof id === 'string') ||
+        !isCount(target.skippedFrames) ||
+        !isCount(target.skippedOriginals) ||
+        // Without a row there is nothing it could be true of.
+        (['changed', 'unchanged'].includes(target.outcome) &&
+          target.imageIds.length === 0)
+      ) {
+        throw mismatch();
+      }
+      return {
+        targetId: target.targetId,
+        outcome: target.outcome,
+        imageIds: target.imageIds,
+        skippedFrames: target.skippedFrames,
+        skippedOriginals: target.skippedOriginals,
       };
     });
   }

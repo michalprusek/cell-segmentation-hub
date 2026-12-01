@@ -71,6 +71,8 @@ interface CanvasPolygonProps {
   multiSelectCount?: number;
   /** Propagate all multi-selected microtubules to the following frames. */
   onPropagateSelected?: () => void;
+  /** Propagate this microtubule, or the multi-selection, to other images. */
+  onPropagateToImages?: (polygonId: string) => void;
   /** Bulk delete of the multi-selection (whole track / current frame) and
    *  whether any of it is tracked. Forwarded straight to the context menu. */
   onDeleteSelected?: () => void;
@@ -153,6 +155,7 @@ const CanvasPolygon = React.memo(
     isMultiSelected = false,
     multiSelectCount = 0,
     onPropagateSelected,
+    onPropagateToImages,
     onDeleteSelected,
     onDeleteSelectedFromFrame,
     selectedHasTrack,
@@ -576,6 +579,10 @@ const CanvasPolygon = React.memo(
       () => onPropagateTrack?.(id),
       [onPropagateTrack, id]
     );
+    const handlePropagateToImages = useCallback(
+      () => onPropagateToImages?.(id),
+      [onPropagateToImages, id]
+    );
     const handleMouseEnter = useCallback(() => onHover?.(id), [onHover, id]);
     const handleMouseLeave = useCallback(() => onHover?.(null), [onHover]);
 
@@ -650,6 +657,11 @@ const CanvasPolygon = React.memo(
           isPolyline && onPropagateTrack ? handlePropagate : undefined
         }
         onPropagateSelected={isPolyline ? onPropagateSelected : undefined}
+        onPropagateToImages={
+          isPolyline && onPropagateToImages
+            ? handlePropagateToImages
+            : undefined
+        }
         onDeleteSelected={isPolyline ? onDeleteSelected : undefined}
         onDeleteSelectedFromFrame={
           isPolyline ? onDeleteSelectedFromFrame : undefined
@@ -972,6 +984,7 @@ const CanvasPolygon = React.memo(
       prevProps.isMultiSelected === nextProps.isMultiSelected &&
       prevProps.multiSelectCount === nextProps.multiSelectCount &&
       prevProps.onPropagateSelected === nextProps.onPropagateSelected &&
+      prevProps.onPropagateToImages === nextProps.onPropagateToImages &&
       prevProps.onDeleteSelected === nextProps.onDeleteSelected &&
       prevProps.onDeleteSelectedFromFrame ===
         nextProps.onDeleteSelectedFromFrame &&

@@ -22,6 +22,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 // ─── Mocks (declared before the source import) ───────────────────────────────
 
@@ -983,34 +984,146 @@ describe('ImageService — deleteBatch', () => {
     expect(storageMock.delete).toHaveBeenCalledWith('uploads/thumb.jpg');
   });
 
-  it('collects failedIds when the transactional delete throws mid-batch', async () => {
-    prismaMock.image.findMany.mockResolvedValueOnce([
+  describe('a row that cannot be deleted', () => {
+    const images = () => [
       makeImage({ id: 'img-ok', originalPath: 'p/ok.png', thumbnailPath: null }),
       makeImage({ id: 'img-fail', originalPath: 'p/fail.png', thumbnailPath: null }),
-    ]);
-    const txDelete = vi
-      .fn()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('FK constraint'));
-    prismaMock.$transaction.mockImplementationOnce((cb: never) =>
-      (cb as (tx: unknown) => Promise<unknown>)({
-        image: {
-          delete: txDelete,
-          count: vi.fn().mockResolvedValue(1),
-          findFirst: vi.fn().mockResolvedValue(null),
-        },
-      })
+    ];
+    const gone = () =>
+      new Prisma.PrismaClientKnownRequestError('Record not found', {
+        code: 'P2025',
+        clientVersion: 'test',
+      });
+    // What Prisma 5 makes of a deadlock: no code, only Postgres' own in the text.
+    const deadlock = () =>
+      new Prisma.PrismaClientUnknownRequestError(
+        'ConnectorError(QueryError(PostgresError { code: "40P01", message: "deadlock detected" }))',
+        { clientVersion: 'test' }
+      );
+    /** Like Postgres: after an error of its own nothing in the transaction counts,
+     *  and the COMMIT is a ROLLBACK that does not say so. */
+    const attempts = (...deletes: Array<Array<Error | null>>) => {
+      const txDelete = vi.fn();
+      for (const errors of deletes) {
+        prismaMock.$transaction.mockImplementationOnce((cb: never) => {
+          txDelete.mockReset();
+          for (const error of errors) {
+            if (error) txDelete.mockRejectedValueOnce(error);
+            else txDelete.mockResolvedValueOnce(undefined);
+          }
+          return (cb as (tx: unknown) => Promise<unknown>)({
+            image: {
+              delete: txDelete,
+              count: vi.fn().mockResolvedValue(1),
+              findFirst: vi.fn().mockResolvedValue(null),
+            },
+          });
+        });
+      }
+    };
+    const run = () =>
+      service.deleteBatch(['img-ok', 'img-fail'], 'user-1', 'proj-1');
+
+    beforeEach(() => {
+      prismaMock.$transaction.mockReset();
+      prismaMock.image.findMany.mockResolvedValueOnce(images());
+      prismaMock.image.count.mockResolvedValue(1);
+    });
+
+    it('because it was gone already fails alone, and keeps its files', async () => {
+      attempts([null, gone()]);
+      const result = await run();
+      expect(result.deletedCount).toBe(1);
+      expect(result.failedIds).toEqual(['img-fail']);
+      expect(result.errors).toHaveLength(1);
+      expect(storageMock.delete).toHaveBeenCalledWith('p/ok.png');
+      expect(storageMock.delete).not.toHaveBeenCalledWith('p/fail.png');
+    });
+
+    // Going on, 'img-ok' was counted as deleted, the transaction rolled back, and
+    // the original was removed: 22 rows of 149 without their file (2026-12-01).
+    it.each<[string, Error]>([
+      ['an unknown one', new Error('FK constraint')],
+      [
+        'one Prisma has a code for',
+        new Prisma.PrismaClientKnownRequestError('FK constraint', {
+          code: 'P2003',
+          clientVersion: 'test',
+        }),
+      ],
+    ])(
+      'for any other reason (%s) ends the batch, and no file is touched',
+      async (_name, error) => {
+        attempts([null, error]);
+        await expect(run()).rejects.toThrow('FK constraint');
+        expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+        expect(storageMock.delete).not.toHaveBeenCalled();
+        expect(allRmCalls()).toEqual([]);
+      }
     );
-    prismaMock.image.count.mockResolvedValue(1);
 
-    const result = await service.deleteBatch(['img-ok', 'img-fail'], 'user-1', 'proj-1');
+    it('in a deadlock is deleted the next time, each counted and removed once', async () => {
+      attempts([null, deadlock()], [null, null]);
+      const result = await run();
+      expect(result).toEqual({ deletedCount: 2, failedIds: [], errors: [] });
+      expect(storageMock.delete.mock.calls.map(c => c[0]).sort()).toEqual([
+        'p/fail.png',
+        'p/ok.png',
+      ]);
+    });
 
-    expect(result.deletedCount).toBe(1);
-    expect(result.failedIds).toContain('img-fail');
-    expect(result.errors.length).toBeGreaterThan(0);
-    // The row that could not be deleted keeps its files.
-    expect(storageMock.delete).toHaveBeenCalledWith('p/ok.png');
-    expect(storageMock.delete).not.toHaveBeenCalledWith('p/fail.png');
+    it('what was gone in the attempt before is not told twice', async () => {
+      attempts([gone(), deadlock()], [gone(), null]);
+      const result = await run();
+      expect(result.deletedCount).toBe(1);
+      expect(result.failedIds).toEqual(['img-ok']);
+      expect(result.errors).toHaveLength(1);
+    });
+
+    it('in three deadlocks fails as a whole', async () => {
+      attempts([deadlock()], [deadlock()], [null, deadlock()]);
+      await expect(run()).rejects.toThrow('40P01');
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(3);
+      expect(storageMock.delete).not.toHaveBeenCalled();
+    });
+
+    it('ends the batch also when it is the emptied container', async () => {
+      prismaMock.image.findMany.mockReset();
+      prismaMock.image.findMany.mockResolvedValueOnce([
+        makeImage({ id: 'frame', parentVideoId: 'vid', originalPath: 'p/f.png', thumbnailPath: null }),
+      ]);
+      const txDelete = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('aborted'));
+      prismaMock.$transaction.mockImplementationOnce((cb: never) =>
+        (cb as (tx: unknown) => Promise<unknown>)({
+          image: {
+            delete: txDelete,
+            count: vi.fn().mockResolvedValue(0),
+            findFirst: vi.fn().mockResolvedValue({
+              id: 'vid',
+              name: 'v',
+              originalPath: 'p/v.nd2',
+              thumbnailPath: null,
+              isVideoContainer: true,
+            }),
+          },
+        })
+      );
+      await expect(
+        service.deleteBatch(['frame'], 'user-1', 'proj-1')
+      ).rejects.toThrow('aborted');
+      expect(storageMock.delete).not.toHaveBeenCalled();
+    });
+
+    it('waits longer than five seconds for who holds it', async () => {
+      attempts([null, null]);
+      await run();
+      expect(prismaMock.$transaction.mock.calls[0]![1]).toMatchObject({
+        timeout: 60_000,
+      });
+    });
   });
 
   it('does not throw when the WebSocket service is unavailable', async () => {

@@ -30,6 +30,9 @@ import { SegmentChannelDialog } from '@/components/project/SegmentChannelDialog'
 import DeleteTrackScopeDialog, {
   type DeleteTrackScopeDialogProps,
 } from './DeleteTrackScopeDialog';
+import PropagateToImagesDialog, {
+  type PropagateToImagesDialogProps,
+} from './PropagateToImagesDialog';
 import CanvasPolygon from './canvas/CanvasPolygon';
 import CanvasSvgFilters from './canvas/CanvasSvgFilters';
 import ModeInstructions from './canvas/ModeInstructions';
@@ -148,12 +151,18 @@ export interface SegmentationEditorLayoutProps {
    *  gesture (Delete key, sidebar trash) and by the delete scribble, which
    *  asks once for every tracked microtubule it touched. */
   deleteScopeDialog: Omit<DeleteTrackScopeDialogProps, 'frameCount'>;
-  /** Canvas right-click: propagate this MT into all following frames. */
-  handlePropagateTrack: (polygonId: string) => void;
+  /** Canvas right-click: propagate this MT into all following frames.
+   *  Undefined where no frame can follow. */
+  handlePropagateTrack?: (polygonId: string) => void;
+  /** Canvas right-click: propagate this MT, or the multi-selection, to other
+   *  images of the project. Undefined when there are none. */
+  handlePropagateToImages?: (polygonId: string) => void;
+  /** Which images, asked before anything is written. */
+  propagateToImagesDialog: PropagateToImagesDialogProps;
   /** Canvas click: Shift+click multi-selects; plain click single-selects. */
   handleCanvasSelect: (polygonId: string | null, additive?: boolean) => void;
   /** Propagate all Shift-selected microtubules to the following frames. */
-  handlePropagateSelected: () => void;
+  handlePropagateSelected?: () => void;
   /** Bulk delete of the multi-selection — whole track / current frame. */
   handleDeleteSelected: () => void;
   handleDeleteSelectedFromFrame: () => void;
@@ -273,6 +282,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handleSelectPolygon,
   handleDeletePolygonOrTrack,
   handlePropagateTrack,
+  handlePropagateToImages,
+  propagateToImagesDialog,
   handleCanvasSelect,
   handlePropagateSelected,
   handleDeleteSelected,
@@ -531,6 +542,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           isMultiSelected={selectedPolygonIds.has(polygon.id)}
                           multiSelectCount={selectedPolygonIds.size}
                           onPropagateSelected={handlePropagateSelected}
+                          onPropagateToImages={handlePropagateToImages}
                           onDeleteSelected={handleDeleteSelected}
                           // Same video-only gate as the single delete below.
                           onDeleteSelectedFromFrame={
@@ -897,6 +909,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
         {...deleteScopeDialog}
         frameCount={video.container?.frameCount}
       />
+
+      <PropagateToImagesDialog {...propagateToImagesDialog} />
     </ImageDisplayProvider>
   );
 };

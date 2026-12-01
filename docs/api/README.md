@@ -285,6 +285,32 @@ without one the server mints `mt_<8 hex>`. Coordinates must be finite JSON
 numbers (on both endpoints) — a numeric string is refused. The editor's "Propagate selected
 microtubules" uses the batch.
 
+`POST /api/segmentation/images/:imageId/tracks/propagate-to-images` (body
+`{ targetIds, polylines, emptyTargetIds? }`, 1–2000 targets and polylines) copies
+microtubules into other images of the same project. A target is a picture or a
+video CONTAINER, of which every frame is considered; a single frame, the source
+itself, its own video, or two polylines with the same key are refused with 400
+before anything is written. A polyline is `{ key, points, name?, mtType? }`: `key` (1–200
+characters) is what its copies are copies of, the `instanceId` of the original. It is
+stored on the copy as `copyOf`, beside ids of its own, and is how a repeated request
+finds it. A
+missing or null `name` or `mtType` is taken off an earlier copy. `emptyTargetIds`
+names the targets the caller believes hold no segmentation; one that holds anything
+but these copies by now is left alone. The answer is `{ targets }`, one entry per
+distinct target (ids in lower case), each written on its own:
+
+| Field              | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `targetId`         | The target this is about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `outcome`          | `changed`; `unchanged` (it already held exactly these); `original` (the microtubules come from there, all of them); `segmented` (named as empty, and it is not); `size_differs` (not the source's width and height, or either unknown); `busy` (a segmentation is waiting or running, also one cancelled in the last 15 minutes while it ran); `unreadable` (stored polygons cannot be parsed); `missing` (not, or no longer, an image of the project); `conflict` (somebody else kept writing it); `failed`. Only `changed` wrote anything |
+| `imageIds`         | The rows that hold the copies now, written or already: the picture itself, or the frames of a video                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `skippedFrames`    | Frames of the target left alone because of their size or unreadable polygons                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `skippedOriginals` | Polylines left alone because the target holds the microtubule itself                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+Both forward endpoints write compare-and-set as well: a frame that moved since it
+was read has the propagate start over, three times at most, then 409
+`SEGMENTATION_STALE`.
+
 ## Queue
 
 | Method | Path                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
