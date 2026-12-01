@@ -1932,6 +1932,75 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(onSave).toHaveBeenCalledTimes(1);
     });
 
+    // "Save and leave" navigates on `true`. An edit that gets in while its save
+    // is on the way (a keyboard shortcut behind the dialog) must go along.
+    it('saveUntilStored saves again what changed meanwhile', async () => {
+      const { result, edit, answer, onSave } = setup();
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      edit(C);
+      await answer(0);
+      expect(settled.value).toBeUndefined();
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1][0]).toEqual([C]);
+      await answer(1);
+      expect(settled.value).toBe(true);
+    });
+
+    it('saveUntilStored fails with the save', async () => {
+      const { result, edit, fail, onSave } = setup();
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      await fail(0, new Error('500'));
+      expect(settled.value).toBe(false);
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    it('saveUntilStored has nothing to do on a clean frame, also one loaded again', async () => {
+      const { result, rerender, onSave } = setup();
+      await act(async () => {
+        expect(await result.current.saveUntilStored()).toBe(true);
+      });
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      await act(async () => {
+        expect(await result.current.saveUntilStored()).toBe(true);
+      });
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('saveUntilStored gives up on a canvas that will not hold still', async () => {
+      const { result, edit, onSave } = setup();
+      onSave.mockImplementation(async () => {
+        result.current.updatePolygons([makePolygon('p1', { name: 'again' })]);
+      });
+      edit(B);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void result.current.saveUntilStored().then(v => {
+          settled.value = v;
+        });
+      });
+      // One act per round: a waiting save runs after the render between them.
+      for (let i = 0; i < 6; i++) await act(async () => {});
+      expect(settled.value).toBe(false);
+      expect(onSave).toHaveBeenCalledTimes(3);
+    });
+
     it('a waiting save ends unsaved when the editor closes', async () => {
       const { unmount, edit, press, onSave } = setup();
       edit(B);

@@ -169,6 +169,17 @@ const SegmentationEditor = () => {
     height: 600,
   });
 
+  // This editor's own writes to the server, counted as they land: saves, and
+  // the track operations that rewrite frames of the video (each of those ends
+  // in `evictVideoFrameSegmentationCaches`). A read that one of them overlapped
+  // may predate it. A save compares only the second, the OTHER writers.
+  const savesLandedRef = useRef(0);
+  const cacheEpochRef = useRef(0);
+  const getWriteEpoch = useCallback(
+    () => savesLandedRef.current + cacheEpochRef.current,
+    []
+  );
+
   // The frame whose canvas holds unsaved work. Written after each commit, once
   // the editor exists (see `hasUnsavedWork`); the loader reads it.
   const unsavedFrameRef = useRef<string | undefined>(undefined);
@@ -195,6 +206,7 @@ const SegmentationEditor = () => {
     t,
     currentImageIdRef,
     unsavedFrameRef,
+    getWriteEpoch,
   });
 
   // The frame whose save the server refused as built on a stale read (409
@@ -361,6 +373,7 @@ const SegmentationEditor = () => {
       imageId,
       onPolygonsLoaded: handleReloadedPolygons,
       onDimensionsUpdated: setImageDimensions,
+      getWriteEpoch,
       maxRetries: 2,
     });
 
@@ -603,10 +616,6 @@ const SegmentationEditor = () => {
   // append a duplicate alongside the copy the save already wrote.
   const lastSaveShareRef = useRef<SaveShareOutcome>(null);
 
-  // Counts the evictions below (`evictVideoFrameSegmentationCaches`): a server
-  // write that changed cached frames. A save compares it across its request.
-  const cacheEpochRef = useRef(0);
-
   const staticShareEffectRef = useRef<
     (savedImageId: string, sharedFrameIds: string[]) => void
   >(() => {});
@@ -754,6 +763,7 @@ const SegmentationEditor = () => {
         // flight (a track op, a propagate): which of the two the server wrote
         // last is not known here, so this response must not enter the cache.
         const cacheMoved = cacheEpochRef.current !== cacheEpochAtStart;
+        savesLandedRef.current += 1;
         // A frame whose segmentation channel is ONE picture stamped onto the
         // whole container (`ChannelMeta.staticSource` — Denisa's single IRM
         // frame glued onto 300 fluorescence timepoints) has no per-frame
@@ -1428,6 +1438,7 @@ const SegmentationEditor = () => {
     onReloaded: handleReloadedPolygons,
     setImageDimensions,
     currentImageIdRef,
+    getWriteEpoch,
   });
   // ─────────────── End resegment chain ───────────────
 

@@ -19,8 +19,14 @@ interface UseSegmentationReloadProps {
     forImageId?: string
   ) => void;
   onDimensionsUpdated?: (dimensions: { width: number; height: number }) => void;
+  /** Counts this editor's own writes to the server as they land. A read that
+   *  one of them overlapped may predate it, and is read again. */
+  getWriteEpoch?: () => number;
   maxRetries?: number;
 }
+
+/** Reads per reload, while writes of this editor keep overlapping them. */
+const MAX_OVERLAPPED_READS = 3;
 
 interface UseSegmentationReloadReturn {
   isReloading: boolean;
@@ -37,6 +43,7 @@ export function useSegmentationReload({
   imageId,
   onPolygonsLoaded,
   onDimensionsUpdated,
+  getWriteEpoch,
   maxRetries = 2,
 }: UseSegmentationReloadProps): UseSegmentationReloadReturn {
   const { t } = useLanguage();
@@ -252,9 +259,17 @@ export function useSegmentationReload({
         abortControllerRef.current = new AbortController();
 
         // Fetch data
-        const data = await fetchSegmentationData(
-          abortControllerRef.current.signal
-        );
+        const { signal } = abortControllerRef.current;
+        let epoch = getWriteEpoch?.();
+        let data = await fetchSegmentationData(signal);
+        for (
+          let reads = 1;
+          data && getWriteEpoch?.() !== epoch && reads < MAX_OVERLAPPED_READS;
+          reads++
+        ) {
+          epoch = getWriteEpoch?.();
+          data = await fetchSegmentationData(signal);
+        }
 
         if (!data) {
           setIsReloading(false);
@@ -301,6 +316,7 @@ export function useSegmentationReload({
       fetchSegmentationData,
       processSegmentationData,
       scheduleRetry,
+      getWriteEpoch,
     ]
   );
 

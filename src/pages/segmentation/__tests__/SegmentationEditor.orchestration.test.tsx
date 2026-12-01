@@ -1127,6 +1127,32 @@ describe('SegmentationEditor onSave contract', () => {
     }
   );
 
+  // What the reads are ordered against (see useSegmentationReload): it moves
+  // when a save of this editor lands, and when a track op has rewritten frames.
+  it('a landed save moves the write epoch the reload hook reads', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    const epoch = () =>
+      (capturedReloadOptions.current as any).getWriteEpoch() as number;
+    const before = epoch();
+    await act(async () => {
+      settle().resolve({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+    expect(epoch()).toBeGreaterThan(before);
+  });
+
+  it('a refused save does not', async () => {
+    const { settle, saving } = await pendingSaveScenario();
+    const epoch = () =>
+      (capturedReloadOptions.current as any).getWriteEpoch() as number;
+    const before = epoch();
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    expect(epoch()).toBe(before);
+  });
+
   // The canvas is seeded from the response when nothing has changed since.
   it('a save whose canvas has not moved is seeded from the response', async () => {
     const { settle, saving } = await pendingSaveScenario();
@@ -2681,9 +2707,15 @@ describe('microtubule type labels', () => {
         undefined
       );
     const saving = save();
+    const epochBeforeOp = (
+      capturedReloadOptions.current as any
+    ).getWriteEpoch() as number;
     await act(async () => {
       fireEvent.click(btn);
     });
+    expect(
+      (capturedReloadOptions.current as any).getWriteEpoch()
+    ).toBeGreaterThan(epochBeforeOp);
     mockSetCached.mockClear();
     evicted.mockClear();
     mockEditor.isCanvasAt.mockReturnValue(false); // the change was stamped here

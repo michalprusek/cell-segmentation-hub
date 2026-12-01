@@ -293,6 +293,8 @@ export const useEnhancedSegmentationEditor = ({
   // `adoptTrackIds` rebuilds snapshots that are, as far as saving goes, the
   // same state. This maps each rebuilt one to the original it stands for.
   const snapshotOriginRef = useRef(new WeakMap<Polygon[], Polygon[]>());
+  // The state the server has: what the canvas was seeded with, or last saved.
+  const storedSnapshotRef = useRef<Polygon[]>(initialPolygons);
   const originOf = useCallback(
     (snapshot: Polygon[]) =>
       snapshotOriginRef.current.get(snapshot) ?? snapshot,
@@ -426,6 +428,7 @@ export const useEnhancedSegmentationEditor = ({
       });
 
       // Update refs
+      storedSnapshotRef.current = framePolygons;
       initialPolygonsRef.current = framePolygons;
       prevReloadNonceRef.current = reloadNonce;
       currentImageIdRef.current = imageId;
@@ -761,6 +764,7 @@ export const useEnhancedSegmentationEditor = ({
       // while the save was in flight is not part of it: the canvas stays
       // unsaved, and the clean position in the history is the sent state's —
       // none (-1) when an edit has overwritten it since.
+      storedSnapshotRef.current = polygons;
       setHasUnsavedChanges(!isCanvasAt(polygons));
       const sent = originOf(polygons);
       setSavedHistoryIndex(
@@ -802,6 +806,20 @@ export const useEnhancedSegmentationEditor = ({
     isCanvasAt,
     originOf,
   ]);
+
+  // For a caller that goes on to leave the page: `handleSave` stores the state
+  // it was called on, and an edit can get in while it is on the way (a keyboard
+  // shortcut behind the dialog). Save again until the server has what is on
+  // screen. Bounded, so a canvas that keeps changing ends as "not saved".
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+  const saveUntilStored = useCallback(async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!(await handleSaveRef.current())) return false;
+      if (isCanvasAt(storedSnapshotRef.current)) return true;
+    }
+    return false;
+  }, [isCanvasAt]);
 
   // A save settled and its result has rendered: run the request(s) that waited
   // for it, as one. A request made on a frame the user has left since ends
@@ -1561,6 +1579,7 @@ export const useEnhancedSegmentationEditor = ({
     adoptTrackIds,
     isCanvasAt,
     deletePolygons,
+    saveUntilStored,
 
     // History operations
     handleUndo,

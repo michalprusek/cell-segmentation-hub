@@ -240,6 +240,30 @@ describe('useResegment', () => {
   // Test the poll mechanism by kicking off runResegment and advancing fake
   // timers to the first tick. On tick 1 the stamp changed → onReloaded fires.
 
+  it('a poll that overlapped a write of this editor is asked again', async () => {
+    const onReloaded = vi.fn();
+    let epoch = 0;
+    let reads = 0;
+    mockGetSegmentation.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 1) return { updatedAt: 'old-ts', polygons: [] };
+      if (reads === 2) epoch += 1; // a save lands during the first poll
+      return { updatedAt: reads === 2 ? 'overlapped' : 'new-ts', polygons: [] };
+    });
+    const { result } = renderHook(() =>
+      useResegment(makeParams({ onReloaded, getWriteEpoch: () => epoch }))
+    );
+    await act(async () => {
+      await result.current.runResegment();
+    });
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+    }
+    expect(onReloaded.mock.calls.map(c => c[1])).toEqual(['new-ts']);
+  });
+
   it('calls onReloaded when poll tick detects a new updatedAt', async () => {
     const onReloaded = vi.fn();
     const setImageDimensions = vi.fn();

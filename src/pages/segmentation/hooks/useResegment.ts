@@ -42,6 +42,8 @@ interface UseResegmentParams {
   >;
   /** Ref tracking the currently-active imageId (written by orchestrator). */
   currentImageIdRef: React.MutableRefObject<string | undefined>;
+  /** Counts this editor's own writes (see `useSegmentationReload`). */
+  getWriteEpoch?: () => number;
 }
 
 interface UseResegmentResult {
@@ -77,6 +79,7 @@ export function useResegment({
   onReloaded,
   setImageDimensions,
   currentImageIdRef,
+  getWriteEpoch,
 }: UseResegmentParams): UseResegmentResult {
   const [isResegmenting, setIsResegmenting] = useState(false);
 
@@ -114,6 +117,7 @@ export function useResegment({
         ) {
           return;
         }
+        const epoch = getWriteEpoch?.();
         let fresh: SegmentationResultData | null = null;
         try {
           fresh = await apiClient.getSegmentationResults(targetImageId);
@@ -126,7 +130,15 @@ export function useResegment({
         ) {
           return;
         }
-        if (fresh && fresh.updatedAt && fresh.updatedAt !== prevStamp) {
+        // A write of this editor landed during the read, which may predate it:
+        // ask again at the next tick.
+        const overlapped = getWriteEpoch?.() !== epoch;
+        if (
+          !overlapped &&
+          fresh &&
+          fresh.updatedAt &&
+          fresh.updatedAt !== prevStamp
+        ) {
           // Apply the already-fetched fresh result DIRECTLY rather than via
           // reloadSegmentation. reloadSegmentation runs a second fetch behind
           // its own AbortController + cleanup, which a concurrent reload (or
@@ -159,7 +171,14 @@ export function useResegment({
       };
       setTimeout(tick, 2000);
     },
-    [onReloaded, setImageDimensions, queryClient, t, currentImageIdRef]
+    [
+      onReloaded,
+      setImageDimensions,
+      queryClient,
+      t,
+      currentImageIdRef,
+      getWriteEpoch,
+    ]
   );
 
   // Pure request helper — shared by the direct (single-channel) path

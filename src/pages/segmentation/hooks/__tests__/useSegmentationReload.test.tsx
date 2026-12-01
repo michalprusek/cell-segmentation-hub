@@ -418,6 +418,76 @@ describe('useSegmentationReload', () => {
   // cleanup, so an F5 in the middle of a reload left the entry behind, and the
   // next page came up reloading with nothing in flight: the spinner stayed, and
   // every completion event was put off for a reload that could never end.
+  // A read that was under way while this editor wrote the frame (a save, a track
+  // op) may have seen it from before: an older version, or "no segmentation".
+  // Landing it would take the write off the screen, and a 404 cannot even be
+  // ordered against a version. So it is read again.
+  describe('a read that overlaps a write of this editor', () => {
+    const answers = (...versions: string[]) => {
+      let i = 0;
+      vi.mocked(apiClient.getSegmentationResults).mockImplementation(
+        async () => ({
+          polygons: mockPolygons,
+          updatedAt: versions[Math.min(i++, versions.length - 1)],
+        })
+      );
+    };
+    const reload = async (getWriteEpoch?: () => number) => {
+      const onPolygonsLoaded = vi.fn();
+      const { result } = renderReload({ onPolygonsLoaded, getWriteEpoch });
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await result.current.reloadSegmentation();
+      });
+      return {
+        ok,
+        delivered: onPolygonsLoaded.mock.calls.map(c => c[1]),
+        reads: vi.mocked(apiClient.getSegmentationResults).mock.calls.length,
+      };
+    };
+
+    it('is read again, and only the second answer is delivered', async () => {
+      answers('before', 'after');
+      let epoch = 0;
+      const impl = vi
+        .mocked(apiClient.getSegmentationResults)
+        .getMockImplementation()!;
+      let first = true;
+      vi.mocked(apiClient.getSegmentationResults).mockImplementation(
+        async (...args) => {
+          const answer = await impl(...args);
+          if (first) epoch += 1; // the write lands during the first read
+          first = false;
+          return answer;
+        }
+      );
+      expect(await reload(() => epoch)).toEqual({
+        ok: true,
+        delivered: ['after'],
+        reads: 2,
+      });
+    });
+
+    it('is read once when nothing was written meanwhile', async () => {
+      answers('only', 'never');
+      expect(await reload(() => 5)).toEqual({
+        ok: true,
+        delivered: ['only'],
+        reads: 1,
+      });
+    });
+
+    it('is not read for ever', async () => {
+      answers('1', '2', '3', '4', '5');
+      let epoch = 0;
+      expect(await reload(() => (epoch += 1))).toEqual({
+        ok: true,
+        delivered: ['3'],
+        reads: 3,
+      });
+    });
+  });
+
   describe('isReloading belongs to this page', () => {
     // The suite's `localStorage` is a mock that stores nothing: with it these
     // tests pass against any implementation.

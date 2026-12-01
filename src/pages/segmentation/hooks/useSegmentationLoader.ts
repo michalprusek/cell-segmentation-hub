@@ -36,6 +36,9 @@ interface UseSegmentationLoaderParams {
   /** The frame whose canvas holds unsaved work (edits, or a shape being
    *  drawn), if any. The load effect never replaces that canvas. */
   unsavedFrameRef?: React.MutableRefObject<string | undefined>;
+  /** Counts this editor's own writes (see `useSegmentationReload`). Must be
+   *  identity-stable: the load effect does not list it. */
+  getWriteEpoch?: () => number;
 }
 
 interface UseSegmentationLoaderResult {
@@ -137,6 +140,7 @@ export function useSegmentationLoader({
   t,
   currentImageIdRef,
   unsavedFrameRef,
+  getWriteEpoch,
 }: UseSegmentationLoaderParams): UseSegmentationLoaderResult {
   // Polygons AND the frame they were loaded for, in ONE piece of state.
   //
@@ -427,6 +431,7 @@ export function useSegmentationLoader({
       }
 
       try {
+        const epoch = getWriteEpoch?.();
         const segmentationData = await apiClient.getSegmentationResults(
           imageId,
           {
@@ -465,12 +470,17 @@ export function useSegmentationLoader({
         // save must be able to assert ("I loaded no segmentation").
         const fetchedVersion =
           segmentationData === null ? null : segmentationData?.updatedAt;
-        setCachedSegmentationPolygons(queryClient, imageId, {
-          polygons: segmentationData?.polygons ?? null,
-          imageWidth: segmentationData?.imageWidth,
-          imageHeight: segmentationData?.imageHeight,
-          updatedAt: fetchedVersion,
-        });
+        // Not when this editor wrote something meanwhile: the answer may be
+        // from before it (a 404 above all, which no version orders). The canvas
+        // is guarded by its held baseline; the next visit asks the server.
+        if (getWriteEpoch?.() === epoch) {
+          setCachedSegmentationPolygons(queryClient, imageId, {
+            polygons: segmentationData?.polygons ?? null,
+            imageWidth: segmentationData?.imageWidth,
+            imageHeight: segmentationData?.imageHeight,
+            updatedAt: fetchedVersion,
+          });
+        }
 
         // Handle empty or null segmentation gracefully
         if (!segmentationData || !segmentationData.polygons) {

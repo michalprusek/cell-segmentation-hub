@@ -794,4 +794,19 @@ describe('useSegmentationLoader', () => {
     act(() => result.current.adoptSavedVersion('img-1', 'A1'));
     expect(result.current.polygonsVersion).toBe('A1');
   });
+
+  // A 404 read before a save and answered after it: caching it would show the
+  // next visit an empty frame whose save is refused.
+  it('a load that overlapped a write of this editor is not cached', async () => {
+    let epoch = 0;
+    mockGetSegmentationResults.mockImplementation(async () => {
+      epoch += 1;
+      return null;
+    });
+    const params: any = { ...makeParams(), getWriteEpoch: () => epoch };
+    renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(mockGetSegmentationResults).toHaveBeenCalled());
+    await act(async () => {});
+    expect(mockSetCached).not.toHaveBeenCalled();
+  });
 });
