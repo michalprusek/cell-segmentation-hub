@@ -98,6 +98,8 @@ def test_track_kinematics_emits_exactly_the_wire_keys_in_input_order():
     # ... and the points come back as given, not densified.
     assert [t["points"] for t in out] == pts
     assert [(p["direction"], p["t0"], p["t1"]) for p in out[2]["phases"]] == [(0, 5, 6)]
+    # A field without noise: no signal over it is 0, not 0/0 (NaN is not JSON).
+    assert [t["snr"] for t in out] == [0.0, 0.0, 0.0]
 
 
 def test_track_kinematics_phases_use_sigma_2_5_and_pause_0_10():

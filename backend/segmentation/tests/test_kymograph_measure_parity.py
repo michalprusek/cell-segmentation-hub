@@ -289,9 +289,10 @@ def _script_kymobutler(monkeypatch, answers):
     ],
     ids=["defaults", "finetuned", "explicit"],
 )
+@pytest.mark.parametrize("variant", ["bright", "inverted", "zero-border"])
 @pytest.mark.parametrize("mode", ["bidirectional", "unidirectional"])
 def test_detect_tracks_matches_the_legacy_detector_on_scripted_tracks(
-    monkeypatch, mode, options
+    monkeypatch, mode, variant, options
 ):
     """What the streak fixture never yields: skipped rows and degenerate tracks.
 
@@ -330,6 +331,10 @@ def test_detect_tracks_matches_the_legacy_detector_on_scripted_tracks(
         },
     )
     kymo = kymo_with_streaks()
+    if variant == "inverted":
+        kymo = 4000.0 - kymo
+    elif variant == "zero-border":
+        kymo[-7:, 0] = 0.0
     old = _legacy_detect_tracks(kymo, mode=mode, device="cpu", **options)
     old_log = log[:]
     log.clear()
