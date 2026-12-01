@@ -836,6 +836,9 @@ describe('getTrackIndex', () => {
       getTrackIndex('c1'),
     ]);
     expect(contextLoads()).toBe(1);
+    // The cache is read inside the flight: a reply that is late there cannot
+    // start a second scan after the first one has ended.
+    expect(cache.get).toHaveBeenCalledTimes(1);
     expect(a).toEqual(b);
   });
 
