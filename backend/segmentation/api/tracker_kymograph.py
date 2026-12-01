@@ -1079,7 +1079,7 @@ class KymographRequest(BaseModel):
     # ``_sample_line_profiles``.
     #
     # NOT ``intensity_width``, which is a band in kymograph COLUMN space around
-    # an already-detected trajectory on the finished image. This one decides
+    # a trajectory on the finished image, detected or supplied. This one decides
     # what the image contains in the first place.
     line_width: int = Field(1, ge=1, le=_LINE_WIDTH_MAX)
     # How the ``line_width`` samples of one column collapse to one value.
@@ -1121,12 +1121,14 @@ class KymographRequest(BaseModel):
     # None = the server default, ``KYMOBUTLER_DEFAULT_WEIGHTS`` in the ml
     # environment (``stock`` when unset). See models/kymobutler/README.md.
     kymobutler_weights: Optional[Literal["stock", "finetuned"]] = None
-    # When True (with detect_velocity), also composite the detected tracks onto
-    # the kymograph and return it as ``overlay_png_base64`` — used by the export
-    # pipeline to ship "segmented kymograph" images without a browser.
+    # When True (with detect_velocity), also composite the detected or supplied
+    # trajectories onto the kymograph and return it as ``overlay_png_base64`` —
+    # used by the export pipeline to ship "segmented kymograph" images without a
+    # browser. A supplied trajectory's line style says its source: auto solid,
+    # edited and manual dashed (see ``render_overlay`` in kymograph_velocity).
     render_overlay: bool = False
     # Width (in kymograph position columns) of the signal band sampled around
-    # each detected trajectory for the background-subtracted intensity metric.
+    # each trajectory for the background-subtracted intensity metric.
     # NOT the kymograph's line width and not a rendering parameter at all: it is
     # read off the FINISHED kymograph by ``tracks_intensity``, as the thickness
     # of the ImageJ ``Roi.convertLineToArea`` band rasterised PERPENDICULAR to
@@ -1348,7 +1350,8 @@ class KymographResponse(BaseModel):
     # Populated only when the request set ``detect_velocity``; otherwise None.
     tracks: Optional[List[KymographTrack]] = None
     # Populated only when ``render_overlay`` was set; base64 PNG of the
-    # kymograph with detected tracks drawn on top.
+    # kymograph with the detected or supplied trajectories drawn on top, each
+    # supplied one in the line style of its source.
     overlay_png_base64: Optional[str] = None
     # Set to a non-empty string when velocity detection, or the measurement of
     # supplied trajectories, crashed unexpectedly. An empty/absent field means it
