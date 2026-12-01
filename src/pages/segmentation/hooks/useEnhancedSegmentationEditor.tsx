@@ -571,6 +571,31 @@ export const useEnhancedSegmentationEditor = ({
     [originOf]
   );
 
+  // An `instanceId` given to polygons behind an operation that needs one. Like the
+  // ids of a save it goes into the live polygons AND every history snapshot: it is
+  // no step of the user's, and an undo must not take it back. Unlike those the
+  // server does not have it yet, so the canvas is unsaved.
+  const nameInstances = useCallback((names: ReadonlyMap<string, string>) => {
+    // One result per list: the canvas and its snapshot are one and the same.
+    const named = new Map<Polygon[], Polygon[]>();
+    const patch = (list: Polygon[]): Polygon[] => {
+      const known = named.get(list);
+      if (known) return known;
+      const next = list.some(p => names.has(p.id))
+        ? list.map(p => {
+            const instanceId = names.get(p.id);
+            return instanceId ? { ...p, instanceId } : p;
+          })
+        : list;
+      named.set(list, next);
+      return next;
+    };
+    shownPolygonsRef.current = patch(shownPolygonsRef.current);
+    setPolygons(patch);
+    setHistory(snapshots => snapshots.map(patch));
+    setHasUnsavedChanges(true);
+  }, []);
+
   // History operations
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex < history.length - 1;
@@ -1406,6 +1431,7 @@ export const useEnhancedSegmentationEditor = ({
     updatePolygons,
     getPolygons,
     adoptTrackIds,
+    nameInstances,
     isCanvasAt,
     deletePolygons,
     saveUntilStored,

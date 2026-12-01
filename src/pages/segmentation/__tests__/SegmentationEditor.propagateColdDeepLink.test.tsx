@@ -85,6 +85,7 @@ const mockEditor = vi.hoisted(() => ({
   setEditMode: vi.fn(),
   getPolygons: vi.fn(() => [] as any[]),
   adoptTrackIds: vi.fn(),
+  nameInstances: vi.fn(),
   isCanvasAt: vi.fn(() => true),
   updatePolygons: vi.fn(),
   deletePolygons: vi.fn(),
@@ -98,6 +99,10 @@ const mockProjectData = vi.hoisted(() => ({
   refreshImageSegmentation: vi.fn(),
   updateImages: vi.fn(),
 }));
+/** The listing as the server gives it now; on its way unless a test says. */
+const mockFetchGallery = vi.hoisted(() =>
+  vi.fn((_projectId: string) => new Promise<{ images: any[] }>(() => {}))
+);
 
 /** Video stub. `container: null` is the cold-deep-link state under test. */
 const mockVideo = vi.hoisted(() => ({
@@ -134,6 +139,7 @@ const mockApiClient = vi.hoisted(() => ({
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
   propagateTrackForward: vi.fn().mockResolvedValue(PROPAGATED_TO_FOUR),
   propagateTracksForward: vi.fn(),
+  propagateTracksToImages: vi.fn(),
   deleteTrack: vi.fn(),
   deleteTrackFromFrame: vi.fn(),
 }));
@@ -187,6 +193,7 @@ vi.mock('@/contexts/exports', () => ({
 
 vi.mock('@/hooks/useProjectData', () => ({
   useProjectData: () => mockProjectData,
+  fetchGallery: mockFetchGallery,
 }));
 
 vi.mock('@/hooks/useImageFilter', () => ({
@@ -240,9 +247,23 @@ const reloads = vi.hoisted(() => ({
   asked: [] as string[],
 }));
 const stableCleanup = vi.hoisted(() => vi.fn());
+/** What a reload that has landed is handed to. */
+const reloaded = vi.hoisted(() => ({
+  current: (
+    _polygons: unknown[],
+    _version: string,
+    _imageId: string
+  ): void => {},
+}));
 vi.mock('../hooks/useSegmentationReload', () => ({
-  useSegmentationReload: ({ imageId }: { imageId: string }) => ({
-    isReloading: false,
+  useSegmentationReload: ({
+    imageId,
+    onPolygonsLoaded,
+  }: {
+    imageId: string;
+    onPolygonsLoaded: typeof reloaded.current;
+  }) => ({
+    isReloading: ((reloaded.current = onPolygonsLoaded), false),
     reloadSegmentation: (reloads.of[imageId] ??= async () => {
       reloads.asked.push(imageId);
       return true;
@@ -361,6 +382,8 @@ vi.mock('../components/canvas/FrameLoadingGate', () => ({
 // SegmentationEditorLayout -> CanvasPolygon -> PolygonContextMenu. Stub the
 // leaf to plain buttons so the orchestrator's callbacks are reachable; the
 // layout's real wiring (which callback is handed to which prop) still runs.
+/** The handler the polygons on the canvas were last given. */
+const offered = vi.hoisted(() => ({ toImages: undefined as unknown }));
 vi.mock('../components/canvas/CanvasPolygon', () => ({
   default: ({
     polygon,
@@ -370,8 +393,12 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onDeleteSelected,
     onDeleteSelectedFromFrame,
     multiSelectCount,
+    onPropagateToImages,
+    onDeletePolygonFromFrame,
   }: {
     polygon: { id: string };
+    onPropagateToImages?: (polygonId: string) => void;
+    onDeletePolygonFromFrame?: (polygonId: string) => void;
     multiSelectCount?: number;
     onPropagateTrack?: (polygonId: string) => void;
     onPropagateSelected?: () => void;
@@ -379,7 +406,26 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onDeleteSelectedFromFrame?: () => void;
     onSelectPolygon?: (polygonId: string, additive?: boolean) => void;
   }) => (
-    <g data-testid={`polygon-${polygon.id}`} data-selected={multiSelectCount}>
+    <g
+      data-testid={`polygon-${polygon.id}`}
+      data-selected={multiSelectCount}
+      data-offers={
+        ((offered.toImages = onPropagateToImages),
+        [
+          onPropagateTrack && 'forward',
+          onPropagateSelected && 'forward-selected',
+          onPropagateToImages && 'images',
+          onDeletePolygonFromFrame && 'delete-frame',
+          onDeleteSelectedFromFrame && 'delete-selected-frame',
+        ]
+          .filter(Boolean)
+          .join(' '))
+      }
+    >
+      <text
+        data-testid={`propagate-images-${polygon.id}`}
+        onClick={() => onPropagateToImages?.(polygon.id)}
+      />
       <text
         data-testid={`propagate-${polygon.id}`}
         onClick={() => onPropagateTrack?.(polygon.id)}
@@ -790,55 +836,28 @@ describe('propagate on a cold deep-link (video.container still null)', () => {
     expect(evicted.sort()).toEqual(['img-1', 'img-2']);
   });
 
-  it('still refuses, loudly, when the row genuinely has no video container', async () => {
-    // Not a deep-link race: a standalone image has no container at all, so
-    // there is no later frame to write into. The toast must survive the fix.
-    mockProjectData.images = [
-      {
-        id: 'img-1',
-        name: 'standalone.png',
-        isVideoContainer: false,
-        parentVideoId: null,
-        frameIndex: null,
-      },
-    ];
-    setPolygons([polyline({ trackId: 'track-3' })]);
-    renderEditor();
+  // A picture with no video at all is not offered it (see 'propagate to other
+  // images' below). A frame whose place in the video is not known yet still is.
+  it.each([
+    ['one microtubule', 'propagate-poly-1'],
+    ['the selection', 'propagate-selected-poly-1'],
+  ])(
+    'refuses, loudly, to propagate %s from a frame of unknown index',
+    async (_name, button) => {
+      mockProjectData.images = [{ ...COLD_DEEP_LINK_FRAME, frameIndex: null }];
+      setPolygons([polyline({ trackId: 'track-3' })]);
+      renderEditor();
 
-    const { toast } = await import('sonner');
-    await clickAndSettle('propagate-poly-1', () => {
-      expect(toast.error).toHaveBeenCalledWith(
-        'segmentation.trackOps.propagateFailed'
-      );
-    });
-    expect(mockApiClient.propagateTrackForward).not.toHaveBeenCalled();
-  });
-
-  it('says so when the BULK action has no video either, instead of no-opping', async () => {
-    // `PolygonContextMenu` gates "Propagate selected tracks (N)" on
-    // `isMicrotubules && multiSelectCount >= 2` with no video gate, so an MT
-    // project of standalone images reaches this handler. It used to `return`
-    // bare: dialog confirmed, nothing happened, no explanation.
-    mockProjectData.images = [
-      {
-        id: 'img-1',
-        name: 'standalone.png',
-        isVideoContainer: false,
-        parentVideoId: null,
-        frameIndex: null,
-      },
-    ];
-    setPolygons([polyline({ trackId: 'track-3' })]);
-    renderEditor();
-
-    const { toast } = await import('sonner');
-    await clickAndSettle('propagate-selected-poly-1', () => {
-      expect(toast.error).toHaveBeenCalledWith(
-        'segmentation.trackOps.propagateFailed'
-      );
-    });
-    expect(mockApiClient.propagateTrackForward).not.toHaveBeenCalled();
-  });
+      const { toast } = await import('sonner');
+      await clickAndSettle(button, () => {
+        expect(toast.error).toHaveBeenCalledWith(
+          'segmentation.trackOps.propagateFailed'
+        );
+      });
+      expect(mockApiClient.propagateTrackForward).not.toHaveBeenCalled();
+      expect(mockApiClient.propagateTracksForward).not.toHaveBeenCalled();
+    }
+  );
 
   it('falls back to the container frame list when the row carries no index', async () => {
     // The fallback branch: a frame row that reached the gallery listing
@@ -1708,6 +1727,358 @@ describe('an operation the user walked away from', () => {
       else reject({ response: { status: 502 } });
       await drain();
       expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    }
+  );
+});
+
+// A field uploaded file by file: pictures that are not frames of one video.
+describe('propagate to other images', () => {
+  const drain = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+  const picture = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name: `${id}.tif`,
+    isVideoContainer: false,
+    parentVideoId: null,
+    frameIndex: null,
+    width: 800,
+    height: 600,
+    segmentationStatus: 'no_segmentation',
+    ...over,
+  });
+  const stackFrame = (id: string, video: string) =>
+    picture(id, {
+      name: `${video}.tif (frame 1)`,
+      parentVideoId: video,
+      frameIndex: 0,
+    });
+  const line = (over: Record<string, unknown> = {}) => [
+    polyline({ instanceId: 'mt_1', trackId: 'track-1', ...over }),
+  ];
+  const offers = () =>
+    screen.getByTestId('polygon-poly-1').getAttribute('data-offers');
+  const answerFor = (ids: string[]) =>
+    ids.map(targetId => ({
+      targetId,
+      outcome: 'changed',
+      imageIds: [targetId],
+      skippedFrames: 0,
+      skippedOriginals: 0,
+    }));
+  const propagate = async () => {
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    fireEvent.click(screen.getByTestId('propagate-to-images-confirm'));
+    await drain();
+  };
+  /** What the listing says after the updates the editor has made to it. */
+  const listed = () =>
+    mockProjectData.updateImages.mock.calls
+      .reduce((images, [update]) => update(images), mockProjectData.images)
+      .map((i: any) => i.segmentationStatus);
+
+  beforeEach(() => {
+    mockApiClient.propagateTracksToImages.mockReset();
+    mockApiClient.propagateTracksToImages.mockImplementation(
+      async (_id: string, ids: string[]) => answerFor(ids)
+    );
+    mockProjectData.images = [picture('img-1'), picture('img-2')];
+  });
+
+  it('a picture on its own offers it, and not the frames it does not have', () => {
+    setPolygons(line());
+    renderEditor();
+    expect(offers()).toBe('images');
+  });
+
+  it('so does a one-frame stack, once its container says it has one frame', () => {
+    mockProjectData.images = [
+      stackFrame('img-1', 'vid-1'),
+      stackFrame('img-2', 'vid-2'),
+    ];
+    setPolygons(line());
+    renderEditor();
+    const asAVideo =
+      'forward forward-selected images delete-frame delete-selected-frame';
+    expect(offers()).toBe(asAVideo);
+    cleanup();
+    mockVideo.container = {
+      id: 'vid-1',
+      frameCount: 1,
+      channels: [],
+      frames: [{ id: 'img-1', frameIndex: 0 }],
+    };
+    renderEditor();
+    expect(offers()).toBe('images delete-frame delete-selected-frame');
+  });
+
+  it('a frame of a longer video keeps what it had, and has it beside that', () => {
+    mockProjectData.images = [COLD_DEEP_LINK_FRAME, picture('img-2')];
+    mockVideo.container = {
+      id: 'vid-9',
+      frameCount: 2,
+      channels: [],
+      frames: [
+        { id: 'img-1', frameIndex: 7 },
+        { id: 'img-0', frameIndex: 6 },
+      ],
+    };
+    setPolygons(line());
+    renderEditor();
+    expect(offers()).toBe(
+      'forward forward-selected images delete-frame delete-selected-frame'
+    );
+  });
+
+  it('is not offered when the project has no other image', () => {
+    mockProjectData.images = [picture('img-1')];
+    setPolygons(line());
+    renderEditor();
+    expect(offers()).toBe('');
+  });
+
+  it('asks which images, saves this one, then propagates to those', async () => {
+    mockProjectData.images = [
+      picture('img-1'),
+      picture('img-2'),
+      picture('img-3', { segmentationStatus: 'completed' }),
+      picture('img-4', { width: 801 }),
+    ];
+    setPolygons(line({ mtType: 'label-1', name: 'MT7' }));
+    renderEditor();
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    expect(mockEditor.handleSave).not.toHaveBeenCalled();
+    expect(mockFetchGallery.mock.calls).toEqual([['proj-1']]);
+    fireEvent.click(screen.getByTestId('propagate-to-images-confirm'));
+    await drain();
+
+    expect(mockApiClient.propagateTracksToImages.mock.calls).toEqual([
+      [
+        'img-1',
+        ['img-2'],
+        [
+          {
+            key: 'mt_1',
+            name: 'MT7',
+            mtType: 'label-1',
+            points: polyline().points,
+          },
+        ],
+        ['img-2'],
+      ],
+    ]);
+    expect(mockEditor.handleSave.mock.invocationCallOrder[0]).toBeLessThan(
+      mockApiClient.propagateTracksToImages.mock.invocationCallOrder[0]
+    );
+    // Nothing on this picture changes: it has an id to be found by.
+    expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    expect(mockEditor.nameInstances).not.toHaveBeenCalled();
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledWith(
+      'segmentation.propagateToImages.success'
+    );
+  });
+
+  describe('what is known of the other images', () => {
+    const IDS = ['img-1', 'img-2', 'img-3'];
+    let client: QueryClient;
+    let keyOf: (id: string) => readonly unknown[];
+    const cached = () =>
+      IDS.map(id => client.getQueryData(keyOf(id)) !== undefined);
+
+    beforeEach(async () => {
+      mockProjectData.images = [
+        picture('img-1', { segmentationStatus: 'completed' }),
+        picture('img-2'),
+        picture('img-3'),
+      ];
+      client = makeQueryClient();
+      keyOf = (await import('../hooks/segmentationPolygonCache'))
+        .segmentationPolygonsQueryKey;
+      for (const id of IDS) client.setQueryData(keyOf(id), { polygons: [] });
+      setPolygons(line());
+      renderEditor(client);
+      mockProjectData.updateImages.mockClear();
+    });
+
+    it('is renewed for those that hold the copies, and only those', async () => {
+      mockApiClient.propagateTracksToImages.mockImplementation(
+        async (_id: string, ids: string[]) =>
+          answerFor(ids).map(r =>
+            r.targetId === 'img-3'
+              ? { ...r, outcome: 'conflict', imageIds: [] }
+              : r
+          )
+      );
+      await propagate();
+      expect(cached()).toEqual([true, false, true]);
+      // The loader reads a picture only where the listing says there is something.
+      expect(listed()).toEqual(['completed', 'segmented', 'no_segmentation']);
+      expect(reloads.asked).toEqual([]);
+    });
+
+    it('when there was no answer, the loader is to ask the server', async () => {
+      mockApiClient.propagateTracksToImages.mockRejectedValue(
+        new Error('gone')
+      );
+      await propagate();
+      expect(cached()).toEqual([true, false, false]);
+      expect(listed()).toEqual(['completed', 'segmented', 'segmented']);
+    });
+
+    // A status read before a write, or of a run under way, would leave an image
+    // the editor can show with an empty canvas.
+    it('is never taken from the listing that is read for the dialog', async () => {
+      mockFetchGallery.mockResolvedValueOnce({
+        images: [
+          picture('img-1', { segmentationStatus: 'processing' }),
+          picture('img-2', { segmentationStatus: 'queued' }),
+        ],
+      });
+      fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+      await act(async () => {});
+      expect(mockProjectData.updateImages).not.toHaveBeenCalled();
+      expect(cached()).toEqual([true, true, true]);
+    });
+  });
+
+  it('offers what the listing says now', async () => {
+    mockFetchGallery.mockResolvedValueOnce({
+      images: [picture('img-1'), picture('img-9')],
+    });
+    setPolygons(line());
+    renderEditor();
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    screen.getByText('img-2.tif');
+    await act(async () => {});
+    expect(screen.queryByText('img-2.tif')).toBeNull();
+    screen.getByText('img-9.tif');
+  });
+
+  it('propagates the whole selection, as it is on the canvas by then', async () => {
+    const both = [
+      polyline({ id: 'poly-1', instanceId: 'mt_1' }),
+      polyline({ id: 'poly-2', instanceId: 'mt_2' }),
+    ];
+    setPolygons(both);
+    renderEditor();
+    fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+    fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    mockEditor.getPolygons.mockReturnValue([
+      { ...both[0], name: 'renamed since' },
+      both[1],
+    ] as never[]);
+    await propagate();
+    expect(
+      mockApiClient.propagateTracksToImages.mock.calls[0][2]
+    ).toMatchObject([{ key: 'mt_1', name: 'renamed since' }, { key: 'mt_2' }]);
+  });
+
+  it('gives a microtubule without an id one, on the canvas, before the save', async () => {
+    setPolygons([polyline()]);
+    renderEditor();
+    await propagate();
+    const { key } = mockApiClient.propagateTracksToImages.mock.calls[0][2][0];
+    expect(mockEditor.nameInstances.mock.calls).toEqual([
+      [new Map([['poly-1', key]])],
+    ]);
+    expect(mockEditor.nameInstances.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEditor.handleSave.mock.invocationCallOrder[0]
+    );
+    // No step of the user's that an undo would take back.
+    expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+  });
+
+  it('goes by the image on screen, wherever it is in the listing', async () => {
+    mockProjectData.images = [
+      picture('img-0', { width: 1 }),
+      picture('img-2', { width: 1 }),
+      picture('img-1'),
+      picture('img-3'),
+    ];
+    setPolygons(line());
+    renderEditor();
+    await propagate();
+    expect(
+      mockApiClient.propagateTracksToImages.mock.calls[0].slice(0, 2)
+    ).toEqual(['img-1', ['img-3']]);
+  });
+
+  it('is not carried out on what was loaded behind the dialog', async () => {
+    setPolygons(line());
+    renderEditor();
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    // The same frame, read again: the ids may name other microtubules now.
+    act(() => reloaded.current([polyline({ id: 'x' })], 'B1', 'img-1'));
+    fireEvent.click(screen.getByTestId('propagate-to-images-confirm'));
+    await drain();
+    expect(mockApiClient.propagateTracksToImages).not.toHaveBeenCalled();
+    const { toast } = await import('sonner');
+    expect(toast.error).toHaveBeenCalledWith(
+      'segmentation.propagateToImages.failed'
+    );
+  });
+
+  // It is handed to every polygon on the canvas, which re-renders when it changes.
+  it('is one and the same handler from render to render', () => {
+    setPolygons(line());
+    const client = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const before = offered.toImages;
+    expect(before).toEqual(expect.any(Function));
+    view.rerender(tree());
+    expect(offered.toImages).toBe(before);
+  });
+
+  it.each([
+    [
+      'holds the copies',
+      (land: any) => land.resolve(answerFor(['img-2'])),
+      ['img-2'],
+    ],
+    ['may hold them', (land: any) => land.reject(new Error('gone')), ['img-2']],
+    [
+      'does not hold them',
+      (land: any) =>
+        land.resolve([
+          { ...answerFor(['img-2'])[0], outcome: 'conflict', imageIds: [] },
+        ]),
+      [],
+    ],
+  ])(
+    'the image the user has stepped to meanwhile is read again when it %s',
+    async (_name, settle, expected) => {
+      const land: any = {};
+      mockApiClient.propagateTracksToImages.mockImplementation(
+        () =>
+          new Promise((resolve, reject) =>
+            Object.assign(land, { resolve, reject })
+          )
+      );
+      setPolygons(line());
+      const client = makeQueryClient();
+      const tree = () => (
+        <QueryClientProvider client={client}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+      const view = render(tree());
+      await propagate();
+      mockParams.imageId = 'img-2';
+      view.rerender(tree());
+      reloads.asked = [];
+      settle(land);
+      await drain();
+      expect(reloads.asked).toEqual(expected);
     }
   );
 });

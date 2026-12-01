@@ -930,6 +930,26 @@ export default {
       reloadedSince:
         '由于该帧在服务器上已发生变化，更改被拒绝。该帧现已重新加载，请再次进行更改。',
     },
+    propagateToImages: {
+      title: '传播到其他图像：{{count}} 条微管',
+      description:
+        '所选图像将在相同坐标处获得一份副本，并保留其已有内容；同一微管的先前副本会被替换，原件绝不会被替换。仅适用于同一视野且已空间对齐（配准）的图像；应用不会自动对齐。视频的每一帧都会获得副本。此操作无法撤销。',
+      empty: '此项目中没有其他图像。',
+      chosen: '已选择 {{count}} / {{total}}',
+      selectAll: '全选',
+      selectNone: '全不选',
+      otherSize: '尺寸不同',
+      busy: '正在分割',
+      segmented: '已分割',
+      frames: '{{count}} 帧',
+      confirm: '传播到 {{count}} 张图像',
+      failed: '传播到其他图像失败',
+      partial:
+        '{{total}} 张图像中有 {{done}} 张现已包含这些微管。未包含或不完整：{{names}}',
+      origin: '保持不变，因为微管来自该图像：{{names}}',
+      noChange: '无需更改——所选图像已具有这些形状',
+      success: '已传播到 {{count}} 张图像',
+    },
     trackOps: {
       propagateSelectedSuccess: '传播到后续帧的微管数：{{count}}',
       propagateSelectedPartial: '已传播 {{done}}/{{total}} 个微管',
@@ -2040,7 +2060,7 @@ export default {
       typeSpecific: '不同项目类型的差异',
       typeSpecificList: {
         microtubules:
-          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、轨迹传播与删除，以及时空图视图。',
+          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、将微管传播到后续帧或项目中的其他图像、删除整条轨迹，以及时空图视图。',
         sperm:
           '精子：实例面板可在绘制前选定当前细胞与部位，并可通过右键菜单重新指派。',
         disintegration:
@@ -2564,6 +2584,8 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: '传播到其他图像…',
+    propagateSelectedToImages: '将所选 {{count}} 条传播到其他图像…',
     propagateSelectedTracks: '传播选中的微管（{{count}}）',
     confirmPropagateSelected: '传播 {{count}} 个选中的微管？',
     propagateSelectedDescription:

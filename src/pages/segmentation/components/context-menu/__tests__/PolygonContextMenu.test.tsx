@@ -659,6 +659,49 @@ describe('PolygonContextMenu', () => {
     });
   });
 
+  describe('propagate to other images', () => {
+    const MT = {
+      ...DEFAULT_PROPS,
+      isPolyline: true,
+      projectType: 'microtubules' as const,
+    };
+    const item = () => getMenuItemByText(/propagate(Selected)?ToImages/);
+
+    it('is offered for a microtubule and hands the choice on', async () => {
+      const onPropagateToImages = vi.fn();
+      render(
+        <PolygonContextMenu {...MT} onPropagateToImages={onPropagateToImages} />
+      );
+      expect(item()!.textContent).toBe('contextMenu.propagateToImages');
+      await userEvent.setup().click(item()!);
+      expect(onPropagateToImages).toHaveBeenCalledTimes(1);
+    });
+
+    it('speaks of the selection when there is one', () => {
+      render(
+        <PolygonContextMenu
+          {...MT}
+          multiSelectCount={2}
+          onPropagateToImages={vi.fn()}
+        />
+      );
+      expect(item()!.textContent).toMatch(
+        /contextMenu.propagateSelectedToImages/
+      );
+    });
+
+    it.each([
+      ['nowhere to propagate to', { onPropagateToImages: undefined }],
+      ['another project type', { projectType: 'sperm' as const }],
+      ['a closed polygon', { isPolyline: false }],
+    ])('is not offered with %s', (_name, over) => {
+      render(
+        <PolygonContextMenu {...MT} onPropagateToImages={vi.fn()} {...over} />
+      );
+      expect(item()).toBeUndefined();
+    });
+  });
+
   // ── microtubule kymograph item ────────────────────────────────────────────
 
   // Reported by a user (Institut Curie, 2026-09-03): "Currently when selecting

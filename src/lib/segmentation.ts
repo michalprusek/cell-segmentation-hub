@@ -91,6 +91,9 @@ export interface Polygon {
    *  name/colour via the project's `mtTypeLabels` palette. Microtubule
    *  projects only; set/cleared via the tracks/type endpoint. */
   mtType?: string;
+  /** A microtubule copied here from another image: the `instanceId` of what it is
+   *  a copy of. Written by the server, carried through every edit and save. */
+  copyOf?: string;
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *
    *  LEGACY, read-only. Superseded by `somaIds` on 2026-09-08 when a neurite

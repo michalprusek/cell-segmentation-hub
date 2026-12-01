@@ -35,9 +35,13 @@ vi.mock('../PolygonVertices', () => ({
   ),
 }));
 
+/** What the (stubbed) context menu was last given. */
+const menuProps = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../../context-menu/PolygonContextMenu', () => ({
-  default: ({ children, polygonId, onDelete, onSlice, onEdit }: any) => {
+  default: (props: any) => {
+    const { children, polygonId, onDelete, onSlice, onEdit } = props;
     counters.polygonRenders++;
+    menuProps.current = props;
     return (
       <g>
         {children}
@@ -904,6 +908,31 @@ describe('CanvasPolygon', () => {
   });
 
   describe('Performance and Optimization', () => {
+    it('hands "propagate to other images" on, for polylines only', () => {
+      const line = createMockPolygon({
+        ...mockPolygon,
+        id: 'line-1',
+        geometry: 'polyline',
+      });
+      const onPropagateToImages = vi.fn();
+      const show = (over: object) => (
+        <CanvasPolygon {...defaultProps} polygon={line} {...over} />
+      );
+      const { rerender } = render(<svg>{show({})}</svg>);
+      expect(menuProps.current.onPropagateToImages).toBeUndefined();
+      // The memo must let it through when it appears (the other images are
+      // listed) and when it changes.
+      rerender(<svg>{show({ onPropagateToImages: vi.fn() })}</svg>);
+      rerender(<svg>{show({ onPropagateToImages })}</svg>);
+      menuProps.current.onPropagateToImages();
+      expect(onPropagateToImages.mock.calls).toEqual([['line-1']]);
+
+      rerender(
+        <svg>{show({ onPropagateToImages, polygon: mockPolygon })}</svg>
+      );
+      expect(menuProps.current.onPropagateToImages).toBeUndefined();
+    });
+
     it('memoizes polygon rendering', () => {
       const { rerender } = renderPolygonInSvg(
         <CanvasPolygon {...defaultProps} />

@@ -1839,6 +1839,77 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.hasUnsavedChanges).toBe(false);
     });
 
+    // An id given to a microtubule behind a propagate. The copies in the other
+    // images are found by it: an undo that took it back would have the next
+    // propagate add a second copy to each.
+    describe('instances named behind an operation', () => {
+      const name = (result: { current: any }, id = 'p1') =>
+        act(() => result.current.nameInstances(new Map([[id, 'mt_named']])));
+      const ids = (result: { current: any }) =>
+        result.current.polygons.map((p: Polygon) => p.instanceId);
+
+      it('are no step of the user’s: undo and redo keep them', () => {
+        const { result, edit } = setup();
+        edit(B);
+        edit(C);
+        name(result);
+        expect(ids(result)).toEqual(['mt_named']);
+        expect(result.current.polygons[0].name).toBe(C.name);
+        act(() => result.current.handleUndo());
+        expect(result.current.polygons[0].name).toBe(B.name);
+        expect(ids(result)).toEqual(['mt_named']);
+        act(() => result.current.handleUndo());
+        expect(ids(result)).toEqual(['mt_named']);
+        expect(result.current.canUndo).toBe(false);
+        act(() => result.current.handleRedo());
+        act(() => result.current.handleRedo());
+        expect(result.current.polygons[0].name).toBe(C.name);
+        expect(ids(result)).toEqual(['mt_named']);
+        expect(result.current.canRedo).toBe(false);
+      });
+
+      it('leave a clean canvas unsaved, and the save in the same breath sends them', async () => {
+        const { result, press, answer, onSave } = setup();
+        expect(result.current.hasUnsavedChanges).toBe(false);
+        const before = result.current;
+        act(() => {
+          before.nameInstances(new Map([['p1', 'mt_named']]));
+          // Not rendered yet.
+          void before.handleSave();
+        });
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect((onSave.mock.calls[0][0] as Polygon[])[0].instanceId).toBe(
+          'mt_named'
+        );
+        expect(result.current.hasUnsavedChanges).toBe(true);
+        await answer(0);
+        expect(result.current.hasUnsavedChanges).toBe(false);
+        press();
+        expect(onSave).toHaveBeenCalledTimes(1);
+      });
+
+      it('given while a save is on its way are not part of it', async () => {
+        const { result, edit, press, answer, onSave } = setup();
+        edit(B);
+        press();
+        name(result);
+        await answer(0);
+        expect(result.current.hasUnsavedChanges).toBe(true);
+        press();
+        expect((onSave.mock.calls[1][0] as Polygon[])[0].instanceId).toBe(
+          'mt_named'
+        );
+      });
+
+      it('concern the named polygons only', () => {
+        const { result, edit } = setup();
+        edit(B);
+        const before = result.current.polygons;
+        name(result, 'nobody');
+        expect(result.current.polygons).toBe(before);
+      });
+    });
+
     it('isCanvasAt tells the state a save sent from what came after it', () => {
       const { result, edit } = setup();
       edit(B);

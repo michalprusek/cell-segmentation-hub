@@ -838,6 +838,27 @@ export default {
       reloadedSince:
         'A change was refused because this frame had changed on the server. It has been reloaded since, so please make the change again.',
     },
+    propagateToImages: {
+      title: 'Propagate to other images: {{count}} microtubule(s)',
+      description:
+        'The chosen images get a copy at the same coordinates, beside what they already hold; an earlier copy of the same microtubule is replaced, the microtubules themselves never are. Use it only for images of the same field that are spatially aligned (registered); they are not aligned for you. A video gets the copy on every frame. This cannot be undone.',
+      empty: 'This project has no other images.',
+      chosen: '{{count}} of {{total}} chosen',
+      selectAll: 'Select all',
+      selectNone: 'Select none',
+      otherSize: 'different size',
+      busy: 'being segmented',
+      segmented: 'already segmented',
+      frames: '{{count}} frames',
+      confirm: 'Propagate to {{count}} image(s)',
+      failed: 'Failed to propagate to the other images',
+      partial:
+        '{{done}} of {{total}} images hold the microtubules now. Not, or not completely: {{names}}',
+      origin: 'Left alone, because the microtubules come from there: {{names}}',
+      noChange:
+        'Nothing to change – the chosen images already have these shapes',
+      success: 'Propagated to {{count}} image(s)',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtubules propagated to the following frames: {{count}}',
@@ -2190,7 +2211,7 @@ export default {
       typeSpecific: 'What changes with the project type',
       typeSpecificList: {
         microtubules:
-          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagate and delete-track, and a kymograph view.',
+          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagation to the following frames or to other images of the project, delete-track, and a kymograph view.',
         sperm:
           'Sperm: an instance panel where you pick the active cell and part before drawing, plus reassignment from the right-click menu.',
         disintegration:
@@ -2742,6 +2763,8 @@ export default {
 
   // Context menu
   contextMenu: {
+    propagateToImages: 'Propagate to other images…',
+    propagateSelectedToImages: 'Propagate {{count}} selected to other images…',
     propagateSelectedTracks: 'Propagate selected microtubules ({{count}})',
     confirmPropagateSelected: 'Propagate {{count}} selected microtubules?',
     propagateSelectedDescription:
