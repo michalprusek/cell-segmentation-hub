@@ -48,6 +48,7 @@ import {
   type KymographFrameMeta,
   type PolylineRecord,
 } from './kymographs/kymographContext';
+import { seedColumnsFromRc } from './kymographs/trackIndex';
 
 export {
   loadKymographContainerContext,
@@ -1151,12 +1152,10 @@ const ML_BATCH_MAX_OUTPUT_PIXELS = 3_840_000;
 
 /** Kymograph pixels one body renders: frames x columns.
  *
- *  Columns mirror `_seed_columns` in `tracker_kymograph.py` — one per pixel of
- *  the SEED (lowest-numbered) frame's polyline arc length, uncapped. The two
- *  can differ by one column on an exact half-pixel arc (JS rounds .5 up,
- *  Python rounds to even), which is why this only ever SIZES a batch: the ML
- *  bound is what refuses one, and a 1-in-3 840 000 discrepancy cannot cross it. */
-function mlBodyOutputPixels(body: MlKymographBody): number {
+ *  Columns are `seedColumnsFromRc` of the SEED (lowest-numbered) frame's
+ *  polyline, which is the ML service's own rule. This only SIZES a batch: the
+ *  ML bound is what refuses one. */
+export function mlBodyOutputPixels(body: MlKymographBody): number {
   if (body.frames.length === 0) {
     return 0;
   }
@@ -1166,15 +1165,8 @@ function mlBodyOutputPixels(body: MlKymographBody): number {
       seed = f;
     }
   }
-  const pts = seed.polyline_rc;
-  if (!Array.isArray(pts) || pts.length < 2) {
-    return 0;
-  }
-  let arc = 0;
-  for (let i = 1; i < pts.length; i++) {
-    arc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  }
-  return body.frames.length * Math.max(2, Math.round(arc) + 1);
+  const cols = seedColumnsFromRc(seed.polyline_rc);
+  return cols == null ? 0 : body.frames.length * cols;
 }
 
 /**

@@ -76,6 +76,7 @@ import {
   buildKymograph,
   buildKymographBatch,
   loadKymographContainerContext,
+  mlBodyOutputPixels,
 } from '../kymographService';
 import { prisma } from '../../db/prismaClient';
 import axios from 'axios';
@@ -1656,6 +1657,48 @@ describe('buildKymograph', () => {
         [40, 30],
       ]);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// mlBodyOutputPixels
+// ---------------------------------------------------------------------------
+
+describe('mlBodyOutputPixels', () => {
+  const f = (frame: number, rc: number[][]) => ({
+    frame,
+    polyline_rc: rc,
+    image_path: '/x.png',
+  });
+
+  it('uses the lowest frame as seed and Python half-to-even columns', () => {
+    const halfPixelArc = [
+      [0, 0],
+      [0, 2.5],
+    ];
+    const body = {
+      frames: Array.from({ length: 10 }, (_, i) => f(i + 1, halfPixelArc)),
+      tracked: false,
+      intensity_width: 5,
+      min_net_velocity_um_s: 0.01,
+    };
+    // 10 frames x 3 columns; Math.round would say 40.
+    expect(mlBodyOutputPixels(body)).toBe(30);
+    // The seed is frame 2, the lower one: arc 9 is 10 columns.
+    expect(
+      mlBodyOutputPixels({
+        ...body,
+        frames: [
+          f(5, halfPixelArc),
+          f(2, [
+            [0, 0],
+            [0, 9],
+          ]),
+        ],
+      })
+    ).toBe(20);
+    expect(mlBodyOutputPixels({ ...body, frames: [f(0, [[1, 1]])] })).toBe(0);
+    expect(mlBodyOutputPixels({ ...body, frames: [] })).toBe(0);
   });
 });
 
