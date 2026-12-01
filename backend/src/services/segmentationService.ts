@@ -360,6 +360,9 @@ export class SegmentationConflictError extends Error {
   }
 }
 
+/** Another writer holds rows that a propagate is about to write. */
+class RowsInUseError extends SegmentationConflictError {}
+
 /** One sibling write of a cross-frame propagation: the new polygons, plus the
  *  `updatedAt` the propagation READ them at, so the write can be
  *  compare-and-set — a sibling the tracker rewrote in between must not be
@@ -996,8 +999,56 @@ const BUSY_STATUSES = ['queued', 'processing'];
 /** How long a cancelled segmentation can still be at the ML service. */
 const CANCELLED_RUN_MAX_MS = 15 * 60_000;
 
-/** A propagate is read and tried again when the frames moved under it. */
+/** A propagate is read and tried again when the frames moved under it, or when
+ *  somebody else was writing them; that one is given time to finish. */
 const MAX_PROPAGATE_ATTEMPTS = 3;
+const ROWS_IN_USE_WAIT_MS = 300;
+
+async function withPropagateAttempts<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (
+        !(err instanceof SegmentationConflictError) ||
+        attempt === MAX_PROPAGATE_ATTEMPTS
+      ) {
+        throw err;
+      }
+      logger.info('A propagate starts over', 'SegmentationService', {
+        attempt,
+        reason: err.constructor.name,
+      });
+      if (err instanceof RowsInUseError) {
+        await new Promise(resolve =>
+          setTimeout(resolve, attempt * ROWS_IN_USE_WAIT_MS)
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Takes every row a propagate writes (the images, and their segmentations) before
+ * it writes the first, and without waiting. Writing them one after another, it
+ * would wait for rows of somebody who waits for those it holds: deleting images
+ * takes an image before its segmentation, a forced re-segmentation the other way
+ * round, so no order suits both. The deadlock ended whichever Postgres picked, the
+ * deletion and the enqueueing included.
+ */
+async function lockRows(
+  tx: Prisma.TransactionClient,
+  imageIds: string[]
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "images" WHERE "id" IN (${Prisma.join(imageIds)}) FOR NO KEY UPDATE NOWAIT`;
+  await tx.$queryRaw`SELECT 1 FROM "segmentations" WHERE "imageId" IN (${Prisma.join(imageIds)}) FOR NO KEY UPDATE NOWAIT`;
+}
+
+/** Postgres 55P03, what NOWAIT answers; a raw query's error is P2010 to Prisma. */
+const isLockNotAvailable = (err: unknown): boolean =>
+  err instanceof Prisma.PrismaClientKnownRequestError &&
+  err.code === 'P2010' &&
+  err.meta?.code === '55P03';
 
 const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
 
@@ -3876,25 +3927,16 @@ export class SegmentationService {
     // In turn with the saves of the video, and against the versions read, like
     // them: a save, a tracker chunk or a copy from another image that commits in
     // between would otherwise be overwritten with the frames as they were before.
-    return inContainerOrder(videoId, async () => {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          return await this.writeForward(
-            videoId,
-            fromFrameIndex,
-            await this.withCopyOf(videoId, fromFrameIndex, polylines),
-            trackIds
-          );
-        } catch (err) {
-          if (
-            !(err instanceof SegmentationConflictError) ||
-            attempt === MAX_PROPAGATE_ATTEMPTS
-          ) {
-            throw err;
-          }
-        }
-      }
-    });
+    return inContainerOrder(videoId, () =>
+      withPropagateAttempts(async () =>
+        this.writeForward(
+          videoId,
+          fromFrameIndex,
+          await this.withCopyOf(videoId, fromFrameIndex, polylines),
+          trackIds
+        )
+      )
+    );
   }
 
   /** The polylines with what they are copies of, as the source frame has it. */
@@ -4115,27 +4157,22 @@ export class SegmentationService {
     polylines: CopiedPolyline[],
     mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
-    for (let attempt = 0; attempt < MAX_PROPAGATE_ATTEMPTS; attempt++) {
-      try {
-        return await this.writeCopies(source, target, polylines, mustBeEmpty);
-      } catch (err) {
-        if (!(err instanceof SegmentationConflictError)) {
-          logger.error(
-            'Could not copy microtubules into an image',
-            err instanceof Error ? err : undefined,
-            'SegmentationService',
-            { targetId: target.id }
-          );
-          return nothingCopied(target.id, 'failed');
-        }
-        logger.info(
-          'A propagate target changed while it was being written',
-          'SegmentationService',
-          { targetId: target.id, attempt }
-        );
+    try {
+      return await withPropagateAttempts(() =>
+        this.writeCopies(source, target, polylines, mustBeEmpty)
+      );
+    } catch (err) {
+      if (err instanceof SegmentationConflictError) {
+        return nothingCopied(target.id, 'conflict');
       }
+      logger.error(
+        'Could not copy microtubules into an image',
+        err instanceof Error ? err : undefined,
+        'SegmentationService',
+        { targetId: target.id }
+      );
+      return nothingCopied(target.id, 'failed');
     }
-    return nothingCopied(target.id, 'conflict');
   }
 
   private async writeCopies(
@@ -4319,6 +4356,10 @@ export class SegmentationService {
     );
     try {
       await this.prisma.$transaction(async tx => {
+        await lockRows(
+          tx,
+          writes.map(({ frame }) => frame.id)
+        );
         for (const { frame, polygonsJson } of writes) {
           if (frame.segmentation) {
             // Without polygons only the status is put right. The row it is put
@@ -4354,9 +4395,7 @@ export class SegmentationService {
           }
         }
         // The editor loads a segmentation only for an image whose status says
-        // there is one. One statement, last: enqueueing takes the rows of images
-        // first and those of segmentations after, and frame by frame the two
-        // would deadlock.
+        // there is one. An image that waits for its segmentation keeps saying so.
         const marked = writes
           .filter(({ frame }) => refuseBusy || !frame.segmentation)
           .map(({ frame }) => frame.id);
@@ -4364,18 +4403,19 @@ export class SegmentationService {
           const { count } = await tx.image.updateMany({
             where: {
               id: { in: marked },
-              ...(refuseBusy
-                ? { segmentationStatus: { notIn: BUSY_STATUSES } }
-                : {}),
+              segmentationStatus: { notIn: BUSY_STATUSES },
             },
             data: { segmentationStatus: 'segmented' },
           });
-          if (count !== marked.length) {
+          if (refuseBusy && count !== marked.length) {
             throw new SegmentationConflictError();
           }
         }
       }, SAVE_TX_OPTIONS);
     } catch (err) {
+      if (isLockNotAvailable(err)) {
+        throw new RowsInUseError();
+      }
       // P2002: somebody segmented the image since the read. P2003: the image is
       // gone.
       if (

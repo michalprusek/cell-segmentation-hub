@@ -437,6 +437,8 @@ describe('SegmentationService track ops (orchestration)', () => {
         update: vi.fn(x => x),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      // The rows a propagate takes before it writes.
+      $queryRaw: vi.fn().mockResolvedValue([]),
       // The interactive form (the compare-and-set ops) runs its callback
       // against this same mock.
       $transaction: vi.fn((arg: unknown) =>
@@ -695,7 +697,10 @@ describe('SegmentationService track ops (orchestration)', () => {
         prismaMock.image.updateMany.mock.calls.map((c: any) => c[0])
       ).toEqual([
         {
-          where: { id: { in: ['norow'] } },
+          where: {
+            id: { in: ['norow'] },
+            segmentationStatus: { notIn: ['queued', 'processing'] },
+          },
           data: { segmentationStatus: 'segmented' },
         },
       ]);
@@ -845,6 +850,31 @@ describe('SegmentationService track ops (orchestration)', () => {
         ).toBe(true);
         // Counted once, not once per attempt.
         expect(res.framesChanged).toBe(2);
+      });
+
+      // Its result will replace what is written, and until then it says so.
+      it('a frame that waits for its segmentation keeps saying so', async () => {
+        prismaMock.image.findMany.mockResolvedValue([
+          { id: 'queued', width: 64, height: 64, segmentation: null },
+        ]);
+        prismaMock.image.updateMany.mockResolvedValue({ count: 0 });
+        await expect(
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user')
+        ).resolves.toMatchObject({ framesChanged: 1 });
+        expect(prismaMock.segmentation.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('rows somebody else has are waited for', async () => {
+        prismaMock.image.findMany.mockImplementation(async () => read());
+        prismaMock.$queryRaw.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('could not obtain lock', {
+            code: 'P2010',
+            clientVersion: 'test',
+            meta: { code: '55P03' },
+          })
+        );
+        await service.propagateTrackGeometryForward('vid', 0, untracked, 'user');
+        expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
       });
 
       it('is a conflict when that keeps happening', async () => {

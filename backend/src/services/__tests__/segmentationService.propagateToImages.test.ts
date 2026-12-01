@@ -4,7 +4,7 @@
  * outcome (the projectId filter, compare-and-set on `updatedAt`, the unique
  * `imageId`, the status gate, rollback of a failed transaction).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
   PropagateTargetError,
@@ -57,6 +57,16 @@ let segs: SegRow[];
 let queue: Array<{ imageId: string; status: string; startedAt: Date | null }>;
 /** Runs once, between the read of a target and its transaction. */
 let beforeWrite: (() => void) | null;
+/** What happened in the transactions, in order. */
+let steps: string[];
+/** How many more times somebody else has these rows. */
+let inUse: number;
+const ROW_IN_USE = () =>
+  new Prisma.PrismaClientKnownRequestError('could not obtain lock on row', {
+    code: 'P2010',
+    clientVersion: 'test',
+    meta: { code: '55P03' },
+  });
 
 const image = (id: string, over: Partial<ImageRow> = {}): ImageRow => ({
   id,
@@ -134,8 +144,20 @@ const select = (row: ImageRow) => {
 
 function database() {
   const tx = {
+    $queryRaw: vi.fn(
+      async (sql: TemplateStringsArray, ids: { values: string[] }) => {
+        const text = sql.join('?');
+        expect(text).toMatch(/ FOR NO KEY UPDATE NOWAIT$/);
+        if (inUse > 0) {
+          inUse -= 1;
+          throw ROW_IN_USE();
+        }
+        steps.push(`lock ${/"(\w+)"/.exec(text)![1]} ${ids.values.join()}`);
+      }
+    ),
     segmentation: {
       updateMany: vi.fn(async ({ where, data }) => {
+        steps.push('write');
         const row = segs.find(
           s =>
             s.id === where.id &&
@@ -146,6 +168,7 @@ function database() {
         return { count: 1 };
       }),
       create: vi.fn(async ({ data }) => {
+        steps.push('write');
         const { imageId, ...rest } = data;
         if (segs.some(s => s.imageId === imageId)) {
           throw new Prisma.PrismaClientKnownRequestError('unique', {
@@ -247,6 +270,8 @@ describe('propagateTracksToImages', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     beforeWrite = null;
+    steps = [];
+    inUse = 0;
     queue = [];
     images = [
       image('src', { segmentationStatus: 'segmented' }),
@@ -821,6 +846,82 @@ describe('propagateTracksToImages', () => {
       expect((await run(['vid']))[0]?.outcome).toBe('busy');
       // Rolled back: v0 was written before v1 was found queued.
       expect(segs.some(s => s.imageId === 'v0')).toBe(false);
+    });
+
+    // Deleting images and a forced re-segmentation take the same rows, each in
+    // its own order: waiting for one while holding another is a deadlock, and
+    // Postgres ends whichever it picks.
+    describe('who still has its rows', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout'] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      let waited: number;
+      const settled = async <T>(work: Promise<T>): Promise<T> => {
+        waited = 0;
+        let done = false;
+        void work.then(
+          () => (done = true),
+          () => (done = true)
+        );
+        while (!done) {
+          await new Promise(resolve => setImmediate(resolve));
+          if (vi.getTimerCount() > 0) waited += 100;
+          await vi.advanceTimersByTimeAsync(100);
+        }
+        return work;
+      };
+
+      it('all of them are taken before the first is written', async () => {
+        await settled(run(['vid']));
+        expect(steps).toEqual([
+          'lock images v0,v1',
+          'lock segmentations v0,v1',
+          'write',
+          'write',
+        ]);
+      });
+
+      it('is waited for with nothing held, and read again', async () => {
+        inUse = 2;
+        beforeWrite = () => segs.push(seg('a', [other], 5));
+        expect((await settled(run(['a'])))[0]?.outcome).toBe('changed');
+        expect(copiesIn('a')).toEqual([null, COPY_A, COPY_B]);
+        expect(waited).toBe(900);
+        expect(db.$transaction).toHaveBeenCalledTimes(3);
+      });
+
+      it('nobody is waited for when only the version moved', async () => {
+        segs.push(seg('a', []));
+        beforeWrite = () => {
+          segs.find(s => s.imageId === 'a')!.updatedAt = at(5);
+        };
+        expect((await settled(run(['a'])))[0]?.outcome).toBe('changed');
+        expect(waited).toBe(0);
+      });
+
+      it('is a conflict in the end', async () => {
+        inUse = 3;
+        expect((await settled(run(['a', 'b']))).map(r => r.outcome)).toEqual([
+          'conflict',
+          'changed',
+        ]);
+        expect(segs.some(s => s.imageId === 'a')).toBe(false);
+      });
+    });
+
+    it('another failure of the locking is no conflict', async () => {
+      db.$transaction.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('syntax error', {
+          code: 'P2010',
+          clientVersion: 'test',
+          meta: { code: '42601' },
+        })
+      );
+      expect((await run(['a']))[0]?.outcome).toBe('failed');
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
     });
 
     it('is a conflict when that keeps happening, and the others are written', async () => {
