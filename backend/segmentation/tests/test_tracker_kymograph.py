@@ -619,6 +619,8 @@ def test_kymograph_accepts_supplied_tracks_in_single_and_batch_bodies():
     [
         (dict(detect_velocity=False), "value_error", None),
         (dict(min_intensity_minus_bg=5.0), "value_error", None),
+        # Any floor above 0, however small: a supplied set is never filtered.
+        (dict(min_intensity_minus_bg=1e-9), "value_error", None),
         # An empty list is still a request to measure.
         (dict(tracks=[], detect_velocity=False), "value_error", None),
         (dict(tracks=[], min_intensity_minus_bg=5.0), "value_error", None),
@@ -640,6 +642,17 @@ def test_kymograph_accepts_supplied_tracks_in_single_and_batch_bodies():
         ),
         (dict(tracks=[{**_SUP, "points": [[1, 1.0], [1, 2.0]]}]), "value_error", "points"),
         (dict(tracks=[{**_SUP, "points": [[2, 1.0], [1, 2.0]]}]), "value_error", "points"),
+        # Every neighbouring pair, not only the first and last row.
+        (
+            dict(tracks=[{**_SUP, "points": [[0, 1.0], [5, 1.0], [3, 1.0], [7, 1.0]]}]),
+            "value_error",
+            "points",
+        ),
+        (
+            dict(tracks=[{**_SUP, "points": [[0, 1.0], [3, 1.0], [3, 1.0], [7, 1.0]]}]),
+            "value_error",
+            "points",
+        ),
         (dict(tracks=[{**_SUP, "points": [[-1, 1.0], [1, 2.0]]}]), "value_error", "points"),
     ],
 )
@@ -728,6 +741,23 @@ def test_kymograph_track_echo_fields_default_to_none():
     assert (t.id, t.source) == ("m_1", "manual")
     with pytest.raises(ValidationError):
         tracker_kymograph.KymographTrack(**base, source="deleted")
+
+
+# Everything Node accepts must pass here too: the parity suite of the front end
+# reads the constants, so only this shows that the fields are no narrower.
+@pytest.mark.parametrize("source", ["auto", "edited", "manual"])
+@pytest.mark.parametrize("track_id", ["A-_9", "Z", "a" * 64])
+def test_every_id_and_source_node_accepts_is_accepted_and_echoed(track_id, source):
+    track = {"id": track_id, "source": source, "points": _SUP["points"]}
+    sent = tracker_kymograph.KymographRequest(**_sup_body(tracks=[track])).tracks[0]
+    echoed = tracker_kymograph.KymographTrack(
+        points=[[0.0, 1.0], [1.0, 2.5]],
+        net_pxframe=1.5,
+        snr=1.0,
+        id=sent.id,
+        source=sent.source,
+    )
+    assert (sent.id, sent.source) == (echoed.id, echoed.source) == (track_id, source)
 
 
 async def test_kymograph_detection_does_not_block_the_event_loop(monkeypatch):
