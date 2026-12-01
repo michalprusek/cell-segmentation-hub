@@ -406,17 +406,12 @@ export function useKymographRender(
   // An untracked polyline is never measured: when the settings change, it is
   // read and loaded again. Until it is, nothing is loaded under the new
   // settings, although what is on screen was loaded from this polyline.
-  const isReadAgain =
-    isTransient &&
-    loadedSettings === null &&
-    loadedFrom !== null &&
-    loadedFrom.seq === snapshot?.seq &&
-    loadedFrom.selectionKey === selectionKey;
+  const isReadAgain = isTransient && loadedFrom?.selectionKey === selectionKey;
 
   // Not a measurement that will be asked for again in a moment: to the user it
   // is on its way.
   const measureError = isMeasuring ? measure.error : null;
-  const failure = isReadAgain ? trajectories.error : measureError;
+  const failure = isTransient ? trajectories.error : measureError;
   const fromRequest = useMemo((): Outcome | null => {
     if (measure.data) return outcomeOf(measure.data);
     return failure && { byId: NO_METRICS, error: failure.message };

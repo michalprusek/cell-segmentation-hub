@@ -938,6 +938,39 @@ describe('metrics', () => {
     expect(result.current.metrics).toEqual(NOTHING_TO_MEASURE);
   });
 
+  it('a load query that fails says nothing about the measurement', async () => {
+    // A save was refused, reading the set again failed, and the user keeps
+    // editing: the load query of the set on screen is marked, asked for again,
+    // and fails as well.
+    const measure = held();
+    answer({
+      saved: async () => response([measured('a1', MA1)]),
+      measure: () => measure.promise,
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    act(() => markInvalid('track_A'));
+    answer({
+      saved: () => Promise.reject(new Error('boom')),
+      measure: () => measure.promise,
+    });
+    const edited = { snapshot: snap(2) };
+    rerender(input('track_A', { ...edited, reloadNonce: 1 }));
+    await deliver();
+    rerender(loaded(edited));
+    await tick(400);
+    await deliver();
+
+    expect(result.current.trajectories.error?.message).toBe('boom');
+    expect(result.current.metrics?.error).toBeNull();
+    expect(result.current.metrics?.current).toBe(false);
+
+    measure.resolve(response([measured('a1', MM1)]));
+    await deliver();
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MM1);
+    expect(result.current.metrics?.current).toBe(true);
+  });
+
   it('measures again what the user returns to after its measurement failed', async () => {
     answer({
       saved: async () => response([measured('a1', MA1)]),
