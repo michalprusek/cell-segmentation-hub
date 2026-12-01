@@ -703,6 +703,30 @@ def test_render_overlay_auto_source_is_the_solid_line():
     assert render_overlay(BASE, [dict(TR, source=None)]) == solid
 
 
+@pytest.mark.parametrize("net, colour", [(1.0, (248, 113, 113)), (-1.0, (56, 189, 248))])
+@pytest.mark.parametrize("source, dashes", [("edited", 17), ("manual", 34)])
+def test_a_dashed_line_is_the_solid_line_with_gaps(source, dashes, net, colour):
+    def painted(points, source):
+        tr = {"points": points, "net_pxframe": net, "source": source}
+        png = render_overlay(np.zeros((40, 140, 3), np.uint8), [tr])
+        a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))
+        assert {tuple(px) for px in a[a.any(axis=2)].tolist()} == {colour}
+        return a.any(axis=2)
+
+    upright = [[0, 10.0], [39, 10.0]]
+    columns = painted(upright, source).any(axis=0)
+    assert columns.sum() == 2
+    assert np.array_equal(columns, painted(upright, "auto").any(axis=0))
+
+    # 45 degrees in the overlay: 117 rows, but 165.5 px, so 17 and 34 periods of
+    # 10 and 5 px have begun by its end. Counted along the line itself.
+    slanted = [[0, 10.0], [39, 127.0]]
+    dashed, solid = painted(slanted, source), painted(slanted, "auto")
+    assert not (dashed & ~solid).any()
+    along = [dashed[i, 10 + i] for i in range(118)]
+    assert sum(1 for on, _ in itertools.groupby(along) if on) == dashes
+
+
 def test_supplied_manual_track_is_dashed_in_the_endpoint_overlay(client, tmp_path):
     frames = write_kymo_frames(tmp_path, _static_kymo(F=40, cols=(20,), values=(200.0,)))
     # Densified, the line has 40 vertices: the dash phase must carry across them.
