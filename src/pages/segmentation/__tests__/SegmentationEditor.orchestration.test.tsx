@@ -228,6 +228,19 @@ const STALE_REFUSAL = {
   response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
 };
 
+/** What the real loader holds, so a test can wait for the load to land. */
+const capturedLoader = vi.hoisted(() => ({ current: null as any }));
+vi.mock('../hooks/useSegmentationLoader', async importOriginal => {
+  const real =
+    await importOriginal<typeof import('../hooks/useSegmentationLoader')>();
+  return {
+    ...real,
+    useSegmentationLoader: (
+      params: Parameters<typeof real.useSegmentationLoader>[0]
+    ) => (capturedLoader.current = real.useSegmentationLoader(params)),
+  };
+});
+
 /** The editor's reload callback, so a test can land a reload by hand. */
 const capturedReloadOptions = vi.hoisted(() => ({
   current: null as null | {
@@ -540,7 +553,7 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('rejects when the API call fails, rather than resolving', async () => {
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
 
     mockApiClient.updateSegmentationResults.mockRejectedValueOnce(
       new Error('500 from server')
@@ -551,7 +564,7 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('rejects rather than silently no-op when the project id is missing', async () => {
     mockParams.projectId = undefined as any;
-    renderEditor();
+    renderEditor(); // and never loads: there is no project to load it from
     await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
 
     await expect(callOnSave()).rejects.toThrow(/project id/i);
@@ -580,7 +593,7 @@ describe('SegmentationEditor onSave contract', () => {
     });
     const queryClient = makeQueryClient();
     renderEditor(queryClient);
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await waitFor(() =>
       expect(mockApiClient.getSegmentationResults).toHaveBeenCalled()
     );
@@ -613,7 +626,7 @@ describe('SegmentationEditor onSave contract', () => {
       },
     ] as any;
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
       isAxiosError: true,
       response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
@@ -667,7 +680,7 @@ describe('SegmentationEditor onSave contract', () => {
     ] as any;
     const queryClient = makeQueryClient();
     const view = renderEditor(queryClient);
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     mockApiClient.updateSegmentationResults.mockRejectedValueOnce({
       isAxiosError: true,
       response: { status: 409, data: { code: 'SEGMENTATION_STALE' } },
@@ -746,7 +759,7 @@ describe('SegmentationEditor onSave contract', () => {
       </QueryClientProvider>
     );
     const view = render(tree());
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await act(async () => {});
 
     // Ctrl+S on frame A; the request is still in flight...
@@ -836,7 +849,7 @@ describe('SegmentationEditor onSave contract', () => {
       </QueryClientProvider>
     );
     const view = render(tree());
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await act(async () => {});
 
     const onSaveFromFirstVisit = capturedEditorProps.current.onSave;
@@ -928,7 +941,7 @@ describe('SegmentationEditor onSave contract', () => {
       </QueryClientProvider>
     );
     const view = render(tree(), { wrapper: Wrapper as never });
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await act(async () => {});
     let settle: {
       resolve: (v: unknown) => void;
@@ -1132,7 +1145,7 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('asks about the very polygons the save sent', async () => {
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     const polygons = [TRIANGLE];
     mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
       polygons: [],
@@ -1844,7 +1857,7 @@ describe('SegmentationEditor onSave contract', () => {
       },
     ] as any;
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await act(async () => {});
     const nonce = capturedEditorProps.current.reloadNonce;
     mockEditor.hasUnsavedChanges = true;
@@ -1888,7 +1901,7 @@ describe('SegmentationEditor onSave contract', () => {
       </QueryClientProvider>
     );
     const view = render(tree());
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
     await act(async () => {});
     mockEditor.hasUnsavedChanges = true;
     return {
@@ -2434,7 +2447,7 @@ describe('SegmentationEditor onSave contract', () => {
         version === null ? null : { polygons: [POLY], updatedAt: version }
       );
       renderEditor();
-      await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+      await loaded();
       await act(async () => {});
     };
 
@@ -2455,6 +2468,45 @@ describe('SegmentationEditor onSave contract', () => {
     ])('%s', async (_what, held, polys, version, seeds) => {
       await openAt(held);
       expect(await land(polys, version)).toBe(seeds);
+    });
+
+    // A track op moves the held version and is mirrored as an edit: undone, the
+    // canvas is clean, at the server's version, and not what the server has. The
+    // reload is what repairs it; skipped, the next save stored the undone state.
+    it('seeds a canvas that has mirrored a track op', async () => {
+      mockProjectData.projectType = 'microtubules';
+      mockVideo.container = { id: 'vid-1', frames: [] } as any;
+      const line = {
+        id: 'poly-1',
+        type: 'external',
+        geometry: 'polyline',
+        trackId: 'track-9',
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+        ],
+      };
+      mockEditor.polygons = [line] as any;
+      mockEditor.getPolygons.mockReturnValue([line]);
+      await openAt(V1);
+      mockApiClient.setTrackType.mockReset();
+      mockApiClient.setTrackType.mockResolvedValue({
+        framesAffected: 1,
+        watchedFrame: { imageId: 'img-1', before: V1, after: V2 },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('mt-type-poly-1'));
+      });
+      expect(await land([POLY], V2)).toBe(true);
+      // Seeded, so the next one that changes nothing is skipped again.
+      expect(await land([POLY], V2)).toBe(false);
+    });
+
+    // Drawn, saved, undone: held at "nothing" by a status that flipped meanwhile.
+    it('seeds a canvas that is not as empty as what it holds', async () => {
+      await openAt(null);
+      mockEditor.getPolygons.mockReturnValue([POLY] as never);
+      expect(await land(null, null)).toBe(true);
     });
 
     it('keeps the visit: a save on its way still ends on this canvas', async () => {
@@ -2630,7 +2682,7 @@ describe('SegmentationEditor onSave contract', () => {
 
   it('resolves on a successful save', async () => {
     renderEditor();
-    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await loaded();
 
     mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
       polygons: [],
@@ -2658,6 +2710,20 @@ const renderEditor = (queryClient = makeQueryClient()) =>
     </QueryClientProvider>
   );
 
+/** The frame has loaded, whatever it holds. Rendered is not enough: a save of a
+ *  frame that has not loaded is refused before it is sent, and the response the
+ *  test prepared for it then goes to the next test. */
+async function loaded() {
+  await waitFor(() => {
+    expect(capturedEditorProps.current).not.toBeNull();
+    const held = capturedLoader.current;
+    expect(held?.polygonsImageId).toBe(mockParams.imageId);
+    expect(
+      held.polygonsVersion !== undefined || held.segmentationPolygons !== null
+    ).toBe(true);
+  });
+}
+
 // ─── suite setup ─────────────────────────────────────────────────────────────
 
 beforeEach(() => {
@@ -2678,6 +2744,7 @@ beforeEach(() => {
   mockEditor.vertexDragState = null;
   mockEditor.getPolygons.mockReturnValue([]);
   wsUpdate.current = null;
+  capturedLoader.current = null;
   reloadState.isReloading = false;
   reloads.asked = [];
   mtTypeLater.current = null;
@@ -2691,6 +2758,11 @@ beforeEach(() => {
   // Re-apply stateful defaults after clearAllMocks.
   mockEditor.keyboardState.isShiftPressed.mockReturnValue(false);
   mockEditor.getPolygons.mockReturnValue([]);
+  // Reset, not only cleared: a prepared response a test did not use up would
+  // answer the next one's request.
+  mockApiClient.updateSegmentationResults.mockReset();
+  mockApiClient.updateSegmentationResults.mockResolvedValue({ polygons: [] });
+  mockApiClient.getSegmentationResults.mockReset();
   mockApiClient.getSegmentationResults.mockResolvedValue(null);
   mockApiClient.requestBatchSegmentation.mockResolvedValue({
     successful: 1,
@@ -4212,8 +4284,7 @@ describe('static-channel share on save', () => {
     });
 
   const save = async (targetImageId: string) => {
-    // Let the frame load first: one that has not is not saved.
-    await act(async () => {});
+    await loaded();
     await act(async () => {
       await capturedEditorProps.current.onSave(
         [],

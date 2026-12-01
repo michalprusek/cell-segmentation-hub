@@ -89,6 +89,10 @@ interface UseSegmentationLoaderResult {
     generation: number,
     version: string | null | undefined
   ) => void;
+  /** A track op moved the version held of the frame since its polygons were
+   *  last replaced. The canvas mirrored it as an edit, which an undo can take
+   *  back: then it is clean, at the server's version, and not what that is. */
+  hasMirroredTrackOps: (frameId: string | undefined) => boolean;
   imageDimensions: { width: number; height: number } | null;
   setImageDimensions: React.Dispatch<
     React.SetStateAction<{ width: number; height: number } | null>
@@ -323,6 +327,12 @@ export function useSegmentationLoader({
         landed = next.after;
       }
     },
+    []
+  );
+
+  const hasMirroredTrackOps = useCallback(
+    (frameId: string | undefined) =>
+      trackOpReportsRef.current.some(report => report.imageId === frameId),
     []
   );
 
@@ -718,6 +728,7 @@ export function useSegmentationLoader({
     polygonsGeneration,
     adoptPolygonsVersion,
     adoptSavedVersion,
+    hasMirroredTrackOps,
     polygonsImageId,
     imageDimensions,
     setImageDimensions,

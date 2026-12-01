@@ -223,6 +223,7 @@ const SegmentationEditor = () => {
     polygonsGeneration,
     adoptPolygonsVersion,
     adoptSavedVersion,
+    hasMirroredTrackOps,
     setSegmentationPolygons,
     imageDimensions,
     setImageDimensions,
@@ -430,11 +431,17 @@ const SegmentationEditor = () => {
         setStaleSaveImageId(prev =>
           prev !== null && prev === currentImageIdRef.current ? null : prev
         );
-      // A clean canvas already shows this version. Seeding it again would wipe
-      // the undo history and the selection, and start a new visit: a track op or
-      // a propagate on its way would no longer be mirrored on the canvas it was
-      // made on, and the next save of it refused for the editor's own change.
-      if (unchanged && !discardConfirmed) {
+      // A clean canvas already shows this version, unless a track op was mirrored
+      // on it (and undone since), or it holds "nothing" and is not empty. Seeding
+      // it again would wipe the undo history and the selection, and start a new
+      // visit: a track op or a propagate on its way would no longer be mirrored
+      // on the canvas it was made on, and the next save of it refused for the
+      // editor's own change.
+      const shown =
+        unchanged &&
+        !hasMirroredTrackOps(frameId) &&
+        (held.version !== null || editorRef.current.getPolygons().length === 0);
+      if (shown && !discardConfirmed) {
         closeStaleDialog();
         return;
       }
@@ -453,6 +460,7 @@ const SegmentationEditor = () => {
       setSegmentationPolygons,
       currentImageIdRef,
       hasUnsavedWork,
+      hasMirroredTrackOps,
       markListedSegmented,
     ]
   );
