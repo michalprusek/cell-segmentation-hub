@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import apiClient, { type WatchedFrameVersion } from '@/lib/api';
 import { logger } from '@/lib/logger';
@@ -148,8 +148,9 @@ export const useDeleteTrackScope = ({
   const pendingRef = useRef<typeof pending>(null);
   pendingRef.current = pending;
   // Asked about the frame it was opened on. The arrow keys step frames behind the
-  // dialog, and "this frame" would then be another one.
-  useEffect(() => setPending(null), [imageId]);
+  // dialog, and "this frame" would then be another one. (A LAYOUT effect: no
+  // click gets in between the new frame's commit and it.)
+  useLayoutEffect(() => setPending(null), [imageId]);
   // The frame open NOW. A frame-scoped delete is addressed to the frame the
   // dialog was answered on (its closure's `imageId`); this tells it whether
   // the editor is still showing that frame when the request comes back.
