@@ -3,7 +3,8 @@
  * width without rendering it.
  *
  * It mirrors `_seed_columns` (`backend/segmentation/api/tracker_kymograph.py`)
- * bit for bit. It is pinned by the Python-generated fixture
+ * bit for bit, for a polyline of up to 8192 segments (`numpyPairwiseSum` says
+ * why that is enough). It is pinned by the Python-generated fixture
  * (`scripts/kymograph/gen-seed-columns-parity.py`), not by a copy of the rule.
  * Measured on 2026-12-01 against the 112-case fixture: a plain sequential sum
  * breaks 30 arcs, `Math.hypot` 28 arcs, `Math.round` 2 column counts.
@@ -12,8 +13,17 @@
 /** Values summed without splitting: numpy's `PW_BLOCKSIZE`. */
 const PAIRWISE_BLOCK = 128;
 
-/** numpy's float64 `pairwise_sum`, which is what `np.sum` uses. The order of the
- *  additions decides the last bit of the sum, so it has to be numpy's order. */
+/** numpy's float64 `pairwise_sum`. The order of the additions decides the last
+ *  bit of the sum, so it has to be numpy's order.
+ *
+ *  `np.sum` is this sum for up to 8192 values. Above that it takes one buffer of
+ *  8192 (`np.getbufsize()`) after the other and adds their sums, which is not
+ *  done here. It is not needed: the longest microtubule in production is 2076 px
+ *  long (`_seed_columns`), so 8192 segments would be four vertices per pixel, and
+ *  a rounding difference changes a column count only for an arc that is a half
+ *  pixel to within it. Measured on 2026-12-01 against `_seed_columns` with numpy
+ *  1.26.4, 240 random walks of 8193 to 20000 segments: 64 arcs differ, no column
+ *  count does. */
 export function numpyPairwiseSum(values: number[]): number {
   return pairwiseSum(values, 0, values.length);
 }
