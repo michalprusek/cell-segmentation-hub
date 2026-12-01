@@ -227,6 +227,42 @@ describe('splitTrajectory', () => {
     ]);
   });
 
+  it('reuses an anchor on the cut after a deleted frame', () => {
+    // Rows 0, 1, 3 and 4.
+    const t = man('m_1', [
+      [0, 0],
+      [3, 9],
+      [5, 3],
+      [6, 0],
+    ]);
+    const cut = (row: number) =>
+      listOf(splitTrajectory([t], 'm_1', row, EARLY_GAP, 's_00000001')).map(
+        p => p.points
+      );
+    expect(cut(1)).toEqual([
+      [
+        [0, 0],
+        [3, 9],
+      ],
+      [
+        [4, 6],
+        [5, 3],
+        [6, 0],
+      ],
+    ]);
+    expect(cut(2)).toEqual([
+      [
+        [0, 0],
+        [3, 9],
+        [4, 6],
+      ],
+      [
+        [5, 3],
+        [6, 0],
+      ],
+    ]);
+  });
+
   it('tells the last row by its row, not by its frame', () => {
     // Row 3 is frame 5. Row 5 is not on the kymograph.
     const t = man('m_1', [
