@@ -439,7 +439,7 @@ const SegmentationEditor = () => {
       // editor's own change.
       const shown =
         unchanged &&
-        !hasMirroredTrackOps(frameId) &&
+        !hasMirroredTrackOps() &&
         (held.version !== null || editorRef.current.getPolygons().length === 0);
       if (shown && !discardConfirmed) {
         closeStaleDialog();
