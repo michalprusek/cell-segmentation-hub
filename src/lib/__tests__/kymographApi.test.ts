@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type {
   KymoRenderRequest,
   KymoSaveSetRequest,
+  KymoSetDto,
   KymoTrackSummary,
   KymoTracksResponse,
   KymoTrajectoryMetrics,
@@ -104,6 +105,16 @@ describe('kymographApi', () => {
       });
     });
 
+    it('takes an answer that came without the envelope', async () => {
+      const videos = [{ containerId: 'c1' }];
+      api.get.mockResolvedValue({ data: videos });
+      await expect(listKymographVideos('p1')).resolves.toBe(videos);
+
+      const tracks = { containerId: 'c1' };
+      api.get.mockResolvedValue({ data: tracks });
+      await expect(getKymographTracks('c1')).resolves.toBe(tracks);
+    });
+
     it('reads the tracks of a video', async () => {
       const tracks = { containerId: 'c1' };
       api.get.mockResolvedValue(ok(tracks));
@@ -170,6 +181,20 @@ describe('kymographApi', () => {
         '/kymographs/videos/c%2F1/tracks/t%3F1/sets/a%20b'
       );
       expect(kymographEditorUrl('p/1', 'c?1')).toBe('/kymographs/p%2F1/c%3F1');
+
+      api.get.mockResolvedValue(ok([]));
+      await listKymographVideos('p/1');
+      expect(api.get.mock.calls[0][0]).toBe(
+        '/kymographs/projects/p%2F1/videos'
+      );
+
+      api.post.mockResolvedValue(ok(dto));
+      await attachKymographSet('s/1', T, 2);
+      expect(api.post.mock.calls[0][0]).toBe('/kymographs/sets/s%2F1/attach');
+
+      api.delete.mockResolvedValue({ data: { success: true } });
+      await deleteKymographSetById('s/1', 2);
+      expect(api.delete.mock.calls[0][0]).toBe('/kymographs/sets/s%2F1');
     });
 
     it('deletes the version the caller has seen', async () => {
@@ -391,6 +416,33 @@ describe('kymographApi', () => {
       );
     });
 
+    it('carries the calibration and each of the three hidden counts', async () => {
+      // Distinct values: the payload above cannot tell one field from another.
+      const calibrated = {
+        pixelSizeUm: 0.065,
+        frameIntervalMs: 1000,
+        filteredTrackCount: 1,
+        filteredDimTrackCount: 2,
+        unmeasuredTrackCount: 3,
+      };
+      api.post.mockResolvedValue(ok({ ...payload, ...calibrated }));
+
+      await expect(renderTransientKymograph(body)).resolves.toEqual({
+        ...adapted,
+        ...calibrated,
+      });
+    });
+
+    it('has no trajectories when the answer carries no track list', async () => {
+      const { tracks: _absent, ...withoutTracks } = payload;
+      api.post.mockResolvedValue(ok(withoutTracks));
+
+      await expect(renderTransientKymograph(body)).resolves.toEqual({
+        ...adapted,
+        trajectories: [],
+      });
+    });
+
     it('reports the settings the detection ran with', async () => {
       api.post.mockResolvedValue(ok(payload));
 
@@ -453,6 +505,48 @@ describe('kymographApi', () => {
       );
     });
 
+    it('names everything that changes the answer in the key of a request', () => {
+      const body: KymoRenderRequest = { channel: 'GFP_488', mode: 'auto' };
+      const transient: TransientKymographRequest = {
+        videoContainerId: 'c',
+        polylineId: 'polyline_3',
+        frameIndex: 0,
+        sourceChannel: 'GFP_488',
+        detectVelocity: true,
+      };
+
+      expect(kymographKeys.all).toEqual(['kymographs']);
+      expect(kymographKeys.render('c', 't', body)).toEqual([
+        'kymographs',
+        'render',
+        'c',
+        't',
+        body,
+      ]);
+      // Not under the prefix of a track's renders: a set never changes it.
+      expect(kymographKeys.transient(transient)).toEqual([
+        'kymographs',
+        'transient',
+        transient,
+      ]);
+    });
+
+    const savedSet = (trackId: string): KymoSetDto => ({
+      id: `set of ${trackId}`,
+      containerId: 'c1',
+      trackId,
+      channel: 'GFP',
+      status: 'ok',
+      changedFrames: null,
+      version: 4,
+      trajectories: saveBody.trajectories,
+      detection: null,
+      nColumns: 200,
+      seedFrameIndex: 0,
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      updatedById: 'u1',
+    });
+
     it('patches a finished preview into the cached tracks', () => {
       // React Query's structural sharing would restore equal references, and
       // the test would pass whatever the function does with them.
@@ -463,12 +557,28 @@ describe('kymographApi', () => {
       const track = (trackId: string) =>
         ({
           trackId,
+          label: `label of ${trackId}`,
+          ordinal: 1,
+          firstFrameIndex: 0,
+          lastFrameIndex: 3,
+          framesPresent: 2,
+          nColumns: 200,
+          sets: { GFP: savedSet(trackId) },
           previews: { IRM: irm, GFP: { url: '/old', ready: false } },
-        }) as unknown as KymoTrackSummary;
-      const before = {
+        }) satisfies KymoTrackSummary;
+      const before: KymoTracksResponse = {
         containerId: 'c1',
+        projectId: 'p1',
+        videoName: 'A.nd2',
+        frames: [{ frameIndex: 0, imageId: 'i0' }],
+        channels: [
+          { name: 'GFP', type: 'fluorescent', isSegmentationSource: false },
+        ],
+        pixelSizeUm: 0.065,
+        frameIntervalMs: 1000,
         tracks: [track('A'), track('B')],
-      } as unknown as KymoTracksResponse;
+        orphans: [savedSet('gone')],
+      };
       qc.setQueryData(kymographKeys.tracks('c1'), before);
 
       applyKymographPreviewUpdate(qc, {
@@ -485,6 +595,18 @@ describe('kymographApi', () => {
         url: '/new?v=1',
         ready: true,
       });
+      expect(after).toEqual({
+        ...before,
+        tracks: [
+          {
+            ...before.tracks[0],
+            previews: { IRM: irm, GFP: { url: '/new?v=1', ready: true } },
+          },
+          before.tracks[1],
+        ],
+      });
+      // A new object, or a memoised card would not see the change.
+      expect(after.tracks[0]).not.toBe(before.tracks[0]);
       expect(after.tracks[0].previews.IRM).toBe(irm);
       expect(after.tracks[1]).toBe(before.tracks[1]);
     });
