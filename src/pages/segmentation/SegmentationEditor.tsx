@@ -930,7 +930,9 @@ const SegmentationEditor = () => {
 
   // The frame on screen, for callbacks that outlive their render. Set in a
   // LAYOUT effect so a response handled right after a frame switch commits
-  // already sees the new frame (passive effects may not have run yet).
+  // already sees the new frame (passive effects may not have run yet). Not
+  // observable in tests, where `act` flushes both kinds: measured, swapping
+  // in `useEffect` leaves the orchestration suite green.
   useLayoutEffect(() => {
     currentImageIdRef.current = imageId;
   }, [imageId]);
