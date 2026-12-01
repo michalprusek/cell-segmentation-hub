@@ -2236,10 +2236,12 @@ export class SegmentationService {
           image.segmentationStatus === 'failed')
       ) {
         try {
+          // Conditional: a run queued since the status was read keeps its own.
           await this.imageService.updateSegmentationStatus(
             imageId,
             'segmented',
-            userId
+            userId,
+            ['no_segmentation', 'failed']
           );
         } catch (err) {
           logger.warn(
@@ -3664,6 +3666,29 @@ export class SegmentationService {
     userId: string,
     options: { classify?: boolean } = {}
   ): Promise<{ assigned: number; unassigned: number; changed: number }> {
+    try {
+      return await this.assignNeuriteSomasOnce(imageId, userId, options);
+    } catch (error) {
+      if (!(error instanceof SegmentationConflictError)) {
+        throw error;
+      }
+      // The frame changed while it was being computed: once more, on what it is
+      // now. Not again after that — each time costs half a minute, and the
+      // refusal says what happened.
+      logger.info(
+        'Neurite assignment: the frame changed while it was computing; computing again',
+        'SegmentationService',
+        { imageId }
+      );
+      return await this.assignNeuriteSomasOnce(imageId, userId, options);
+    }
+  }
+
+  private async assignNeuriteSomasOnce(
+    imageId: string,
+    userId: string,
+    options: { classify?: boolean }
+  ): Promise<{ assigned: number; unassigned: number; changed: number }> {
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
       throw new Error('Image not found');
@@ -3683,7 +3708,7 @@ export class SegmentationService {
 
     const segmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
-      select: { id: true, polygons: true },
+      select: { id: true, polygons: true, updatedAt: true },
     });
     if (!segmentation) {
       throw new Error('Image has no segmentation to assign');
@@ -3775,10 +3800,19 @@ export class SegmentationService {
     const { polygons, changed } = setPolygonsSomaId(parsed, assignments);
 
     if (changed > 0) {
-      await this.prisma.segmentation.update({
-        where: { id: segmentation.id },
-        data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+      // Onto the version that was read, 22-38 s ago on a real frame. Plainly
+      // written, this put those polygons over whatever the user had saved (or
+      // another run had found) in the meantime.
+      const written = await this.prisma.segmentation.updateMany({
+        where: { id: segmentation.id, updatedAt: segmentation.updatedAt },
+        data: {
+          polygons: JSON.stringify(polygons),
+          updatedAt: nextVersion(segmentation.updatedAt),
+        },
       });
+      if (written.count !== 1) {
+        throw new SegmentationConflictError();
+      }
       previewService.notifyChanged([imageId]);
     }
 

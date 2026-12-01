@@ -1341,10 +1341,13 @@ describe('SegmentationService — updateSegmentationResults', () => {
       'a save onto a %s frame makes it segmented',
       async status => {
         await save(status, drawn);
+        // Only from these: a run that queued the frame since this save read it
+        // settles the status itself.
         expect(imageService.updateSegmentationStatus).toHaveBeenCalledWith(
           imageId,
           'segmented',
-          userId
+          userId,
+          ['no_segmentation', 'failed']
         );
       }
     );

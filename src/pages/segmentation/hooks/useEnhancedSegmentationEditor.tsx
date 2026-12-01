@@ -726,11 +726,11 @@ export const useEnhancedSegmentationEditor = ({
     if (stayImageRef.current !== imageId) {
       stayImageRef.current = imageId;
       stayRef.current += 1;
-      return;
     }
-    // Loaded again: what was on screen is gone, and the user either had no
-    // unsaved work or chose to discard it. A save of it that still waits would
-    // store it after all.
+    // Loaded again (the same stay, a new visit): what was on screen is gone,
+    // and the user either had no unsaved work or chose to discard it. A save of
+    // it that still waits would store it after all. One of an earlier stay is
+    // not affected: the user saved it and left.
     const dropped = waitingSavesRef.current.filter(
       w => w.stay === stayRef.current && w.visit !== visitRef.current
     );
@@ -949,14 +949,9 @@ export const useEnhancedSegmentationEditor = ({
       const requests = left.filter(w => w.imageId === frame);
       settle(requests, saveDetached(requests[requests.length - 1]));
     }
-    if (here.length === 0) return;
-    if (inFlightRef.current.has(here[0].imageId)) {
-      // A save from an earlier visit to this frame has just gone out; these
-      // come after it.
-      waitingSavesRef.current.push(...here);
-      return;
-    }
-    settle(here, handleSave());
+    // After those: if one of them is an earlier visit's save of this frame,
+    // this one waits for it like any other.
+    if (here.length > 0) settle(here, handleSave());
   }, [saveRound, handleSave, saveDetached]);
 
   useEffect(

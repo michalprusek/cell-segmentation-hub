@@ -2022,6 +2022,40 @@ describe('useEnhancedSegmentationEditor', () => {
         expect(detached.after).toBeUndefined();
       });
 
+      it('does not take the version of a save before the one that failed', async () => {
+        const hook = setup();
+        const { edit, press, answers, fail, onSave } = hook;
+        edit(B);
+        press();
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        edit(C);
+        press();
+        edit(makePolygon('p1', { name: 'd' }));
+        press();
+        leave(hook);
+        await fail(1, new Error('500'));
+        await flush();
+        expect((onSave.mock.calls[2] as any[])[4]).toEqual({
+          after: undefined,
+        });
+      });
+
+      it('takes an edit made in the same breath', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        act(() => {
+          const editor = result.current;
+          editor.updatePolygons([C]);
+          void editor.handleSave(); // before the edit has rendered
+        });
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect((onSave.mock.calls[1] as any[])[0]).toEqual([C]);
+      });
+
       it('reports its own failure', async () => {
         const hook = setup();
         const { edit, press, answers, fail } = hook;

@@ -198,7 +198,7 @@ function armPendingRerun(containerId: string): void {
       return;
     }
     _rerunTimers.delete(containerId);
-    scheduleTrackingForContainer(containerId);
+    scheduleTrackingForContainer(containerId, true);
   }, TRACKER_RECOVERY_RETRY_DELAY_MS);
   timer.unref?.();
   _rerunTimers.set(containerId, timer);
@@ -209,11 +209,21 @@ function armPendingRerun(containerId: string): void {
  *  no such promise — a frame that ends with no polygons, fails, or is taken off
  *  the queue triggers nothing, and the video would keep the mixed trackIds the
  *  re-run was to repair — so it waits for the batch itself. */
-function waitForBatch(containerId: string, state: BatchState): void {
+function waitForBatch(
+  containerId: string,
+  state: BatchState,
+  isCheck: boolean
+): void {
   if (!_consecutiveReruns.has(containerId)) {
     return;
   }
-  const waits = (_batchWaits.get(containerId) ?? 0) + 1;
+  // Every frame the queue segments triggers tracking and is turned away while
+  // others are queued. Only the check itself counts towards the hour, and none
+  // of those may push the next one back.
+  if (!isCheck && state === 'pending' && _rerunTimers.has(containerId)) {
+    return;
+  }
+  const waits = (_batchWaits.get(containerId) ?? 0) + (isCheck ? 1 : 0);
   if (state === 'no-frames' || waits > MAX_TRACKER_BATCH_WAITS) {
     if (state !== 'no-frames') {
       logger.warn(
@@ -231,7 +241,9 @@ function waitForBatch(containerId: string, state: BatchState): void {
 }
 
 export async function runTrackingForContainer(
-  containerId: string
+  containerId: string,
+  /** The pending re-run looking again, as opposed to a trigger. */
+  isCheck = false
 ): Promise<void> {
   // Claim the in-flight slot **synchronously** before any await.
   // Round-3 review caught: doing `has()` then `await ...` then `add()`
@@ -251,13 +263,21 @@ export async function runTrackingForContainer(
   }
   _inFlightTrackers.add(containerId);
   try {
-    const batch = await batchState(containerId);
+    let batch: BatchState;
+    try {
+      batch = await batchState(containerId);
+    } catch (err) {
+      // A re-run that is waiting keeps waiting: one failed read in an hour of
+      // them (a database restart) must not end it.
+      waitForBatch(containerId, 'pending', isCheck);
+      throw err;
+    }
     if (batch !== 'complete') {
       logger.debug(
         `Tracker: batch ${containerId} not yet complete, skipping`,
         'TrackerService'
       );
-      waitForBatch(containerId, batch);
+      waitForBatch(containerId, batch, isCheck);
       return;
     }
     _batchWaits.delete(containerId);
@@ -614,8 +634,11 @@ async function _runTrackingForContainerInner(
 }
 
 /** Fire-and-forget version used by post-segmentation hooks. */
-export function scheduleTrackingForContainer(containerId: string): void {
-  runTrackingForContainer(containerId).catch(err => {
+export function scheduleTrackingForContainer(
+  containerId: string,
+  isCheck = false
+): void {
+  runTrackingForContainer(containerId, isCheck).catch(err => {
     logger.error(
       `Background tracking failed: ${err.message}`,
       err,

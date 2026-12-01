@@ -1037,6 +1037,65 @@ describe('trackerService: a frame saved during the pass', () => {
       expect(state.pass).toBe(3);
     }));
 
+  // Every frame the queue segments triggers tracking and is turned away while
+  // the rest are queued. Counting those used the hour up in 120 frames, and
+  // re-arming on each would keep pushing the check into the future.
+  it('triggers turned away meanwhile neither use the wait up nor delay it', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-busy');
+      await flush();
+      // Two frames a second for three minutes: 360 triggers, 6 checks.
+      for (let i = 0; i < 360; i++) {
+        await runTrackingForContainer('vid-gate-busy');
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(state.pass).toBe(1);
+      // The rest is cancelled: no trigger follows, only the check that was due.
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+    }));
+
+  // One failed read in an hour of them (a Postgres restart) must not end it.
+  it('a check that fails to read the batch does not end the wait', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-db');
+      await flush();
+      prismaImageFindMany.mockRejectedValueOnce(new Error('db restarting'));
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+    }));
+
+  it('an ordinary trigger that fails to read the batch just fails', () =>
+    withFakeTimers(async () => {
+      script({});
+      prismaImageFindMany.mockRejectedValueOnce(new Error('db restarting'));
+      await expect(runTrackingForContainer('vid-gate-db2')).rejects.toThrow(
+        'db restarting'
+      );
+      const asked = prismaImageFindMany.mock.calls.length;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(prismaImageFindMany.mock.calls.length).toBe(asked);
+    }));
+
   it('the wait ends when the video is gone', () =>
     withFakeTimers(async () => {
       const state = script({ skips: [1] });

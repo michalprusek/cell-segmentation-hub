@@ -723,5 +723,18 @@ describe('SegmentationController', () => {
       expect(res.status).toBe(400);
       expect(res.body.error).toContain('no segmentation');
     });
+
+    // Not a statement about the input: the frame moved under the computation.
+    it('answers 409 SEGMENTATION_STALE when the frame would not hold still', async () => {
+      mockMethod('assignNeuriteSomas').mockRejectedValueOnce(
+        new SegmentationConflictError()
+      );
+      installResponseMocks();
+      const res = await request(app)
+        .post(`/segmentation/${imageId}/assign-neurites`)
+        .send({})
+        .expect(409);
+      expect(res.body.code).toBe('SEGMENTATION_STALE');
+    });
   });
 });

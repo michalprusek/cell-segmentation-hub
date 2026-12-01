@@ -60,6 +60,8 @@ const POLYGONS = JSON.stringify([
   { id: 's1', class: 'soma', points: [], type: 'external' },
 ]);
 
+const READ_AT = new Date('2026-12-01T10:00:00.000Z');
+
 /** What the ML pipeline answers when it CAN measure the frame. */
 const owners = () =>
   computeNeuriteFrame.mockResolvedValue({
@@ -72,8 +74,13 @@ beforeEach(() => {
   prismaMock = {
     project: { findUnique: vi.fn().mockResolvedValue({ pixelSizeUm: null }) },
     segmentation: {
-      findUnique: vi.fn().mockResolvedValue({ id: 'seg-1', polygons: POLYGONS }),
+      findUnique: vi.fn().mockResolvedValue({
+        id: 'seg-1',
+        polygons: POLYGONS,
+        updatedAt: READ_AT,
+      }),
       update: vi.fn(x => x),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   };
 
@@ -173,6 +180,84 @@ describe('assignNeuriteSomas — an uncalibrated project is not a blocker', () =
     await expect(service.assignNeuriteSomas('img-1', 'user-1')).rejects.toThrow(
       NO_SOMA_REASON
     );
+    expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// The computation takes 22-38 s on a real frame and runs by itself after every
+// segmentation. A write that does not check what it read put the polygons from
+// before it over whatever the user had saved meanwhile — and the event that
+// announces the assignment then showed them that, without a word.
+describe('assignNeuriteSomas — a frame saved while it was computing', () => {
+  const EDITED_AT = new Date('2026-12-01T10:00:20.000Z');
+  // The user deleted `n2` and kept the rest.
+  const BEFORE = JSON.stringify([
+    { id: 'n1', class: 'neurite', partClass: 'neurite', points: [], type: 'external' },
+    { id: 'n2', class: 'neurite', partClass: 'neurite', points: [], type: 'external' },
+    { id: 's1', class: 'soma', partClass: 'soma', points: [], type: 'external' },
+  ]);
+  const EDITED = JSON.stringify(
+    (JSON.parse(BEFORE) as Array<{ id: string }>).filter(p => p.id !== 'n2')
+  );
+  const rows = (...versions: Array<[string, Date]>) => {
+    let read = 0;
+    prismaMock.segmentation.findUnique.mockImplementation(async () => {
+      const [polygons, updatedAt] =
+        versions[Math.min(read++, versions.length - 1)];
+      return { id: 'seg-1', polygons, updatedAt };
+    });
+    // Compare-and-set against the last version listed: what is stored now.
+    const stored = versions[versions.length - 1][1];
+    prismaMock.segmentation.updateMany.mockImplementation(async ({ where }: any) => ({
+      count: where.updatedAt.getTime() === stored.getTime() ? 1 : 0,
+    }));
+  };
+  const written = () =>
+    prismaMock.segmentation.updateMany.mock.calls.map((c: any[]) =>
+      JSON.parse(c[0].data.polygons).map((p: { id: string }) => p.id)
+    );
+
+  it('writes only onto the version it read, and moves it forward', async () => {
+    owners();
+    rows([BEFORE, READ_AT]);
+    await service.assignNeuriteSomas('img-1', 'user-1');
+    const [{ where, data }] = prismaMock.segmentation.updateMany.mock.calls[0];
+    expect(where).toEqual({ id: 'seg-1', updatedAt: READ_AT });
+    expect(data.updatedAt.getTime()).toBeGreaterThan(READ_AT.getTime());
+    // Nothing writes it plainly any more.
     expect(prismaMock.segmentation.update).not.toHaveBeenCalled();
+  });
+
+  it('computes again on what the user saved, and keeps it', async () => {
+    owners();
+    rows([BEFORE, READ_AT], [EDITED, EDITED_AT]);
+    const result = await service.assignNeuriteSomas('img-1', 'user-1');
+    expect(computeNeuriteFrame).toHaveBeenCalledTimes(2);
+    expect(computeNeuriteFrame.mock.calls[1][0].segmentation.polygons).toBe(
+      EDITED
+    );
+    expect(written().at(-1)).toEqual(['n1', 's1']);
+    expect(result.changed).toBe(1);
+  });
+
+  it('gives up, writing nothing, on a frame that will not hold still', async () => {
+    owners();
+    rows([BEFORE, READ_AT]);
+    prismaMock.segmentation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      service.assignNeuriteSomas('img-1', 'user-1')
+    ).rejects.toMatchObject({ code: 'SEGMENTATION_STALE' });
+    expect(computeNeuriteFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it('a frame whose segmentation is gone by then fails as one that has none', async () => {
+    owners();
+    prismaMock.segmentation.findUnique
+      .mockResolvedValueOnce({ id: 'seg-1', polygons: BEFORE, updatedAt: READ_AT })
+      .mockResolvedValueOnce(null);
+    prismaMock.segmentation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      service.assignNeuriteSomas('img-1', 'user-1')
+    ).rejects.toThrow('no segmentation');
   });
 });

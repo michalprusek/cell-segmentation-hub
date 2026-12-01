@@ -1172,6 +1172,39 @@ describe('ImageService — updateSegmentationStatus', () => {
     ).rejects.toThrow('Access denied');
   });
 
+  describe('restricted to the statuses it may replace', () => {
+    it('writes it conditionally, in one statement', async () => {
+      prismaMock.image.findFirst.mockResolvedValueOnce(makeImage());
+      prismaMock.image.updateMany.mockResolvedValueOnce({ count: 1 });
+      await service.updateSegmentationStatus('img-1', 'segmented', undefined, [
+        'no_segmentation',
+        'failed',
+      ]);
+      expect(prismaMock.image.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'img-1',
+          segmentationStatus: { in: ['no_segmentation', 'failed'] },
+        },
+        data: { segmentationStatus: 'segmented' },
+      });
+      expect(prismaMock.image.update).not.toHaveBeenCalled();
+    });
+
+    it('announces nothing when the status had moved', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+      prismaMock.image.findFirst.mockResolvedValueOnce(makeImage());
+      prismaMock.image.updateMany.mockResolvedValueOnce({ count: 0 });
+      const emit = vi.spyOn(
+        service as unknown as { emitProjectStatsUpdate: () => Promise<void> },
+        'emitProjectStatsUpdate'
+      );
+      await service.updateSegmentationStatus('img-1', 'segmented', 'user-1', [
+        'no_segmentation',
+      ]);
+      expect(emit).not.toHaveBeenCalled();
+    });
+  });
+
   it('throws notFound (with userId) when the user is not found', async () => {
     prismaMock.user.findUnique.mockResolvedValueOnce(null);
 

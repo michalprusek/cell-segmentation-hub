@@ -655,7 +655,16 @@ class SegmentationController {
       );
       ResponseHelper.success(res, result);
     } catch (error) {
-      // 400 rather than 500: every failure this can produce is a statement
+      if (error instanceof SegmentationConflictError) {
+        ResponseHelper.conflict(
+          res,
+          error.message,
+          'SegmentationController',
+          'SEGMENTATION_STALE'
+        );
+        return;
+      }
+      // 400 rather than 500: every other failure this can produce is a statement
       // about the INPUT — no soma polygons, a frame whose file is missing —
       // and the message is the only thing that says which. There is no code to
       // forward: the one failure that had a nameable remedy was a missing
