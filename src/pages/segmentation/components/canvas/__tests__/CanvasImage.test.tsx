@@ -286,8 +286,14 @@ describe('CanvasImage 16-bit window', () => {
     return { png16, buildLut, display, Comp };
   }
 
-  /** Lets the decode promise settle. */
-  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  /** Lets the decode promise settle, and React render what it brought: inside
+   *  `act`, because outside it the render and its effects are tasks of their
+   *  own and one timer does not wait for them (4 of 12 runs failed on a loaded
+   *  machine, 0 of 24 after). */
+  const settle = () =>
+    act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
 
   async function renderDeep(
     ctx: Partial<Record<string, unknown>> | null,
