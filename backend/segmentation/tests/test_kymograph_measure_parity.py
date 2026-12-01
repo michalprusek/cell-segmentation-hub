@@ -572,6 +572,25 @@ def test_auto_path_flags_the_same_edges(monkeypatch):
     assert {t.edge for t in old[0]} == {"right", "none"}
 
 
+@pytest.mark.parametrize("fields", [dict(intensity_width=9), dict(intensity_bg_margin=1.0)])
+def test_auto_path_measures_with_the_width_and_margin_of_the_request(fields, monkeypatch):
+    stub_kymobutler(monkeypatch)
+    kymo = kymo_with_streaks()
+    default, _ = _assert_parity(kymo)
+    old, _ = _assert_parity(kymo, **fields)
+    # Parity alone would also hold for a setting that changes nothing.
+    assert len(old[0]) == len(default[0]) == 5
+    for tr, ref in zip(old[0], default[0]):
+        assert tr.points == ref.points
+        assert tr.intensity_background != ref.intensity_background
+        measured = [
+            (p.intensity_background, r.intensity_background)
+            for p, r in zip(tr.phases, ref.phases)
+            if r.intensity_background is not None
+        ]
+        assert measured and all(p != r for p, r in measured)
+
+
 _REAL = [p for p in os.environ.get("KYMO_PARITY_KYMOGRAPH_NPY", "").split(os.pathsep) if p]
 
 

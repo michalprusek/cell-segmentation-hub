@@ -268,6 +268,38 @@ def test_measure_tracks_reports_an_unmeasurable_population(monkeypatch):
     assert unmeasured == 3 and all(t["intensity_minus_bg"] is None for t in tracks)
 
 
+def test_measure_tracks_counts_only_the_trajectories_it_could_not_measure():
+    # Beside the kymograph: no pixel under it, so it alone has no intensity.
+    k, pts = _three_streaks()
+    tracks, unmeasured = measure_tracks(k, [pts[0], [[0, 90.0], [19, 90.0]], *pts[1:]], **M)
+    assert unmeasured == 1
+    assert [t["intensity_minus_bg"] for t in tracks] == [160.0, None, 160.0, 160.0]
+
+
+def test_a_failed_phase_measurement_leaves_the_track_intensities_alone(monkeypatch):
+    real, calls = kv.tracks_intensity, []
+
+    def second_call_fails(*a, **k):
+        calls.append(a)
+        if len(calls) == 2:
+            raise RuntimeError("phase measurement exploded")
+        return real(*a, **k)
+
+    monkeypatch.setattr(kv, "tracks_intensity", second_call_fails)
+    k, pts = _three_streaks()
+    tracks, unmeasured = measure_tracks(k, pts, **M)
+    assert len(calls) == 2 and unmeasured == 0
+    assert [
+        (t["intensity_signal"], t["intensity_background"], t["intensity_minus_bg"])
+        for t in tracks
+    ] == [(200.0, 40.0, 160.0)] * 3
+    phases = [p for t in tracks for p in t["phases"]]
+    assert [
+        (p["intensity_signal"], p["intensity_background"], p["intensity_minus_bg"])
+        for p in phases
+    ] == [(None, None, None)] * 3
+
+
 def test_measure_tracks_applies_no_filter_and_no_bright_flag():
     k, pts = _three_streaks()
     tracks, _ = measure_tracks(k, pts + [[[0, 1.0], [19, 1.0]]], **M)
@@ -297,6 +329,14 @@ def test_measure_tracks_passes_every_setting_on():
 
     # No margin, no ring: nothing to subtract, so nothing is measured.
     assert measure_tracks(k, pts, **{**M, "margin_multiplier": 0.0})[1] == 3
+
+    # A band of 7 columns holds the 5 bright ones and one dark one on each side.
+    wide, _ = measure_tracks(k, pts, **{**M, "intensity_width": 7})
+    measured = [*wide, *(p for t in wide for p in t["phases"])]
+    assert len(measured) == 6
+    for m in measured:
+        assert m["intensity_signal"] == pytest.approx(1080.0 / 7.0)
+        assert m["intensity_background"] == 40.0
 
     # The edge flag needs the kymograph's width, not the trajectory's.
     assert [t["edge"] for t in bright] == ["none", "none", "none"]
