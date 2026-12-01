@@ -70,16 +70,16 @@ export function usePolygonHandlers({
   // receives a trackId (a save on a shared frame, or a propagate, mints one)
   // its key is the trackId, and without this it would reappear — and become a
   // target for the delete scribble again. Called where the ids are handed out,
-  // BEFORE the canvas has them, and only for polygons on it that have none:
-  // ids are per-frame ordinals, so a key from another frame can name a
-  // different microtubule here.
+  // BEFORE the canvas has them, so each polygon is looked up under the key it
+  // has now: an id that already has a track here is another microtubule than
+  // the one hidden under it on another frame (ids are per-frame ordinals).
   const renameHiddenKeys = useCallback(
     (trackIds: ReadonlyMap<string, string>) => {
-      const untracked = editorRef.current
+      const receiving = editorRef.current
         .getPolygons()
-        .filter(p => !p.trackId && trackIds.has(p.id));
+        .filter(p => trackIds.has(p.id));
       setHiddenPolygonIds(hidden => {
-        const renamed = untracked.filter(p => hidden.has(polygonKey(p)));
+        const renamed = receiving.filter(p => hidden.has(polygonKey(p)));
         if (renamed.length === 0) return hidden;
         const next = new Set(hidden);
         for (const polygon of renamed) {

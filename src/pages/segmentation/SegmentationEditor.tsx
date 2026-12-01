@@ -818,7 +818,6 @@ const SegmentationEditor = () => {
         // Until the first load answers, what the server holds is unknown, and
         // a save without a version would put this canvas over it.
         if (
-          !detached &&
           saveToImageId === polygonsImageId &&
           segmentationPolygons === null &&
           polygonsVersion === undefined
@@ -930,9 +929,8 @@ const SegmentationEditor = () => {
           // they agreed to discard.
           const about = staleVersionRef.current;
           if (
-            about === undefined ||
-            (about !== null &&
-              !isOlderSegmentationVersion(updatedResult.updatedAt, about))
+            about !== null &&
+            !isOlderSegmentationVersion(updatedResult.updatedAt, about)
           ) {
             discardConfirmedRef.current = null;
             setStaleSaveImageId(prev => (prev === saveToImageId ? null : prev));

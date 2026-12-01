@@ -181,6 +181,8 @@ describe('assignNeuriteSomas — an uncalibrated project is not a blocker', () =
       NO_SOMA_REASON
     );
     expect(prismaMock.segmentation.updateMany).not.toHaveBeenCalled();
+    // Half a minute each: only a frame that changed is worth another one.
+    expect(computeNeuriteFrame).toHaveBeenCalledTimes(1);
   });
 });
 
