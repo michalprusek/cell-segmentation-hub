@@ -391,32 +391,40 @@ describe('commands', () => {
     expect(loaded(split, UNDO, select('m_A'), REDO).selectedId).toBe('m_A');
   });
 
-  it('a new detection clears the selection, in both directions', () => {
-    // An `a<n>` id names the n-th trajectory of ONE detection.
-    const a1 = (column: number): KymoTrajectory => ({
-      id: 'a1',
-      source: 'auto',
-      points: [
-        [0, column],
-        [9, column],
-      ],
-    });
-    const s = run(
-      initialTrajectoryEditorState,
-      { ...LOAD, trajectories: [a1(5)] } as TrajectoryEditorAction,
-      select('a1'),
-      mergeFrom('a1', 3),
-      { type: 'replaceAll', trajectories: [a1(50)], detection: DET2 }
-    );
-    expect(s.selectedId).toBeNull();
-    expect(s.mergeFrom).toBeNull();
-    const undone = run(s, select('a1'), mergeFrom('a1', 3), UNDO);
-    expect(undone.selectedId).toBeNull();
-    expect(undone.mergeFrom).toBeNull();
-    const redone = run(undone, select('a1'), mergeFrom('a1', 3), REDO);
-    expect(redone.selectedId).toBeNull();
-    expect(redone.mergeFrom).toBeNull();
-  });
+  it.each<[string, KymoDetectionProvenance]>([
+    ['with other settings', DET2],
+    // The line width is not part of what is recorded, so a detection at another
+    // width differs from this one only in being another response.
+    ['with the same settings recorded', { ...DET }],
+  ])(
+    'a new detection clears the selection, in both directions: %s',
+    (_name, detection) => {
+      // An `a<n>` id names the n-th trajectory of ONE detection.
+      const a1 = (column: number): KymoTrajectory => ({
+        id: 'a1',
+        source: 'auto',
+        points: [
+          [0, column],
+          [9, column],
+        ],
+      });
+      const s = run(
+        initialTrajectoryEditorState,
+        { ...LOAD, trajectories: [a1(5)] } as TrajectoryEditorAction,
+        select('a1'),
+        mergeFrom('a1', 3),
+        { type: 'replaceAll', trajectories: [a1(50)], detection }
+      );
+      expect(s.selectedId).toBeNull();
+      expect(s.mergeFrom).toBeNull();
+      const undone = run(s, select('a1'), mergeFrom('a1', 3), UNDO);
+      expect(undone.selectedId).toBeNull();
+      expect(undone.mergeFrom).toBeNull();
+      const redone = run(undone, select('a1'), mergeFrom('a1', 3), REDO);
+      expect(redone.selectedId).toBeNull();
+      expect(redone.mergeFrom).toBeNull();
+    }
+  );
 });
 
 describe('drawing', () => {
@@ -528,6 +536,70 @@ describe('tools', () => {
       run(merging, apply({ type: 'deleteTrajectory', id })).mergeFrom;
     expect(without('m_A')).toBeNull();
     expect(without('m_B')).toEqual(node);
+  });
+
+  it('the first node of a merge goes when its row is no longer on the trajectory', () => {
+    const at = (row: number) => ({ id: 'm_A', row });
+    // A reaches row 19, and row 10 again after the undo.
+    const longer = loaded(
+      apply({
+        type: 'moveVertex',
+        id: 'm_A',
+        vertexIndex: 2,
+        row: 19,
+        column: 20,
+      }),
+      setTool('merge')
+    );
+    const undone = (row: number) =>
+      run(longer, mergeFrom('m_A', row), UNDO).mergeFrom;
+    expect(undone(15)).toBeNull();
+    expect(undone(11)).toBeNull();
+    expect(undone(10)).toEqual(at(10));
+
+    // The first piece of a split keeps the id; the node may be on the other.
+    const split = loaded(
+      apply({ type: 'split', id: 'm_A', row: 4 }, 's_00000001'),
+      UNDO,
+      setTool('merge')
+    );
+    const redone = (row: number) =>
+      run(split, mergeFrom('m_A', row), REDO).mergeFrom;
+    expect(redone(8)).toBeNull();
+    expect(redone(4)).toEqual(at(4));
+
+    // An edit that shortens it, without any undo.
+    const shortened = (row: number) =>
+      run(
+        longer,
+        mergeFrom('m_A', row),
+        apply({ type: 'deleteVertex', id: 'm_A', vertexIndex: 2 })
+      ).mergeFrom;
+    expect(shortened(15)).toBeNull();
+    expect(shortened(5)).toEqual(at(5));
+  });
+
+  it('the first node of a merge is checked by its row, not by its frame', () => {
+    // A is on the rows 0, 1 and 3, which are the frames 0, 5 and 10.
+    const s = run(
+      initialTrajectoryEditorState,
+      {
+        ...LOAD,
+        geometry: { frames: [0, 5, 6, 10, 20, 30], nColumns: 200 },
+      } as TrajectoryEditorAction,
+      apply({
+        type: 'moveVertex',
+        id: 'm_A',
+        vertexIndex: 2,
+        row: 5,
+        column: 20,
+      })
+    );
+    expect(run(s, mergeFrom('m_A', 4), UNDO).mergeFrom).toBeNull();
+    expect(run(s, mergeFrom('m_A', 3), UNDO).mergeFrom).toEqual({
+      id: 'm_A',
+      row: 3,
+    });
   });
 
   it('setMergeFrom null takes the first node back', () => {

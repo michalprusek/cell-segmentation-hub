@@ -7,6 +7,7 @@ import type {
 import {
   addDrawnTrajectory,
   appendDraftPoint,
+  columnAtRow,
   deleteTrajectory,
   deleteVertex,
   insertVertex,
@@ -153,16 +154,23 @@ const told = (
   lastRefusal: { code, nonce: (s.lastRefusal?.nonce ?? 0) + 1 },
 });
 
-/** The selection and the first node of a merge, as far as they still name a
- *  trajectory of `list`. */
+/** The selection and the first node of a merge, as far as they still name
+ *  something of `list`. A node needs its row too: an undo can shorten the
+ *  trajectory, and every merge from that node would then be refused. */
 function stillThere(
   s: TrajectoryEditorState,
   list: readonly KymoTrajectory[]
 ): Pick<TrajectoryEditorState, 'selectedId' | 'mergeFrom'> {
-  const has = (id: string | undefined) => list.some(t => t.id === id);
+  const { selectedId, mergeFrom, geometry } = s;
+  const start = list.find(t => t.id === mergeFrom?.id);
+  const onLine =
+    mergeFrom !== null &&
+    start !== undefined &&
+    geometry !== null &&
+    columnAtRow(start, mergeFrom.row, geometry) !== null;
   return {
-    selectedId: has(s.selectedId ?? undefined) ? s.selectedId : null,
-    mergeFrom: has(s.mergeFrom?.id) ? s.mergeFrom : null,
+    selectedId: list.some(t => t.id === selectedId) ? selectedId : null,
+    mergeFrom: onLine ? mergeFrom : null,
   };
 }
 
