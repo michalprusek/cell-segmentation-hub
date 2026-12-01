@@ -357,11 +357,15 @@ The end of a segmentation reloads the frame once per event. A segmentation that
 fails, finds nothing or is cancelled reloads it too: what is stored for the
 frame is shown, never an empty canvas over it. On a neurite project the frame
 is announced a second time when the automatic soma assignment has changed it.
+An assignment never overwrites what was saved while it was computing: it
+computes once more on the saved state, and gives up if that changes too.
 
 You can keep working while a save is in progress. What the save stores is the
 state you saved; an edit or undo made meanwhile stays on screen and stays
-unsaved. Saves run one at a time: a second save waits for the first, then
-stores what is on screen.
+unsaved. Saves of one frame run one at a time: a second save waits for the
+first, then stores what is on screen. If you have moved to another frame by
+then, it stores what you saved, as it was when you saved it. Saves of other
+frames do not wait. A frame that has not loaded yet is not saved.
 
 A save, track delete or type change that is still in progress when you move to
 another frame is not lost silently. If the server refuses it, a warning says
@@ -377,7 +381,9 @@ this check existed: 2 → 0 polylines per frame.
 
 Your own track operations (delete a track, delete it from this frame, set its
 type) do not trigger the refusal. Each reports the version it moved the frame
-to, and the editor follows it.
+to, and the editor follows it. They apply to the microtubules you chose, even if
+you move to another frame while they run: the canvas you moved to is not
+touched, only read again.
 
 The opposite direction is covered as well. A tracking pass never overwrites a
 frame you saved while it was running: that frame is left as you saved it, and

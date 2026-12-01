@@ -71,6 +71,7 @@ Each shipped to production at least once in 2026. Code comments cite these numbe
 23. Start-up code that needs a migration: migrate before recreating, keep optional subsystems out of the critical start-up `try`.
 24. A write built from an earlier read must be compare-and-set (`updateMany … where updatedAt`); a stale editor save deleted re-tracked MTs from every frame.
 25. An event kept in state is delivered again: an effect whose own action flips one of its deps loops on the same event; consume it once.
+26. A per-frame polygon id kept across an `await` names another microtubule: resolve to `trackId` first, write back only in the same visit.
 
 ## Documentation is part of the change, not a follow-up
 

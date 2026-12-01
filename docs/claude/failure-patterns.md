@@ -107,3 +107,21 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     merges `isReloading` true→false into one render, and a mock that answers in
     the same microtask does the same, so both show zero extra requests. Flip
     the flag over separate renders, or leave `act` and give the mock latency.
+
+26. **A per-frame id used after an `await` names another object.** ML polygon
+    ids are ordinals within a frame (`polyline_1`, `model_loader.py`), so the
+    same id is a different microtubule on every frame. A handler that keeps a
+    polygon id across a server call, and looks it up when the call returns,
+    acts on whatever wears that id on the frame then on screen. Found in the
+    review of PR #664 (2026-12-01), all of it on `main`: the bulk delete of a
+    selection looked ids 2..n up one request at a time, so a user who stepped
+    to another frame meanwhile had THAT frame's microtubules deleted from the
+    whole video (selected a1, a2; the server was asked to delete a1, b2, b3);
+    a whole-track delete fell back to the old id and removed another polyline
+    locally, which the next save spread to every frame; a type change and a
+    propagate stamped their result onto a namesake. **Resolve to `trackId`
+    before the first `await`, and write a result to the canvas only in the
+    visit it was asked in** (`frameVisitRef`), otherwise read the frame again.
+    Test it by swapping the polygons for ones with the SAME ids and other
+    trackIds while the request is held; a fixture with distinct ids passes
+    against the bug.
