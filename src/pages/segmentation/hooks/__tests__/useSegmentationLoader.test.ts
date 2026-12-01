@@ -871,7 +871,7 @@ describe('useSegmentationLoader', () => {
       onOverlappedLoad,
     };
     const { result } = renderHook(() => useSegmentationLoader(params));
-    await waitFor(() => expect(result.current.polygonsVersion).toBeTruthy());
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A5'));
     expect(mockGetSegmentationResults).toHaveBeenCalledTimes(5);
     expect(mockSetCached).not.toHaveBeenCalled();
     expect(onOverlappedLoad).toHaveBeenCalledTimes(1);

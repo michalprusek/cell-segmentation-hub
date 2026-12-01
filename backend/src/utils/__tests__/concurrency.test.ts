@@ -198,7 +198,7 @@ describe('runGated', () => {
 
 describe('createKeyedQueue', () => {
   const setup = () => {
-    const inOrder = createKeyedQueue();
+    const inOrder = createKeyedQueue(60_000);
     const log: string[] = [];
     const ends = new Map<string, (err?: Error) => void>();
     const task = (key: string, name: string) =>
@@ -264,6 +264,29 @@ describe('createKeyedQueue', () => {
     await settle();
     ends.get('b')!();
     expect(await b).toBe('b');
+  });
+
+  // A connection that went silent: the task never ends, and without a limit
+  // neither would anything given after it.
+  it('waits no longer than the limit for a task that does not end', async () => {
+    vi.useFakeTimers();
+    try {
+      const inOrder = createKeyedQueue(1000);
+      const log: string[] = [];
+      void inOrder('k', () => new Promise(() => {}));
+      const b = inOrder('k', async () => log.push('b'));
+      const c = inOrder('k', async () => log.push('c'));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(log).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all([b, c]);
+      // c waited for b, which ended, and not for the limit of its own.
+      expect(log).toEqual(['b', 'c']);
+      // Nothing is left ticking.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('runs a task given after the key was idle', async () => {

@@ -19,6 +19,9 @@ export interface UseDeleteTrackScopeParams {
    *  `silent` suppresses its generic toast; the scope handlers raise their own,
    *  which says which frames were touched. */
   removeLocally: (polygonId: string, options?: { silent?: boolean }) => void;
+  /** The same for several at once, silently: one update, because each is made
+   *  from the polygons as last rendered. */
+  removeManyLocally?: (polygonIds: string[]) => void;
   /** Evict cached sibling-frame segmentations after the server changed them. */
   onServerMutation: () => void;
   /** Both deletes rewrite the frame on screen, which `removeLocally` mirrors;
@@ -34,9 +37,10 @@ export interface UseDeleteTrackScopeParams {
   /** The editor's frame-visit counter, read when the user confirms an op: an
    *  answer is mirrored on the canvas only while that visit lasts. */
   getVisit?: () => number;
-  /** An op succeeded, but the canvas is no longer the one it was made on
-   *  (another frame, or this one loaded again), so nothing was mirrored: check
-   *  what is on screen against the server. */
+  /** The canvas may not show what the server has: an op succeeded but the canvas
+   *  is no longer the one it was made on (another frame, or this one loaded
+   *  again), so nothing was mirrored, or its answer was lost. Check what is on
+   *  screen against the server. */
   onMovedOn?: () => void;
 }
 
@@ -116,6 +120,7 @@ export const useDeleteTrackScope = ({
   imageId,
   getPolygons,
   removeLocally,
+  removeManyLocally,
   onServerMutation,
   onFrameVersion,
   onStale,
@@ -169,10 +174,15 @@ export const useDeleteTrackScope = ({
    */
   const removeTrackLocally = useCallback(
     (trackId: string) => {
-      const polygon = getPolygons().find(p => p.trackId === trackId);
-      if (polygon) removeLocally(polygon.id, { silent: true });
+      // All of them, as on the server: one left on the canvas goes back there
+      // with the next save.
+      const ids = getPolygons()
+        .filter(p => p.trackId === trackId)
+        .map(p => p.id);
+      if (ids.length > 1 && removeManyLocally) removeManyLocally(ids);
+      else if (ids.length > 0) removeLocally(ids[0], { silent: true });
     },
-    [getPolygons, removeLocally]
+    [getPolygons, removeLocally, removeManyLocally]
   );
 
   // `quiet` is the bulk path: it reports the whole batch in one toast, so
@@ -216,6 +226,9 @@ export const useDeleteTrackScope = ({
           return false;
         }
         logger.error('Failed to delete microtubule track', error);
+        // The answer may have been lost, not the delete: look again.
+        onServerMutation();
+        if (!quiet) onMovedOn?.();
         if (!quiet) toast.error(t('segmentation.trackOps.deleteTrackFailed'));
         return false;
       }
@@ -271,6 +284,9 @@ export const useDeleteTrackScope = ({
           'Failed to delete microtubule from the current frame',
           error
         );
+        // The answer may have been lost, not the delete: look again.
+        onServerMutation();
+        if (!quiet) onMovedOn?.();
         if (!quiet) toast.error(t('segmentation.trackOps.deleteFrameFailed'));
         return false;
       }
@@ -385,7 +401,7 @@ export const useDeleteTrackScope = ({
         if (await run(target.trackId, true, visit)) done++;
       }
       // Also when some failed: a lost answer can be of a delete that happened.
-      if (getVisit?.() !== visit) onMovedOn?.();
+      if (done < targets.length || getVisit?.() !== visit) onMovedOn?.();
       if (done === targets.length) {
         toast.success(t(successKey, { count: done }));
       } else {

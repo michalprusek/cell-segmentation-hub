@@ -371,10 +371,11 @@ when you saved it. Saves of other frames do not wait. Closing or reloading the
 browser tab while a save has not reached the server asks for confirmation first,
 also after you left the editor. A frame that has not loaded yet is not saved.
 
-The frames of a channel that is one picture for the whole video share one
-annotation, and saving one of them rewrites the others. The server takes such
-saves one at a time: if you edit and save the next frame before the first save
-has reached it, the second save is refused, because the frame has changed.
+A save can rewrite other frames of the video (a renamed or deleted track, or all
+of them when one picture is shared by the whole video). The server therefore
+takes the saves of one video one at a time, in the order they arrive. If a save
+rewrites a frame you have edited meanwhile, the save of that frame is the one
+that is refused, with the dialog above.
 
 A save, track delete or type change that is still in progress when you move to
 another frame is not lost silently. If the server refuses it, a warning says

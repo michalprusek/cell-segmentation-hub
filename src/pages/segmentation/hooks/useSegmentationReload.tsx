@@ -29,9 +29,12 @@ interface UseSegmentationReloadProps {
   maxRetries?: number;
 }
 
-/** Its own id: dismissing every toast took away notices the user still had to
- *  read (a refused save, a delete that failed in part). */
-const RETRY_TOAST_ID = 'segmentation-reload-retry';
+/** Ids of its own: dismissing every toast took away notices the user still had
+ *  to read (a refused save, a delete that failed in part). One per reload, so
+ *  one that was superseded cannot dismiss the notice of the one after it. */
+let retryToasts = 0;
+const nextRetryToastId = () =>
+  `segmentation-reload-retry-${(retryToasts += 1)}`;
 
 /** Reads per reload, while writes of this editor keep overlapping them. */
 const MAX_OVERLAPPED_READS = 3;
@@ -87,6 +90,7 @@ export function useSegmentationReload({
       imageHeight?: number;
       updatedAt?: string | null;
     } | null> => {
+      const retryToastId = nextRetryToastId();
       const result = await retryWithBackoff(
         async () => {
           const data = await apiClient.getSegmentationResults(imageId!, {
@@ -144,7 +148,7 @@ export function useSegmentationReload({
             // Show user feedback on second retry
             if (attempt === 2) {
               toast.loading(t('segmentationEditor.retryingLoad'), {
-                id: RETRY_TOAST_ID,
+                id: retryToastId,
                 description: t('common.retryingIn', {
                   seconds: Math.ceil(nextDelay / 1000),
                 }),
@@ -155,7 +159,7 @@ export function useSegmentationReload({
       );
 
       // However it ended: a loading toast stays until it is dismissed.
-      toast.dismiss(RETRY_TOAST_ID);
+      toast.dismiss(retryToastId);
 
       if (result.success) {
         return result.data;

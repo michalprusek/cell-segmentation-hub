@@ -194,12 +194,25 @@ const SegmentationEditor = () => {
   // the editor exists (see `hasUnsavedWork`); the loader reads it.
   const unsavedFrameRef = useRef<string | undefined>(undefined);
 
+  // Saves and track operations outlive the editor: once it is closed, no frame
+  // is on screen, whatever the refs last said.
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
+
   // The canvas may not show what the server has: read the frame on screen
   // again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and asks
   // only if the frame really differs. (A ref: the caller's closure can belong
   // to a frame the user has left. Filled in below, where the reload exists.)
   const reloadOnScreenRef = useRef<() => Promise<boolean>>(async () => false);
-  const checkFrameOnScreen = useCallback(() => reloadOnScreenRef.current(), []);
+  const checkFrameOnScreen = useCallback(
+    async () => (closedRef.current ? false : reloadOnScreenRef.current()),
+    []
+  );
 
   // Segmentation data-load cluster: polygons + dimensions + loadedFrameKey state
   // + the primary loadSegmentation effect (cache-first → API) + handleImageLoad.
@@ -257,16 +270,6 @@ const SegmentationEditor = () => {
   useLayoutEffect(() => {
     frameVisitRef.current += 1;
   }, [imageId]);
-
-  // Saves and track operations outlive the editor: once it is closed, no frame
-  // is on screen, whatever the refs last said.
-  const closedRef = useRef(false);
-  useEffect(() => {
-    closedRef.current = false;
-    return () => {
-      closedRef.current = true;
-    };
-  }, []);
 
   // The server refused (409 SEGMENTATION_STALE) a write made on `forImageId`
   // during visit `visit`. On that frame and visit the reload dialog answers
@@ -902,6 +905,11 @@ const SegmentationEditor = () => {
         // those sibling frames, so their cached copies now carry a stale
         // version: the next save on one of them would be refused for a change
         // this editor made. Evict exactly those (they refetch on arrival).
+        // Counted, for another frame's save that is still on its way: its
+        // answer must not be cached over what was evicted here.
+        if ((updatedResult.propagated?.frameIds ?? []).length > 0) {
+          cacheEpochRef.current += 1;
+        }
         for (const frameId of updatedResult.propagated?.frameIds ?? []) {
           queryClient.removeQueries({
             queryKey: segmentationPolygonsQueryKey(frameId),
@@ -1926,6 +1934,11 @@ const SegmentationEditor = () => {
     []
   );
 
+  const removeManyLocally = useCallback(
+    (ids: string[]) => editorRef.current.deletePolygons(ids, { silent: true }),
+    []
+  );
+
   // "This frame only" vs "the whole track" for microtubule deletes. Owns both
   // server calls, the local removal, and the shared confirmation dialog; see
   // the hook for why the frame-scoped delete has to reach the server.
@@ -1939,6 +1952,7 @@ const SegmentationEditor = () => {
     imageId,
     getPolygons: getEditorPolygons,
     removeLocally: handleDeletePolygonFromContextMenu,
+    removeManyLocally,
     onServerMutation: evictVideoFrameSegmentationCaches,
     onFrameVersion: adoptPolygonsVersion,
     onStale: raiseStale,
@@ -2117,6 +2131,11 @@ const SegmentationEditor = () => {
   // validator), so drawing an MT by hand and typing it must NOT error with
   // "no track".
   const lastTypeChangeRef = useRef<Promise<void>>(Promise.resolve());
+  // The latest choice made for each polygon. An untracked one has no request to
+  // be ordered by: a label that was still being created when the user chose
+  // another one must not replace it.
+  const typeChoicesRef = useRef(0);
+  const latestTypeChoiceRef = useRef(new Map<string, number>());
   const changeMtType = useCallback(
     async (polygonId: string, choice: MtTypeChoice) => {
       // Snapshot the target selection ONCE, before the await. A frame scrub or
@@ -2129,6 +2148,10 @@ const SegmentationEditor = () => {
       const targetPolygonIds = resolveTargetPolygonIds(polygonId, selection);
       const hasUntracked = polygons.some(
         p => targetPolygonIds.has(p.id) && !p.trackId
+      );
+      const thisChoice = (typeChoicesRef.current += 1);
+      targetPolygonIds.forEach(id =>
+        latestTypeChoiceRef.current.set(id, thisChoice)
       );
       const videoId = video.container?.id;
       // Which frame and visit this write is made on: a refusal that comes back
@@ -2214,6 +2237,12 @@ const SegmentationEditor = () => {
       // updates. Commit only when something actually changed — a no-op
       // reassignment (or a mid-await frame scrub that leaves no matching polygon)
       // must not dirty the frame or push an empty undo entry.
+      const stillChosen = new Set(
+        [...targetPolygonIds].filter(
+          id => latestTypeChoiceRef.current.get(id) === thisChoice
+        )
+      );
+      if (trackIds.length === 0 && stillChosen.size === 0) return;
       const {
         polygons: updated,
         changed,
@@ -2221,7 +2250,7 @@ const SegmentationEditor = () => {
       } = stillHere
         ? applyMtTypeToPolygons(
             editorRef.current.getPolygons(),
-            targetPolygonIds,
+            stillChosen,
             new Set(trackIds),
             mtType
           )
@@ -2522,7 +2551,8 @@ const SegmentationEditor = () => {
       markFollowingFramesSegmented(fromFrameIndex);
       if (frameVisitRef.current !== opVisit) void checkFrameOnScreen();
     }
-    clearMultiSelect();
+    // What is selected on another canvas by now is not this selection.
+    if (frameVisitRef.current === opVisit) clearMultiSelect();
     if (outcome !== 'answered') {
       // One request carries the whole selection, so there is no "some of
       // them": nothing is known to have landed.

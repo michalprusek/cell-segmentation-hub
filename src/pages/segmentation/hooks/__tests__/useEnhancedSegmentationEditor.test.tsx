@@ -2460,6 +2460,52 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(onSave).toHaveBeenCalledTimes(1);
     });
 
+    // One synchronous sequence (a gesture that commits and a shortcut that
+    // saves): the edit is on the canvas, the render that knows it is not.
+    it.each([
+      ['a clean', undefined],
+      ['an already edited', B],
+    ])(
+      'an edit made in the same breath on %s canvas is what is saved',
+      async (_what, first) => {
+        const { result, edit, answer, onSave } = setup();
+        if (first) edit(first);
+        const settled: { value?: boolean } = {};
+        act(() => {
+          result.current.updatePolygons([C]);
+          void result.current.handleSave().then(v => {
+            settled.value = v;
+          });
+        });
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(onSave.mock.calls[0][0]).toEqual([C]);
+        await answer(0);
+        expect(settled.value).toBe(true);
+        expect(result.current.hasUnsavedChanges).toBe(false);
+      }
+    );
+
+    // A caller that kept `handleSave` from before the last save: its round is
+    // over, and nothing would send what it made wait.
+    it('a handler kept from an earlier render saves what is on screen', async () => {
+      const { result, edit, press, answer, onSave } = setup();
+      const kept = result.current.handleSave;
+      edit(B);
+      press();
+      await answer(0);
+      edit(C);
+      const settled: { value?: boolean } = {};
+      act(() => {
+        void kept().then(v => {
+          settled.value = v;
+        });
+      });
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1][0]).toEqual([C]);
+      await answer(1);
+      expect(settled.value).toBe(true);
+    });
+
     // Between a save settling and the render that shows it, this render's
     // handler still holds the version that save replaced.
     describe('between a save settling and its render', () => {

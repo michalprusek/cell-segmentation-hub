@@ -482,6 +482,72 @@ it.each([
   }
 );
 
+// The server removes every polyline of the track from the frame. One left on
+// the canvas goes back there with the next save.
+it.each([
+  ['whole track', 'deleteWholeTrack'],
+  ['this frame', 'deleteFromCurrentFrame'],
+] as const)(
+  '%s: a track that is on the frame twice is removed twice, in one update',
+  async (_scope, run) => {
+    polygons = [TRACKED, { ...TRACKED, id: 'poly-9' }, UNTRACKED];
+    const removeManyLocally = vi.fn();
+    const { result } = setup({ removeManyLocally });
+    await act(async () => {
+      await result.current[run]('poly-1');
+    });
+    expect(removeManyLocally).toHaveBeenCalledTimes(1);
+    expect(removeManyLocally).toHaveBeenCalledWith(['poly-1', 'poly-9']);
+    expect(removeLocally).not.toHaveBeenCalled();
+  }
+);
+
+// The answer can be lost and the delete done: what is cached, and what is on
+// screen, may be from before it.
+it.each([
+  ['whole track', 'deleteTrack', 'deleteWholeTrack'],
+  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+] as const)(
+  '%s: after a failure the frames are read again, and nothing is removed',
+  async (_scope, route, run) => {
+    apiMock[route].mockRejectedValue(new Error('502'));
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => 7, onMovedOn });
+    await act(async () => {
+      await result.current[run]('poly-1');
+    });
+    expect(onServerMutation).toHaveBeenCalledTimes(1);
+    expect(onMovedOn).toHaveBeenCalledTimes(1);
+    expect(removeLocally).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['whole track', 'deleteTrack', 'track'],
+  ['this frame', 'deleteTrackFromFrame', 'frame'],
+] as const)(
+  '%s: a batch that failed in part reads the frame again, once',
+  async (_scope, route, scope) => {
+    polygons = [1, 2, 3].map(i => ({
+      ...TRACKED,
+      id: `poly-${i}`,
+      trackId: `mt_${i}`,
+    }));
+    apiMock[route]
+      .mockResolvedValueOnce({ framesAffected: 1, removed: 1 })
+      .mockRejectedValueOnce(new Error('502'))
+      .mockResolvedValueOnce({ framesAffected: 1, removed: 1 });
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => 7, onMovedOn });
+    await act(async () => {
+      result.current.deleteMany(['poly-1', 'poly-2', 'poly-3'], scope);
+    });
+    expect(apiMock[route]).toHaveBeenCalledTimes(3);
+    expect(onMovedOn).toHaveBeenCalledTimes(1);
+    expect(onServerMutation).toHaveBeenCalledTimes(3);
+  }
+);
+
 it('a batch on the frame still on screen checks nothing: it mirrored each answer', async () => {
   polygons = [1, 2].map(i => ({
     ...TRACKED,

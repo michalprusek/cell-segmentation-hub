@@ -668,7 +668,6 @@ export const useEnhancedSegmentationEditor = ({
   const { handleSave, saveUntilStored, isSaving } = useSaveQueue({
     imageId,
     reloadNonce,
-    polygons,
     hasUnsavedChanges,
     onSave,
     seededFrameRef: currentImageIdRef,
@@ -821,7 +820,7 @@ export const useEnhancedSegmentationEditor = ({
    * and each call would start from the polygons of the last render.
    */
   const deletePolygons = useCallback(
-    (polygonIds: string[]) => {
+    (polygonIds: string[], options?: { silent?: boolean }) => {
       if (polygonIds.length === 0) return;
       const remove = new Set(polygonIds);
       const remaining = polygons.filter(p => !remove.has(p.id));
@@ -833,6 +832,7 @@ export const useEnhancedSegmentationEditor = ({
       if (selectedPolygonId && remove.has(selectedPolygonId)) {
         setSelectedPolygonId(null);
       }
+      if (options?.silent) return;
       toast.success(
         removedCount === 1
           ? t('toast.segmentation.deleted')

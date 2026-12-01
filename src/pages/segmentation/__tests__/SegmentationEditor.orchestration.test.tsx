@@ -1341,6 +1341,44 @@ describe('SegmentationEditor onSave contract', () => {
     expect(staleDialog()).toBeInTheDocument();
   });
 
+  // The frames it rewrote are evicted; a save of one of them that is still on
+  // its way must not cache the state from before that (it checks this count).
+  it.each([
+    ['rewrote other frames', ['img-9'], true],
+    ['rewrote none', undefined, false],
+  ])(
+    'a save that %s counts as a write of the others (%s)',
+    async (_what, frameIds, counted) => {
+      const { settle, saving } = await pendingSaveScenario();
+      const answers: Array<(v: unknown) => void> = [];
+      mockApiClient.updateSegmentationResults.mockImplementation(
+        () => new Promise(resolve => answers.push(resolve))
+      );
+      const other = capturedEditorProps.current.onSave(
+        [],
+        'img-2',
+        { width: 100, height: 100 },
+        undefined,
+        { after: { updatedAt: 'B' } }
+      );
+      await act(async () => {
+        settle().resolve({
+          polygons: [],
+          updatedAt: 'A2',
+          ...(frameIds ? { propagated: { frameIds } } : {}),
+        });
+        await saving;
+      });
+      mockSetCached.mockClear();
+      await act(async () => {
+        answers[0]({ polygons: [], updatedAt: 'B1' });
+        await other;
+      });
+      const cachedOther = mockSetCached.mock.calls.some(c => c[1] === 'img-2');
+      expect(cachedOther).toBe(!counted);
+    }
+  );
+
   // Nothing is on screen any more: a dialog could not show, and neither "it has
   // been reloaded" nor silence is true.
   it('a save refused after the editor was closed warns that it was not stored', async () => {
@@ -3400,6 +3438,7 @@ describe('microtubule type labels', () => {
     await act(async () => {});
     return {
       btn,
+      unmount: view.unmount,
       go: async (id: string) => {
         mockParams.imageId = id;
         view.rerender(tree());
@@ -3496,6 +3535,63 @@ describe('microtubule type labels', () => {
     const { toast } = await import('sonner');
     expect(toast.success).not.toHaveBeenCalledWith('microtubule.type.updated');
     expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+  });
+
+  // An untracked polyline has no request its labels could be ordered by.
+  describe('a label chosen for an untracked polyline while another is created', () => {
+    const start = async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      const { btn } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      mtTypeLater.current = null;
+      return { btn, made: (id: string) => act(async () => made(id)) };
+    };
+    const stamped = () =>
+      mockEditor.updatePolygons.mock.calls.map(
+        ([polys]: any) => polys[0].mtType
+      );
+
+    it('is not replaced by it, and nothing is reported as failed', async () => {
+      const { btn, made } = await start();
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_brain']);
+      const { toast } = await import('sonner');
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('a created one that nothing superseded applies', async () => {
+      const { made } = await start();
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_new']);
+    });
+  });
+
+  // Nothing is on screen: no frame to read, and nobody to cancel the retries.
+  it('a label delete that lands after the editor was closed reads nothing', async () => {
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.deleteMtTypeLabel.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const { unmount } = await twoFrames();
+    let deleting: Promise<void> = Promise.resolve();
+    act(() => {
+      deleting = capturedMtPanel.current.onDeleteLabel('mt_type_brain');
+    });
+    unmount();
+    reloads.asked = [];
+    await act(async () => {
+      land([]);
+      await deleting;
+    });
+    expect(reloads.asked).toEqual([]);
   });
 
   // It reloaded the frame it was asked on: the one on screen, whose labels had

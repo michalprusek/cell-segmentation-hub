@@ -464,6 +464,31 @@ describe('useSegmentationReload', () => {
     );
   });
 
+  // A reload that was superseded settles when the next one may already show its
+  // own notice.
+  it('each reload shows and clears a notice of its own', async () => {
+    const failing: typeof retryWithBackoff = async (_fn, config) => {
+      config?.onRetry?.(new Error('500'), 2, 300);
+      return { success: false, attempts: 3, error: new Error('500') };
+    };
+    vi.mocked(retryWithBackoff)
+      .mockImplementationOnce(failing)
+      .mockImplementationOnce(failing);
+    const { result } = renderReload({ maxRetries: 0 });
+    await act(async () => {
+      await result.current.reloadSegmentation();
+      await result.current.reloadSegmentation();
+    });
+    const shown = vi
+      .mocked(toast.loading)
+      .mock.calls.map(call => (call[1] as { id: unknown }).id);
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).not.toBe(shown[1]);
+    expect(vi.mocked(toast.dismiss).mock.calls.map(call => call[0])).toEqual(
+      shown
+    );
+  });
+
   // The dimensions belong to the frame that was read, and the editor may show
   // another one by then: it has to be told which.
   it('says which frame the dimensions are of', async () => {

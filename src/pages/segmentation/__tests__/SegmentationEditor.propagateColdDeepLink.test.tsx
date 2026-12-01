@@ -26,7 +26,13 @@
  * canvas/ML import graph.
  */
 import React from 'react';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import {
+  act,
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+} from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -363,15 +369,17 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onSelectPolygon,
     onDeleteSelected,
     onDeleteSelectedFromFrame,
+    multiSelectCount,
   }: {
     polygon: { id: string };
+    multiSelectCount?: number;
     onPropagateTrack?: (polygonId: string) => void;
     onPropagateSelected?: () => void;
     onDeleteSelected?: () => void;
     onDeleteSelectedFromFrame?: () => void;
     onSelectPolygon?: (polygonId: string, additive?: boolean) => void;
   }) => (
-    <g>
+    <g data-testid={`polygon-${polygon.id}`} data-selected={multiSelectCount}>
       <text
         data-testid={`propagate-${polygon.id}`}
         onClick={() => onPropagateTrack?.(polygon.id)}
@@ -1574,6 +1582,59 @@ describe('an operation the user walked away from', () => {
       expect(reloads.asked).toEqual(['img-2']);
     }
   );
+
+  // Removed from the server's frame both, so from the canvas both, at once: each
+  // local delete starts from the polygons as last rendered.
+  it('a track that is on the frame twice leaves the canvas twice', async () => {
+    const answers = held(mockApiClient.deleteTrack);
+    setPolygons([
+      polyline({ id: 'poly-1', trackId: 'track-a1' }),
+      polyline({ id: 'poly-2', trackId: 'track-a1' }),
+      polyline({ id: 'poly-3', trackId: 'track-a3' }),
+    ]);
+    open();
+    select('poly-1', 'poly-3');
+    fireEvent.click(screen.getByTestId('delete-selected-poly-1'));
+    await drain();
+    mockEditor.deletePolygons.mockClear();
+    answers[0]({ framesAffected: 1 });
+    await drain();
+    expect(mockEditor.deletePolygons).toHaveBeenCalledTimes(1);
+    expect(mockEditor.deletePolygons).toHaveBeenCalledWith(
+      ['poly-1', 'poly-2'],
+      { silent: true }
+    );
+  });
+
+  const selectedCount = () =>
+    Number(screen.getByTestId('polygon-poly-1').dataset.selected);
+
+  // Selected on the frame stepped to meanwhile: not the selection that was sent.
+  it('a bulk propagate that lands elsewhere leaves the selection there alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    const { walkAway } = open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    walkAway();
+    select('poly-1', 'poly-2');
+    expect(selectedCount()).toBe(2);
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(2);
+  });
+
+  it('one that lands where it was made clears it', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    expect(selectedCount()).toBe(2);
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(0);
+  });
 
   it.each([
     ['propagate-poly-1', 'propagateTrackForward', PROPAGATED_TO_FOUR],

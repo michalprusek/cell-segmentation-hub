@@ -700,8 +700,13 @@ export interface StoredSegmentation {
   propagated?: { frameIds: string[] };
 }
 
-/** Saves that rewrite a whole static container, one at a time per container. */
-const inContainerOrder = createKeyedQueue();
+/** The longest a save waits for the one before it. Far above a save that works
+ *  (a share of 300 frames takes up to 2.6 s), below the client's 120 s. */
+const MAX_SAVE_WAIT_MS = 60_000;
+
+/** The saves of one video, one at a time. Compare-and-set keeps them correct
+ *  without it; it decides which of two gets refused. */
+const inContainerOrder = createKeyedQueue(MAX_SAVE_WAIT_MS);
 
 export class SegmentationService {
   private httpClient: AxiosInstance;
@@ -2003,7 +2008,50 @@ export class SegmentationService {
      *  beyond the frame itself. */
     expectedUpdatedAt?: string | null
   ): Promise<StoredSegmentation> {
-    // Verify image ownership
+    // The saves of one video run one at a time, in the order they came. A save
+    // can rewrite every other frame: a propagated rename or delete, and on a
+    // static channel the whole annotation. A save of another frame that is
+    // checked meanwhile passes (its row is not rewritten yet) and commits first;
+    // then the long one finds that row moved and is refused, although it was the
+    // earlier one and its canvas is already gone (executed 2026-12-01: for 0.5 s
+    // on 300 frames, 2.5 s on 1000). Two static shares do not even notice, and
+    // each frame ends up with the other's annotation. In turn, it is the later
+    // save that finds its row rewritten, and it is still on screen.
+    // Which video it is decides only that order; failing to read it must not
+    // fail the save.
+    const frame = await this.prisma.image
+      .findUnique({ where: { id: imageId }, select: { parentVideoId: true } })
+      .catch((err: Error) => {
+        logger.warn(
+          `Could not read which video a frame belongs to: ${err.message}`,
+          'SegmentationService',
+          { imageId }
+        );
+        return null;
+      });
+    const store = (): Promise<StoredSegmentation> =>
+      this.storeSegmentationResults(
+        imageId,
+        polygons,
+        userId,
+        imageWidth,
+        imageHeight,
+        expectedUpdatedAt
+      );
+    return frame?.parentVideoId
+      ? inContainerOrder(frame.parentVideoId, store)
+      : store();
+  }
+
+  private async storeSegmentationResults(
+    imageId: string,
+    polygons: SegmentationPolygon[],
+    userId: string,
+    imageWidth: number | undefined,
+    imageHeight: number | undefined,
+    expectedUpdatedAt: string | null | undefined
+  ): Promise<StoredSegmentation> {
+    // Verify image ownership (here, not before the wait: it can end meanwhile)
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
       throw new Error('Image not found or no access');
@@ -2017,39 +2065,7 @@ export class SegmentationService {
       imageId,
       image.parentVideoId
     );
-    const store = (): Promise<StoredSegmentation> =>
-      this.storeSegmentationResults(
-        imageId,
-        image,
-        shareChannel,
-        polygons,
-        userId,
-        imageWidth,
-        imageHeight,
-        expectedUpdatedAt
-      );
-    // The frames of a static channel hold ONE annotation, and a save rewrites
-    // them all after it has stored its own. A save of another frame that was
-    // checked meanwhile would pass (its row not rewritten yet) and share itself
-    // over the first one's writes, each ending up with the other's annotation
-    // (executed 2026-12-01: a window of 0.6 to 2.6 s on 300 frames). In turn,
-    // the second one finds its row rewritten and is refused like any other
-    // save built on a stale read.
-    return shareChannel && image.parentVideoId
-      ? inContainerOrder(image.parentVideoId, store)
-      : store();
-  }
 
-  private async storeSegmentationResults(
-    imageId: string,
-    image: NonNullable<Awaited<ReturnType<ImageService['getImageById']>>>,
-    shareChannel: StaticChannelLike | null,
-    polygons: SegmentationPolygon[],
-    userId: string,
-    imageWidth: number | undefined,
-    imageHeight: number | undefined,
-    expectedUpdatedAt: string | null | undefined
-  ): Promise<StoredSegmentation> {
     // Check if segmentation exists
     const existingSegmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
@@ -2392,12 +2408,21 @@ export class SegmentationService {
         throw err;
       }
 
-      // Update image segmentation status
-      await this.imageService.updateSegmentationStatus(
-        imageId,
-        'segmented',
-        userId
-      );
+      // The row is committed: a status that cannot be written must not fail the
+      // save, whose repetition ("I hold no polygons") would now be refused.
+      try {
+        await this.imageService.updateSegmentationStatus(
+          imageId,
+          'segmented',
+          userId
+        );
+      } catch (err) {
+        logger.warn(
+          `Could not mark a hand-annotated frame as segmented: ${(err as Error).message}`,
+          'SegmentationService',
+          { imageId }
+        );
+      }
 
       previewService.notifyChanged([imageId]);
 

@@ -964,6 +964,9 @@ describe('processBatch', () => {
   it('announces the frame again once the assignment has changed it', async () => {
     const item = makeQueueEntry();
     primeCompletion(item, 'neurite');
+    prismaMock.image.findUnique.mockResolvedValueOnce({
+      segmentationStatus: 'segmented',
+    });
     let assigned: (v: unknown) => void = () => {};
     segmentationServiceMock.assignNeuriteSomas.mockReturnValueOnce(
       new Promise(resolve => (assigned = resolve))
@@ -991,6 +994,30 @@ describe('processBatch', () => {
       ],
     ]);
   });
+
+  // That run announces its own end; this event would show the frame as done
+  // while it is still being segmented.
+  it.each(['queued', 'processing'])(
+    'announces nothing while the frame is %s again',
+    async segmentationStatus => {
+      const item = makeQueueEntry();
+      primeCompletion(item, 'neurite');
+      prismaMock.image.findUnique.mockResolvedValueOnce({ segmentationStatus });
+      segmentationServiceMock.assignNeuriteSomas.mockResolvedValueOnce({
+        assigned: 3,
+        unassigned: 1,
+        changed: 3,
+      });
+      await service.processBatch([item]);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(segmentationServiceMock.assignNeuriteSomas).toHaveBeenCalled();
+      expect(
+        wsServiceMock.emitSegmentationUpdate.mock.calls.filter(
+          (c: any[]) => c[1]?.refresh
+        )
+      ).toEqual([]);
+    }
+  );
 
   it('announces nothing when the assignment changed nothing', async () => {
     const item = makeQueueEntry();

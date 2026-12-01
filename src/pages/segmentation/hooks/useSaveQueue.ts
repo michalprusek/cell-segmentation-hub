@@ -58,7 +58,6 @@ interface UseSaveQueueParams {
   imageId: string | undefined;
   /** Bumped when the frame is loaded again. */
   reloadNonce: number;
-  polygons: Polygon[];
   hasUnsavedChanges: boolean;
   onSave: SaveHandler | undefined;
   /** The frame the canvas was seeded for; behind `imageId` until it is. */
@@ -126,7 +125,6 @@ export function savePending(): () => void {
 export function useSaveQueue({
   imageId,
   reloadNonce,
-  polygons,
   hasUnsavedChanges,
   onSave,
   seededFrameRef,
@@ -218,20 +216,24 @@ export function useSaveQueue({
    *  persisted (or there was nothing to persist): callers that navigate away on
    *  the result need to tell a real save from a failed one. */
   const saveNow = useCallback(async (): Promise<boolean> => {
-    if (!onSave || !hasUnsavedChanges) {
+    // As the canvas is NOW: an edit made in the same breath has not rendered,
+    // so neither this render's polygons nor its flag know about it.
+    const snapshot = shownPolygonsRef.current;
+    const unsaved = hasUnsavedChanges || !isCanvasAt(storedSnapshotRef.current);
+    if (!onSave || !unsaved) {
       logger.debug('💾 Save skipped', {
         hasOnSave: !!onSave,
-        hasUnsavedChanges,
+        hasUnsavedChanges: unsaved,
         reason: !onSave ? 'No save handler' : 'No unsaved changes',
       });
       // Nothing unsaved means nothing to lose. Unsaved edits with no save
       // handler is the opposite: they can never be persisted, so the caller
       // must not be told they were.
-      return !hasUnsavedChanges;
+      return !unsaved;
     }
     logger.debug('💾 Save initiated', {
       imageId,
-      polygonCount: polygons.length,
+      polygonCount: snapshot.length,
     });
     const visit = visitRef.current;
     const settled = savePending();
@@ -239,8 +241,8 @@ export function useSaveQueue({
     try {
       // No abort signal: the user asked for this to be stored, and leaving the
       // frame or the editor is no reason not to.
-      const outcome = await onSave(polygons, imageId);
-      outcomesRef.current.set(imageId, { ...outcome, sent: polygons, visit });
+      const outcome = await onSave(snapshot, imageId);
+      outcomesRef.current.set(imageId, { ...outcome, sent: snapshot, visit });
 
       // Saved — but the user has moved on since (another frame, or away and
       // back to this one). The unsaved flag and history now belong to that
@@ -252,8 +254,8 @@ export function useSaveQueue({
       // What was stored is the state that was SENT. An edit or an undo made
       // while the save was in flight is not part of it: the canvas stays
       // unsaved.
-      storedSnapshotRef.current = polygons;
-      setHasUnsavedChanges(!isCanvasAt(polygons));
+      storedSnapshotRef.current = snapshot;
+      setHasUnsavedChanges(!isCanvasAt(snapshot));
       toast.success(t('toast.segmentation.saved'));
       logger.debug('✅ Save completed successfully');
       return true;
@@ -267,8 +269,8 @@ export function useSaveQueue({
   }, [
     onSave,
     hasUnsavedChanges,
-    polygons,
     imageId,
+    shownPolygonsRef,
     storedSnapshotRef,
     isCanvasAt,
     setHasUnsavedChanges,
@@ -345,18 +347,7 @@ export function useSaveQueue({
     outcomesRef.current.clear();
   }, [saveNow, saveDetached, originOf]);
 
-  const handleSave = useCallback(async (): Promise<boolean> => {
-    // The editor is closed: there is no canvas any more, and no render to come
-    // that would send what waits.
-    if (!mountedRef.current) return false;
-    // A closure of a render that is not on screen: one that never was (a frame
-    // change is a transition, whose render can be interrupted) has the NEXT
-    // frame's id with this one's polygons; one that no longer is has a canvas
-    // the user left. Save what is on screen.
-    const committed = committedRef.current;
-    if (committed && committed.imageId !== imageId) {
-      return committed.handleSave();
-    }
+  const requestSave = useCallback(async (): Promise<boolean> => {
     if (!onSave) return !hasUnsavedChanges;
     // Right after a frame change the canvas is still the frame's before: what
     // it shows must not be saved, nor queued, under this one's id.
@@ -396,14 +387,23 @@ export function useSaveQueue({
 
   // What is on screen. Set in layout effects, so a render React abandons leaves
   // nothing behind.
-  const committedRef = useRef<{
-    imageId: string | undefined;
-    handleSave: () => Promise<boolean>;
-  } | null>(null);
+  const requestSaveRef = useRef(requestSave);
   useLayoutEffect(() => {
-    committedRef.current = { imageId, handleSave };
+    requestSaveRef.current = requestSave;
     drainRef.current = drain;
-  }, [imageId, handleSave, drain]);
+  }, [requestSave, drain]);
+
+  /** Save what is on screen, whichever render the caller has this from: one that
+   *  never was on screen (a frame change is a transition, whose render can be
+   *  interrupted) has the NEXT frame's id with this one's polygons; one that no
+   *  longer is has a canvas the user left, or a save round that is over, whose
+   *  waiting request nothing would send. */
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    // The editor is closed: there is no canvas any more, and no render to come
+    // that would send what waits.
+    if (!mountedRef.current) return false;
+    return requestSaveRef.current();
+  }, []);
 
   // A save settled and its result has rendered.
   useEffect(() => {
@@ -424,11 +424,11 @@ export function useSaveQueue({
    *  screen. Bounded, so a canvas that keeps changing ends as "not saved". */
   const saveUntilStored = useCallback(async (): Promise<boolean> => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (!(await committedRef.current?.handleSave())) return false;
+      if (!(await handleSave())) return false;
       if (isCanvasAt(storedSnapshotRef.current)) return true;
     }
     return false;
-  }, [isCanvasAt, storedSnapshotRef]);
+  }, [handleSave, isCanvasAt, storedSnapshotRef]);
 
   return {
     handleSave,
