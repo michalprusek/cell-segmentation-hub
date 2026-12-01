@@ -454,7 +454,11 @@ describe('kymographApi', () => {
     });
 
     it('patches a finished preview into the cached tracks', () => {
-      const qc = new QueryClient();
+      // React Query's structural sharing would restore equal references, and
+      // the test would pass whatever the function does with them.
+      const qc = new QueryClient({
+        defaultOptions: { queries: { structuralSharing: false } },
+      });
       const irm = { url: '/irm?v=1', ready: true };
       const track = (trackId: string) =>
         ({
