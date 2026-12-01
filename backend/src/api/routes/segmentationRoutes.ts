@@ -227,6 +227,74 @@ router.post(
   segmentationController.propagateTracks
 );
 
+// Far above the largest project on record (624 images, 2026-10-24).
+const MAX_PROPAGATE_TARGETS = 2000;
+
+/**
+ * @route POST /api/segmentation/images/:imageId/tracks/propagate-to-images
+ * @description Propagate microtubule polylines to other images of the project:
+ *   pictures uploaded as separate files, or videos (every frame). Every polyline
+ *   carries its trackId, so a repeated request overwrites its own copies.
+ * @access Private
+ */
+router.post(
+  '/images/:imageId/tracks/propagate-to-images',
+  [
+    param('imageId').isUUID().withMessage('ID obrázku musí být platné UUID'),
+    body('targetIds')
+      .isArray({ min: 1, max: MAX_PROPAGATE_TARGETS })
+      .withMessage(
+        `targetIds musí být pole s 1 až ${MAX_PROPAGATE_TARGETS} položkami`
+      ),
+    // A string first: a UUID check alone also accepts ['<uuid>'].
+    body('targetIds.*')
+      .custom((v: unknown) => typeof v === 'string')
+      .bail()
+      .isUUID()
+      .withMessage('targetIds musí být platná UUID'),
+    body('polylines')
+      .isArray({ min: 1, max: MAX_PROPAGATED_POLYLINES })
+      .withMessage(
+        `polylines musí být pole s 1 až ${MAX_PROPAGATED_POLYLINES} položkami`
+      ),
+    body('polylines.*').isObject().withMessage('polyline musí být objekt'),
+    body('polylines.*.points')
+      .isArray({ min: 2 })
+      .withMessage('polyline musí mít alespoň 2 body'),
+    body('polylines.*.points.*.x')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice x musí být číslo'),
+    body('polylines.*.points.*.y')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice y musí být číslo'),
+    body('polylines.*.trackId')
+      .isString()
+      .bail()
+      .isLength({ min: 1, max: 200 })
+      .withMessage('trackId musí být neprázdný řetězec'),
+    body('polylines.*.instanceId')
+      .optional({ nullable: true })
+      .isString()
+      .withMessage('instanceId musí být řetězec'),
+    body('polylines.*.name')
+      .optional({ nullable: true })
+      .isString()
+      .withMessage('name musí být řetězec'),
+    body('polylines.*.mtType')
+      .optional({ nullable: true })
+      .isString()
+      .bail()
+      .isLength({ max: 200 })
+      .withMessage('mtType musí být řetězec'),
+    body('polylines.*.geometry')
+      .optional()
+      .isIn(['polygon', 'polyline'])
+      .withMessage('geometry musí být polygon nebo polyline'),
+  ],
+  handleValidation,
+  segmentationController.propagateTracksToImages
+);
+
 /**
  * @route DELETE /api/segmentation/videos/:videoId/tracks/:trackId
  * @description Delete a whole microtubule track across every frame of the video

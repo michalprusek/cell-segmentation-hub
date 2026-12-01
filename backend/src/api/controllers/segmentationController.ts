@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import {
+  PropagateTargetError,
   SegmentationService,
   SegmentationConflictError,
   VideoAccessError,
@@ -392,6 +393,58 @@ class SegmentationController {
         { videoId: req.params.videoId, userId: req.user?.id }
       );
       this.handleTrackOpError(error, res, 'Chyba při propagaci mikrotubulů');
+    }
+  };
+
+  /**
+   * Propagate microtubule polylines to other images of the project: pictures
+   * that were uploaded as separate files and so have no following frame.
+   */
+  propagateTracksToImages = async (
+    req: Request,
+    res: Response
+  ): Promise<void> => {
+    try {
+      const { imageId } = req.params;
+      const { targetIds, polylines } = req.body;
+
+      const userId = this.validateUser(req, res);
+      if (!userId) {
+        return;
+      }
+      if (!this.validateParams(req.params, ['imageId'], res)) {
+        return;
+      }
+
+      const targets = await this.segmentationService.propagateTracksToImages(
+        imageId as string,
+        targetIds,
+        polylines,
+        userId
+      );
+
+      ResponseHelper.success(
+        res,
+        { targets },
+        'Mikrotubuly propagovány do dalších obrázků'
+      );
+    } catch (error) {
+      if (error instanceof PropagateTargetError) {
+        ResponseHelper.validationError(res, error.message);
+        return;
+      }
+      logger.error(
+        'Failed to propagate microtubules to other images',
+        error instanceof Error ? error : undefined,
+        'SegmentationController',
+        { imageId: req.params.imageId, userId: req.user?.id }
+      );
+      this.handleTrackOpError(
+        error,
+        res,
+        'Chyba při propagaci mikrotubulů do dalších obrázků',
+        'Obrázek nenalezen nebo bez přístupu'
+      );
     }
   };
 
