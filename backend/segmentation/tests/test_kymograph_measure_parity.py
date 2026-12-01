@@ -259,3 +259,91 @@ def test_detect_tracks_matches_the_legacy_detector_on_an_inverted_kymograph(monk
     old = _legacy_detect_tracks(kymo, device="cpu")
     assert old and all(t["snr"] > 2.0 for t in old)
     assert _no_snr(detect_tracks(kymo, device="cpu")) == _no_snr(old)
+
+
+def _script_kymobutler(monkeypatch, answers):
+    """Every KymoButler call answered from ``answers`` and logged; returns the log."""
+    import kymobutler
+
+    log = []
+
+    def script(name):
+        def call(*args, **kwargs):
+            plain = [a.tolist() if isinstance(a, np.ndarray) else a for a in args]
+            log.append((name, plain, kwargs))
+            return answers[name]
+
+        monkeypatch.setattr(kymobutler, name, call)
+
+    for name in answers:
+        script(name)
+    return log
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"weights": "finetuned"},
+        {"min_size": 7, "min_frames": 8, "pause_thresh": 0.25},
+    ],
+    ids=["defaults", "finetuned", "explicit"],
+)
+@pytest.mark.parametrize("mode", ["bidirectional", "unidirectional"])
+def test_detect_tracks_matches_the_legacy_detector_on_scripted_tracks(
+    monkeypatch, mode, options
+):
+    """What the streak fixture never yields: skipped rows and degenerate tracks.
+
+    The tracker's own parameters are compared too, through the call log: they
+    differ per mode and per BiNet variant, and a wrong one moves no number here.
+    """
+    import kymobutler
+
+    def tracks(*point_lists):
+        return [kymobutler.Track(points=p) for p in point_lists]
+
+    # Nothing to measure: no point, one point, two points in the same row.
+    degenerate = ([], [(4, 4)], [(5, 5), (5, 6)])
+    # Columns 0 and 95 are outside the sub-pixel refinement, so both tracks have
+    # a net velocity of exactly 0 and keep the tracker's order.
+    left, right = [(2, 0), (12, 0)], [(30, 95), (50, 95)]
+    log = _script_kymobutler(
+        monkeypatch,
+        {
+            "load_models": {"binet": "binet", "decnet": "decnet", "uninet": "uninet"},
+            "segment_bidirectional": "trackness map",
+            "segment_unidirectional": "two trackness maps",
+            "track_bidirectional": tracks(
+                right,
+                [(2, 6), (3, 7), (9, 10), (15, 14), (30, 23)],
+                *degenerate,
+                # 0.15 column/frame: motion at the default pause threshold only.
+                [(12, 78), (20, 77), (31, 75), (44, 73), (60, 71)],
+                left,
+            ),
+            "track_unidirectional": (
+                tracks([(5, 31), (6, 31), (21, 32), (40, 35), (41, 35)], *degenerate, right),
+                # Off the kymograph and between columns: clipped and rounded.
+                tracks(left, [(8, 97), (13, 90), (33, 84.6), (51, 78)]),
+            ),
+        },
+    )
+    kymo = kymo_with_streaks()
+    old = _legacy_detect_tracks(kymo, mode=mode, device="cpu", **options)
+    old_log = log[:]
+    log.clear()
+    new = detect_tracks(kymo, mode=mode, device="cpu", **options)
+
+    assert [name for name, _, _ in old_log] == [
+        "load_models",
+        f"segment_{mode}",
+        f"track_{mode}",
+    ]
+    assert log == old_log
+    assert len(old) == 4
+    assert _no_snr(new) == _no_snr(old)
+    # The detected points keep the detector's gaps, on the wire too.
+    assert any(
+        len(t["points"]) < t["points"][-1][0] - t["points"][0][0] + 1 for t in new
+    )
