@@ -1082,11 +1082,56 @@ _ANTERO = (248, 113, 113)  # net position increasing (+)
 _RETRO = (56, 189, 248)  # net position decreasing (-)
 _STATIC = (163, 163, 163)
 
+# (on, off) lengths of a dashed overlay line, in overlay pixels, so after the
+# vertical stretch. The same numbers as KYMO_SOURCE_DASH in
+# src/lib/kymographGeometry.ts. A source that is not listed is drawn solid.
+_SOURCE_DASH = {"edited": (6, 4), "manual": (2, 3)}
+
 
 def _track_color(net_pxframe: float) -> tuple:
     if abs(net_pxframe) < 0.02:
         return _STATIC
     return _ANTERO if net_pxframe > 0 else _RETRO
+
+
+def _draw_dashed(
+    draw,
+    pts: List[Tuple[float, float]],
+    pattern: Tuple[int, int],
+    fill: tuple,
+    width: int,
+) -> None:
+    """Draw a polyline dashed, the pattern measured along its whole length.
+
+    The phase carries across vertices: a supplied trajectory has one per row, a
+    few pixels apart, and a pattern that restarted at each would never reach its
+    gap. PIL paints both ends of a line, so a dash covers one pixel more than its
+    length and the gap after it one less: 6 on / 4 off comes out as 7 / 3.
+    """
+    on, off = pattern
+    period = on + off
+    s0 = 0.0  # arc length up to the current segment
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        length = float(np.hypot(x1 - x0, y1 - y0))
+        if length == 0:
+            continue
+        a = 0.0
+        while a < length:
+            phase = (s0 + a) % period
+            if phase < on:
+                b = min(length, a + (on - phase))
+                draw.line(
+                    [
+                        (x0 + (x1 - x0) * a / length, y0 + (y1 - y0) * a / length),
+                        (x0 + (x1 - x0) * b / length, y0 + (y1 - y0) * b / length),
+                    ],
+                    fill=fill,
+                    width=width,
+                )
+            else:
+                b = min(length, a + (period - phase))
+            a = b
+        s0 += length
 
 
 def render_overlay(
@@ -1095,12 +1140,22 @@ def render_overlay(
     *,
     y_scale: int = 3,
 ) -> bytes:
-    """Draw detected tracks onto the kymograph as a standalone PNG.
+    """Draw trajectories onto the kymograph as a standalone PNG.
 
     ``base_rgb`` is the already-rendered (F, X, 3) uint8 kymograph. Each track
     is drawn as a direction-coloured polyline. The image is stretched
     vertically by ``y_scale`` so the (usually short) time axis is readable —
     the same trick the offline prototype used. Returns PNG bytes.
+
+    The line style says where the trajectory comes from (``tr["source"]``):
+
+    ===================  ==========================================
+    source               line (overlay pixels, after ``y_scale``)
+    ===================  ==========================================
+    ``"auto"`` or none   solid
+    ``"edited"``         dashed, 6 on / 4 off
+    ``"manual"``         dashed, 2 on / 3 off
+    ===================  ==========================================
     """
     import io
 
@@ -1116,7 +1171,11 @@ def render_overlay(
         color = _track_color(tr["net_pxframe"])
         pts = [(float(x), float(t) * y_scale) for t, x in tr["points"]]
         if len(pts) > 1:
-            draw.line(pts, fill=color, width=2)
+            dash = _SOURCE_DASH.get(tr.get("source"))
+            if dash is None:
+                draw.line(pts, fill=color, width=2)
+            else:
+                _draw_dashed(draw, pts, dash, color, 2)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()

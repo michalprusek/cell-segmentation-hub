@@ -5,6 +5,9 @@ client.
 """
 from __future__ import annotations
 
+import base64
+import io
+import itertools
 import sys
 from pathlib import Path
 
@@ -12,6 +15,7 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image as PILImage
 
 SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
@@ -25,6 +29,7 @@ from api.kymograph_velocity import (  # noqa: E402
     detect_track_points,
     fill_out_of_image,
     measure_tracks,
+    render_overlay,
     track_kinematics,
 )
 from tests.fixtures.kymograph_fixtures import (  # noqa: E402
@@ -376,8 +381,6 @@ def test_measure_tracks_passes_every_setting_on():
 def _count_decodes(monkeypatch) -> dict:
     """Count frame decodes: only the sampler opens an image, the PNGs of the
     response are written with ``fromarray``."""
-    from PIL import Image as PILImage
-
     counter = {"n": 0}
     real_open = PILImage.open
 
@@ -667,3 +670,44 @@ def test_a_saved_auto_set_after_the_velocity_cut_off_keeps_its_kinematics(
         a["intensity_background"] != b["intensity_background"]
         for a, b in zip(auto["tracks"], back)
     )
+
+
+# ── overlay styles ────────────────────────────────────────────────────────
+
+
+def _column_runs(png, col, rows):
+    """Run lengths along one overlay column: ``(painted runs, gaps)``."""
+    a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))[:rows, col]
+    painted = np.all(a == (163, 163, 163), axis=1)  # the colour of |net| < 0.02
+    runs = [(v, sum(1 for _ in g)) for v, g in itertools.groupby(painted)]
+    return [n for v, n in runs if v], [n for v, n in runs if not v]
+
+
+TR = {"points": [[0, 10.0], [39, 10.0]], "net_pxframe": 0.0}
+BASE = np.zeros((40, 21, 3), np.uint8)
+
+
+def test_render_overlay_styles_by_source():
+    assert _column_runs(render_overlay(BASE, [TR]), 10, 118) == ([118], [])
+    # PIL paints both ends of a line: 6 on / 4 off comes out as 7 / 3 ...
+    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="edited")]), 10, 118)
+    assert set(on) == {7} and len(off) == 12 and set(off[:-1]) == {3}
+    # ... and 2 on / 3 off as 3 / 2.
+    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="manual")]), 10, 118)
+    assert set(on) == {3} and len(off) == 23 and set(off) == {2}
+
+
+def test_render_overlay_auto_source_is_the_solid_line():
+    solid = render_overlay(BASE, [TR])
+    assert render_overlay(BASE, [dict(TR, source="auto")]) == solid
+    assert render_overlay(BASE, [dict(TR, source=None)]) == solid
+
+
+def test_supplied_manual_track_is_dashed_in_the_endpoint_overlay(client, tmp_path):
+    frames = write_kymo_frames(tmp_path, _static_kymo(F=40, cols=(20,), values=(200.0,)))
+    # Densified, the line has 40 vertices: the dash phase must carry across them.
+    for source, gaps in (("auto", 0), ("manual", 23)):
+        track = {"id": "m_1", "source": source, "points": [[0, 20.0], [39, 20.0]]}
+        b = _post(client, frames, render_overlay=True, tracks=[track]).json()
+        overlay = base64.b64decode(b["overlay_png_base64"])
+        assert len(_column_runs(overlay, 20, 118)[1]) == gaps
