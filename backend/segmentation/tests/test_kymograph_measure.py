@@ -521,6 +521,61 @@ def test_supplied_tracks_get_the_bright_flag_from_their_own_population(client, t
     assert [t["bright"] for t in b["tracks"]] == [False, False, False, False, True]
 
 
+def test_supplied_tracks_are_measured_with_the_settings_of_the_request(client, tmp_path):
+    k, pts = _three_streaks()
+    frames = write_kymo_frames(tmp_path, k)
+    tracks = [{"id": f"a{i}", "points": p} for i, p in enumerate(pts)]
+
+    def measured(**settings):
+        b = _post(client, frames, tracks=tracks, **settings).json()
+        rows = [*b["tracks"], *(p for t in b["tracks"] for p in t["phases"])]
+        assert len(rows) == 6  # three tracks, each one pause from end to end
+        return b["unmeasured_track_count"], [
+            (m["intensity_signal"], m["intensity_background"]) for m in rows
+        ]
+
+    assert measured() == (0, [(200.0, 40.0)] * 6)
+    # A band of 7 columns holds the 5 bright ones and one dark one on each side.
+    assert measured(intensity_width=7) == (0, [(pytest.approx(1080.0 / 7.0), 40.0)] * 6)
+    # No margin, no ring, so no contrast: three trajectories without an intensity.
+    assert measured(intensity_bg_margin=0.0) == (3, [(200.0, None)] * 6)
+
+
+def test_supplied_tracks_take_the_polarity_of_the_kymograph(client, tmp_path):
+    cols = (10, 20, 30, 40, 50)
+    values = (195.0, 200.0, 205.0, 200.0, 255.0)
+    kymo = 1000.0 - _static_kymo(cols=cols, values=values)  # dark lines on a bright field
+    tracks = [
+        {"id": f"a{i}", "points": [[0, float(c)], [19, float(c)]]}
+        for i, c in enumerate(cols)
+    ]
+    out = _post(client, write_kymo_frames(tmp_path, kymo), tracks=tracks).json()["tracks"]
+    contrasts = [155.0, 160.0, 165.0, 160.0, 215.0]
+    assert [t["intensity_minus_bg"] for t in out] == contrasts
+    assert [p["intensity_minus_bg"] for t in out for p in t["phases"]] == contrasts
+    assert all(t["snr"] > 0 for t in out)
+    # The darkest line is the outlier, not the faintest one.
+    assert [t["bright"] for t in out] == [False, False, False, False, True]
+
+
+def test_a_failed_measurement_costs_the_tracks_and_not_the_kymograph(
+    client, tmp_path, monkeypatch
+):
+    def boom(*a, **k):
+        raise RuntimeError("measurement exploded")
+
+    monkeypatch.setattr(tk, "measure_tracks", boom)
+    frames = write_kymo_frames(tmp_path, _static_kymo())
+    r = _post(client, frames, tracks=[{"id": "a1", "points": [[0, 10.0], [19, 10.0]]}])
+    b = r.json()
+    assert (r.status_code, b["velocity_error"], b["tracks"]) == (
+        200,
+        "measurement exploded",
+        [],
+    )
+    assert b["png_base64"] and b["kymobutler_weights"] is None
+
+
 def test_supplied_track_may_touch_both_kymograph_ends(client, tmp_path):
     frames = write_kymo_frames(tmp_path, _static_kymo())
     r = _post(client, frames, tracks=[{"id": "a1", "points": [[0, 0.0], [19, 63.0]]}])
@@ -540,7 +595,8 @@ def test_out_of_range_supplied_track_is_400_before_any_decode(
 ):
     frames = write_kymo_frames(tmp_path, _static_kymo())  # 20 frames x 64 columns
     decodes = _count_decodes(monkeypatch)
-    r = _post(client, frames, tracks=[{"id": "m_bad", "points": points}])
+    fine = {"id": "a1", "points": [[0, 0.0], [19, 63.0]]}
+    r = _post(client, frames, tracks=[fine, {"id": "m_bad", "points": points}])
     assert r.status_code == 400
     detail = r.json()["detail"]
     assert detail.startswith("Supplied track m_bad:") and needle in detail
