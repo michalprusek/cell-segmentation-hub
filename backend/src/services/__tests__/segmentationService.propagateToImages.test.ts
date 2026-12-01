@@ -533,6 +533,7 @@ describe('propagateTracksToImages', () => {
         const copies = ['v1', 'v2', 'v3'].map(
           id => polygonsOf(id).find(p => p.copyOf)!
         );
+        expect(copies[0]!.trackId).toMatch(/^mt_[0-9a-f]{8}$/);
         expect(new Set(copies.map(p => p.trackId)).size).toBe(1);
         expect(copies[0]!.trackId).not.toBe(joined.trackId);
         // ... which is theirs alone, so the next one that is missing joins it.
@@ -1024,6 +1025,19 @@ describe('propagateTracksToImages', () => {
   });
 
   // Deleted since it was listed, most likely.
+  // A long video takes seconds, and a target can wait behind a save.
+  it('nothing more is written once the share has ended', async () => {
+    const commit = db.$transaction.getMockImplementation()!;
+    db.$transaction.mockImplementation(async fn => {
+      const done = await commit(fn);
+      getImageById.mockResolvedValue(null);
+      return done;
+    });
+    const res = await run(['a', 'vid', 'b']);
+    expect(res.map(r => r.outcome)).toEqual(['changed', 'missing', 'missing']);
+    expect(segs.map(s => s.imageId).sort()).toEqual(['a', 'src']);
+  });
+
   it('a target that is not in the project concerns nobody else', async () => {
     images.push(image('x', { projectId: 'p2' }));
     expect(await run(['nope', 'a', 'x', 'b'])).toEqual([

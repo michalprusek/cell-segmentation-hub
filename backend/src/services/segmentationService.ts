@@ -3927,16 +3927,20 @@ export class SegmentationService {
     // In turn with the saves of the video, and against the versions read, like
     // them: a save, a tracker chunk or a copy from another image that commits in
     // between would otherwise be overwritten with the frames as they were before.
-    return inContainerOrder(videoId, () =>
-      withPropagateAttempts(async () =>
+    return inContainerOrder(videoId, async () => {
+      // Once more, like the saves: the share can end while this one waits.
+      if (!(await this.imageService.getImageById(videoId, userId))) {
+        throw new VideoAccessError();
+      }
+      return withPropagateAttempts(async () =>
         this.writeForward(
           videoId,
           fromFrameIndex,
           await this.withCopyOf(videoId, fromFrameIndex, polylines),
           trackIds
         )
-      )
-    );
+      );
+    });
   }
 
   /** The polylines with what they are copies of, as the source frame has it. */
@@ -4126,8 +4130,12 @@ export class SegmentationService {
         results.push(nothingCopied(id, 'missing'));
         continue;
       }
-      const write = (): Promise<PropagateTargetResult> =>
-        this.copyToTarget(source, target, polylines, empty.has(target.id));
+      // Asked for each: the share can end while this one waits for its turn, or
+      // while the ones before it are written.
+      const write = async (): Promise<PropagateTargetResult> =>
+        (await this.imageService.getImageById(source.id, userId))
+          ? this.copyToTarget(source, target, polylines, empty.has(target.id))
+          : nothingCopied(id, 'missing');
       // In turn with the saves of that video, see `updateSegmentationResults`.
       results.push(
         target.isVideoContainer

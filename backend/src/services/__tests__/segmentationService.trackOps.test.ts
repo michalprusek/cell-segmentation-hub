@@ -864,6 +864,17 @@ describe('SegmentationService track ops (orchestration)', () => {
         expect(prismaMock.segmentation.create).toHaveBeenCalledTimes(1);
       });
 
+      it('nothing is written once the share has ended while it waited', async () => {
+        prismaMock.image.findMany.mockImplementation(async () => read());
+        imageServiceMock.getImageById
+          .mockResolvedValueOnce({ id: 'vid', isVideoContainer: true })
+          .mockResolvedValueOnce(null);
+        await expect(
+          service.propagateTrackGeometryForward('vid', 0, untracked, 'user')
+        ).rejects.toBeInstanceOf(VideoAccessError);
+        expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      });
+
       it('rows somebody else has are waited for', async () => {
         prismaMock.image.findMany.mockImplementation(async () => read());
         prismaMock.$queryRaw.mockRejectedValueOnce(
