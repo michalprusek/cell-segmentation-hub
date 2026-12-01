@@ -536,6 +536,10 @@ describe('tools', () => {
       run(merging, apply({ type: 'deleteTrajectory', id })).mergeFrom;
     expect(without('m_A')).toBeNull();
     expect(without('m_B')).toEqual(node);
+    // It is not the first of the list that counts: A does not reach row 25.
+    const onB = loaded(setTool('merge'), mergeFrom('m_B', 25));
+    expect(run(onB, MOVE).mergeFrom).toEqual({ id: 'm_B', row: 25 });
+    expect(run(onB, MOVE, UNDO).mergeFrom).toEqual({ id: 'm_B', row: 25 });
   });
 
   it('the first node of a merge goes when its row is no longer on the trajectory', () => {
