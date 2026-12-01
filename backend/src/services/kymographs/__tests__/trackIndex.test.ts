@@ -440,4 +440,41 @@ describe('buildTrackIndexWithStats', () => {
       directionFlips: 0,
       consecutivePairs: 4,
     }));
+
+  /** The stats of one microtubule drawn like this in frames 0, 1, 2, ... */
+  const statsOf = (...drawn: number[][][]) =>
+    buildTrackIndexWithStats(
+      ctx(
+        drawn.map((pts, i) => ({
+          id: `d${i}`,
+          frameIndex: i,
+          polylines: [pl(`d${i}`, 'tD', pts)],
+        }))
+      ),
+      's'
+    ).stats;
+  const ARCH = [
+    [0, 0],
+    [50, 40],
+    [100, 0],
+  ];
+  const ARCH_REVERSED = [...ARCH].reverse();
+
+  it('compares with the previous present frame, so a polyline that stays turned counts once', () =>
+    expect(statsOf(ARCH, ARCH_REVERSED, ARCH_REVERSED)).toEqual({
+      directionFlips: 1,
+      consecutivePairs: 2,
+    }));
+
+  it('counts no flip when both directions fit equally well', () => {
+    const loop = [
+      [0, 0],
+      [10, 10],
+      [0, 0],
+    ];
+    expect(statsOf(loop, loop)).toEqual({
+      directionFlips: 0,
+      consecutivePairs: 1,
+    });
+  });
 });
