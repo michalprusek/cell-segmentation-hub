@@ -432,6 +432,8 @@ describe('SegmentationService track ops (orchestration)', () => {
       image: {
         findMany: vi.fn(),
         findUnique: vi.fn(),
+        // The frame a propagate starts from.
+        findFirst: vi.fn().mockResolvedValue(null),
         update: vi.fn(x => x),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -694,6 +696,93 @@ describe('SegmentationService track ops (orchestration)', () => {
       ).toEqual([
         { where: { id: 'norow' }, data: { segmentationStatus: 'segmented' } },
       ]);
+    });
+
+    // What a microtubule is a copy of (of one in another image) goes with it. Kept
+    // from the polyline it replaces, a native would become a copy and be
+    // overwritten from the other image; lost, the copy would be doubled.
+    describe('a microtubule copied here from another image', () => {
+      const stored = (over: object = {}) => ({ ...line('t7'), ...over });
+      const write = async (source: unknown, following: unknown[]) => {
+        prismaMock.image.findFirst.mockResolvedValue(
+          source ? { segmentation: seg('0', [line('x'), source]) } : null
+        );
+        prismaMock.image.findMany.mockResolvedValue([
+          { id: 'f1', segmentation: seg('1', following) },
+        ]);
+        await service.propagateTrackGeometryForward('vid', 4, bent, 'user');
+        const [call] = prismaMock.segmentation.updateMany.mock.calls;
+        return call
+          ? writtenPolys(call).find((p: any) => p.trackId === 't7')
+          : undefined;
+      };
+
+      it('stays one on the frames it is written to', async () => {
+        const copy = stored({ copyOf: ['mt_a'] });
+        for (const following of [[], [stored()], [stored({ copyOf: ['mt_b'] })]]) {
+          prismaMock.segmentation.updateMany.mockClear();
+          expect(await write(copy, following)).toMatchObject({
+            points: bent.points,
+            copyOf: ['mt_a'],
+          });
+        }
+        expect(prismaMock.image.findFirst.mock.calls[0][0].where).toEqual({
+          parentVideoId: 'vid',
+          frameIndex: 4,
+        });
+      });
+
+      it('one that is none takes the mark off what it replaces', async () => {
+        const written = await write(stored(), [stored({ copyOf: ['mt_a'] })]);
+        expect(written).toMatchObject({ points: bent.points });
+        expect(written).not.toHaveProperty('copyOf');
+        expect(
+          await write(null, [stored({ copyOf: ['mt_a'] })])
+        ).not.toHaveProperty('copyOf');
+      });
+
+      it('is a reason to write a frame that differs in nothing else', async () => {
+        const copy = stored({ copyOf: ['mt_a'] });
+        expect(await write(copy, [heldBent()])).toMatchObject({
+          copyOf: ['mt_a'],
+        });
+        prismaMock.segmentation.updateMany.mockClear();
+        expect(
+          await write(copy, [heldBent({ copyOf: ['mt_a'] })])
+        ).toBeUndefined();
+      });
+
+      it('is told by the stored frame, not by the client', async () => {
+        prismaMock.image.findFirst.mockResolvedValue({
+          segmentation: seg('0', [stored()]),
+        });
+        prismaMock.image.findMany.mockResolvedValue([
+          { id: 'f1', segmentation: seg('1', []) },
+        ]);
+        await service.propagateTrackGeometryForward(
+          'vid',
+          4,
+          { ...bent, copyOf: ['mt_forged'] },
+          'user'
+        );
+        expect(
+          writtenPolys(prismaMock.segmentation.updateMany.mock.calls[0])[0]
+        ).not.toHaveProperty('copyOf');
+      });
+
+      it.each(['{broken', '[null]', '{}'])(
+        'a source frame that cannot be read is none: %s',
+        async polygons => {
+          prismaMock.image.findFirst.mockResolvedValue({
+            segmentation: { polygons },
+          });
+          prismaMock.image.findMany.mockResolvedValue([
+            { id: 'f1', segmentation: seg('1', []) },
+          ]);
+          await service.propagateTrackGeometryForward('vid', 4, bent, 'user');
+          expect(prismaMock.segmentation.updateMany).toHaveBeenCalledTimes(1);
+        }
+      );
     });
 
     // A save, a tracker chunk or a copy from another image can commit between the

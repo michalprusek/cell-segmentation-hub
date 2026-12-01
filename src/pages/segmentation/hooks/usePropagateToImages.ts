@@ -36,32 +36,34 @@ const isMicrotubule = (polygon: Polygon): boolean =>
   polygon.geometry === 'polyline' && polygon.points.length >= 2;
 
 /**
- * What a microtubule is known by, for a later propagate to find its copies: its
- * own ids and, when it is a copy itself, those of what it is a copy of.
- * `instanceId` is random and nothing renames it; `trackId` joins the frames of a
- * video until the next tracker pass. Either one is enough.
+ * What a microtubule is known by, for a later propagate to find its copies. A copy
+ * is known by what it is a copy of, so that all copies of one original are one
+ * family; an original by its own ids. `instanceId` is random and nothing renames
+ * it; `trackId` joins the frames of a video until the next tracker pass.
  *
  * Not an id that another one in the picture has as well, or that was not made for
  * a microtubule: what was drawn by hand before 2026-07-10 is called 'sperm_1',
  * all of it.
  */
 function keysOf(polygon: Polygon, all: readonly Polygon[]): string[] {
-  const own = [
-    polygon.instanceId?.startsWith('mt_') ? polygon.instanceId : undefined,
-    polygon.trackId,
+  const isShared = (key: string) =>
+    all.some(
+      other =>
+        other !== polygon &&
+        (other.instanceId === key ||
+          other.trackId === key ||
+          other.copyOf?.includes(key))
+    );
+  const unshared = (keys: Array<string | undefined>) => [
+    ...new Set(keys.filter((key): key is string => !!key && !isShared(key))),
   ];
-  const keys = [...(polygon.copyOf ?? []), ...own].filter(
-    (key): key is string =>
-      !!key &&
-      !all.some(
-        other =>
-          other !== polygon &&
-          (other.instanceId === key ||
-            other.trackId === key ||
-            other.copyOf?.includes(key))
-      )
-  );
-  return [...new Set(keys)];
+  const origin = unshared(polygon.copyOf ?? []);
+  return origin.length > 0
+    ? origin
+    : unshared([
+        polygon.instanceId?.startsWith('mt_') ? polygon.instanceId : undefined,
+        polygon.trackId,
+      ]);
 }
 
 /** Every microtubule asked for is there (all frames of a video). */

@@ -291,9 +291,10 @@ microtubules into other images of the same project. A target is a picture or a
 video CONTAINER, of which every frame is considered; a single frame, the source
 itself, its own video, or two polylines with a key in common are refused with 400
 before anything is written. A polyline is `{ keys, points, name?, mtType? }`: `keys` (1–64
-strings) is what the microtubule is known by, its `instanceId` and `trackId` and,
-when it is a copy itself, the `copyOf` of the copy. The copy gets ids of its own
-and stores the keys as `copyOf`, which is how a repeated request finds it. A
+strings) is what the microtubule is known by, its `instanceId` and `trackId` or, when
+it is a copy itself, its `copyOf`. The copy gets ids of its own and stores the keys
+as `copyOf`, which is how a repeated request finds it; for a frame of a video the
+server also looks for the ids the microtubule has on the other frames. A
 missing or null `name` or `mtType` is taken off an earlier copy. `emptyTargetIds`
 names the targets the caller believes hold no segmentation; one that holds anything
 but these copies by now is left alone. The answer is `{ targets }`, one entry per

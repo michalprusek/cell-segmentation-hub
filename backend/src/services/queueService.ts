@@ -20,6 +20,7 @@ import {
   type StaticChannelLike,
 } from './staticChannelProjection';
 import { projectStaticChannelResult } from './staticChannelProjectionService';
+import { inContainerOrder } from './containerOrder';
 import type { KnownModelId } from '../constants/modelRegistry';
 
 export interface QueueStats {
@@ -1182,11 +1183,15 @@ export class QueueService {
                 // when the suppression was written — the model emits no
                 // track_id — and the result was a container segmented end to
                 // end with no cross-frame identity anywhere.
-                const projected = await projectStaticChannelResult({
-                  containerId: imageMeta.parentVideoId,
-                  sourceImageId: item.imageId,
-                  channel: item.channel ?? null,
-                });
+                const containerId = imageMeta.parentVideoId;
+                // In turn with the saves of the video and the propagates into it.
+                const projected = await inContainerOrder(containerId, () =>
+                  projectStaticChannelResult({
+                    containerId,
+                    sourceImageId: item.imageId,
+                    channel: item.channel ?? null,
+                  })
+                );
                 if (!projected.applied) {
                   // A microtubule frame segmented here is what the temporal
                   // vote may re-decode before the tracker runs; nothing else

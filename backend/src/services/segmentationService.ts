@@ -38,7 +38,8 @@ import { previewService } from './previews/previewService';
 import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
-import { createKeyedQueue, mapWithConcurrency } from '../utils/concurrency';
+import { mapWithConcurrency } from '../utils/concurrency';
+import { inContainerOrder } from './containerOrder';
 import {
   findStaticChannel,
   withMintedTrackIds,
@@ -243,6 +244,9 @@ export interface PropagatedPolyline {
   name?: string | null;
   geometry?: 'polygon' | 'polyline';
   points: Array<{ x: number; y: number }>;
+  /** What the microtubule is a copy of (see `CopiedPolyline`). The server reads
+   *  it off the source frame; a client's is not looked at. */
+  copyOf?: string[];
 }
 
 /** What a propagate did with ONE microtubule — see
@@ -272,10 +276,11 @@ export class VideoAccessError extends Error {
 /** A microtubule to copy into other images of the project. */
 export interface CopiedPolyline {
   /**
-   * What it is known by: its `instanceId` and `trackId`, and when it is itself a
-   * copy, what it is a copy of. The microtubule model names every instance at
-   * random and nothing renames one afterwards, the tracker included (it re-mints
-   * `trackId`s), so a copy is found again by these however its own ids changed.
+   * What it is known by: its `instanceId` and `trackId`, or, when it is itself a
+   * copy, what it is a copy of (its `copyOf`, so that every copy is known by the
+   * one original). The microtubule model names every instance at random and
+   * nothing renames one afterwards, the tracker included (it re-mints `trackId`s),
+   * so a copy is found again by these however its own ids changed.
    */
   keys: string[];
   name?: string | null;
@@ -601,12 +606,11 @@ export function upsertTrackPolyline(
   if (typeof priorMtType === 'string' && priorMtType) {
     copy.mtType = priorMtType;
   }
-  // Nor does it send what the track on that frame is a copy of: without it, a
-  // propagate from the other image would no longer find this copy.
-  const priorCopyOf = (polys[place] as Record<string, unknown> | undefined)
-    ?.copyOf;
-  if (Array.isArray(priorCopyOf) && priorCopyOf.length > 0) {
-    copy.copyOf = priorCopyOf;
+  // It follows the microtubule that is propagated, not the one it replaces: a
+  // native would become a "copy" and be overwritten by the next propagate from
+  // the other image, a copy would no longer be found by it.
+  if (polyline.copyOf && polyline.copyOf.length > 0) {
+    copy.copyOf = polyline.copyOf;
   }
   // (Nothing before the first of them was removed, so its index still holds.)
   polygons.splice(place === -1 ? polygons.length : place, 0, copy);
@@ -664,9 +668,30 @@ function stampTracks(
   return changed ? polygons : null;
 }
 
-/** A copy remembers the latest of the ids it is known by. A re-tracked source
- *  adds one each time; the request carries at most 64. */
+/** See `mergeCopyKeys`; even. A request carries at most 64. */
 const MAX_COPY_KEYS = 60;
+
+/** Which microtubule (by position) a key names; the first one, if several do. */
+const indexKeys = (
+  keysOfEach: ReadonlyArray<readonly string[]>
+): Map<string, number> => {
+  const byKey = new Map<string, number>();
+  keysOfEach.forEach((keys, i) =>
+    keys.forEach(key => {
+      if (!byKey.has(key)) {
+        byKey.set(key, i);
+      }
+    })
+  );
+  return byKey;
+};
+
+/** A long video is megabytes of JSON a frame at a time: let others in between. */
+const breathe = async (n: number): Promise<void> => {
+  if (n % 20 === 19) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+};
 
 const nothingCopied = (
   targetId: string,
@@ -694,68 +719,132 @@ const copyOfKeys = (polygon: unknown): string[] => {
   return Array.isArray(keys) ? keys.filter(nonEmpty) : [];
 };
 
-/** Is this polygon the microtubule itself, not a copy of it? */
-const isOriginalOf = (polygon: unknown, keys: ReadonlySet<string>): boolean => {
-  const p = polygon as Record<string, unknown>;
-  return (
-    copyOfKeys(p).length === 0 &&
-    ((nonEmpty(p.instanceId) && keys.has(p.instanceId)) ||
-      (nonEmpty(p.trackId) && keys.has(p.trackId)))
-  );
+/** The first of the microtubules (by position) that `keys` name, if any. */
+const foundBy = (
+  keys: readonly unknown[],
+  byKey: ReadonlyMap<string, number>
+): number | undefined => {
+  for (const key of keys) {
+    const i = nonEmpty(key) ? byKey.get(key) : undefined;
+    if (i !== undefined) {
+      return i;
+    }
+  }
+  return undefined;
 };
 
-const isCopyOf = (polygon: unknown, keys: ReadonlySet<string>): boolean =>
-  copyOfKeys(polygon).some(key => keys.has(key));
+/** Which microtubule this polygon is a copy of. */
+const copyIndex = (
+  polygon: unknown,
+  byKey: ReadonlyMap<string, number>
+): number | undefined => foundBy(copyOfKeys(polygon), byKey);
+
+/** Which microtubule this polygon IS: the original, not a copy of it. */
+const originalIndex = (
+  polygon: unknown,
+  byKey: ReadonlyMap<string, number>
+): number | undefined => {
+  const p = polygon as Record<string, unknown>;
+  return copyOfKeys(p).length === 0
+    ? foundBy([p.instanceId, p.trackId], byKey)
+    : undefined;
+};
+
+/** What the copy is known by grows with the source's `trackId`s (one for each
+ *  tracker pass). The first ones are never dropped, nor the latest. */
+const mergeCopyKeys = (prior: string[], keys: string[]): string[] => {
+  const merged = [...new Set([...prior, ...keys])];
+  return merged.length <= MAX_COPY_KEYS
+    ? merged
+    : [
+        ...merged.slice(0, MAX_COPY_KEYS / 2),
+        ...merged.slice(-MAX_COPY_KEYS / 2),
+      ];
+};
 
 /**
- * One frame's polygons with a copy of the microtubule in them, or the same array
- * when it already holds exactly that. Pure.
+ * One frame's polygons with a copy of each microtubule in them, or the same array
+ * when it already holds exactly that. Pure. `byKey` finds a microtubule by any id
+ * it is known by.
  *
  * An earlier copy is changed where it stands: it keeps its ids (the editor's
  * hidden state, the track) and its place in the list, because the exports number
  * the microtubules of a picture in list order. Other copies of the same one are
- * dropped. What it is a copy of only grows, so one reached by two ways (A to B
- * to C, and A to C) is found by both.
+ * dropped.
+ *
+ * One pass over the frame: 146 microtubules into 300 frames is ordinary.
  */
-export function placeCopy(
+export function placeCopies(
   stored: unknown[],
-  polyline: CopiedPolyline,
-  identity: CopyIdentity,
+  copies: ReadonlyArray<{ polyline: CopiedPolyline; identity: CopyIdentity }>,
+  byKey: ReadonlyMap<string, number>,
   makeId: () => string
 ): unknown[] {
-  const keys = new Set(polyline.keys);
-  const at = stored.findIndex(p => isCopyOf(p, keys));
-  const prior = (at === -1 ? {} : stored[at]) as Record<string, unknown>;
-  const copyOf = [...new Set([...copyOfKeys(prior), ...polyline.keys])].slice(
-    -MAX_COPY_KEYS
-  );
-  // (Dropped first, so a name or label the source no longer has goes too.)
-  const { name: _name, mtType: _mtType, ...kept } = prior;
-  const copy: Record<string, unknown> = {
-    id: makeId(),
-    type: 'external',
-    class: 'microtubule',
-    area: 0,
-    confidence: 1,
-    instanceId: identity.instanceId,
-    ...(identity.trackId ? { trackId: identity.trackId } : {}),
-    ...kept,
-    geometry: 'polyline',
-    points: polyline.points.map(pt => ({ x: pt.x, y: pt.y })),
-    ...(polyline.name ? { name: polyline.name } : {}),
-    ...(polyline.mtType ? { mtType: polyline.mtType } : {}),
-    ...(copyOf.length > 0 ? { copyOf } : {}),
+  let changed = false;
+  const placed = new Set<number>();
+  const contents = (
+    polyline: CopiedPolyline,
+    prior: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const copyOf = mergeCopyKeys(copyOfKeys(prior), polyline.keys);
+    return {
+      geometry: 'polyline',
+      points: polyline.points.map(pt => ({ x: pt.x, y: pt.y })),
+      ...(polyline.name ? { name: polyline.name } : {}),
+      ...(polyline.mtType ? { mtType: polyline.mtType } : {}),
+      copyOf,
+    };
   };
-  if (at === -1) {
-    return [...stored, copy];
+
+  const polygons = stored.flatMap(polygon => {
+    const i = copyIndex(polygon, byKey);
+    const found = i === undefined ? undefined : copies[i];
+    if (i === undefined || !found) {
+      return [polygon];
+    }
+    if (placed.has(i)) {
+      changed = true;
+      return [];
+    }
+    placed.add(i);
+    const prior = polygon as Record<string, unknown>;
+    // (Taken out first, so a name or label the source no longer has goes too.)
+    const { name: _name, mtType: _mtType, ...kept } = prior;
+    const copy = { ...kept, ...contents(found.polyline, prior) };
+    if (isDeepStrictEqual(prior, copy)) {
+      return [polygon];
+    }
+    changed = true;
+    return [copy];
+  });
+
+  const missing = copies.filter((_, i) => !placed.has(i));
+  if (missing.length === 0) {
+    return changed ? polygons : stored;
   }
-  const doubled = stored.some((p, i) => i > at && isCopyOf(p, keys));
-  if (!doubled && isDeepStrictEqual(prior, copy)) {
-    return stored;
-  }
-  return stored.flatMap((p, i) =>
-    i === at ? [copy] : isCopyOf(p, keys) ? [] : [p]
+  // A track of the copies on the other frames can be somebody else's on this one:
+  // the tracker joins a copy with the same filament where the model found it.
+  // Two polylines of one frame in one track would be deleted together.
+  const taken = new Set(
+    polygons.flatMap(p => {
+      const { instanceId, trackId } = p as Record<string, unknown>;
+      return [instanceId, trackId].filter(nonEmpty);
+    })
   );
+  const free = (id: string): string => (taken.has(id) ? `mt_${shortId()}` : id);
+  for (const { polyline, identity } of missing) {
+    polygons.push({
+      id: makeId(),
+      type: 'external',
+      class: 'microtubule',
+      area: 0,
+      confidence: 1,
+      instanceId: free(identity.instanceId),
+      ...(identity.trackId ? { trackId: free(identity.trackId) } : {}),
+      ...contents(polyline, {}),
+    });
+  }
+  return polygons;
 }
 
 /**
@@ -771,8 +860,8 @@ export function placeCopy(
  *    equality. No tolerance: both sides are JSON round-trips of the same
  *    doubles, and a false "different" only costs one redundant write whereas
  *    a false "same" would silently refuse the user's edit.
- *  - the same name and instanceId, compared the way the upsert writes them
- *    (an empty or missing value is "none"). A propagate after a rename with
+ *  - the same name, instanceId and `copyOf`, compared the way the upsert writes
+ *    them (an empty or missing value is "none"). A propagate after a rename with
  *    untouched geometry must still land.
  *
  * Fields the upsert does not write from the request (`id`, `mtType`, ...) are
@@ -799,7 +888,8 @@ export function trackPolylineMatches(
   if (
     storedGeometry !== nextGeometry ||
     text(rec.name) !== text(polyline.name) ||
-    text(rec.instanceId) !== text(polyline.instanceId)
+    text(rec.instanceId) !== text(polyline.instanceId) ||
+    !isDeepStrictEqual(copyOfKeys(rec), polyline.copyOf ?? [])
   ) {
     return false;
   }
@@ -940,14 +1030,6 @@ const CANCELLED_RUN_MAX_MS = 15 * 60_000;
 const MAX_PROPAGATE_ATTEMPTS = 3;
 
 const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
-
-/** The longest a save waits for the one before it. Far above a save that works
- *  (a share of 300 frames takes up to 2.6 s), below the client's 120 s. */
-const MAX_SAVE_WAIT_MS = 60_000;
-
-/** The saves of one video, one at a time. Compare-and-set keeps them correct
- *  without it; it decides which of two gets refused. */
-const inContainerOrder = createKeyedQueue(MAX_SAVE_WAIT_MS);
 
 export class SegmentationService {
   private httpClient: AxiosInstance;
@@ -3830,7 +3912,7 @@ export class SegmentationService {
           return await this.writeForward(
             videoId,
             fromFrameIndex,
-            polylines,
+            await this.withCopyOf(videoId, fromFrameIndex, polylines),
             trackIds
           );
         } catch (err) {
@@ -3843,6 +3925,32 @@ export class SegmentationService {
         }
       }
     });
+  }
+
+  /** The polylines with what they are copies of, as the source frame has it. */
+  private async withCopyOf(
+    videoId: string,
+    frameIndex: number,
+    polylines: PropagatedPolyline[]
+  ): Promise<PropagatedPolyline[]> {
+    const source = await this.prisma.image.findFirst({
+      where: { parentVideoId: videoId, frameIndex },
+      select: { segmentation: { select: { polygons: true } } },
+      orderBy: { id: 'asc' },
+    });
+    const { polygons } = source?.segmentation
+      ? parsePolygonsForWrite(source.segmentation.polygons)
+      : { polygons: [] };
+    const byTrack = new Map<unknown, string[]>();
+    for (const p of polygons) {
+      byTrack.set((p as Record<string, unknown>).trackId, copyOfKeys(p));
+    }
+    return polylines.map(polyline => ({
+      ...polyline,
+      copyOf: nonEmpty(polyline.trackId)
+        ? (byTrack.get(polyline.trackId) ?? [])
+        : [],
+    }));
   }
 
   private async writeForward(
@@ -4003,6 +4111,7 @@ export class SegmentationService {
       }
     }
 
+    const known = await this.alsoKnownAs(source, polylines);
     const results: PropagateTargetResult[] = [];
     for (const id of ids) {
       const target = byId.get(id);
@@ -4012,7 +4121,13 @@ export class SegmentationService {
         continue;
       }
       const write = (): Promise<PropagateTargetResult> =>
-        this.copyToTarget(source, target, polylines, empty.has(target.id));
+        this.copyToTarget(
+          source,
+          target,
+          polylines,
+          known,
+          empty.has(target.id)
+        );
       // In turn with the saves of that video, see `updateSegmentationResults`.
       results.push(
         target.isVideoContainer
@@ -4033,6 +4148,64 @@ export class SegmentationService {
     return results;
   }
 
+  /**
+   * What else each microtubule is known by, when it comes from a video: on every
+   * frame it has another `instanceId`, and the `trackId` that joins them is a new
+   * one after each tracker pass. A copy made from one frame would otherwise not
+   * be found from another, nor an original be recognised on the frames that were
+   * not segmented again. Read for this request only; a copy stores the keys sent.
+   */
+  private async alsoKnownAs(
+    source: { id: string; parentVideoId: string | null },
+    polylines: CopiedPolyline[]
+  ): Promise<string[][]> {
+    const none = polylines.map(() => [] as string[]);
+    if (!source.parentVideoId) {
+      return none;
+    }
+    const frames = await this.prisma.image.findMany({
+      where: { parentVideoId: source.parentVideoId },
+      select: { segmentation: { select: { polygons: true } } },
+    });
+    if (frames.length < 2) {
+      return none;
+    }
+    const byKey = indexKeys(polylines.map(({ keys }) => keys));
+    const ids: Array<{ index: number | undefined; track: string; id: unknown }> =
+      [];
+    for (const [n, { segmentation }] of frames.entries()) {
+      await breathe(n);
+      if (!segmentation) {
+        continue;
+      }
+      for (const p of parsePolygonsForWrite(segmentation.polygons).polygons) {
+        const { trackId, instanceId } = p as Record<string, unknown>;
+        if (nonEmpty(trackId)) {
+          ids.push({
+            index: copyIndex(p, byKey) ?? originalIndex(p, byKey),
+            track: trackId,
+            id: instanceId,
+          });
+        }
+      }
+    }
+    const byTrack = new Map<string, number>();
+    for (const { index, track } of ids) {
+      if (index !== undefined && !byTrack.has(track)) {
+        byTrack.set(track, index);
+      }
+    }
+    const known = none.map(() => new Set<string>());
+    for (const { track, id } of ids) {
+      const names = known[byTrack.get(track) ?? -1];
+      names?.add(track);
+      if (nonEmpty(id)) {
+        names?.add(id);
+      }
+    }
+    return known.map(names => [...names]);
+  }
+
   /** One target of `propagateTracksToImages`; never throws. A lost race is tried
    *  again: the operation adds to what is stored, so starting over from a fresh
    *  read is always right. */
@@ -4040,11 +4213,18 @@ export class SegmentationService {
     source: { width: number | null; height: number | null },
     target: { id: string; isVideoContainer: boolean },
     polylines: CopiedPolyline[],
+    known: ReadonlyArray<readonly string[]>,
     mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
     for (let attempt = 0; attempt < MAX_PROPAGATE_ATTEMPTS; attempt++) {
       try {
-        return await this.writeCopies(source, target, polylines, mustBeEmpty);
+        return await this.writeCopies(
+          source,
+          target,
+          polylines,
+          known,
+          mustBeEmpty
+        );
       } catch (err) {
         if (!(err instanceof SegmentationConflictError)) {
           logger.error(
@@ -4069,6 +4249,7 @@ export class SegmentationService {
     source: { width: number | null; height: number | null },
     target: { id: string; isVideoContainer: boolean },
     polylines: CopiedPolyline[],
+    known: ReadonlyArray<readonly string[]>,
     mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
     const frames = await this.prisma.image.findMany({
@@ -4110,7 +4291,8 @@ export class SegmentationService {
       frame: (typeof frames)[number];
       stored: unknown[];
     }> = [];
-    for (const frame of sameSize) {
+    for (const [n, frame] of sameSize.entries()) {
+      await breathe(n);
       const { polygons, corrupt } = frame.segmentation
         ? parsePolygonsForWrite(frame.segmentation.polygons)
         : { polygons: [], corrupt: false };
@@ -4130,31 +4312,36 @@ export class SegmentationService {
       return result('unreadable', { skippedFrames });
     }
     const held = readable.flatMap(({ stored }) => stored);
-    const sent = polylines.map(polyline => ({
-      polyline,
-      keys: new Set(polyline.keys),
-    }));
-    if (
-      mustBeEmpty &&
-      held.some(p => !sent.some(({ keys }) => isCopyOf(p, keys)))
-    ) {
+    const keysOf = (i: number): string[] => [
+      ...(polylines[i]?.keys ?? []),
+      ...(known[i] ?? []),
+    ];
+    const all = indexKeys(polylines.map((_, i) => keysOf(i)));
+    if (mustBeEmpty && held.some(p => copyIndex(p, all) === undefined)) {
       return result('segmented');
     }
 
     // Judged over the whole target: after a tracker pass only some frames of a
     // video may still carry an id the original is known by.
-    const toCopy = sent.filter(
-      ({ keys }) => !held.some(p => isOriginalOf(p, keys))
+    const originals = new Set(held.map(p => originalIndex(p, all)));
+    const toCopy = polylines.flatMap((polyline, i) =>
+      originals.has(i) ? [] : [{ polyline, keys: keysOf(i) }]
     );
-    const skippedOriginals = sent.length - toCopy.length;
+    const skippedOriginals = polylines.length - toCopy.length;
     if (toCopy.length === 0) {
       return result('original', { skippedOriginals });
     }
-    const copies = toCopy.map(({ polyline, keys }) => {
-      // A copy some frames lack joins the one the others have.
-      const prior = held.find(p => isCopyOf(p, keys)) as
-        | Record<string, unknown>
-        | undefined;
+    const byKey = indexKeys(toCopy.map(({ keys }) => keys));
+    // A copy some frames lack joins the one the others have.
+    const priors = new Map<number, Record<string, unknown>>();
+    for (const polygon of held) {
+      const i = copyIndex(polygon, byKey);
+      if (i !== undefined && !priors.has(i)) {
+        priors.set(i, polygon as Record<string, unknown>);
+      }
+    }
+    const copies = toCopy.map(({ polyline }, i) => {
+      const prior = priors.get(i);
       const identity: CopyIdentity = {
         instanceId: nonEmpty(prior?.instanceId)
           ? prior.instanceId
@@ -4168,21 +4355,21 @@ export class SegmentationService {
       return { polyline, identity };
     });
 
-    const writes = readable.flatMap(({ frame, stored }) => {
-      const polygons = copies.reduce(
-        (list, { polyline, identity }) =>
-          placeCopy(list, polyline, identity, uuidv4),
-        stored
-      );
+    const writes: Array<{
+      frame: (typeof frames)[number];
+      polygonsJson: string | null;
+    }> = [];
+    for (const [n, { frame, stored }] of readable.entries()) {
+      await breathe(n);
+      const polygons = placeCopies(stored, copies, byKey, uuidv4);
       if (polygons !== stored) {
-        return [{ frame, polygonsJson: JSON.stringify(polygons) }];
+        writes.push({ frame, polygonsJson: JSON.stringify(polygons) });
+      } else if (frame.segmentationStatus !== 'segmented') {
+        // It holds them, but says it holds nothing (a re-segmentation that failed
+        // leaves the row and that status), and then the editor does not show them.
+        writes.push({ frame, polygonsJson: null });
       }
-      // It holds them, but says it holds nothing (a re-segmentation that failed
-      // leaves the row and that status), and then the editor does not show them.
-      return frame.segmentationStatus !== 'segmented'
-        ? [{ frame, polygonsJson: null }]
-        : [];
-    });
+    }
     const imageIds = readable.map(({ frame }) => frame.id);
     if (writes.length === 0) {
       return result('unchanged', { imageIds, skippedFrames, skippedOriginals });

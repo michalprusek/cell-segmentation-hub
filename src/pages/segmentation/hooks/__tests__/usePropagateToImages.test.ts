@@ -337,17 +337,18 @@ describe('usePropagateToImages: propagating', () => {
     expect(sent()).toMatchObject([{ name: null, mtType: null }]);
   });
 
-  it('a copy is known by what it is a copy of, too', async () => {
+  it('a copy is known by what it is a copy of: all copies are one family', async () => {
     canvas = [
       mt('p1', 0, {
         instanceId: 'mt_own',
-        trackId: 'mt_1',
+        trackId: 'mt_own_track',
         copyOf: ['mt_1', 'track_1'],
       }),
     ];
     const { result } = setup();
     await run(result, 'p1', ['a']);
-    expect(sent()[0].keys).toEqual(['mt_1', 'track_1', 'mt_own']);
+    expect(sent()[0].keys).toEqual(['mt_1', 'track_1']);
+    expect(log).not.toContain('update');
   });
 
   it('says which images the user took for empty', async () => {
@@ -405,6 +406,7 @@ describe('usePropagateToImages: propagating', () => {
       ['track', { trackId: 'mt_x' }, { trackId: 'mt_x' }],
       ['origin', { copyOf: ['mt_x'] }, { copyOf: ['mt_x'] }],
       ['origin and instance', { copyOf: ['mt_x'] }, { instanceId: 'mt_x' }],
+      ['origin and track', { copyOf: ['mt_x'] }, { trackId: 'mt_x' }],
     ])(
       'has none when another one in the picture shares it: %s',
       async (_name, over, otherOver) => {
@@ -415,6 +417,20 @@ describe('usePropagateToImages: propagating', () => {
         expect(idOf('p1')).not.toBe('mt_x');
       }
     );
+
+    it('two copies of one go by their own ids', async () => {
+      canvas = ['p1', 'p2'].map((id, i) =>
+        mt(id, 100 * i, { instanceId: `mt_${id}`, copyOf: ['mt_x'] })
+      );
+      selected = new Set(['p1', 'p2']);
+      const { result } = setup();
+      await run(result, 'p1', ['a']);
+      expect(sent().map((p: { keys: string[] }) => p.keys)).toEqual([
+        ['mt_p1'],
+        ['mt_p2'],
+      ]);
+      expect(log).not.toContain('update');
+    });
 
     it('keeps what is its own beside what is shared', async () => {
       canvas = [
