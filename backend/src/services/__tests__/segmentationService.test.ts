@@ -1330,9 +1330,12 @@ describe('SegmentationService — updateSegmentationResults', () => {
       prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
         ...stored,
         createdAt: new Date(),
+        updatedAt: storedAt,
       });
       return svc.updateSegmentationResults(imageId, polygons as any, userId);
     };
+    // What the database answers the write with.
+    const storedAt = new Date('2026-12-01T10:00:07.000Z');
 
     // The model found nothing (or failed) and left an empty row. The editor
     // loads `segmented` frames only, so without the status what the user drew
@@ -1349,7 +1352,10 @@ describe('SegmentationService — updateSegmentationResults', () => {
           imageId,
           'segmented',
           userId,
-          ['no_segmentation', 'failed']
+          {
+            from: ['no_segmentation', 'failed'],
+            segmentationAt: storedAt,
+          }
         );
       }
     );

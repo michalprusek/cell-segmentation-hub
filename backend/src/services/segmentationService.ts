@@ -2278,7 +2278,12 @@ export class SegmentationService {
             imageId,
             'segmented',
             userId,
-            ['no_segmentation', 'failed']
+            {
+              from: ['no_segmentation', 'failed'],
+              // Not if the annotations were deleted, or a run found nothing,
+              // between this save's commit and here.
+              segmentationAt: updated.updatedAt,
+            }
           );
         } catch (err) {
           logger.warn(

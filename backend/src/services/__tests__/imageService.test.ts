@@ -1176,14 +1176,16 @@ describe('ImageService — updateSegmentationStatus', () => {
     it('writes it conditionally, in one statement', async () => {
       prismaMock.image.findFirst.mockResolvedValueOnce(makeImage());
       prismaMock.image.updateMany.mockResolvedValueOnce({ count: 1 });
-      await service.updateSegmentationStatus('img-1', 'segmented', undefined, [
-        'no_segmentation',
-        'failed',
-      ]);
+      const segmentationAt = new Date('2026-12-01T10:00:00.000Z');
+      await service.updateSegmentationStatus('img-1', 'segmented', undefined, {
+        from: ['no_segmentation', 'failed'],
+        segmentationAt,
+      });
       expect(prismaMock.image.updateMany).toHaveBeenCalledWith({
         where: {
           id: 'img-1',
           segmentationStatus: { in: ['no_segmentation', 'failed'] },
+          segmentation: { updatedAt: segmentationAt },
         },
         data: { segmentationStatus: 'segmented' },
       });
@@ -1198,9 +1200,10 @@ describe('ImageService — updateSegmentationStatus', () => {
         service as unknown as { emitProjectStatsUpdate: () => Promise<void> },
         'emitProjectStatsUpdate'
       );
-      await service.updateSegmentationStatus('img-1', 'segmented', 'user-1', [
-        'no_segmentation',
-      ]);
+      await service.updateSegmentationStatus('img-1', 'segmented', 'user-1', {
+        from: ['no_segmentation'],
+        segmentationAt: new Date(),
+      });
       expect(emit).not.toHaveBeenCalled();
     });
   });
