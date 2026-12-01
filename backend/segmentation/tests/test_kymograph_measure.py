@@ -9,6 +9,7 @@ import base64
 import io
 import itertools
 import sys
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -559,6 +560,39 @@ def test_supplied_tracks_take_the_polarity_of_the_kymograph(client, tmp_path):
     assert all(t["snr"] > 0 for t in out)
     # The darkest line is the outlier, not the faintest one.
     assert [t["bright"] for t in out] == [False, False, False, False, True]
+
+
+def test_memory_does_not_grow_with_the_phases_of_the_supplied_tracks(client, tmp_path):
+    """A supplied set is bounded by its tracks and their points, not by its phases,
+    and one mask per phase of a set that passes every check is gigabytes."""
+    F, X = 100, 1500
+    frames = write_kymo_frames(tmp_path, _static_kymo(F, X), height=2)
+    for f in frames:
+        f["polyline_rc"] = [[0.0, 0.0], [0.0, float(X - 1)]]
+
+    def peak(n):
+        # A vertex every 10 rows, from one side of the kymograph to the other.
+        tracks = [
+            {
+                "id": f"m_{i}",
+                "points": [[r, 100.0 + i if r % 20 else 1400.0 - i] for r in range(0, F, 10)],
+            }
+            for i in range(n)
+        ]
+        tracemalloc.start()
+        try:
+            b = _post(client, frames, include_csv=False, tracks=tracks).json()
+            used = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert (len(b["tracks"]), b["velocity_error"]) == (n, None)
+        return used, sum(p["intensity_signal"] is not None for t in b["tracks"] for p in t["phases"])
+
+    peak(2)  # imports, and the sampled rows the cache keeps
+    (few, few_phases), (many, many_phases) = peak(2), peak(12)
+    assert many_phases - few_phases >= 80
+    # A fraction of the one mask per phase (150 KB each) it must not hold.
+    assert many - few < 0.1 * (many_phases - few_phases) * F * X
 
 
 def test_a_failed_measurement_costs_the_tracks_and_not_the_kymograph(

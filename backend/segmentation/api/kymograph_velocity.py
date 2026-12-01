@@ -362,7 +362,7 @@ def tracks_intensity(
         thickness_px   <- ``width`` (the request's ``intensity_width``)
         margin_mult.   <- ``margin_multiplier``
 
-    ``mt_measure.frame_geometry`` then gives, per trajectory, an ImageJ
+    ``mt_measure.iter_frame_regions`` then gives, per trajectory, an ImageJ
     ``Roi.convertLineToArea`` band and a background ring
     ``dilate(band, round(width * margin_multiplier))`` **minus the union of every
     trajectory's band**; ``region_stats`` gives the band's mean and the ring's
@@ -444,8 +444,8 @@ def tracks_intensity(
         matrix re-measured here;
       * 0.190 -> 0.021 s for the same 15 on a matrix widened to the 2077 columns
         of the longest microtubule in production (12.68 -> 1.39 ms);
-      * 0.574 -> 0.060 s for 47 trajectories at that width — the worst case
-        production can ask for (12.22 -> 1.27 ms).
+      * 0.574 -> 0.060 s for 47 trajectories at that width, as many as a
+        detection had returned on that container (12.22 -> 1.27 ms).
 
     Against 2-15 ms for the 1-D estimator this replaced, that is now roughly
     par, so the ImageJ-comparable region costs what the crude one did. **Do not
@@ -458,8 +458,17 @@ def tracks_intensity(
     width-independent by construction: ``rasterize_band`` costs one convex fill
     per SEGMENT (one per frame the trajectory lives on — 39 at the median on
     that container, 252 at most), and ``vicinity_mask`` dilates only the band's
-    bounding box, which is as narrow as the trajectory. Only the ``(T, X)`` mask
-    allocations grow, and 47 of them at 299x2077 is 59 MB.
+    bounding box, which is as narrow as the trajectory.
+
+    **The memory does not scale with the trajectories**, and it must not: a
+    supplied set may hold 500 of them, and the phases of a zigzag, measured in
+    one call, come by the hundred per trajectory. Until 2026-12-01 this held two
+    full ``(T, X)`` masks for each. Measured then, full mask per phase -> one
+    region at a time, peak of the process: 50 supplied zigzags (5 850 phases) on
+    600x1250, 1.86 -> 0.54 GB; 200 of them (23 400), killed at a 3 GB limit ->
+    0.59 GB; 500 (58 500), 0.70 GB. The band of each is drawn twice for it, which
+    costs a detection next to nothing: 1.4-1.5 -> 1.5-1.6 ms per trajectory, 47
+    synthetic ones of 39-252 rows on 299x2077.
 
     Returns one ``{intensity_signal, intensity_background, intensity_minus_bg}``
     dict per entry of ``point_lists``, in the same order. ``intensity_signal`` is
@@ -488,11 +497,16 @@ def tracks_intensity(
             continue
         polylines_xy.append(np.ascontiguousarray(arr[:, ::-1], dtype=np.float32))
 
-    geom = mt_measure.frame_geometry(polylines_xy, T, X, width, margin_multiplier)
     image = np.asarray(kymo, dtype=np.float64)
-    for i, (band, ring) in enumerate(zip(geom.bands, geom.vicinities)):
-        sig = mt_measure.region_stats(image, band)
-        bg = mt_measure.region_stats(image, ring)
+    regions = mt_measure.iter_frame_regions(
+        polylines_xy, T, X, width, margin_multiplier
+    )
+    for i, region in enumerate(regions):
+        if region is None:
+            continue
+        window, band, ring = region
+        sig = mt_measure.region_stats(image[window], band)
+        bg = mt_measure.region_stats(image[window], ring)
         signal = sig.mean if sig.n else None
         background = bg.median if bg.n else None
         out[i] = {

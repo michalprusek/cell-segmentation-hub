@@ -3,9 +3,10 @@
 The oracles below are the production code of 070b90eb, copied mechanically
 (`git show 070b90eb:backend/segmentation/api/kymograph_velocity.py` and
 `.../tracker_kymograph.py`; only the name `detect_tracks` ->
-`_legacy_detect_tracks` and `_kymobutler_device()` -> `kv._kymobutler_device()`
-change). Every field the new code returns must equal the oracle's, except
-`snr`, which is now read along the stored sub-pixel path.
+`_legacy_detect_tracks`, `_kymobutler_device()` -> `kv._kymobutler_device()`
+and `tracks_intensity` -> `_legacy_tracks_intensity` change). Every field the
+new code returns must equal the oracle's, except `snr`, which is now read along
+the stored sub-pixel path.
 
 The real-data case is env-gated (`KYMO_PARITY_KYMOGRAPH_NPY`) and is therefore
 skipped in every automated run: CI does not run this suite at all. It is run by
@@ -18,7 +19,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pytest
@@ -29,7 +30,9 @@ if str(SEG_ROOT) not in sys.path:
 
 import api.kymograph_velocity as kv  # noqa: E402
 import api.tracker_kymograph as tk  # noqa: E402
+import mt_measure  # noqa: E402  (kymograph_velocity puts models/ on the path)
 from api.kymograph_velocity import (  # noqa: E402,F401
+    BG_MARGIN_MULTIPLIER,
     EMPTY_INTENSITY,
     _subpixel_peak,
     detect_tracks,
@@ -362,8 +365,84 @@ def test_detect_tracks_matches_the_legacy_detector_on_scripted_tracks(
     )
 
 
+def _legacy_tracks_intensity(
+    kymo: np.ndarray,
+    point_lists: Sequence[Sequence[Sequence[float]]],
+    width: int,
+    *,
+    margin_multiplier: float = BG_MARGIN_MULTIPLIER,
+    polarity: float = 1.0,
+) -> List[Dict[str, Optional[float]]]:
+    """kymograph_velocity.py:305-466 of 070b90eb, without its docstring: it held every
+    mask of the kymograph at once, from ``mt_measure.frame_geometry``."""
+    out: List[Dict[str, Optional[float]]] = [
+        dict(EMPTY_INTENSITY) for _ in point_lists
+    ]
+    if kymo.ndim != 2 or not out:
+        return out
+    T, X = kymo.shape
+
+    # (frame, x) -> (x, frame): mt_measure works in [x, y] image order, and the
+    # kymograph's y IS the frame axis. Getting this swap wrong is invisible on a
+    # square kymograph, which is why it happens once, here.
+    polylines_xy: List[np.ndarray] = []
+    for pts in point_lists:
+        arr = np.asarray(pts, dtype=np.float64)
+        if arr.ndim != 2 or arr.shape[1] != 2 or arr.shape[0] < 2:
+            polylines_xy.append(np.zeros((0, 2), dtype=np.float32))
+            continue
+        polylines_xy.append(np.ascontiguousarray(arr[:, ::-1], dtype=np.float32))
+
+    geom = mt_measure.frame_geometry(polylines_xy, T, X, width, margin_multiplier)
+    image = np.asarray(kymo, dtype=np.float64)
+    for i, (band, ring) in enumerate(zip(geom.bands, geom.vicinities)):
+        sig = mt_measure.region_stats(image, band)
+        bg = mt_measure.region_stats(image, ring)
+        signal = sig.mean if sig.n else None
+        background = bg.median if bg.n else None
+        out[i] = {
+            "intensity_signal": signal,
+            "intensity_background": background,
+            "intensity_minus_bg": (
+                polarity * (signal - background)
+                if (signal is not None and background is not None)
+                else None
+            ),
+        }
+    return out
+
+
+def test_tracks_intensity_matches_the_code_it_replaced():
+    """Every number, for trajectories that cross, leave the kymograph or have no line."""
+    rng = np.random.default_rng(17)
+    seen = {"measured": 0, "no signal": 0, "no background": 0}
+    for _ in range(25):
+        T, X = int(rng.integers(8, 60)), int(rng.integers(8, 120))
+        kymo = rng.poisson(300.0, (T, X)).astype(np.float32)
+        tracks = []
+        for _ in range(int(rng.integers(1, 12))):
+            rows = np.unique(rng.integers(0, T, int(rng.integers(1, 20))))
+            cols = rng.uniform(-6, X + 6) + np.cumsum(rng.normal(0, 4, rows.size))
+            tracks.append([[int(r), float(c)] for r, c in zip(rows, cols)])
+        for width in (1, 2, 5, 9, 50):
+            for margin in (0.0, 1.0, 2.0):
+                for polarity in (1.0, -1.0):
+                    settings = dict(margin_multiplier=margin, polarity=polarity)
+                    old = _legacy_tracks_intensity(kymo, tracks, width, **settings)
+                    assert tracks_intensity(kymo, tracks, width, **settings) == old
+                    for o in old:
+                        seen["measured"] += o["intensity_minus_bg"] is not None
+                        seen["no signal"] += o["intensity_signal"] is None
+                        seen["no background"] += (
+                            o["intensity_signal"] is not None
+                            and o["intensity_background"] is None
+                        )
+    assert min(seen.values()) >= 100, seen
+
+
 def _legacy_velocity(kymo, req, n_samples, px_per_column):
-    """tracker_kymograph.py:2585-2716 of 070b90eb, dedented by 8; detect_tracks -> _legacy_detect_tracks."""
+    """tracker_kymograph.py:2585-2716 of 070b90eb, dedented by 8; detect_tracks ->
+    _legacy_detect_tracks, tracks_intensity -> _legacy_tracks_intensity."""
     raw_tracks: List[Dict[str, Any]] = []
     tracks: Optional[List[KymographTrack]] = None
     velocity_error: Optional[str] = None
@@ -401,7 +480,7 @@ def _legacy_velocity(kymo, req, n_samples, px_per_column):
     # and everything else about the response — the matrix, the
     # trajectories, their velocities — still comes back.
     try:
-        intensities = tracks_intensity(
+        intensities = _legacy_tracks_intensity(
             kymo,
             [tr["points"] for tr in raw_tracks],
             req.intensity_width,
@@ -435,7 +514,7 @@ def _legacy_velocity(kymo, req, n_samples, px_per_column):
                 phase_owner.append((ti, ph))
     if phase_spans:
         try:
-            phase_vals = tracks_intensity(
+            phase_vals = _legacy_tracks_intensity(
                 kymo,
                 phase_spans,
                 req.intensity_width,
