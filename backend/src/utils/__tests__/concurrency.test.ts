@@ -282,7 +282,19 @@ describe('createKeyedQueue', () => {
       await Promise.all([b, c]);
       // c waited for b, which ended, and not for the limit of its own.
       expect(log).toEqual(['b', 'c']);
-      // Nothing is left ticking.
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no timer behind when it did not have to wait that long', async () => {
+    vi.useFakeTimers();
+    try {
+      const inOrder = createKeyedQueue(60_000);
+      await Promise.all([
+        inOrder('k', async () => 'a'),
+        inOrder('k', async () => 'b'),
+      ]);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

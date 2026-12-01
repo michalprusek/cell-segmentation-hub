@@ -2460,6 +2460,19 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(onSave).toHaveBeenCalledTimes(1);
     });
 
+    // The delete of a track reports its own scope; a second toast would not say
+    // which frames were touched.
+    it.each([
+      [undefined, 1],
+      [{ silent: true }, 0],
+    ])('deletePolygons(ids, %j) raises %i toast(s)', (options, toasts) => {
+      const { result } = setup();
+      vi.mocked(toast.success).mockClear();
+      act(() => result.current.deletePolygons(['p1'], options));
+      expect(result.current.polygons).toEqual([]);
+      expect(toast.success).toHaveBeenCalledTimes(toasts);
+    });
+
     // One synchronous sequence (a gesture that commits and a shortcut that
     // saves): the edit is on the canvas, the render that knows it is not.
     it.each([

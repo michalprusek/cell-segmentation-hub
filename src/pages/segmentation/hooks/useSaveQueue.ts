@@ -217,7 +217,9 @@ export function useSaveQueue({
    *  the result need to tell a real save from a failed one. */
   const saveNow = useCallback(async (): Promise<boolean> => {
     // As the canvas is NOW: an edit made in the same breath has not rendered,
-    // so neither this render's polygons nor its flag know about it.
+    // so neither this render's polygons nor its flag know about it. (The flag
+    // is the same comparison as of the last render, so it decides nothing more;
+    // it is here because it is what the page shows the user.)
     const snapshot = shownPolygonsRef.current;
     const unsaved = hasUnsavedChanges || !isCanvasAt(storedSnapshotRef.current);
     if (!onSave || !unsaved) {

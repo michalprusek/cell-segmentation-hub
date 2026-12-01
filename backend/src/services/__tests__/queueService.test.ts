@@ -1022,6 +1022,9 @@ describe('processBatch', () => {
   it('announces nothing when the assignment changed nothing', async () => {
     const item = makeQueueEntry();
     primeCompletion(item, 'neurite');
+    prismaMock.image.findUnique.mockResolvedValue({
+      segmentationStatus: 'segmented',
+    });
     segmentationServiceMock.assignNeuriteSomas.mockResolvedValueOnce({
       assigned: 3,
       unassigned: 1,
