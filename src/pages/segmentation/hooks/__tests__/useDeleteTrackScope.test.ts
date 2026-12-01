@@ -482,6 +482,36 @@ it.each([
   }
 );
 
+// Two polylines of one track are one delete: the second request would find
+// nothing, and count as another microtubule in the toast.
+it('a selection that holds a track twice sends one request for it', async () => {
+  polygons = [
+    TRACKED,
+    { ...TRACKED, id: 'poly-9' },
+    { ...TRACKED, id: 'poly-8', trackId: 'mt_other' },
+    UNTRACKED,
+  ];
+  const { result } = setup({ removeManyLocally: vi.fn() });
+  let unclaimed: string[] = [];
+  await act(async () => {
+    unclaimed = result.current.deleteMany(
+      ['poly-1', 'poly-9', 'poly-8', 'poly-2'],
+      'track'
+    );
+  });
+  expect(apiMock.deleteTrack.mock.calls.map(c => c[1])).toEqual([
+    TRACKED.trackId,
+    'mt_other',
+  ]);
+  expect(unclaimed).toEqual(['poly-2']);
+  expect(toastMock.success).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    result.current.requestDeleteMany(['poly-1', 'poly-9', 'poly-8']);
+  });
+  expect(result.current.scopeDialog.count).toBe(2);
+});
+
 // The server removes every polyline of the track from the frame. One left on
 // the canvas goes back there with the next save.
 it.each([

@@ -1624,6 +1624,31 @@ describe('an operation the user walked away from', () => {
     expect(selectedCount()).toBe(2);
   });
 
+  // Selected since, for something else.
+  it('one that lands where it was made leaves a newer selection alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    select('poly-1', 'poly-3'); // poly-1 off, poly-3 on: again two
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(2);
+  });
+
+  it('one that lands where it was made leaves a grown selection alone', async () => {
+    const answers = held(mockApiClient.propagateTracksForward);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+    await drain();
+    select('poly-3');
+    await act(async () => answers[0]([PROPAGATED_TO_FOUR, PROPAGATED_TO_FOUR]));
+    expect(selectedCount()).toBe(3);
+  });
+
   it('one that lands where it was made clears it', async () => {
     const answers = held(mockApiClient.propagateTracksForward);
     setPolygons(A());

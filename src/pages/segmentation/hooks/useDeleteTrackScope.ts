@@ -375,8 +375,11 @@ export const useDeleteTrackScope = ({
       const unclaimed: string[] = [];
       for (const polygonId of polygonIds) {
         const trackId = ambiguousTrackId(polygonId);
-        if (trackId) tracked.push({ polygonId, trackId });
-        else unclaimed.push(polygonId);
+        if (!trackId) unclaimed.push(polygonId);
+        // One request per track, however many of its polylines are selected.
+        else if (!tracked.some(target => target.trackId === trackId)) {
+          tracked.push({ polygonId, trackId });
+        }
       }
       return { tracked, unclaimed };
     },

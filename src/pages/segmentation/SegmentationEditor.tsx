@@ -426,11 +426,6 @@ const SegmentationEditor = () => {
         }
         return;
       }
-      // Answered by what is on the server, seeded again or not.
-      const closeStaleDialog = () =>
-        setStaleSaveImageId(prev =>
-          prev !== null && prev === currentImageIdRef.current ? null : prev
-        );
       // A clean canvas already shows this version, unless a track op was mirrored
       // on it (and undone since), or it holds "nothing" and is not empty. Seeding
       // it again would wipe the undo history and the selection, and start a new
@@ -441,10 +436,9 @@ const SegmentationEditor = () => {
         unchanged &&
         !hasMirroredTrackOps() &&
         (held.version !== null || editorRef.current.getPolygons().length === 0);
-      if (shown && !discardConfirmed) {
-        closeStaleDialog();
-        return;
-      }
+      // (A refusal it was raised on is not answered by this: the read can be from
+      // before it.)
+      if (shown && !discardConfirmed) return;
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
       // A reload re-seeds the canvas: a save still in flight belongs to the
@@ -454,7 +448,9 @@ const SegmentationEditor = () => {
       // The frame now holds the server's state: a stale-save refusal raised
       // on it is answered (also when a background retry, not the dialog's own
       // button, is what landed).
-      closeStaleDialog();
+      setStaleSaveImageId(prev =>
+        prev !== null && prev === currentImageIdRef.current ? null : prev
+      );
     },
     [
       setSegmentationPolygons,
@@ -1774,7 +1770,7 @@ const SegmentationEditor = () => {
   // the stale-save dialog now, rather than a refusal at its next save.
   const handleDisplayedFrameRewritten = useCallback(
     (frameId: string) => {
-      if (!imageId || frameId !== imageId) {
+      if (closedRef.current || !imageId || frameId !== imageId) {
         return;
       }
       if (hasUnsavedWork()) {
@@ -2572,8 +2568,16 @@ const SegmentationEditor = () => {
       markFollowingFramesSegmented(fromFrameIndex);
       if (frameVisitRef.current !== opVisit) void checkFrameOnScreen();
     }
-    // What is selected on another canvas by now is not this selection.
-    if (frameVisitRef.current === opVisit) clearMultiSelect();
+    // What is selected on another canvas by now, or has been changed on this one,
+    // is not this selection.
+    const selected = selectedPolygonIdsRef.current;
+    if (
+      frameVisitRef.current === opVisit &&
+      selected.size === selectedIds.length &&
+      selectedIds.every(id => selected.has(id))
+    ) {
+      clearMultiSelect();
+    }
     if (outcome !== 'answered') {
       // One request carries the whole selection, so there is no "some of
       // them": nothing is known to have landed.

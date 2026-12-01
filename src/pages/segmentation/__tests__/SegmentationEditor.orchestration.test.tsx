@@ -1823,6 +1823,28 @@ describe('SegmentationEditor onSave contract', () => {
     expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['on the frame last shown', ['img-2']],
+    ['onto it from another one', ['img-9', 'img-2']],
+  ])(
+    'a save that landed (%s) after the editor was closed reads nothing',
+    async (_what, frameIds) => {
+      const { settle, saving, goTo, unmount } = await pendingSaveScenario();
+      await goTo('img-2');
+      unmount();
+      mockReloadSegmentation.mockClear();
+      await act(async () => {
+        settle().resolve({
+          polygons: [],
+          updatedAt: 'A2',
+          propagated: { frameIds },
+        });
+        await saving;
+      });
+      expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    }
+  );
+
   // The same, while the user is in the middle of drawing on that frame: the
   // refresh would take the points away.
   it('a save that propagated onto the frame on screen asks when a shape is being drawn there', async () => {
@@ -2540,13 +2562,13 @@ describe('SegmentationEditor onSave contract', () => {
       ).toBe(V2);
     });
 
-    // A refusal is raised on a clean canvas too (a bulk delete): the frame turned
-    // out as it is held, so there is nothing left to ask.
-    it('closes the dialog that asked about it', async () => {
+    // A refusal is raised on a clean canvas too (a bulk delete). A read that was
+    // on its way since before it may answer with the old state: it says nothing
+    // about what was refused.
+    it('leaves the dialog of a refusal open', async () => {
       await openStaleDialog();
-      expect(staleDialog()).toBeInTheDocument();
       expect(await land(null, null)).toBe(false);
-      expect(staleDialog()).not.toBeInTheDocument();
+      expect(staleDialog()).toBeInTheDocument();
     });
 
     // Stepped to, its own load still on the way: what is held is the frame

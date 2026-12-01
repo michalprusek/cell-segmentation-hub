@@ -261,6 +261,25 @@ describe('useSegmentationQueue', () => {
       }
     );
 
+    // The end of a run can be lost with the connection: events are not replayed.
+    it('a refresh is handed on again after the connection was lost', async () => {
+      const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
+        wrapper: createWrapper(),
+      });
+      const emit = (update: Record<string, unknown>) =>
+        act(() => {
+          getHandler('segmentation-update')!({ projectId: PROJECT, ...update });
+        });
+      await act(async () => getHandler('connect')!());
+      emit({ imageId: 'img-1', status: 'processing' });
+      emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+      expect(result.current.lastUpdate?.refresh).toBeUndefined();
+      await act(async () => getHandler('disconnect')!());
+      await act(async () => getHandler('connect')!());
+      emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+      expect(result.current.lastUpdate?.refresh).toBe(true);
+    });
+
     it('a refresh is handed on but not counted as another finished image', async () => {
       const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
         wrapper: createWrapper(),

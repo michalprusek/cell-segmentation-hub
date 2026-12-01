@@ -273,6 +273,12 @@ export const useSegmentationQueue = (
     currentProjectRef.current = isDisabled ? undefined : projectId;
   }, [projectId, isDisabled]);
 
+  // Events are not replayed: the end of a run may have been lost with the
+  // connection, and the run must not hold refreshes back for good.
+  useEffect(() => {
+    inRunRef.current.clear();
+  }, [contextIsConnected]);
+
   // Update connection status based on context and request initial stats
   useEffect(() => {
     setIsConnected(contextIsConnected);
