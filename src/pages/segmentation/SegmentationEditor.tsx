@@ -338,11 +338,11 @@ const SegmentationEditor = () => {
         }
         return;
       }
-      discardConfirmedRef.current = null;
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
       // A reload re-seeds the canvas: a save still in flight belongs to the
-      // state before it, like a save from an earlier visit.
+      // state before it, like a save from an earlier visit. So does a "Reload
+      // frame" the user confirmed — this is what uses it up.
       frameVisitRef.current += 1;
       // The frame now holds the server's state: a stale-save refusal raised
       // on it is answered (also when a background retry, not the dialog's own

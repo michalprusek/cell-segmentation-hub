@@ -1264,6 +1264,25 @@ describe('SegmentationEditor onSave contract', () => {
     expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
   });
 
+  // The same, while the user is in the middle of drawing on that frame: the
+  // refresh would take the points away.
+  it('a save that propagated onto the frame on screen asks when a shape is being drawn there', async () => {
+    const { settle, saving, goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    mockEditor.tempPoints = [{ x: 1, y: 1 }];
+    mockReloadSegmentation.mockClear();
+    await act(async () => {
+      settle().resolve({
+        polygons: [],
+        updatedAt: 'A2',
+        propagated: { frameIds: ['img-2'] },
+      });
+      await saving;
+    });
+    expect(mockReloadSegmentation).not.toHaveBeenCalled();
+    expect(staleDialog()).toBeInTheDocument();
+  });
+
   // A reload re-seeds the canvas and marks it clean. One the user did not ask
   // for — a refresh after a save or tracker pass, or one they kept editing
   // through while it fetched — must not do that over unsaved edits.
@@ -2905,12 +2924,15 @@ describe('static-channel share on save', () => {
     expect(mockReloadSegmentation).not.toHaveBeenCalled();
   });
 
-  it('warns instead of re-reading over work in progress', async () => {
+  it.each([
+    ['edits', { hasUnsavedChanges: true }],
+    ['a shape being drawn', { tempPoints: [{ x: 1, y: 1 }] }],
+  ])('warns instead of re-reading over %s', async (_what, work) => {
     // Same autosave, except the user has already started editing the frame they
     // scrubbed to. Repainting from the server would throw that away and there
     // is no undo past a reload — but staying silent is what let the original
     // bug through, and their next save will broadcast what this canvas shows.
-    mockEditor.hasUnsavedChanges = true;
+    Object.assign(mockEditor, work);
     respondWith(['img-1', 'f3']);
     renderWithFrames();
 

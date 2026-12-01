@@ -987,6 +987,29 @@ describe('trackerService: a frame saved during the pass', () => {
       expect(state.pass).toBe(2);
     }));
 
+  it('each wait for the batch has the whole hour', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2] });
+      const call = axiosPostMock.getMockImplementation()!;
+      const queueDuring = async (...args: unknown[]) => {
+        state.queued = true;
+        return call(...args);
+      };
+      const most = TRACKER_RECOVERY_RETRY_DELAY_MS * (MAX_TRACKER_BATCH_WAITS - 5);
+      axiosPostMock.mockImplementationOnce(queueDuring);
+      await runTrackingForContainer('vid-gate-twice');
+      await flush(most);
+      // The batch completes; that pass skips a frame and is shut out again.
+      axiosPostMock.mockImplementationOnce(queueDuring);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(2);
+      await flush(most);
+      state.queued = false;
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
+      expect(state.pass).toBe(3);
+    }));
+
   it('the wait ends when the video is gone', () =>
     withFakeTimers(async () => {
       const state = script({ skips: [1] });

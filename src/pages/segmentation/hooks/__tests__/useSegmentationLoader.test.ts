@@ -631,6 +631,26 @@ describe('useSegmentationLoader', () => {
     expect(result.current.polygonsVersion).toBeNull();
   });
 
+  it('unsaved work on ANOTHER frame does not stop this one from loading', async () => {
+    const unsavedFrameRef = { current: 'img-9' as string | undefined };
+    let params: any = {
+      ...makeParams(),
+      unsavedFrameRef,
+      selectedImage: statusOf('no_segmentation'),
+    };
+    const { result, rerender } = renderHook(() =>
+      useSegmentationLoader(params)
+    );
+    await waitFor(() => expect(result.current.polygonsVersion).toBeNull());
+    mockGetSegmentationResults.mockResolvedValue({
+      polygons: POLY_A,
+      updatedAt: 'A1',
+    });
+    params = { ...params, selectedImage: statusOf('segmented') };
+    rerender();
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A1'));
+  });
+
   it('a status flip does not empty a frame that has unsaved work', async () => {
     const unsavedFrameRef = { current: undefined as string | undefined };
     mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'A' });
