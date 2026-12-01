@@ -153,6 +153,22 @@ describe('useKymographPreviewUpdates', () => {
     expect(manager.joinProject.mock.calls).toEqual([['p1']]);
   });
 
+  it('follows a change of project', () => {
+    const onUpdate = vi.fn();
+    const { rerender } = renderHook(
+      ({ projectId }) => useKymographPreviewUpdates(projectId, onUpdate),
+      { wrapper, initialProps: { projectId: 'p1' } }
+    );
+    rerender({ projectId: 'p2' });
+
+    expect(manager.joinProject.mock.calls).toEqual([['p1'], ['p2']]);
+    expect(manager.count(EVENT)).toBe(1);
+    manager.fire(EVENT, message('p1', []));
+    expect(onUpdate).not.toHaveBeenCalled();
+    manager.fire(EVENT, message('p2', []));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it('neither joins nor subscribes without a project', () => {
     renderHook(() => useKymographPreviewUpdates(undefined, vi.fn()), {
       wrapper,
