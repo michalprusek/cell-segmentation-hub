@@ -626,10 +626,13 @@ export const useEnhancedSegmentationEditor = ({
   // was nothing to persist). Callers that navigate away on the result — the
   // editor's leave prompt — need to tell a real save from a failed or aborted
   // one; before this returned anything, a failure was visible only as a toast.
-  // The frame on screen NOW, for code that resumes after an await: a save can
-  // resolve after the user stepped to another frame.
-  const liveImageIdRef = useRef(imageId);
-  liveImageIdRef.current = imageId;
+  // The VISIT on screen, for code that resumes after an await. A frame id is
+  // not enough: A → B → back to A is the same id but a different visit, whose
+  // unsaved state a save from the first visit must not touch.
+  const visitRef = useRef(0);
+  useEffect(() => {
+    visitRef.current += 1;
+  }, [imageId]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     if (!onSave || !hasUnsavedChanges) {
@@ -655,6 +658,7 @@ export const useEnhancedSegmentationEditor = ({
 
     // Get abort signal for manual save operation
     const signal = getSignal('manual-save');
+    const visitAtStart = visitRef.current;
 
     setIsSaving(true);
     try {
@@ -664,10 +668,11 @@ export const useEnhancedSegmentationEditor = ({
       if (signal.aborted) {
         return false;
       }
-      // Saved — but the user has moved on to another frame since. Its
-      // unsaved flag and history are THAT frame's; clearing them here would
-      // leave its edits unprotected by the leave prompt.
-      if (liveImageIdRef.current !== imageId) {
+      // Saved — but the user has moved on since (another frame, or away and
+      // back to this one). The unsaved flag and history now belong to that
+      // later visit; clearing them here would leave its edits unprotected by
+      // the leave prompt.
+      if (visitRef.current !== visitAtStart) {
         return true;
       }
       setHasUnsavedChanges(false);

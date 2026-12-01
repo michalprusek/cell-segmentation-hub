@@ -161,6 +161,19 @@ export const TRACKER_RECOVERY_RETRY_DELAY_MS = 30_000;
 /** Re-runs that wait for the back-off (see above). */
 const _rerunDelayed = new Set<string>();
 
+/** The pending back-off timer per container. A later pass that converges
+ *  (another trigger tracked the video cleanly meanwhile) cancels it: the retry
+ *  would only re-mint every trackId of a settled video. */
+const _rerunTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelPendingRerun(containerId: string): void {
+  const timer = _rerunTimers.get(containerId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    _rerunTimers.delete(containerId);
+  }
+}
+
 export async function runTrackingForContainer(
   containerId: string
 ): Promise<void> {
@@ -220,6 +233,9 @@ export async function runTrackingForContainer(
     const inRecovery = (_consecutiveReruns.get(containerId) ?? 0) > 0;
     if (skippedFrames === 0 && !(failed && inRecovery)) {
       _consecutiveReruns.delete(containerId);
+      if (!failed) {
+        cancelPendingRerun(containerId);
+      }
     } else {
       const done = _consecutiveReruns.get(containerId) ?? 0;
       if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
@@ -250,10 +266,13 @@ export async function runTrackingForContainer(
         `Tracker: recovery pass for ${containerId} failed; retrying in ${TRACKER_RECOVERY_RETRY_DELAY_MS / 1000} s`,
         'TrackerService'
       );
-      setTimeout(
-        () => scheduleTrackingForContainer(containerId),
-        TRACKER_RECOVERY_RETRY_DELAY_MS
-      ).unref?.();
+      cancelPendingRerun(containerId);
+      const timer = setTimeout(() => {
+        _rerunTimers.delete(containerId);
+        scheduleTrackingForContainer(containerId);
+      }, TRACKER_RECOVERY_RETRY_DELAY_MS);
+      timer.unref?.();
+      _rerunTimers.set(containerId, timer);
     } else {
       logger.info(
         `Tracker: re-running ${containerId} — a frame changed during the pass`,

@@ -704,6 +704,98 @@ describe('SegmentationEditor onSave contract', () => {
     );
   });
 
+  // A → B → back to A: a late save from the FIRST visit to A must not adopt
+  // its version into the SECOND visit, whose canvas was loaded at the older
+  // version — that would let the second visit overwrite the first visit's
+  // saved edits without a refusal.
+  it('a save from an earlier visit is not adopted by a later visit to the same frame', async () => {
+    mockProjectData.images = [
+      {
+        id: 'img-1',
+        name: 'a',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+      {
+        id: 'img-2',
+        name: 'b',
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      },
+    ] as any;
+    mockApiClient.getSegmentationResults.mockImplementation(
+      async (id: string) => ({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: id === 'img-1' ? 'A1' : 'B',
+      })
+    );
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    await act(async () => {});
+
+    const onSaveFromFirstVisit = capturedEditorProps.current.onSave;
+    let resolveSave: (v: unknown) => void = () => {};
+    mockApiClient.updateSegmentationResults.mockImplementationOnce(
+      () => new Promise(r => (resolveSave = r))
+    );
+    const saving = onSaveFromFirstVisit(
+      [],
+      'img-1',
+      { width: 100, height: 100 },
+      undefined
+    );
+
+    // Away to B and back to A; the second visit loads A at A1 (no cache).
+    mockParams.imageId = 'img-2';
+    view.rerender(tree());
+    await act(async () => {});
+    queryClient.removeQueries({ queryKey: ['segmentation-results', 'img-1'] });
+    mockParams.imageId = 'img-1';
+    view.rerender(tree());
+    await waitFor(() =>
+      expect(
+        mockApiClient.getSegmentationResults.mock.calls.filter(
+          (c: any[]) => c[0] === 'img-1'
+        ).length
+      ).toBeGreaterThanOrEqual(2)
+    );
+    await act(async () => {});
+
+    // The first visit's save lands now.
+    await act(async () => {
+      resolveSave({ polygons: [], updatedAt: 'A2' });
+      await saving;
+    });
+
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [],
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined
+      );
+    });
+    const last = mockApiClient.updateSegmentationResults.mock.calls.at(-1);
+    expect(last?.[4]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: 'A1' })
+    );
+  });
+
   it('keeping editing cancels a pending reload retry', async () => {
     await openStaleDialog();
     mockCleanupReload.mockClear();

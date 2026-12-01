@@ -1109,6 +1109,44 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
+    // A → B → back to A: the SAME frame id, a DIFFERENT visit. A save from the
+    // first visit must not clear the dirty flag of the second.
+    it("a save from an earlier visit to the frame leaves a later visit's edits flagged", async () => {
+      let resolveSave: () => void = () => {};
+      const mockOnSave = vi.fn(
+        () => new Promise<void>(r => (resolveSave = () => r()))
+      );
+      const a = makePolygon('a1');
+      const propsFor = (frame: string, polys: Polygon[]) => ({
+        ...baseProps,
+        onSave: mockOnSave,
+        imageId: frame,
+        polygonsImageId: frame,
+        initialPolygons: polys,
+      });
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        { initialProps: propsFor('frameA', [a]) }
+      );
+      act(() => result.current.updatePolygons([a, makePolygon('a2')]));
+      let saving: Promise<boolean> | undefined;
+      act(() => {
+        saving = result.current.handleSave();
+      });
+
+      rerender(propsFor('frameB', [makePolygon('b1')]));
+      rerender(propsFor('frameA', [a]));
+      act(() => result.current.updatePolygons([a, makePolygon('a3')]));
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => {
+        resolveSave();
+        await saving;
+      });
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
     it('a stale save keeps the edits and leaves the message to the stale-save dialog', async () => {
       const stale = {
         isAxiosError: true,

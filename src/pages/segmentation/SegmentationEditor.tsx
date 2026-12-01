@@ -203,6 +203,14 @@ const SegmentationEditor = () => {
     setStaleSaveImageId(null);
   }, [imageId]);
 
+  // Counts visits to frames: A → B → back to A is the same frame id but a
+  // new visit. A save that resolves in a later visit must not stamp its
+  // result onto that visit's canvas baseline (see onSave).
+  const frameVisitRef = useRef(0);
+  useEffect(() => {
+    frameVisitRef.current += 1;
+  }, [imageId]);
+
   const [reloadNonce, setReloadNonce] = useState(0);
   const handleReloadedPolygons = useCallback(
     (
@@ -593,6 +601,7 @@ const SegmentationEditor = () => {
         // behaviour), `null` asserts "this frame had no segmentation".
         const expectedUpdatedAt =
           saveToImageId === polygonsImageId ? polygonsVersion : undefined;
+        const visitAtStart = frameVisitRef.current;
         let updatedResult: Awaited<
           ReturnType<typeof apiClient.updateSegmentationResults>
         >;
@@ -649,10 +658,15 @@ const SegmentationEditor = () => {
           imageHeight: saveHeight,
           updatedAt: updatedResult.updatedAt,
         });
-        // Only update UI state if the saved frame is STILL the one on screen:
-        // `imageId` here is this render's value, and a save can resolve after
-        // the user stepped to another frame.
-        if (saveToImageId === currentImageIdRef.current) {
+        // Only update UI state if the saved frame is STILL the one on screen,
+        // in the SAME visit: `imageId` here is this render's value, a save can
+        // resolve after the user stepped to another frame, and a later visit
+        // to this frame loaded its own baseline (adopting this version there
+        // would let it overwrite this save's edits unrefused).
+        if (
+          saveToImageId === currentImageIdRef.current &&
+          frameVisitRef.current === visitAtStart
+        ) {
           setSegmentationPolygons(
             updatedResult.polygons || [],
             updatedResult.updatedAt,

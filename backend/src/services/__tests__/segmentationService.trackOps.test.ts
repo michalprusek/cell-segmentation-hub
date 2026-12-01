@@ -1641,6 +1641,26 @@ describe('track ops report the watched frame version', () => {
     expect(res.watchedFrame?.after).toBeInstanceOf(Date);
   });
 
+  // A UUID is the same value in either letter case; the report names the
+  // frame by its stored id.
+  it('matches the watched frame by UUID value, not letter case', async () => {
+    prismaMock.image.findMany.mockResolvedValue([
+      {
+        id: 'a1b2c3d4-e5f6-4890-abcd-ef1234567890',
+        segmentation: { ...seg('1', [line('t1')]), updatedAt: READ },
+      },
+    ]);
+    const res = await service.deleteTrackAcrossVideo(
+      'vid',
+      't1',
+      'user',
+      'A1B2C3D4-E5F6-4890-ABCD-EF1234567890'
+    );
+    expect(res.watchedFrame?.imageId).toBe(
+      'a1b2c3d4-e5f6-4890-abcd-ef1234567890'
+    );
+  });
+
   it('reports nothing for a watched frame the op did not touch', async () => {
     const res = await service.deleteTrackAcrossVideo('vid', 't1', 'user', 'f3');
     expect(res.watchedFrame).toBeUndefined();

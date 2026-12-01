@@ -334,6 +334,12 @@ reload.
       merge.
 - [ ] **Deploy backend + frontend:**
   - check prod activity first;
+  - build both images from the merged `main`;
+  - apply the migration `20261201_segmentation_updated_at_monotonic` FROM
+    THE NEW BACKEND IMAGE, **before** recreating the backend
+    (`docker compose -f docker-compose.production.yml --env-file
+.env.production run --rm --no-deps -T backend npx prisma migrate
+deploy`);
   - recreate the backend, restart nginx, recreate the frontend, restart
     nginx;
   - curl `/health`;

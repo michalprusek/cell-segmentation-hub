@@ -764,6 +764,46 @@ describe('trackerService: a frame saved during the pass', () => {
   // A recovery pass that THROWS (a write-back error) must not leave the
   // re-run counter behind: a later, unrelated first pass whose ML call fails
   // would otherwise be taken for a recovery and retried.
+  // A back-off retry is pending, and meanwhile another trigger runs a pass
+  // that converges: the pending retry has nothing left to do and must not
+  // fire (it would re-mint every trackId of a settled video for nothing).
+  it('a pass that converges cancels a pending back-off retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let call = 0;
+      axiosPostMock.mockImplementation(async () => {
+        call += 1;
+        if (call === 2) throw new Error('ML down');
+        return {
+          data: {
+            assignments: {
+              '0::p': `t${call}`,
+              '1::p': `t${call}`,
+              '2::p': `t${call}`,
+            },
+          },
+        };
+      });
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: call === 1 && args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-cancel');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(axiosPostMock).toHaveBeenCalledTimes(2); // recovery failed → retry pending
+
+      // An unrelated trigger tracks the video cleanly in the meantime.
+      await runTrackingForContainer('vid-cancel');
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      expect(axiosPostMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a pass that throws resets the re-run counter', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     try {

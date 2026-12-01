@@ -219,6 +219,9 @@ describe('Segmentation Routes', () => {
       ['an impossible calendar date', '2026-02-30T10:00:00.000Z'],
       ['free text', 'yesterday'],
       ['a number', 1764496800000],
+      // Without an offset it would be read as SERVER-LOCAL time and compare
+      // against a different instant than the client meant.
+      ['a timestamp without a timezone', '2026-11-30T23:00:17.179'],
     ])('rejects expectedUpdatedAt that is %s', async (_label, value) => {
       await request(app)
         .put(`/api/segmentation/images/${validImageId}/results`)

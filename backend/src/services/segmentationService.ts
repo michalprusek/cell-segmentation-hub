@@ -3166,6 +3166,7 @@ export class SegmentationService {
     }> = [];
     let framesAffected = 0;
     let watchedBefore: Date | undefined;
+    let watchedId: string | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3177,8 +3178,10 @@ export class SegmentationService {
       const { polygons, removed } = removePolygonsWithTrackId(parsed, trackId);
       if (removed > 0) {
         framesAffected++;
-        if (frame.id === watchImageId) {
+        // UUIDs compare by value: the caller's letter case is not the stored one.
+        if (frame.id.toLowerCase() === watchImageId?.toLowerCase()) {
           watchedBefore = frame.segmentation.updatedAt;
+          watchedId = frame.id;
         }
         writes.push({
           segmentationId: frame.segmentation.id,
@@ -3196,8 +3199,8 @@ export class SegmentationService {
     // Reported only after the commit, and `before` is exact: the write was
     // conditional on it.
     const watchedFrame: WatchedFrameVersion | undefined =
-      watchImageId && watchedBefore
-        ? { imageId: watchImageId, before: watchedBefore, after: writtenAt }
+      watchedId && watchedBefore
+        ? { imageId: watchedId, before: watchedBefore, after: writtenAt }
         : undefined;
 
     logger.info('Deleted microtubule track across video', 'SegmentationService', {
@@ -3344,6 +3347,7 @@ export class SegmentationService {
     }> = [];
     let framesAffected = 0;
     let watchedBefore: Date | undefined;
+    let watchedId: string | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3359,8 +3363,10 @@ export class SegmentationService {
       );
       if (changed > 0) {
         framesAffected++;
-        if (frame.id === watchImageId) {
+        // UUIDs compare by value: the caller's letter case is not the stored one.
+        if (frame.id.toLowerCase() === watchImageId?.toLowerCase()) {
           watchedBefore = frame.segmentation.updatedAt;
+          watchedId = frame.id;
         }
         writes.push({
           segmentationId: frame.segmentation.id,
@@ -3376,8 +3382,8 @@ export class SegmentationService {
       previewService.notifyContainerChanged(videoId);
     }
     const watchedFrame: WatchedFrameVersion | undefined =
-      watchImageId && watchedBefore
-        ? { imageId: watchImageId, before: watchedBefore, after: writtenAt }
+      watchedId && watchedBefore
+        ? { imageId: watchedId, before: watchedBefore, after: writtenAt }
         : undefined;
 
     logger.info(
