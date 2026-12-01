@@ -417,6 +417,20 @@ describe('drawing', () => {
     ).toEqual(refused);
   });
 
+  it('refuses a draft of more points than a trajectory may hold', () => {
+    const max = KYMO_LIMITS.maxPointsPerTrajectory;
+    const long: KymoGeometry = { frames: rows(max + 1), nColumns: 50 };
+    const draw = (n: number) =>
+      addDrawnTrajectory(
+        [T],
+        rows(n).map((r): KymoPoint => [r, 1]),
+        long,
+        'm_new'
+      );
+    expect(draw(max + 1)).toEqual({ ok: false, refusal: 'too_many_points' });
+    expect(draw(max).ok).toBe(true);
+  });
+
   it('refuses one point and one trajectory too many', () => {
     expect(addDrawnTrajectory([T], [[2, 5]], G, 'm_80000000')).toEqual({
       ok: false,

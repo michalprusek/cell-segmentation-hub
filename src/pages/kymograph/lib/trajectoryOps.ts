@@ -254,6 +254,9 @@ export function addDrawnTrajectory(
   newId: string
 ): TrajectoryOpResult {
   if (draft.length < MIN_VERTICES) return refuse('min_vertices');
+  if (draft.length > KYMO_LIMITS.maxPointsPerTrajectory) {
+    return refuse('too_many_points');
+  }
   if (list.length >= KYMO_LIMITS.maxTrajectoriesPerSet) {
     return refuse('too_many_trajectories');
   }
