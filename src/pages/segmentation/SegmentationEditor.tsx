@@ -408,19 +408,32 @@ const SegmentationEditor = () => {
       // saved would be false.
       const hasPolygons = (polys?.length ?? 0) > 0;
       if (frameId && hasPolygons) markListedSegmented(frameId);
+      const held = heldVersionRef.current;
+      // On a frame that held no segmentation, a run that found nothing is no
+      // change either: a save asserts "no polygons", which an empty row meets.
+      const unchanged =
+        held.imageId === frameId &&
+        (held.version === null
+          ? !hasPolygons
+          : isSameSegmentationVersion(held.version, version));
       if (hasUnsavedWork() && !discardConfirmed) {
-        const held = heldVersionRef.current;
-        // On a frame that held no segmentation, a run that found nothing is no
-        // change either: a save asserts "no polygons", which an empty row meets.
-        const unchanged =
-          held.imageId === frameId &&
-          (held.version === null
-            ? !hasPolygons
-            : isSameSegmentationVersion(held.version, version));
         if (!unchanged) {
           staleVersionRef.current = version ?? null;
           setStaleSaveImageId(frameId ?? null);
         }
+        return;
+      }
+      // Answered by what is on the server, seeded again or not.
+      const closeStaleDialog = () =>
+        setStaleSaveImageId(prev =>
+          prev !== null && prev === currentImageIdRef.current ? null : prev
+        );
+      // A clean canvas already shows this version. Seeding it again would wipe
+      // the undo history and the selection, and start a new visit: a track op or
+      // a propagate on its way would no longer be mirrored on the canvas it was
+      // made on, and the next save of it refused for the editor's own change.
+      if (unchanged && !discardConfirmed) {
+        closeStaleDialog();
         return;
       }
       setSegmentationPolygons(polys, version, forImageId);
@@ -432,9 +445,7 @@ const SegmentationEditor = () => {
       // The frame now holds the server's state: a stale-save refusal raised
       // on it is answered (also when a background retry, not the dialog's own
       // button, is what landed).
-      setStaleSaveImageId(prev =>
-        prev !== null && prev === currentImageIdRef.current ? null : prev
-      );
+      closeStaleDialog();
     },
     [
       setSegmentationPolygons,
@@ -2131,11 +2142,12 @@ const SegmentationEditor = () => {
   // validator), so drawing an MT by hand and typing it must NOT error with
   // "no track".
   const lastTypeChangeRef = useRef<Promise<void>>(Promise.resolve());
-  // The latest choice made for each polygon. An untracked one has no request to
+  // The latest choice APPLIED to each polygon. An untracked one has no request to
   // be ordered by: a label that was still being created when the user chose
-  // another one must not replace it.
+  // another one must not replace it. (Applied, not made: one that comes to
+  // nothing replaces nothing.)
   const typeChoicesRef = useRef(0);
-  const latestTypeChoiceRef = useRef(new Map<string, number>());
+  const appliedTypeChoiceRef = useRef(new Map<string, number>());
   const changeMtType = useCallback(
     async (polygonId: string, choice: MtTypeChoice) => {
       // Snapshot the target selection ONCE, before the await. A frame scrub or
@@ -2150,9 +2162,6 @@ const SegmentationEditor = () => {
         p => targetPolygonIds.has(p.id) && !p.trackId
       );
       const thisChoice = (typeChoicesRef.current += 1);
-      targetPolygonIds.forEach(id =>
-        latestTypeChoiceRef.current.set(id, thisChoice)
-      );
       const videoId = video.container?.id;
       // Which frame and visit this write is made on: a refusal that comes back
       // after the user moved on is reported, not shown as a dialog for a
@@ -2237,12 +2246,14 @@ const SegmentationEditor = () => {
       // updates. Commit only when something actually changed — a no-op
       // reassignment (or a mid-await frame scrub that leaves no matching polygon)
       // must not dirty the frame or push an empty undo entry.
+      const applied = appliedTypeChoiceRef.current;
       const stillChosen = new Set(
-        [...targetPolygonIds].filter(
-          id => latestTypeChoiceRef.current.get(id) === thisChoice
-        )
+        [...targetPolygonIds].filter(id => (applied.get(id) ?? 0) < thisChoice)
       );
-      if (trackIds.length === 0 && stillChosen.size === 0) return;
+      if (stillHere) {
+        if (trackIds.length === 0 && stillChosen.size === 0) return;
+        stillChosen.forEach(id => applied.set(id, thisChoice));
+      }
       const {
         polygons: updated,
         changed,

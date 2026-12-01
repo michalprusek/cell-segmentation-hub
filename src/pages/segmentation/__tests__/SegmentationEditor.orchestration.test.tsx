@@ -1243,7 +1243,10 @@ describe('SegmentationEditor onSave contract', () => {
       .mockReset()
       .mockResolvedValueOnce({ polygons: [], updatedAt: 'old' })
       .mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
-      .mockResolvedValue({ polygons: [], updatedAt: 'new' });
+      .mockResolvedValue({
+        polygons: [{ id: 'p1', type: 'external', points: [] }],
+        updatedAt: 'new',
+      });
     await act(async () => {
       fireEvent.click(screen.getByTestId('resegment-btn'));
       await vi.advanceTimersByTimeAsync(0);
@@ -2395,6 +2398,106 @@ describe('SegmentationEditor onSave contract', () => {
     });
   };
 
+  // A reload that finds the frame as it is held changes nothing, on a clean
+  // canvas too: seeding it again would wipe the undo history and the selection,
+  // and, as a new visit, keep what is on its way (a track op, a propagate's id)
+  // off the canvas it belongs to.
+  describe('a reload that finds the frame unchanged', () => {
+    const land = async (
+      polys: unknown[] | null,
+      version: string | null | undefined
+    ) => {
+      const before = capturedEditorProps.current.reloadNonce;
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(
+          polys as never,
+          version as never,
+          'img-1'
+        );
+      });
+      return capturedEditorProps.current.reloadNonce !== before;
+    };
+    const POLY = { id: 'p1', type: 'external', points: [] };
+    const V1 = '2026-12-01T10:00:00.000Z';
+    const V2 = '2026-12-01T10:00:05.000Z';
+    const openAt = async (version: string | null) => {
+      mockProjectData.images = [
+        {
+          id: 'img-1',
+          name: 'frame one',
+          segmentationStatus: 'segmented',
+          width: 100,
+          height: 100,
+        },
+      ] as any;
+      mockApiClient.getSegmentationResults.mockResolvedValue(
+        version === null ? null : { polygons: [POLY], updatedAt: version }
+      );
+      renderEditor();
+      await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+      await act(async () => {});
+    };
+
+    it.each([
+      ['the version it holds', V1, [POLY], V1, false],
+      [
+        'the same instant in another notation',
+        V1,
+        [POLY],
+        '2026-12-01T10:00:00Z',
+        false,
+      ],
+      ['another version', V1, [POLY], V2, true],
+      ['a version it cannot compare', V1, [POLY], undefined, true],
+      ['the segmentation gone', V1, null, null, true],
+      ['nothing, where it holds nothing', null, null, null, false],
+      ['a first segmentation', null, [POLY], V1, true],
+    ])('%s', async (_what, held, polys, version, seeds) => {
+      await openAt(held);
+      expect(await land(polys, version)).toBe(seeds);
+    });
+
+    it('keeps the visit: a save on its way still ends on this canvas', async () => {
+      await openAt(V1);
+      let settle: (v: unknown) => void = () => {};
+      mockApiClient.updateSegmentationResults.mockImplementationOnce(
+        () => new Promise(resolve => (settle = resolve))
+      );
+      const save = () =>
+        capturedEditorProps.current.onSave(
+          [],
+          'img-1',
+          { width: 100, height: 100 },
+          undefined
+        );
+      const saving = save();
+      await land([POLY], V1);
+      await act(async () => {
+        settle({ polygons: [], updatedAt: V2 });
+        await saving;
+      });
+      mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+        polygons: [],
+      });
+      await act(async () => {
+        await save();
+      });
+      expect(
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt
+      ).toBe(V2);
+    });
+
+    it('seeds the canvas all the same when the user asked for it', async () => {
+      const { nonce } = await failedConfirmedReload();
+      const held =
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt;
+      await landReload(held);
+      expect(capturedEditorProps.current.reloadNonce).not.toBe(nonce);
+    });
+  });
+
   // `reloadSegmentation` answers `false` after scheduling its own retry and
   // when another reload supersedes it. The user's "Reload frame" still stands:
   // whichever reload of this frame lands next is the one they asked for.
@@ -3529,12 +3632,50 @@ describe('microtubule type labels', () => {
       fireEvent.click(btn);
     });
     await act(async () => {
-      capturedReloadOptions.current?.onPolygonsLoaded([], 'A9', 'img-1');
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [polyline()] as never,
+        'A9',
+        'img-1'
+      );
     });
     await act(async () => land({ framesAffected: 1 }));
     const { toast } = await import('sonner');
     expect(toast.success).not.toHaveBeenCalledWith('microtubule.type.updated');
     expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+  });
+
+  // L1 for a tracked and an untracked one, L2 for the same two while it is on
+  // its way. L1 was reported as done, so it must be on both if L2 is refused.
+  it('a label is on the untracked part too when the change after it fails', async () => {
+    setPolygons([
+      polyline({ trackId: 'track-9' }),
+      polyline({ id: 'poly-2', trackId: undefined }),
+    ]);
+    const answers: Array<{
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise((resolve, reject) => answers.push({ resolve, reject }))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+      fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    });
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    await act(async () => answers[0].resolve({ framesAffected: 1 }));
+    await act(async () => answers[1].reject(new Error('500')));
+    expect(
+      mockEditor.updatePolygons.mock.calls.map(([polys]: any) =>
+        polys.map((p: any) => p.mtType)
+      )
+    ).toEqual([['mt_type_brain', 'mt_type_brain']]);
   });
 
   // An untracked polyline has no request its labels could be ordered by.
@@ -3564,6 +3705,40 @@ describe('microtubule type labels', () => {
       expect(stamped()).toEqual(['mt_type_brain']);
       const { toast } = await import('sonner');
       expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    // A choice replaces an older one by being applied, not by being made.
+    it('applies if the newer choice comes to nothing', async () => {
+      const { btn, made } = await start();
+      mtTypeLater.current = Promise.resolve(undefined); // not created
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      await made('mt_type_new');
+      expect(stamped()).toEqual(['mt_type_new']);
+    });
+
+    it('is applied to what it was chosen for although the newer one is not here any more', async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      mtTypeLater.current = null;
+      // The same polygon id on the next frame is another polyline.
+      await go('img-2');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('mt-type-poly-1'));
+      });
+      mockEditor.updatePolygons.mockClear();
+      const { toast } = await import('sonner');
+      vi.mocked(toast.error).mockClear();
+      await act(async () => made('mt_type_new'));
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      // Its frame was left: that is said, whatever was chosen there since.
+      expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
     });
 
     it('a created one that nothing superseded applies', async () => {
@@ -3631,7 +3806,11 @@ describe('microtubule type labels', () => {
       fireEvent.click(btn);
     });
     await act(async () => {
-      capturedReloadOptions.current?.onPolygonsLoaded([], 'A9', 'img-1');
+      capturedReloadOptions.current?.onPolygonsLoaded(
+        [polyline()] as never,
+        'A9',
+        'img-1'
+      );
     });
     await act(async () => {
       refuse(STALE_REFUSAL);

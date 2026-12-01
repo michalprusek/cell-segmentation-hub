@@ -502,32 +502,40 @@ it.each([
   }
 );
 
-// The answer can be lost and the delete done: what is cached, and what is on
-// screen, may be from before it.
+// The answer can be lost and the delete done. The frame on screen is read again;
+// the cache is kept, because in an outage every evicted frame would open empty
+// and refuse what is drawn there. An answer that refused it wrote nothing.
+const LOST = new Error('Network Error');
+const REJECTED = { isAxiosError: true, response: { status: 400 } };
 it.each([
-  ['whole track', 'deleteTrack', 'deleteWholeTrack'],
-  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', LOST, 1],
+  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', LOST, 1],
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', REJECTED, 0],
+  ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', REJECTED, 0],
 ] as const)(
-  '%s: after a failure the frames are read again, and nothing is removed',
-  async (_scope, route, run) => {
-    apiMock[route].mockRejectedValue(new Error('502'));
+  '%s: after a failure (%#) the frame is read again if it may have happened',
+  async (_scope, route, run, error, checks) => {
+    apiMock[route].mockRejectedValue(error);
     const onMovedOn = vi.fn();
     const { result } = setup({ getVisit: () => 7, onMovedOn });
     await act(async () => {
       await result.current[run]('poly-1');
     });
-    expect(onServerMutation).toHaveBeenCalledTimes(1);
-    expect(onMovedOn).toHaveBeenCalledTimes(1);
+    expect(onMovedOn).toHaveBeenCalledTimes(checks);
+    expect(onServerMutation).not.toHaveBeenCalled();
     expect(removeLocally).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
   }
 );
 
 it.each([
-  ['whole track', 'deleteTrack', 'track'],
-  ['this frame', 'deleteTrackFromFrame', 'frame'],
+  ['whole track', 'deleteTrack', 'track', LOST, 1],
+  ['this frame', 'deleteTrackFromFrame', 'frame', LOST, 1],
+  ['whole track', 'deleteTrack', 'track', REJECTED, 0],
+  ['this frame', 'deleteTrackFromFrame', 'frame', REJECTED, 0],
 ] as const)(
-  '%s: a batch that failed in part reads the frame again, once',
-  async (_scope, route, scope) => {
+  '%s: a batch that failed in part (%#) reads the frame again at most once',
+  async (_scope, route, scope, error, checks) => {
     polygons = [1, 2, 3].map(i => ({
       ...TRACKED,
       id: `poly-${i}`,
@@ -535,7 +543,7 @@ it.each([
     }));
     apiMock[route]
       .mockResolvedValueOnce({ framesAffected: 1, removed: 1 })
-      .mockRejectedValueOnce(new Error('502'))
+      .mockRejectedValueOnce(error)
       .mockResolvedValueOnce({ framesAffected: 1, removed: 1 });
     const onMovedOn = vi.fn();
     const { result } = setup({ getVisit: () => 7, onMovedOn });
@@ -543,8 +551,8 @@ it.each([
       result.current.deleteMany(['poly-1', 'poly-2', 'poly-3'], scope);
     });
     expect(apiMock[route]).toHaveBeenCalledTimes(3);
-    expect(onMovedOn).toHaveBeenCalledTimes(1);
-    expect(onServerMutation).toHaveBeenCalledTimes(3);
+    expect(onMovedOn).toHaveBeenCalledTimes(checks);
+    expect(onServerMutation).toHaveBeenCalledTimes(2);
   }
 );
 

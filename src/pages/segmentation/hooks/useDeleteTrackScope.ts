@@ -44,6 +44,18 @@ export interface UseDeleteTrackScopeParams {
   onMovedOn?: () => void;
 }
 
+/** `refused`: the server answered that it did not do it. `lost`: no answer, or
+ *  one from something in between, so it may have. */
+type DeleteOutcome = 'done' | 'refused' | 'lost';
+
+const outcomeOf = (error: unknown): DeleteOutcome => {
+  const status = (error as { response?: { status?: number } })?.response
+    ?.status;
+  return typeof status === 'number' && status >= 400 && status < 500
+    ? 'refused'
+    : 'lost';
+};
+
 export interface DeleteTrackScopeHandlers {
   /**
    * Delete `polygonId`. For a tracked microtubule this is the WHOLE-track
@@ -188,14 +200,20 @@ export const useDeleteTrackScope = ({
   // `quiet` is the bulk path: it reports the whole batch in one toast, so
   // neither the per-item success nor the per-item failure toast is raised; and
   // it checks a frame the user has moved on to once, not after every answer.
-  // Both return whether the delete went through.
+  // Both return how the delete ended. A lost one has the frame on screen read
+  // again; the cache is kept, because in an outage every evicted frame would
+  // open empty and refuse what is drawn there.
   const runWholeTrackDelete = useCallback(
-    async (trackId: string, quiet = false, visit = getVisit?.()) => {
+    async (
+      trackId: string,
+      quiet = false,
+      visit = getVisit?.()
+    ): Promise<DeleteOutcome> => {
       if (!videoId) {
         // Container not resolved yet. Refusing costs the user a retry; deleting
         // locally would cost them the track on every other frame.
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
-        return false;
+        return 'refused';
       }
       try {
         // Asked about the frame on screen: this delete rewrites it too.
@@ -218,19 +236,20 @@ export const useDeleteTrackScope = ({
             })
           );
         }
-        return true;
+        return 'done';
       } catch (error) {
         if (isSegmentationStaleError(error)) {
           logger.warn('Track delete refused: the frame changed on the server');
           if (imageId) onStale?.(imageId, visit);
-          return false;
+          return 'refused';
         }
         logger.error('Failed to delete microtubule track', error);
-        // The answer may have been lost, not the delete: look again.
-        onServerMutation();
-        if (!quiet) onMovedOn?.();
-        if (!quiet) toast.error(t('segmentation.trackOps.deleteTrackFailed'));
-        return false;
+        const outcome = outcomeOf(error);
+        if (!quiet) {
+          if (outcome === 'lost') onMovedOn?.();
+          toast.error(t('segmentation.trackOps.deleteTrackFailed'));
+        }
+        return outcome;
       }
     },
     [
@@ -247,10 +266,14 @@ export const useDeleteTrackScope = ({
   );
 
   const runFrameDelete = useCallback(
-    async (trackId: string, quiet = false, visit = getVisit?.()) => {
+    async (
+      trackId: string,
+      quiet = false,
+      visit = getVisit?.()
+    ): Promise<DeleteOutcome> => {
       if (!imageId) {
         toast.error(t('segmentation.trackOps.deleteScopeUnavailable'));
-        return false;
+        return 'refused';
       }
       try {
         const result = await apiClient.deleteTrackFromFrame(imageId, trackId);
@@ -273,22 +296,23 @@ export const useDeleteTrackScope = ({
         if (!stillHere && !quiet) onMovedOn?.();
         if (!quiet)
           toast.success(t('segmentation.trackOps.deleteFrameSuccess'));
-        return true;
+        return 'done';
       } catch (error) {
         if (isSegmentationStaleError(error)) {
           logger.warn('Frame delete refused: the frame changed on the server');
           onStale?.(imageId, visit);
-          return false;
+          return 'refused';
         }
         logger.error(
           'Failed to delete microtubule from the current frame',
           error
         );
-        // The answer may have been lost, not the delete: look again.
-        onServerMutation();
-        if (!quiet) onMovedOn?.();
-        if (!quiet) toast.error(t('segmentation.trackOps.deleteFrameFailed'));
-        return false;
+        const outcome = outcomeOf(error);
+        if (!quiet) {
+          if (outcome === 'lost') onMovedOn?.();
+          toast.error(t('segmentation.trackOps.deleteFrameFailed'));
+        }
+        return outcome;
       }
     },
     [
@@ -386,7 +410,7 @@ export const useDeleteTrackScope = ({
         trackId: string,
         quiet: boolean,
         visit: number | undefined
-      ) => Promise<boolean>,
+      ) => Promise<DeleteOutcome>,
       successKey: string
     ) => {
       // The visit the user confirmed the batch in, for every request of it: the
@@ -396,12 +420,12 @@ export const useDeleteTrackScope = ({
         await run(targets[0].trackId, false, visit);
         return;
       }
-      let done = 0;
+      const outcomes: DeleteOutcome[] = [];
       for (const target of targets) {
-        if (await run(target.trackId, true, visit)) done++;
+        outcomes.push(await run(target.trackId, true, visit));
       }
-      // Also when some failed: a lost answer can be of a delete that happened.
-      if (done < targets.length || getVisit?.() !== visit) onMovedOn?.();
+      const done = outcomes.filter(outcome => outcome === 'done').length;
+      if (outcomes.includes('lost') || getVisit?.() !== visit) onMovedOn?.();
       if (done === targets.length) {
         toast.success(t(successKey, { count: done }));
       } else {
