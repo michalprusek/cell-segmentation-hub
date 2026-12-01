@@ -998,7 +998,13 @@ describe('trackerService: a frame saved during the pass', () => {
         return { data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } } };
       });
       await runTrackingForContainer('vid-gate-stuck');
+      await flush();
+      const readsBefore = prismaImageFindMany.mock.calls.length;
       await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * (MAX_TRACKER_BATCH_WAITS + 1));
+      // The last check is the one that finds the hour used up.
+      expect(prismaImageFindMany.mock.calls.length - readsBefore).toBe(
+        MAX_TRACKER_BATCH_WAITS + 1
+      );
       const checks = () =>
         prismaImageFindMany.mock.calls.filter(
           (c: any[]) => c[0]?.select?.segmentationStatus
@@ -1052,13 +1058,41 @@ describe('trackerService: a frame saved during the pass', () => {
       });
       await runTrackingForContainer('vid-gate-busy');
       await flush();
-      // Two frames a second for three minutes: 360 triggers, 6 checks.
-      for (let i = 0; i < 360; i++) {
+      // Two frames a second for three minutes less five seconds: 350 triggers,
+      // the sixth check is five seconds away.
+      for (let i = 0; i < 350; i++) {
         await runTrackingForContainer('vid-gate-busy');
         await vi.advanceTimersByTimeAsync(500);
       }
       expect(state.pass).toBe(1);
-      // The rest is cancelled: no trigger follows, only the check that was due.
+      // The rest is cancelled: no trigger follows, only the check that is due.
+      state.queued = false;
+      await flush(5_000);
+      expect(state.pass).toBe(2);
+    }));
+
+  // The check comes due while a trigger is reading the batch, and that trigger
+  // is then turned away: neither of them may take the wait along.
+  it('a check that comes due while a trigger is at the gate is not lost', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1] });
+      axiosPostMock.mockImplementationOnce(async () => {
+        state.pass = 1;
+        state.queued = true;
+        return {
+          data: { assignments: { '0::p': 'a', '1::p': 'a', '2::p': 'a' } },
+        };
+      });
+      await runTrackingForContainer('vid-gate-slow-read');
+      await flush();
+      let read: (rows: unknown) => void = () => {};
+      prismaImageFindMany.mockImplementationOnce(
+        () => new Promise(resolve => (read = resolve))
+      );
+      const trigger = runTrackingForContainer('vid-gate-slow-read');
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS); // due now, gate busy
+      read([{ segmentationStatus: 'queued' }]);
+      await trigger;
       state.queued = false;
       await flush(TRACKER_RECOVERY_RETRY_DELAY_MS);
       expect(state.pass).toBe(2);
