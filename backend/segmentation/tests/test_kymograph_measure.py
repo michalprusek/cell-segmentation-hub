@@ -15,11 +15,13 @@ SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
+from api import kymograph_velocity as kv  # noqa: E402
 from api.kymograph_velocity import (  # noqa: E402
     _sample_along,
     densify_track_points,
     detect_track_points,
     fill_out_of_image,
+    measure_tracks,
     track_kinematics,
 )
 from tests.fixtures.kymograph_fixtures import (  # noqa: E402
@@ -230,3 +232,50 @@ def test_detect_track_points_returns_subpixel_points_and_the_detector_polarity(
     assert any(p[1] != int(p[1]) for pts in lists for p in pts)
     assert detect_track_points(4000.0 - kymo)[1] == -1.0
     assert detect_track_points(np.zeros((3, 60), np.float32)) == ([], 1.0)
+
+
+# ── measure_tracks / enrich_tracks ────────────────────────────────────────
+
+
+def _three_streaks():
+    """Three static bright bands 6 columns apart: every ring reaches a neighbour."""
+    row = np.full(60, 40.0, np.float32)
+    for c in (20, 26, 32):
+        row[c - 2 : c + 3] = 200.0
+    return np.tile(row, (20, 1)), [[[t, float(c)] for t in range(20)] for c in (20, 26, 32)]
+
+
+M = dict(n_samples=60, intensity_width=5, margin_multiplier=2.0, polarity=1.0)
+
+
+def test_measure_tracks_measures_every_trajectory_against_a_neighbour_free_ring():
+    k, pts = _three_streaks()
+    tracks, unmeasured = measure_tracks(k, pts, **M)
+    assert unmeasured == 0
+    assert [
+        (t["intensity_signal"], t["intensity_background"], t["intensity_minus_bg"])
+        for t in tracks
+    ] == [(200.0, 40.0, 160.0)] * 3
+
+
+def test_measure_tracks_reports_an_unmeasurable_population(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("measurement exploded")
+
+    monkeypatch.setattr(kv, "tracks_intensity", boom)
+    k, pts = _three_streaks()
+    tracks, unmeasured = measure_tracks(k, pts, **M)
+    assert unmeasured == 3 and all(t["intensity_minus_bg"] is None for t in tracks)
+
+
+def test_measure_tracks_applies_no_filter_and_no_bright_flag():
+    k, pts = _three_streaks()
+    tracks, _ = measure_tracks(k, pts + [[[0, 1.0], [19, 1.0]]], **M)
+    assert len(tracks) == 4
+    assert tracks[3]["edge"] == "left" and tracks[3]["net_pxframe"] == 0.0
+    assert set(tracks[0]) == WIRE_KEYS | {
+        "edge",
+        "intensity_signal",
+        "intensity_background",
+        "intensity_minus_bg",
+    }

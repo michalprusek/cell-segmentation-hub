@@ -31,6 +31,7 @@ SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
+from api import kymograph_velocity  # noqa: E402
 from api import tracker_kymograph  # noqa: E402
 from api.tracker_kymograph import router as tracker_kymograph_router  # noqa: E402
 from api.tracker_kymograph import (  # noqa: E402
@@ -835,12 +836,12 @@ def test_an_unmeasurable_trajectory_is_reported_not_silently_kept(
             }
         ],
     )
-    # The measurement itself fails, exactly as the endpoint's own except
+    # The measurement itself fails, exactly as `enrich_tracks`' own except
     # branch handles it.
     def _boom(*_args, **_kwargs):
         raise RuntimeError("measurement exploded")
 
-    monkeypatch.setattr(tracker_kymograph, "tracks_intensity", _boom)
+    monkeypatch.setattr(kymograph_velocity, "tracks_intensity", _boom)
 
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td).resolve()
@@ -1423,13 +1424,13 @@ def test_kymograph_intensity_width_defaults_to_five(client, monkeypatch, tmp_pat
         ],
     )
     seen: list = []
-    real_tracks_intensity = tracker_kymograph.tracks_intensity
+    real_tracks_intensity = kymograph_velocity.tracks_intensity
 
     def recording(kymo, point_lists, width, **kw):
         seen.append((width, kw.get("margin_multiplier")))
         return real_tracks_intensity(kymo, point_lists, width, **kw)
 
-    monkeypatch.setattr(tracker_kymograph, "tracks_intensity", recording)
+    monkeypatch.setattr(kymograph_velocity, "tracks_intensity", recording)
 
     polyline_rc = [[8.0, float(x)] for x in range(64)]
     r = client.post(

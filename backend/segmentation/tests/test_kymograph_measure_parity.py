@@ -1,10 +1,16 @@
 """The detector refactor against the code it replaced, number by number.
 
 The oracles below are the production code of 070b90eb, copied mechanically
-(`git show 070b90eb:backend/segmentation/api/kymograph_velocity.py`; only the
-name `detect_tracks` -> `_legacy_detect_tracks` and `_kymobutler_device()` ->
-`kv._kymobutler_device()` change). Every field the new code returns must equal
-the oracle's, except `snr`, which is now read along the stored sub-pixel path.
+(`git show 070b90eb:backend/segmentation/api/kymograph_velocity.py` and
+`.../tracker_kymograph.py`; only the name `detect_tracks` ->
+`_legacy_detect_tracks` and `_kymobutler_device()` -> `kv._kymobutler_device()`
+change). Every field the new code returns must equal the oracle's, except
+`snr`, which is now read along the stored sub-pixel path.
+
+The real-data case is env-gated (`KYMO_PARITY_KYMOGRAPH_NPY`) and is therefore
+skipped in every automated run: CI does not run this suite at all. It is run by
+hand on real kymographs with `-rs`. When the variable IS set, nothing in the
+real-data case may skip: a missing file or missing weights fail it.
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
 import api.kymograph_velocity as kv  # noqa: E402
+import api.tracker_kymograph as tk  # noqa: E402
 from api.kymograph_velocity import (  # noqa: E402,F401
     EMPTY_INTENSITY,
     _subpixel_peak,
@@ -36,6 +43,7 @@ from api.kymograph_velocity import (  # noqa: E402,F401
     segment_phases,
     tracks_intensity,
 )
+from api.tracker_kymograph import KymographTrack  # noqa: E402
 from tests.fixtures.kymograph_fixtures import (  # noqa: E402
     kymo_with_streaks,
     stub_kymobutler,
@@ -352,3 +360,245 @@ def test_detect_tracks_matches_the_legacy_detector_on_scripted_tracks(
     assert any(
         len(t["points"]) < t["points"][-1][0] - t["points"][0][0] + 1 for t in new
     )
+
+
+def _legacy_velocity(kymo, req, n_samples, px_per_column):
+    """tracker_kymograph.py:2585-2716 of 070b90eb, dedented by 8; detect_tracks -> _legacy_detect_tracks."""
+    raw_tracks: List[Dict[str, Any]] = []
+    tracks: Optional[List[KymographTrack]] = None
+    velocity_error: Optional[str] = None
+    kymobutler_weights: Optional[str] = None
+    filtered_track_count = 0
+    filtered_dim_track_count = 0
+    unmeasured_track_count = 0
+    if req.kymobutler_mode == "bidirectional":
+        # Resolved once here so the response names exactly the weights
+        # detect_tracks ran with (a bad server default raises -> velocity_error).
+        kymobutler_weights = resolve_binet_weights(req.kymobutler_weights)
+    raw_tracks = _legacy_detect_tracks(
+        kymo, mode=req.kymobutler_mode, weights=kymobutler_weights
+    )
+    # Which way "signal" points on THIS kymograph. detect_tracks signs
+    # its own SNR the same way; the metrics below are measured beside
+    # those tracks and must agree, or an inverted kymograph reports a
+    # negative intensity_minus_bg and flags its dimmest trajectories as
+    # aggregates.
+    polarity = kymograph_polarity(kymo)
+    # Enrich each track with the edge-touch flag + background-subtracted
+    # intensity along its trajectory, both read off the same kymo.
+    #
+    # The intensity is measured for ALL trajectories in ONE call, never
+    # one at a time: each background ring is that trajectory's band
+    # dilated by ``intensity_width * intensity_bg_margin`` MINUS the
+    # union of every trajectory's band, so a neighbouring streak a few
+    # columns away can never be averaged in as background. That is the
+    # per-microtubule geometry (``mt_measure``), and it is not separable
+    # per track.
+    #
+    # It is therefore also not isolable per track: a failure nulls the
+    # three intensity fields for the whole kymograph rather than for one
+    # trajectory. Those nulls are the fields' documented "not available",
+    # and everything else about the response — the matrix, the
+    # trajectories, their velocities — still comes back.
+    try:
+        intensities = tracks_intensity(
+            kymo,
+            [tr["points"] for tr in raw_tracks],
+            req.intensity_width,
+            margin_multiplier=req.intensity_bg_margin,
+            polarity=polarity,
+        )
+    except Exception:
+        logger.exception(
+            "kymograph intensity measurement failed; nulling fields"
+        )
+        intensities = [dict(EMPTY_INTENSITY) for _ in raw_tracks]
+    for tr, vals in zip(raw_tracks, intensities):
+        tr["edge"] = edge_touch(tr["points"], n_samples)
+        tr.update(vals)
+    # Per-phase intensity, measured by the same estimator. Passing the
+    # phases as if they were tracks is not a shortcut: they tile the
+    # trajectories, so the union of their bands -- which is what the
+    # background ring excludes -- is identical to the union of the full
+    # tracks' bands. Each phase therefore gets the trajectory's own
+    # band restricted to its frames, against the same neighbour-free
+    # ring. Costs one extra pass; a failure nulls the phase fields
+    # without disturbing the track ones.
+    phase_spans: list = []
+    phase_owner: list = []
+    for ti, tr in enumerate(raw_tracks):
+        pts = tr["points"]
+        for ph in tr.get("phases", []):
+            span = [p for p in pts if ph["t0"] <= p[0] <= ph["t1"]]
+            if len(span) >= 2:
+                phase_spans.append(span)
+                phase_owner.append((ti, ph))
+    if phase_spans:
+        try:
+            phase_vals = tracks_intensity(
+                kymo,
+                phase_spans,
+                req.intensity_width,
+                margin_multiplier=req.intensity_bg_margin,
+                polarity=polarity,
+            )
+        except Exception:
+            logger.exception(
+                "kymograph phase intensity failed; nulling phase fields"
+            )
+            phase_vals = [dict(EMPTY_INTENSITY) for _ in phase_spans]
+        for (_ti, ph), vals in zip(phase_owner, phase_vals):
+            ph.update(vals)
+    # Counted BEFORE the filters, so it describes what the measurement
+    # managed rather than what survived the cut-offs. A degenerate
+    # polyline yields EMPTY_INTENSITY on its own, so this is non-zero
+    # for a per-track failure too, not only for the whole-kymograph
+    # except above.
+    unmeasured_track_count = sum(
+        1 for tr in raw_tracks if tr.get("intensity_minus_bg") is None
+    )
+    # Drop non-processive tracks: |net velocity| below the µm/s cut-off
+    # (oscillatory / static blobs are not directed transport). Needs the
+    # calibration to convert the µm/s threshold to a column/frame cut-off;
+    # without it we keep every track. Filter BEFORE render_overlay so the
+    # rendered overlay matches the returned table / exported velocity CSV.
+    if req.pixel_size_um and req.frame_interval_ms:
+        thr = net_velocity_threshold(
+            req.min_net_velocity_um_s,
+            req.frame_interval_ms,
+            req.pixel_size_um,
+            px_per_column,
+        )
+        kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
+        filtered_track_count = len(raw_tracks) - len(kept)
+        if filtered_track_count:
+            logger.info(
+                "kymograph: dropped %d/%d track(s) below %.3g um/s",
+                filtered_track_count,
+                len(raw_tracks),
+                req.min_net_velocity_um_s,
+            )
+        raw_tracks = kept
+    # Drop trajectories dimmer than the absolute intensity floor.
+    #
+    # AFTER tracks_intensity, and it has to be: the background ring is
+    # defined by the union of EVERY trajectory's band, so measuring a
+    # subset would measure each survivor as if its dropped neighbours
+    # were empty field. Before render_overlay and the bright flag, for
+    # the same reason the velocity cut-off is — overlay, returned table
+    # and exported CSV must show one set of trajectories.
+    if req.min_intensity_minus_bg > 0:
+        raw_tracks, filtered_dim_track_count = filter_dim_tracks(
+            raw_tracks, req.min_intensity_minus_bg
+        )
+        if filtered_dim_track_count:
+            logger.info(
+                "kymograph: dropped %d track(s) below %.4g counts "
+                "above background",
+                filtered_dim_track_count,
+                req.min_intensity_minus_bg,
+            )
+    # Flag intensity outliers among the FINAL (post-filter) tracks, so
+    # the "bright" flag matches the trajectories that actually appear in
+    # the table / overlay / exported sheet.
+    flag_bright_outliers(raw_tracks, polarity=polarity)
+    tracks = [KymographTrack(**tr) for tr in raw_tracks]
+    return (tracks, filtered_track_count, filtered_dim_track_count,
+            unmeasured_track_count, kymobutler_weights)
+
+
+def _finish(kymo, **fields):
+    F, X = kymo.shape
+    frames = [
+        tk.KymographFrameInput(
+            frame=i,
+            polyline_rc=[[0.0, 0.0], [0.0, float(X - 1)]],
+            image_path="/unused",
+        )
+        for i in range(F)
+    ]
+    req = tk.KymographRequest(
+        frames=frames, detect_velocity=True, include_csv=False, **fields
+    )
+    plan = tk._KymographPlan(frames, X, 1.0, [kymo[i] for i in range(F)], [], F)
+    return req, tk._finish_kymograph(req, plan)
+
+
+def _assert_parity(kymo, **fields):
+    req, new = _finish(kymo, **fields)
+    old = _legacy_velocity(kymo, req, kymo.shape[1], 1.0)
+    assert new.velocity_error is None
+    assert [t.model_dump(exclude={"snr"}) for t in new.tracks] == [
+        t.model_dump(exclude={"snr"}) for t in old[0]
+    ]
+    assert (
+        new.filtered_track_count,
+        new.filtered_dim_track_count,
+        new.unmeasured_track_count,
+        new.kymobutler_weights,
+    ) == old[1:]
+    return old, new
+
+
+CALIB = dict(pixel_size_um=0.1, frame_interval_ms=500.0)  # cut-off 0.05 col/frame
+
+
+def test_auto_path_is_bit_identical_except_snr_on_a_synthetic_kymograph(monkeypatch):
+    stub_kymobutler(monkeypatch)
+    kymo = kymo_with_streaks()
+    old, _ = _assert_parity(kymo)  # no calibration: nothing cut
+    assert (old[1], len(old[0]), sum(t.bright for t in old[0])) == (0, 5, 2)
+    old, _ = _assert_parity(kymo, **CALIB)  # drops the -0.018 col/frame track
+    assert (old[1], len(old[0])) == (1, 4)
+    old, _ = _assert_parity(kymo, **CALIB, min_intensity_minus_bg=600.0)
+    assert (old[1], old[2], len(old[0])) == (1, 2, 2)
+
+
+_REAL = [p for p in os.environ.get("KYMO_PARITY_KYMOGRAPH_NPY", "").split(os.pathsep) if p]
+
+
+@pytest.mark.skipif(
+    not _REAL,
+    reason="set KYMO_PARITY_KYMOGRAPH_NPY to real kymograph .npy file(s); "
+    "real data never enters the repo",
+)
+@pytest.mark.parametrize("weights", ["stock", "finetuned"])
+@pytest.mark.parametrize("path", _REAL or ["unset"])
+def test_auto_path_is_bit_identical_except_snr_on_a_real_kymograph(
+    path, weights, monkeypatch
+):
+    import kymobutler
+    import onnx2torch  # noqa: F401  (a missing converter must FAIL a requested run, never skip it)
+    from kymobutler.config import BINET_WEIGHTS, DEFAULT_MODEL_DIR, ONNX_FILES
+
+    for name in (BINET_WEIGHTS[weights], ONNX_FILES["decnet"]):
+        assert (DEFAULT_MODEL_DIR / name).exists(), (
+            f"{name} not staged; a requested real-data run fails, it does not skip"
+        )
+    # The real weights; on the CPU they are deterministic from run to run.
+    monkeypatch.setattr(kv, "_kymobutler_device", lambda: "cpu")
+    kymo = np.load(path)
+    assert kymobutler.preprocess_array(kv.fill_out_of_image(kymo.astype(np.float32)))[2] == (
+        kv.kymograph_polarity(kymo) < 0
+    )
+    old, new = _assert_parity(kymo, **CALIB, kymobutler_weights=weights)
+    contrasts = [t.intensity_minus_bg for t in old[0] if t.intensity_minus_bg is not None]
+    if contrasts and float(np.median(contrasts)) > 0:
+        _assert_parity(
+            kymo,
+            **CALIB,
+            kymobutler_weights=weights,
+            min_intensity_minus_bg=float(np.median(contrasts)),
+        )
+    d = np.array([n.snr - o.snr for n, o in zip(new.tracks, old[0])])
+    if d.size:
+        # The leading newline: with -q -s the line would otherwise start after
+        # pytest's progress dot.
+        print(
+            f"\nSNR shift {Path(path).name} {weights}: n={d.size} "
+            f"median={np.median(d):+.3f} p5={np.percentile(d, 5):+.3f} "
+            f"p95={np.percentile(d, 95):+.3f}"
+        )
+        print(
+            f"SNR_DELTAS {Path(path).name} {weights} " + ",".join(f"{x:.6g}" for x in d)
+        )

@@ -563,6 +563,93 @@ def flag_bright_outliers(
             tr["bright"] = True
 
 
+def enrich_tracks(
+    kymo: np.ndarray,
+    tracks: List[Dict[str, Any]],
+    *,
+    n_samples: int,
+    intensity_width: int,
+    margin_multiplier: float,
+    polarity: float,
+) -> int:
+    """Add the edge flag and the intensities (track and phase) to ``tracks``.
+
+    In place, on every trajectory of one kymograph at once. Returns how many of
+    them carry no measured intensity.
+    """
+    # Enrich each track with the edge-touch flag + background-subtracted
+    # intensity along its trajectory, both read off the same kymo.
+    #
+    # The intensity is measured for ALL trajectories in ONE call, never
+    # one at a time: each background ring is that trajectory's band
+    # dilated by ``intensity_width * margin_multiplier`` MINUS the
+    # union of every trajectory's band, so a neighbouring streak a few
+    # columns away can never be averaged in as background. That is the
+    # per-microtubule geometry (``mt_measure``), and it is not separable
+    # per track.
+    #
+    # It is therefore also not isolable per track: a failure nulls the
+    # three intensity fields for the whole kymograph rather than for one
+    # trajectory. Those nulls are the fields' documented "not available",
+    # and everything else about the response — the matrix, the
+    # trajectories, their velocities — still comes back.
+    try:
+        intensities = tracks_intensity(
+            kymo,
+            [tr["points"] for tr in tracks],
+            intensity_width,
+            margin_multiplier=margin_multiplier,
+            polarity=polarity,
+        )
+    except Exception:
+        logger.exception(
+            "kymograph intensity measurement failed; nulling fields"
+        )
+        intensities = [dict(EMPTY_INTENSITY) for _ in tracks]
+    for tr, vals in zip(tracks, intensities):
+        tr["edge"] = edge_touch(tr["points"], n_samples)
+        tr.update(vals)
+    # Per-phase intensity, measured by the same estimator. Passing the
+    # phases as if they were tracks is not a shortcut: they tile the
+    # trajectories, so the union of their bands -- which is what the
+    # background ring excludes -- is identical to the union of the full
+    # tracks' bands. Each phase therefore gets the trajectory's own
+    # band restricted to its frames, against the same neighbour-free
+    # ring. Costs one extra pass; a failure nulls the phase fields
+    # without disturbing the track ones.
+    phase_spans: list = []
+    phase_owner: list = []
+    for ti, tr in enumerate(tracks):
+        pts = tr["points"]
+        for ph in tr.get("phases", []):
+            span = [p for p in pts if ph["t0"] <= p[0] <= ph["t1"]]
+            if len(span) >= 2:
+                phase_spans.append(span)
+                phase_owner.append((ti, ph))
+    if phase_spans:
+        try:
+            phase_vals = tracks_intensity(
+                kymo,
+                phase_spans,
+                intensity_width,
+                margin_multiplier=margin_multiplier,
+                polarity=polarity,
+            )
+        except Exception:
+            logger.exception(
+                "kymograph phase intensity failed; nulling phase fields"
+            )
+            phase_vals = [dict(EMPTY_INTENSITY) for _ in phase_spans]
+        for (_ti, ph), vals in zip(phase_owner, phase_vals):
+            ph.update(vals)
+    # Counted BEFORE the filters, so it describes what the measurement
+    # managed rather than what survived the cut-offs. A degenerate
+    # polyline yields EMPTY_INTENSITY on its own, so this is non-zero
+    # for a per-track failure too, not only for the whole-kymograph
+    # except above.
+    return sum(1 for tr in tracks if tr.get("intensity_minus_bg") is None)
+
+
 # --- KymoButler detection core -----------------------------------------------
 #
 # ``import kymobutler`` happens inside each function that needs it rather than at
@@ -894,6 +981,36 @@ def track_kinematics(
             }
         )
     return out
+
+
+def measure_tracks(
+    kymo: np.ndarray,
+    point_lists: Sequence[Sequence[Sequence[float]]],
+    *,
+    n_samples: int,
+    intensity_width: int,
+    margin_multiplier: float,
+    polarity: float,
+    pause_thresh: float = 0.10,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Measure supplied trajectories the way detected ones are measured.
+
+    ``(tracks, unmeasured_count)``, one track per input in input order. No
+    velocity cut-off, no intensity floor and no ``bright`` flag: what is dropped
+    or flagged is the caller's decision.
+    """
+    tracks = track_kinematics(
+        kymo, point_lists, polarity=polarity, pause_thresh=pause_thresh
+    )
+    unmeasured = enrich_tracks(
+        kymo,
+        tracks,
+        n_samples=n_samples,
+        intensity_width=intensity_width,
+        margin_multiplier=margin_multiplier,
+        polarity=polarity,
+    )
+    return tracks, unmeasured
 
 
 def detect_tracks(

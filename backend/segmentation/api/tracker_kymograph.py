@@ -56,16 +56,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.kymograph_velocity import (
-    EMPTY_INTENSITY,
     detect_tracks,
-    edge_touch,
+    enrich_tracks,
     filter_dim_tracks,
     flag_bright_outliers,
     kymograph_polarity,
     net_velocity_threshold,
     render_overlay,
     resolve_binet_weights,
-    tracks_intensity,
 )
 from api.mt_geometry_cost import (
     CURVE_SCALE_PX,
@@ -2595,78 +2593,13 @@ def _finish_kymograph(
             # negative intensity_minus_bg and flags its dimmest trajectories as
             # aggregates.
             polarity = kymograph_polarity(kymo)
-            # Enrich each track with the edge-touch flag + background-subtracted
-            # intensity along its trajectory, both read off the same kymo.
-            #
-            # The intensity is measured for ALL trajectories in ONE call, never
-            # one at a time: each background ring is that trajectory's band
-            # dilated by ``intensity_width * intensity_bg_margin`` MINUS the
-            # union of every trajectory's band, so a neighbouring streak a few
-            # columns away can never be averaged in as background. That is the
-            # per-microtubule geometry (``mt_measure``), and it is not separable
-            # per track.
-            #
-            # It is therefore also not isolable per track: a failure nulls the
-            # three intensity fields for the whole kymograph rather than for one
-            # trajectory. Those nulls are the fields' documented "not available",
-            # and everything else about the response — the matrix, the
-            # trajectories, their velocities — still comes back.
-            try:
-                intensities = tracks_intensity(
-                    kymo,
-                    [tr["points"] for tr in raw_tracks],
-                    req.intensity_width,
-                    margin_multiplier=req.intensity_bg_margin,
-                    polarity=polarity,
-                )
-            except Exception:
-                logger.exception(
-                    "kymograph intensity measurement failed; nulling fields"
-                )
-                intensities = [dict(EMPTY_INTENSITY) for _ in raw_tracks]
-            for tr, vals in zip(raw_tracks, intensities):
-                tr["edge"] = edge_touch(tr["points"], n_samples)
-                tr.update(vals)
-            # Per-phase intensity, measured by the same estimator. Passing the
-            # phases as if they were tracks is not a shortcut: they tile the
-            # trajectories, so the union of their bands -- which is what the
-            # background ring excludes -- is identical to the union of the full
-            # tracks' bands. Each phase therefore gets the trajectory's own
-            # band restricted to its frames, against the same neighbour-free
-            # ring. Costs one extra pass; a failure nulls the phase fields
-            # without disturbing the track ones.
-            phase_spans: list = []
-            phase_owner: list = []
-            for ti, tr in enumerate(raw_tracks):
-                pts = tr["points"]
-                for ph in tr.get("phases", []):
-                    span = [p for p in pts if ph["t0"] <= p[0] <= ph["t1"]]
-                    if len(span) >= 2:
-                        phase_spans.append(span)
-                        phase_owner.append((ti, ph))
-            if phase_spans:
-                try:
-                    phase_vals = tracks_intensity(
-                        kymo,
-                        phase_spans,
-                        req.intensity_width,
-                        margin_multiplier=req.intensity_bg_margin,
-                        polarity=polarity,
-                    )
-                except Exception:
-                    logger.exception(
-                        "kymograph phase intensity failed; nulling phase fields"
-                    )
-                    phase_vals = [dict(EMPTY_INTENSITY) for _ in phase_spans]
-                for (_ti, ph), vals in zip(phase_owner, phase_vals):
-                    ph.update(vals)
-            # Counted BEFORE the filters, so it describes what the measurement
-            # managed rather than what survived the cut-offs. A degenerate
-            # polyline yields EMPTY_INTENSITY on its own, so this is non-zero
-            # for a per-track failure too, not only for the whole-kymograph
-            # except above.
-            unmeasured_track_count = sum(
-                1 for tr in raw_tracks if tr.get("intensity_minus_bg") is None
+            unmeasured_track_count = enrich_tracks(
+                kymo,
+                raw_tracks,
+                n_samples=n_samples,
+                intensity_width=req.intensity_width,
+                margin_multiplier=req.intensity_bg_margin,
+                polarity=polarity,
             )
             # Drop non-processive tracks: |net velocity| below the µm/s cut-off
             # (oscillatory / static blobs are not directed transport). Needs the
