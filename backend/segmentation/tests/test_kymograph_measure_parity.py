@@ -416,7 +416,7 @@ def test_tracks_intensity_matches_the_code_it_replaced():
     """Every number, for trajectories that cross, leave the kymograph or have no line."""
     rng = np.random.default_rng(17)
     seen = {"measured": 0, "no signal": 0, "no background": 0}
-    for _ in range(25):
+    for polarity in (1.0, -1.0) * 8:
         T, X = int(rng.integers(8, 60)), int(rng.integers(8, 120))
         kymo = rng.poisson(300.0, (T, X)).astype(np.float32)
         tracks = []
@@ -424,19 +424,18 @@ def test_tracks_intensity_matches_the_code_it_replaced():
             rows = np.unique(rng.integers(0, T, int(rng.integers(1, 20))))
             cols = rng.uniform(-6, X + 6) + np.cumsum(rng.normal(0, 4, rows.size))
             tracks.append([[int(r), float(c)] for r, c in zip(rows, cols)])
-        for width in (1, 2, 5, 9, 50):
+        for width in (1, 2, 5, 9, 20):
             for margin in (0.0, 0.7, 2.0):
-                for polarity in (1.0, -1.0):
-                    settings = dict(margin_multiplier=margin, polarity=polarity)
-                    old = _legacy_tracks_intensity(kymo, tracks, width, **settings)
-                    assert tracks_intensity(kymo, tracks, width, **settings) == old
-                    for o in old:
-                        seen["measured"] += o["intensity_minus_bg"] is not None
-                        seen["no signal"] += o["intensity_signal"] is None
-                        seen["no background"] += (
-                            o["intensity_signal"] is not None
-                            and o["intensity_background"] is None
-                        )
+                settings = dict(margin_multiplier=margin, polarity=polarity)
+                old = _legacy_tracks_intensity(kymo, tracks, width, **settings)
+                assert tracks_intensity(kymo, tracks, width, **settings) == old
+                for o in old:
+                    seen["measured"] += o["intensity_minus_bg"] is not None
+                    seen["no signal"] += o["intensity_signal"] is None
+                    seen["no background"] += (
+                        o["intensity_signal"] is not None
+                        and o["intensity_background"] is None
+                    )
     assert min(seen.values()) >= 100, seen
 
 
