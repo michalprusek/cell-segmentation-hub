@@ -83,30 +83,6 @@ describe('useDeleteTrackScope — which deletes get a scope question', () => {
     expect(result.current.requestDelete('poly-1')).toBe(false);
   });
 
-  // A picture uploaded on its own can hold tracked microtubules: copies
-  // propagated from another image. There is no other frame to ask about, and
-  // the track endpoint has no video to address.
-  it('does not ask on a picture that has no other frame, and deletes locally', async () => {
-    for (const videoId of [undefined, 'vid-1']) {
-      removeLocally.mockClear();
-      const { result } = setup({ isOnlyFrame: true, videoId });
-      expect(result.current.requestDelete('poly-1')).toBe(false);
-      expect(result.current.requestDeleteMany(['poly-1', 'poly-2'])).toEqual([
-        'poly-1',
-        'poly-2',
-      ]);
-      expect(result.current.deleteMany(['poly-1'], 'track')).toEqual([
-        'poly-1',
-      ]);
-      await act(async () => {
-        await result.current.deleteWholeTrack('poly-1');
-      });
-      expect(removeLocally).toHaveBeenCalledWith('poly-1');
-    }
-    expect(apiMock.deleteTrack).not.toHaveBeenCalled();
-    expect(toastMock.error).not.toHaveBeenCalled();
-  });
-
   // The container is a separate query that can still be resolving on a cold
   // deep-link into a frame URL. Treating that window as "unambiguous" would
   // local-delete a tracked polyline, and the next save would purge it from

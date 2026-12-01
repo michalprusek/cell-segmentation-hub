@@ -121,6 +121,7 @@ const SegmentationEditor = () => {
     loading: projectLoading,
     refreshImageSegmentation,
     updateImages,
+    refreshImageStatuses,
     // useProjectData always fetches metadata only (lod: 'low') and loads
     // segmentation geometry on demand — there is no fetch-all path to disable,
     // so no options arg is passed. Adjacent-frame prefetch is handled separately.
@@ -1584,17 +1585,12 @@ const SegmentationEditor = () => {
     return fromListing.length > 0 ? fromListing : null;
   }, [video.container, videoContainerId, projectImages]);
 
-  // This picture is KNOWN to have no other frame: one uploaded on its own, or a
-  // one-timepoint stack (a "video" of one frame). Nothing can be propagated
-  // FORWARD from it, and a track ends with it. Of a video only the container's
-  // own frame list counts: it is never truncated, and while it is loading the
-  // answer is no, because taking a video for a single picture would delete a
-  // track from this frame without asking about the others.
-  const isOnlyFrame =
-    !!selectedImage &&
-    (video.container
-      ? video.container.frames?.length === 1
-      : !videoContainerId);
+  // Nothing can be propagated FORWARD from a picture uploaded on its own, or from
+  // a one-timepoint stack (a "video" of one frame): the menu does not offer it.
+  // While the container is loading it does, as for any video.
+  const isOnlyFrame = video.container
+    ? video.container.frames?.length === 1
+    : !videoContainerId;
 
   // ───────────────── Resegment chain ─────────────────
   // Lives HERE (after `const video = useVideoFrames`) to avoid the TDZ that
@@ -1980,7 +1976,6 @@ const SegmentationEditor = () => {
     videoId: videoContainerId ?? undefined,
     projectType,
     imageId,
-    isOnlyFrame,
     getPolygons: getEditorPolygons,
     removeLocally: handleDeletePolygonFromContextMenu,
     removeManyLocally,
@@ -2176,19 +2171,13 @@ const SegmentationEditor = () => {
       // from the same instant.
       const selection = new Set(selectedPolygonIdsRef.current);
       const polygons = editorRef.current.getPolygons();
-      const videoId = video.container?.id;
-      // A picture that is not a frame has no other frame to write the label to:
-      // its microtubules are labelled here and stored by the save, tracked (a
-      // copy propagated from another image) or not.
-      const hasFrames = !!videoContainerId || !!videoId;
-      const trackIds = hasFrames
-        ? resolveTargetTrackIds(polygonId, selection, polygons)
-        : [];
+      const trackIds = resolveTargetTrackIds(polygonId, selection, polygons);
       const targetPolygonIds = resolveTargetPolygonIds(polygonId, selection);
       const hasUntracked = polygons.some(
-        p => targetPolygonIds.has(p.id) && (!p.trackId || !hasFrames)
+        p => targetPolygonIds.has(p.id) && !p.trackId
       );
       const thisChoice = (typeChoicesRef.current += 1);
+      const videoId = video.container?.id;
       // Which frame and visit this write is made on: a refusal that comes back
       // after the user moved on is reported, not shown as a dialog for a
       // frame no longer on screen.
@@ -2349,7 +2338,6 @@ const SegmentationEditor = () => {
     },
     [
       video.container,
-      videoContainerId,
       evictVideoFrameSegmentationCaches,
       adoptPolygonsVersion,
       checkFrameOnScreen,
@@ -2670,28 +2658,43 @@ const SegmentationEditor = () => {
   // "Propagate to other images": the counterpart of the two above for a field
   // that was uploaded file by file, where no frame follows.
   const saveCanvas = useCallback(() => editorRef.current.handleSave(), []);
-  const updateEditorPolygons = useCallback(
-    (polygons: Polygon[]) => editorRef.current.updatePolygons(polygons),
-    []
-  );
-  const handlePropagatedTo = useCallback(
-    (writtenIds: string[]) => {
-      evictVideoFrameSegmentationCaches(writtenIds);
-      const written = new Set(writtenIds);
-      // As after a propagate forward: the loader reads a frame only where the
-      // listing says there is something, and the server has just put it there.
+  // The images hold the copies now: what is cached of them is stale, and the
+  // loader reads an image only where the listing says there is something.
+  const handleCopiedTo = useCallback(
+    (imageIds: string[]) => {
+      evictVideoFrameSegmentationCaches(imageIds);
+      const holding = new Set(imageIds);
       updateImages(prev =>
         prev.map(img =>
-          written.has(img.id) && img.segmentationStatus !== 'segmented'
+          holding.has(img.id) && img.segmentationStatus !== 'segmented'
             ? { ...img, segmentationStatus: 'segmented' }
             : img
         )
       );
       // The user may have stepped to one of them meanwhile.
       const shown = currentImageIdRef.current;
-      if (shown && written.has(shown)) void checkFrameOnScreen();
+      if (shown && holding.has(shown)) void checkFrameOnScreen();
     },
     [evictVideoFrameSegmentationCaches, updateImages, checkFrameOnScreen]
+  );
+  // They may or may not. The cache goes either way; what they hold is asked.
+  const handleMaybeCopiedTo = useCallback(
+    (imageIds: string[]) => {
+      evictVideoFrameSegmentationCaches(imageIds);
+      void refreshImageStatuses(currentImageIdRef.current);
+      const shown = currentImageIdRef.current;
+      if (shown && imageIds.includes(shown)) void checkFrameOnScreen();
+    },
+    [
+      evictVideoFrameSegmentationCaches,
+      refreshImageStatuses,
+      checkFrameOnScreen,
+    ]
+  );
+  // What the dialog offers is as old as the listing, which the editor reads once.
+  const refreshListing = useCallback(
+    () => void refreshImageStatuses(currentImageIdRef.current),
+    [refreshImageStatuses]
   );
   const propagateToImages = usePropagateToImages({
     imageId,
@@ -2699,11 +2702,11 @@ const SegmentationEditor = () => {
     images: projectImages,
     selectedPolygonIdsRef,
     getPolygons: getEditorPolygons,
-    updatePolygons: updateEditorPolygons,
     save: saveCanvas,
     getVisit: readFrameVisit,
-    renameHiddenKeys,
-    onWritten: handlePropagatedTo,
+    refreshListing,
+    onCopied: handleCopiedTo,
+    onMaybeCopied: handleMaybeCopiedTo,
   });
 
   // ─────────────── End cross-frame track operations ───────────────
@@ -2854,7 +2857,6 @@ const SegmentationEditor = () => {
           propagateToImages.hasTargets ? propagateToImages.request : undefined
         }
         propagateToImagesDialog={propagateToImages.dialog}
-        isOnlyFrame={isOnlyFrame}
         handleCanvasSelect={handleCanvasSelectWithAssignment}
         handlePropagateSelected={
           isOnlyFrame ? undefined : handlePropagateSelected

@@ -494,28 +494,30 @@ Right-click a microtubule:
 For a field that was uploaded as separate files. Such a file has no following
 frame: a one-timepoint stack is a video of one frame, a plain picture no video at
 all. "Propagate to other images…" asks which images and videos of the project get
-the microtubules.
+a copy of the microtubules.
 
 - **Chosen to begin with** are those of the source's exact width and height that
   hold no segmentation yet. One that is segmented already is yours to tick; the
-  copies are **added** beside what it holds.
+  copies are **added** beside what it holds. An image that is segmented between the
+  question and the write is left alone and named.
 - **Cannot be chosen:** an image of another size (the coordinates would mean
   another place; nothing is scaled) and one that is queued or being segmented (its
   result would replace the copies).
 - **The images must be registered.** The copies sit at the same pixel coordinates,
   and the app does not align separate files.
-- The picture is saved first. The copies carry the microtubule's name, type label
-  and track id, so propagating a corrected shape again **replaces** its earlier
-  copies instead of adding a second set. No other operation follows a track id from
-  one file to another: renaming, labelling or deleting a copy changes that image
-  (or video) only.
+- The picture is saved first. The copies carry the microtubule's name and type
+  label and have **ids of their own**: renaming, labelling, deleting or tracking a
+  copy concerns that image (or video) only, and the exports tell the files apart.
+- A copy remembers what it is a copy of. Propagating a corrected shape again
+  therefore **replaces** its earlier copies where they stand, also from another
+  copy and after the video was tracked again. An **original is never replaced** by
+  its own copy, nor doubled: an image the microtubules come from is left alone and
+  named. After a new segmentation of the source its microtubules are new ones, and
+  the copies of the old ones stay.
 - Each image is written on its own, and never over a change somebody made
-  meanwhile. The toast counts the images written and names those that did not take
-  the microtubules, or not on every frame. It cannot be undone.
-
-On a picture that has no other frame, deleting a tracked microtubule asks no scope
-question and, like any edit, takes effect with the save; so does its type label on
-a picture that is not a frame of a video.
+  meanwhile. The toast counts the images written; if some did not take the
+  microtubules, or not on every frame, it names up to three of them. It cannot be
+  undone.
 
 ### The kymograph modal
 

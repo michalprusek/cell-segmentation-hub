@@ -152,16 +152,13 @@ export interface SegmentationEditorLayoutProps {
    *  asks once for every tracked microtubule it touched. */
   deleteScopeDialog: Omit<DeleteTrackScopeDialogProps, 'frameCount'>;
   /** Canvas right-click: propagate this MT into all following frames.
-   *  Undefined where no frame can follow (see `isOnlyFrame`). */
+   *  Undefined where no frame can follow. */
   handlePropagateTrack?: (polygonId: string) => void;
   /** Canvas right-click: propagate this MT, or the multi-selection, to other
    *  images of the project. Undefined when there are none. */
   handlePropagateToImages?: (polygonId: string) => void;
   /** Which images, asked before anything is written. */
   propagateToImagesDialog: PropagateToImagesDialogProps;
-  /** This picture is known to have no other frame: a picture uploaded on its
-   *  own, or a one-frame video whose container has loaded. */
-  isOnlyFrame: boolean;
   /** Canvas click: Shift+click multi-selects; plain click single-selects. */
   handleCanvasSelect: (polygonId: string | null, additive?: boolean) => void;
   /** Propagate all Shift-selected microtubules to the following frames. */
@@ -287,7 +284,6 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handlePropagateTrack,
   handlePropagateToImages,
   propagateToImagesDialog,
-  isOnlyFrame,
   handleCanvasSelect,
   handlePropagateSelected,
   handleDeleteSelected,
@@ -547,11 +543,10 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           multiSelectCount={selectedPolygonIds.size}
                           onPropagateSelected={handlePropagateSelected}
                           onPropagateToImages={handlePropagateToImages}
-                          isOnlyFrame={isOnlyFrame}
                           onDeleteSelected={handleDeleteSelected}
                           // Same video-only gate as the single delete below.
                           onDeleteSelectedFromFrame={
-                            videoContainerId && !isOnlyFrame
+                            videoContainerId
                               ? handleDeleteSelectedFromFrame
                               : undefined
                           }
@@ -561,7 +556,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           // is no "other frame" to keep the track on, and the
                           // menu falls back to its plain delete confirm.
                           onDeletePolygonFromFrame={
-                            videoContainerId && !isOnlyFrame
+                            videoContainerId
                               ? handleDeletePolygonFromFrame
                               : undefined
                           }
@@ -910,11 +905,12 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
           (once for every tracked microtubule it touched). The canvas
           context menu asks the same question from its own instance, next to
           the item the user clicked. */}
-      <PropagateToImagesDialog {...propagateToImagesDialog} />
       <DeleteTrackScopeDialog
         {...deleteScopeDialog}
         frameCount={video.container?.frameCount}
       />
+
+      <PropagateToImagesDialog {...propagateToImagesDialog} />
     </ImageDisplayProvider>
   );
 };

@@ -43,6 +43,7 @@ describe('listPropagateTargets', () => {
       {
         id: 'pic',
         name: 'pic.tif',
+        uploadedAt: null,
         imageIds: ['pic'],
         isVideo: false,
         isSegmented: false,
@@ -51,6 +52,7 @@ describe('listPropagateTargets', () => {
       {
         id: 'vid',
         name: 'vid.nd2',
+        uploadedAt: null,
         imageIds: ['f2', 'f1'],
         isVideo: true,
         isSegmented: false,
@@ -97,6 +99,21 @@ describe('listPropagateTargets', () => {
       ...names.map((name, i) => row(`i${i}`, { name })),
     ]);
     expect(targets.map(t => t.name)).toEqual(['T1.tif', 't9.tif', 't10.tif']);
+  });
+
+  it('tells files of one name apart by when they were uploaded, earlier first', () => {
+    const at = (ms: number) => new Date(ms);
+    const targets = list([
+      row('src'),
+      row('late', { name: 'Pos0.tif', createdAt: at(2000) }),
+      row('other', { name: 'Pos1.tif', createdAt: at(1500) }),
+      frame('f0', 'v', 0, { name: 'Pos0.tif (frame 1)', createdAt: at(1000) }),
+    ]);
+    expect(targets.map(t => [t.id, t.uploadedAt])).toEqual([
+      ['v', at(1000)],
+      ['late', at(2000)],
+      ['other', null],
+    ]);
   });
 
   it.each<[string, Partial<ProjectImage>, 'size' | 'busy' | null]>([

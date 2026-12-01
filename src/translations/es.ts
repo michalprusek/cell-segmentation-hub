@@ -1001,7 +1001,7 @@ export default {
     propagateToImages: {
       title: 'Propagar a otras imágenes: {{count}} microtúbulo(s)',
       description:
-        'Las imágenes elegidas reciben una copia en las mismas coordenadas, junto a lo que ya contienen. Úselo solo para imágenes del mismo campo que estén alineadas espacialmente (registradas); la aplicación no las alinea. Un vídeo recibe la copia en todos sus fotogramas. Esta acción no se puede deshacer.',
+        'Las imágenes elegidas reciben una copia en las mismas coordenadas, junto a lo que ya contienen; una copia anterior del mismo microtúbulo se sustituye, el original nunca. Úselo solo para imágenes del mismo campo que estén alineadas espacialmente (registradas); la aplicación no las alinea. Un vídeo recibe la copia en todos sus fotogramas. Esta acción no se puede deshacer.',
       empty: 'Este proyecto no tiene otras imágenes.',
       chosen: '{{count}} de {{total}} elegidas',
       selectAll: 'Seleccionar todo',
@@ -1013,7 +1013,8 @@ export default {
       confirm: 'Propagar a {{count}} imagen(es)',
       failed: 'No se pudo propagar a las otras imágenes',
       partial:
-        'Propagado a {{done}} de {{total}} imágenes. No, o no por completo: {{names}}',
+        '{{done}} de {{total}} imágenes contienen ahora los microtúbulos. No, o no por completo: {{names}}',
+      origin: 'Sin cambios, porque los microtúbulos proceden de ahí: {{names}}',
       noChange:
         'Nada que cambiar: las imágenes elegidas ya tienen estas formas',
       success: 'Propagado a {{count}} imagen(es)',

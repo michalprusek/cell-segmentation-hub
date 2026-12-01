@@ -1001,23 +1001,25 @@ export default {
         'Une modification a été refusée car cette image avait changé sur le serveur. Elle a été rechargée depuis ; veuillez refaire la modification.',
     },
     propagateToImages: {
-      title: 'Propager vers d’autres images : {{count}} microtubule(s)',
+      title:
+        'Propager vers d’autres fichiers du projet : {{count}} microtubule(s)',
       description:
-        'Les images choisies reçoivent une copie aux mêmes coordonnées, en plus de ce qu’elles contiennent déjà. À n’utiliser que pour des images du même champ alignées spatialement (recalées) ; l’application ne les aligne pas. Une vidéo reçoit la copie sur chaque image. Cette action est irréversible.',
-      empty: 'Ce projet ne contient pas d’autres images.',
-      chosen: '{{count}} sur {{total}} choisies',
+        'Les fichiers choisis reçoivent une copie aux mêmes coordonnées, en plus de ce qu’ils contiennent déjà ; une copie antérieure du même microtubule est remplacée, l’original jamais. À n’utiliser que pour des images du même champ alignées spatialement (recalées) ; l’application ne les aligne pas. Une vidéo reçoit la copie sur chaque trame. Cette action est irréversible.',
+      empty: 'Ce projet ne contient pas d’autres fichiers.',
+      chosen: '{{count}} sur {{total}} choisis',
       selectAll: 'Tout sélectionner',
       selectNone: 'Tout désélectionner',
       otherSize: 'dimensions différentes',
       busy: 'segmentation en cours',
-      segmented: 'déjà segmentée',
-      frames: '{{count}} images',
-      confirm: 'Propager vers {{count}} image(s)',
-      failed: 'Échec de la propagation vers les autres images',
+      segmented: 'déjà segmenté',
+      frames: '{{count}} trames',
+      confirm: 'Propager vers {{count}} fichier(s)',
+      failed: 'Échec de la propagation vers les autres fichiers',
       partial:
-        'Propagé vers {{done}} images sur {{total}}. Pas, ou pas entièrement : {{names}}',
-      noChange: 'Rien à modifier : les images choisies ont déjà ces formes',
-      success: 'Propagé vers {{count}} image(s)',
+        '{{done}} fichiers sur {{total}} contiennent maintenant les microtubules. Pas, ou pas entièrement : {{names}}',
+      origin: 'Inchangé, car les microtubules en proviennent : {{names}}',
+      noChange: 'Rien à modifier : les fichiers choisis ont déjà ces formes',
+      success: 'Propagé vers {{count}} fichier(s)',
     },
     trackOps: {
       propagateSelectedSuccess:
@@ -2221,7 +2223,7 @@ export default {
       typeSpecific: 'Ce qui change selon le type de projet',
       typeSpecificList: {
         microtubules:
-          'Microtubules : un panneau d’instances aux couleurs stables par piste, vos propres étiquettes de type, l’affectation à toute une piste, la propagation vers les images suivantes ou vers d’autres images du projet, la suppression de piste, et une vue kymographe.',
+          'Microtubules : un panneau d’instances aux couleurs stables par piste, vos propres étiquettes de type, l’affectation à toute une piste, la propagation vers les images suivantes ou vers d’autres fichiers du projet, la suppression de piste, et une vue kymographe.',
         sperm:
           'Spermatozoïdes : un panneau d’instances où vous choisissez la cellule et la partie actives avant de dessiner, ainsi que la réaffectation depuis le menu contextuel.',
         disintegration:
@@ -2771,9 +2773,9 @@ export default {
     },
   },
   contextMenu: {
-    propagateToImages: 'Propager vers d’autres images…',
+    propagateToImages: 'Propager vers d’autres fichiers du projet…',
     propagateSelectedToImages:
-      'Propager la sélection ({{count}}) vers d’autres images…',
+      'Propager la sélection ({{count}}) vers d’autres fichiers du projet…',
     propagateSelectedTracks:
       'Propager les microtubules sélectionnés ({{count}})',
     confirmPropagateSelected: 'Propager {{count}} microtubules sélectionnés ?',

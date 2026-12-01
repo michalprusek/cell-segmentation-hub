@@ -1290,52 +1290,81 @@ describe('segmentation', () => {
     }
   );
 
-  const changed = {
+  const copied = {
     targetId: 'img-a',
     outcome: 'changed',
-    changedImageIds: ['img-a'],
+    imageIds: ['img-a'],
     skippedFrames: 0,
+    skippedOriginals: 0,
   };
   const busy = {
     targetId: 'vid-b',
     outcome: 'busy',
-    changedImageIds: [],
+    imageIds: [],
     skippedFrames: 2,
+    skippedOriginals: 1,
+  };
+  const toCopy = {
+    keys: ['mt_1', 'track_1'],
+    name: null,
+    mtType: 'label-1',
+    points: bentLine.points,
   };
 
   it('propagateTracksToImages — posts the targets and polylines, answers one result per target', async () => {
-    const typed = { ...bentLine, mtType: 'label-1' };
     mockAxiosInstance.post.mockResolvedValue(
-      ok({ targets: [{ ...changed, extra: 1 }, busy] })
+      ok({ targets: [{ ...copied, extra: 1 }, busy] })
     );
     const result = await c().propagateTracksToImages(
       'src',
       ['img-a', 'vid-b'],
-      [typed]
+      [toCopy],
+      ['vid-b']
     );
     expect(mockAxiosInstance.post.mock.calls).toEqual([
       [
         '/segmentation/images/src/tracks/propagate-to-images',
-        { targetIds: ['img-a', 'vid-b'], polylines: [typed] },
+        {
+          targetIds: ['img-a', 'vid-b'],
+          polylines: [toCopy],
+          emptyTargetIds: ['vid-b'],
+        },
       ],
     ]);
-    expect(result).toEqual([changed, busy]);
+    expect(result).toEqual([copied, busy]);
+  });
+
+  // The server answers each target once, under its stored (lower-case) id.
+  it('propagateTracksToImages — takes the answer to a target named twice, or in capitals', async () => {
+    mockAxiosInstance.post.mockResolvedValue(ok({ targets: [copied] }));
+    const ask = (ids: string[]) =>
+      c().propagateTracksToImages('src', ids, [toCopy]);
+    expect(await ask(['img-a', 'img-a'])).toEqual([copied]);
+    expect(await ask(['IMG-A'])).toEqual([copied]);
   });
 
   it.each<[string, unknown]>([
     ['nothing', undefined],
-    ['fewer results than targets', [changed]],
-    ['a target that was not asked for', [changed, { ...busy, targetId: 'x' }]],
-    ['an outcome it does not know', [changed, { ...busy, outcome: 'done' }]],
-    ['no written ids', [changed, { ...busy, changedImageIds: undefined }]],
-    ['no count', [changed, { ...busy, skippedFrames: undefined }]],
-    ['a null entry', [changed, null]],
+    ['fewer results than targets', [copied]],
+    ['more results than targets', [copied, busy, busy]],
+    ['one target answered twice', [copied, copied]],
+    ['a target that was not asked for', [copied, { ...busy, targetId: 'x' }]],
+    ['an outcome it does not know', [copied, { ...busy, outcome: 'done' }]],
+    ['no written ids', [copied, { ...busy, imageIds: undefined }]],
+    ['ids that are no strings', [copied, { ...busy, imageIds: [null] }]],
+    ['no count', [copied, { ...busy, skippedFrames: undefined }]],
+    ['a negative count', [copied, { ...busy, skippedFrames: -1 }]],
+    [
+      'a count that is no integer',
+      [copied, { ...busy, skippedOriginals: 0.5 }],
+    ],
+    ['a null entry', [copied, null]],
   ])(
     'propagateTracksToImages — %s in the reply is an error, not "done"',
     async (_n, targets) => {
       mockAxiosInstance.post.mockResolvedValue(ok({ targets }));
       await expect(
-        c().propagateTracksToImages('src', ['img-a', 'vid-b'], [bentLine])
+        c().propagateTracksToImages('src', ['img-a', 'vid-b'], [toCopy])
       ).rejects.toThrow('does not match');
     }
   );

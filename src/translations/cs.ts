@@ -840,7 +840,7 @@ export default {
     propagateToImages: {
       title: 'Propagovat do dalších obrázků: {{count}} mikrotubul(ů)',
       description:
-        'Zvolené obrázky dostanou kopii na stejných souřadnicích, vedle toho, co už obsahují. Používejte jen pro obrázky téhož pole, které jsou prostorově zarovnané (registrované); aplikace je nezarovnává. Video dostane kopii na každý snímek. Akci nelze vrátit.',
+        'Zvolené obrázky dostanou kopii na stejných souřadnicích, vedle toho, co už obsahují; dřívější kopie téhož mikrotubulu se nahradí, originál nikdy. Používejte jen pro obrázky téhož pole, které jsou prostorově zarovnané (registrované); aplikace je nezarovnává. Video dostane kopii na každý snímek. Akci nelze vrátit.',
       empty: 'V projektu nejsou žádné další obrázky.',
       chosen: 'Vybráno {{count}} z {{total}}',
       selectAll: 'Vybrat vše',
@@ -852,7 +852,8 @@ export default {
       confirm: 'Propagovat (obrázků: {{count}})',
       failed: 'Propagace do dalších obrázků se nezdařila',
       partial:
-        'Propagováno do {{done}} z {{total}} obrázků. Nikoli, nebo jen zčásti: {{names}}',
+        'Mikrotubuly jsou teď v {{done}} z {{total}} obrázků. Nikoli, nebo jen zčásti: {{names}}',
+      origin: 'Beze změny, protože mikrotubuly pocházejí odtud: {{names}}',
       noChange: 'Není co měnit – zvolené obrázky už tyto tvary mají',
       success: 'Propagováno do obrázků: {{count}}',
     },

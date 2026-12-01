@@ -933,27 +933,6 @@ describe('CanvasPolygon', () => {
       expect(menuProps.current.onPropagateToImages).toBeUndefined();
     });
 
-    it('a picture with no other frame has no track to speak of', () => {
-      const line = createMockPolygon({
-        ...mockPolygon,
-        geometry: 'polyline',
-        trackId: 'track_1',
-      });
-      const show = (isOnlyFrame: boolean) => (
-        <svg>
-          <CanvasPolygon
-            {...defaultProps}
-            polygon={line}
-            isOnlyFrame={isOnlyFrame}
-          />
-        </svg>
-      );
-      const { rerender } = render(show(false));
-      expect(menuProps.current.trackId).toBe('track_1');
-      rerender(show(true));
-      expect(menuProps.current.trackId).toBeUndefined();
-    });
-
     it('memoizes polygon rendering', () => {
       const { rerender } = renderPolygonInSvg(
         <CanvasPolygon {...defaultProps} />

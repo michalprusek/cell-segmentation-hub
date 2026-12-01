@@ -57,14 +57,11 @@ let visit: number;
 let selected: Set<string>;
 let saved: boolean;
 let onSave: () => void;
-const renameHiddenKeys = vi.fn();
-const onWritten = vi.fn();
+const refreshListing = vi.fn();
+const onCopied = vi.fn();
+const onMaybeCopied = vi.fn();
 
 const getPolygons = () => canvas;
-const updatePolygons = (next: Polygon[]) => {
-  log.push('update');
-  canvas = next;
-};
 const save = async () => {
   log.push('save');
   onSave();
@@ -77,7 +74,7 @@ const selectedPolygonIdsRef = {
   },
 } as React.MutableRefObject<ReadonlySet<string>>;
 
-const setup = () =>
+const setup = (initial = IMAGES) =>
   renderHook(
     ({ imageId, images }: { imageId: string; images: ProjectImage[] }) =>
       usePropagateToImages({
@@ -86,13 +83,13 @@ const setup = () =>
         images,
         selectedPolygonIdsRef,
         getPolygons,
-        updatePolygons,
         save,
         getVisit,
-        renameHiddenKeys,
-        onWritten,
+        refreshListing,
+        onCopied,
+        onMaybeCopied,
       }),
-    { initialProps: { imageId: 'src', images: IMAGES } }
+    { initialProps: { imageId: 'src', images: initial } }
   );
 type Hook = ReturnType<typeof setup>['result'];
 const ask = (hook: Hook, id: string) => act(() => hook.current.request(id));
@@ -108,8 +105,9 @@ const answer = (
 ): Record<string, unknown> => ({
   targetId,
   outcome: 'changed',
-  changedImageIds: [targetId],
+  imageIds: [targetId],
   skippedFrames: 0,
+  skippedOriginals: 0,
   ...over,
 });
 const asksBeforeClosing = () => {
@@ -132,10 +130,14 @@ beforeEach(() => {
       instanceId: 'mt_1',
       mtType: 'label-1',
     }),
-    mt('p2', 100),
+    mt('p2', 100, { instanceId: 'mt_2' }),
     mt('p3', 200, { trackId: 'track_3' }),
-    { ...mt('poly', 300), geometry: 'polygon' } as Polygon,
-    { ...mt('dot', 400), points: [{ x: 1, y: 1 }] } as Polygon,
+    { ...mt('poly', 300, { instanceId: 'x' }), geometry: 'polygon' } as Polygon,
+    {
+      ...mt('dot', 400, { instanceId: 'y' }),
+      points: [{ x: 1, y: 1 }],
+    } as Polygon,
+    mt('nameless', 500),
   ];
   api.propagateTracksToImages.mockReset();
   api.propagateTracksToImages.mockImplementation(
@@ -155,26 +157,7 @@ describe('usePropagateToImages: asking', () => {
       'b',
       'vid',
     ]);
-  });
-
-  it('has nothing to offer when the picture is the only one', () => {
-    const { result } = setup();
-    expect(result.current.hasTargets).toBe(true);
-    const alone = renderHook(() =>
-      usePropagateToImages({
-        imageId: 'src',
-        source: IMAGES[0],
-        images: [IMAGES[0]],
-        selectedPolygonIdsRef,
-        getPolygons,
-        updatePolygons,
-        save,
-        getVisit,
-        renameHiddenKeys,
-        onWritten,
-      })
-    );
-    expect(alone.result.current.hasTargets).toBe(false);
+    expect(setup([IMAGES[0]]).result.current.hasTargets).toBe(false);
   });
 
   it('asks about the clicked one, or the whole selection when there is one', () => {
@@ -182,17 +165,28 @@ describe('usePropagateToImages: asking', () => {
     expect(result.current.dialog.open).toBe(false);
     ask(result, 'p1');
     expect(result.current.dialog).toMatchObject({ open: true, count: 1 });
-    selected = new Set(['p1', 'p2', 'p3', 'poly', 'dot']);
+    selected = new Set(['p1', 'p2', 'p3', 'poly', 'dot', 'nameless']);
     ask(result, 'p1');
-    // Closed polygons and one-point leftovers are not microtubules.
+    // Closed polygons, one-point leftovers and what nothing could be found again
+    // by are not propagated.
     expect(result.current.dialog.count).toBe(3);
   });
 
-  it('does not ask when nothing can be propagated', () => {
+  it.each(['poly', 'dot', 'nameless'])(
+    'does not ask when nothing can be propagated: %s',
+    id => {
+      const { result } = setup();
+      ask(result, id);
+      expect(result.current.dialog.open).toBe(false);
+      expect(toast.error).toHaveBeenCalledWith(`${K}.failed`);
+    }
+  );
+
+  it('reads the listing again, which the editor has read only once', () => {
     const { result } = setup();
-    ask(result, 'dot');
-    expect(result.current.dialog.open).toBe(false);
-    expect(toast.error).toHaveBeenCalledWith(`${K}.failed`);
+    expect(refreshListing).not.toHaveBeenCalled();
+    ask(result, 'p1');
+    expect(refreshListing).toHaveBeenCalledTimes(1);
   });
 
   it('writes nothing until it is confirmed', () => {
@@ -216,9 +210,18 @@ describe('usePropagateToImages: asking', () => {
     rerender({ imageId: 'src', images: IMAGES.map(i => ({ ...i })) });
     expect(result.current.dialog.open).toBe(true);
   });
+
+  it('keeps saying how many while it closes', async () => {
+    const { result } = setup();
+    selected = new Set(['p1', 'p2']);
+    await run(result, 'p1', ['a']);
+    expect(result.current.dialog).toMatchObject({ open: false, count: 2 });
+  });
 });
 
 describe('usePropagateToImages: propagating', () => {
+  const sent = () => api.propagateTracksToImages.mock.calls[0][2];
+
   it('saves the picture first, then sends what it showed', async () => {
     const { result } = setup();
     await run(result, 'p1', ['a', 'vid']);
@@ -229,65 +232,59 @@ describe('usePropagateToImages: propagating', () => {
         ['a', 'vid'],
         [
           {
-            trackId: 'track_1',
-            instanceId: 'mt_1',
+            keys: ['mt_1', 'track_1'],
             name: 'alpha',
             mtType: 'label-1',
-            geometry: 'polyline',
             points: [
               { x: 1, y: 2 },
               { x: 5, y: 9.5 },
             ],
           },
         ],
+        ['a', 'vid'],
       ],
     ]);
     expect(result.current.dialog.open).toBe(false);
   });
 
-  it('gives an untracked one its id BEFORE the save, so the id is stored', async () => {
+  it('sends every selected one, in the order of the canvas', async () => {
     const { result } = setup();
-    let stored: Polygon[] = [];
-    onSave = () => {
-      stored = canvas;
-    };
-    selected = new Set(['p1', 'p2']);
+    selected = new Set(['p3', 'p1', 'p2']);
     await run(result, 'p2', ['a']);
-
-    expect(log).toEqual(['update', 'save', 'send']);
-    const id = stored.find(p => p.id === 'p2')!.trackId as string;
-    expect(id).toMatch(/^mt_./);
-    const sent = api.propagateTracksToImages.mock.calls[0][2];
-    expect(sent.map((p: { trackId: string }) => p.trackId)).toEqual([
-      'track_1',
-      id,
+    expect(sent().map((p: { keys: string[] }) => p.keys)).toEqual([
+      ['mt_1', 'track_1'],
+      ['mt_2'],
+      ['track_3'],
     ]);
-    // Only that one changed, and what is hidden stays hidden under its new key.
-    expect(stored.map(p => p.trackId)).toEqual([
-      'track_1',
-      id,
-      'track_3',
-      undefined,
-      undefined,
-    ]);
-    expect(renameHiddenKeys.mock.calls).toEqual([[new Map([['p2', id]])]]);
   });
 
-  it('a second propagate of it sends the same id', async () => {
+  // Explicitly none, so that a name or label taken away here goes there too.
+  it('sends that there is no name and no label', async () => {
     const { result } = setup();
     await run(result, 'p2', ['a']);
-    await run(result, 'p2', ['a']);
-    const [first, second] = api.propagateTracksToImages.mock.calls.map(
-      c => c[2][0].trackId
-    );
-    expect(second).toBe(first);
+    expect(sent()).toMatchObject([{ name: null, mtType: null }]);
   });
 
-  it('does not touch the canvas when every one has a track', async () => {
+  it('a copy is known by what it is a copy of, too', async () => {
+    canvas = [
+      mt('p1', 0, {
+        instanceId: 'mt_own',
+        trackId: 'mt_1',
+        copyOf: ['mt_1', 'track_1'],
+      }),
+    ];
     const { result } = setup();
     await run(result, 'p1', ['a']);
-    expect(log).not.toContain('update');
-    expect(renameHiddenKeys).not.toHaveBeenCalled();
+    expect(sent()[0].keys).toEqual(['mt_1', 'track_1', 'mt_own']);
+  });
+
+  it('says which images the user took for empty', async () => {
+    const images = IMAGES.map(i =>
+      i.id === 'a' ? { ...i, segmentationStatus: 'segmented' as const } : i
+    );
+    const { result } = setup(images);
+    await run(result, 'p1', ['a', 'b', 'vid']);
+    expect(api.propagateTracksToImages.mock.calls[0][3]).toEqual(['b', 'vid']);
   });
 
   it('sends nothing when the picture could not be saved', async () => {
@@ -296,17 +293,18 @@ describe('usePropagateToImages: propagating', () => {
     await run(result, 'p1', ['a']);
     expect(api.propagateTracksToImages).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(`${K}.failed`);
-    expect(onWritten).not.toHaveBeenCalled();
+    expect(onCopied).not.toHaveBeenCalled();
+    expect(onMaybeCopied).not.toHaveBeenCalled();
   });
 
   it('sends the shape it was asked for, not one drawn while the save ran', async () => {
     const { result } = setup();
     onSave = () => {
-      canvas = [mt('p1', 999, { trackId: 'another' })];
+      canvas = [mt('p1', 999, { instanceId: 'another' })];
     };
     await run(result, 'p1', ['a']);
-    expect(api.propagateTracksToImages.mock.calls[0][2]).toMatchObject([
-      { trackId: 'track_1', points: [{ x: 1 }, { x: 5 }] },
+    expect(sent()).toMatchObject([
+      { keys: ['mt_1', 'track_1'], points: [{ x: 1 }, { x: 5 }] },
     ]);
   });
 
@@ -314,6 +312,15 @@ describe('usePropagateToImages: propagating', () => {
     const { result } = setup();
     ask(result, 'p1');
     visit = 2;
+    await confirm(result, ['a']);
+    expect(log).toEqual([]);
+    expect(toast.error).toHaveBeenCalledWith(`${K}.failed`);
+  });
+
+  it('refuses when the microtubules are gone', async () => {
+    const { result } = setup();
+    ask(result, 'p1');
+    canvas = canvas.filter(p => p.id !== 'p1');
     await confirm(result, ['a']);
     expect(log).toEqual([]);
     expect(toast.error).toHaveBeenCalledWith(`${K}.failed`);
@@ -358,88 +365,109 @@ describe('usePropagateToImages: what the user is told', () => {
     return told();
   };
   const quiet = { success: [], info: [], warning: [], error: [] };
+  const none = { imageIds: [] };
 
   it('how many images were written, not how many were asked for', async () => {
     const results = [
       answer('a'),
-      answer('vid', { changedImageIds: ['v0', 'v1'] }),
-      answer('b', { outcome: 'unchanged', changedImageIds: [] }),
+      answer('vid', { imageIds: ['v0', 'v1'] }),
+      answer('b', { outcome: 'unchanged' }),
     ];
     expect(await reply(results, ['a', 'vid', 'b'])).toEqual({
       ...quiet,
       success: [`${K}.success {"count":2}`],
     });
-    expect(onWritten.mock.calls).toEqual([[['a', 'v0', 'v1']]]);
+    expect(onCopied.mock.calls).toEqual([[['a', 'v0', 'v1', 'b']]]);
   });
 
+  // The client sends a lost request again by itself: the second one finds
+  // everything in place, and the images still have to be read again.
   it('that there was nothing to change', async () => {
-    const same = answer('a', { outcome: 'unchanged', changedImageIds: [] });
-    expect(await reply([same], ['a'])).toEqual({
-      ...quiet,
-      info: [`${K}.noChange`],
-    });
-    expect(onWritten).not.toHaveBeenCalled();
+    expect(await reply([answer('a', { outcome: 'unchanged' })], ['a'])).toEqual(
+      {
+        ...quiet,
+        info: [`${K}.noChange`],
+      }
+    );
+    expect(onCopied.mock.calls).toEqual([[['a']]]);
   });
 
-  it.each(['size_differs', 'busy', 'unreadable', 'conflict'])(
-    'which images did not take them (%s)',
-    async outcome => {
-      const results = [
-        answer('a'),
-        answer('vid', { outcome, changedImageIds: [] }),
-      ];
-      expect(await reply(results, ['a', 'vid'])).toEqual({
-        ...quiet,
-        warning: [`${K}.partial {"done":1,"total":2,"names":"m.nd2"}`],
-      });
-      expect(onWritten.mock.calls).toEqual([[['a']]]);
-    }
-  );
+  it.each([
+    'size_differs',
+    'busy',
+    'unreadable',
+    'conflict',
+    'failed',
+    'segmented',
+  ])('which images did not take them (%s)', async outcome => {
+    const results = [answer('a'), answer('vid', { outcome, ...none })];
+    expect(await reply(results, ['a', 'vid'])).toEqual({
+      ...quiet,
+      warning: [`${K}.partial {"done":1,"total":2,"names":"m.nd2"}`],
+    });
+    expect(onCopied.mock.calls).toEqual([[['a']]]);
+    // Asked once when it opened, and again when an image was not as listed.
+    expect(refreshListing).toHaveBeenCalledTimes(
+      outcome === 'segmented' ? 2 : 1
+    );
+  });
 
   it('that a video took them only in part', async () => {
-    const results = [
-      answer('vid', { changedImageIds: ['v0'], skippedFrames: 1 }),
-    ];
+    const results = [answer('vid', { imageIds: ['v0'], skippedFrames: 1 })];
     expect(await reply(results, ['vid'])).toEqual({
       ...quiet,
       warning: [`${K}.partial {"done":0,"total":1,"names":"m.nd2"}`],
     });
-    expect(onWritten.mock.calls).toEqual([[['v0']]]);
+    expect(onCopied.mock.calls).toEqual([[['v0']]]);
+  });
+
+  it('that an image is where they come from', async () => {
+    const results = [
+      answer('a', { outcome: 'original', skippedOriginals: 1, ...none }),
+      answer('b'),
+      answer('vid', { imageIds: ['v0', 'v1'], skippedOriginals: 1 }),
+    ];
+    expect(await reply(results, ['a', 'b', 'vid'])).toEqual({
+      ...quiet,
+      warning: [`${K}.partial {"done":1,"total":3,"names":"a.tif, m.nd2"}`],
+      info: [`${K}.origin {"names":"a.tif, m.nd2"}`],
+    });
   });
 
   it('three names at most', async () => {
-    const images = [row('src'), ...['a', 'b', 'c', 'd'].map(id => row(id))];
+    const ids = ['a', 'b', 'c', 'd'];
     api.propagateTracksToImages.mockResolvedValue(
-      ['a', 'b', 'c', 'd'].map(id =>
-        answer(id, { outcome: 'conflict', changedImageIds: [] })
-      )
+      ids.map(id => answer(id, { outcome: 'conflict', ...none }))
     );
-    const { result, rerender } = setup();
-    rerender({ imageId: 'src', images });
-    await run(result, 'p1', ['a', 'b', 'c', 'd']);
+    const { result } = setup([row('src'), ...ids.map(id => row(id))]);
+    await run(result, 'p1', ids);
     expect(told().warning).toEqual([
       `${K}.partial {"done":0,"total":4,"names":"a.tif, b.tif, c.tif, …"}`,
     ]);
   });
 
-  it('a refused request wrote nothing, so nothing is refreshed', async () => {
+  it('a request that was refused as malformed wrote nothing', async () => {
     api.propagateTracksToImages.mockRejectedValue({
       response: { status: 400 },
     });
     const { result } = setup();
     await run(result, 'p1', ['a']);
     expect(told()).toEqual({ ...quiet, error: [`${K}.failed`] });
-    expect(onWritten).not.toHaveBeenCalled();
+    expect(onMaybeCopied).not.toHaveBeenCalled();
   });
 
   it.each([
     ['no answer', new Error('Network Error')],
     ['a server error', { response: { status: 502 } }],
-  ])('after %s the chosen images are read again', async (_name, error) => {
+    // Of the client's own second attempt; the first may have been carried out.
+    ['a refusal for another reason', { response: { status: 404 } }],
+    ['an answer that does not fit', new Error('does not match')],
+  ])('after %s the images may hold them, or not', async (_name, error) => {
     api.propagateTracksToImages.mockRejectedValue(error);
     const { result } = setup();
     await run(result, 'p1', ['a', 'vid']);
     expect(told()).toEqual({ ...quiet, error: [`${K}.failed`] });
-    expect(onWritten.mock.calls).toEqual([[['a', 'v0', 'v1']]]);
+    expect(onMaybeCopied.mock.calls).toEqual([[['a', 'v0', 'v1']]]);
+    expect(onCopied).not.toHaveBeenCalled();
   });
 });

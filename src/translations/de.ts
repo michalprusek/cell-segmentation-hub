@@ -1007,7 +1007,7 @@ export default {
     propagateToImages: {
       title: 'Auf andere Bilder übertragen: {{count}} Mikrotubuli',
       description:
-        'Die gewählten Bilder erhalten eine Kopie an denselben Koordinaten, zusätzlich zu dem, was sie bereits enthalten. Nur für Bilder desselben Feldes verwenden, die räumlich ausgerichtet (registriert) sind; die Anwendung richtet sie nicht aus. Ein Video erhält die Kopie auf jedem Frame. Dies kann nicht rückgängig gemacht werden.',
+        'Die gewählten Bilder erhalten eine Kopie an denselben Koordinaten, zusätzlich zu dem, was sie bereits enthalten; eine frühere Kopie desselben Mikrotubulus wird ersetzt, das Original nie. Nur für Bilder desselben Feldes verwenden, die räumlich ausgerichtet (registriert) sind; die Anwendung richtet sie nicht aus. Ein Video erhält die Kopie auf jedem Frame. Dies kann nicht rückgängig gemacht werden.',
       empty: 'Dieses Projekt enthält keine weiteren Bilder.',
       chosen: '{{count}} von {{total}} gewählt',
       selectAll: 'Alle auswählen',
@@ -1019,7 +1019,8 @@ export default {
       confirm: 'Auf {{count}} Bild(er) übertragen',
       failed: 'Übertragung auf andere Bilder fehlgeschlagen',
       partial:
-        'Auf {{done}} von {{total}} Bildern übertragen. Nicht oder nicht vollständig: {{names}}',
+        '{{done}} von {{total}} Bildern enthalten die Mikrotubuli jetzt. Nicht oder nicht vollständig: {{names}}',
+      origin: 'Unverändert, weil die Mikrotubuli von dort stammen: {{names}}',
       noChange:
         'Nichts zu ändern – die gewählten Bilder haben diese Formen bereits',
       success: 'Auf {{count}} Bild(er) übertragen',

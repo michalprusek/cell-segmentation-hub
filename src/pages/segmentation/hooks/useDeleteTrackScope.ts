@@ -13,11 +13,6 @@ export interface UseDeleteTrackScopeParams {
   videoId?: string;
   /** The frame currently open in the editor — the frame-scoped delete target. */
   imageId?: string;
-  /** This picture is KNOWN to have no other frame (a picture uploaded on its
-   *  own, or a one-frame video whose container has loaded). A track ends with it
-   *  there — copies in other files are not part of it — so a delete has one
-   *  meaning. Unknown counts as having other frames. */
-  isOnlyFrame?: boolean;
   /** Reads the CURRENT polygons (an `editorRef` read, never a render snapshot). */
   getPolygons: () => Polygon[];
   /** Drop the polygon from local editor state and forget its hidden-state key.
@@ -135,7 +130,6 @@ export const useDeleteTrackScope = ({
   projectType,
   videoId,
   imageId,
-  isOnlyFrame = false,
   getPolygons,
   removeLocally,
   removeManyLocally,
@@ -177,13 +171,13 @@ export const useDeleteTrackScope = ({
    */
   const ambiguousTrackId = useCallback(
     (polygonId: string): string | null => {
-      if (!isMicrotubuleProject(projectType) || isOnlyFrame) {
+      if (!isMicrotubuleProject(projectType)) {
         return null;
       }
       const trackId = getPolygons().find(p => p.id === polygonId)?.trackId;
       return typeof trackId === 'string' && trackId.length > 0 ? trackId : null;
     },
-    [projectType, isOnlyFrame, getPolygons]
+    [projectType, getPolygons]
   );
 
   /**

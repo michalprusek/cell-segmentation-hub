@@ -841,7 +841,7 @@ export default {
     propagateToImages: {
       title: 'Propagate to other images: {{count}} microtubule(s)',
       description:
-        'The chosen images get a copy at the same coordinates, beside what they already hold. Use it only for images of the same field that are spatially aligned (registered); they are not aligned for you. A video gets the copy on every frame. This cannot be undone.',
+        'The chosen images get a copy at the same coordinates, beside what they already hold; an earlier copy of the same microtubule is replaced, the microtubules themselves never are. Use it only for images of the same field that are spatially aligned (registered); they are not aligned for you. A video gets the copy on every frame. This cannot be undone.',
       empty: 'This project has no other images.',
       chosen: '{{count}} of {{total}} chosen',
       selectAll: 'Select all',
@@ -853,7 +853,8 @@ export default {
       confirm: 'Propagate to {{count}} image(s)',
       failed: 'Failed to propagate to the other images',
       partial:
-        'Propagated to {{done}} of {{total}} images. Not, or not completely: {{names}}',
+        '{{done}} of {{total}} images hold the microtubules now. Not, or not completely: {{names}}',
+      origin: 'Left alone, because the microtubules come from there: {{names}}',
       noChange:
         'Nothing to change – the chosen images already have these shapes',
       success: 'Propagated to {{count}} image(s)',

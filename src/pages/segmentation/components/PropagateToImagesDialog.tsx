@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useLayoutEffect, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -39,26 +39,35 @@ const PropagateToImagesDialog = ({
   targets,
   onConfirm,
 }: PropagateToImagesDialogProps) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const listId = useId();
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
-
-  // Chosen once, when the dialog opens: the listing is refreshed while it is
-  // open, and that must not tick a row again which the user has cleared.
-  useEffect(() => {
-    setChosen(defaultPropagateTargets(targets));
+  // What is ticked to begin with, as of when the dialog opened, and what the user
+  // has changed since. The listing is refreshed while it is open: a row it finds
+  // segmented meanwhile loses the tick it was given, never one the user gave, and
+  // none is ticked by itself.
+  const [initial, setInitial] = useState<ReadonlySet<string>>(new Set());
+  const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(
+    new Map()
+  );
+  // (Layout: the rows are never shown without their ticks.)
+  useLayoutEffect(() => {
+    setInitial(defaultPropagateTargets(targets));
+    setChanged(new Map());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const available = targets.filter(target => !target.blocked);
-  // A row that went away or became blocked since it was ticked does not count.
-  const picked = available.filter(target => chosen.has(target.id));
+  const isPicked = (target: PropagateTarget): boolean =>
+    !target.blocked &&
+    (changed.get(target.id) ?? (initial.has(target.id) && !target.isSegmented));
+  const picked = available.filter(isPicked);
 
   const toggle = (id: string, checked: boolean) =>
-    setChosen(prev => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
+    setChanged(prev => new Map(prev).set(id, checked));
+  const setAll = (checked: boolean) =>
+    setChanged(prev => {
+      const next = new Map(prev);
+      available.forEach(target => next.set(target.id, checked));
       return next;
     });
 
@@ -93,22 +102,12 @@ const PropagateToImagesDialog = ({
                 })}
               </span>
               <span className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={picked.length === available.length}
-                  onClick={() =>
-                    setChosen(new Set(available.map(target => target.id)))
-                  }
-                >
+                {/* Never disabled by their own click: the browser then drops the
+                    focus to the page, and the keys go to the editor behind. */}
+                <Button variant="ghost" size="sm" onClick={() => setAll(true)}>
                   {t('segmentation.propagateToImages.selectAll')}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={picked.length === 0}
-                  onClick={() => setChosen(new Set())}
-                >
+                <Button variant="ghost" size="sm" onClick={() => setAll(false)}>
                   {t('segmentation.propagateToImages.selectNone')}
                 </Button>
               </span>
@@ -125,10 +124,11 @@ const PropagateToImagesDialog = ({
                         ? t('segmentation.propagateToImages.segmented')
                         : null;
                 return (
-                  <li key={target.id} className="flex items-center gap-2">
+                  <li key={target.id} className="flex items-start gap-2">
                     <Checkbox
                       id={inputId}
-                      checked={!target.blocked && chosen.has(target.id)}
+                      className="mt-0.5"
+                      checked={isPicked(target)}
                       disabled={!!target.blocked}
                       onCheckedChange={checked =>
                         toggle(target.id, checked === true)
@@ -138,15 +138,18 @@ const PropagateToImagesDialog = ({
                       htmlFor={inputId}
                       className={
                         target.blocked
-                          ? 'flex min-w-0 flex-1 items-center gap-2 text-sm text-muted-foreground'
-                          : 'flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-sm'
+                          ? 'flex min-w-0 flex-1 items-start gap-2 text-sm text-muted-foreground'
+                          : 'flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-sm'
                       }
                     >
-                      <span className="truncate" title={target.name}>
+                      {/* In full: the files of one field share a long beginning
+                          and differ at the end. */}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
                         {target.name}
                       </span>
                       <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                         {[
+                          target.uploadedAt?.toLocaleString(language) ?? null,
                           target.isVideo && target.imageIds.length > 1
                             ? t('segmentation.propagateToImages.frames', {
                                 count: target.imageIds.length,

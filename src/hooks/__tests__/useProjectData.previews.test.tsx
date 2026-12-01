@@ -191,4 +191,103 @@ describe('useProjectData — previews', () => {
 
     expect(result.current.images).toBe(before);
   });
+
+  describe('refreshImageStatuses', () => {
+    const none = { segmentationStatus: 'no_segmentation' };
+    const answer = (rows: unknown[]) =>
+      vi
+        .mocked(apiClient.getProjectImagesWithThumbnails)
+        .mockResolvedValueOnce(listing(rows));
+    const statuses = (images: { segmentationStatus: string }[]) =>
+      images.map(i => i.segmentationStatus);
+
+    it('takes the status and nothing else, and leaves the other rows alone', async () => {
+      const { result } = await loaded([
+        row('img-1', { ...none, previewUrl: P1 }),
+        row('img-2', { previewUrl: P2 }),
+      ]);
+      const before = result.current.images;
+      answer([
+        row('img-2', { previewUrl: P1_EDITED }),
+        row('img-1', { previewUrl: P1_EDITED }),
+      ]);
+      await act(() => result.current.refreshImageStatuses());
+      const after = result.current.images;
+      expect(after[0]).toEqual({
+        ...before[0],
+        segmentationStatus: 'completed',
+      });
+      expect(after[1]).toBe(before[1]);
+    });
+
+    it('changes nothing at all when no status did', async () => {
+      const { result } = await loaded([row('img-1'), row('img-2', none)]);
+      // What the editor writes there itself for a segmented image.
+      act(() =>
+        result.current.updateImages(prev =>
+          prev.map(i =>
+            i.id === 'img-1' ? { ...i, segmentationStatus: 'segmented' } : i
+          )
+        )
+      );
+      const before = result.current.images;
+      answer([row('img-1'), row('img-2', none)]);
+      await act(() => result.current.refreshImageStatuses());
+      expect(result.current.images).toBe(before);
+    });
+
+    // The editor's image on screen: its own reload asks before it replaces
+    // unsaved work.
+    it('leaves the named row alone whatever its status', async () => {
+      const { result } = await loaded([row('img-1', none), row('img-2', none)]);
+      answer([row('img-1'), row('img-2')]);
+      await act(() => result.current.refreshImageStatuses('img-1'));
+      expect(statuses(result.current.images)).toEqual([
+        'no_segmentation',
+        'completed',
+      ]);
+    });
+
+    it('adds what is new to the listing and keeps what has gone from it', async () => {
+      const { result } = await loaded([row('img-1'), row('img-2')]);
+      answer([row('img-2'), row('img-3')]);
+      await act(() => result.current.refreshImageStatuses());
+      expect(result.current.images.map(i => i.id)).toEqual([
+        'img-1',
+        'img-2',
+        'img-3',
+      ]);
+    });
+
+    it('drops a slower, older answer', async () => {
+      const { result } = await loaded([row('img-1', none)]);
+      let releaseOld!: (v: unknown) => void;
+      vi.mocked(
+        apiClient.getProjectImagesWithThumbnails
+      ).mockImplementationOnce(
+        () => new Promise(r => (releaseOld = r)) as never
+      );
+      answer([row('img-1')]);
+      let older!: Promise<void>;
+      await act(async () => {
+        older = result.current.refreshImageStatuses();
+        await result.current.refreshImageStatuses();
+      });
+      await act(async () => {
+        releaseOld(listing([row('img-1', { segmentationStatus: 'queued' })]));
+        await older;
+      });
+      expect(statuses(result.current.images)).toEqual(['completed']);
+    });
+
+    it('keeps what it has when the listing cannot be read', async () => {
+      const { result } = await loaded([row('img-1', none)]);
+      const before = result.current.images;
+      vi.mocked(apiClient.getProjectImagesWithThumbnails).mockRejectedValueOnce(
+        new Error('gone')
+      );
+      await act(() => result.current.refreshImageStatuses());
+      expect(result.current.images).toBe(before);
+    });
+  });
 });

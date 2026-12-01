@@ -5,6 +5,7 @@ import type { PropagateTarget } from '../../utils/propagateTargets';
 
 vi.mock('@/contexts/useLanguage', () => ({
   useLanguage: () => ({
+    language: 'en',
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key} ${JSON.stringify(params)}` : key,
   }),
@@ -19,6 +20,7 @@ const target = (
 ): PropagateTarget => ({
   id,
   name: `${id}.tif`,
+  uploadedAt: null,
   imageIds: [id],
   isVideo: false,
   isSegmented: false,
@@ -127,22 +129,80 @@ describe('PropagateToImagesDialog', () => {
     const view = render(ui());
     fireEvent.click(box('free'));
     fireEvent.click(box('done'));
-    view.rerender(ui({ targets: TARGETS.map(t => ({ ...t })) }));
-    expect([isTicked('free'), isTicked('done')]).toEqual(['false', 'true']);
+    fireEvent.click(box('free2'));
+    fireEvent.click(box('free2'));
+    view.rerender(
+      ui({ targets: TARGETS.map(t => ({ ...t, isSegmented: true })) })
+    );
+    expect(['free', 'done', 'free2'].map(isTicked)).toEqual([
+      'false',
+      'true',
+      'true',
+    ]);
+  });
+
+  it('takes back the tick it gave when the image turns out to be segmented', () => {
+    const view = render(ui());
+    view.rerender(
+      ui({
+        targets: TARGETS.map(t =>
+          t.id === 'free' ? { ...t, isSegmented: true } : t
+        ),
+      })
+    );
+    expect([isTicked('free'), isTicked('free2')]).toEqual(['false', 'true']);
+  });
+
+  it('ticks nothing by itself that becomes available while it is open', () => {
+    const view = render(ui());
+    view.rerender(
+      ui({
+        targets: [
+          ...TARGETS.map(t => ({ ...t, blocked: null, isSegmented: false })),
+          target('new'),
+        ],
+      })
+    );
+    expect(['done', 'small', 'busy', 'new'].map(isTicked)).toEqual([
+      'false',
+      'false',
+      'false',
+      'false',
+    ]);
   });
 
   it('does not send one that went away or became busy since it was ticked', () => {
     const view = render(ui());
+    fireEvent.click(box('done'));
     view.rerender(
       ui({
         targets: TARGETS.filter(t => t.id !== 'free').map(t =>
-          t.id === 'movie' ? { ...t, blocked: 'busy' as const } : t
+          t.id === 'movie' || t.id === 'done'
+            ? { ...t, blocked: 'busy' as const }
+            : t
         ),
       })
     );
-    expect(isTicked('movie')).toBe('false');
+    expect([isTicked('movie'), isTicked('done')]).toEqual(['false', 'false']);
     fireEvent.click(confirm());
     expect(onConfirm).toHaveBeenLastCalledWith(['free2', 'stack']);
+  });
+
+  it('shows a name in full, and when it was uploaded if that tells two apart', () => {
+    const long = `${'field03_IRM_'.repeat(12)}t011.ome.tif`;
+    const uploadedAt = new Date(2026, 10, 30, 14, 5);
+    render(
+      ui({
+        targets: [
+          target('x', { name: long }),
+          target('y', { name: 'Pos0.tif', uploadedAt }),
+        ],
+      })
+    );
+    expect(screen.getByText(long).className).not.toMatch(/truncate/);
+    expect(screen.getByText('Pos0.tif').closest('li')!.textContent).toContain(
+      uploadedAt.toLocaleString('en')
+    );
   });
 
   it('starts over each time it is opened', () => {
@@ -158,6 +218,21 @@ describe('PropagateToImagesDialog', () => {
     screen.getByText(`${K}.empty`);
     expect((confirm() as HTMLButtonElement).disabled).toBe(true);
   });
+
+  // A control that disables itself drops the focus to the page, and from there
+  // the keys reach the editor: Delete deletes what is selected behind.
+  it.each(['selectAll', 'selectNone'])(
+    '%s keeps the focus in the dialog, however often it is used',
+    name => {
+      render(ui());
+      const button = screen.getByText(`${K}.${name}`);
+      button.focus();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+      expect(document.activeElement).toBe(button);
+    }
+  );
 
   it('keeps its keys from the editor behind it', () => {
     const seen = vi.fn();

@@ -66,6 +66,10 @@ export function mapGalleryImage(img: any): ProjectImage {
   };
 }
 
+/** The listing says 'completed' for what everything else calls 'segmented'. */
+const asListed = (status: ProjectImage['segmentationStatus']) =>
+  status === 'segmented' ? 'completed' : status;
+
 interface GalleryListing {
   images: ProjectImage[];
   channels: string[];
@@ -214,6 +218,7 @@ export const useProjectData = (
   /** Bumped by every image listing; a response that is not the latest is
    *  dropped, so a slow listing cannot overwrite a newer one. */
   const reloadGeneration = useRef(0);
+  const statusGeneration = useRef(0);
 
   useEffect(() => {
     // Forget the previous project's folder BEFORE fetching the next one.
@@ -481,6 +486,47 @@ export const useProjectData = (
     }
   }, [projectId]);
 
+  /**
+   * Read the listing again for the segmentation STATUS of its rows only. A row
+   * whose status did not change keeps its identity, and so does `exceptId`
+   * whatever its status: the editor's image on screen has its own reload, which
+   * asks before it replaces unsaved work. Rows new to the listing are added.
+   */
+  const refreshImageStatuses = useCallback(
+    async (exceptId?: string): Promise<void> => {
+      if (!projectId) return;
+      const generation = ++statusGeneration.current;
+      try {
+        const { images: fresh } = await fetchGallery(projectId);
+        if (
+          generation !== statusGeneration.current ||
+          lastFetchedProjectRef.current !== projectId
+        ) {
+          return;
+        }
+        setImages(prev => {
+          const byId = new Map(fresh.map(img => [img.id, img]));
+          const known = new Set(prev.map(img => img.id));
+          const next = prev.map(img => {
+            const status = byId.get(img.id)?.segmentationStatus;
+            return status &&
+              status !== asListed(img.segmentationStatus) &&
+              img.id !== exceptId
+              ? { ...img, segmentationStatus: status }
+              : img;
+          });
+          const added = fresh.filter(img => !known.has(img.id));
+          return added.length > 0 || next.some((img, i) => img !== prev[i])
+            ? [...next, ...added]
+            : prev;
+        });
+      } catch (error) {
+        logger.error('Failed to refresh image statuses', error);
+      }
+    },
+    [projectId]
+  );
+
   /** Swap in the preview URLs a `imagePreviewsUpdated` message carries.
    *  Rows it does not name keep their identity, so their cards do not
    *  re-render. */
@@ -532,6 +578,7 @@ export const useProjectData = (
     updateImages,
     refreshImageSegmentation,
     reloadImages,
+    refreshImageStatuses,
     applyPreviewUpdates,
   };
 };

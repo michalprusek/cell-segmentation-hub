@@ -73,9 +73,6 @@ interface CanvasPolygonProps {
   onPropagateSelected?: () => void;
   /** Propagate this microtubule, or the multi-selection, to other images. */
   onPropagateToImages?: (polygonId: string) => void;
-  /** This picture is known to have no other frame: a track is this one
-   *  microtubule, and the menu speaks of it as such. */
-  isOnlyFrame?: boolean;
   /** Bulk delete of the multi-selection (whole track / current frame) and
    *  whether any of it is tracked. Forwarded straight to the context menu. */
   onDeleteSelected?: () => void;
@@ -159,7 +156,6 @@ const CanvasPolygon = React.memo(
     multiSelectCount = 0,
     onPropagateSelected,
     onPropagateToImages,
-    isOnlyFrame = false,
     onDeleteSelected,
     onDeleteSelectedFromFrame,
     selectedHasTrack,
@@ -672,7 +668,7 @@ const CanvasPolygon = React.memo(
         }
         selectedHasTrack={selectedHasTrack}
         multiSelectCount={multiSelectCount}
-        trackId={isOnlyFrame ? undefined : polygon.trackId}
+        trackId={polygon.trackId}
         videoFrameCount={videoFrameCount}
         // The three type props are NOT gated on `isPolyline`: a microcapsule
         // is a closed polygon and its type decides whether it is measured.
@@ -989,7 +985,6 @@ const CanvasPolygon = React.memo(
       prevProps.multiSelectCount === nextProps.multiSelectCount &&
       prevProps.onPropagateSelected === nextProps.onPropagateSelected &&
       prevProps.onPropagateToImages === nextProps.onPropagateToImages &&
-      prevProps.isOnlyFrame === nextProps.isOnlyFrame &&
       prevProps.onDeleteSelected === nextProps.onDeleteSelected &&
       prevProps.onDeleteSelectedFromFrame ===
         nextProps.onDeleteSelectedFromFrame &&

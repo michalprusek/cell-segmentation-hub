@@ -11,6 +11,9 @@ export interface PropagateTarget {
   /** Something is segmented there already; propagated microtubules are added
    *  beside it. */
   isSegmented: boolean;
+  /** When it was uploaded: what tells two files of the same name apart. Null
+   *  when the name is the only one of its kind. */
+  uploadedAt: Date | null;
   /** Why it cannot be chosen: other dimensions than the source (the coordinates
    *  would mean another place), or a segmentation is on its way (its result
    *  would replace what is written). The server refuses both as well. */
@@ -63,15 +66,24 @@ export function listPropagateTargets(
     return {
       id,
       name: isVideo ? rows[0].name.replace(FRAME_SUFFIX, '') : rows[0].name,
+      uploadedAt: rows[0].createdAt,
       imageIds: rows.map(row => row.id),
       isVideo,
       isSegmented: rows.some(isSegmented),
       blocked: !sameSize ? 'size' : rows.some(isBusy) ? 'busy' : null,
     };
   });
-  return targets.sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true })
-  );
+  const named = new Map<string, number>();
+  for (const { name } of targets) named.set(name, (named.get(name) ?? 0) + 1);
+  return targets
+    .sort(
+      (a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+        Number(a.uploadedAt) - Number(b.uploadedAt)
+    )
+    .map(target =>
+      named.get(target.name) === 1 ? { ...target, uploadedAt: null } : target
+    );
 }
 
 /** What is chosen to begin with: everything that can take the microtubules and
