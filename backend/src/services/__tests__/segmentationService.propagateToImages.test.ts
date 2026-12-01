@@ -507,6 +507,43 @@ describe('propagateTracksToImages', () => {
       expect(JSON.stringify(segs)).toBe(before);
     });
 
+    it('are known by the track alone', async () => {
+      const before = JSON.stringify(segs);
+      const res = await back(['vid'], ['mt_gone', 'track_a']);
+      expect(res[0]!.outcome).toBe('original');
+      expect(JSON.stringify(segs)).toBe(before);
+    });
+
+    it('are known by one frame, whichever it is', async () => {
+      segs.find(s => s.imageId === 'v0')!.polygons = JSON.stringify([other]);
+      const before = JSON.stringify(segs);
+      const res = await back(['vid'], ['mt_v1']);
+      expect(res[0]!.outcome).toBe('original');
+      expect(JSON.stringify(segs)).toBe(before);
+    });
+
+    // A copy in between is a copy, although what is propagated goes by its id.
+    it('are not what is only a copy itself: that follows', async () => {
+      await service.propagateTracksToImages('a', ['b'], [MT_A], 'user');
+      const copyInB = polygonsOf('b')[0]!;
+      const shape = [{ x: 0, y: 0 }, { x: 9, y: 9 }];
+      await service.propagateTracksToImages(
+        'a',
+        ['b'],
+        [
+          {
+            ...MT_A,
+            keys: ['mt_a', 'track_a', copyInB.instanceId as string, 'mt_next'],
+            points: shape,
+          },
+        ],
+        'user'
+      );
+      expect(polygonsOf('b')).toMatchObject([
+        { id: copyInB.id, instanceId: copyInB.instanceId, points: shape },
+      ]);
+    });
+
     it('take the others, and say that one was left alone', async () => {
       const res = await back(['vid'], ['mt_v0', 'track_a'], [MT_B]);
       expect(res).toEqual([
@@ -719,10 +756,6 @@ describe('propagateTracksToImages', () => {
 
   describe('refuses before anything is written', () => {
     it.each<[string, string[], () => void]>([
-      ['an image of another project', ['a', 'x'], () => {
-        images.push(image('x', { projectId: 'p2' }));
-      }],
-      ['an image that does not exist', ['a', 'nope'], () => {}],
       ['a single frame of a video', ['a', 'v0'], () => {}],
       ['the source itself', ['a', 'src'], () => {}],
       ['the video the source is a frame of', ['a', 'vid'], () => {
@@ -733,6 +766,22 @@ describe('propagateTracksToImages', () => {
       await expect(run(targetIds)).rejects.toBeInstanceOf(PropagateTargetError);
       expect(segs.map(s => s.imageId)).toEqual(['src']);
       expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['one key', ['mt_a']],
+      ['one of several', ['mt_z', 'track_a']],
+    ])('two microtubules known by the same id: %s', async (_name, keys) => {
+      await expect(
+        run(['a'], [MT_A, MT_B, { ...MT_B, keys }])
+      ).rejects.toBeInstanceOf(PropagateTargetError);
+      expect(db.image.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a microtubule that names one id twice is no such case', async () => {
+      const res = await run(['a'], [{ ...MT_A, keys: ['mt_a', 'mt_a'] }]);
+      expect(res[0]!.outcome).toBe('changed');
+      expect(copiesIn('a')).toEqual([['mt_a']]);
     });
 
     it('a source the user cannot reach', async () => {
@@ -751,6 +800,19 @@ describe('propagateTracksToImages', () => {
       );
       expect(db.image.findMany).not.toHaveBeenCalled();
     });
+  });
+
+  // Deleted since it was listed, most likely.
+  it('a target that is not in the project concerns nobody else', async () => {
+    images.push(image('x', { projectId: 'p2' }));
+    expect(await run(['nope', 'a', 'x', 'b'])).toEqual([
+      result('nope', { outcome: 'missing', imageIds: [] }),
+      result('a'),
+      result('x', { outcome: 'missing', imageIds: [] }),
+      result('b'),
+    ]);
+    expect(segs.some(s => s.imageId === 'x')).toBe(false);
+    expect(statusOf('x')).toBe('no_segmentation');
   });
 
   it('names a target once however often it was sent', async () => {

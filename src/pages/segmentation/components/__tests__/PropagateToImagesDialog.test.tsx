@@ -89,7 +89,9 @@ describe('PropagateToImagesDialog', () => {
       ['small', 'otherSize'],
       ['busy', 'busy'],
     ]) {
-      expect((box(id) as HTMLButtonElement).disabled).toBe(true);
+      expect(box(id).getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(box(id));
+      expect(isTicked(id)).toBe('false');
       expect(box(id).closest('li')!.textContent).toContain(`${K}.${why}`);
     }
     expect(box('done').closest('li')!.textContent).toContain(`${K}.segmented`);
@@ -217,6 +219,16 @@ describe('PropagateToImagesDialog', () => {
     render(ui({ targets: [] }));
     screen.getByText(`${K}.empty`);
     expect((confirm() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a row that is blocked while it has the focus keeps it', () => {
+    const view = render(ui());
+    box('free').focus();
+    view.rerender(
+      ui({ targets: TARGETS.map(t => ({ ...t, blocked: 'busy' as const })) })
+    );
+    expect(document.activeElement).toBe(box('free'));
+    expect((box('free') as HTMLButtonElement).disabled).toBe(false);
   });
 
   // A control that disables itself drops the focus to the page, and from there

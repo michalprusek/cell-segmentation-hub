@@ -10,7 +10,7 @@ import React, {
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth, useLanguage, useModel } from '@/contexts/exports';
-import { useProjectData } from '@/hooks/useProjectData';
+import { fetchGallery, useProjectData } from '@/hooks/useProjectData';
 import { useProjectModel } from '@/hooks/useProjectModel';
 import { modelMergesChannels } from '@/lib/models/modelRegistry';
 import { sortImagesBySettings } from '@/hooks/useImageFilter';
@@ -121,7 +121,6 @@ const SegmentationEditor = () => {
     loading: projectLoading,
     refreshImageSegmentation,
     updateImages,
-    refreshImageStatuses,
     // useProjectData always fetches metadata only (lod: 'low') and loads
     // segmentation geometry on demand — there is no fetch-all path to disable,
     // so no options arg is passed. Adjacent-frame prefetch is handled separately.
@@ -2658,6 +2657,10 @@ const SegmentationEditor = () => {
   // "Propagate to other images": the counterpart of the two above for a field
   // that was uploaded file by file, where no frame follows.
   const saveCanvas = useCallback(() => editorRef.current.handleSave(), []);
+  const updateEditorPolygons = useCallback(
+    (polygons: Polygon[]) => editorRef.current.updatePolygons(polygons),
+    []
+  );
   // The images hold the copies now: what is cached of them is stale, and the
   // loader reads an image only where the listing says there is something.
   const handleCopiedTo = useCallback(
@@ -2677,24 +2680,12 @@ const SegmentationEditor = () => {
     },
     [evictVideoFrameSegmentationCaches, updateImages, checkFrameOnScreen]
   );
-  // They may or may not. The cache goes either way; what they hold is asked.
-  const handleMaybeCopiedTo = useCallback(
-    (imageIds: string[]) => {
-      evictVideoFrameSegmentationCaches(imageIds);
-      void refreshImageStatuses(currentImageIdRef.current);
-      const shown = currentImageIdRef.current;
-      if (shown && imageIds.includes(shown)) void checkFrameOnScreen();
-    },
-    [
-      evictVideoFrameSegmentationCaches,
-      refreshImageStatuses,
-      checkFrameOnScreen,
-    ]
-  );
-  // What the dialog offers is as old as the listing, which the editor reads once.
-  const refreshListing = useCallback(
-    () => void refreshImageStatuses(currentImageIdRef.current),
-    [refreshImageStatuses]
+  // What the dialog offers. Its own copy: the loader goes by the editor's rows,
+  // and a status read before a write, or of a run that is under way, would have it
+  // show an empty canvas.
+  const readListing = useCallback(
+    async () => (projectId ? (await fetchGallery(projectId)).images : []),
+    [projectId]
   );
   const propagateToImages = usePropagateToImages({
     imageId,
@@ -2702,11 +2693,11 @@ const SegmentationEditor = () => {
     images: projectImages,
     selectedPolygonIdsRef,
     getPolygons: getEditorPolygons,
+    updatePolygons: updateEditorPolygons,
     save: saveCanvas,
     getVisit: readFrameVisit,
-    refreshListing,
+    readListing,
     onCopied: handleCopiedTo,
-    onMaybeCopied: handleMaybeCopiedTo,
   });
 
   // ─────────────── End cross-frame track operations ───────────────

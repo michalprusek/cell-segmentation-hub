@@ -295,6 +295,7 @@ export interface PropagateTargetResult {
    * - `segmented`: the caller took it for empty, and it is not any more
    * - `size_differs`: not the source's width and height, so the coordinates
    *   mean another place there (also when either size is unknown)
+   * - `missing`: not (or no longer) an image of the source's project
    * - `busy`: a segmentation is waiting or running; its result would replace
    *   what was written
    * - `unreadable`: its stored polygons cannot be parsed
@@ -309,6 +310,7 @@ export interface PropagateTargetResult {
     | 'original'
     | 'segmented'
     | 'size_differs'
+    | 'missing'
     | 'busy'
     | 'unreadable'
     | 'conflict'
@@ -322,8 +324,8 @@ export interface PropagateTargetResult {
   skippedOriginals: number;
 }
 
-/** A propagate to other images named a target it cannot have: not in the
- *  project, a single frame of a video, or the source itself. */
+/** A propagate to other images that makes no sense as asked: a target that is a
+ *  single frame or the source itself, or two microtubules known by one id. */
 export class PropagateTargetError extends Error {
   constructor(message: string) {
     super(message);
@@ -665,6 +667,17 @@ function stampTracks(
 /** A copy remembers the latest of the ids it is known by. A re-tracked source
  *  adds one each time; the request carries at most 64. */
 const MAX_COPY_KEYS = 60;
+
+const nothingCopied = (
+  targetId: string,
+  outcome: PropagateTargetResult['outcome']
+): PropagateTargetResult => ({
+  targetId,
+  outcome,
+  imageIds: [],
+  skippedFrames: 0,
+  skippedOriginals: 0,
+});
 
 /** The ids a copy gets in one target, the same on every frame of a video. */
 interface CopyIdentity {
@@ -3946,8 +3959,9 @@ export class SegmentationService {
    * @param emptyTargetIds targets the caller believes hold no segmentation. One
    *   that does by now is left alone (`segmented`).
    * @throws {VideoAccessError} if the source image is not found / not owned.
-   * @throws {PropagateTargetError} if a target is not another image of the
-   *   project — before anything is written.
+   * @throws {PropagateTargetError} if a target is a single frame or the source,
+   *   or if two polylines share a key (the second would replace the first) —
+   *   before anything is written.
    */
   async propagateTracksToImages(
     sourceImageId: string,
@@ -3961,6 +3975,14 @@ export class SegmentationService {
       throw new VideoAccessError('Image not found or no access');
     }
     assertPropagatable(polylines);
+    const taken = new Set<string>();
+    for (const { keys } of polylines) {
+      const own = new Set(keys);
+      if ([...own].some(key => taken.has(key))) {
+        throw new PropagateTargetError('Two polylines share a key');
+      }
+      own.forEach(key => taken.add(key));
+    }
 
     // By value: the caller's letter case is not the stored one.
     const ids = [...new Set(targetIds.map(id => id.toLowerCase()))];
@@ -3970,24 +3992,25 @@ export class SegmentationService {
       select: { id: true, isVideoContainer: true, parentVideoId: true },
     });
     const byId = new Map(rows.map(row => [row.id, row]));
-    const targets = ids.map(id => {
-      const row = byId.get(id);
-      if (!row) {
-        throw new PropagateTargetError(`Image ${id} is not in this project`);
-      }
+    for (const row of rows) {
       if (row.parentVideoId) {
         throw new PropagateTargetError(
-          `Image ${id} is a frame; name its video instead`
+          `Image ${row.id} is a frame; name its video instead`
         );
       }
       if (row.id === source.id || row.id === source.parentVideoId) {
         throw new PropagateTargetError('The source cannot be its own target');
       }
-      return row;
-    });
+    }
 
     const results: PropagateTargetResult[] = [];
-    for (const target of targets) {
+    for (const id of ids) {
+      const target = byId.get(id);
+      if (!target) {
+        // Deleted since it was listed, most likely: no reason to fail the others.
+        results.push(nothingCopied(id, 'missing'));
+        continue;
+      }
       const write = (): Promise<PropagateTargetResult> =>
         this.copyToTarget(source, target, polylines, empty.has(target.id));
       // In turn with the saves of that video, see `updateSegmentationResults`.
@@ -4019,15 +4042,6 @@ export class SegmentationService {
     polylines: CopiedPolyline[],
     mustBeEmpty: boolean
   ): Promise<PropagateTargetResult> {
-    const nothing = (
-      outcome: PropagateTargetResult['outcome']
-    ): PropagateTargetResult => ({
-      targetId: target.id,
-      outcome,
-      imageIds: [],
-      skippedFrames: 0,
-      skippedOriginals: 0,
-    });
     for (let attempt = 0; attempt < MAX_PROPAGATE_ATTEMPTS; attempt++) {
       try {
         return await this.writeCopies(source, target, polylines, mustBeEmpty);
@@ -4039,7 +4053,7 @@ export class SegmentationService {
             'SegmentationService',
             { targetId: target.id }
           );
-          return nothing('failed');
+          return nothingCopied(target.id, 'failed');
         }
         logger.info(
           'A propagate target changed while it was being written',
@@ -4048,7 +4062,7 @@ export class SegmentationService {
         );
       }
     }
-    return nothing('conflict');
+    return nothingCopied(target.id, 'conflict');
   }
 
   private async writeCopies(
@@ -4074,11 +4088,7 @@ export class SegmentationService {
       outcome: PropagateTargetResult['outcome'],
       over: Partial<PropagateTargetResult> = {}
     ): PropagateTargetResult => ({
-      targetId: target.id,
-      outcome,
-      imageIds: [],
-      skippedFrames: 0,
-      skippedOriginals: 0,
+      ...nothingCopied(target.id, outcome),
       ...over,
     });
 

@@ -195,6 +195,7 @@ const PROPAGATE_OUTCOMES = [
   'original',
   'segmented',
   'size_differs',
+  'missing',
   'busy',
   'unreadable',
   'conflict',

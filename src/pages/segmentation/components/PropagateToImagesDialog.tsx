@@ -74,7 +74,7 @@ const PropagateToImagesDialog = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="sm:max-w-lg"
+        className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
         // The editor's shortcuts listen on the window; a key pressed in here
         // must not step the frame or delete a polygon behind the dialog.
         onKeyDown={event => event.stopPropagation()}
@@ -127,12 +127,18 @@ const PropagateToImagesDialog = ({
                   <li key={target.id} className="flex items-start gap-2">
                     <Checkbox
                       id={inputId}
-                      className="mt-0.5"
-                      checked={isPicked(target)}
-                      disabled={!!target.blocked}
-                      onCheckedChange={checked =>
-                        toggle(target.id, checked === true)
+                      // Not `disabled`: a refresh of the listing can block the
+                      // row that has the focus, and the browser would drop it to
+                      // the page, with the keys going to the editor behind.
+                      className={
+                        target.blocked ? 'mt-0.5 opacity-50' : 'mt-0.5'
                       }
+                      aria-disabled={!!target.blocked}
+                      checked={isPicked(target)}
+                      onCheckedChange={checked => {
+                        if (!target.blocked)
+                          toggle(target.id, checked === true);
+                      }}
                     />
                     <label
                       htmlFor={inputId}

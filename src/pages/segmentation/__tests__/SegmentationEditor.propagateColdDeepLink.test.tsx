@@ -97,8 +97,11 @@ const mockProjectData = vi.hoisted(() => ({
   loading: false,
   refreshImageSegmentation: vi.fn(),
   updateImages: vi.fn(),
-  refreshImageStatuses: vi.fn(async () => {}),
 }));
+/** The listing as the server gives it now; on its way unless a test says. */
+const mockFetchGallery = vi.hoisted(() =>
+  vi.fn((_projectId: string) => new Promise<{ images: any[] }>(() => {}))
+);
 
 /** Video stub. `container: null` is the cold-deep-link state under test. */
 const mockVideo = vi.hoisted(() => ({
@@ -189,6 +192,7 @@ vi.mock('@/contexts/exports', () => ({
 
 vi.mock('@/hooks/useProjectData', () => ({
   useProjectData: () => mockProjectData,
+  fetchGallery: mockFetchGallery,
 }));
 
 vi.mock('@/hooks/useImageFilter', () => ({
@@ -242,9 +246,23 @@ const reloads = vi.hoisted(() => ({
   asked: [] as string[],
 }));
 const stableCleanup = vi.hoisted(() => vi.fn());
+/** What a reload that has landed is handed to. */
+const reloaded = vi.hoisted(() => ({
+  current: (
+    _polygons: unknown[],
+    _version: string,
+    _imageId: string
+  ): void => {},
+}));
 vi.mock('../hooks/useSegmentationReload', () => ({
-  useSegmentationReload: ({ imageId }: { imageId: string }) => ({
-    isReloading: false,
+  useSegmentationReload: ({
+    imageId,
+    onPolygonsLoaded,
+  }: {
+    imageId: string;
+    onPolygonsLoaded: typeof reloaded.current;
+  }) => ({
+    isReloading: ((reloaded.current = onPolygonsLoaded), false),
     reloadSegmentation: (reloads.of[imageId] ??= async () => {
       reloads.asked.push(imageId);
       return true;
@@ -363,6 +381,8 @@ vi.mock('../components/canvas/FrameLoadingGate', () => ({
 // SegmentationEditorLayout -> CanvasPolygon -> PolygonContextMenu. Stub the
 // leaf to plain buttons so the orchestrator's callbacks are reachable; the
 // layout's real wiring (which callback is handed to which prop) still runs.
+/** The handler the polygons on the canvas were last given. */
+const offered = vi.hoisted(() => ({ toImages: undefined as unknown }));
 vi.mock('../components/canvas/CanvasPolygon', () => ({
   default: ({
     polygon,
@@ -388,15 +408,18 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     <g
       data-testid={`polygon-${polygon.id}`}
       data-selected={multiSelectCount}
-      data-offers={[
-        onPropagateTrack && 'forward',
-        onPropagateSelected && 'forward-selected',
-        onPropagateToImages && 'images',
-        onDeletePolygonFromFrame && 'delete-frame',
-        onDeleteSelectedFromFrame && 'delete-selected-frame',
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      data-offers={
+        ((offered.toImages = onPropagateToImages),
+        [
+          onPropagateTrack && 'forward',
+          onPropagateSelected && 'forward-selected',
+          onPropagateToImages && 'images',
+          onDeletePolygonFromFrame && 'delete-frame',
+          onDeleteSelectedFromFrame && 'delete-selected-frame',
+        ]
+          .filter(Boolean)
+          .join(' '))
+      }
     >
       <text
         data-testid={`propagate-images-${polygon.id}`}
@@ -1824,11 +1847,7 @@ describe('propagate to other images', () => {
     renderEditor();
     fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
     expect(mockEditor.handleSave).not.toHaveBeenCalled();
-    // The listing is as old as the editor: its statuses are read again, but not
-    // that of the image on screen, which has its own reload.
-    expect(mockProjectData.refreshImageStatuses.mock.calls).toEqual([
-      ['img-1'],
-    ]);
+    expect(mockFetchGallery.mock.calls).toEqual([['proj-1']]);
     fireEvent.click(screen.getByTestId('propagate-to-images-confirm'));
     await drain();
 
@@ -1850,7 +1869,7 @@ describe('propagate to other images', () => {
     expect(mockEditor.handleSave.mock.invocationCallOrder[0]).toBeLessThan(
       mockApiClient.propagateTracksToImages.mock.invocationCallOrder[0]
     );
-    // Nothing on this picture changes: the copies have ids of their own.
+    // Nothing on this picture changes: it has an id to be found by.
     expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
     const { toast } = await import('sonner');
     expect(toast.success).toHaveBeenCalledWith(
@@ -1896,24 +1915,124 @@ describe('propagate to other images', () => {
       expect(reloads.asked).toEqual([]);
     });
 
-    it('is asked of the server when there was no answer, not assumed', async () => {
+    it('when there was no answer, the loader is to ask the server', async () => {
       mockApiClient.propagateTracksToImages.mockRejectedValue(
         new Error('gone')
       );
-      mockProjectData.refreshImageStatuses.mockClear();
       await propagate();
       expect(cached()).toEqual([true, false, false]);
-      expect(listed()).toEqual([
-        'completed',
-        'no_segmentation',
-        'no_segmentation',
-      ]);
-      // Once when the dialog opened, once now.
-      expect(mockProjectData.refreshImageStatuses.mock.calls).toEqual([
-        ['img-1'],
-        ['img-1'],
-      ]);
+      expect(listed()).toEqual(['completed', 'segmented', 'segmented']);
     });
+
+    // A status read before a write, or of a run under way, would leave an image
+    // the editor can show with an empty canvas.
+    it('is never taken from the listing that is read for the dialog', async () => {
+      mockFetchGallery.mockResolvedValueOnce({
+        images: [
+          picture('img-1', { segmentationStatus: 'processing' }),
+          picture('img-2', { segmentationStatus: 'queued' }),
+        ],
+      });
+      fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+      await act(async () => {});
+      expect(mockProjectData.updateImages).not.toHaveBeenCalled();
+      expect(cached()).toEqual([true, true, true]);
+    });
+  });
+
+  it('offers what the listing says now', async () => {
+    mockFetchGallery.mockResolvedValueOnce({
+      images: [picture('img-1'), picture('img-9')],
+    });
+    setPolygons(line());
+    renderEditor();
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    screen.getByText('img-2.tif');
+    await act(async () => {});
+    expect(screen.queryByText('img-2.tif')).toBeNull();
+    screen.getByText('img-9.tif');
+  });
+
+  it('propagates the whole selection, as it is on the canvas by then', async () => {
+    const both = [
+      polyline({ id: 'poly-1', instanceId: 'mt_1' }),
+      polyline({ id: 'poly-2', instanceId: 'mt_2' }),
+    ];
+    setPolygons(both);
+    renderEditor();
+    fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+    fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    mockEditor.getPolygons.mockReturnValue([
+      { ...both[0], name: 'renamed since' },
+      both[1],
+    ] as never[]);
+    await propagate();
+    expect(
+      mockApiClient.propagateTracksToImages.mock.calls[0][2]
+    ).toMatchObject([
+      { keys: ['mt_1'], name: 'renamed since' },
+      { keys: ['mt_2'] },
+    ]);
+  });
+
+  it('gives a microtubule without an id one, on the canvas, before the save', async () => {
+    setPolygons([polyline()]);
+    renderEditor();
+    await propagate();
+    const [[updated]] = mockEditor.updatePolygons.mock.calls;
+    const { keys } = mockApiClient.propagateTracksToImages.mock.calls[0][2][0];
+    expect(updated).toMatchObject([{ id: 'poly-1', instanceId: keys[0] }]);
+    expect(mockEditor.updatePolygons.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEditor.handleSave.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('goes by the image on screen, wherever it is in the listing', async () => {
+    mockProjectData.images = [
+      picture('img-0', { width: 1 }),
+      picture('img-2', { width: 1 }),
+      picture('img-1'),
+      picture('img-3'),
+    ];
+    setPolygons(line());
+    renderEditor();
+    await propagate();
+    expect(
+      mockApiClient.propagateTracksToImages.mock.calls[0].slice(0, 2)
+    ).toEqual(['img-1', ['img-3']]);
+  });
+
+  it('is not carried out on what was loaded behind the dialog', async () => {
+    setPolygons(line());
+    renderEditor();
+    fireEvent.click(screen.getByTestId('propagate-images-poly-1'));
+    // The same frame, read again: the ids may name other microtubules now.
+    act(() => reloaded.current([polyline({ id: 'x' })], 'B1', 'img-1'));
+    fireEvent.click(screen.getByTestId('propagate-to-images-confirm'));
+    await drain();
+    expect(mockApiClient.propagateTracksToImages).not.toHaveBeenCalled();
+    const { toast } = await import('sonner');
+    expect(toast.error).toHaveBeenCalledWith(
+      'segmentation.propagateToImages.failed'
+    );
+  });
+
+  // It is handed to every polygon on the canvas, which re-renders when it changes.
+  it('is one and the same handler from render to render', () => {
+    setPolygons(line());
+    const client = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const before = offered.toImages;
+    expect(before).toEqual(expect.any(Function));
+    view.rerender(tree());
+    expect(offered.toImages).toBe(before);
   });
 
   it.each([

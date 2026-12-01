@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger';
 import { useLanguage } from '@/contexts/useLanguage';
 import type { Polygon } from '@/lib/segmentation';
 import type { ProjectImage } from '@/types';
+import { mintTrackId } from '../utils/mintTrackId';
 import { resolveTargetPolygonIds } from '../utils/mtTypeTargets';
 import { listPropagateTargets } from '../utils/propagateTargets';
 import { savePending } from './useSaveQueue';
@@ -13,42 +14,55 @@ export interface UsePropagateToImagesParams {
   imageId: string | undefined;
   /** The picture or frame open in the editor. */
   source: ProjectImage | undefined;
-  /** Every picture and frame of the project. */
+  /** Every picture and frame of the project, as the editor knows them. */
   images: readonly ProjectImage[];
   /** The multi-selection, read when the menu item is clicked. */
   selectedPolygonIdsRef: React.MutableRefObject<ReadonlySet<string>>;
   /** Reads the CURRENT polygons (an `editorRef` read, never a render snapshot). */
   getPolygons: () => Polygon[];
+  updatePolygons: (polygons: Polygon[]) => void;
   /** Stores the canvas as it is now; `true` only when it is known to be stored. */
   save: () => Promise<boolean>;
   /** The editor's frame-visit counter. */
   getVisit: () => number;
-  /** The listing is read once per editor; what the dialog offers goes by it. */
-  refreshListing: () => void;
-  /** These images hold the copies now. */
+  /** The project's images as the server lists them NOW. The editor reads its own
+   *  list once, when it opens. */
+  readListing: () => Promise<ProjectImage[]>;
+  /** These images hold the copies now, or may: the server is to be asked. */
   onCopied: (imageIds: string[]) => void;
-  /** No answer: these may hold the copies, or not. */
-  onMaybeCopied: (imageIds: string[]) => void;
 }
+
+const isMicrotubule = (polygon: Polygon): boolean =>
+  polygon.geometry === 'polyline' && polygon.points.length >= 2;
 
 /**
  * What a microtubule is known by, for a later propagate to find its copies: its
  * own ids and, when it is a copy itself, those of what it is a copy of.
  * `instanceId` is random and nothing renames it; `trackId` joins the frames of a
  * video until the next tracker pass. Either one is enough.
+ *
+ * Not an id that another one in the picture has as well, or that was not made for
+ * a microtubule: what was drawn by hand before 2026-07-10 is called 'sperm_1',
+ * all of it.
  */
-const keysOf = (polygon: Polygon): string[] => [
-  ...new Set(
-    [...(polygon.copyOf ?? []), polygon.instanceId, polygon.trackId].filter(
-      (key): key is string => !!key
-    )
-  ),
-];
-
-const isPropagatable = (polygon: Polygon): boolean =>
-  polygon.geometry === 'polyline' &&
-  polygon.points.length >= 2 &&
-  keysOf(polygon).length > 0;
+function keysOf(polygon: Polygon, all: readonly Polygon[]): string[] {
+  const own = [
+    polygon.instanceId?.startsWith('mt_') ? polygon.instanceId : undefined,
+    polygon.trackId,
+  ];
+  const keys = [...(polygon.copyOf ?? []), ...own].filter(
+    (key): key is string =>
+      !!key &&
+      !all.some(
+        other =>
+          other !== polygon &&
+          (other.instanceId === key ||
+            other.trackId === key ||
+            other.copyOf?.includes(key))
+      )
+  );
+  return [...new Set(keys)];
+}
 
 /** Every microtubule asked for is there (all frames of a video). */
 const isComplete = (result: PropagateTargetResult): boolean =>
@@ -66,11 +80,11 @@ export function usePropagateToImages({
   images,
   selectedPolygonIdsRef,
   getPolygons,
+  updatePolygons,
   save,
   getVisit,
-  refreshListing,
+  readListing,
   onCopied,
-  onMaybeCopied,
 }: UsePropagateToImagesParams) {
   const { t } = useLanguage();
   /** What the dialog is about: polygon ids, and the visit they belong to. Kept
@@ -85,9 +99,30 @@ export function usePropagateToImages({
   // Asked about the frame it was opened on.
   useLayoutEffect(() => setOpen(false), [imageId]);
 
+  // The listing as it was read for the open dialog; none while it is on its way.
+  const [listing, setListing] = useState<ProjectImage[] | null>(null);
+  const listingRound = useRef(0);
+  const refreshListing = useCallback(async () => {
+    const round = ++listingRound.current;
+    setListing(null);
+    try {
+      const fresh = await readListing();
+      if (round === listingRound.current) setListing(fresh);
+    } catch (error) {
+      // What the editor knows is offered; the server refuses what is not so.
+      logger.error('Failed to list the images to propagate to', error);
+    }
+  }, [readListing]);
+  /** Images that turned out to hold something although their status says they
+   *  do not (a re-segmentation that failed leaves the polygons). */
+  const [found, setFound] = useState<ReadonlySet<string>>(new Set());
+
   const targets = useMemo(
-    () => listPropagateTargets(images, source),
-    [images, source]
+    () =>
+      listPropagateTargets(listing ?? images, source).map(target =>
+        found.has(target.id) ? { ...target, isSegmented: true } : target
+      ),
+    [listing, images, source, found]
   );
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
@@ -99,7 +134,7 @@ export function usePropagateToImages({
         selectedPolygonIdsRef.current
       );
       const polygonIds = getPolygons()
-        .filter(p => ids.has(p.id) && isPropagatable(p))
+        .filter(p => ids.has(p.id) && isMicrotubule(p))
         .map(p => p.id);
       if (polygonIds.length === 0) {
         toast.error(t('segmentation.propagateToImages.failed'));
@@ -107,33 +142,49 @@ export function usePropagateToImages({
       }
       setAsked({ polygonIds, visit: getVisit() });
       setOpen(true);
-      refreshListing();
+      void refreshListing();
     },
     [selectedPolygonIdsRef, getPolygons, getVisit, refreshListing, t]
   );
 
+  /** The microtubules as they are on the canvas, each with something to find its
+   *  copies by: one that has nothing of its own gets an id first (and the save
+   *  stores it). */
+  const readSources = useCallback(
+    (polygonIds: readonly string[]): Polygon[] => {
+      const onCanvas = getPolygons();
+      const named = onCanvas.map(p =>
+        polygonIds.includes(p.id) &&
+        isMicrotubule(p) &&
+        keysOf(p, onCanvas).length === 0
+          ? { ...p, instanceId: mintTrackId() }
+          : p
+      );
+      if (named.some((p, i) => p !== onCanvas[i])) updatePolygons(named);
+      return named.filter(p => polygonIds.includes(p.id) && isMicrotubule(p));
+    },
+    [getPolygons, updatePolygons]
+  );
+
   const propagate = useCallback(
     async (polygonIds: string[], targetIds: string[]) => {
-      const onCanvas = getPolygons();
-      // What the user confirmed: an edit made while the save runs is not part
-      // of it.
-      const polylines = polygonIds.flatMap(id => {
-        const polygon = onCanvas.find(p => p.id === id);
-        return polygon && isPropagatable(polygon)
-          ? [
-              {
-                keys: keysOf(polygon),
-                name: polygon.name ?? null,
-                mtType: polygon.mtType ?? null,
-                points: polygon.points.map(p => ({ x: p.x, y: p.y })),
-              },
-            ]
-          : [];
-      });
-      if (polylines.length === 0) {
+      const sources = readSources(polygonIds);
+      if (sources.length === 0) {
         toast.error(t('segmentation.propagateToImages.failed'));
         return;
       }
+      // What the user confirmed, and on what they confirmed it: an edit made, or
+      // a listing read, while the save runs is not part of it.
+      const everything = [
+        ...getPolygons().filter(p => !sources.some(src => src.id === p.id)),
+        ...sources,
+      ];
+      const polylines = sources.map(polygon => ({
+        keys: keysOf(polygon, everything),
+        name: polygon.name ?? null,
+        mtType: polygon.mtType ?? null,
+        points: polygon.points.map(p => ({ x: p.x, y: p.y })),
+      }));
       const chosen = new Map(
         targetsRef.current
           .filter(target => targetIds.includes(target.id))
@@ -164,9 +215,7 @@ export function usePropagateToImages({
         // or failed on the server, may have written some of them. (The client
         // sends one again by itself: a refusal can be of the second attempt.)
         if (status !== 400) {
-          onMaybeCopied(
-            [...chosen.values()].flatMap(target => target.imageIds)
-          );
+          onCopied([...chosen.values()].flatMap(target => target.imageIds));
         }
         toast.error(t('segmentation.propagateToImages.failed'));
         return;
@@ -174,8 +223,9 @@ export function usePropagateToImages({
 
       const holding = results.flatMap(result => result.imageIds);
       if (holding.length > 0) onCopied(holding);
-      if (results.some(result => result.outcome === 'segmented')) {
-        refreshListing();
+      const taken = results.filter(result => result.outcome === 'segmented');
+      if (taken.length > 0) {
+        setFound(prev => new Set([...prev, ...taken.map(r => r.targetId)]));
       }
       const left = results.filter(result => !isComplete(result));
       const changed = results.filter(r => r.outcome === 'changed').length;
@@ -208,7 +258,7 @@ export function usePropagateToImages({
         );
       }
     },
-    [imageId, getPolygons, save, refreshListing, onCopied, onMaybeCopied, t]
+    [imageId, getPolygons, readSources, save, onCopied, t]
   );
 
   const onOpenChange = useCallback((next: boolean) => {
@@ -234,9 +284,14 @@ export function usePropagateToImages({
     [asked, getVisit, propagate, t]
   );
 
+  const hasTargets = useMemo(
+    () => listPropagateTargets(images, source).length > 0,
+    [images, source]
+  );
+
   return {
     /** Whether there is any other image to propagate to. */
-    hasTargets: targets.length > 0,
+    hasTargets,
     request,
     dialog: {
       open,
