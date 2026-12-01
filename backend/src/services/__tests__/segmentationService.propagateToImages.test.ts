@@ -491,6 +491,31 @@ describe('propagateTracksToImages', () => {
         expect(copy!.trackId).not.toBe(joined.trackId);
       });
 
+      it('the same one on every frame that lacks the copy, taken or not', async () => {
+        images.push(
+          image('v2', { parentVideoId: 'vid', frameIndex: 2 }),
+          image('v3', { parentVideoId: 'vid', frameIndex: 3 })
+        );
+        await run(['vid'], [MT_A]);
+        const joined = native();
+        const set = (id: string, polygons: unknown[]) => {
+          segs.find(s => s.imageId === id)!.polygons = JSON.stringify(polygons);
+        };
+        set('v1', [joined]);
+        set('v2', [joined]);
+        set('v3', []);
+        await run(['vid'], [MT_A]);
+        const copies = ['v1', 'v2', 'v3'].map(
+          id => polygonsOf(id).find(p => p.copyOf)!
+        );
+        expect(new Set(copies.map(p => p.trackId)).size).toBe(1);
+        expect(copies[0]!.trackId).not.toBe(joined.trackId);
+        // ... which is theirs alone, so the next one that is missing joins it.
+        set('v3', []);
+        await run(['vid'], [MT_A]);
+        expect(polygonsOf('v3')[0]!.trackId).toBe(copies[0]!.trackId);
+      });
+
       it('two copies that come with one track get two, the same on every frame', async () => {
         images.push(
           image('v2', { parentVideoId: 'vid', frameIndex: 2 }),
@@ -624,6 +649,11 @@ describe('propagateTracksToImages', () => {
       ).toBe('changed');
     });
 
+    it('also on a frame nothing is written to', async () => {
+      images.find(i => i.id === 'v1')!.width = 641;
+      expect((await back(['vid'], 'mt_v1'))[0]!.outcome).toBe('original');
+    });
+
     it('are also what says it is a copy of nothing', async () => {
       segs.find(s => s.imageId === 'v0')!.polygons = JSON.stringify([
         { ...native('mt_v0', 1), copyOf: '' },
@@ -654,6 +684,14 @@ describe('propagateTracksToImages', () => {
     it('a video is, when one frame has been', async () => {
       segs.push(seg('v1', [other]));
       const res = await run(['vid'], [MT_A], ['VID']);
+      expect(res[0]!.outcome).toBe('segmented');
+      expect(segs.some(s => s.imageId === 'v0')).toBe(false);
+    });
+
+    it('a video is, when a frame nothing is written to has been', async () => {
+      images.find(i => i.id === 'v1')!.width = 641;
+      segs.push(seg('v1', [other]));
+      const res = await run(['vid'], [MT_A], ['vid']);
       expect(res[0]!.outcome).toBe('segmented');
       expect(segs.some(s => s.imageId === 'v0')).toBe(false);
     });

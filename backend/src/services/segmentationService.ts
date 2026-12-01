@@ -711,13 +711,50 @@ const originalKey = (polygon: unknown): string | undefined => {
 };
 
 /**
+ * The ids that the copies of a microtubule have in a target and that are theirs
+ * ALONE there, for one that a frame lacks to take: it belongs to the others. Not an
+ * id that any other polygon of the target goes by: the tracker joins a copy with
+ * the same filament where the model found it, or with another copy, and two
+ * polylines of a frame in one track are deleted together. Judged over the whole
+ * target, so that all its frames get the same ids.
+ */
+function copyIdentities(
+  held: readonly unknown[]
+): (key: string) => Partial<CopyIdentity> {
+  const FIELDS = ['instanceId', 'trackId'] as const;
+  const holders = new Map<unknown, Set<string | undefined>>();
+  for (const polygon of held) {
+    for (const field of FIELDS) {
+      const id = (polygon as Record<string, unknown>)[field];
+      const who = holders.get(id) ?? new Set();
+      holders.set(id, who.add(copyOf(polygon)));
+    }
+  }
+  const identities = new Map<string, Partial<CopyIdentity>>();
+  for (const polygon of held) {
+    const key = copyOf(polygon);
+    if (key !== undefined) {
+      const identity = identities.get(key) ?? {};
+      for (const field of FIELDS) {
+        const id = (polygon as Record<string, unknown>)[field];
+        if (nonEmpty(id) && holders.get(id)?.size === 1) {
+          identity[field] ??= id;
+        }
+      }
+      identities.set(key, identity);
+    }
+  }
+  return key => identities.get(key) ?? {};
+}
+
+/**
  * One frame's polygons with a copy of each microtubule in them, or the same array
  * when it already holds exactly that. Pure.
  *
  * An earlier copy is changed where it stands: it keeps its ids (the editor's
  * hidden state, the track) and its place in the list, because the exports number
  * the microtubules of a picture in list order. Other copies of the same one are
- * dropped.
+ * dropped. The ids of one that is new here come with it (`copyIdentities`).
  *
  * One pass over the frame: 146 microtubules into 300 frames is ordinary.
  */
@@ -764,17 +801,6 @@ export function placeCopies(
   if (placed.size === copies.size) {
     return changed ? polygons : stored;
   }
-  // A track of the copies on the other frames can be somebody else's on this one:
-  // the tracker joins a copy with the same filament where the model found it. Two
-  // polylines of one frame in one track would be deleted together.
-  const taken = new Set(
-    polygons.flatMap(p => {
-      const { instanceId, trackId } = p as Record<string, unknown>;
-      return [instanceId, trackId].filter(nonEmpty);
-    })
-  );
-  const free = (id: string): string =>
-    taken.has(id) ? `mt_${shortId()}` : id;
   for (const [key, { polyline, identity }] of copies) {
     if (!placed.has(key)) {
       polygons.push({
@@ -783,8 +809,7 @@ export function placeCopies(
         class: 'microtubule',
         area: 0,
         confidence: 1,
-        instanceId: free(identity.instanceId),
-        ...(identity.trackId ? { trackId: free(identity.trackId) } : {}),
+        ...identity,
         ...contents(polyline),
       });
     }
@@ -4147,14 +4172,12 @@ export class SegmentationService {
     if (await this.isBeingSegmented(frames)) {
       return result('busy');
     }
-    const sameSize = frames.filter(
-      f =>
-        !!source.width &&
-        !!source.height &&
-        f.width === source.width &&
-        f.height === source.height
-    );
-    if (sameSize.length === 0) {
+    const isSameSize = (f: (typeof frames)[number]): boolean =>
+      !!source.width &&
+      !!source.height &&
+      f.width === source.width &&
+      f.height === source.height;
+    if (!frames.some(isSameSize)) {
       return result('size_differs', { skippedFrames: frames.length });
     }
 
@@ -4162,11 +4185,17 @@ export class SegmentationService {
       frame: (typeof frames)[number];
       stored: unknown[];
     }> = [];
-    for (const [n, frame] of sameSize.entries()) {
+    // What the target holds, also where nothing can be written.
+    const held: unknown[] = [];
+    for (const [n, frame] of frames.entries()) {
       await breathe(n);
       const { polygons, corrupt } = frame.segmentation
         ? parsePolygonsForWrite(frame.segmentation.polygons)
         : { polygons: [], corrupt: false };
+      held.push(...polygons);
+      if (!isSameSize(frame)) {
+        continue;
+      }
       if (corrupt) {
         // Never overwritten with the copies alone.
         logger.warn(
@@ -4182,7 +4211,6 @@ export class SegmentationService {
     if (readable.length === 0) {
       return result('unreadable', { skippedFrames });
     }
-    const held = readable.flatMap(({ stored }) => stored);
     const sent = new Set(polylines.map(({ key }) => key));
     if (mustBeEmpty && held.some(p => !sent.has(copyOf(p) ?? ''))) {
       return result('segmented');
@@ -4196,27 +4224,15 @@ export class SegmentationService {
     if (toCopy.length === 0) {
       return result('original', { skippedOriginals });
     }
-    // A copy some frames lack joins the one the others have, unless the tracker has
-    // joined that with another one: two copies never come with the same track.
-    const priors = new Map<string, Record<string, unknown>>();
-    for (const polygon of held) {
-      const key = copyOf(polygon);
-      if (key !== undefined && !priors.has(key)) {
-        priors.set(key, polygon as Record<string, unknown>);
-      }
-    }
-    const given = new Set<string>();
-    const own = (id: unknown): string => {
-      const free = nonEmpty(id) && !given.has(id) ? id : `mt_${shortId()}`;
-      given.add(free);
-      return free;
-    };
+    const idsOf = copyIdentities(held);
     const copies = new Map(
       toCopy.map(polyline => {
-        const prior = priors.get(polyline.key);
-        const identity: CopyIdentity = { instanceId: own(prior?.instanceId) };
+        const identity: CopyIdentity = {
+          instanceId: idsOf(polyline.key).instanceId ?? `mt_${shortId()}`,
+        };
         if (frames.length > 1) {
-          identity.trackId = own(prior?.trackId);
+          identity.trackId =
+            idsOf(polyline.key).trackId ?? `mt_${shortId()}`;
         }
         return [polyline.key, { polyline, identity }] as const;
       })

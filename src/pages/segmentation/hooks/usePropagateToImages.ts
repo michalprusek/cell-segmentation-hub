@@ -116,6 +116,8 @@ export function usePropagateToImages({
     visit: number;
   } | null>(null);
   const [open, setOpen] = useState(false);
+  /** The propagate that was confirmed last; settled when it is done. */
+  const runningRef = useRef<Promise<void>>(Promise.resolve());
   const openRef = useRef(open);
   openRef.current = open;
   // Asked about the frame it was opened on.
@@ -140,18 +142,21 @@ export function usePropagateToImages({
   const [found, setFound] = useState<ReadonlySet<string>>(new Set());
 
   // Only for the open dialog: the images change with every step and every
-  // prefetched neighbour, and a project can have hundreds. Kept while it closes.
+  // prefetched neighbour, and a project can have hundreds. Kept while it closes;
+  // and what is confirmed is what was shown, so the list that was rendered.
   const shownRef = useRef<PropagateTarget[]>([]);
-  const targets = useMemo(() => {
-    if (!open) return shownRef.current;
-    shownRef.current = listPropagateTargets(listing ?? images, source).map(
-      target =>
-        found.has(target.id) ? { ...target, isSegmented: true } : target
-    );
-    return shownRef.current;
-  }, [open, listing, images, source, found]);
-  const targetsRef = useRef(targets);
-  targetsRef.current = targets;
+  const targets = useMemo(
+    () =>
+      open
+        ? listPropagateTargets(listing ?? images, source).map(target =>
+            found.has(target.id) ? { ...target, isSegmented: true } : target
+          )
+        : shownRef.current,
+    [open, listing, images, source, found]
+  );
+  useLayoutEffect(() => {
+    shownRef.current = targets;
+  }, [targets]);
 
   const request = useCallback(
     (polygonId: string) => {
@@ -195,7 +200,11 @@ export function usePropagateToImages({
   );
 
   const propagate = useCallback(
-    async (polygonIds: string[], targetIds: string[]) => {
+    async (
+      polygonIds: string[],
+      targetIds: string[],
+      before: Promise<unknown>
+    ) => {
       const sources = readSources(polygonIds);
       if (sources.length === 0) {
         toast.error(t('segmentation.propagateToImages.failed'));
@@ -210,7 +219,7 @@ export function usePropagateToImages({
         points: polygon.points.map(p => ({ x: p.x, y: p.y })),
       }));
       const chosen = new Map(
-        targetsRef.current
+        shownRef.current
           .filter(target => targetIds.includes(target.id))
           .map(target => [target.id, target])
       );
@@ -222,18 +231,20 @@ export function usePropagateToImages({
         toast.error(t('segmentation.propagateToImages.failed'));
         return;
       }
+      // In the order they were confirmed: the batches of an earlier one would
+      // put back what this one is about to correct.
+      await before;
 
       const results: PropagateTargetResult[] = [];
       for (const batch of batchesOf([...chosen.values()])) {
         const ids = batch.map(target => target.id);
+        let answers: PropagateTargetResult[];
         try {
-          results.push(
-            ...(await apiClient.propagateTracksToImages(
-              imageId as string,
-              ids,
-              polylines,
-              ids.filter(id => emptyIds.includes(id))
-            ))
+          answers = await apiClient.propagateTracksToImages(
+            imageId as string,
+            ids,
+            polylines,
+            ids.filter(id => emptyIds.includes(id))
           );
         } catch (error) {
           logger.error('Failed to propagate to other images', error);
@@ -247,6 +258,15 @@ export function usePropagateToImages({
           }
           // The rest would most likely go the same way.
           break;
+        }
+        results.push(...answers);
+        // At once: the user can step to one of them while the rest runs.
+        const holding = answers.flatMap(result => result.imageIds);
+        if (holding.length > 0) onCopied(holding);
+        const taken = answers.filter(r => r.outcome === 'segmented');
+        if (taken.length > 0) {
+          setFound(prev => new Set([...prev, ...taken.map(r => r.targetId)]));
+          onCopied(taken.flatMap(r => chosen.get(r.targetId)?.imageIds ?? []));
         }
       }
       if (results.length === 0) {
@@ -266,13 +286,6 @@ export function usePropagateToImages({
         }
       }
 
-      const holding = results.flatMap(result => result.imageIds);
-      if (holding.length > 0) onCopied(holding);
-      const taken = results.filter(result => result.outcome === 'segmented');
-      if (taken.length > 0) {
-        setFound(prev => new Set([...prev, ...taken.map(r => r.targetId)]));
-        onCopied(taken.flatMap(r => chosen.get(r.targetId)?.imageIds ?? []));
-      }
       const left = results.filter(result => !isComplete(result));
       const changed = results.filter(r => r.outcome === 'changed').length;
       const names = (of: PropagateTargetResult[]) =>
@@ -325,7 +338,15 @@ export function usePropagateToImages({
       }
       // Until it is done, closing the tab asks first.
       const settled = savePending();
-      void propagate(asked.polygonIds, targetIds).finally(settled);
+      const before = runningRef.current;
+      runningRef.current = propagate(asked.polygonIds, targetIds, before)
+        .catch(error => {
+          logger.error('Failed to propagate to other images', error);
+          toast.error(t('segmentation.propagateToImages.failed'));
+        })
+        .finally(settled)
+        // One that gave up early is done before the one it would have followed.
+        .then(() => before);
     },
     [asked, getVisit, propagate, t]
   );

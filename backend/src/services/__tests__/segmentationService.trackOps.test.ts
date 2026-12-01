@@ -707,6 +707,8 @@ describe('SegmentationService track ops (orchestration)', () => {
     describe('a microtubule copied here from another image', () => {
       const stored = (over: object = {}) => ({ ...line('t7'), ...over });
       const write = async (source: unknown, following: unknown[]) => {
+        // (Of this call alone: what an earlier one wrote proves nothing.)
+        prismaMock.segmentation.updateMany.mockClear();
         prismaMock.image.findFirst.mockResolvedValue(
           source ? { segmentation: seg('0', [line('x'), source]) } : null
         );
@@ -723,7 +725,6 @@ describe('SegmentationService track ops (orchestration)', () => {
       it('stays one on the frames it is written to', async () => {
         const copy = stored({ copyOf: 'mt_a' });
         for (const following of [[], [stored()], [stored({ copyOf: 'mt_b' })]]) {
-          prismaMock.segmentation.updateMany.mockClear();
           expect(await write(copy, following)).toMatchObject({
             points: bent.points,
             copyOf: 'mt_a',
@@ -739,9 +740,9 @@ describe('SegmentationService track ops (orchestration)', () => {
         const written = await write(stored(), [stored({ copyOf: 'mt_a' })]);
         expect(written).toMatchObject({ points: bent.points });
         expect(written).not.toHaveProperty('copyOf');
-        expect(
-          await write(null, [stored({ copyOf: 'mt_a' })])
-        ).not.toHaveProperty('copyOf');
+        const unread = await write(null, [stored({ copyOf: 'mt_a' })]);
+        expect(unread).toMatchObject({ points: bent.points });
+        expect(unread).not.toHaveProperty('copyOf');
       });
 
       it('is a reason to write a frame that differs in nothing else', async () => {
@@ -749,7 +750,6 @@ describe('SegmentationService track ops (orchestration)', () => {
         expect(await write(copy, [heldBent()])).toMatchObject({
           copyOf: 'mt_a',
         });
-        prismaMock.segmentation.updateMany.mockClear();
         expect(
           await write(copy, [heldBent({ copyOf: 'mt_a' })])
         ).toBeUndefined();

@@ -666,9 +666,13 @@ describe('usePropagateToImages: what the user is told', () => {
     it('go in several requests, one after another, and are told as one', async () => {
       const { result } = setup([row('src'), ...pictures]);
       let running = 0;
+      let sent = 0;
       api.propagateTracksToImages.mockImplementation(
         async (_id: string, ids: string[]) => {
           expect(++running).toBe(1);
+          // What the ones before it wrote is known by then.
+          expect(onCopied.mock.calls.flat(2)).toHaveLength(sent);
+          sent += ids.length;
           await Promise.resolve();
           running -= 1;
           return ids.map(id => answer(id));
@@ -685,7 +689,7 @@ describe('usePropagateToImages: what the user is told', () => {
         ...quiet,
         success: [`${K}.success {"count":450}`],
       });
-      expect(onCopied.mock.calls).toHaveLength(1);
+      expect(onCopied.mock.calls.flat(2)).toHaveLength(450);
       expect(log.filter(entry => entry === 'save')).toHaveLength(1);
     });
 
@@ -700,6 +704,75 @@ describe('usePropagateToImages: what the user is told', () => {
       const { result } = setup([row('src'), ...images]);
       await run(result, 'p1', all(images));
       expect(sentIds()).toEqual([['a1', 'a2'], ['a3'], ['a4'], ['a5']]);
+    });
+
+    // Its other batches would put back what the later one corrected.
+    it('one confirmed later waits for all of them, and is sent as it was confirmed', async () => {
+      const images = ['a1', 'a2'].flatMap(id => video(id, 300));
+      const answers: Array<() => void> = [];
+      api.propagateTracksToImages.mockImplementation(
+        (_id: string, ids: string[]) =>
+          new Promise(resolve =>
+            answers.push(() => resolve(ids.map(id => answer(id))))
+          )
+      );
+      const next = () => act(async () => answers.shift()!());
+      const { result } = setup([row('src'), ...images]);
+      await run(result, 'p1', ['a1', 'a2']);
+      canvas = [mt('p1', 100, { instanceId: 'mt_1' })];
+      await run(result, 'p1', ['a2']);
+      // Stored at once, while it is the canvas.
+      expect(log).toEqual(['save', 'save']);
+      canvas = [mt('p1', 900, { instanceId: 'mt_1' })];
+      await next();
+      await next();
+      await next();
+      expect(
+        api.propagateTracksToImages.mock.calls.map(c => [
+          c[1],
+          c[2][0].points[0].x,
+        ])
+      ).toEqual([
+        [['a1'], 1],
+        [['a2'], 1],
+        [['a2'], 101],
+      ]);
+    });
+
+    it('also when the one between the two was not sent at all', async () => {
+      const answers: Array<() => void> = [];
+      api.propagateTracksToImages.mockImplementation(
+        (_id: string, ids: string[]) =>
+          new Promise(resolve =>
+            answers.push(() => resolve(ids.map(id => answer(id))))
+          )
+      );
+      const { result } = setup();
+      await run(result, 'p1', ['a']);
+      saved = false;
+      await run(result, 'p1', ['a']);
+      saved = true;
+      await run(result, 'p1', ['b']);
+      expect(sentIds()).toEqual([['a']]);
+      await act(async () => answers.shift()!());
+      expect(sentIds()).toEqual([['a'], ['b']]);
+      // Until the last one is done, closing the tab asks first.
+      expect(asksBeforeClosing()).toBe(true);
+      await act(async () => answers.shift()!());
+      expect(asksBeforeClosing()).toBe(false);
+    });
+
+    it('one that breaks down is told, and the next one is sent', async () => {
+      onSave = () => {
+        throw new Error('not expected');
+      };
+      const { result } = setup();
+      await run(result, 'p1', ['a']);
+      expect(told()).toEqual({ ...quiet, error: [`${K}.failed`] });
+      expect(asksBeforeClosing()).toBe(false);
+      onSave = () => {};
+      await run(result, 'p1', ['a']);
+      expect(sentIds()).toEqual([['a']]);
     });
 
     it('one that is not answered ends it, and what was not reached is named', async () => {
@@ -718,8 +791,8 @@ describe('usePropagateToImages: what the user is told', () => {
           `${K}.partial {"done":1,"total":4,"names":"a2.nd2, a3.nd2, a4.nd2"}`,
         ],
       });
-      // a2 may hold them, a1 does.
-      expect(onCopied.mock.calls.map(c => c[0].length)).toEqual([300, 1]);
+      // a1 holds them, a2 may.
+      expect(onCopied.mock.calls.map(c => c[0].length)).toEqual([1, 300]);
     });
   });
 
