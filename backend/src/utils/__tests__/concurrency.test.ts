@@ -231,6 +231,21 @@ describe('createKeyedQueue', () => {
     expect(await Promise.all([b, c])).toEqual(['b', 'c']);
   });
 
+  it('a task given while a later one runs waits for that one', async () => {
+    const { log, ends, task, settle } = setup();
+    void task('k', 'a');
+    void task('k', 'b');
+    await settle();
+    ends.get('a')!();
+    await settle();
+    void task('k', 'c');
+    await settle();
+    expect(log).toEqual(['a', 'b']);
+    ends.get('b')!();
+    await settle();
+    expect(log).toEqual(['a', 'b', 'c']);
+  });
+
   it('does not make another key wait', async () => {
     const { log, task, settle } = setup();
     void task('k', 'a');
