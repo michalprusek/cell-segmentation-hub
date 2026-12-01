@@ -444,6 +444,21 @@ describe('EditorHeader', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/project/proj-1');
     });
 
+    it('navigates in StrictMode too, whose effects run twice', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn().mockResolvedValue(true);
+      render(
+        <React.StrictMode>
+          <EditorHeader {...dirtyProps(onSave)} />
+        </React.StrictMode>
+      );
+
+      await clickFolderButton(user);
+      await user.click(screen.getByTestId('unsaved-changes-save'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('/project/proj-1');
+    });
+
     it('keeps the prompt open and reports the failure when the save rejects', async () => {
       const user = userEvent.setup();
       const onSave = vi.fn().mockRejectedValue(new Error('boom'));

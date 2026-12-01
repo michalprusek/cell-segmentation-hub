@@ -285,7 +285,6 @@ export function useSaveQueue({
       request: SaveRequest,
       before: SaveOutcome | undefined
     ): Promise<boolean> => {
-      const settled = savePending();
       started(request.imageId);
       try {
         await request.onSave(
@@ -307,7 +306,6 @@ export function useSaveQueue({
         reportError(error);
         return false;
       } finally {
-        settled();
         ended(request.imageId);
       }
     },

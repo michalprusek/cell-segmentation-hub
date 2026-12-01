@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { useLayoutEffect } from 'react';
+import { StrictMode, useLayoutEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { renderHook, act } from '@testing-library/react';
 import { useEnhancedSegmentationEditor } from '../useEnhancedSegmentationEditor';
@@ -2287,6 +2287,52 @@ describe('useEnhancedSegmentationEditor', () => {
         expect(next.value).toBe(true);
         await act(async () => answers[0]({ updatedAt: 'A1' }));
       });
+    });
+
+    it('nor does what waits for a save of its own frame', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      edit(B);
+      press();
+      edit(C);
+      press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      edit(makePolygon('q1', { name: 'edited' }));
+      press(); // and this one does not end
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave.mock.calls.map(c => c[1])).toEqual([
+        'img-1',
+        'img-2',
+        'img-1',
+      ]);
+    });
+
+    // React runs effects twice in development: closing the editor must be told
+    // from that.
+    it('saves in StrictMode', async () => {
+      const onSave = vi.fn().mockResolvedValue({ updatedAt: 'A1' });
+      const { result } = renderHook(
+        () =>
+          useEnhancedSegmentationEditor({
+            ...baseProps,
+            initialPolygons: [A],
+            imageId: 'img-1',
+            onSave,
+          }),
+        { wrapper: StrictMode }
+      );
+      act(() => result.current.updatePolygons([B]));
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.handleSave();
+      });
+      expect(saved).toBe(true);
+      expect(onSave).toHaveBeenCalledTimes(1);
     });
 
     // The flag is about the frame on screen.

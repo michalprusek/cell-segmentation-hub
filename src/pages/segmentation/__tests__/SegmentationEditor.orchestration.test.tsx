@@ -892,7 +892,9 @@ describe('SegmentationEditor onSave contract', () => {
 
   /** Two segmented frames, a save of img-1 left pending, and a way to move
    *  between frames while it is in flight. */
-  const pendingSaveScenario = async () => {
+  const pendingSaveScenario = async (
+    Wrapper: React.ElementType = React.Fragment
+  ) => {
     mockProjectData.images = [
       {
         id: 'img-1',
@@ -925,7 +927,7 @@ describe('SegmentationEditor onSave contract', () => {
         </BrowserRouter>
       </QueryClientProvider>
     );
-    const view = render(tree());
+    const view = render(tree(), { wrapper: Wrapper as never });
     await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
     await act(async () => {});
     let settle: {
@@ -1326,6 +1328,17 @@ describe('SegmentationEditor onSave contract', () => {
     expect(capturedEditorProps.current.imageWidth).toBe(before);
     await act(async () => update({ width: 1000, height: 900 }, 'img-2'));
     expect(capturedEditorProps.current.imageWidth).toBe(1000);
+  });
+
+  it('a refused save asks in StrictMode too, whose effects run twice', async () => {
+    const { settle, saving } = await pendingSaveScenario(React.StrictMode);
+    await act(async () => {
+      settle().reject(STALE_REFUSAL);
+      await saving;
+    });
+    const { toast } = await import('sonner');
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(staleDialog()).toBeInTheDocument();
   });
 
   // Nothing is on screen any more: a dialog could not show, and neither "it has
