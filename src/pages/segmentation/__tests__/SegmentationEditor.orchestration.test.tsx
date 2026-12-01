@@ -1357,6 +1357,26 @@ describe('SegmentationEditor onSave contract', () => {
     );
   });
 
+  // Saves of this editor kept landing while the frame was being read: what is
+  // shown may be from before them, so it is read again.
+  it('a frame whose load kept being overlapped by saves is read again', async () => {
+    const { goTo } = await pendingSaveScenario();
+    mockApiClient.updateSegmentationResults.mockResolvedValue({ polygons: [] });
+    mockApiClient.getSegmentationResults.mockImplementation(async () => {
+      await capturedEditorProps.current.onSave(
+        [],
+        'img-1',
+        { width: 100, height: 100 },
+        undefined,
+        { after: { updatedAt: 'A1' } }
+      );
+      return { polygons: [], updatedAt: 'B' };
+    });
+    reloads.asked = [];
+    await goTo('img-2');
+    await waitFor(() => expect(reloads.asked).toEqual(['img-2']));
+  });
+
   describe('a neurite assignment', () => {
     const start = async () => {
       let land: (v: unknown) => void = () => {};

@@ -39,6 +39,9 @@ interface UseSegmentationLoaderParams {
   /** Counts this editor's own writes (see `useSegmentationReload`). Must be
    *  identity-stable: the load effect does not list it. */
   getWriteEpoch?: () => number;
+  /** What a load shows may predate one of those writes (every read of it was
+   *  overlapped): have the frame read again. Identity-stable, like the above. */
+  onOverlappedLoad?: () => void;
 }
 
 interface UseSegmentationLoaderResult {
@@ -156,6 +159,7 @@ export function useSegmentationLoader({
   currentImageIdRef,
   unsavedFrameRef,
   getWriteEpoch,
+  onOverlappedLoad,
 }: UseSegmentationLoaderParams): UseSegmentationLoaderResult {
   // Polygons AND the frame they were loaded for, in ONE piece of state.
   //
@@ -526,8 +530,11 @@ export function useSegmentationLoader({
         const fetchedVersion =
           segmentationData === null ? null : segmentationData?.updatedAt;
         // Still overlapped after all those reads: shown, because a frame with
-        // nothing loaded cannot be worked on, but not kept for the next visit.
-        if (!overlapped) {
+        // nothing loaded cannot be worked on, but not kept for the next visit,
+        // and read once more (the reload waits longer between its attempts).
+        if (overlapped) {
+          onOverlappedLoad?.();
+        } else {
           setCachedSegmentationPolygons(queryClient, imageId, {
             polygons: segmentationData?.polygons ?? null,
             imageWidth: segmentationData?.imageWidth,

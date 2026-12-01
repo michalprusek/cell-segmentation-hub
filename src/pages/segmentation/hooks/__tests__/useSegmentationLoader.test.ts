@@ -858,17 +858,39 @@ describe('useSegmentationLoader', () => {
     expect(mockSetCached).toHaveBeenCalledTimes(1);
   });
 
-  it('a load that keeps being overlapped shows its last answer, uncached', async () => {
+  it('a load that keeps being overlapped shows its last answer, uncached, and asks for another look', async () => {
     let epoch = 0;
     mockGetSegmentationResults.mockImplementation(async () => {
       epoch += 1;
       return { polygons: POLY_A, updatedAt: `A${epoch}` };
     });
-    const params: any = { ...makeParams(), getWriteEpoch: () => epoch };
+    const onOverlappedLoad = vi.fn();
+    const params: any = {
+      ...makeParams(),
+      getWriteEpoch: () => epoch,
+      onOverlappedLoad,
+    };
     const { result } = renderHook(() => useSegmentationLoader(params));
     await waitFor(() => expect(result.current.polygonsVersion).toBeTruthy());
     expect(mockGetSegmentationResults).toHaveBeenCalledTimes(5);
     expect(mockSetCached).not.toHaveBeenCalled();
+    expect(onOverlappedLoad).toHaveBeenCalledTimes(1);
+  });
+
+  it('a load that nothing overlapped asks for nothing more', async () => {
+    mockGetSegmentationResults.mockResolvedValue({
+      polygons: POLY_A,
+      updatedAt: 'A1',
+    });
+    const onOverlappedLoad = vi.fn();
+    const params: any = {
+      ...makeParams(),
+      getWriteEpoch: () => 0,
+      onOverlappedLoad,
+    };
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('A1'));
+    expect(onOverlappedLoad).not.toHaveBeenCalled();
   });
 
   // Every replacement of the polygons is a new generation; moving the version

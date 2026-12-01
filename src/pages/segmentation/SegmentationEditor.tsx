@@ -194,6 +194,13 @@ const SegmentationEditor = () => {
   // the editor exists (see `hasUnsavedWork`); the loader reads it.
   const unsavedFrameRef = useRef<string | undefined>(undefined);
 
+  // The canvas may not show what the server has: read the frame on screen
+  // again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and asks
+  // only if the frame really differs. (A ref: the caller's closure can belong
+  // to a frame the user has left. Filled in below, where the reload exists.)
+  const reloadOnScreenRef = useRef<() => Promise<boolean>>(async () => false);
+  const checkFrameOnScreen = useCallback(() => reloadOnScreenRef.current(), []);
+
   // Segmentation data-load cluster: polygons + dimensions + loadedFrameKey state
   // + the primary loadSegmentation effect (cache-first → API) + handleImageLoad.
   const {
@@ -218,6 +225,7 @@ const SegmentationEditor = () => {
     currentImageIdRef,
     unsavedFrameRef,
     getWriteEpoch,
+    onOverlappedLoad: checkFrameOnScreen,
   });
 
   // The frame whose save the server refused as built on a stale read (409
@@ -457,15 +465,9 @@ const SegmentationEditor = () => {
       maxRetries: 2,
     });
 
-  // The canvas may not show what the server has: read the frame on screen
-  // again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and asks
-  // only if the frame really differs. (A ref: the caller's closure can belong
-  // to a frame the user has left.)
-  const reloadOnScreenRef = useRef(reloadSegmentation);
   useLayoutEffect(() => {
     reloadOnScreenRef.current = reloadSegmentation;
   }, [reloadSegmentation]);
-  const checkFrameOnScreen = useCallback(() => reloadOnScreenRef.current(), []);
 
   // Smart prefetching for adjacent images with cancellation support
   // This ensures smooth navigation without loading all 640 images upfront
