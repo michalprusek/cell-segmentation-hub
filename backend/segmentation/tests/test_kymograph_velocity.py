@@ -38,6 +38,7 @@ from api.kymograph_velocity import (  # noqa: E402
     flag_bright_outliers,
     kymograph_polarity,
     net_velocity_threshold,
+    track_kinematics,
     tracks_intensity,
 )
 
@@ -573,6 +574,46 @@ def test_detect_tracks_snr_is_positive_for_a_dark_trajectory(stub_binet):
     assert tracks, "no trajectory found on an inverted kymograph"
     tr = max(tracks, key=lambda t: len(t["points"]))
     assert tr["snr"] > 2.0
+
+
+def test_detect_tracks_snr_is_track_kinematics_on_its_own_points(stub_binet):
+    """A saved but unedited auto trajectory must reproduce its own numbers."""
+    kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
+    tracks = detect_tracks(kymo, device="cpu")
+    assert tracks
+    assert (
+        track_kinematics(
+            kymo, [t["points"] for t in tracks], polarity=kymograph_polarity(kymo)
+        )
+        == tracks
+    )
+
+
+def test_detect_tracks_hands_every_option_to_its_two_halves(monkeypatch):
+    """A keyword lost between the two halves would silently run the default."""
+    from api import kymograph_velocity as kv
+
+    seen = {}
+
+    def _points(kymo, **kw):
+        seen["points"] = kw
+        return [[[0, 1.0], [9, 2.0]]], -1.0
+
+    def _kinematics(kymo, point_lists, **kw):
+        seen["kinematics"] = (point_lists, kw)
+        return []
+
+    monkeypatch.setattr(kv, "detect_track_points", _points)
+    monkeypatch.setattr(kv, "track_kinematics", _kinematics)
+    options = dict(
+        mode="unidirectional", device="cuda", min_size=4, min_frames=6, weights="stock"
+    )
+    assert detect_tracks(np.zeros((9, 9)), pause_thresh=0.3, **options) == []
+    assert seen["points"] == options
+    assert seen["kinematics"] == (
+        [[[0, 1.0], [9, 2.0]]],
+        {"polarity": -1.0, "pause_thresh": 0.3},
+    )
 
 
 def test_detect_tracks_flat_field_has_no_trajectories(monkeypatch):

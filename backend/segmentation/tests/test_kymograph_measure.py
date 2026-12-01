@@ -15,7 +15,30 @@ SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
-from api.kymograph_velocity import densify_track_points  # noqa: E402
+from api.kymograph_velocity import (  # noqa: E402
+    _sample_along,
+    densify_track_points,
+    detect_track_points,
+    track_kinematics,
+)
+from tests.fixtures.kymograph_fixtures import (  # noqa: E402
+    kymo_with_streaks,
+    stub_kymobutler,
+)
+
+# Exactly what ``track_kinematics`` (and so ``detect_tracks``) puts on a track.
+WIRE_KEYS = {
+    "points",
+    "net_pxframe",
+    "snr",
+    "total_run_time_frames",
+    "total_run_displacement_px",
+    "phases",
+}
+
+
+def _flat(F: int = 12, X: int = 24) -> np.ndarray:
+    return np.full((F, X), 300.0, np.float32)
 
 
 # ── densify_track_points ──────────────────────────────────────────────────
@@ -54,3 +77,95 @@ def test_densify_is_idempotent():
 def test_densify_refuses_non_increasing_or_short_input(pts):
     with pytest.raises(ValueError):
         densify_track_points(pts)
+
+
+# ── track_kinematics / _sample_along / detect_track_points ────────────────
+
+
+def test_track_kinematics_emits_exactly_the_wire_keys_in_input_order():
+    out = track_kinematics(
+        _flat(), [[[0, 3.0], [11, 4.1]], [[0, 10.0], [11, 21.0]]], polarity=1.0
+    )
+    assert [set(t) for t in out] == [WIRE_KEYS, WIRE_KEYS]
+    # Not re-sorted by |net| ...
+    assert [t["net_pxframe"] for t in out] == [pytest.approx(0.1), pytest.approx(1.0)]
+    # ... and the points come back as given, not densified.
+    assert out[0]["points"] == [[0, 3.0], [11, 4.1]]
+
+
+def test_track_kinematics_phases_use_sigma_2_5_and_pause_0_10():
+    # A 0.15 column/frame run between two pauses.
+    pts = densify_track_points([[0, 10.0], [20, 10.0], [50, 14.5], [80, 14.5]])
+    tr = track_kinematics(np.zeros((81, 24), np.float32), [pts], polarity=1.0)[0]
+    assert [(p["direction"], p["t0"], p["t1"]) for p in tr["phases"]] == [
+        (0, 0, 21),
+        (1, 22, 48),
+        (0, 49, 80),
+    ]
+    # At a pause threshold of 0.20 the whole track is one pause (measured).
+    assert tr["total_run_time_frames"] == 26.0
+
+
+def test_snr_reads_the_stored_subpixel_column():
+    k = _flat()
+    k[:, 10] += 400.0
+    k[:, 11] += 200.0
+
+    def snr(x):
+        return track_kinematics(k, [[[0, x], [11, x]]], polarity=1.0)[0]["snr"]
+
+    assert snr(10.5) / snr(10.0) == pytest.approx(0.75, rel=1e-9)
+    # A read at the nearest whole column would give 1.0 here.
+    assert snr(10.4) / snr(10.0) == pytest.approx(0.8, rel=1e-9)
+
+
+def test_snr_is_the_median_over_the_densified_path():
+    k = _flat()
+    k[1:11, 10] += 400.0  # rows 0 and 11 are background
+    sparse = track_kinematics(k, [[[0, 10.0], [11, 10.0]]], polarity=1.0)[0]["snr"]
+    dense = track_kinematics(k, [[[r, 10.0] for r in range(12)]], polarity=1.0)[0]["snr"]
+    # The anchors alone read rows 0 and 11 only, which is an SNR of 0.
+    assert sparse == dense and sparse > 0
+
+
+def test_snr_is_signed_by_polarity():
+    k = _flat()
+    k[:, 10] += 400.0
+    tr = [[[0, 10.0], [11, 10.0]]]
+    dark = track_kinematics(1000.0 - k, tr, polarity=-1.0)[0]["snr"]
+    assert dark == track_kinematics(k, tr, polarity=1.0)[0]["snr"]
+
+
+def test_track_kinematics_measures_in_float32_whatever_it_is_given():
+    # The detector casts first; the same matrix in float64 must measure the same.
+    k = _flat().astype(np.float64) + np.random.default_rng(5).normal(0, 7.0, (12, 24))
+    tr = [[[0, 4.3], [11, 9.7]]]
+    assert track_kinematics(k, tr, polarity=1.0) == track_kinematics(
+        k.astype(np.float32), tr, polarity=1.0
+    )
+
+
+def test_sample_along_is_np_interp_bit_for_bit():
+    rng = np.random.default_rng(3)
+    S = rng.normal(0.0, 40.0, size=(30, 50)).astype(np.float32)
+    rows = np.repeat(np.arange(30), 7)
+    cols = rng.uniform(-2.0, 51.0, size=rows.size)
+    cols[::5] = 49.0
+    cols[::6] = 0.0
+    cols[::7] = np.floor(cols[::7])
+    ref = [np.interp(np.clip(c, 0, 49), np.arange(50), S[r]) for r, c in zip(rows, cols)]
+    assert np.array_equal(_sample_along(S, rows, cols), np.asarray(ref))
+
+
+def test_detect_track_points_returns_subpixel_points_and_the_detector_polarity(
+    monkeypatch,
+):
+    stub_kymobutler(monkeypatch)
+    kymo = kymo_with_streaks()
+    lists, pol = detect_track_points(kymo)
+    assert pol == 1.0 and len(lists) == 5
+    assert all(type(p[0]) is int and type(p[1]) is float for pts in lists for p in pts)
+    # The sub-pixel refinement ran.
+    assert any(p[1] != int(p[1]) for pts in lists for p in pts)
+    assert detect_track_points(4000.0 - kymo)[1] == -1.0
+    assert detect_track_points(np.zeros((3, 60), np.float32)) == ([], 1.0)
