@@ -2017,18 +2017,7 @@ export class SegmentationService {
     // on 300 frames, 2.5 s on 1000). Two static shares do not even notice, and
     // each frame ends up with the other's annotation. In turn, it is the later
     // save that finds its row rewritten, and it is still on screen.
-    // Which video it is decides only that order; failing to read it must not
-    // fail the save.
-    const frame = await this.prisma.image
-      .findUnique({ where: { id: imageId }, select: { parentVideoId: true } })
-      .catch((err: Error) => {
-        logger.warn(
-          `Could not read which video a frame belongs to: ${err.message}`,
-          'SegmentationService',
-          { imageId }
-        );
-        return null;
-      });
+    const videoId = await this.readParentVideoId(imageId);
     const store = (): Promise<StoredSegmentation> =>
       this.storeSegmentationResults(
         imageId,
@@ -2038,9 +2027,26 @@ export class SegmentationService {
         imageHeight,
         expectedUpdatedAt
       );
-    return frame?.parentVideoId
-      ? inContainerOrder(frame.parentVideoId, store)
-      : store();
+    return videoId ? inContainerOrder(videoId, store) : store();
+  }
+
+  /** Which video a frame belongs to, for ordering its saves and nothing else:
+   *  failing to read it must not fail the save. */
+  private async readParentVideoId(imageId: string): Promise<string | null> {
+    try {
+      const frame = await this.prisma.image.findUnique({
+        where: { id: imageId },
+        select: { parentVideoId: true },
+      });
+      return frame?.parentVideoId ?? null;
+    } catch (err) {
+      logger.warn(
+        `Could not read which video a frame belongs to: ${(err as Error).message}`,
+        'SegmentationService',
+        { imageId }
+      );
+      return null;
+    }
   }
 
   private async storeSegmentationResults(
