@@ -78,6 +78,10 @@ export interface QueueItem {
   createdAt: Date;
 }
 
+/** A propagate into a long video holds the rows of its images while it writes them:
+ *  7 s for 600 frames of 140 microtubules. With Prisma's 5 s the batch was refused. */
+const ENQUEUE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
+
 export class QueueService {
   private static instance: QueueService;
   private batchSizes: BatchConfig = {
@@ -561,7 +565,7 @@ export class QueueService {
           where: { batchId },
           orderBy: { createdAt: 'asc' },
         });
-      });
+      }, ENQUEUE_TX_OPTIONS);
 
       // A forced resegment deleted the old result: until the new one lands,
       // the preview is the bare image, not the result being replaced.
