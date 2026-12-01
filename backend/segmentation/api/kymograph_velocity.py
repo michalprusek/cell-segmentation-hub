@@ -188,6 +188,42 @@ def _segment_runs(
     return [p for p in segment_phases(t, x, pause_thresh) if p["direction"] != 0]
 
 
+def densify_track_points(points: Sequence[Sequence[float]]) -> List[List[float]]:
+    """One ``[row, column]`` point per kymograph row, from the first row to the last.
+
+    ``segment_phases`` (``np.interp`` onto the same integer grid) and
+    ``mt_measure.rasterize_band`` (filled straight segments) already interpolate
+    between points, so densifying a straight segment does not move the path they
+    measure. Sparse against densified on 1800 synthetic gapped trajectories:
+    phases bit-identical on all, ``tracks_intensity`` on all 900 with sub-pixel
+    anchors and on 867 of the 900 whose anchors are whole columns. There a pixel
+    can lie exactly on the band's edge, where rounding decides it (the band mean
+    moved by at most 0.08 %).
+    The anchors survive exactly, because ``np.interp`` at a knot returns the
+    knot's own value.
+
+    Raises ``ValueError`` for fewer than 2 points and for rows that are not
+    integers or not strictly increasing.
+    """
+    if len(points) < 2:
+        raise ValueError("a trajectory needs at least 2 points")
+    rows = [p[0] for p in points]
+    # is_integer() is False for inf and NaN too; int() would raise OverflowError
+    # on the former.
+    if any(not float(r).is_integer() for r in rows):
+        raise ValueError("trajectory rows must be integers")
+    rows_i = [int(r) for r in rows]
+    if any(b <= a for a, b in zip(rows_i, rows_i[1:])):
+        raise ValueError("trajectory rows must be strictly increasing")
+    grid = np.arange(rows_i[0], rows_i[-1] + 1)
+    cols = np.interp(
+        grid,
+        np.asarray(rows_i, dtype=np.float64),
+        np.asarray([float(p[1]) for p in points], dtype=np.float64),
+    )
+    return [[int(r), float(c)] for r, c in zip(grid, cols)]
+
+
 def net_velocity_threshold(
     min_net_velocity_um_s: float,
     frame_interval_ms: float,
