@@ -65,6 +65,11 @@ function keyOf(polygon: Polygon, all: readonly Polygon[]): string | undefined {
     : undefined;
 }
 
+/** The propagate that was confirmed last; settled when it is done. Of the page, like
+ *  the pending saves: it goes on when the editor is left, and the next editor's
+ *  propagates come after it. */
+let running: Promise<void> = Promise.resolve();
+
 /** What one request may ask for. A long video takes seconds and the client waits
  *  120 s for an answer, so many of them go one after another. */
 const MAX_BATCH_FRAMES = 300;
@@ -116,8 +121,6 @@ export function usePropagateToImages({
     visit: number;
   } | null>(null);
   const [open, setOpen] = useState(false);
-  /** The propagate that was confirmed last; settled when it is done. */
-  const runningRef = useRef<Promise<void>>(Promise.resolve());
   const openRef = useRef(open);
   openRef.current = open;
   // Asked about the frame it was opened on.
@@ -338,8 +341,8 @@ export function usePropagateToImages({
       }
       // Until it is done, closing the tab asks first.
       const settled = savePending();
-      const before = runningRef.current;
-      runningRef.current = propagate(asked.polygonIds, targetIds, before)
+      const before = running;
+      running = propagate(asked.polygonIds, targetIds, before)
         .catch(error => {
           logger.error('Failed to propagate to other images', error);
           toast.error(t('segmentation.propagateToImages.failed'));

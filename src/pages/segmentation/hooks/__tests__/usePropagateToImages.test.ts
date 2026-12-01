@@ -739,6 +739,25 @@ describe('usePropagateToImages: what the user is told', () => {
       ]);
     });
 
+    it('also when the editor was left and opened again in between', async () => {
+      const answers: Array<() => void> = [];
+      api.propagateTracksToImages.mockImplementation(
+        (_id: string, ids: string[]) =>
+          new Promise(resolve =>
+            answers.push(() => resolve(ids.map(id => answer(id))))
+          )
+      );
+      const first = setup();
+      await run(first.result, 'p1', ['a']);
+      first.unmount();
+      const second = setup();
+      await run(second.result, 'p1', ['b']);
+      expect(sentIds()).toEqual([['a']]);
+      await act(async () => answers.shift()!());
+      expect(sentIds()).toEqual([['a'], ['b']]);
+      await act(async () => answers.shift()!());
+    });
+
     it('also when the one between the two was not sent at all', async () => {
       const answers: Array<() => void> = [];
       api.propagateTracksToImages.mockImplementation(
