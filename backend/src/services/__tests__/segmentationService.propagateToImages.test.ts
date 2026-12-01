@@ -135,14 +135,6 @@ const select = (row: ImageRow) => {
 function database() {
   const tx = {
     segmentation: {
-      findFirst: vi.fn(
-        async ({ where }) =>
-          segs.find(
-            s =>
-              s.imageId === where.imageId &&
-              s.updatedAt.getTime() === where.updatedAt?.getTime()
-          ) ?? null
-      ),
       updateMany: vi.fn(async ({ where, data }) => {
         const row = segs.find(
           s =>
@@ -539,10 +531,15 @@ describe('propagateTracksToImages', () => {
     it('puts a status right that says there is nothing', async () => {
       await run(['a'], [MT_A]);
       images.find(i => i.id === 'a')!.segmentationStatus = 'failed';
-      const before = JSON.stringify(segs);
+      const before = polygonsOf('a');
+      const { updatedAt } = segs.find(s => s.imageId === 'a')!;
       expect(await run(['a'], [MT_A])).toEqual([result('a')]);
       expect(statusOf('a')).toBe('segmented');
-      expect(JSON.stringify(segs)).toBe(before);
+      expect(polygonsOf('a')).toEqual(before);
+      // Stamped, which holds the row until the status is written.
+      expect(
+        segs.find(s => s.imageId === 'a')!.updatedAt.getTime()
+      ).toBeGreaterThan(updatedAt.getTime());
     });
 
     it('but not when the copies are gone by then: those are placed anew', async () => {

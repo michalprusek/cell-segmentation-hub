@@ -4304,13 +4304,19 @@ export class SegmentationService {
     try {
       await this.prisma.$transaction(async tx => {
         for (const { frame, polygonsJson } of writes) {
-          if (polygonsJson !== null && frame.segmentation) {
+          if (frame.segmentation) {
+            // Without polygons only the status is put right. The row it is put
+            // right for is stamped all the same: it has to be there, unchanged,
+            // and nobody may delete it before the status is written.
             const written = await tx.segmentation.updateMany({
               where: {
                 id: frame.segmentation.id,
                 updatedAt: frame.segmentation.updatedAt,
               },
-              data: { polygons: polygonsJson, updatedAt: writtenAt },
+              data: {
+                ...(polygonsJson !== null ? { polygons: polygonsJson } : {}),
+                updatedAt: writtenAt,
+              },
             });
             if (written.count !== 1) {
               throw new SegmentationConflictError();
@@ -4329,18 +4335,6 @@ export class SegmentationService {
                   : {}),
               },
             });
-          } else {
-            // The status is put right because of this row: still there, unchanged?
-            const held = await tx.segmentation.findFirst({
-              where: {
-                imageId: frame.id,
-                updatedAt: frame.segmentation?.updatedAt,
-              },
-              select: { id: true },
-            });
-            if (!held) {
-              throw new SegmentationConflictError();
-            }
           }
         }
         // The editor loads a segmentation only for an image whose status says
