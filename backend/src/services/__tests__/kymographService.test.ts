@@ -78,6 +78,10 @@ import {
   loadKymographContainerContext,
   mlBodyOutputPixels,
 } from '../kymographService';
+import {
+  NOT_A_CONTAINER_ERROR,
+  NO_FRAMES_ERROR,
+} from '../kymographs/kymographContext';
 import { prisma } from '../../db/prismaClient';
 import axios from 'axios';
 
@@ -1431,6 +1435,92 @@ describe('buildKymograph', () => {
         { id: 'asc' },
       ]);
     });
+
+    it('loads a container context with everything a build reads from it', async () => {
+      const container = makeContainer({
+        channels: [{ name: 'IRM' }],
+        pixelSizeUm: 0.5,
+        frameIntervalMs: 200,
+      });
+      mockPrisma.image.findUnique.mockResolvedValue(container);
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+        makeFrame(1, null),
+      ]);
+
+      const ctx = await loadKymographContainerContext('container-1');
+
+      expect(ctx).toEqual({
+        container: {
+          id: 'container-1',
+          projectId: 'project-1',
+          channels: [{ name: 'IRM' }],
+          pixelSizeUm: 0.5,
+          frameIntervalMs: 200,
+          updatedAt: CONTAINER_UPDATED_AT,
+        },
+        frames: [
+          {
+            id: 'frame-0',
+            frameIndex: 0,
+            updatedAt: IMAGE_UPDATED_AT,
+            segmentationUpdatedAt: SEG_UPDATED_AT,
+            polygonsJson: JSON.stringify([POLYLINE_STATIC]),
+          },
+          // A frame without a segmentation still has an image to sample.
+          {
+            id: 'frame-1',
+            frameIndex: 1,
+            updatedAt: IMAGE_UPDATED_AT,
+            segmentationUpdatedAt: null,
+            polygonsJson: null,
+          },
+        ],
+      });
+      // The mock answers whatever is asked, so what is asked for is asserted too.
+      expect(mockPrisma.image.findUnique.mock.calls).toEqual([
+        [
+          {
+            where: { id: 'container-1' },
+            select: {
+              id: true,
+              projectId: true,
+              isVideoContainer: true,
+              channels: true,
+              pixelSizeUm: true,
+              frameIntervalMs: true,
+              updatedAt: true,
+            },
+          },
+        ],
+      ]);
+      expect(mockPrisma.image.findMany).toHaveBeenCalledTimes(1);
+      const { where, select } = mockPrisma.image.findMany.mock.calls[0][0];
+      expect(where).toEqual({ parentVideoId: 'container-1' });
+      expect(select).toEqual({
+        id: true,
+        frameIndex: true,
+        updatedAt: true,
+        segmentation: { select: { polygons: true, updatedAt: true } },
+      });
+    });
+
+    it('refuses to load a context without frames, or of an image that is no container', async () => {
+      mockPrisma.image.findMany.mockResolvedValue([]);
+      await expect(
+        loadKymographContainerContext('container-1')
+      ).rejects.toThrow(NO_FRAMES_ERROR);
+
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+      ]);
+      for (const row of [null, makeContainer({ isVideoContainer: false })]) {
+        mockPrisma.image.findUnique.mockResolvedValue(row);
+        await expect(
+          loadKymographContainerContext('container-1')
+        ).rejects.toThrow(NOT_A_CONTAINER_ERROR);
+      }
+    });
   });
 
   // ── Prefetched per-container rows ────────────────────────────────────────
@@ -1657,6 +1747,37 @@ describe('buildKymograph', () => {
         [40, 30],
       ]);
     });
+
+    // The first row wins even when it is the one without a segmentation. Looking
+    // past it would find a polyline that nothing else attributes to this frame.
+    it.each([
+      ['from a prefetched context', true],
+      ['from the database', false],
+    ])(
+      'an unsegmented first duplicate leaves its frame without polylines, %s',
+      async (_path, prefetched) => {
+        mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+        mockPrisma.image.findMany.mockResolvedValue([
+          makeFrame(0, null, { id: 'frame-0a' }),
+          makeFrame(0, [POLYLINE_STATIC], { id: 'frame-0b' }),
+        ]);
+        await expect(
+          buildKymograph({
+            videoContainerId: 'container-1',
+            polylineId: 'poly-1',
+            frameIndex: 0,
+            sourceChannel: 'IRM',
+            ...(prefetched
+              ? {
+                  containerContext:
+                    await loadKymographContainerContext('container-1'),
+                }
+              : {}),
+          })
+        ).rejects.toThrow('Polyline poly-1 not found in frame 0');
+        expect(mockAxios.post).not.toHaveBeenCalled();
+      }
+    );
   });
 });
 
@@ -1697,6 +1818,20 @@ describe('mlBodyOutputPixels', () => {
         ],
       })
     ).toBe(20);
+    // Between two higher ones it is neither the first nor the last of the list.
+    expect(
+      mlBodyOutputPixels({
+        ...body,
+        frames: [
+          f(5, halfPixelArc),
+          f(2, [
+            [0, 0],
+            [0, 9],
+          ]),
+          f(7, halfPixelArc),
+        ],
+      })
+    ).toBe(30);
     expect(mlBodyOutputPixels({ ...body, frames: [f(0, [[1, 1]])] })).toBe(0);
     expect(mlBodyOutputPixels({ ...body, frames: [] })).toBe(0);
   });
