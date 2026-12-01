@@ -72,7 +72,11 @@ vi.mock('../cacheService', () => ({
   CacheService: { TTL_PRESETS: { MEDIUM: 1800 } },
 }));
 
-import { buildKymograph, buildKymographBatch } from '../kymographService';
+import {
+  buildKymograph,
+  buildKymographBatch,
+  loadKymographContainerContext,
+} from '../kymographService';
 import { prisma } from '../../db/prismaClient';
 import axios from 'axios';
 
@@ -1399,6 +1403,33 @@ describe('buildKymograph', () => {
 
       expect(mockPrisma.image.findMany).toHaveBeenCalledTimes(2);
     });
+
+    it('orders frame metadata by frameIndex, then id', async () => {
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+      ]);
+      await buildKymograph({
+        videoContainerId: 'container-1',
+        polylineId: 'poly-1',
+        frameIndex: 0,
+        sourceChannel: 'IRM',
+      });
+      expect(mockPrisma.image.findMany.mock.calls[0][0].orderBy).toEqual([
+        { frameIndex: 'asc' },
+        { id: 'asc' },
+      ]);
+    });
+
+    it('loads a container context with the same frame order as fetchPolygonsByFrame', async () => {
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+      ]);
+      await loadKymographContainerContext('container-1');
+      expect(mockPrisma.image.findMany.mock.calls[0][0].orderBy).toEqual([
+        { frameIndex: 'asc' },
+        { id: 'asc' },
+      ]);
+    });
   });
 
   // ── Prefetched per-container rows ────────────────────────────────────────
@@ -1590,6 +1621,40 @@ describe('buildKymograph', () => {
       );
       await buildKymograph({ ...cached, containerContext: edited });
       expect(mockAxios.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('a duplicated frame row resolves to the FIRST row, as fetchPolygonsByFrame does', async () => {
+      const other = {
+        ...POLYLINE_STATIC,
+        points: [
+          { x: 1, y: 2 },
+          { x: 3, y: 4 },
+        ],
+      };
+      const ctx = structuredClone(CONTEXT);
+      ctx.frames = [
+        {
+          ...ctx.frames[0],
+          id: 'frame-0a',
+          polygonsJson: JSON.stringify([POLYLINE_STATIC]),
+        },
+        {
+          ...ctx.frames[0],
+          id: 'frame-0b',
+          polygonsJson: JSON.stringify([other]),
+        },
+      ];
+      await buildKymograph({
+        videoContainerId: 'container-1',
+        polylineId: 'poly-1',
+        frameIndex: 0,
+        sourceChannel: 'IRM',
+        containerContext: ctx,
+      });
+      expect(mockAxios.post.mock.calls[0][1].frames[0].polyline_rc).toEqual([
+        [20, 10],
+        [40, 30],
+      ]);
     });
   });
 });

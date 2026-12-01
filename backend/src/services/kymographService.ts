@@ -39,6 +39,21 @@ import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
+import {
+  contextFramePolylines,
+  loadFrameMetadata,
+  loadKymographContainerRow,
+  parsePolygons,
+  type KymographContainerContext,
+  type KymographFrameMeta,
+  type PolylineRecord,
+} from './kymographs/kymographContext';
+
+export {
+  loadKymographContainerContext,
+  type KymographContainerContext,
+  type KymographContextFrame,
+} from './kymographs/kymographContext';
 
 /** Net-velocity cut-off (µm/s): trajectories slower than this are dropped as
  *  non-processive (oscillatory / static blobs are not directed transport).
@@ -177,14 +192,6 @@ const CACHE_TTL_SECONDS = CacheService.TTL_PRESETS.MEDIUM;
  *  produces genuinely huge results (``renderProfiles``, one matplotlib PNG
  *  per frame) does not opt in to the cache at all. */
 const CACHE_MAX_BYTES = 4 * 1024 * 1024;
-
-interface PolylineRecord {
-  id: string;
-  points?: Array<{ x: number; y: number }>;
-  geometry?: string;
-  trackId?: string;
-  instanceId?: string;
-}
 
 /** Which kymograph end(s) a trajectory reaches (motor continues onto MT outside
  *  the imaged segment). Closed set — kept in sync with the ML `edge_touch`
@@ -417,18 +424,6 @@ function framePngPath(
   );
 }
 
-function parsePolygons(json: string | null | undefined): PolylineRecord[] {
-  if (!json) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(json) as PolylineRecord[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 /** Raw ``Segmentation.polygons`` JSON for the named frames, keyed by frame
  *  index. Fetched separately from the frame metadata (and only for the frames
  *  whose geometry is actually read) because the polygons column dominates the
@@ -585,167 +580,6 @@ async function cacheKymographResult(
 // Per-container rows
 // ---------------------------------------------------------------------------
 
-/** Raised by both frame loaders, so the two cannot drift apart. */
-const NO_FRAMES_ERROR = 'No frames found for the given video container';
-
-/** What every code path needs about a frame: its identity, its position in
- *  the video, and the two timestamps the response-cache key is stamped with.
- *  Deliberately WITHOUT the polygons column — that is the expensive half, and
- *  is read separately and only when it is actually going to be looked at. */
-interface KymographFrameMeta {
-  id: string;
-  frameIndex: number | null;
-  /** `Image.updatedAt`. */
-  updatedAt: Date;
-  /** `Segmentation.updatedAt`; null when the frame has no segmentation. */
-  segmentationUpdatedAt: Date | null;
-}
-
-/** One frame of a prefetched container context. `polygonsJson` is kept RAW
- *  and parsed at most once, into `parsed`, on the first call that reads this
- *  frame's geometry: a 300-frame microtubule container carries ~30 MB of
- *  polygon JSON, and the static-line (untracked) path only ever reads the
- *  seed frame's copy. */
-export interface KymographContextFrame extends KymographFrameMeta {
-  polygonsJson: string | null;
-  /** Memoised `parsePolygons(polygonsJson)` — populated on first read. */
-  parsed?: PolylineRecord[];
-}
-
-/**
- * Everything `buildKymograph` reads from the database for ONE video container.
- *
- * Every kymograph of a container needs the identical rows — the container
- * record and every frame's segmentation — and only the polyline geometry
- * differs between them. Loading it per call therefore re-fetched the same
- * ~30 MB of polygon JSON once per (microtubule x channel): the export of a
- * real 300-frame, 3-channel, 60-microtubule container issued 180 identical
- * pairs of queries and pulled 5.6 GB through Prisma, all of it decoded and
- * materialised on the single Node event loop (so it stalled the rest of the
- * API too). Callers that build many kymographs for one container load this
- * once and pass it to every call.
- */
-export interface KymographContainerContext {
-  container: {
-    id: string;
-    projectId: string;
-    channels: unknown;
-    pixelSizeUm: number | null;
-    frameIntervalMs: number | null;
-    /** Part of the response-cache key — covers the rest of the container row,
-     *  notably the `channels` JSON. */
-    updatedAt: Date;
-  };
-  /** Every frame of the container, frameIndex-ascending — including frames
-   *  with no segmentation, which still contribute an image to sample. */
-  frames: KymographContextFrame[];
-}
-
-/** The container row, validated as a video container. Shared by both entry
- *  points so the two see the same fields and raise the same error. */
-async function loadContainerRow(
-  videoContainerId: string
-): Promise<KymographContainerContext['container']> {
-  const row = await prisma.image.findUnique({
-    where: { id: videoContainerId },
-    select: {
-      id: true,
-      projectId: true,
-      isVideoContainer: true,
-      channels: true,
-      pixelSizeUm: true,
-      frameIntervalMs: true,
-      updatedAt: true,
-    },
-  });
-  if (!row || !row.isVideoContainer) {
-    throw new Error('videoContainerId does not refer to a video container');
-  }
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    channels: row.channels,
-    pixelSizeUm: row.pixelSizeUm ?? null,
-    frameIntervalMs: row.frameIntervalMs ?? null,
-    updatedAt: row.updatedAt,
-  };
-}
-
-/** Frame METADATA only — deliberately without `segmentation.polygons`. This
- *  query used to carry the polygons of every frame (56 MB, 459 ms, plus
- *  285 ms of event-loop-blocking JSON.parse on a real 300-frame container)
- *  purely to find one sibling polyline per frame. Everything needed to build
- *  the cache key is here, so a cache hit — and every static-line render — now
- *  costs ~8 ms of database time instead of ~745 ms. */
-async function loadFrameMetadata(
-  videoContainerId: string
-): Promise<KymographFrameMeta[]> {
-  const rows = await prisma.image.findMany({
-    where: { parentVideoId: videoContainerId },
-    orderBy: { frameIndex: 'asc' },
-    select: {
-      id: true,
-      frameIndex: true,
-      updatedAt: true,
-      segmentation: { select: { updatedAt: true } },
-    },
-  });
-  if (rows.length === 0) {
-    throw new Error(NO_FRAMES_ERROR);
-  }
-  return rows.map(row => ({
-    id: row.id,
-    frameIndex: row.frameIndex,
-    updatedAt: row.updatedAt,
-    segmentationUpdatedAt: row.segmentation?.updatedAt ?? null,
-  }));
-}
-
-/**
- * Load the per-container rows `buildKymograph` needs, once, for a caller that
- * is about to build many kymographs of the same container.
- *
- * This one DOES pull every frame's polygons, unlike the metadata-only load
- * above, because the alternative is re-reading them per kymograph. It is the
- * right trade only for the bulk caller: with 180 builds over one container
- * the polygons are read once instead of 180 times, whereas the editor modal
- * builds a single kymograph and would rather not read them at all.
- *
- * The channel whitelist is NOT applied here: a context is channel-agnostic —
- * one load serves every channel of the container — so `buildKymograph`
- * applies it per call instead.
- */
-export async function loadKymographContainerContext(
-  videoContainerId: string
-): Promise<KymographContainerContext> {
-  const container = await loadContainerRow(videoContainerId);
-
-  const rows = await prisma.image.findMany({
-    where: { parentVideoId: videoContainerId },
-    orderBy: { frameIndex: 'asc' },
-    select: {
-      id: true,
-      frameIndex: true,
-      updatedAt: true,
-      segmentation: { select: { polygons: true, updatedAt: true } },
-    },
-  });
-  if (rows.length === 0) {
-    throw new Error(NO_FRAMES_ERROR);
-  }
-
-  return {
-    container,
-    frames: rows.map(row => ({
-      id: row.id,
-      frameIndex: row.frameIndex,
-      updatedAt: row.updatedAt,
-      segmentationUpdatedAt: row.segmentation?.updatedAt ?? null,
-      polygonsJson: row.segmentation?.polygons ?? null,
-    })),
-  };
-}
-
 /**
  * Stored polylines for the named frames, keyed by frame index.
  *
@@ -764,13 +598,15 @@ async function polylinesForFrames(
   if (context) {
     const wanted = new Set(frameIndices);
     for (const frame of context.frames) {
-      if (frame.frameIndex == null || !wanted.has(frame.frameIndex)) {
+      // First row wins on a duplicated frame index, as in fetchPolygonsByFrame.
+      if (
+        frame.frameIndex == null ||
+        !wanted.has(frame.frameIndex) ||
+        byFrame.has(frame.frameIndex)
+      ) {
         continue;
       }
-      if (frame.parsed === undefined) {
-        frame.parsed = parsePolygons(frame.polygonsJson);
-      }
-      byFrame.set(frame.frameIndex, frame.parsed);
+      byFrame.set(frame.frameIndex, contextFramePolylines(frame));
     }
     return byFrame;
   }
@@ -834,7 +670,8 @@ async function planKymograph(
     );
   }
   const container =
-    containerContext?.container ?? (await loadContainerRow(videoContainerId));
+    containerContext?.container ??
+    (await loadKymographContainerRow(videoContainerId));
 
   // Whitelist sourceChannel against the container's declared channels. Runs on
   // BOTH paths: a prefetched context is channel-agnostic — one load serves
