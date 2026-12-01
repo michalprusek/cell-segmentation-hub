@@ -477,12 +477,13 @@ def test_supplied_rows_index_frames_sorted_by_frame(client, tmp_path):
     assert tr["intensity_signal"] == 40.0
 
 
-def test_supplied_tracks_ignore_the_velocity_cut_off(client, tmp_path, monkeypatch):
+@pytest.mark.parametrize("source", ["auto", "edited", "manual"])
+def test_supplied_tracks_ignore_the_velocity_cut_off(client, tmp_path, monkeypatch, source):
     frames = write_kymo_frames(tmp_path, _static_kymo(cols=(20,), values=(200.0,)))
     # A cut-off of 0.05 columns per frame.
     calib = dict(pixel_size_um=0.1, frame_interval_ms=500.0, min_net_velocity_um_s=0.01)
     static = [[0, 20.0], [19, 20.0]]
-    track = {"id": "m_1", "source": "manual", "points": static}
+    track = {"id": "m_1", "source": source, "points": static}
     sup = _post(client, frames, tracks=[track], **calib).json()
     assert (len(sup["tracks"]), sup["filtered_track_count"]) == (1, 0)
     # The same line, detected, is cut.
@@ -623,21 +624,26 @@ def test_supplied_track_may_touch_both_kymograph_ends(client, tmp_path):
     assert r.status_code == 200 and r.json()["tracks"][0]["edge"] == "both"
 
 
+@pytest.mark.parametrize("bad_first", [False, True])
 @pytest.mark.parametrize(
     "points, needle",
     [
         ([[0, 10.0], [20, 10.0]], "row 20"),
         ([[0, 10.0], [5, 63.5]], "column 63.5"),
         ([[0, -0.1], [5, 10.0]], "column -0.1"),
+        ([[3, 5.5], [5, 100.0], [14, 60.5]], "column 100.0"),
     ],
 )
 def test_out_of_range_supplied_track_is_400_before_any_decode(
-    client, tmp_path, monkeypatch, points, needle
+    client, tmp_path, monkeypatch, points, needle, bad_first
 ):
     frames = write_kymo_frames(tmp_path, _static_kymo())  # 20 frames x 64 columns
     decodes = _count_decodes(monkeypatch)
-    fine = {"id": "a1", "points": [[0, 0.0], [19, 63.0]]}
-    r = _post(client, frames, tracks=[fine, {"id": "m_bad", "points": points}])
+    tracks = [
+        {"id": "a1", "points": [[0, 0.0], [19, 63.0]]},
+        {"id": "m_bad", "points": points},
+    ]
+    r = _post(client, frames, tracks=tracks[::-1] if bad_first else tracks)
     assert r.status_code == 400
     detail = r.json()["detail"]
     assert detail.startswith("Supplied track m_bad:") and needle in detail
@@ -664,6 +670,38 @@ def test_batch_reports_a_bad_supplied_track_per_item(client, tmp_path):
     assert len(res[0]["kymograph"]["tracks"]) == 1 and res[0]["error"] is None
     assert res[1]["kymograph"] is None
     assert res[1]["error"].startswith("Supplied track m_bad:")
+
+
+def test_each_batch_item_is_measured_with_its_own_supplied_tracks(client, tmp_path):
+    def item(name, values, tracks):
+        kymo = _static_kymo(cols=(20, 40), values=values)
+        return {
+            "frames": write_kymo_frames(tmp_path / name, kymo),
+            "detect_velocity": True,
+            "render_overlay": True,
+            "tracks": tracks,
+        }
+
+    two = [
+        {"id": "m_1", "source": "manual", "points": [[0, 20.0], [19, 20.0]]},
+        {"id": "a1", "source": "auto", "points": [[2, 40.0], [17, 44.0]]},
+    ]
+    one = [{"id": "s_1", "source": "edited", "points": [[0, 41.0], [9, 38.0], [19, 40.0]]}]
+    items = [
+        item("a", (200.0, 120.0), two),
+        item("b", (90.0, 180.0), []),
+        # Refused while planning: what follows must keep its place.
+        item("c", (90.0, 90.0), [{**one[0], "points": [[0, 10.0], [20, 10.0]]}]),
+        item("d", (150.0, 110.0), one),
+    ]
+    results = client.post("/api/v1/kymograph/batch", json={"items": items}).json()["results"]
+    alone = [client.post("/api/v1/kymograph", json=body) for body in items]
+    assert [r.status_code for r in alone] == [200, 200, 400, 200]
+    assert [r["kymograph"] for r in results] == [
+        r.json() if r.status_code == 200 else None for r in alone
+    ]
+    ids = [[t["id"] for t in r.json()["tracks"]] for r in alone if r.status_code == 200]
+    assert ids == [["m_1", "a1"], [], ["s_1"]]
 
 
 def test_a_saved_unedited_auto_trajectory_reproduces_every_metric(
@@ -759,10 +797,13 @@ def test_a_dashed_line_is_the_solid_line_with_gaps(source, dashes, net, colour):
     # 45 degrees in the overlay: 117 rows, but 165.5 px, so 17 and 34 periods of
     # 10 and 5 px have begun by its end. Counted along the line itself.
     slanted = [[0, 10.0], [39, 127.0]]
-    dashed, solid = painted(slanted, source), painted(slanted, "auto")
-    assert not (dashed & ~solid).any()
-    along = [dashed[i, 10 + i] for i in range(118)]
-    assert sum(1 for on, _ in itertools.groupby(along) if on) == dashes
+    dense = densify_track_points(slanted)
+    assert len(dense) == 40  # as the endpoint draws it: a vertex every 4.24 px
+    for line in (slanted, dense):
+        dashed, solid = painted(line, source), painted(line, "auto")
+        assert not (dashed & ~solid).any()
+        along = [dashed[i, 10 + i] for i in range(118)]
+        assert sum(1 for on, _ in itertools.groupby(along) if on) == dashes
 
 
 def test_supplied_manual_track_is_dashed_in_the_endpoint_overlay(client, tmp_path):
