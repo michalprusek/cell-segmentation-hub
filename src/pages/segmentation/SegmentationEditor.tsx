@@ -39,6 +39,7 @@ import {
   resolveTargetTrackIds,
   resolveTargetPolygonIds,
   applyMtTypeToPolygons,
+  type MtTypeChoice,
 } from './utils/mtTypeTargets';
 import { planAdditiveToggle } from './utils/multiSelect';
 import { mintTrackId } from './utils/mintTrackId';
@@ -418,13 +419,26 @@ const SegmentationEditor = () => {
     ]
   );
 
+  // Of the frame on screen only, like the polygons: the next save stores them.
+  const handleReloadedDimensions = useCallback(
+    (
+      dimensions: { width: number; height: number },
+      forImageId: string | undefined
+    ) => {
+      if (forImageId === currentImageIdRef.current) {
+        setImageDimensions(dimensions);
+      }
+    },
+    [setImageDimensions, currentImageIdRef]
+  );
+
   // Use custom hook for segmentation reload logic
   const { isReloading, reloadSegmentation, cleanupReloadOperations } =
     useSegmentationReload({
       projectId,
       imageId,
       onPolygonsLoaded: handleReloadedPolygons,
-      onDimensionsUpdated: setImageDimensions,
+      onDimensionsUpdated: handleReloadedDimensions,
       getWriteEpoch,
       maxRetries: 2,
     });
@@ -437,9 +451,7 @@ const SegmentationEditor = () => {
   useLayoutEffect(() => {
     reloadOnScreenRef.current = reloadSegmentation;
   }, [reloadSegmentation]);
-  const checkFrameOnScreen = useCallback(() => {
-    void reloadOnScreenRef.current();
-  }, []);
+  const checkFrameOnScreen = useCallback(() => reloadOnScreenRef.current(), []);
 
   // Smart prefetching for adjacent images with cancellation support
   // This ensures smooth navigation without loading all 640 images upfront
@@ -708,6 +720,8 @@ const SegmentationEditor = () => {
     canvasWidth,
     canvasHeight,
     imageId, // Pass imageId to track image changes
+    // The frames of a video rewrite each other when they are saved.
+    saveGroup: selectedImage?.parentVideoId ?? imageId,
     isFromGallery: shouldAutoCenter.current, // Use our auto-center flag
     activePartClassRef,
     activeInstanceIdRef,
@@ -816,11 +830,12 @@ const SegmentationEditor = () => {
             ? polygonsVersion
             : undefined;
         // Until the first load answers, what the server holds is unknown, and
-        // a save without a version would put this canvas over it.
+        // a save without a version would put this canvas over it. The same
+        // right after a frame change, when the canvas is still another frame's.
         if (
-          saveToImageId === polygonsImageId &&
-          segmentationPolygons === null &&
-          polygonsVersion === undefined
+          !detached?.after &&
+          (saveToImageId !== polygonsImageId ||
+            (segmentationPolygons === null && polygonsVersion === undefined))
         ) {
           throw new Error('Cannot save a frame that has not loaded yet');
         }
@@ -953,7 +968,7 @@ const SegmentationEditor = () => {
           } else {
             // Not edited but REPLACED, by a load that answered meanwhile: this
             // save's version is not that canvas's.
-            checkFrameOnScreen();
+            void checkFrameOnScreen();
           }
           // The canvas re-seeds from the response only when the polygon
           // count changed; ids the server minted for this save must reach it
@@ -1322,8 +1337,13 @@ const SegmentationEditor = () => {
       const result = await apiClient.assignNeuriteSomas(imageId);
       // Reload rather than patch local state: the server is what decides the
       // assignment, and a locally-applied guess would diverge from it the
-      // moment a polygon was attributed differently than expected.
-      await reloadSegmentation();
+      // moment a polygon was attributed differently than expected. If the user
+      // has left the image meanwhile, its next visit reads it.
+      cacheEpochRef.current += 1;
+      queryClient.removeQueries({
+        queryKey: segmentationPolygonsQueryKey(imageId),
+      });
+      if (currentImageIdRef.current === imageId) await checkFrameOnScreen();
       // Switch to the assignment colouring after a successful run. The user
       // has just asked for an assignment; leaving them in the class colouring,
       // which does not display one, would hide the very thing they waited for.
@@ -1345,7 +1365,14 @@ const SegmentationEditor = () => {
     } finally {
       setIsAssigningNeurites(false);
     }
-  }, [imageId, reloadSegmentation, handleSetNeuriteColorMode, t]);
+  }, [
+    imageId,
+    queryClient,
+    currentImageIdRef,
+    checkFrameOnScreen,
+    handleSetNeuriteColorMode,
+    t,
+  ]);
 
   // Pure render-derivation pipeline (polyline/instance discrimination, legacy
   // edit-mode booleans, hidden/degenerate polygon filter — no viewport culling).
@@ -1830,11 +1857,8 @@ const SegmentationEditor = () => {
         // the propagated copies.
         // Only on the canvas it came from: on another frame the same polygon id
         // is another microtubule, which would take this one's identity.
-        if (
-          frameVisitRef.current === opVisit &&
-          result.trackId &&
-          result.trackId !== source.trackId
-        ) {
+        const stillHere = frameVisitRef.current === opVisit;
+        if (stillHere && result.trackId && result.trackId !== source.trackId) {
           renameHiddenKeys(new Map([[polygonId, result.trackId]]));
           handleUpdatePolygonField(polygonId, { trackId: result.trackId });
         }
@@ -1852,6 +1876,8 @@ const SegmentationEditor = () => {
         }
         evictVideoFrameSegmentationCaches();
         markFollowingFramesSegmented(fromFrameIndex);
+        // The frame stepped to meanwhile can be one of those just rewritten.
+        if (!stillHere) void checkFrameOnScreen();
         // Frames actually written — not `framesUpdated`, which also counts the
         // ones that already had this shape.
         toast.success(
@@ -1872,6 +1898,7 @@ const SegmentationEditor = () => {
       handleUpdatePolygonField,
       evictVideoFrameSegmentationCaches,
       markFollowingFramesSegmented,
+      checkFrameOnScreen,
       t,
     ]
   );
@@ -2076,18 +2103,18 @@ const SegmentationEditor = () => {
   // "no track".
   const lastTypeChangeRef = useRef<Promise<void>>(Promise.resolve());
   const handleChangeMtType = useCallback(
-    async (polygonId: string, mtType: string | null) => {
+    async (polygonId: string, choice: MtTypeChoice) => {
       // Snapshot the target selection ONCE, before the await. A frame scrub or
       // selection change during setTrackType must not skew which polygons we
       // stamp — the cross-frame trackIds and the current-frame ids have to come
       // from the same instant.
       const selection = new Set(selectedPolygonIdsRef.current);
-      const trackIds = resolveTargetTrackIds(
-        polygonId,
-        selection,
-        editorRef.current.getPolygons()
-      );
+      const polygons = editorRef.current.getPolygons();
+      const trackIds = resolveTargetTrackIds(polygonId, selection, polygons);
       const targetPolygonIds = resolveTargetPolygonIds(polygonId, selection);
+      const hasUntracked = polygons.some(
+        p => targetPolygonIds.has(p.id) && !p.trackId
+      );
       const videoId = video.container?.id;
       // Which frame and visit this write is made on: a refusal that comes back
       // after the user moved on is reported, not shown as a dialog for a
@@ -2098,13 +2125,19 @@ const SegmentationEditor = () => {
       // usable while one is on its way, and of two sent together the one that
       // ANSWERED last won the canvas, whichever the server had stored last.
       // (What to label, and where, is pinned above.)
+      const beingCreated = choice !== null && typeof choice === 'object';
       let finished = () => {};
-      if (trackIds.length > 0) {
+      if (trackIds.length > 0 || beingCreated) {
         const before = lastTypeChangeRef.current;
         lastTypeChangeRef.current = new Promise<void>(resolve => {
           finished = resolve;
         });
         await before;
+      }
+      const mtType = beingCreated ? await choice : choice;
+      if (mtType === undefined) {
+        finished();
+        return;
       }
 
       // Cross-frame whole-track persistence — only for tracked targets.
@@ -2113,7 +2146,7 @@ const SegmentationEditor = () => {
       // ids are per frame, so on another frame they name other microtubules;
       // and this frame loaded again may carry a label set since, which the
       // older one must not replace.
-      let stillHere = true;
+      let stillHere = frameVisitRef.current === opVisit;
       if (trackIds.length > 0) {
         // A tracked target needs the container id to reach its other frames.
         // `video.container` is null for a beat during a container switch —
@@ -2144,7 +2177,7 @@ const SegmentationEditor = () => {
           // The two go together or not at all.
           if (stillHere && watchedFrame) adoptPolygonsVersion(watchedFrame);
           evictVideoFrameSegmentationCaches();
-          if (!stillHere) checkFrameOnScreen();
+          if (!stillHere) void checkFrameOnScreen();
         } catch (error) {
           // The frame moved under the op: offer the reload, as for a stale save.
           if (isSegmentationStaleError(error)) {
@@ -2158,6 +2191,7 @@ const SegmentationEditor = () => {
           finished();
         }
       }
+      finished();
 
       // Optimistically stamp the current frame's target polygons (re-read for the
       // latest geometry, but with the pre-await target sets). Match by polygon id
@@ -2201,10 +2235,14 @@ const SegmentationEditor = () => {
       // Nothing was written anywhere: no track to write across, and the
       // right-clicked polygon is not on this frame. That happens when the
       // polygons are replaced while the type submenu is open — a resegment or a
-      // background reload — including across the await in "New label…", which
-      // persists the palette entry before assigning it and so widens the window
-      // for one. Reporting success there would be a lie.
-      if (trackIds.length === 0 && matched === 0) {
+      // background reload — or the frame is left while "New label…" is still
+      // creating the label. Reporting success there would be a lie; and so it
+      // would for a mixed selection, whose untracked part has no other copy
+      // than the canvas it was on.
+      if (
+        (trackIds.length === 0 && matched === 0) ||
+        (hasUntracked && !stillHere)
+      ) {
         logger.warn(
           `Microtubule type change hit no target: polygon ${polygonId} is not on the current frame`
         );
@@ -2241,14 +2279,14 @@ const SegmentationEditor = () => {
   );
 
   // Delete a label: the backend nulls every `mtType` reference to it, so evict
-  // sibling caches + reload the current frame so cleared MTs revert to neutral.
+  // sibling caches + reload the frame on screen so cleared MTs revert to neutral.
   const handleDeleteMtLabel = useCallback(
     async (labelId: string) => {
       await deleteMtLabelRaw(labelId);
       evictVideoFrameSegmentationCaches();
-      await reloadSegmentation();
+      await checkFrameOnScreen();
     },
-    [deleteMtLabelRaw, evictVideoFrameSegmentationCaches, reloadSegmentation]
+    [deleteMtLabelRaw, evictVideoFrameSegmentationCaches, checkFrameOnScreen]
   );
 
   // Sidebar list checkbox toggle. A row is "checked" when it is the single
@@ -2307,6 +2345,10 @@ const SegmentationEditor = () => {
     // Same cold-deep-link reasoning as `handlePropagateTrack` above.
     const videoId = videoContainerId;
     const fromFrameIndex = currentFrameIndex;
+    // What to propagate, and the canvas it is on, as of now: the save below
+    // can take seconds, and the user can select or step to something else.
+    const selectedIds = Array.from(selectedPolygonIdsRef.current);
+    const opVisit = frameVisitRef.current;
     if (!videoId || typeof fromFrameIndex !== 'number') {
       // Reported, not swallowed — the single-track twin above says the same
       // thing for the same condition. `PolygonContextMenu` gates this item on
@@ -2342,9 +2384,15 @@ const SegmentationEditor = () => {
 
     // Read the polygons AFTER the save: it is the save that gives a
     // hand-drawn polyline its identity, and propagating the pre-save snapshot
-    // would send stale ones.
+    // would send stale ones. On another canvas the same ids are other
+    // microtubules, and those would go over the following frames.
+    if (frameVisitRef.current !== opVisit) {
+      logger.warn('Propagate selected: the frame was left during its save');
+      toast.error(t('segmentation.trackOps.propagateFailed'));
+      return;
+    }
     const polys = editorRef.current.getPolygons();
-    const sources = Array.from(selectedPolygonIdsRef.current)
+    const sources = selectedIds
       .map(pid => polys.find(p => p.id === pid))
       .filter(
         (p): p is NonNullable<typeof p> => !!p && (p.points?.length ?? 0) >= 2
@@ -2367,7 +2415,6 @@ const SegmentationEditor = () => {
     // render-time snapshot, so one update per polyline with no render between
     // them would each start from the same array and keep only the last id.
     // Only on the canvas they were read from (see the single twin).
-    const opVisit = frameVisitRef.current;
     const adoptMintedTrackIds = () => {
       if (frameVisitRef.current !== opVisit) return;
       const minted = new Map(
@@ -2445,6 +2492,7 @@ const SegmentationEditor = () => {
     if (changed > 0 || outcome === 'unanswered') {
       evictVideoFrameSegmentationCaches();
       markFollowingFramesSegmented(fromFrameIndex);
+      if (frameVisitRef.current !== opVisit) void checkFrameOnScreen();
     }
     clearMultiSelect();
     if (outcome !== 'answered') {
@@ -2478,6 +2526,7 @@ const SegmentationEditor = () => {
     markFollowingFramesSegmented,
     renameHiddenKeys,
     clearMultiSelect,
+    checkFrameOnScreen,
     t,
   ]);
   // Bulk delete of the Shift+click selection: one scope question, asked once,

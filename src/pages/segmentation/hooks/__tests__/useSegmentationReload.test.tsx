@@ -3,6 +3,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useSegmentationReload } from '../useSegmentationReload';
+import { retryWithBackoff } from '@/lib/retryUtils';
 import apiClient from '@/lib/api';
 import { toast } from 'sonner';
 
@@ -166,7 +167,10 @@ describe('useSegmentationReload', () => {
         // scrub is not stamped onto the next frame.
         IMAGE_ID
       );
-      expect(onDimensionsUpdated).toHaveBeenCalledWith(mockDimensions);
+      expect(onDimensionsUpdated).toHaveBeenCalledWith(
+        mockDimensions,
+        IMAGE_ID
+      );
     });
 
     it('handles empty segmentation data (polygons=null)', async () => {
@@ -418,6 +422,67 @@ describe('useSegmentationReload', () => {
   // cleanup, so an F5 in the middle of a reload left the entry behind, and the
   // next page came up reloading with nothing in flight: the spinner stayed, and
   // every completion event was put off for a reload that could never end.
+  // It used to dismiss EVERY toast: a reload that landed right after a save was
+  // refused, or a bulk delete failed in part, took the only notice of it away.
+  describe('the toasts it clears', () => {
+    it('are its own only', async () => {
+      vi.mocked(apiClient.getSegmentationResults).mockResolvedValue({
+        polygons: [],
+      });
+      const { result } = renderReload();
+      await act(async () => {
+        await result.current.reloadSegmentation();
+      });
+      for (const call of vi.mocked(toast.dismiss).mock.calls) {
+        expect(call[0]).toBeDefined();
+      }
+    });
+
+    // A loading toast stays until it is dismissed, so also when the read failed
+    // in the end.
+    it.each([true, false])(
+      'include the one about retrying, under the id it was shown with (read: %s)',
+      async success => {
+        vi.mocked(retryWithBackoff).mockImplementationOnce(
+          async (_fn, config) => {
+            config?.onRetry?.(new Error('500'), 2, 300);
+            return success
+              ? { success, attempts: 3, data: { polygons: mockPolygons } }
+              : { success, attempts: 3, error: new Error('500') };
+          }
+        );
+        const { result } = renderReload({ maxRetries: 0 });
+        await act(async () => {
+          await result.current.reloadSegmentation();
+        });
+        const shown = vi.mocked(toast.loading).mock.calls[0]?.[1] as {
+          id: unknown;
+        };
+        expect(shown?.id).toBeDefined();
+        expect(toast.dismiss).toHaveBeenCalledWith(shown.id);
+      }
+    );
+  });
+
+  // The dimensions belong to the frame that was read, and the editor may show
+  // another one by then: it has to be told which.
+  it('says which frame the dimensions are of', async () => {
+    vi.mocked(apiClient.getSegmentationResults).mockResolvedValue({
+      polygons: [],
+      imageWidth: 7,
+      imageHeight: 5,
+    });
+    const onDimensionsUpdated = vi.fn();
+    const { result } = renderReload({ onDimensionsUpdated });
+    await act(async () => {
+      await result.current.reloadSegmentation();
+    });
+    expect(onDimensionsUpdated).toHaveBeenCalledWith(
+      { width: 7, height: 5 },
+      IMAGE_ID
+    );
+  });
+
   // A read that was under way while this editor wrote the frame (a save, a track
   // op) may have seen it from before: an older version, or "no segmentation".
   // Landing it would take the write off the screen, and a 404 cannot even be

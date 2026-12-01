@@ -444,6 +444,44 @@ describe('useDeleteTrackScope — an answer that arrives after the user moved on
   );
 });
 
+// Each check reads the frame again and can ask about unsaved work there: once
+// per answer, a bulk delete of 80 asked 80 times.
+it.each([
+  ['whole track', 'deleteTrack', 'onDeleteTrack'],
+  ['this frame', 'deleteTrackFromFrame', 'onDeleteFrame'],
+] as const)(
+  '%s: a batch the user moved on from checks the frame once, at its end',
+  async (_scope, route, button) => {
+    polygons = [1, 2, 3].map(i => ({
+      ...TRACKED,
+      id: `poly-${i}`,
+      trackId: `mt_${i}`,
+    }));
+    let visit = 7;
+    const answers: Array<() => void> = [];
+    apiMock[route].mockImplementation(
+      () =>
+        new Promise(resolve =>
+          answers.push(() => resolve({ framesAffected: 1, removed: 1 }))
+        )
+    );
+    const onMovedOn = vi.fn();
+    const { result } = setup({ getVisit: () => visit, onMovedOn });
+    act(() => {
+      result.current.requestDeleteMany(['poly-1', 'poly-2', 'poly-3']);
+    });
+    act(() => {
+      result.current.scopeDialog[button]();
+    });
+    visit = 8;
+    await act(async () => answers[0]());
+    await act(async () => answers[1]());
+    expect(onMovedOn).not.toHaveBeenCalled();
+    await act(async () => answers[2]());
+    expect(onMovedOn).toHaveBeenCalledTimes(1);
+  }
+);
+
 describe('useDeleteTrackScope — a failed request keeps the polygon', () => {
   // Removing it locally after a failed frame-scoped delete would leave the
   // editor one save away from the cross-frame purge the user just declined.

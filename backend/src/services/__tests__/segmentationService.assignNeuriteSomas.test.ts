@@ -242,6 +242,33 @@ describe('assignNeuriteSomas — a frame saved while it was computing', () => {
     expect(result.changed).toBe(1);
   });
 
+  // The run after a segmentation, which nobody asked for: the user assigned n1
+  // to another soma by hand and saved while it was computing.
+  it.each([
+    ['the automatic run keeps', { keepAssigned: true }, ['s2']],
+    ['a run the user asked for replaces', {}, ['s1']],
+  ])(
+    '%s an assignment made by hand meanwhile',
+    async (_name, options, expected) => {
+      owners();
+      const byHand = JSON.stringify(
+        (JSON.parse(BEFORE) as Array<{ id: string }>).map(p =>
+          p.id === 'n1' ? { ...p, somaIds: ['s2'] } : p
+        )
+      );
+      rows([BEFORE, READ_AT], [byHand, EDITED_AT]);
+      await service.assignNeuriteSomas('img-1', 'user-1', options);
+      const last = prismaMock.segmentation.updateMany.mock.calls.at(-1)[0];
+      const stored =
+        last.where.updatedAt.getTime() === EDITED_AT.getTime()
+          ? last.data.polygons
+          : byHand;
+      expect(
+        JSON.parse(stored).find((p: { id: string }) => p.id === 'n1').somaIds
+      ).toEqual(expected);
+    }
+  );
+
   it('gives up, writing nothing, on a frame that will not hold still', async () => {
     owners();
     rows([BEFORE, READ_AT]);

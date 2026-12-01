@@ -286,7 +286,8 @@ export class QueueService {
 
       const result = await this.segmentationService.assignNeuriteSomas(
         imageId,
-        userId
+        userId,
+        { keepAssigned: true }
       );
       logger.info(
         `Auto-assigned neurites: ${result.assigned} assigned, ${result.unassigned} unassigned, ${result.changed} polygon(s) changed`,

@@ -5,6 +5,7 @@ import React, {
   useRef,
   useMemo,
   useEffect,
+  useLayoutEffect,
 } from 'react';
 import { unstable_batchedUpdates } from 'react-dom';
 import { toast } from 'sonner';
@@ -32,50 +33,13 @@ import {
   wheelZoomFactor,
 } from '../utils/wheelZoom';
 import { useLanguage } from '@/contexts/exports';
-import { useAbortController } from '@/hooks/shared/useAbortController';
-import {
-  handleCancelledError,
-  isSegmentationStaleError,
-} from '@/lib/errorUtils';
+import { useSaveQueue, withTrackIds, type SaveHandler } from './useSaveQueue';
 import type { ProjectType } from '@/types';
 
 /** Shared empty result. A fresh `[]` per render would be a new reference every
  *  time, which the sync effect's reference bookkeeping below would read as a
  *  change on every render. */
 const EMPTY_POLYGONS: Polygon[] = [];
-
-/** What a save that landed has to pass on to one that waited for it. */
-export interface SaveOutcome {
-  /** The version it was stored as. */
-  updatedAt?: string | null;
-  /** The trackIds of the stored polygons, the server's minted ones included. */
-  trackIds?: ReadonlyMap<string, string>;
-}
-
-/** Marks a save of a canvas that is no longer on screen: the user asked for it
- *  and then left the frame, while an earlier save of it was on its way. */
-export interface DetachedSave {
-  /** How that earlier save ended; undefined when it failed. Its version is the
-   *  one to build on. */
-  after: SaveOutcome | undefined;
-}
-
-/** `polygons` with the ids filled in where none is set; the same array when
- *  there is nothing to fill in. */
-function withTrackIds(
-  polygons: Polygon[],
-  trackIds: ReadonlyMap<string, string> | undefined
-): Polygon[] {
-  if (!trackIds) return polygons;
-  let changed = false;
-  const next = polygons.map(polygon => {
-    const trackId = trackIds.get(polygon.id);
-    if (!trackId || polygon.trackId) return polygon;
-    changed = true;
-    return { ...polygon, trackId };
-  });
-  return changed ? next : polygons;
-}
 
 interface UseEnhancedSegmentationEditorProps {
   initialPolygons?: Polygon[];
@@ -100,13 +64,9 @@ interface UseEnhancedSegmentationEditorProps {
   imageHeight: number;
   canvasWidth: number;
   canvasHeight: number;
-  onSave?: (
-    polygons: Polygon[],
-    imageId?: string,
-    dimensions?: { width: number; height: number },
-    signal?: AbortSignal,
-    detached?: DetachedSave
-  ) => Promise<SaveOutcome | void>;
+  onSave?: SaveHandler;
+  /** Saves of one group run one at a time (see `useSaveQueue`). */
+  saveGroup?: string;
   onPolygonsChange?: (polygons: Polygon[]) => void;
   imageId?: string; // Add imageId to detect image changes
   isFromGallery?: boolean; // Add flag to trigger auto-reset
@@ -144,6 +104,7 @@ export const useEnhancedSegmentationEditor = ({
   onSave,
   onPolygonsChange,
   imageId,
+  saveGroup,
   isFromGallery = false,
   activePartClassRef,
   activeInstanceIdRef,
@@ -154,10 +115,6 @@ export const useEnhancedSegmentationEditor = ({
   // onPolygonSelection is now handled internally
 }: UseEnhancedSegmentationEditorProps) => {
   const { t } = useLanguage();
-
-  // AbortController for the manual save. There is no autosave any more — see
-  // the note in the polygon-sync effect below.
-  const { getSignal } = useAbortController('EnhancedSegmentationEditor');
 
   // Core state
   const [polygons, setPolygons] = useState<Polygon[]>(initialPolygons);
@@ -307,11 +264,6 @@ export const useEnhancedSegmentationEditor = ({
   const [history, setHistory] = useState<Polygon[][]>([initialPolygons]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  // The frames with a save on its way. The flag is about the one on screen.
-  const [savingFrames, setSavingFrames] = useState<
-    ReadonlySet<string | undefined>
-  >(() => new Set());
-  const isSaving = savingFrames.has(imageId);
   const [isUndoRedoInProgress, setIsUndoRedoInProgress] = useState(false);
   // Ref mirror of historyIndex so updatePolygons can append to history via a
   // functional setState without listing history/historyIndex in its deps —
@@ -322,8 +274,11 @@ export const useEnhancedSegmentationEditor = ({
 
   // What the canvas shows, for a save that resolves renders later. An edit, an undo and a redo write the canvas ref themselves,
   // so it is right even before they render.
+  const hasPendingSavesRef = useRef<() => boolean>(() => false);
   const shownPolygonsRef = useRef(polygons);
-  shownPolygonsRef.current = polygons;
+  useLayoutEffect(() => {
+    shownPolygonsRef.current = polygons;
+  }, [polygons]);
   // `adoptTrackIds` rebuilds snapshots that are, as far as saving goes, the
   // same state. This maps each rebuilt one to the original it stands for.
   const snapshotOriginRef = useRef(new WeakMap<Polygon[], Polygon[]>());
@@ -461,6 +416,7 @@ export const useEnhancedSegmentationEditor = ({
       });
 
       // Update refs
+      shownPolygonsRef.current = framePolygons;
       storedSnapshotRef.current = framePolygons;
       initialPolygonsRef.current = framePolygons;
       prevReloadNonceRef.current = reloadNonce;
@@ -541,7 +497,9 @@ export const useEnhancedSegmentationEditor = ({
   // plain `<BrowserRouter>`. Back still drops unsaved edits.
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (hasUnsavedChanges) {
+      // What the user saved and then left (another frame) is on its way, or
+      // waits for its turn: closing the tab would cancel it.
+      if (hasUnsavedChanges || hasPendingSavesRef.current()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -711,287 +669,25 @@ export const useEnhancedSegmentationEditor = ({
     }
   }, [canRedo, historyIndex, history, isCanvasAt, onPolygonsChange]);
 
-  // Save operation with cancellation support.
-  //
-  // Resolves `true` only when the polygons are known to be persisted (or there
-  // was nothing to persist). Callers that navigate away on the result — the
-  // editor's leave prompt — need to tell a real save from a failed or aborted
-  // one; before this returned anything, a failure was visible only as a toast.
-  // The VISIT on screen, for code that resumes after an await. A frame id is
-  // not enough: A → B → back to A is the same id but a different visit, whose
-  // unsaved state a save from the first visit must not touch. A reload of the
-  // same frame (reloadNonce) re-seeds the history too, so it starts a new visit
-  // as well; a STAY lasts until the frame changes.
-  const visitRef = useRef(0);
-  const stayRef = useRef(0);
-  const stayImageRef = useRef(imageId);
-  useEffect(() => {
-    visitRef.current += 1;
-    if (stayImageRef.current !== imageId) {
-      stayImageRef.current = imageId;
-      stayRef.current += 1;
-    }
-    // Loaded again (the same stay, a new visit): what was on screen is gone,
-    // and the user either had no unsaved work or chose to discard it. A save of
-    // it that still waits would store it after all. One of an earlier stay is
-    // not affected: the user saved it and left.
-    const dropped = waitingSavesRef.current.filter(
-      w => w.stay === stayRef.current && w.visit !== visitRef.current
-    );
-    if (dropped.length === 0) return;
-    waitingSavesRef.current = waitingSavesRef.current.filter(
-      w => !dropped.includes(w)
-    );
-    dropped.forEach(w => w.resolve(false));
-  }, [imageId, reloadNonce]);
-
-  // ONE save of a frame at a time. A save sent while another one of the same
-  // frame is in flight carries the version that one is replacing, so the server
-  // refuses it as a conflict with the user's own change. A request made
-  // meanwhile waits. It goes out from the render that has the first one's
-  // result: its polygons (with any ids the server minted), its unsaved flag and
-  // its version. If the user has left the frame by then, it goes out DETACHED:
-  // what they saved, as it was when they saved it. Other frames do not wait.
-  const inFlightRef = useRef(new Set<string | undefined>());
-  // How the last save of a frame ended, for the one that waited for it. Only
-  // one from the same STAY may use it: a draft made after leaving and coming
-  // back was loaded before that save answered, and with its version it would
-  // replace what that save stored, unrefused. Dropped once nobody waits: it
-  // holds the polygons that were sent.
-  const outcomesRef = useRef(
-    new Map<
-      string | undefined,
-      SaveOutcome & { sent: Polygon[]; stay: number }
-    >()
-  );
-  const saveRoundRef = useRef(0);
-  // The round this render knows about; behind `saveRoundRef` between a save
-  // settling and the render that shows it.
-  const [saveRound, setSaveRound] = useState(0);
-  const waitingSavesRef = useRef<
-    Array<{
-      visit: number;
-      stay: number;
-      imageId: string | undefined;
-      /** The canvas and the handler as of the request. */
-      polygons: Polygon[];
-      onSave: NonNullable<UseEnhancedSegmentationEditorProps['onSave']>;
-      resolve: (saved: boolean) => void;
-    }>
-  >([]);
-
-  const saveStarted = useCallback((forImageId: string | undefined) => {
-    inFlightRef.current.add(forImageId);
-    outcomesRef.current.delete(forImageId);
-    setSavingFrames(new Set(inFlightRef.current));
-  }, []);
-  const saveEnded = useCallback((forImageId: string | undefined) => {
-    inFlightRef.current.delete(forImageId);
-    setSavingFrames(new Set(inFlightRef.current));
-    saveRoundRef.current += 1;
-    setSaveRound(saveRoundRef.current);
-  }, []);
-  /** Tell the user about a save that failed, unless something else does. */
-  const reportSaveError = useCallback(
-    (error: unknown) => {
-      // Handle cancellation gracefully
-      if (handleCancelledError(error, 'manual save')) return;
-      // Refused as built on a stale read: the orchestrator's stale-save
-      // dialog (or warning) explains it. A generic "save failed" toast on top
-      // would invite a retry that is refused the same way.
-      if (isSegmentationStaleError(error)) {
-        logger.warn('Save refused: segmentation changed on the server');
-        return;
-      }
-      toast.error(t('toast.segmentation.failed'));
-      logger.error('Save error:', error);
-    },
-    [t]
-  );
-
-  const handleSave = useCallback(async (): Promise<boolean> => {
-    if (
-      onSave &&
-      (inFlightRef.current.has(imageId) || saveRound !== saveRoundRef.current)
-    ) {
-      return new Promise<boolean>(resolve => {
-        waitingSavesRef.current.push({
-          visit: visitRef.current,
-          stay: stayRef.current,
-          imageId,
-          polygons: shownPolygonsRef.current,
-          onSave,
-          resolve,
-        });
-      });
-    }
-
-    if (!onSave || !hasUnsavedChanges) {
-      logger.debug('💾 Save skipped', {
-        hasOnSave: !!onSave,
-        hasUnsavedChanges,
-        reason: !onSave ? 'No save handler' : 'No unsaved changes',
-      });
-      // Nothing unsaved means nothing to lose. Unsaved edits with no save
-      // handler is the opposite: they can never be persisted, so the caller
-      // must not be told they were.
-      return !hasUnsavedChanges;
-    }
-
-    // Add detailed logging to track save triggers
-    const saveContext = new Error().stack?.split('\n').slice(1, 4).join(' → ');
-    logger.debug('💾 Save initiated', {
+  const { handleSave, saveUntilStored, hasPendingSaves, isSaving } =
+    useSaveQueue({
       imageId,
-      polygonCount: polygons.length,
+      saveGroup,
+      reloadNonce,
+      polygons,
       hasUnsavedChanges,
-      triggerContext: saveContext,
+      onSave,
+      seededFrameRef: currentImageIdRef,
+      shownPolygonsRef,
+      storedSnapshotRef,
+      originOf,
+      isCanvasAt,
+      setHasUnsavedChanges,
+      t,
     });
-
-    // Get abort signal for manual save operation
-    const signal = getSignal('manual-save');
-    const visitAtStart = visitRef.current;
-    const stay = stayRef.current;
-
-    saveStarted(imageId);
-    try {
-      const outcome = await onSave(polygons, imageId, undefined, signal);
-      outcomesRef.current.set(imageId, { ...outcome, sent: polygons, stay });
-
-      // Only update state if not cancelled
-      if (signal.aborted) {
-        return false;
-      }
-      // Saved — but the user has moved on since (another frame, or away and
-      // back to this one). The unsaved flag and history now belong to that
-      // later visit; clearing them here would leave its edits unprotected by
-      // the leave prompt.
-      if (visitRef.current !== visitAtStart) {
-        return true;
-      }
-      // What was stored is the state that was SENT. An edit or an undo made
-      // while the save was in flight is not part of it: the canvas stays
-      // unsaved.
-      storedSnapshotRef.current = polygons;
-      setHasUnsavedChanges(!isCanvasAt(polygons));
-      toast.success(t('toast.segmentation.saved'));
-      logger.debug('✅ Save completed successfully');
-      return true;
-    } catch (error) {
-      reportSaveError(error);
-      return false;
-    } finally {
-      saveEnded(imageId);
-    }
-  }, [
-    onSave,
-    hasUnsavedChanges,
-    polygons,
-    t,
-    imageId,
-    getSignal,
-    saveRound,
-    isCanvasAt,
-    saveStarted,
-    saveEnded,
-    reportSaveError,
-  ]);
-
-  /** Store what the user saved before leaving the frame (see above). */
-  const saveDetached = useCallback(
-    async (request: (typeof waitingSavesRef.current)[number]) => {
-      const { imageId: forImageId, polygons: saved, stay } = request;
-      const last = outcomesRef.current.get(forImageId);
-      const before = last?.stay === stay ? last : undefined;
-      // The save in front stored exactly this already (key auto-repeat).
-      if (before && originOf(before.sent) === originOf(saved)) return true;
-      const signal = getSignal('manual-save');
-      saveStarted(forImageId);
-      try {
-        const outcome = await request.onSave(
-          // Sent without the ids the first save was given, those polylines
-          // read as deleted tracks on the server.
-          withTrackIds(saved, before?.trackIds),
-          forImageId,
-          undefined,
-          signal,
-          {
-            after: before && {
-              updatedAt: before.updatedAt,
-              trackIds: before.trackIds,
-            },
-          }
-        );
-        outcomesRef.current.set(forImageId, { ...outcome, sent: saved, stay });
-        return !signal.aborted;
-      } catch (error) {
-        reportSaveError(error);
-        return false;
-      } finally {
-        saveEnded(forImageId);
-      }
-    },
-    [getSignal, originOf, saveStarted, saveEnded, reportSaveError]
-  );
-
-  // For a caller that goes on to leave the page: `handleSave` stores the state
-  // it was called on, and an edit can get in while it is on the way (a keyboard
-  // shortcut behind the dialog). Save again until the server has what is on
-  // screen. Bounded, so a canvas that keeps changing ends as "not saved".
-  const handleSaveRef = useRef(handleSave);
-  handleSaveRef.current = handleSave;
-  const saveUntilStored = useCallback(async (): Promise<boolean> => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (!(await handleSaveRef.current())) return false;
-      if (isCanvasAt(storedSnapshotRef.current)) return true;
-    }
-    return false;
-  }, [isCanvasAt]);
-
-  // A save settled and its result has rendered: run the requests that waited
-  // for it, those of one stay on a frame as one, the earlier stay first.
-  useEffect(() => {
-    if (saveRound !== saveRoundRef.current) return;
-    const ready = waitingSavesRef.current.filter(
-      w => !inFlightRef.current.has(w.imageId)
-    );
-    if (ready.length === 0) return;
-    waitingSavesRef.current = waitingSavesRef.current.filter(
-      w => !ready.includes(w)
-    );
-    const settle = (requests: typeof ready, save: Promise<boolean>) =>
-      void save.then(saved => requests.forEach(w => w.resolve(saved)));
-
-    const here = ready.filter(w => w.visit === visitRef.current);
-    const left = ready.filter(w => w.visit !== visitRef.current);
-    for (const frame of new Set(left.map(w => w.imageId))) {
-      const ofFrame = left.filter(w => w.imageId === frame);
-      const stay = ofFrame[0].stay;
-      const requests = ofFrame.filter(w => w.stay === stay);
-      settle(requests, saveDetached(requests[requests.length - 1]));
-      // A later stay's come after this one, like any save of the same frame.
-      waitingSavesRef.current.push(...ofFrame.filter(w => w.stay !== stay));
-    }
-    // After those: if one of them is an earlier visit's save of this frame,
-    // this one waits for it like any other.
-    if (here.length > 0) settle(here, handleSave());
-  }, [saveRound, handleSave, saveDetached]);
-
-  useEffect(() => {
-    if (saveRound !== saveRoundRef.current) return;
-    for (const frame of [...outcomesRef.current.keys()]) {
-      if (!waitingSavesRef.current.some(w => w.imageId === frame)) {
-        outcomesRef.current.delete(frame);
-      }
-    }
-  }, [saveRound]);
-
-  useEffect(
-    () => () => {
-      waitingSavesRef.current.forEach(w => w.resolve(false));
-      waitingSavesRef.current = [];
-    },
-    []
-  );
+  useLayoutEffect(() => {
+    hasPendingSavesRef.current = hasPendingSaves;
+  }, [hasPendingSaves]);
 
   // The viewport `constrainTransform` keeps the image in is the canvas
   // container as laid out, NOT `canvasWidth` x `canvasHeight`: those are an

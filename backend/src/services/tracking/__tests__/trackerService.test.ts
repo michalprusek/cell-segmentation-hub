@@ -1223,10 +1223,10 @@ describe('trackerService: a frame saved during the pass', () => {
       calls += 1;
       if (calls === 1) {
         const { Prisma } = await import('@prisma/client');
-        throw new Prisma.PrismaClientKnownRequestError('deadlock', {
-          code: 'P2034',
-          clientVersion: 'test',
-        });
+        throw new Prisma.PrismaClientUnknownRequestError(
+          'QueryError(PostgresError { code: "40P01", message: "deadlock detected" })',
+          { clientVersion: 'test' }
+        );
       }
       return typeof cb === 'function'
         ? (cb as (tx: unknown) => unknown)({

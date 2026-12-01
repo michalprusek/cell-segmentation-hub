@@ -119,7 +119,9 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     whole video (selected a1, a2; the server was asked to delete a1, b2, b3);
     a whole-track delete fell back to the old id and removed another polyline
     locally, which the next save spread to every frame; a type change and a
-    propagate stamped their result onto a namesake. **Resolve to `trackId`
+    propagate stamped their result onto a namesake; "New label…" resolved what
+    to label only once the label existed; "propagate selected" read the
+    selection after its save and the frame index before it. **Resolve to `trackId`
     before the first `await`, and write a result to the canvas only in the
     visit it was asked in** (`frameVisitRef`), otherwise read the frame again.
     Test it by swapping the polygons for ones with the SAME ids and other

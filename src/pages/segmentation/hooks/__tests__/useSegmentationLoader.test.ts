@@ -918,4 +918,23 @@ describe('useSegmentationLoader', () => {
     act(() => replace(result.current));
     expect(result.current.polygonsGeneration).not.toBe(before);
   });
+
+  // Two track ops under way, answered in the other order. Both are mirrored on
+  // the canvas, so it ends on the version the second one made; stopping at the
+  // first one's left it on a version nobody has, and every save was refused.
+  it('track ops answered out of order are followed to the end', async () => {
+    mockGetCached.mockReturnValue({ polygons: POLY_A, updatedAt: 'V0' });
+    const params = makeParams();
+    const { result } = renderHook(() => useSegmentationLoader(params));
+    await waitFor(() => expect(result.current.polygonsVersion).toBe('V0'));
+    const report = (before: string, after: string, imageId = 'img-1') =>
+      act(() =>
+        result.current.adoptPolygonsVersion({ imageId, before, after })
+      );
+    report('V1', 'V2'); // the second one answers first
+    expect(result.current.polygonsVersion).toBe('V0');
+    report('V2', 'X', 'img-2'); // another frame's is not part of the chain
+    report('V0', 'V1');
+    expect(result.current.polygonsVersion).toBe('V2');
+  });
 });

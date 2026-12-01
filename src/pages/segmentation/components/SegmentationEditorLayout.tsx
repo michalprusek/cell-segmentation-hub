@@ -46,6 +46,7 @@ import { ImageDisplayProvider } from '../contexts/ImageDisplayContext';
 // return shapes. `import type` keeps the hook modules out of the layout's
 // runtime import graph (relevant to the editor-test OOM import-graph issue).
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../utils/mtTypeTargets';
 import type { useEnhancedSegmentationEditor } from '../hooks/useEnhancedSegmentationEditor';
 import type { useVideoFrames } from '../hooks/useVideoFrames';
 import type { CanvasBackgroundDeselectHandlers } from '../hooks/useCanvasBackgroundDeselect';
@@ -192,7 +193,7 @@ export interface SegmentationEditorLayoutProps {
   onAssignNeurites: () => void;
   isAssigningNeurites: boolean;
   onSetMtColorMode: (mode: 'instance' | 'semantic') => void;
-  onChangeMtType: (polygonId: string, mtType: string | null) => void;
+  onChangeMtType: (polygonId: string, mtType: MtTypeChoice) => void;
   onCreateMtLabel: (name: string, color: string) => Promise<MTTypeLabel | null>;
   onRenameMtLabel: (id: string, name: string, color: string) => Promise<void>;
   onDeleteMtLabel: (id: string) => Promise<void>;

@@ -298,45 +298,57 @@ export function useSegmentationLoader({
     [hasUnsavedWork]
   );
 
-  const adoptPolygonsVersion = useCallback((report: WatchedFrameVersion) => {
-    trackOpReportsRef.current.push(report);
-    setLoadedSegmentation(prev =>
-      prev.imageId === report.imageId && prev.version === report.before
-        ? { ...prev, version: report.after }
-        : prev
-    );
-  }, []);
+  // A track op that ran on the server AFTER a save, or after another track op,
+  // can answer before it. Its report (A1 → A2) then names a version not held
+  // yet, and the earlier one's own answer (A1) would leave the canvas there for
+  // good: every later save of the frame refused, for changes this editor made.
+  // So the reports are kept, and followed from whatever version arrives. A
+  // canvas that moved on has mirrored those ops; one whose polygons were
+  // replaced (a reload, a frame change) has not, and for it the list starts
+  // over.
+  const followTrackOpReports = useCallback(
+    (forImageId: string, version: string | null | undefined) => {
+      const reports = trackOpReportsRef.current.filter(
+        report => report.imageId === forImageId
+      );
+      let landed = version;
+      // Versions strictly advance, so following them cannot loop.
+      for (;;) {
+        const next = reports.find(report => report.before === landed);
+        if (!next || next.after === landed) return landed;
+        landed = next.after;
+      }
+    },
+    []
+  );
 
-  // A track op that ran on the server AFTER a save can answer before it. Its
-  // report (A1 → A2) then names a version not held yet, and the save's own
-  // answer (A1) would leave the canvas there for good: every later save of the
-  // frame refused, for changes this editor made. So the reports are kept and
-  // followed. Only here: a canvas that moved on has mirrored those ops, one
-  // whose polygons were replaced (a reload, a frame change) has not, and for
-  // it the list starts over.
+  const adoptPolygonsVersion = useCallback(
+    (report: WatchedFrameVersion) => {
+      trackOpReportsRef.current.push(report);
+      const landed = followTrackOpReports(report.imageId, report.after);
+      setLoadedSegmentation(prev =>
+        prev.imageId === report.imageId && prev.version === report.before
+          ? { ...prev, version: landed }
+          : prev
+      );
+    },
+    [followTrackOpReports]
+  );
+
   const adoptSavedVersion = useCallback(
     (
       forImageId: string,
       generation: number,
       version: string | null | undefined
     ) => {
-      let landed = version;
-      const reports = trackOpReportsRef.current.filter(
-        report => report.imageId === forImageId
-      );
-      // Versions strictly advance, so following them cannot loop.
-      for (;;) {
-        const next = reports.find(report => report.before === landed);
-        if (!next || next.after === landed) break;
-        landed = next.after;
-      }
+      const landed = followTrackOpReports(forImageId, version);
       setLoadedSegmentation(prev =>
         prev.imageId === forImageId && prev.generation === generation
           ? { ...prev, version: landed }
           : prev
       );
     },
-    []
+    [followTrackOpReports]
   );
   const [imageDimensions, setImageDimensions] = useState<{
     width: number;

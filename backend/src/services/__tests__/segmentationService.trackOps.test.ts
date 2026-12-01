@@ -1555,12 +1555,12 @@ describe('updateSegmentationResults: save precondition', () => {
     ).toEqual(['seg-2', 'seg-f1', 'seg-7']);
   });
 
-  it('a save that loses a deadlock or write conflict is a 409, not a 500', async () => {
+  it('a save that loses a deadlock is a 409, not a 500', async () => {
     prismaMock.$transaction.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('write conflict or deadlock', {
-        code: 'P2034',
-        clientVersion: 'test',
-      })
+      new Prisma.PrismaClientUnknownRequestError(
+        'QueryError(PostgresError { code: "40P01", message: "deadlock detected" })',
+        { clientVersion: 'test' }
+      )
     );
     await expect(
       service.updateSegmentationResults(
@@ -1794,12 +1794,12 @@ describe('track ops are compare-and-set', () => {
     ).toEqual(['seg-3', 'seg-9']);
   });
 
-  it('a track op that loses a deadlock or write conflict (P2034) is a conflict', async () => {
+  it('a track op that loses a deadlock is a conflict', async () => {
     prismaMock.$transaction.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('deadlock', {
-        code: 'P2034',
-        clientVersion: 'test',
-      })
+      new Prisma.PrismaClientUnknownRequestError(
+        'QueryError(PostgresError { code: "40P01", message: "deadlock detected" })',
+        { clientVersion: 'test' }
+      )
     );
     await expect(
       service.setTrackTypeAcrossVideo('vid', ['t1'], 'x', 'user')

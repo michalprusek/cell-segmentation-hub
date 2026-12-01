@@ -21,9 +21,8 @@ import axios from 'axios';
 import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
-import { Prisma } from '@prisma/client';
 import { runTemporalVote } from './temporalVote';
-import { nextVersion } from '../segmentationVersion';
+import { isWriteConflict, nextVersion } from '../segmentationVersion';
 
 interface PolygonRecord {
   id: string;
@@ -600,13 +599,10 @@ async function _runTrackingForContainerInner(
     const rowsCommitted = chunksCommitted * TX_CHUNK_SIZE;
     const rowsTotal = updates.length;
     // A chunk that lost a write conflict / deadlock against a concurrent save
-    // (P2034) is the same situation as a frame that moved: hand the rest back
+    // is the same situation as a frame that moved: hand the rest back
     // as skipped so the container is tracked again, rather than leaving it
     // half-tracked with nothing scheduled to converge it.
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === 'P2034'
-    ) {
+    if (isWriteConflict(err)) {
       logger.warn(
         `Tracker write-back chunk ${chunksCommitted + 1}/${totalChunks} lost a write conflict; re-running ${containerId}`,
         'TrackerService',

@@ -34,7 +34,7 @@ import {
 } from '../utils/polygonValidation';
 import { ImageService } from './imageService';
 import { previewService } from './previews/previewService';
-import { nextVersion } from './segmentationVersion';
+import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
 import { mapWithConcurrency } from '../utils/concurrency';
@@ -405,7 +405,8 @@ export function setPolygonsTrackType(
  * Write the neurite -> soma assignment onto one frame's polygons.
  *
  * `assignments` maps a NEURITE polygon's id to the id of the soma polygon that
- * owns it; a polygon absent from the map has its `somaId` CLEARED. That is the
+ * owns it; a polygon absent from the map has its `somaId` CLEARED (unless
+ * `keepAssigned`, the automatic run: it only fills in). That is the
  * right default rather than "leave it alone": the map is a whole-frame answer
  * from one pipeline run, so a polygon the run did not attribute is one the
  * pipeline could not attribute, and keeping a stale value from an earlier run
@@ -417,7 +418,8 @@ export function setPolygonsTrackType(
  */
 export function setPolygonsSomaId(
   polys: unknown[],
-  assignments: ReadonlyMap<string, string>
+  assignments: ReadonlyMap<string, string>,
+  options: { keepAssigned?: boolean } = {}
 ): { polygons: unknown[]; changed: number } {
   let changed = 0;
   const polygons = polys.map(p => {
@@ -438,6 +440,9 @@ export function setPolygonsSomaId(
       : typeof rec.somaId === 'string' && rec.somaId.length > 0
         ? [rec.somaId]
         : [];
+    if (options.keepAssigned && current.length > 0) {
+      return p;
+    }
     const owner = id ? assignments.get(id) : undefined;
     const next = owner === undefined ? [] : [owner];
 
@@ -2207,11 +2212,8 @@ export class SegmentationService {
         }, SAVE_TX_OPTIONS);
       } catch (err) {
         // Postgres aborted the transaction on a write conflict or deadlock
-        // with another writer (P2034): the same situation as a moved row.
-        if (
-          err instanceof Prisma.PrismaClientKnownRequestError &&
-          err.code === 'P2034'
-        ) {
+        // with another writer: the same situation as a moved row.
+        if (isWriteConflict(err)) {
           throw new SegmentationConflictError();
         }
         throw err;
@@ -3137,10 +3139,7 @@ export class SegmentationService {
         }
       }, SAVE_TX_OPTIONS);
     } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === 'P2034'
-      ) {
+      if (isWriteConflict(err)) {
         throw new SegmentationConflictError();
       }
       throw err;
@@ -3661,7 +3660,13 @@ export class SegmentationService {
   async assignNeuriteSomas(
     imageId: string,
     userId: string,
-    options: { classify?: boolean } = {}
+    options: {
+      classify?: boolean;
+      /** For the run nobody asked for, after a segmentation. The model assigns
+       *  nothing, so what a neurite already has there the user gave it while
+       *  this was computing. */
+      keepAssigned?: boolean;
+    } = {}
   ): Promise<{ assigned: number; unassigned: number; changed: number }> {
     try {
       return await this.assignNeuriteSomasOnce(imageId, userId, options);
@@ -3684,7 +3689,7 @@ export class SegmentationService {
   private async assignNeuriteSomasOnce(
     imageId: string,
     userId: string,
-    options: { classify?: boolean }
+    options: { classify?: boolean; keepAssigned?: boolean }
   ): Promise<{ assigned: number; unassigned: number; changed: number }> {
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
@@ -3794,7 +3799,9 @@ export class SegmentationService {
       currentImageId: imageId,
       parentVideoId: image.parentVideoId ?? null,
     });
-    const { polygons, changed } = setPolygonsSomaId(parsed, assignments);
+    const { polygons, changed } = setPolygonsSomaId(parsed, assignments, {
+      keepAssigned: options.keepAssigned,
+    });
 
     if (changed > 0) {
       // Onto the version that was read, 22-38 s ago on a real frame. Plainly

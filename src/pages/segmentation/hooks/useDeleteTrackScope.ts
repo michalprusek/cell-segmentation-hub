@@ -176,7 +176,8 @@ export const useDeleteTrackScope = ({
   );
 
   // `quiet` is the bulk path: it reports the whole batch in one toast, so
-  // neither the per-item success nor the per-item failure toast is raised.
+  // neither the per-item success nor the per-item failure toast is raised; and
+  // it checks a frame the user has moved on to once, not after every answer.
   // Both return whether the delete went through.
   const runWholeTrackDelete = useCallback(
     async (trackId: string, quiet = false, visit = getVisit?.()) => {
@@ -199,7 +200,7 @@ export const useDeleteTrackScope = ({
           removeTrackLocally(trackId);
         }
         onServerMutation();
-        if (!stillHere) onMovedOn?.();
+        if (!stillHere && !quiet) onMovedOn?.();
         if (!quiet) {
           toast.success(
             t('segmentation.trackOps.deleteTrackSuccess', {
@@ -256,7 +257,7 @@ export const useDeleteTrackScope = ({
         // This frame's stored polygons changed under the cache; a scrub away
         // and back would otherwise repaint the deleted microtubule.
         onServerMutation();
-        if (!stillHere) onMovedOn?.();
+        if (!stillHere && !quiet) onMovedOn?.();
         if (!quiet)
           toast.success(t('segmentation.trackOps.deleteFrameSuccess'));
         return true;
@@ -383,6 +384,7 @@ export const useDeleteTrackScope = ({
       for (const target of targets) {
         if (await run(target.trackId, true, visit)) done++;
       }
+      if (done > 0 && getVisit?.() !== visit) onMovedOn?.();
       if (done === targets.length) {
         toast.success(t(successKey, { count: done }));
       } else {
@@ -394,7 +396,7 @@ export const useDeleteTrackScope = ({
         );
       }
     },
-    [getVisit, t]
+    [getVisit, onMovedOn, t]
   );
 
   const onOpenChange = useCallback((open: boolean) => {

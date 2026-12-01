@@ -18,12 +18,20 @@ interface UseSegmentationReloadProps {
     /** The frame this reload was started for. */
     forImageId?: string
   ) => void;
-  onDimensionsUpdated?: (dimensions: { width: number; height: number }) => void;
+  onDimensionsUpdated?: (
+    dimensions: { width: number; height: number },
+    /** The frame this reload was started for. */
+    forImageId?: string
+  ) => void;
   /** Counts this editor's own writes to the server as they land. A read that
    *  one of them overlapped may predate it, and is read again. */
   getWriteEpoch?: () => number;
   maxRetries?: number;
 }
+
+/** Its own id: dismissing every toast took away notices the user still had to
+ *  read (a refused save, a delete that failed in part). */
+const RETRY_TOAST_ID = 'segmentation-reload-retry';
 
 /** Reads per reload, while writes of this editor keep overlapping them. */
 const MAX_OVERLAPPED_READS = 3;
@@ -136,6 +144,7 @@ export function useSegmentationReload({
             // Show user feedback on second retry
             if (attempt === 2) {
               toast.loading(t('segmentationEditor.retryingLoad'), {
+                id: RETRY_TOAST_ID,
                 description: t('common.retryingIn', {
                   seconds: Math.ceil(nextDelay / 1000),
                 }),
@@ -145,8 +154,10 @@ export function useSegmentationReload({
         }
       );
 
+      // However it ended: a loading toast stays until it is dismissed.
+      toast.dismiss(RETRY_TOAST_ID);
+
       if (result.success) {
-        toast.dismiss(); // Clear any loading toast
         return result.data;
       }
 
@@ -184,10 +195,13 @@ export function useSegmentationReload({
           width: data.imageWidth,
           height: data.imageHeight,
         });
-        onDimensionsUpdated({
-          width: data.imageWidth,
-          height: data.imageHeight,
-        });
+        onDimensionsUpdated(
+          {
+            width: data.imageWidth,
+            height: data.imageHeight,
+          },
+          imageId
+        );
       }
 
       // Update polygons

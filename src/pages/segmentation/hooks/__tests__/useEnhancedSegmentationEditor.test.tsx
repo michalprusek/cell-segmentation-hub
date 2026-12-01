@@ -1220,13 +1220,9 @@ describe('useEnhancedSegmentationEditor', () => {
         await result.current.handleSave();
       });
 
-      // onSave is called with (polygons, imageId, dimensions, signal); no imageId here
-      expect(mockOnSave).toHaveBeenCalledWith(
-        [],
-        undefined,
-        undefined,
-        expect.any(AbortSignal)
-      );
+      // No imageId here, and no signal: a save the user asked for is not
+      // something leaving the editor should cancel.
+      expect(mockOnSave).toHaveBeenCalledWith([], undefined);
       expect(result.current.hasUnsavedChanges).toBe(false);
       expect(result.current.isSaving).toBe(false);
       expect(toast.success).toHaveBeenCalled();
@@ -1362,64 +1358,26 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
-    it('handleSave reports failure when the save is aborted mid-flight', async () => {
-      // This is the exact shape that used to lose edits: the editor unmounts,
-      // its unmount effect calls abortAll(), and the in-flight manual save is
-      // cancelled. The promise still RESOLVES, so only `signal.aborted`
-      // separates it from a real save — report success here and the leave
-      // prompt navigates away from unsaved work.
-      const created: AbortController[] = [];
-      const RealAbortController = globalThis.AbortController;
-      class SpyAbortController extends RealAbortController {
-        constructor() {
-          super();
-          created.push(this);
-        }
-      }
-      vi.stubGlobal('AbortController', SpyAbortController);
-      try {
-        let release: () => void = () => {};
-        // The parameters are spelled out so `mock.calls[0][3]` is typed as the
-        // AbortSignal the hook hands down, rather than an empty tuple.
-        const onSave = vi.fn(
-          (
-            _polygons: Polygon[],
-            _imageId?: string,
-            _dimensions?: { width: number; height: number },
-            _signal?: AbortSignal
-          ) =>
-            new Promise<void>(resolve => {
-              release = resolve;
-            })
-        );
-        const { result } = renderHook(() =>
-          useEnhancedSegmentationEditor({ ...baseProps, onSave })
-        );
-
-        act(() => result.current.updatePolygons([makePolygon('p2')]));
-
-        let savePromise: Promise<boolean> | undefined;
-        act(() => {
-          savePromise = result.current.handleSave();
-        });
-        expect(onSave).toHaveBeenCalledTimes(1);
-
-        const signal = onSave.mock.calls[0][3];
-        const controller = created.find(c => c.signal === signal);
-        expect(controller).toBeDefined();
-
-        let saved: boolean | undefined;
-        await act(async () => {
-          controller?.abort();
-          release();
-          saved = await savePromise;
-        });
-
-        expect(saved).toBe(false);
-        expect(result.current.hasUnsavedChanges).toBe(true);
-      } finally {
-        vi.unstubAllGlobals();
-      }
+    // Closing the editor used to abort the save in flight: the user had asked
+    // for it, and whether it reached the server was a matter of milliseconds.
+    it('a save in flight is not cancelled when the editor closes', async () => {
+      let release: (v?: unknown) => void = () => {};
+      const onSave = vi.fn(
+        (..._args: unknown[]) => new Promise<unknown>(r => (release = r))
+      );
+      const { result, unmount } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onSave: onSave as any })
+      );
+      act(() => result.current.updatePolygons([makePolygon('p2')]));
+      let saved: boolean | undefined;
+      act(() => {
+        void result.current.handleSave().then(v => (saved = v));
+      });
+      // Nothing to cancel it with.
+      expect(onSave.mock.calls[0].slice(2)).toEqual([]);
+      await act(async () => unmount());
+      await act(async () => release({ updatedAt: 'A1' }));
+      expect(saved).toBe(true);
     });
 
     it('handleSave resolves true with nothing to save, false with no handler', async () => {
@@ -2132,6 +2090,58 @@ describe('useEnhancedSegmentationEditor', () => {
         expect(detached).toEqual({ after: undefined });
       });
 
+      // Back on the frame, the user sees it without their edit (the save is
+      // slow), presses save again and leaves. Nothing was changed on THAT canvas:
+      // sent, it would put the state from before the edit back.
+      it('of a canvas that was not changed is not sent', async () => {
+        const hook = setup();
+        const { edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        leave(hook);
+        leave(hook, 'img-1', [A]);
+        const again = press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(again.value).toBe(true);
+      });
+
+      // The state on its way is B; going back to what the server had before is
+      // a change like any other.
+      it('of the state from before the save in front is sent', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, onSave } = hook;
+        edit(B);
+        press();
+        act(() => result.current.handleUndo());
+        press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'A1' }));
+        await flush();
+        expect(onSave.mock.calls.map(c => c[0])).toEqual([[B], [A]]);
+      });
+
+      // A handler from a render that is not on screen: one that never was (a
+      // frame change is a transition) has the next frame's id with this frame's
+      // polygons, one that no longer is has a canvas the user left.
+      it('a handler of another render saves what is on screen', async () => {
+        const hook = setup();
+        const { result, edit, onSave } = hook;
+        edit(B);
+        const old = result.current.handleSave;
+        leave(hook);
+        const Q = makePolygon('q1', { name: 'edited' });
+        edit(Q);
+        act(() => {
+          void old();
+        });
+        expect(onSave.mock.calls.map(c => [c[0], c[1]])).toEqual([
+          [[Q], 'img-2'],
+        ]);
+      });
+
       it('of two visits are two saves, the earlier first', async () => {
         const hook = setup();
         const { edit, press, answers, onSave } = hook;
@@ -2252,15 +2262,111 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.isSaving).toBe(false);
     });
 
-    it('a waiting save ends unsaved when the editor closes', async () => {
-      const { unmount, edit, press, onSave } = setup();
+    // Neither the leave prompt nor "Save and leave" knows about a frame that is
+    // no longer on screen, and browser Back asks nothing at all.
+    it('a waiting save is stored after the editor has closed', async () => {
+      const { unmount, edit, press, answers, onSave } = setup();
       edit(B);
       press();
       edit(C);
       const second = press();
       await act(async () => unmount());
-      expect(second.value).toBe(false);
       expect(onSave).toHaveBeenCalledTimes(1);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(onSave).toHaveBeenCalledTimes(2);
+      const [polys, imageId, , , detached] = onSave.mock.calls[1] as any[];
+      expect([polys, imageId]).toEqual([[C], 'img-1']);
+      expect(detached.after.updatedAt).toBe('A1');
+      await act(async () => answers[1]({ updatedAt: 'A2' }));
+      expect(second.value).toBe(true);
+    });
+
+    it('closing the tab asks while something saved is still on its way', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      const closes = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      edit(B);
+      press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      expect(hook.result.current.hasUnsavedChanges).toBe(false);
+      expect(closes()).toBe(true);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      expect(closes()).toBe(false);
+    });
+
+    // Frames of a static container share one annotation: two of them saved at
+    // once each overwrite the other, and both report success.
+    it('frames of one group wait for each other', async () => {
+      const hook = setup();
+      const { result, edit, press, answers, rerender, onSave } = hook;
+      const Q = makePolygon('q1', { name: 'edited' });
+      const show = (imageId: string, polys: Polygon[]) =>
+        rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          saveGroup: 'vid-1',
+          onSave: onSave as any,
+        } as any);
+      show('img-1', [A]);
+      edit(B);
+      press();
+      show('img-2', [makePolygon('q1')]);
+      edit(Q);
+      const next = press();
+      expect(onSave).toHaveBeenCalledTimes(1);
+      await act(async () => answers[0]({ updatedAt: 'A1' }));
+      await act(async () => {});
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(onSave.mock.calls[1].slice(0, 2)).toEqual([[Q], 'img-2']);
+      // It is of the canvas on screen, so not detached.
+      expect((onSave.mock.calls[1] as any[])[4]).toBeUndefined();
+      await act(async () => answers[1]({ updatedAt: 'B1' }));
+      expect(next.value).toBe(true);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('a group is served in the order it was asked, also from a frame left since', async () => {
+      const hook = setup();
+      const { edit, press, answers, rerender, onSave } = hook;
+      const show = (imageId: string, polys: Polygon[]) =>
+        rerender({
+          ...baseProps,
+          initialPolygons: polys,
+          imageId,
+          saveGroup: 'vid-1',
+          onSave: onSave as any,
+        } as any);
+      const Q = makePolygon('q1', { name: 'edited' });
+      const R = makePolygon('r1', { name: 'edited' });
+      show('img-1', [A]);
+      edit(B);
+      press();
+      show('img-2', [makePolygon('q1')]);
+      edit(Q);
+      const q = press();
+      show('img-3', [makePolygon('r1')]);
+      edit(R);
+      const r = press();
+      for (let i = 0; i < 3; i++) {
+        await act(async () => answers[i]({ updatedAt: `V${i}` }));
+        await act(async () => {});
+      }
+      expect(onSave.mock.calls.map(c => [c[0], c[1]])).toEqual([
+        [[B], 'img-1'],
+        [[Q], 'img-2'],
+        [[R], 'img-3'],
+      ]);
+      expect([q.value, r.value]).toEqual([true, true]);
     });
 
     // "Save and leave" navigates on `true`. An edit that gets in while its save

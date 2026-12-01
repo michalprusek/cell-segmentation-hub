@@ -949,9 +949,12 @@ describe('processBatch', () => {
     // The call is fire-and-forget; let its microtasks drain.
     await new Promise(resolve => setImmediate(resolve));
 
+    // Nobody asked for this run, so it only fills in: an assignment made by
+    // hand while it was computing is newer than what it is about.
     expect(segmentationServiceMock.assignNeuriteSomas).toHaveBeenCalledWith(
       'img-1',
-      'user-id'
+      'user-id',
+      { keepAssigned: true }
     );
   });
 

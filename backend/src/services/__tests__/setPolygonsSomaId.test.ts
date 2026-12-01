@@ -89,6 +89,24 @@ describe('setPolygonsSomaId', () => {
     expect(polygons[0]).not.toHaveProperty('somaId');
   });
 
+  it('with keepAssigned, only fills in: what is assigned stays, attributed or not', () => {
+    const handMade = { ...neurite('n1'), somaIds: ['s2', 's3'] };
+    const legacy = neurite('n2', 's2');
+    const { polygons, changed } = setPolygonsSomaId(
+      [handMade, legacy, neurite('n3'), neurite('n4')],
+      new Map([
+        ['n1', 's1'],
+        ['n3', 's1'],
+      ]),
+      { keepAssigned: true }
+    );
+    expect(polygons[0]).toBe(handMade);
+    expect(polygons[1]).toBe(legacy);
+    expect(polygons[2]).toMatchObject({ id: 'n3', somaIds: ['s1'] });
+    expect(polygons[3]).not.toHaveProperty('somaIds');
+    expect(changed).toBe(1);
+  });
+
   it('counts nothing when the assignment is unchanged', () => {
     // The caller skips the DB write on `changed === 0`, so a no-op that
     // reported a change would rewrite every frame on every run.

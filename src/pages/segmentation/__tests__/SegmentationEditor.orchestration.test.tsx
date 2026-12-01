@@ -123,6 +123,7 @@ const mockApiClient = vi.hoisted(() => ({
   getMtTypeLabels: vi.fn().mockResolvedValue([]),
   putMtTypeLabels: vi.fn().mockResolvedValue([]),
   deleteMtTypeLabel: vi.fn().mockResolvedValue([]),
+  assignNeuriteSomas: vi.fn(),
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
 }));
 
@@ -342,6 +343,14 @@ vi.mock('../components/SpermInstancePanel', () => ({
   default: () => <div data-testid="sperm-panel" />,
 }));
 
+const capturedNeuriteToggle = vi.hoisted(() => ({ current: null as any }));
+vi.mock('../components/NeuriteAssignmentToggle', () => ({
+  default: (props: any) => {
+    capturedNeuriteToggle.current = props;
+    return null;
+  },
+}));
+
 const capturedMtPanel = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../components/MicrotubuleInstancePanel', () => ({
   default: (props: any) => {
@@ -406,18 +415,34 @@ vi.mock('../components/canvas/FrameLoadingGate', () => ({
 // and with a null stub a full revert of the untracked-label fix passes the
 // whole suite. The layout's real `polylineKind === 'microtubule'` gate still
 // runs — this only replaces the leaf.
+/** What the menu hands over instead of a label that exists: one being made. */
+const mtTypeLater = vi.hoisted(() => ({
+  current: null as null | Promise<string | undefined>,
+}));
 vi.mock('../components/canvas/CanvasPolygon', () => ({
   default: (props: {
     polygon: { id: string };
-    onChangeMtType?: (id: string, mtType: string | null) => void;
+    onChangeMtType?: (
+      id: string,
+      mtType: string | null | Promise<string | undefined>
+    ) => void;
+    onSelectPolygon?: (id: string, additive?: boolean) => void;
   }) => {
     mockChildProps.canvasPolygon = props;
-    const { polygon, onChangeMtType } = props;
+    const { polygon, onChangeMtType, onSelectPolygon } = props;
     return onChangeMtType ? (
-      <button
-        data-testid={`mt-type-${polygon.id}`}
-        onClick={() => onChangeMtType(polygon.id, 'mt_type_brain')}
-      />
+      <>
+        <button
+          data-testid={`mt-type-${polygon.id}`}
+          onClick={() =>
+            onChangeMtType(polygon.id, mtTypeLater.current ?? 'mt_type_brain')
+          }
+        />
+        <button
+          data-testid={`shift-select-${polygon.id}`}
+          onClick={() => onSelectPolygon?.(polygon.id, true)}
+        />
+      </>
     ) : null;
   },
 }));
@@ -1191,7 +1216,8 @@ describe('SegmentationEditor onSave contract', () => {
         [],
         'img-9',
         undefined,
-        undefined
+        undefined,
+        { after: { updatedAt: 'V' } }
       );
     });
     await act(async () => answer({ polygons: [], updatedAt: 'A1' }));
@@ -1227,7 +1253,8 @@ describe('SegmentationEditor onSave contract', () => {
         [],
         'img-9',
         undefined,
-        undefined
+        undefined,
+        { after: { updatedAt: 'V' } }
       );
     });
     await act(async () => {
@@ -1280,6 +1307,61 @@ describe('SegmentationEditor onSave contract', () => {
     show('mt_minted');
     await goTo('img-1'); // re-render with the ids adopted
     expect(visible()).toEqual([]);
+  });
+
+  // The dimensions of a frame that has been left went onto the one on screen,
+  // and the next save stored them with it.
+  it('takes the dimensions of a reload only for the frame on screen', async () => {
+    const { goTo } = await pendingSaveScenario();
+    await goTo('img-2');
+    const before = capturedEditorProps.current.imageWidth;
+    const update = (capturedReloadOptions.current as any).onDimensionsUpdated;
+    await act(async () => update({ width: 1000, height: 1000 }, 'img-1'));
+    expect(capturedEditorProps.current.imageWidth).toBe(before);
+    await act(async () => update({ width: 1000, height: 900 }, 'img-2'));
+    expect(capturedEditorProps.current.imageWidth).toBe(1000);
+  });
+
+  describe('a neurite assignment', () => {
+    const start = async () => {
+      let land: (v: unknown) => void = () => {};
+      mockApiClient.assignNeuriteSomas.mockImplementationOnce(
+        () => new Promise(resolve => (land = resolve))
+      );
+      mockProjectData.projectType = 'neurite';
+      const scenario = await pendingSaveScenario();
+      const key = (id: string) => ['segmentation-results', id];
+      for (const id of ['img-1', 'img-2']) {
+        scenario.queryClient.setQueryData(key(id), { polygons: [] });
+      }
+      act(() => {
+        capturedNeuriteToggle.current.onAssign();
+      });
+      return {
+        ...scenario,
+        cached: (id: string) => scenario.queryClient.getQueryData(key(id)),
+        land: () => act(async () => land({ assigned: 1, unassigned: 0 })),
+      };
+    };
+
+    it('reloads the image it was made for', async () => {
+      const { land } = await start();
+      reloads.asked = [];
+      await land();
+      expect(reloads.asked).toEqual(['img-1']);
+    });
+
+    // It rewrote an image no longer on screen, whose cached polygons the next
+    // visit would show (and every save of them be refused).
+    it('that lands after the image was left reloads nothing; the next visit reads it', async () => {
+      const { goTo, land, cached } = await start();
+      await goTo('img-2');
+      reloads.asked = [];
+      await land();
+      expect(reloads.asked).toEqual([]);
+      expect(cached('img-1')).toBeUndefined();
+      expect(cached('img-2')).toBeDefined();
+    });
   });
 
   it('a refused save does not', async () => {
@@ -2371,6 +2453,7 @@ beforeEach(() => {
   wsUpdate.current = null;
   reloadState.isReloading = false;
   reloads.asked = [];
+  mtTypeLater.current = null;
 
   mockVideo.container = null;
   mockVideo.frameIndex = 0;
@@ -3166,6 +3249,147 @@ describe('microtubule type labels', () => {
     expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
   });
 
+  const twoFrames = async () => {
+    mockProjectData.images = ['img-1', 'img-2'].map(id => ({
+      id,
+      name: id,
+      segmentationStatus: 'segmented',
+      width: 100,
+      height: 100,
+    })) as never;
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    await act(async () => {});
+    return {
+      btn,
+      go: async (id: string) => {
+        mockParams.imageId = id;
+        view.rerender(tree());
+        await act(async () => {});
+      },
+    };
+  };
+  // "New label…" creates the label on the server first. What to label is pinned
+  // when the menu is used: by the time the label exists, the same polygon id can
+  // be another microtubule, which got the label across the whole video.
+  describe('a label that is still being created', () => {
+    const later = () => {
+      let made: (id: string | undefined) => void = () => {};
+      mtTypeLater.current = new Promise(resolve => (made = resolve));
+      return (id: string | undefined) => act(async () => made(id));
+    };
+
+    it('goes to the microtubule it was asked for, wherever the user is by then', async () => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.setTrackType.mockReset();
+      mockApiClient.setTrackType.mockResolvedValue({ framesAffected: 2 });
+      const made = later();
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      setPolygons([polyline({ trackId: 'track-other' })]); // the same polygon id
+      await go('img-2');
+      mockEditor.updatePolygons.mockClear();
+      await made('mt_type_new');
+      expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
+      expect(mockApiClient.setTrackType.mock.calls[0].slice(1, 3)).toEqual([
+        ['track-9'],
+        'mt_type_new',
+      ]);
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    });
+
+    it('that could not be created changes nothing', async () => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.setTrackType.mockReset();
+      const made = later();
+      const { btn } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await made(undefined);
+      expect(mockApiClient.setTrackType).not.toHaveBeenCalled();
+      const { toast } = await import('sonner');
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('for an untracked polyline the user has left labels nothing, and says so', async () => {
+      setPolygons([polyline({ trackId: undefined })]);
+      const made = later();
+      const { btn, go } = await twoFrames();
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await go('img-2');
+      mockEditor.updatePolygons.mockClear();
+      await made('mt_type_new');
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      const { toast } = await import('sonner');
+      expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+    });
+  });
+
+  // The frame was loaded again under the request: the tracked one has its label
+  // from the server, the untracked one has it nowhere.
+  it('a mixed selection says so when the untracked part was not labelled', async () => {
+    setPolygons([
+      polyline({ trackId: 'track-9' }),
+      polyline({ id: 'poly-2', trackId: undefined }),
+    ]);
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockImplementation(
+      () => new Promise(resolve => (land = resolve))
+    );
+    renderEditor();
+    const btn = await screen.findByTestId('mt-type-poly-1');
+    act(() => {
+      fireEvent.click(screen.getByTestId('shift-select-poly-1'));
+      fireEvent.click(screen.getByTestId('shift-select-poly-2'));
+    });
+    act(() => {
+      fireEvent.click(btn);
+    });
+    await act(async () => {
+      capturedReloadOptions.current?.onPolygonsLoaded([], 'A9', 'img-1');
+    });
+    await act(async () => land({ framesAffected: 1 }));
+    const { toast } = await import('sonner');
+    expect(toast.success).not.toHaveBeenCalledWith('microtubule.type.updated');
+    expect(toast.error).toHaveBeenCalledWith('microtubule.type.updateFailed');
+  });
+
+  // It reloaded the frame it was asked on: the one on screen, whose labels had
+  // just been cleared on the server, kept them and could not be saved.
+  it('a label delete that lands on another frame reloads that one', async () => {
+    let land: (v: unknown) => void = () => {};
+    mockApiClient.deleteMtTypeLabel.mockImplementationOnce(
+      () => new Promise(resolve => (land = resolve))
+    );
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    const { go } = await twoFrames();
+    let deleting: Promise<void> = Promise.resolve();
+    act(() => {
+      deleting = capturedMtPanel.current.onDeleteLabel('mt_type_brain');
+    });
+    await go('img-2');
+    reloads.asked = [];
+    await act(async () => {
+      land([]);
+      await deleting;
+    });
+    expect(reloads.asked).toEqual(['img-2']);
+  });
+
   // Never left: a reload of the frame landed while the change was being
   // refused. "A frame you had already left" would be wrong, and there is
   // nothing to reload — only the one change to make again.
@@ -3564,7 +3788,9 @@ describe('static-channel share on save', () => {
         [],
         targetImageId,
         { width: 10, height: 10 },
-        undefined
+        undefined,
+        // A frame that is not on screen is saved as the user left it.
+        targetImageId === 'img-1' ? undefined : { after: { updatedAt: 'V' } }
       );
     });
   };
