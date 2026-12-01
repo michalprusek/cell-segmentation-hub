@@ -760,6 +760,29 @@ describe('metrics', () => {
     expect(result.current.metrics?.current).toBe(true);
   });
 
+  it('keeps them until something else is loaded, however long that takes', async () => {
+    // Another answer is there but was not loaded, as when a reload is given up,
+    // and the cache has forgotten the first one by then.
+    let answers = 0;
+    answer({
+      saved: async () =>
+        response([measured('a1', answers++ === 0 ? MA1 : MA2)]),
+    });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+
+    rerender(loaded({ reloadNonce: 1, loadedSeq: null, loadedSettings: null }));
+    await deliver();
+    expect(result.current.trajectories.data).toBeDefined();
+    await tick(61_000);
+    rerender(loaded());
+    await deliver();
+
+    expect(bodies('saved')).toHaveLength(3);
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MA1);
+    expect(result.current.metrics?.current).toBe(true);
+  });
+
   it('takes the metrics of the next load from the next answer', async () => {
     let answers = 0;
     answer({
