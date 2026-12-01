@@ -253,6 +253,40 @@ describe('requests of a microtubule', () => {
     ]);
   });
 
+  it('does not delay the first MT when it is known only later', async () => {
+    // As on a cold open: the page has no microtubule until the list is there.
+    const { result, rerender } = mount(
+      input('track_A', { target: null, channel: null })
+    );
+    await tick(3000);
+
+    rerender(input('track_A'));
+    await tick();
+
+    expect(result.current.settled).toBe(true);
+    expect(bodies()).toStrictEqual([IMAGE_BODY, SAVED_BODY]);
+  });
+
+  it('waits on every MT after that one, also on the way back to it', async () => {
+    const { rerender } = mount(input('track_A', { target: null }));
+    await tick(3000);
+    rerender(input('track_A'));
+    await tick(100);
+    expect(render).toHaveBeenCalledTimes(2);
+
+    rerender(input('track_B'));
+    await tick(100);
+    rerender(input('track_A'));
+    await tick(249);
+    expect(render).toHaveBeenCalledTimes(2);
+
+    await tick(1);
+    expect(render.mock.calls.slice(2).map(c => c[1])).toEqual([
+      'track_A',
+      'track_A',
+    ]);
+  });
+
   it('hands both answers over', async () => {
     const image = response([], { mode: 'image', pngBase64: 'cG5n' });
     const saved = response([measured('a1', MA1)]);

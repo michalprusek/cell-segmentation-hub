@@ -185,9 +185,22 @@ export function useKymographRender(
   const settingsKey = kymoSettingsKey(settings);
 
   // The queries take the new key at once, which aborts what the old one was
-  // waiting for; only fetching it waits.
-  const selectionKey = JSON.stringify([target, channel]);
-  const settled = useDebounce(selectionKey, KYMO_SETTLE_MS) === selectionKey;
+  // waiting for; only fetching it waits. The first microtubule does not: none
+  // was passed on the way to it. It comes after the hook has mounted, because
+  // the page knows no microtubule before it has the list of them.
+  const selectionKey =
+    target === null || channel === null
+      ? null
+      : JSON.stringify([target, channel]);
+  const [selection, setSelection] = useState({
+    key: selectionKey,
+    isFirst: false,
+  });
+  if (selection.key !== selectionKey) {
+    setSelection({ key: selectionKey, isFirst: selection.key === null });
+  }
+  const isStaying = useDebounce(selectionKey, KYMO_SETTLE_MS) === selectionKey;
+  const settled = isStaying || selection.isFirst;
 
   const imageQuery = (): RenderQuery => {
     if (target === null || channel === null) return noQuery('image');
