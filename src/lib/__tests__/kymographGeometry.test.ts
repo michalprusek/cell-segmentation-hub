@@ -85,6 +85,28 @@ describe('kymographGeometry', () => {
         )
       ).toBe('#f87171');
     });
+
+    it('keeps the direction of a trajectory without a measured net', () => {
+      const color = (...columns: number[]) =>
+        trajectoryColor(
+          columns.map((c, row): KymoPoint => [row, c]),
+          ID
+        );
+      expect(color(10, 12)).toBe('#f87171');
+      expect(color(12, 10)).toBe('#38bdf8');
+      // Both end below where they start, whatever they do in between.
+      expect(color(10, 30, 5)).toBe('#38bdf8');
+      expect(color(10, 1, 5)).toBe('#38bdf8');
+    });
+
+    it('goes by the measured net where there is one, whatever the points do', () => {
+      const rising: KymoPoint[] = [
+        [0, 10],
+        [1, 20],
+      ];
+      expect(trajectoryColor(rising, ID, -0.5)).toBe('#38bdf8');
+      expect(trajectoryColor(rising, ID, 0)).toBe('#a3a3a3');
+    });
   });
 
   describe('defaultKymographChannel', () => {
@@ -177,6 +199,18 @@ describe('kymographGeometry', () => {
           ID
         )
       ).toHaveLength(3);
+    });
+
+    it('takes the tolerance the caller asks for', () => {
+      const bump = (column: number): KymoPoint[] => [
+        [0, 0],
+        [1, column],
+        [2, 0],
+      ];
+      expect(rdpSimplify(bump(0.8), ID, 1)).toHaveLength(2);
+      expect(rdpSimplify(bump(0.8), ID, 0.5)).toHaveLength(3);
+      expect(rdpSimplify(bump(0.3), ID, 0.1)).toHaveLength(3);
+      expect(rdpSimplify(bump(0.3), ID)).toHaveLength(2);
     });
 
     it('works in ROW space across a deleted frame', () => {
