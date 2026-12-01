@@ -520,6 +520,40 @@ describe('propagateTracksToImages', () => {
   });
 });
 
+describe('the place of a propagated copy', () => {
+  // The exports number the microtubules of a picture in list order.
+  const list = (...tracks: string[]) =>
+    tracks.map(trackId => ({ ...other, id: `id-${trackId}`, trackId }));
+  const after = (stored: unknown[]) =>
+    (
+      upsertTrackPolyline(stored, 'track_a', MT_A, () => 'copy') as Array<
+        Record<string, unknown>
+      >
+    ).map(p => [p.id, p.trackId]);
+
+  it('is that of the one it replaces', () => {
+    expect(after(list('t1', 'track_a', 't3'))).toEqual([
+      ['id-t1', 't1'],
+      ['copy', 'track_a'],
+      ['id-t3', 't3'],
+    ]);
+    expect(after(list('track_a', 't2'))[0]).toEqual(['copy', 'track_a']);
+  });
+
+  it('is that of the FIRST one where the track was held twice', () => {
+    expect(after(list('t1', 'track_a', 't3', 'track_a', 't5'))).toEqual([
+      ['id-t1', 't1'],
+      ['copy', 'track_a'],
+      ['id-t3', 't3'],
+      ['id-t5', 't5'],
+    ]);
+  });
+
+  it('is the end where the track is new', () => {
+    expect(after(list('t1', 't2')).at(-1)).toEqual(['copy', 'track_a']);
+  });
+});
+
 describe('the type label of a propagated copy', () => {
   const typed = { ...other, mtType: 'label-9' };
   const bare = { ...MT_B, trackId: 'track_other', points: other.points };

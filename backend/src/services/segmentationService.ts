@@ -512,8 +512,8 @@ export function setPolygonsSomaId(
 
 /**
  * Overwrite-or-insert a propagated polyline into one frame's polygon list: drop
- * any existing polyline already carrying `trackId` (overwrite), then append a
- * fresh copy that shares the trackId (add where missing). `makeId` supplies a
+ * any existing polyline already carrying `trackId` (overwrite) and put a fresh
+ * copy that shares the trackId in its place (or at the end, where missing). `makeId` supplies a
  * unique per-polygon id so the frame's ids stay distinct.
  */
 export function upsertTrackPolyline(
@@ -534,6 +534,12 @@ export function upsertTrackPolyline(
     throw new Error('Propagated polyline needs at least 2 finite points');
   }
   const { polygons } = removePolygonsWithTrackId(polys, trackId);
+  // A copy that replaces one takes its PLACE in the list: the exports number the
+  // microtubules of a picture in list order, so moving it to the end would make
+  // "MT1" here another microtubule than on the frame it was propagated from.
+  const place = polys.findIndex(
+    p => (p as Record<string, unknown>).trackId === trackId
+  );
   // The type label is the one per-polygon field the track owns that the source
   // frame does not send. The editor and the exports resolve it from EACH
   // frame's own polygon, so dropping it here un-typed the microtubule on every
@@ -564,7 +570,8 @@ export function upsertTrackPolyline(
   if (typeof mtType === 'string' && mtType) {
     copy.mtType = mtType;
   }
-  polygons.push(copy);
+  // (Nothing before the first of them was removed, so its index still holds.)
+  polygons.splice(place === -1 ? polygons.length : place, 0, copy);
   return polygons;
 }
 
