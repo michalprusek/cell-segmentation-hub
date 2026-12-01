@@ -184,7 +184,7 @@ const bodies = (mode?: KymoRenderRequest['mode']) =>
     .map(call => call[2])
     .filter(body => mode === undefined || body.mode === mode);
 
-const signals = () => render.mock.calls.map(call => call[3] as AbortSignal);
+const signals = () => render.mock.calls.map(call => call[3]);
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 /** Until every answer that is there has reached the hook. React Query delivers
@@ -273,7 +273,7 @@ describe('requests of a microtubule', () => {
 
     rerender(input('track_B'));
     await tick();
-    expect(first.every(s => s.aborted)).toBe(true);
+    expect(first.map(s => s?.aborted)).toEqual([true, true]);
     expect(result.current.settled).toBe(false);
 
     await tick(249);
@@ -341,6 +341,15 @@ describe('requests of a microtubule', () => {
     ]);
   });
 
+  it('loads without the intensity floor, whatever it is set to', async () => {
+    const { rerender } = mount(input('track_A', { minIntensityMinusBg: 12 }));
+    await tick();
+    rerender(input('track_A', { minIntensityMinusBg: 40 }));
+    await tick();
+
+    expect(bodies()).toStrictEqual([IMAGE_BODY, SAVED_BODY]);
+  });
+
   it('a change of the line refetches both before anything is loaded', async () => {
     const { rerender } = mount(input('track_A'));
     await tick();
@@ -380,6 +389,24 @@ describe('requests of a microtubule', () => {
     same.unmount();
 
     mount(input('track_A', { epoch: 2 }));
+    await deliver();
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the renders of a microtubule for a minute after the user left it', async () => {
+    answer({ image: async () => response(), saved: async () => response() });
+    const { unmount } = mount(input('track_A'));
+    await deliver();
+    unmount();
+    await tick(59_000);
+
+    const second = mount(input('track_A'));
+    await deliver();
+    expect(render).toHaveBeenCalledTimes(2);
+    second.unmount();
+    await tick(61_000);
+
+    mount(input('track_A'));
     await deliver();
     expect(render).toHaveBeenCalledTimes(4);
   });
@@ -462,11 +489,13 @@ describe('live measurement', () => {
     expect(bodies('measure')).toHaveLength(0);
 
     await tick(1);
-    await tick(5000);
     expect(bodies('measure')).toStrictEqual([
       { ...MEASURE_BODY, trajectories: third.trajectories },
     ]);
     expect(bodies('measure')[0].trajectories).toBe(third.trajectories);
+
+    await tick(5000);
+    expect(bodies('measure')).toHaveLength(1);
   });
 
   it('does not measure the loaded snapshot or an empty set', async () => {
@@ -489,8 +518,8 @@ describe('live measurement', () => {
     rerender(loaded({ snapshot: snap(3) }));
     await tick();
 
-    expect(measure.aborted).toBe(true);
-    expect(signals()[0].aborted).toBe(false);
+    expect(measure?.aborted).toBe(true);
+    expect(signals()[0]?.aborted).toBe(false);
   });
 
   it('waits until the user stays on the MT', async () => {
@@ -827,13 +856,13 @@ describe('an untracked polyline', () => {
   it('aborts both requests when the user leaves it', async () => {
     const { rerender } = mount(untracked());
     await tick();
-    const left = transient.mock.calls.map(call => call[1] as AbortSignal);
+    const left = transient.mock.calls.map(call => call[1]);
     expect(left).toHaveLength(2);
 
     rerender(input('track_A'));
     await tick();
 
-    expect(left.every(s => s.aborted)).toBe(true);
+    expect(left.map(s => s?.aborted)).toEqual([true, true]);
   });
 
   it('reads other settings again', async () => {
@@ -923,28 +952,44 @@ describe('requests the user asks for', () => {
     ]);
   });
 
-  it('redetect() follows the settings and the microtubule', async () => {
+  // One input at a time: both functions keep their identity, and one that is
+  // not made again when an input changes posts the old value.
+  it.each([
+    [{ target: { kind: 'track', trackId: 'track_B' } }, ['c1', 'track_B', {}]],
+    [{ containerId: 'c2' }, ['c2', 'track_A', {}]],
+    [{ channel: 'IRM' }, ['c1', 'track_A', { channel: 'IRM' }]],
+    [{ lineWidth: 3 }, ['c1', 'track_A', { lineWidth: 3 }]],
+    [{ lineReduce: 'max' }, ['c1', 'track_A', { lineReduce: 'max' }]],
+    [{ intensityWidth: 9 }, ['c1', 'track_A', { intensityWidth: 9 }]],
+    [
+      { minIntensityMinusBg: 40 },
+      ['c1', 'track_A', { minIntensityMinusBg: 40 }],
+    ],
+  ] as const)('redetect() follows %o', async (change, expected) => {
     const { result, rerender } = mount(loaded());
-    rerender(
-      loaded({
-        target: { kind: 'track', trackId: 'track_B' },
-        lineWidth: 3,
-        lineReduce: 'max',
-        intensityWidth: 9,
-        minIntensityMinusBg: 40,
-      })
-    );
+    rerender(loaded(change));
 
     void result.current.redetect();
 
     const call = render.mock.calls.find(c => c[2].mode === 'auto');
-    expect(call?.[1]).toBe('track_B');
-    expect(call?.[2]).toMatchObject({
-      lineWidth: 3,
-      lineReduce: 'max',
-      intensityWidth: 9,
-      minIntensityMinusBg: 40,
-    });
+    expect(call?.slice(0, 3)).toMatchObject(expected);
+  });
+
+  it.each([
+    [{ target: { kind: 'track', trackId: 'track_B' } }, ['c1', 'track_B', {}]],
+    [{ containerId: 'c2' }, ['c2', 'track_A', {}]],
+    [{ channel: 'IRM' }, ['c1', 'track_A', { channel: 'IRM' }]],
+    [{ lineWidth: 3 }, ['c1', 'track_A', { lineWidth: 3 }]],
+    [{ lineReduce: 'max' }, ['c1', 'track_A', { lineReduce: 'max' }]],
+  ] as const)('fetchMatrixCsv() follows %o', async (change, expected) => {
+    answer({ image: async () => response() });
+    const { result, rerender } = mount(loaded());
+    rerender(loaded(change));
+
+    await result.current.fetchMatrixCsv();
+
+    const call = render.mock.calls.find(c => c[2].includeCsv);
+    expect(call?.slice(0, 3)).toMatchObject(expected);
   });
 
   it('fetchMatrixCsv() asks for the matrix and nothing else', async () => {
