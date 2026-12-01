@@ -554,6 +554,24 @@ def test_auto_path_is_bit_identical_except_snr_on_a_synthetic_kymograph(monkeypa
     assert (old[1], old[2], len(old[0])) == (1, 2, 2)
 
 
+def test_auto_path_is_bit_identical_except_snr_on_an_inverted_kymograph(monkeypatch):
+    # Every contrast, a phase's included, takes its sign from the polarity.
+    stub_kymobutler(monkeypatch)
+    old, _ = _assert_parity(4000.0 - kymo_with_streaks())
+    # A phase with a single detected point has no line to measure, hence None.
+    phases = [p.intensity_minus_bg for t in old[0] for p in t.phases]
+    phases = [c for c in phases if c is not None]
+    assert phases and all(c > 0 for c in phases)
+    assert old[0] and all(t.intensity_minus_bg > 0 for t in old[0])
+
+
+def test_auto_path_flags_the_same_edges(monkeypatch):
+    # 82 columns: the retrograde streak starts on column 80, at the right end.
+    stub_kymobutler(monkeypatch)
+    old, _ = _assert_parity(kymo_with_streaks(X=82))
+    assert {t.edge for t in old[0]} == {"right", "none"}
+
+
 _REAL = [p for p in os.environ.get("KYMO_PARITY_KYMOGRAPH_NPY", "").split(os.pathsep) if p]
 
 

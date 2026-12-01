@@ -279,3 +279,32 @@ def test_measure_tracks_applies_no_filter_and_no_bright_flag():
         "intensity_background",
         "intensity_minus_bg",
     }
+
+
+def test_measure_tracks_passes_every_setting_on():
+    k, pts = _three_streaks()
+    bright, _ = measure_tracks(k, pts, **M)
+
+    # Polarity signs the contrast, the phases' contrast and the SNR.
+    dark, _ = measure_tracks(1000.0 - k, pts, **{**M, "polarity": -1.0})
+    measured = [dark[0], dark[1], dark[2], *(p for t in dark for p in t["phases"])]
+    assert len(measured) == 6  # three tracks, each one pause from end to end
+    assert [
+        (m["intensity_signal"], m["intensity_background"], m["intensity_minus_bg"])
+        for m in measured
+    ] == [(800.0, 960.0, 160.0)] * 6
+    assert dark[0]["snr"] == bright[0]["snr"] > 0
+
+    # No margin, no ring: nothing to subtract, so nothing is measured.
+    assert measure_tracks(k, pts, **{**M, "margin_multiplier": 0.0})[1] == 3
+
+    # The edge flag needs the kymograph's width, not the trajectory's.
+    assert [t["edge"] for t in bright] == ["none", "none", "none"]
+    narrow, _ = measure_tracks(k, pts, **{**M, "n_samples": 35})
+    assert [t["edge"] for t in narrow] == ["none", "none", "right"]
+
+    # 0.15 column/frame is motion at the default pause threshold only.
+    slow = [[[t, 10.0 + 0.15 * t] for t in range(20)]]
+    assert measure_tracks(k, slow, **M)[0][0]["total_run_time_frames"] > 0
+    paused, _ = measure_tracks(k, slow, **M, pause_thresh=0.20)
+    assert paused[0]["total_run_time_frames"] == 0.0
