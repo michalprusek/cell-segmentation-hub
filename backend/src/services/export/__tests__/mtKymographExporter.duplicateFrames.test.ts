@@ -105,15 +105,17 @@ function mockTable(rows: Frame[]): void {
       return [CONTAINER];
     }
     const { id, frameIndex, segmentation } = args.where;
-    const keys = [args.orderBy ?? []].flat().flatMap(o => Object.keys(o));
+    const order = [args.orderBy ?? []].flat().flatMap(o => Object.entries(o));
     return rows
       .filter(r => !id || id.in.includes(r.id))
       .filter(r => !frameIndex || frameIndex.in.includes(r.frameIndex))
       .filter(r => !segmentation || r.segmentation !== null)
       .sort((x, y) => {
-        for (const key of keys as Array<'frameIndex' | 'id'>) {
+        for (const [key, dir] of order as Array<
+          ['frameIndex' | 'id', string]
+        >) {
           if (x[key] !== y[key]) {
-            return x[key] < y[key] ? -1 : 1;
+            return x[key] < y[key] === (dir === 'asc') ? -1 : 1;
           }
         }
         return 0;
@@ -231,6 +233,24 @@ describe('exportMicrotubuleKymographs on a duplicated frame row', () => {
         [0, rcOf(1)],
         [0, rcOf(1)],
         [2, rcOf(1)],
+      ],
+    ]);
+  });
+
+  it('does not render a selected frame whose first row has no segmentation', async () => {
+    mockTable([
+      frame('b', 0, [line('pb', 2)]),
+      frame('a', 0, null),
+      frame('c', 1, [line('pc', 3)]),
+      frame('d', 2, null),
+      frame('e', 3, [line('pe', 4)]),
+    ]);
+
+    expect(await run(['b', 'c', 'd', 'e'])).toEqual(['A__pc__g.png']);
+    expect(sampled()).toEqual([
+      [
+        [1, rcOf(3)],
+        [3, rcOf(3)],
       ],
     ]);
   });
