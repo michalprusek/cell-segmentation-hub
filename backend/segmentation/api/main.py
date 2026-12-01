@@ -245,11 +245,18 @@ app.include_router(frap_router, prefix="/api/v1")
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     logger.error(f"Validation error on {request.url.path}: {exc.errors()}")
-    # Encoded first, as FastAPI's own handler does: the error of a pydantic
-    # validator carries the exception object, which JSON cannot hold.
+    # Without `input`, the echo of the refused value: it may be one this response
+    # cannot write (NaN, Infinity, half of a surrogate pair), and for a validator
+    # of a whole model it is the whole request. Encoded first, as FastAPI's own
+    # handler does: the error of a pydantic validator carries the exception object,
+    # which JSON cannot hold.
+    errors = [
+        {key: value for key, value in error.items() if key != "input"}
+        for error in exc.errors()
+    ]
     return JSONResponse(
         status_code=422,
-        content={"detail": jsonable_encoder(exc.errors())}
+        content={"detail": jsonable_encoder(errors)}
     )
 
 # HTTP exception handler - logs all client/server errors (4xx/5xx)

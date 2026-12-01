@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import os
 import sys
 import tempfile
@@ -708,8 +709,44 @@ def test_the_service_itself_answers_422_to_a_refused_supplied_track(overrides, m
         assert err["type"] == "value_error" and message in err["msg"], err
 
 
+@pytest.mark.parametrize(
+    "points, err_type, loc",
+    [
+        # Python's json reads the NaN and Infinity tokens, and an overflowing
+        # literal as infinity.
+        ("[[0, NaN], [1, 2.0]]", "finite_number", [0, 1]),
+        ("[[0, 1.0], [1, Infinity]]", "finite_number", [1, 1]),
+        ("[[0, 1.0], [1, -Infinity]]", "finite_number", [1, 1]),
+        ("[[0, 1e400], [1, 2.0]]", "finite_number", [0, 1]),
+        ("[[NaN, 1.0], [1, 2.0]]", "finite_number", [0, 0]),
+        ("[[0, 1.0], [Infinity, 2.0]]", "finite_number", [1, 0]),
+        # Half of a surrogate pair: no UTF-8 for it.
+        (r'[[0, "\ud800"], [1, 2.0]]', "string_unicode", [0, 1]),
+    ],
+)
+def test_the_service_answers_422_to_a_value_json_cannot_write_back(points, err_type, loc):
+    """An error echoing the refused value could not be written: that was a 500."""
+    from api.main import app
+
+    # Raw text: no client library would send these tokens.
+    item = json.dumps(_sup_body(tracks=[{"id": "a1", "points": "POINTS"}])).replace(
+        '"POINTS"', points
+    )
+    service = TestClient(app, raise_server_exceptions=False)
+    for url, body, prefix in (
+        ("/api/v1/kymograph", item, ["body"]),
+        ("/api/v1/kymograph/batch", '{"items": [%s]}' % item, ["body", "items", 0]),
+    ):
+        r = service.post(
+            url, content=body, headers={"content-type": "application/json"}
+        )
+        assert r.status_code == 422, r.text
+        err = r.json()["detail"][0]
+        assert err["type"] == err_type and err["msg"], err
+        assert err["loc"] == [*prefix, "tracks", 0, "points", *loc], err
+
+
 def test_supplied_track_columns_must_be_finite():
-    # Python's json accepts NaN tokens on the wire.
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValidationError, match="finite"):
             tracker_kymograph.KymographRequest(
