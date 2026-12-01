@@ -307,13 +307,16 @@ function nodeAt(t: KymoTrajectory, row: number, g: KymoGeometry): KymoPoint {
 
 /**
  * Cuts the one edge between `row` and the next. The first piece keeps the id,
- * the second takes `newId`. A piece of one point is dropped with a warning (the
- * minimum length of pylake's widget), and then the survivor keeps the id.
+ * the second takes `newId`. A piece of one point is dropped with a warning, and
+ * then the survivor keeps the id.
  *
- * Two deliberate differences from pylake. It appends both pieces to the list;
- * here they stay in the trajectory's slot, next to each other. And a split of
- * which neither piece would be left is refused: pylake removes the track, which
- * is not what a click with the split tool asked for.
+ * Three deliberate differences from pylake. Its widget drops the pieces shorter
+ * than its "Minimum length" setting (3 unless the user changes it), which
+ * counts the rows a track was seen on; here the limit is what a trajectory must
+ * have to be stored, two anchors. It appends both pieces to the list; here they
+ * stay in the trajectory's slot, next to each other. And a split of which
+ * neither piece would be left is refused: pylake removes the track, which is
+ * not what a click with the split tool asked for.
  */
 export function splitTrajectory(
   list: readonly KymoTrajectory[],
@@ -352,8 +355,9 @@ export function splitTrajectory(
  * Connects two nodes: the earlier trajectory up to its node, then the later one
  * from its node; what lies between is removed. Which of the two was clicked
  * first does not matter. The result has the id and the slot of the trajectory
- * of the earlier node. Both nodes may be on one trajectory, which cuts a
- * detour out of it.
+ * of the earlier node, and is `'manual'` only when both parts were: with any
+ * detected part in it, it was not drawn. Both nodes may be on one trajectory,
+ * which cuts a detour out of it.
  */
 export function mergeTrajectories(
   list: readonly KymoTrajectory[],
