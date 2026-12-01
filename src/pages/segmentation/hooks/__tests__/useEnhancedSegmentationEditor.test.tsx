@@ -2543,8 +2543,36 @@ describe('useEnhancedSegmentationEditor', () => {
         imageId: 'img-2',
         onSave: onSave as any,
       });
-      expect(await saved).toBe(false);
       expect(onSave).not.toHaveBeenCalled();
+      expect(await saved).toBe(false);
+    });
+
+    // The state before a save that FAILED is what the server still has. The ids
+    // it minted for that state rebuilt the array, which is no change either.
+    it('undone back to what is stored, nothing is sent after leaving', async () => {
+      const hook = setup();
+      const { result, edit, press, fail, answers, rerender, onSave } = hook;
+      edit(B);
+      press();
+      await act(async () => {
+        answers[0]({ updatedAt: 'A1' });
+        result.current.adoptTrackIds(new Map([['p1', 'mt_minted']]));
+      });
+      edit(C);
+      press();
+      act(() => result.current.handleUndo());
+      expect(result.current.polygons).toEqual([{ ...B, trackId: 'mt_minted' }]);
+      const last = press();
+      rerender({
+        ...baseProps,
+        initialPolygons: [makePolygon('q1')],
+        imageId: 'img-2',
+        onSave: onSave as any,
+      });
+      await fail(1, new Error('500'));
+      await act(async () => {});
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(last.value).toBe(true);
     });
 
     // The handler knows its frame's version, size and whether it had loaded.

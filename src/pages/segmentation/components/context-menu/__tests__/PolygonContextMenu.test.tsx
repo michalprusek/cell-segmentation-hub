@@ -244,6 +244,41 @@ describe('PolygonContextMenu', () => {
       expect(getMenuItemByText(/microtubule.type.set/i)).toBeTruthy();
     });
 
+    // What to label is decided by whoever gets it, when they get it: handed
+    // over once the label existed, that could be another frame's selection.
+    it('hands a new label over while it is still being created', async () => {
+      const created: {
+        land: (label: { id: string; name: string; color: string }) => void;
+      } = { land: () => {} };
+      const onChangeMtType = vi.fn();
+      render(
+        <PolygonContextMenu
+          {...DEFAULT_PROPS}
+          isPolyline={true}
+          projectType="microtubules"
+          onChangeMtType={onChangeMtType}
+          onCreateMtLabel={() =>
+            new Promise(resolve => {
+              created.land = resolve;
+            })
+          }
+        />
+      );
+      const item = getMenuItems().find(
+        el => el.textContent === 'microtubule.type.newLabel'
+      );
+      fireEvent.click(item!);
+      fireEvent.change(screen.getByLabelText('microtubule.type.labelName'), {
+        target: { value: 'Brain' },
+      });
+      fireEvent.click(screen.getByText('common.create'));
+      expect(onChangeMtType).toHaveBeenCalledTimes(1);
+      created.land({ id: 'mt_type_new', name: 'Brain', color: '#fff' });
+      await expect(onChangeMtType.mock.calls[0][0]).resolves.toBe(
+        'mt_type_new'
+      );
+    });
+
     it('offers no Set type when the caller gives no handler', () => {
       render(<PolygonContextMenu {...DEFAULT_PROPS} isPolyline={false} />);
       expect(getMenuItemByText(/microtubule.type.set/i)).toBeUndefined();

@@ -1575,13 +1575,28 @@ describe('an operation the user walked away from', () => {
     }
   );
 
-  it('the frame a propagate was made on is not', async () => {
-    setPolygons([polyline({ id: 'poly-1', trackId: 'track-a1' })]);
-    open();
-    reloads.asked = [];
-    await clickAndSettle('propagate-poly-1', () => {});
-    expect(reloads.asked).toEqual([]);
-  });
+  it.each([
+    ['propagate-poly-1', 'propagateTrackForward', PROPAGATED_TO_FOUR],
+    [
+      'propagate-selected-poly-1',
+      'propagateTracksForward',
+      [PROPAGATED_TO_FOUR],
+    ],
+  ] as const)(
+    'the frame a propagate (%s) was made on is not',
+    async (button, route, answer) => {
+      const answers = held(mockApiClient[route]);
+      setPolygons([polyline({ id: 'poly-1', trackId: 'track-a1' })]);
+      open();
+      select('poly-1');
+      fireEvent.click(screen.getByTestId(button));
+      await drain();
+      reloads.asked = [];
+      answers[0](answer);
+      await drain();
+      expect(reloads.asked).toEqual([]);
+    }
+  );
 
   it.each(['answered', 'unanswered'])(
     'a bulk propagate that is %s later gives no id to another frame',

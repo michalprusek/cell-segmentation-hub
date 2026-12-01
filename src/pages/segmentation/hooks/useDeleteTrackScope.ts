@@ -384,7 +384,8 @@ export const useDeleteTrackScope = ({
       for (const target of targets) {
         if (await run(target.trackId, true, visit)) done++;
       }
-      if (done > 0 && getVisit?.() !== visit) onMovedOn?.();
+      // Also when some failed: a lost answer can be of a delete that happened.
+      if (getVisit?.() !== visit) onMovedOn?.();
       if (done === targets.length) {
         toast.success(t(successKey, { count: done }));
       } else {

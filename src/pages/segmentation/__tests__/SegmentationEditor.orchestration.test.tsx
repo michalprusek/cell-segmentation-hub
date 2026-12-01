@@ -1367,8 +1367,13 @@ describe('SegmentationEditor onSave contract', () => {
     it('reloads the image it was made for', async () => {
       const { land } = await start();
       reloads.asked = [];
+      const epoch = () =>
+        (capturedReloadOptions.current as any).getWriteEpoch();
+      const before = epoch();
       await land();
       expect(reloads.asked).toEqual(['img-1']);
+      // A read of the frame that was under way is from before it.
+      expect(epoch()).not.toBe(before);
     });
 
     // It rewrote an image no longer on screen, whose cached polygons the next
@@ -3267,6 +3272,49 @@ describe('microtubule type labels', () => {
     });
     await act(async () => {});
     expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [
+      'made while the video is not known yet',
+      (btn: HTMLElement, rerender: () => void) => {
+        const container = mockVideo.container;
+        mockVideo.container = null;
+        rerender();
+        fireEvent.click(btn);
+        mockVideo.container = container;
+        rerender();
+      },
+    ],
+    [
+      'whose label could not be created',
+      (btn: HTMLElement) => {
+        mtTypeLater.current = Promise.resolve(undefined);
+        fireEvent.click(btn);
+        mtTypeLater.current = null;
+      },
+    ],
+  ])('a label change %s does not hold up the next one', async (_what, fail) => {
+    setPolygons([polyline({ trackId: 'track-9' })]);
+    mockApiClient.setTrackType.mockReset();
+    mockApiClient.setTrackType.mockResolvedValue({ framesAffected: 1 });
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await screen.findByTestId('mt-type-poly-1');
+    const button = () => screen.getByTestId('mt-type-poly-1');
+    fail(button(), () => view.rerender(tree()));
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).not.toHaveBeenCalled();
+    fireEvent.click(button());
+    await act(async () => {});
+    expect(mockApiClient.setTrackType).toHaveBeenCalledTimes(1);
   });
 
   const twoFrames = async () => {

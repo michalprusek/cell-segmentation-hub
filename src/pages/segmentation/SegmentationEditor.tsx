@@ -2127,7 +2127,7 @@ const SegmentationEditor = () => {
       // (What to label, and where, is pinned above.)
       const beingCreated = choice !== null && typeof choice === 'object';
       let finished = () => {};
-      if (trackIds.length > 0 || beingCreated) {
+      if (trackIds.length > 0) {
         const before = lastTypeChangeRef.current;
         lastTypeChangeRef.current = new Promise<void>(resolve => {
           finished = resolve;
@@ -2191,7 +2191,6 @@ const SegmentationEditor = () => {
           finished();
         }
       }
-      finished();
 
       // Optimistically stamp the current frame's target polygons (re-read for the
       // latest geometry, but with the pre-await target sets). Match by polygon id
