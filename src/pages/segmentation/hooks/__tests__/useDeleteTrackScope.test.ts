@@ -482,6 +482,42 @@ it.each([
   }
 );
 
+// The arrow keys step frames behind the dialog. "This frame only" would then
+// take the microtubule from the frame stepped to, not from the one it was asked
+// about; the question is over with the frame.
+it.each([
+  ['a single one', ['poly-1']],
+  ['several', ['poly-1', 'poly-8']],
+])('the scope question (%s) closes when the frame changes', (_what, ids) => {
+  polygons = [TRACKED, { ...TRACKED, id: 'poly-8', trackId: 'mt_other' }];
+  const { result, rerender } = renderHook(
+    ({ imageId }: { imageId: string }) =>
+      useDeleteTrackScope({
+        projectType: 'microtubules',
+        videoId: 'vid-1',
+        imageId,
+        getPolygons: () => polygons as never,
+        removeLocally,
+        onServerMutation,
+      } as never),
+    { initialProps: { imageId: 'img-5' } }
+  );
+  act(() => {
+    result.current.requestDeleteMany(ids);
+  });
+  rerender({ imageId: 'img-5' });
+  expect(result.current.scopeDialog.open).toBe(true);
+  const { onDeleteFrame } = result.current.scopeDialog;
+  rerender({ imageId: 'img-6' });
+  expect(result.current.scopeDialog.open).toBe(false);
+  // A click on its way while it closes deletes nothing either.
+  act(() => {
+    result.current.scopeDialog.onDeleteFrame();
+    onDeleteFrame();
+  });
+  expect(apiMock.deleteTrackFromFrame).not.toHaveBeenCalled();
+});
+
 // Two polylines of one track are one delete: the second request would find
 // nothing, and count as another microtubule in the toast.
 it('a selection that holds a track twice sends one request for it', async () => {
