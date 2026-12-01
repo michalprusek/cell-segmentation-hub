@@ -191,6 +191,12 @@ function cancelPendingRerun(containerId: string): boolean {
 function armPendingRerun(containerId: string): void {
   cancelPendingRerun(containerId);
   const timer = setTimeout(() => {
+    // A pass is running (they take longer than the back-off): the in-flight
+    // guard would turn this one away. Stay pending; that pass settles it.
+    if (_inFlightTrackers.has(containerId)) {
+      armPendingRerun(containerId);
+      return;
+    }
     _rerunTimers.delete(containerId);
     scheduleTrackingForContainer(containerId);
   }, TRACKER_RECOVERY_RETRY_DELAY_MS);

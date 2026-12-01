@@ -902,6 +902,33 @@ describe('trackerService: a frame saved during the pass', () => {
       expect(state.pass).toBe(5);
     }));
 
+  // A real pass takes longer (~95 s) than the back-off, so the retry comes due
+  // while another trigger's pass is running. The in-flight guard turned it
+  // away, and with it the place in the budget it had been counted for.
+  it('a retry that comes due during a pass is not lost', () =>
+    withFakeTimers(async () => {
+      const state = script({ skips: [1, 2, 4], fails: [3] });
+      await runTrackingForContainer('vid-slow');
+      await flush();
+      expect(state.pass).toBe(3); // re-run 3 of 3 is pending
+
+      let mlAnswers: () => void = () => {};
+      const call = axiosPostMock.getMockImplementation()!;
+      axiosPostMock.mockImplementationOnce(async (...args: unknown[]) => {
+        const answer = call(...args);
+        await new Promise<void>(resolve => (mlAnswers = resolve));
+        return answer;
+      });
+      void runTrackingForContainer('vid-slow'); // pass 4, will skip
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(4);
+      mlAnswers();
+      await flush();
+      expect(state.pass).toBe(5); // converges
+      await flush(TRACKER_RECOVERY_RETRY_DELAY_MS * 3);
+      expect(state.pass).toBe(5); // and takes the retry with it
+    }));
+
   // The re-run a skip asks for finds a frame queued. Nothing else would bring
   // it back: a frame that ends with no polygons, fails, or is taken off the
   // queue triggers no tracking, and the video keeps mixed trackIds.
