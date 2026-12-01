@@ -1245,13 +1245,100 @@ describe('an untracked polyline', () => {
     ]);
   });
 
-  it('marks the metrics as not current while they are read again', async () => {
-    const { result } = mount(
-      untracked({ snapshot: snap(1), loadedSeq: 1, loadedSettings: S1 })
+  /** It is loaded, and the line width changes then: that loads it again. Until
+   *  it has, nothing is loaded under the new settings, but the set on screen
+   *  is the one that was loaded from this polyline. */
+  const readAgain = async (again: () => Promise<KymoRenderResponse>) => {
+    transient.mockImplementation(body =>
+      body.lineWidth === 1
+        ? Promise.resolve(response([measured('a1', MA1)], { trackId: null }))
+        : again()
     );
+    const hook = mount(untracked());
+    await deliver();
+    const snapshot = snap(1, ['a1']);
+    hook.rerender(untracked({ snapshot, loadedSeq: 1, loadedSettings: S1 }));
+    expect(hook.result.current.metrics).toEqual({
+      byId: new Map([['a1', MA1]]),
+      current: true,
+      error: null,
+    });
+    hook.rerender(untracked({ snapshot, lineWidth: 3 }));
+    return hook;
+  };
+
+  it('marks the metrics as not current while they are read again', async () => {
+    const answered = held();
+    const { result, rerender } = await readAgain(() => answered.promise);
+    expect(result.current.metrics).toEqual(PENDING);
+    await tick(5000);
+    expect(result.current.metrics).toEqual(PENDING);
+
+    // The new `a1` need not be the one on screen: not before it is loaded.
+    answered.resolve(response([measured('a1', MA2)], { trackId: null }));
+    await deliver();
+    expect(result.current.loadable).not.toBeNull();
+    expect(result.current.metrics).toEqual(PENDING);
+
+    const snapshot = snap(2, ['a1']);
+    rerender(
+      untracked({
+        lineWidth: 3,
+        snapshot,
+        loadedSeq: 2,
+        loadedSettings: { ...S1, lineWidth: 3 },
+      })
+    );
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MA2);
+    expect(result.current.metrics?.current).toBe(true);
+
+    // Nor is it left on screen when the user is on another one by then.
+    rerender(
+      untracked({
+        target: { ...TARGET, polylineId: 'polyline_4' },
+        snapshot,
+        lineWidth: 3,
+      })
+    );
+    expect(result.current.metrics).toBeNull();
+  });
+
+  it('also when there was nothing on it at the settings before', async () => {
+    transient.mockImplementation(body =>
+      body.lineWidth === 1
+        ? Promise.resolve(response([], { trackId: null }))
+        : never()
+    );
+    const { result, rerender } = mount(untracked());
+    await deliver();
+    const snapshot = snap(1, []);
+    rerender(untracked({ snapshot, loadedSeq: 1, loadedSettings: S1 }));
+    expect(result.current.metrics).toEqual(NOTHING_TO_MEASURE);
+
+    rerender(untracked({ snapshot, lineWidth: 3 }));
     await tick();
 
     expect(result.current.metrics).toEqual(PENDING);
+  });
+
+  it('says that reading it again failed', async () => {
+    const { result } = await readAgain(() => Promise.reject(new Error('boom')));
+    await deliver();
+
+    expect(result.current.metrics).toEqual(failed('boom'));
+  });
+
+  it('says that it was read without a measurement', async () => {
+    transient.mockResolvedValue(
+      response([], { trackId: null, velocityError: 'CUDA OOM' })
+    );
+    const { result, rerender } = mount(untracked());
+    await deliver();
+    rerender(
+      untracked({ snapshot: snap(1, []), loadedSeq: 1, loadedSettings: S1 })
+    );
+
+    expect(result.current.metrics).toEqual(failed('CUDA OOM'));
   });
 
   it('shows no metrics for a set that was not loaded from it', async () => {
@@ -1260,6 +1347,22 @@ describe('an untracked polyline', () => {
     await deliver();
 
     expect(result.current.trajectories.data).toBeDefined();
+    expect(result.current.metrics).toBeNull();
+  });
+
+  it('shows no metrics for the set of the MT the user came from', async () => {
+    answer({ saved: async () => response([measured('a1', MA1)]) });
+    const { result, rerender } = mount(loaded());
+    await deliver();
+    expect(result.current.metrics?.byId.get('a1')).toEqual(MA1);
+
+    rerender(untracked({ snapshot: snap(1) }));
+    expect(result.current.metrics).toBeNull();
+    transient.mockRejectedValue(new Error('boom'));
+    await tick(250);
+    await deliver();
+
+    expect(result.current.trajectories.error?.message).toBe('boom');
     expect(result.current.metrics).toBeNull();
   });
 

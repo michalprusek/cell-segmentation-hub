@@ -316,6 +316,7 @@ export function useKymographRender(
   // the same and whose points are not.
   const [loadedFrom, setLoadedFrom] = useState<{
     seq: number;
+    selectionKey: string | null;
     outcome: Outcome;
   } | null>(null);
   if (
@@ -323,7 +324,11 @@ export function useKymographRender(
     loadedFrom?.seq !== loadedSeq &&
     trajectories.data
   ) {
-    setLoadedFrom({ seq: loadedSeq, outcome: outcomeOf(trajectories.data) });
+    setLoadedFrom({
+      seq: loadedSeq,
+      selectionKey,
+      outcome: outcomeOf(trajectories.data),
+    });
   }
 
   // As loaded: the same points, and the same settings. Other settings can also
@@ -398,22 +403,29 @@ export function useKymographRender(
     enabled: isMeasuring,
   });
 
-  const fromTrajectories = useMemo(
-    () => (trajectories.data ? outcomeOf(trajectories.data) : null),
-    [trajectories.data]
-  );
-  const fromMeasure = useMemo((): Outcome | null => {
+  // An untracked polyline is never measured: when the settings change, it is
+  // read and loaded again. Until it is, nothing is loaded under the new
+  // settings, although what is on screen was loaded from this polyline.
+  const isReadAgain =
+    isTransient &&
+    loadedSettings === null &&
+    loadedFrom !== null &&
+    loadedFrom.seq === snapshot?.seq &&
+    loadedFrom.selectionKey === selectionKey;
+
+  // Not a measurement that will be asked for again in a moment: to the user it
+  // is on its way.
+  const measureError = isMeasuring ? measure.error : null;
+  const failure = isReadAgain ? trajectories.error : measureError;
+  const fromRequest = useMemo((): Outcome | null => {
     if (measure.data) return outcomeOf(measure.data);
-    // Until it is asked for again: then it is on its way once more.
-    return measure.error && isMeasuring
-      ? { byId: NO_METRICS, error: measure.error.message }
-      : null;
-  }, [measure.data, measure.error, isMeasuring]);
+    return failure && { byId: NO_METRICS, error: failure.message };
+  }, [measure.data, failure]);
   const fromLoad =
     loadedFrom !== null && loadedFrom.seq === loadedSeq
       ? loadedFrom.outcome
       : null;
-  const resolved = isAsLoaded ? fromLoad : fromMeasure;
+  const resolved = isAsLoaded ? fromLoad : fromRequest;
 
   // The last numbers of this working set, for the time a measurement takes.
   // They hold for the ids of one detection only, see `isAsLoaded`.
@@ -434,15 +446,9 @@ export function useKymographRender(
       : NO_METRICS;
 
   const view = ((): KymoMetricsView | null => {
-    if (snapshot === null || loadedSettings === null) return null;
-    if (isTransient) {
-      return {
-        byId: fromTrajectories?.byId ?? NO_METRICS,
-        current: !trajectories.isFetching,
-        error: fromTrajectories?.error ?? null,
-      };
-    }
-    if (!isAsLoaded && snapshot.trajectories.length === 0) {
+    if (snapshot === null) return null;
+    if (loadedSettings === null && !isReadAgain) return null;
+    if (trackId !== null && !isAsLoaded && snapshot.trajectories.length === 0) {
       return { byId: NO_METRICS, current: true, error: null };
     }
     return resolved
