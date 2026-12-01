@@ -425,7 +425,7 @@ def test_tracks_intensity_matches_the_code_it_replaced():
             cols = rng.uniform(-6, X + 6) + np.cumsum(rng.normal(0, 4, rows.size))
             tracks.append([[int(r), float(c)] for r, c in zip(rows, cols)])
         for width in (1, 2, 5, 9, 50):
-            for margin in (0.0, 1.0, 2.0):
+            for margin in (0.0, 0.7, 2.0):
                 for polarity in (1.0, -1.0):
                     settings = dict(margin_multiplier=margin, polarity=polarity)
                     old = _legacy_tracks_intensity(kymo, tracks, width, **settings)

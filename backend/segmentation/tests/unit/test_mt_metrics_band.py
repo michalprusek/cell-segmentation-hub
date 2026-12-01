@@ -406,7 +406,8 @@ def _scattered_polylines(rng, n, h, w):
     return out
 
 
-@pytest.mark.parametrize("margin_multiplier", [0.0, 0.5, 2.0])
+# 0.7: a reach that rounds up and one that rounds down, over the thicknesses.
+@pytest.mark.parametrize("margin_multiplier", [0.0, 0.7, 2.0])
 @pytest.mark.parametrize("thickness", [1, 2, 5, 8, 13])
 def test_the_regions_one_at_a_time_are_those_of_frame_geometry(
     thickness, margin_multiplier

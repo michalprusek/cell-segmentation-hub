@@ -563,15 +563,29 @@ def test_supplied_tracks_take_the_polarity_of_the_kymograph(client, tmp_path):
     assert [t["bright"] for t in out] == [False, False, False, False, True]
 
 
-def test_memory_does_not_grow_with_the_phases_of_the_supplied_tracks(client, tmp_path):
+def test_memory_does_not_grow_with_the_phases_of_the_supplied_tracks(
+    client, tmp_path, monkeypatch
+):
     """A supplied set is bounded by its tracks and their points, not by its phases,
     and one mask per phase of a set that passes every check is gigabytes."""
+    real, peaks = tk.measure_tracks, []
+
+    def metered(*args, **kwargs):
+        # The measurement alone: the render of the PNG would hide it.
+        tracemalloc.start()
+        try:
+            return real(*args, **kwargs)
+        finally:
+            peaks.append(tracemalloc.get_traced_memory()[1])
+            tracemalloc.stop()
+
+    monkeypatch.setattr(tk, "measure_tracks", metered)
     F, X = 100, 1500
     frames = write_kymo_frames(tmp_path, _static_kymo(F, X), height=2)
     for f in frames:
         f["polyline_rc"] = [[0.0, 0.0], [0.0, float(X - 1)]]
 
-    def peak(n):
+    def measured(n):
         # A vertex every 10 rows, from one side of the kymograph to the other.
         tracks = [
             {
@@ -580,20 +594,17 @@ def test_memory_does_not_grow_with_the_phases_of_the_supplied_tracks(client, tmp
             }
             for i in range(n)
         ]
-        tracemalloc.start()
-        try:
-            b = _post(client, frames, include_csv=False, tracks=tracks).json()
-            used = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
+        b = _post(client, frames, include_csv=False, tracks=tracks).json()
         assert (len(b["tracks"]), b["velocity_error"]) == (n, None)
-        return used, sum(p["intensity_signal"] is not None for t in b["tracks"] for p in t["phases"])
+        phases = [p for t in b["tracks"] for p in t["phases"]]
+        return sum(p["intensity_signal"] is not None for p in phases)
 
-    peak(2)  # imports, and the sampled rows the cache keeps
-    (few, few_phases), (many, many_phases) = peak(2), peak(12)
-    assert many_phases - few_phases >= 80
+    measured(2)  # what the first call imports
+    phases = measured(42) - measured(2)
+    _, many, few = peaks
+    assert phases >= 300
     # A fraction of the one mask per phase (150 KB each) it must not hold.
-    assert many - few < 0.1 * (many_phases - few_phases) * F * X
+    assert 0 < many - few < 0.1 * phases * F * X
 
 
 @pytest.mark.parametrize(
