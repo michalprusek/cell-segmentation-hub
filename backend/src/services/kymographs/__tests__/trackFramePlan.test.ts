@@ -223,9 +223,12 @@ describe('buildTrackFramePlan', () => {
     expect(plan.rows[0].rowHash).toBe(rowHashesFor(index, 'tA').get(0));
   });
 
-  it('parses the polygons of a frame once, however many plans are built', () => {
+  // `getTrackFramePlan` builds the index and the plan from one context: each
+  // must read the frames through the memo, or a cold plan parses them twice.
+  it('parses the polygons of a frame once, for the index and however many plans', () => {
     const context = ctx(fixtureRows());
     const parse = vi.spyOn(JSON, 'parse');
+    buildTrackIndexFromContext(context, 's');
     buildTrackFramePlan(context, 'tA', 's');
     buildTrackFramePlan(context, 'tB', 's');
     expect(

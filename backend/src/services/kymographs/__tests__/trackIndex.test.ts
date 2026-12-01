@@ -220,7 +220,8 @@ const C0 = [
 
 /** Seven rows: two of them for frame 2, one without a frame index. `tC` lives in
  *  frame 0 only, `tB` in frames 1-4, `tA` in frames 1 and 3. `tX` and every
- *  other polyline the index must not take are in between. */
+ *  other polyline the index must not take are in between, and those of `tA` and
+ *  `tB` carry a name that must not become the track's label. */
 function fixtureRows(a3: number[][] = A3) {
   const b = (y: number) =>
     pl(`b${y}`, 'tB', [
@@ -233,7 +234,7 @@ function fixtureRows(a3: number[][] = A3) {
       frameIndex: 0,
       polylines: [
         pl('u0', undefined, A1),
-        pl('p0', 'tA', A1, { geometry: 'polygon' }),
+        pl('p0', 'tA', A1, { geometry: 'polygon', name: 'closed tA' }),
         pl('c0', 'tC', C0, { name: 'kinesin MT' }),
         pl('x0', 'bad id', A1),
       ],
@@ -248,20 +249,36 @@ function fixtureRows(a3: number[][] = A3) {
       frameIndex: 2,
       polylines: [
         pl('b2', 'tB', B2),
-        pl('b2bis', 'tB', [
-          [200, 60],
-          [290, 60],
-        ]),
-        pl('a2short', 'tA', [[10, 10]]),
+        pl(
+          'b2bis',
+          'tB',
+          [
+            [200, 60],
+            [290, 60],
+          ],
+          { name: 'second tB' }
+        ),
+        pl('a2short', 'tA', [[10, 10]], { name: 'one-point tA' }),
       ],
     },
-    { id: 'f2b', frameIndex: 2, polylines: [pl('a2b', 'tA', A3)] },
+    {
+      id: 'f2b',
+      frameIndex: 2,
+      polylines: [pl('a2b', 'tA', A3, { name: 'duplicate row' })],
+    },
     {
       id: 'f3',
       frameIndex: 3,
       polylines: [b(13), pl('a3', 'tA', a3, { name: 'late' })],
     },
-    { id: 'f4', frameIndex: 4, polylines: [b(14)] },
+    {
+      id: 'f4',
+      frameIndex: 4,
+      polylines: [
+        b(14),
+        pl('b4closed', 'tB', B2, { geometry: 'polygon', name: 'closed tB' }),
+      ],
+    },
     { id: 'fx', frameIndex: null, polylines: [pl('x', 'tX', A1)] },
   ];
 }
@@ -310,6 +327,21 @@ describe('canonicalPolylineHash', () => {
       sha1('1.00,0.00;2.50,3.12').slice(0, 16)
     );
     expect(canonicalPolylineHash(points)).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  // The hashes are stored as the baseline of every saved set: another rounding
+  // would read every saved set as changed on every frame.
+  it('rounds the stored double to the nearest hundredth, as toFixed does', () => {
+    // Cutting digits would give 1.00 and 12.34. 0.615 and 10.235 are stored
+    // just below the half, but `v * 100` comes out as an exact half (61.5,
+    // 1023.5), which `Math.round(v * 100) / 100` would take up.
+    const points = [
+      { x: 1.006, y: 12.345 },
+      { x: 0.615, y: 10.235 },
+    ];
+    expect(canonicalPolylineHash(points)).toBe(
+      sha1('1.01,12.35;0.61,10.23').slice(0, 16)
+    );
   });
 
   it('is another hash for the reversed polyline', () => {
@@ -392,6 +424,11 @@ describe('buildTrackIndexFromContext', () => {
   it('takes the first of two polylines with one track id in a frame', () => {
     expect(track('tB').framesPresent).toEqual([1, 2, 3, 4]);
     expect(track('tB').presentHashes['2']).toBe(canonicalPolylineHash(xy(B2)));
+  });
+
+  it("takes a label only from the polyline that is the track's own in its frame", () => {
+    expect(track('tB').label).toBe('T2');
+    expect(track('tA').label).toBe('late');
   });
 
   it('labels with the first name that is not blank, trimmed', () => {
@@ -503,6 +540,64 @@ describe('buildTrackIndexWithStats', () => {
       directionFlips: 1,
       consecutivePairs: 2,
     }));
+
+  // The rule of `_align_endpoints`: a flip when the two end-to-end distances
+  // of the swapped pairing sum to less than those of the straight one.
+  it.each<[string, number[][], number[][], number]>([
+    [
+      'no flip for a microtubule that glides along itself by most of its length',
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      [
+        [-8, 0],
+        [2, 0],
+      ],
+      0,
+    ],
+    [
+      'a flip by the sum of both ends, although one end alone says otherwise',
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      [
+        [10, 0],
+        [-12, 0],
+      ],
+      1,
+    ],
+    [
+      'a flip for a vertical microtubule drawn the other way',
+      [
+        [0, 0],
+        [0, 10],
+      ],
+      [
+        [0, 10],
+        [0, 0],
+      ],
+      1,
+    ],
+    [
+      'a flip by Euclidean distance, where squared, city-block and chessboard distances see none',
+      [
+        [50, 50],
+        [40, 50],
+      ],
+      [
+        [60, 60],
+        [50, 50],
+      ],
+      1,
+    ],
+  ])('%s', (_what, before, after, flips) =>
+    expect(statsOf(before, after)).toEqual({
+      directionFlips: flips,
+      consecutivePairs: 1,
+    })
+  );
 
   it('counts no flip when both directions fit equally well', () => {
     const loop = [
