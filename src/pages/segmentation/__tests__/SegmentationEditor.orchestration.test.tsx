@@ -1660,10 +1660,9 @@ describe('SegmentationEditor onSave contract', () => {
     expect(capturedEditorProps.current.reloadNonce).toBe(nonce);
   });
 
-  // `isReloading` is restored from localStorage, so after an F5 in the middle
-  // of a reload it can be true with nothing in flight — for ever. Both buttons
-  // used to follow it, which made the dialog impossible to leave.
-  it('a phantom isReloading does not lock the dialog', async () => {
+  // A reload the user did not start from the dialog (an event, a refresh) is
+  // none of its business; both buttons used to follow it.
+  it('a reload started elsewhere does not lock the dialog', async () => {
     reloadState.isReloading = true;
     await openStaleDialog();
     expect(

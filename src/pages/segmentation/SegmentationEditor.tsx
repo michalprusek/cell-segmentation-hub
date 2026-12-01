@@ -201,9 +201,9 @@ const SegmentationEditor = () => {
   // SEGMENTATION_STALE); drives `StaleSaveDialog`. Declared before the editor
   // hook whose `onSave` sets it.
   const [staleSaveImageId, setStaleSaveImageId] = useState<string | null>(null);
-  // The dialog's OWN reload is in flight. Not the hook's `isReloading`: that is
-  // restored from localStorage, so after an F5 in the middle of a reload it can
-  // be true with nothing running, and a dialog locked by it cannot be left.
+  // The dialog's OWN reload is in flight. Not the hook's `isReloading`, which
+  // any reload of the frame sets: the dialog must not lock for one the user did
+  // not start from it, and an answer it did not ask for must not unlock it.
   const [isStaleReloading, setIsStaleReloading] = useState(false);
   // The refusal belongs to the frame it was raised on. Leaving that frame
   // (arrow keys still reach the frame stepper while the dialog is open) ends

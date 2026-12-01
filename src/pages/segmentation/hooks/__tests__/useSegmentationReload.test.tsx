@@ -370,21 +370,21 @@ describe('useSegmentationReload', () => {
       expect(apiClient.getSegmentationResults).toHaveBeenCalledTimes(2);
     });
 
-    it('clears pending timers and the localStorage entry on unmount', () => {
-      // Fresh persisted entry → hook mounts with isReloading=true and
-      // rewrites the key; the unmount cleanup must remove it and leave no
-      // timers pending.
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ timestamp: Date.now(), isLoading: true })
-      );
-
-      const { unmount } = renderReload();
+    it('clears a pending retry on unmount', async () => {
+      // A 404 is not retried inside the fetch, so the hook's own retry timer is
+      // the only one pending.
+      vi.mocked(apiClient.getSegmentationResults).mockRejectedValue({
+        status: 404,
+      });
+      const { result, unmount } = renderReload();
+      await act(async () => {
+        await result.current.reloadSegmentation();
+      });
+      expect(vi.getTimerCount()).toBe(1);
 
       unmount();
 
       expect(vi.getTimerCount()).toBe(0);
-      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     });
   });
 
@@ -414,83 +414,53 @@ describe('useSegmentationReload', () => {
     });
   });
 
-  describe('persisted loading state (mount)', () => {
-    it('starts false and clears the entry when it is just past the 5-min window', () => {
-      const justExpired = Date.now() - (5 * 60 * 1000 + 1);
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ timestamp: justExpired, isLoading: true })
-      );
-
-      const { result } = renderReload();
-
-      expect(result.current.isReloading).toBe(false);
-      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
-    });
-
-    it('starts false when the persisted entry has isLoading=false', () => {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ timestamp: Date.now(), isLoading: false })
-      );
-
-      const { result } = renderReload();
-
-      expect(result.current.isReloading).toBe(false);
-    });
-
-    it('starts false and clears the entry when the JSON is corrupt', () => {
-      localStorage.setItem(STORAGE_KEY, '{bad-json');
-
-      const { result } = renderReload();
-
-      expect(result.current.isReloading).toBe(false);
-      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
-    });
-
-    it('starts false when imageId is undefined', () => {
-      const { result } = renderReload({ imageId: undefined });
-      expect(result.current.isReloading).toBe(false);
-    });
-  });
-
-  describe('persist effect', () => {
-    it('removes the localStorage entry when isReloading returns to false', async () => {
-      vi.mocked(apiClient.getSegmentationResults).mockResolvedValue({
-        polygons: mockPolygons,
+  // Once kept in localStorage "across refreshes". A page unload runs no React
+  // cleanup, so an F5 in the middle of a reload left the entry behind, and the
+  // next page came up reloading with nothing in flight: the spinner stayed, and
+  // every completion event was put off for a reload that could never end.
+  describe('isReloading belongs to this page', () => {
+    // The suite's `localStorage` is a mock that stores nothing: with it these
+    // tests pass against any implementation.
+    const stored = new Map<string, string>();
+    beforeEach(() => {
+      stored.clear();
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => void stored.set(k, v),
+        removeItem: (k: string) => void stored.delete(k),
+        clear: () => stored.clear(),
       });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
 
-      // Pre-populate as if a previous operation was in progress.
+    it('is not restored from what an earlier page left behind', () => {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ timestamp: Date.now(), isLoading: true })
       );
-
       const { result } = renderReload();
-
-      await act(async () => {
-        await result.current.reloadSegmentation();
-      });
-
       expect(result.current.isReloading).toBe(false);
-      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     });
 
-    it('does not write localStorage when imageId is undefined', async () => {
-      vi.mocked(apiClient.getSegmentationResults).mockResolvedValue({
-        polygons: null,
-      });
-
-      const { result } = renderReload({ imageId: undefined });
-
-      await act(async () => {
-        await result.current.reloadSegmentation();
-      });
-
-      const reloadKeys = Object.keys(localStorage).filter(k =>
-        k.startsWith('segmentation-reload-')
+    it('leaves nothing behind while a reload is in flight', async () => {
+      let answer: (v: unknown) => void = () => {};
+      vi.mocked(apiClient.getSegmentationResults).mockImplementation(
+        () => new Promise(resolve => (answer = resolve as typeof answer))
       );
-      expect(reloadKeys).toHaveLength(0);
+      const { result } = renderReload();
+      let reload: Promise<boolean> | undefined;
+      await act(async () => {
+        reload = result.current.reloadSegmentation();
+      });
+      expect(result.current.isReloading).toBe(true);
+      expect([...stored.keys()]).toEqual([]);
+      await act(async () => {
+        answer({ polygons: mockPolygons });
+        await reload;
+      });
+      expect(result.current.isReloading).toBe(false);
     });
   });
 });
