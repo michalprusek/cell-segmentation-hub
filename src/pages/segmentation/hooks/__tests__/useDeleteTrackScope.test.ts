@@ -314,6 +314,136 @@ describe('useDeleteTrackScope — each answer reaches its own endpoint', () => {
   });
 });
 
+// A whole-track delete rewrites hundreds of frames and answers seconds later.
+// By then the canvas can show another frame, or this one loaded again.
+describe('useDeleteTrackScope — an answer that arrives after the user moved on', () => {
+  const REPORT = { imageId: 'img-5', before: 'A1', after: 'A2' };
+  const held = (route: 'deleteTrack' | 'deleteTrackFromFrame') => {
+    const answers: Array<() => void> = [];
+    apiMock[route].mockImplementation(
+      () =>
+        new Promise(resolve =>
+          answers.push(() =>
+            resolve({ framesAffected: 2, removed: 1, watchedFrame: REPORT })
+          )
+        )
+    );
+    return answers;
+  };
+  const SCOPES = [
+    ['whole track', 'deleteTrack', 'deleteWholeTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame'],
+  ] as const;
+
+  // Polygon ids are per frame (`polyline_1` is a DIFFERENT microtubule on every
+  // frame). Falling back to the id from the old frame removed whatever wears it
+  // on the new one, and the next save deleted THAT track from the whole video.
+  it.each(SCOPES)(
+    '%s: removes nothing from a canvas that is no longer the one it was asked on',
+    async (_scope, route, handler) => {
+      const answers = held(route);
+      let visit = 7;
+      const onFrameVersion = vi.fn();
+      const onMovedOn = vi.fn();
+      const { result } = setup({
+        getVisit: () => visit,
+        onFrameVersion,
+        onMovedOn,
+      });
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      visit = 8;
+      polygons = [
+        { ...TRACKED, trackId: 'mt_innocent' }, // wears the same polygon id
+        { ...TRACKED, id: 'poly-9' }, // and the track itself, not removed yet
+      ];
+      await act(async () => {
+        answers[0]();
+        await pending;
+      });
+
+      expect(removeLocally).not.toHaveBeenCalled();
+      // Nothing mirrored, so the version must not move either: a save would
+      // then put the track back, unrefused.
+      expect(onFrameVersion).not.toHaveBeenCalled();
+      expect(onServerMutation).toHaveBeenCalled();
+      expect(onMovedOn).toHaveBeenCalledTimes(1);
+      // The caches are evicted before the canvas is checked against the server.
+      expect(onServerMutation.mock.invocationCallOrder[0]).toBeLessThan(
+        onMovedOn.mock.invocationCallOrder[0]
+      );
+    }
+  );
+
+  it.each(SCOPES)(
+    '%s: a track that is already gone from the canvas takes no other polygon with it',
+    async (_scope, route, handler) => {
+      const answers = held(route);
+      const onMovedOn = vi.fn();
+      const { result } = setup({ getVisit: () => 7, onMovedOn });
+      let pending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        pending = result.current[handler]('poly-1');
+      });
+      polygons = [{ ...TRACKED, trackId: 'mt_innocent' }];
+      await act(async () => {
+        answers[0]();
+        await pending;
+      });
+      expect(removeLocally).not.toHaveBeenCalled();
+      expect(onMovedOn).not.toHaveBeenCalled();
+    }
+  );
+
+  // The requests of a batch go out one after another; the second one is still
+  // about the frame and visit the user confirmed it on.
+  it.each([
+    ['whole track', 'deleteTrack', 'onDeleteTrack'],
+    ['this frame', 'deleteTrackFromFrame', 'onDeleteFrame'],
+  ] as const)(
+    '%s: every request of a batch belongs to the visit it was confirmed in',
+    async (_scope, route, button) => {
+      const SECOND = { ...TRACKED, id: 'poly-3', trackId: 'mt_second' };
+      polygons = [TRACKED, SECOND];
+      let visit = 7;
+      const answers: Array<{
+        ok: () => void;
+        refuse: () => void;
+      }> = [];
+      apiMock[route].mockImplementation(
+        () =>
+          new Promise((resolve, reject) =>
+            answers.push({
+              ok: () => resolve({ framesAffected: 1, removed: 1 }),
+              refuse: () =>
+                reject({
+                  isAxiosError: true,
+                  response: {
+                    status: 409,
+                    data: { code: 'SEGMENTATION_STALE' },
+                  },
+                }),
+            })
+          )
+      );
+      const onStale = vi.fn();
+      const { result } = setup({ onStale, getVisit: () => visit });
+      act(() => {
+        result.current.requestDeleteMany(['poly-1', 'poly-3']);
+      });
+      act(() => {
+        result.current.scopeDialog[button]();
+      });
+      visit = 9; // away and back while the first request is in flight
+      await act(async () => answers[0].ok());
+      await act(async () => answers[1].refuse());
+      expect(onStale).toHaveBeenCalledWith('img-5', 7);
+    }
+  );
+});
+
 describe('useDeleteTrackScope — a failed request keeps the polygon', () => {
   // Removing it locally after a failed frame-scoped delete would leave the
   // editor one save away from the cross-frame purge the user just declined.

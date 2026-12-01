@@ -969,17 +969,14 @@ export const useEnhancedSegmentationEditor = ({
   );
 
   /**
-   * The release of a delete-tool scribble. Everything the parent does not
-   * claim goes in ONE `updatePolygons`, so one stroke is one undo step and one
-   * toast — looping `handleDeletePolygon` would push a history entry per shape.
+   * Remove several polygons in ONE `updatePolygons`: one undo step and one
+   * toast. Looping `handleDeletePolygon` would push a history entry per shape,
+   * and each call would start from the polygons of the last render.
    */
-  const handleScribbleCommit = useCallback(
+  const deletePolygons = useCallback(
     (polygonIds: string[]) => {
-      const unclaimed = onRequestDeletePolygons
-        ? onRequestDeletePolygons(polygonIds)
-        : polygonIds;
-      if (unclaimed.length === 0) return;
-      const remove = new Set(unclaimed);
+      if (polygonIds.length === 0) return;
+      const remove = new Set(polygonIds);
       const remaining = polygons.filter(p => !remove.has(p.id));
       const removedCount = polygons.length - remaining.length;
       // A reload can replace the polygons while the button is held; ids that
@@ -997,7 +994,18 @@ export const useEnhancedSegmentationEditor = ({
     },
     // setSelectedPolygonId is a stable useCallback([]); omitted like above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onRequestDeletePolygons, polygons, selectedPolygonId, updatePolygons, t]
+    [polygons, selectedPolygonId, updatePolygons, t]
+  );
+
+  /** The release of a delete-tool scribble: what the parent does not claim. */
+  const handleScribbleCommit = useCallback(
+    (polygonIds: string[]) =>
+      deletePolygons(
+        onRequestDeletePolygons
+          ? onRequestDeletePolygons(polygonIds)
+          : polygonIds
+      ),
+    [onRequestDeletePolygons, deletePolygons]
   );
 
   const scribbleEraser = useScribbleErase({
@@ -1552,6 +1560,7 @@ export const useEnhancedSegmentationEditor = ({
     getPolygons,
     adoptTrackIds,
     isCanvasAt,
+    deletePolygons,
 
     // History operations
     handleUndo,

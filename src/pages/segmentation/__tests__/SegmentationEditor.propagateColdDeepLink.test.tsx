@@ -81,6 +81,7 @@ const mockEditor = vi.hoisted(() => ({
   adoptTrackIds: vi.fn(),
   isCanvasAt: vi.fn(() => true),
   updatePolygons: vi.fn(),
+  deletePolygons: vi.fn(),
 }));
 
 const mockProjectData = vi.hoisted(() => ({
@@ -127,6 +128,8 @@ const mockApiClient = vi.hoisted(() => ({
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
   propagateTrackForward: vi.fn().mockResolvedValue(PROPAGATED_TO_FOUR),
   propagateTracksForward: vi.fn(),
+  deleteTrack: vi.fn(),
+  deleteTrackFromFrame: vi.fn(),
 }));
 
 /** The batch endpoint's default answer: every polyline sent changed four
@@ -345,10 +348,14 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onPropagateTrack,
     onPropagateSelected,
     onSelectPolygon,
+    onDeleteSelected,
+    onDeleteSelectedFromFrame,
   }: {
     polygon: { id: string };
     onPropagateTrack?: (polygonId: string) => void;
     onPropagateSelected?: () => void;
+    onDeleteSelected?: () => void;
+    onDeleteSelectedFromFrame?: () => void;
     onSelectPolygon?: (polygonId: string, additive?: boolean) => void;
   }) => (
     <g>
@@ -363,6 +370,14 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
       <text
         data-testid={`propagate-selected-${polygon.id}`}
         onClick={() => onPropagateSelected?.()}
+      />
+      <text
+        data-testid={`delete-selected-${polygon.id}`}
+        onClick={() => onDeleteSelected?.()}
+      />
+      <text
+        data-testid={`delete-selected-frame-${polygon.id}`}
+        onClick={() => onDeleteSelectedFromFrame?.()}
       />
     </g>
   ),
@@ -1336,4 +1351,162 @@ describe('propagate that changes nothing', () => {
     expect((await toasts()).info).not.toHaveBeenCalled();
     expect(mockApiClient.propagateTrackForward).not.toHaveBeenCalled();
   });
+});
+
+// Polygon ids are per-frame ordinals (`polyline_1` is another microtubule on
+// every frame) and these operations await the server, during which the user can
+// step to another frame. Whatever an id means THEN is not what was asked.
+describe('an operation the user walked away from', () => {
+  const A = () => [
+    polyline({ id: 'poly-1', trackId: 'track-a1' }),
+    polyline({ id: 'poly-2', trackId: 'track-a2' }),
+    polyline({ id: 'poly-3', trackId: undefined }),
+  ];
+  /** The same ids on the next frame, worn by other microtubules. */
+  const B = () => [
+    polyline({ id: 'poly-1', trackId: 'track-b1' }),
+    polyline({ id: 'poly-2', trackId: 'track-b2' }),
+    polyline({ id: 'poly-3', trackId: 'track-b3' }),
+  ];
+  const drain = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+  const stepTo = (view: ReturnType<typeof render>, client: QueryClient) => {
+    setPolygons(B());
+    mockParams.imageId = 'img-2';
+    mockProjectData.images = [
+      COLD_DEEP_LINK_FRAME,
+      { ...COLD_DEEP_LINK_FRAME, id: 'img-2', frameIndex: 8 },
+    ];
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+  };
+  const open = () => {
+    const client = new QueryClient();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    return { view, walkAway: () => stepTo(view, client) };
+  };
+  const held = (route: ReturnType<typeof vi.fn>) => {
+    const answers: Array<(v: unknown) => void> = [];
+    route.mockReset();
+    route.mockImplementation(() => new Promise(r => answers.push(r)));
+    return answers;
+  };
+  const select = (...ids: string[]) =>
+    ids.forEach(id =>
+      fireEvent.click(screen.getByTestId(`shift-select-${id}`))
+    );
+
+  // This one deleted, on the server and from EVERY frame, microtubules the user
+  // had never selected: ids 2..n were looked up when their turn came.
+  it.each([
+    ['from every frame', 'delete-selected-poly-1', 'deleteTrack', 1],
+    [
+      'from this frame',
+      'delete-selected-frame-poly-1',
+      'deleteTrackFromFrame',
+      1,
+    ],
+  ] as const)(
+    'a bulk delete %s deletes the tracks that were selected, not their namesakes',
+    async (_scope, button, route, trackArg) => {
+      const answers = held(mockApiClient[route]);
+      setPolygons(A());
+      const { walkAway } = open();
+      select('poly-1', 'poly-2', 'poly-3');
+      fireEvent.click(screen.getByTestId(button));
+      await drain();
+      expect(mockApiClient[route]).toHaveBeenCalledTimes(1);
+      // The untracked one has no other frame: it goes at once, from this frame.
+      expect(mockEditor.deletePolygons).toHaveBeenCalledWith(['poly-3']);
+
+      walkAway();
+      mockEditor.deletePolygons.mockClear();
+      mockEditor.handleDeletePolygon.mockClear();
+      mockEditor.updatePolygons.mockClear();
+      answers[0]({ framesAffected: 2, removed: 1 });
+      await drain();
+      answers[1]?.({ framesAffected: 2, removed: 1 });
+      await drain();
+
+      expect(
+        mockApiClient[route].mock.calls.map((c: unknown[]) => c[trackArg])
+      ).toEqual(['track-a1', 'track-a2']);
+      expect(mockEditor.handleDeletePolygon).not.toHaveBeenCalled();
+      expect(mockEditor.deletePolygons).not.toHaveBeenCalled();
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a bulk delete asks the server about every track and reports it once', async () => {
+    const answers = held(mockApiClient.deleteTrack);
+    setPolygons(A());
+    open();
+    select('poly-1', 'poly-2');
+    fireEvent.click(screen.getByTestId('delete-selected-poly-1'));
+    await drain();
+    answers[0]({ framesAffected: 2 });
+    await drain();
+    answers[1]({ framesAffected: 2 });
+    await drain();
+    const { toast } = await import('sonner');
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith(
+      'segmentation.trackOps.deleteManyTrackSuccess'
+    );
+    expect(mockEditor.handleDeletePolygon.mock.calls).toEqual([
+      ['poly-1', { silent: true }],
+      ['poly-2', { silent: true }],
+    ]);
+  });
+
+  it('a propagate gives its trackId to no polygon of another frame', async () => {
+    const answers = held(mockApiClient.propagateTrackForward);
+    setPolygons([polyline({ id: 'poly-1', trackId: undefined })]);
+    const { walkAway } = open();
+    fireEvent.click(screen.getByTestId('propagate-poly-1'));
+    await drain();
+    walkAway();
+    answers[0](PROPAGATED_TO_FOUR);
+    await drain();
+    expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+  });
+
+  it.each(['answered', 'unanswered'])(
+    'a bulk propagate that is %s later gives no id to another frame',
+    async how => {
+      let resolve: (v: unknown) => void = () => {};
+      let reject: (e: unknown) => void = () => {};
+      mockApiClient.propagateTracksForward.mockReset();
+      mockApiClient.propagateTracksForward.mockImplementation(
+        () =>
+          new Promise((res, rej) => {
+            resolve = res;
+            reject = rej;
+          })
+      );
+      setPolygons([polyline({ id: 'poly-1', trackId: undefined })]);
+      const { walkAway } = open();
+      select('poly-1');
+      fireEvent.click(screen.getByTestId('propagate-selected-poly-1'));
+      await drain();
+      expect(mockApiClient.propagateTracksForward).toHaveBeenCalledTimes(1);
+      walkAway();
+      if (how === 'answered') resolve([PROPAGATED_TO_FOUR]);
+      else reject({ response: { status: 502 } });
+      await drain();
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+    }
+  );
 });

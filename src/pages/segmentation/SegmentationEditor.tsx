@@ -1607,6 +1607,19 @@ const SegmentationEditor = () => {
     displayedFrameRewrittenRef.current = handleDisplayedFrameRewritten;
   }, [handleDisplayedFrameRewritten]);
 
+  // A track op answered after the canvas it was made on was gone, and mirrored
+  // nothing there. Whatever is on screen now may be from before it: read the
+  // frame again. Unsaved work is safe — `handleReloadedPolygons` keeps it, and
+  // asks only if the frame really differs. (A ref: the caller's closure can
+  // belong to the frame the user has left.)
+  const reloadOnScreenRef = useRef(reloadSegmentation);
+  useLayoutEffect(() => {
+    reloadOnScreenRef.current = reloadSegmentation;
+  }, [reloadSegmentation]);
+  const checkFrameOnScreen = useCallback(() => {
+    void reloadOnScreenRef.current();
+  }, []);
+
   // Right-click "Propagate to following frames": stamp this microtubule's
   // current shape into every later frame of the video.
   // Commit the frame BEFORE propagating from it.
@@ -1662,6 +1675,7 @@ const SegmentationEditor = () => {
       // deep-link into a frame URL can propagate immediately instead of
       // erroring until the container query lands.
       const videoId = videoContainerId;
+      const opVisit = frameVisitRef.current;
       const source = editorRef.current
         .getPolygons()
         .find(p => p.id === polygonId);
@@ -1715,7 +1729,13 @@ const SegmentationEditor = () => {
         // When the backend generated a trackId (source had none), patch it onto
         // the source polyline so its colour + a later save stay consistent with
         // the propagated copies.
-        if (result.trackId && result.trackId !== source.trackId) {
+        // Only on the canvas it came from: on another frame the same polygon id
+        // is another microtubule, which would take this one's identity.
+        if (
+          frameVisitRef.current === opVisit &&
+          result.trackId &&
+          result.trackId !== source.trackId
+        ) {
           handleUpdatePolygonField(polygonId, { trackId: result.trackId });
         }
         if (result.framesChanged === 0) {
@@ -1780,6 +1800,7 @@ const SegmentationEditor = () => {
     onFrameVersion: adoptPolygonsVersion,
     onStale: raiseStale,
     getVisit: readFrameVisit,
+    onMovedOn: checkFrameOnScreen,
   });
 
   // Close the loop opened before the editor hook: scope-less delete gestures
@@ -1973,6 +1994,11 @@ const SegmentationEditor = () => {
 
       // Cross-frame whole-track persistence — only for tracked targets.
       let framesAffected: number | null = null;
+      // Whether the canvas is still the one the user right-clicked on. Polygon
+      // ids are per frame, so on another frame they name other microtubules;
+      // and this frame loaded again may carry a label set since, which the
+      // older one must not replace.
+      let stillHere = true;
       if (trackIds.length > 0) {
         // A tracked target needs the container id to reach its other frames.
         // `video.container` is null for a beat during a container switch —
@@ -1996,10 +2022,13 @@ const SegmentationEditor = () => {
             mtType,
             imageId
           ));
+          stillHere = frameVisitRef.current === opVisit;
           // The stamp below mirrors this write locally; follow its version so
           // the next save is not refused for a change the editor made itself.
-          if (watchedFrame) adoptPolygonsVersion(watchedFrame);
+          // The two go together or not at all.
+          if (stillHere && watchedFrame) adoptPolygonsVersion(watchedFrame);
           evictVideoFrameSegmentationCaches();
+          if (!stillHere) checkFrameOnScreen();
         } catch (error) {
           // The frame moved under the op: offer the reload, as for a stale save.
           if (isSegmentationStaleError(error)) {
@@ -2023,12 +2052,14 @@ const SegmentationEditor = () => {
         polygons: updated,
         changed,
         matched,
-      } = applyMtTypeToPolygons(
-        editorRef.current.getPolygons(),
-        targetPolygonIds,
-        new Set(trackIds),
-        mtType
-      );
+      } = stillHere
+        ? applyMtTypeToPolygons(
+            editorRef.current.getPolygons(),
+            targetPolygonIds,
+            new Set(trackIds),
+            mtType
+          )
+        : { polygons: [], changed: 0, matched: 0 };
       if (changed > 0) {
         // Always into the history — no `addToHistory: false` here, on either
         // path. The editor has TWO save paths reading TWO different sources:
@@ -2084,6 +2115,7 @@ const SegmentationEditor = () => {
       video.container,
       evictVideoFrameSegmentationCaches,
       adoptPolygonsVersion,
+      checkFrameOnScreen,
       raiseStale,
       imageId,
       t,
@@ -2216,7 +2248,10 @@ const SegmentationEditor = () => {
     // Put those ids on the source polylines in ONE update. `getPolygons` is a
     // render-time snapshot, so one update per polyline with no render between
     // them would each start from the same array and keep only the last id.
+    // Only on the canvas they were read from (see the single twin).
+    const opVisit = frameVisitRef.current;
     const adoptMintedTrackIds = () => {
+      if (frameVisitRef.current !== opVisit) return;
       const minted = new Map(
         sent
           .filter(s => s.trackId !== s.src.trackId)
@@ -2325,49 +2360,28 @@ const SegmentationEditor = () => {
     clearMultiSelect,
     t,
   ]);
-  // Bulk delete of the Shift+click selection. The single-microtubule twins
-  // (`handleDeletePolygonOrTrack` / `handleDeletePolygonFromFrame`) already own
-  // the server call, the local removal and the untracked fall-through, so this
-  // only loops them — one scope question, asked once, applied to the lot.
-  //
-  // Ids are snapshotted BEFORE the first await for the same reason
-  // `handleChangeMtType` snapshots: `clearMultiSelect` and any frame change
-  // during the loop must not shrink the set halfway through.
+  // Bulk delete of the Shift+click selection: one scope question, asked once,
+  // applied to the lot. The tracked ones go through the server (`deleteMany`
+  // pins each one's track before its first request); the rest have no other
+  // frame and go locally, in one step.
+  const deleteManyTracks = deleteScope.deleteMany;
   const deleteSelected = useCallback(
-    async (deleteOne: (polygonId: string) => Promise<void>) => {
+    (scope: 'track' | 'frame') => {
       const ids = Array.from(selectedPolygonIdsRef.current);
       if (ids.length === 0) return;
-      let failed = 0;
-      for (const id of ids) {
-        try {
-          await deleteOne(id);
-        } catch (error) {
-          // Keep going: a selection half-deleted with no word about the rest is
-          // worse than one that reports how far it got.
-          logger.error('Failed to delete a selected microtubule', error);
-          failed++;
-        }
-      }
+      editorRef.current.deletePolygons(deleteManyTracks(ids, scope));
       clearMultiSelect();
-      if (failed > 0) {
-        toast.warning(
-          t('segmentation.trackOps.deleteSelectedPartial', {
-            done: ids.length - failed,
-            total: ids.length,
-          })
-        );
-      }
     },
-    [clearMultiSelect, t]
+    [deleteManyTracks, clearMultiSelect]
   );
 
   const handleDeleteSelected = useCallback(
-    () => deleteSelected(handleDeletePolygonOrTrack),
-    [deleteSelected, handleDeletePolygonOrTrack]
+    () => deleteSelected('track'),
+    [deleteSelected]
   );
   const handleDeleteSelectedFromFrame = useCallback(
-    () => deleteSelected(handleDeletePolygonFromFrame),
-    [deleteSelected, handleDeletePolygonFromFrame]
+    () => deleteSelected('frame'),
+    [deleteSelected]
   );
 
   // Does the selection contain anything with a cross-frame track? Decides

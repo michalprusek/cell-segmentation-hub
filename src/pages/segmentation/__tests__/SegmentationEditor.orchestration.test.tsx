@@ -2550,6 +2550,96 @@ describe('microtubule type labels', () => {
     ).not.toBeInTheDocument();
   });
 
+  // Polygon ids are per frame: on the next frame `poly-1` is another
+  // microtubule, and the label would have been stamped onto it. Even on the
+  // same frame loaded again, a later write may have set another label since;
+  // stamping the older one over it, at the newer version, would store it.
+  it.each([
+    [
+      'another frame',
+      async (go: (id: string) => Promise<void>) => {
+        await go('img-2');
+      },
+    ],
+    [
+      'the same frame, visited again',
+      async (go: (id: string) => Promise<void>) => {
+        await go('img-2');
+        await go('img-1');
+      },
+    ],
+  ])(
+    'a type change that lands on %s stamps nothing and checks the frame',
+    async (_where, moveOn) => {
+      setPolygons([polyline({ trackId: 'track-9' })]);
+      mockApiClient.getSegmentationResults.mockResolvedValue({
+        polygons: [],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: 'A1',
+      });
+      mockProjectData.images = ['img-1', 'img-2'].map(id => ({
+        id,
+        name: id,
+        segmentationStatus: 'segmented',
+        width: 100,
+        height: 100,
+      })) as never;
+      let land: (v: unknown) => void = () => {};
+      mockApiClient.setTrackType.mockImplementation(
+        () => new Promise(resolve => (land = resolve))
+      );
+      const queryClient = makeQueryClient();
+      const tree = () => (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <SegmentationEditorDefault />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+      const view = render(tree());
+      const btn = await screen.findByTestId('mt-type-poly-1');
+      await act(async () => {});
+      act(() => {
+        fireEvent.click(btn);
+      });
+      await moveOn(async id => {
+        mockParams.imageId = id;
+        view.rerender(tree());
+        await act(async () => {});
+      });
+      mockEditor.updatePolygons.mockClear();
+      mockReloadSegmentation.mockClear();
+      await act(async () => {
+        land({
+          framesAffected: 3,
+          watchedFrame: { imageId: 'img-1', before: 'A1', after: 'A2' },
+        });
+      });
+
+      expect(mockEditor.updatePolygons).not.toHaveBeenCalled();
+      expect(mockReloadSegmentation).toHaveBeenCalledTimes(1);
+      // Not mirrored, so not followed either.
+      mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+        polygons: [],
+      });
+      await act(async () => {
+        await capturedEditorProps.current.onSave(
+          [],
+          mockParams.imageId,
+          { width: 100, height: 100 },
+          undefined
+        );
+      });
+      expect(
+        mockApiClient.updateSegmentationResults.mock.calls.at(-1)?.[4]
+          ?.expectedUpdatedAt
+      ).toBe('A1');
+      const { toast } = await import('sonner');
+      expect(toast.success).toHaveBeenCalledWith('microtubule.type.updated');
+    }
+  );
+
   // The change reached the server after a save did and answered before it.
   // The save's answer is then one version behind: adopting it as it is, or
   // caching it, gets every later save of this frame refused.
