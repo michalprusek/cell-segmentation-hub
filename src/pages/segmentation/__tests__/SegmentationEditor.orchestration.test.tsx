@@ -2488,6 +2488,32 @@ describe('SegmentationEditor onSave contract', () => {
       ).toBe(V2);
     });
 
+    // A refusal is raised on a clean canvas too (a bulk delete): the frame turned
+    // out as it is held, so there is nothing left to ask.
+    it('closes the dialog that asked about it', async () => {
+      await openStaleDialog();
+      expect(staleDialog()).toBeInTheDocument();
+      expect(await land(null, null)).toBe(false);
+      expect(staleDialog()).not.toBeInTheDocument();
+    });
+
+    // Stepped to, its own load still on the way: what is held is the frame
+    // before's, and saying nothing about this one.
+    it('compares with what is held of that frame, not of the one before', async () => {
+      const { rerender } = await openStaleDialog(); // holds nothing of img-1
+      mockApiClient.getSegmentationResults.mockImplementation(
+        () => new Promise(() => {})
+      );
+      mockParams.imageId = 'img-2';
+      rerender();
+      await act(async () => {});
+      const before = capturedEditorProps.current.reloadNonce;
+      await act(async () => {
+        capturedReloadOptions.current?.onPolygonsLoaded(null, null, 'img-2');
+      });
+      expect(capturedEditorProps.current.reloadNonce).not.toBe(before);
+    });
+
     it('seeds the canvas all the same when the user asked for it', async () => {
       const { nonce } = await failedConfirmedReload();
       const held =

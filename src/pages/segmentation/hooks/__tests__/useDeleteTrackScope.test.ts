@@ -507,8 +507,11 @@ it.each([
 // and refuse what is drawn there. An answer that refused it wrote nothing.
 const LOST = new Error('Network Error');
 const REJECTED = { isAxiosError: true, response: { status: 400 } };
+// From a proxy, after the backend did it.
+const GATEWAY = { isAxiosError: true, response: { status: 502 } };
 it.each([
   ['whole track', 'deleteTrack', 'deleteWholeTrack', LOST, 1],
+  ['whole track', 'deleteTrack', 'deleteWholeTrack', GATEWAY, 1],
   ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', LOST, 1],
   ['whole track', 'deleteTrack', 'deleteWholeTrack', REJECTED, 0],
   ['this frame', 'deleteTrackFromFrame', 'deleteFromCurrentFrame', REJECTED, 0],
@@ -530,6 +533,7 @@ it.each([
 
 it.each([
   ['whole track', 'deleteTrack', 'track', LOST, 1],
+  ['whole track', 'deleteTrack', 'track', GATEWAY, 1],
   ['this frame', 'deleteTrackFromFrame', 'frame', LOST, 1],
   ['whole track', 'deleteTrack', 'track', REJECTED, 0],
   ['this frame', 'deleteTrackFromFrame', 'frame', REJECTED, 0],
