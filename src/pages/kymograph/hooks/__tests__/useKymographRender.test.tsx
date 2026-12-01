@@ -527,6 +527,129 @@ describe('requests of a microtubule', () => {
   });
 });
 
+describe('the answer a working set may be loaded from', () => {
+  const OLD = response([measured('a1', MA1)]);
+  const SAVED = response([measured('a1', MA2)]);
+
+  /** The user saved the open MT and went to another one. */
+  const savedAndLeft = async () => {
+    answer({ saved: async () => OLD });
+    const hook = mount(input('track_A'));
+    await deliver();
+    expect(hook.result.current.loadable).toBe(OLD);
+    act(() => markInvalid('track_A'));
+    hook.rerender(input('track_B'));
+    await tick(300);
+    expect(hook.result.current.loadable).not.toBe(OLD);
+    return hook;
+  };
+
+  afterEach(() => onlineManager.setOnline(true));
+
+  it('is there when the request has answered', async () => {
+    const saved = held();
+    answer({ saved: () => saved.promise });
+    const { result } = mount(input('track_A'));
+    await tick();
+    expect(result.current.loadable).toBeNull();
+
+    saved.resolve(OLD);
+    await deliver();
+    expect(result.current.loadable).toBe(OLD);
+  });
+
+  it('is the cached one, unless it is out of date, once the user stays', async () => {
+    answer({ saved: async () => OLD });
+    const { result, rerender } = mount(input('track_A'));
+    await deliver();
+    rerender(input('track_B'));
+    await tick(100);
+
+    rerender(input('track_A'));
+    await tick(300);
+
+    expect(result.current.loadable).toBe(OLD);
+    expect(bodies('saved')).toHaveLength(1);
+  });
+
+  it('is not the one from before a save, at any time of the way back', async () => {
+    const { result, rerender } = await savedAndLeft();
+    const saved = held();
+    answer({ saved: () => saved.promise });
+
+    rerender(input('track_A'));
+    expect(result.current.trajectories.data).toBe(OLD);
+    expect(result.current.loadable).toBeNull();
+    await tick(249);
+    expect(result.current.loadable).toBeNull();
+    await tick(1);
+    await deliver();
+    expect(result.current.trajectories.isFetching).toBe(true);
+    expect(result.current.loadable).toBeNull();
+
+    saved.resolve(SAVED);
+    await deliver();
+    expect(result.current.loadable).toEqual(SAVED);
+  });
+
+  it('is not the one from before a save when reading it again failed', async () => {
+    const { result, rerender } = await savedAndLeft();
+    answer({ saved: () => Promise.reject(new Error('boom')) });
+
+    rerender(input('track_A'));
+    await tick(250);
+    await deliver();
+
+    // What tells a fresh answer from a cached one otherwise says 'fresh'.
+    expect(result.current.settled).toBe(true);
+    expect(result.current.trajectories.isFetching).toBe(false);
+    expect(result.current.trajectories.data).toBe(OLD);
+    expect(result.current.trajectories.error?.message).toBe('boom');
+    expect(result.current.loadable).toBeNull();
+  });
+
+  it('is not the one from before a save while the browser is offline', async () => {
+    const { result, rerender } = await savedAndLeft();
+    answer({ saved: async () => SAVED });
+    act(() => onlineManager.setOnline(false));
+
+    rerender(input('track_A'));
+    await tick(5000);
+    expect(result.current.settled).toBe(true);
+    expect(result.current.trajectories.isFetching).toBe(false);
+    expect(result.current.trajectories.data).toBe(OLD);
+    expect(result.current.loadable).toBeNull();
+
+    act(() => onlineManager.setOnline(true));
+    await deliver();
+    expect(result.current.loadable).toEqual(SAVED);
+  });
+
+  it('is not the one at hand while it is being read again', async () => {
+    answer({ saved: async () => OLD });
+    const { result } = mount(input('track_A'));
+    await deliver();
+    const saved = held();
+    answer({ saved: () => saved.promise });
+
+    act(() => void result.current.trajectories.refetch());
+    await deliver();
+    expect(result.current.trajectories.data).toBe(OLD);
+    expect(result.current.loadable).toBeNull();
+
+    saved.resolve(SAVED);
+    await deliver();
+    expect(result.current.loadable).toEqual(SAVED);
+  });
+
+  it('is not there without a microtubule', async () => {
+    const { result } = mount(input('track_A', { target: null }));
+    await deliver();
+
+    expect(result.current.loadable).toBeNull();
+  });
+});
+
 describe('live measurement', () => {
   it('measures an edited working set 400 ms after the last edit, once', async () => {
     const { rerender } = mount(loaded());

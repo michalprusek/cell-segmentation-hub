@@ -87,6 +87,12 @@ export interface KymographRender {
   settled: boolean;
   image: UseQueryResult<KymoRenderResponse, Error>;
   trajectories: UseQueryResult<KymoRenderResponse, Error>;
+  /** The answer of `trajectories` when a working set may be loaded from it, else
+   *  null. `trajectories.data` is not enough, whatever else the query says: a
+   *  save of this microtubule only marks the answer at hand, and it is still
+   *  there when reading it again has failed or waits for the network. Loading
+   *  it would bring back the trajectories, and the version, from before. */
+  loadable: KymoRenderResponse | null;
   /** null: the working set on screen was not loaded from this target. */
   metrics: KymoMetricsView | null;
   redetect(signal?: AbortSignal): Promise<KymoRenderResponse>;
@@ -297,6 +303,13 @@ export function useKymographRender(
     enabled: settled,
   });
 
+  // `isStale` is what the mark of a save sets: nothing else makes an answer out
+  // of date here.
+  const loadable =
+    settled && !trajectories.isStale && !trajectories.isFetching
+      ? (trajectories.data ?? null)
+      : null;
+
   // The answer the working set was loaded from. Kept, because the query can be
   // answered again without anything being loaded: a save marks it invalid, and
   // coming back to it fetches it. That answer is the saved set, whose ids are
@@ -492,5 +505,13 @@ export function useKymographRender(
     return res.csvBase64;
   }, [containerId, trackId, channel, lineWidth, lineReduce, transientCsv]);
 
-  return { settled, image, trajectories, metrics, redetect, fetchMatrixCsv };
+  return {
+    settled,
+    image,
+    trajectories,
+    loadable,
+    metrics,
+    redetect,
+    fetchMatrixCsv,
+  };
 }
