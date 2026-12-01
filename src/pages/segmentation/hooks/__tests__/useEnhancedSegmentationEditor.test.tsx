@@ -2270,6 +2270,34 @@ describe('useEnhancedSegmentationEditor', () => {
         expect(onSave).toHaveBeenCalledTimes(1);
       });
 
+      // A save undone while in flight leaves a clean canvas, which a refresh
+      // replaces: what is drawn then was loaded without that save's result, so
+      // it must not go out on its version (and replace it unrefused).
+      it('of a frame that was loaded again keeps its own version', async () => {
+        const hook = setup();
+        const { result, edit, press, answers, rerender, onSave } = hook;
+        edit(B);
+        press();
+        act(() => result.current.handleUndo());
+        expect(result.current.hasUnsavedChanges).toBe(false);
+        rerender({
+          ...baseProps,
+          initialPolygons: [makePolygon('p1', { name: 'reloaded' })],
+          imageId: 'img-1',
+          reloadNonce: 1,
+          onSave: onSave as any,
+        } as any);
+        edit(makePolygon('p1', { name: 'd' }));
+        press();
+        leave(hook);
+        await act(async () => answers[0]({ updatedAt: 'V2' }));
+        await flush();
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect((onSave.mock.calls[1] as any[])[4]).toEqual({
+          after: undefined,
+        });
+      });
+
       // Another frame's row and version: nothing to wait for. It waited, and
       // stepping on once more then dropped it without a word.
       it('a save of the NEXT frame does not wait for it', async () => {

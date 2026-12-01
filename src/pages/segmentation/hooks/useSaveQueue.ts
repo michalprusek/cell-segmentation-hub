@@ -119,9 +119,9 @@ export function savePending(): () => void {
  * What the user saved is stored. If they have left the frame (or the editor) by
  * the time a request's turn comes, it goes out DETACHED: the canvas as it was
  * when they saved it, on the version of the save it was made after — of the same
- * stay on the frame only. A draft made after leaving and coming back was loaded
- * before that save answered; with its version it would replace what that save
- * stored, unrefused.
+ * visit only. A draft made after coming back, or after the frame was loaded
+ * again, was loaded before that save answered; with its version it would replace
+ * what that save stored, unrefused.
  */
 export function useSaveQueue({
   imageId,
@@ -144,7 +144,7 @@ export function useSaveQueue({
   const outcomesRef = useRef(
     new Map<
       string | undefined,
-      SaveOutcome & { sent: Polygon[]; stay: number }
+      SaveOutcome & { sent: Polygon[]; visit: number }
     >()
   );
   // Counts the saves that settled. `saveRound` is the count this render knows
@@ -234,14 +234,13 @@ export function useSaveQueue({
       polygonCount: polygons.length,
     });
     const visit = visitRef.current;
-    const stay = stayRef.current;
     const settled = savePending();
     started(imageId);
     try {
       // No abort signal: the user asked for this to be stored, and leaving the
       // frame or the editor is no reason not to.
       const outcome = await onSave(polygons, imageId);
-      outcomesRef.current.set(imageId, { ...outcome, sent: polygons, stay });
+      outcomesRef.current.set(imageId, { ...outcome, sent: polygons, visit });
 
       // Saved — but the user has moved on since (another frame, or away and
       // back to this one). The unsaved flag and history now belong to that
@@ -332,7 +331,7 @@ export function useSaveQueue({
       }
       const request = batch[batch.length - 1];
       const last = outcomesRef.current.get(request.imageId);
-      const before = last?.stay === request.stay ? last : undefined;
+      const before = last?.visit === request.visit ? last : undefined;
       // Nothing to store: the server has this state, from the save before it
       // (key auto-repeat) or from the start (a canvas that was not changed).
       const has = before ? before.sent : request.stored;
