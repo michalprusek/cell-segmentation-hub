@@ -40,6 +40,6 @@ export function isWriteConflict(err: unknown): boolean {
   }
   return (
     err instanceof Prisma.PrismaClientUnknownRequestError &&
-    /PostgresError \{ code: "(40P01|40001)"/.test(err.message)
+    /PostgresError \{ code: "40P01"/.test(err.message)
   );
 }

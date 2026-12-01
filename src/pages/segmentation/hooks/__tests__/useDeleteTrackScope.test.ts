@@ -482,6 +482,22 @@ it.each([
   }
 );
 
+it('a batch on the frame still on screen checks nothing: it mirrored each answer', async () => {
+  polygons = [1, 2].map(i => ({
+    ...TRACKED,
+    id: `poly-${i}`,
+    trackId: `mt_${i}`,
+  }));
+  apiMock.deleteTrack.mockResolvedValue({ framesAffected: 1 });
+  const onMovedOn = vi.fn();
+  const { result } = setup({ getVisit: () => 7, onMovedOn });
+  await act(async () => {
+    result.current.deleteMany(['poly-1', 'poly-2'], 'track');
+  });
+  expect(apiMock.deleteTrack).toHaveBeenCalledTimes(2);
+  expect(onMovedOn).not.toHaveBeenCalled();
+});
+
 describe('useDeleteTrackScope — a failed request keeps the polygon', () => {
   // Removing it locally after a failed frame-scoped delete would leave the
   // editor one save away from the cross-frame purge the user just declined.
