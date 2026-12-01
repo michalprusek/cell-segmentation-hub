@@ -82,13 +82,14 @@ const clampColumn = (column: number, g: KymoGeometry) =>
 /** `list` with the trajectory of the same id replaced by `next`. */
 function replaced(
   list: readonly KymoTrajectory[],
-  next: KymoTrajectory
+  next: KymoTrajectory,
+  warning: 'piece_dropped' | null = null
 ): TrajectoryOpResult {
   return {
     ok: true,
     trajectories: list.map(t => (t.id === next.id ? next : t)),
     selectId: next.id,
-    warning: null,
+    warning,
   };
 }
 
@@ -271,6 +272,128 @@ export function addDrawnTrajectory(
     ok: true,
     trajectories: [...list, drawn],
     selectId: newId,
+    warning: null,
+  };
+}
+
+// Split and merge follow `KymoTrackGroup._split_track` and `_merge_tracks` of
+// lumicks/pylake (kymotracker/kymotrack.py). A pylake track has a point of its
+// own on every row it was seen on, and its nodes are those points. A trajectory
+// here has anchors only, so a node is (row, column of the line on that row) and
+// may have to be made.
+
+/** The trajectory up to and including its node on `row`. */
+function pointsUpTo(t: KymoTrajectory, row: number, g: KymoGeometry) {
+  const points = t.points.filter(p => rowOf(p, g) <= row);
+  const last = points[points.length - 1];
+  if (last && rowOf(last, g) === row) return points;
+  return [...points, nodeAt(t, row, g)];
+}
+
+/** The trajectory from its node on `row`, including it. */
+function pointsFrom(t: KymoTrajectory, row: number, g: KymoGeometry) {
+  const points = t.points.filter(p => rowOf(p, g) >= row);
+  if (points[0] && rowOf(points[0], g) === row) return points;
+  return [nodeAt(t, row, g), ...points];
+}
+
+/** The caller has checked that `row` is in the span. */
+function nodeAt(t: KymoTrajectory, row: number, g: KymoGeometry): KymoPoint {
+  return [g.frames[row], columnAtRow(t, row, g)!];
+}
+
+/**
+ * Cuts the one edge between `row` and the next. The first piece keeps the id,
+ * the second takes `newId`. A piece of one point is dropped with a warning (the
+ * minimum length of pylake's widget), and then the survivor keeps the id.
+ *
+ * Two deliberate differences from pylake. It appends both pieces to the list;
+ * here they stay in the trajectory's slot, next to each other. And a split of
+ * which neither piece would be left is refused: pylake removes the track, which
+ * is not what a click with the split tool asked for.
+ */
+export function splitTrajectory(
+  list: readonly KymoTrajectory[],
+  id: string,
+  row: number,
+  g: KymoGeometry,
+  newId: string
+): TrajectoryOpResult {
+  const found = list.find(t => t.id === id);
+  if (!found) return refuse('not_found');
+  const t = ensureEditable(found, g);
+  if (columnAtRow(t, row, g) === null) return refuse('outside_span');
+  if (rowOf(t.points[t.points.length - 1], g) === row) {
+    return refuse('endpoint');
+  }
+
+  const first: KymoTrajectory = { ...t, points: pointsUpTo(t, row, g) };
+  const second: KymoTrajectory = { ...t, points: pointsFrom(t, row + 1, g) };
+  const pieces = [first, second].filter(p => p.points.length >= MIN_VERTICES);
+  if (pieces.length === 0) return refuse('min_vertices');
+  if (pieces.length === 1) return replaced(list, pieces[0], 'piece_dropped');
+  if (list.length >= KYMO_LIMITS.maxTrajectoriesPerSet) {
+    return refuse('too_many_trajectories');
+  }
+  return {
+    ok: true,
+    trajectories: list.flatMap(other =>
+      other.id === id ? [first, { ...second, id: newId }] : [other]
+    ),
+    selectId: newId,
+    warning: null,
+  };
+}
+
+/**
+ * Connects two nodes: the earlier trajectory up to its node, then the later one
+ * from its node; what lies between is removed. Which of the two was clicked
+ * first does not matter. The result has the id and the slot of the trajectory
+ * of the earlier node. Both nodes may be on one trajectory, which cuts a
+ * detour out of it.
+ */
+export function mergeTrajectories(
+  list: readonly KymoTrajectory[],
+  from: { id: string; row: number },
+  to: { id: string; row: number },
+  g: KymoGeometry
+): TrajectoryOpResult {
+  const [start, end] = from.row > to.row ? [to, from] : [from, to];
+  const startFound = list.find(t => t.id === start.id);
+  const endFound = list.find(t => t.id === end.id);
+  if (!startFound || !endFound) return refuse('not_found');
+  if (start.row === end.row) return refuse('same_time_index');
+  const early = ensureEditable(startFound, g);
+  const late = ensureEditable(endFound, g);
+  if (
+    columnAtRow(early, start.row, g) === null ||
+    columnAtRow(late, end.row, g) === null
+  ) {
+    return refuse('outside_span');
+  }
+
+  const points = [
+    ...pointsUpTo(early, start.row, g),
+    ...pointsFrom(late, end.row, g),
+  ];
+  if (points.length > KYMO_LIMITS.maxPointsPerTrajectory) {
+    return refuse('too_many_points');
+  }
+  const merged: KymoTrajectory = {
+    id: early.id,
+    source:
+      early.source === 'manual' && late.source === 'manual'
+        ? 'manual'
+        : 'edited',
+    points,
+  };
+  return {
+    ok: true,
+    trajectories: list.flatMap(t => {
+      if (t.id === early.id) return [merged];
+      return t.id === late.id ? [] : [t];
+    }),
+    selectId: merged.id,
     warning: null,
   };
 }
