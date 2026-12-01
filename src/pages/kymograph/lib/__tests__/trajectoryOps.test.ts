@@ -23,6 +23,8 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => i);
 const G: KymoGeometry = { frames: rows(300), nColumns: 200 };
 /** Frames 2, 3 and 4 were deleted: row 2 is frame 5. */
 const GAP: KymoGeometry = { frames: [0, 1, 5, 6], nColumns: 50 };
+/** Frames 1 and 2 were deleted: only row 0 is its own frame. */
+const EARLY_GAP: KymoGeometry = { frames: [0, 3, 4, 5, 6], nColumns: 50 };
 
 const man = (id: string, points: KymoPoint[]): KymoTrajectory => ({
   id,
@@ -97,6 +99,48 @@ describe('ensureEditable and editableAnchors', () => {
     expect(ensureEditable(measured, G)).not.toHaveProperty('metrics');
   });
 
+  it.each<[string, KymoPoint[], KymoPoint[]]>([
+    [
+      'straight over the rows',
+      [
+        [0, 0],
+        [1, 10],
+        [5, 20],
+        [6, 30],
+      ],
+      [
+        [0, 0],
+        [6, 30],
+      ],
+    ],
+    [
+      'straight over the frames only',
+      [
+        [0, 0],
+        [1, 5],
+        [5, 25],
+        [6, 30],
+      ],
+      [
+        [0, 0],
+        [1, 5],
+        [5, 25],
+        [6, 30],
+      ],
+    ],
+  ])(
+    'takes the anchors in ROW space across a deleted frame: %s',
+    (_name, points, anchors) => {
+      const auto: KymoTrajectory = { id: 'a1', source: 'auto', points };
+      expect(editableAnchors(auto, GAP)).toEqual(anchors);
+      expect(ensureEditable(auto, GAP)).toEqual({
+        id: 'a1',
+        source: 'edited',
+        points: anchors,
+      });
+    }
+  );
+
   it.each(['manual', 'edited'] as const)(
     'returns a trajectory that is already anchors as it is (%s)',
     source => {
@@ -169,6 +213,37 @@ describe('moveVertex', () => {
       [6, 9],
     ]);
   });
+
+  it.each<[number, number, KymoPoint]>([
+    [2, 2, [4, 7]],
+    // As far as the row after the neighbour before it, and before the next.
+    [2, -3, [4, 7]],
+    [1, 9, [4, 7]],
+    [1, -3, [3, 7]],
+    [3, -3, [6, 7]],
+    [0, 9, [0, 7]],
+  ])(
+    'keeps to the ROWS between the neighbours: vertex %i to row %i lands on %o',
+    (vertexIndex, row, expected) => {
+      // Rows 0, 1, 3 and 4.
+      const t = man('m_1', [
+        [0, 0],
+        [3, 9],
+        [5, 3],
+        [6, 0],
+      ]);
+      const r = moveVertex(
+        [t],
+        'm_1',
+        vertexIndex,
+        { row, column: 7 },
+        EARLY_GAP
+      );
+      expect(pointsOf(r, 'm_1')).toEqual(
+        t.points.map((p, i) => (i === vertexIndex ? expected : p))
+      );
+    }
+  );
 
   it('converts a detected trajectory to its anchors on the first edit', () => {
     const r = moveVertex([straightAuto()], 'a1', 1, { row: 49, column: 40 }, G);
@@ -266,6 +341,29 @@ describe('insertVertex', () => {
       [5, 6],
       [6, 9],
     ]);
+  });
+
+  it('finds the place of the new point by its row', () => {
+    const t = man('m_1', [
+      [0, 0],
+      [3, 9],
+      [6, 0],
+    ]);
+    const insert = (row: number) => insertVertex([t], 'm_1', row, EARLY_GAP);
+    expect(pointsOf(insert(2), 'm_1')).toEqual([
+      [0, 0],
+      [3, 9],
+      [4, 6],
+      [6, 0],
+    ]);
+    expect(pointsOf(insert(3), 'm_1')).toEqual([
+      [0, 0],
+      [3, 9],
+      [5, 3],
+      [6, 0],
+    ]);
+    expect(insert(1)).toEqual({ ok: false, refusal: 'duplicate_row' });
+    expect(insert(4)).toEqual({ ok: false, refusal: 'duplicate_row' });
   });
 
   it('converts a detected trajectory and refuses an unknown one', () => {

@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   KYMO_LIMITS,
+  KYMO_TRAJECTORY_SOURCES,
   type KymoPoint,
   type KymoTrajectory,
+  type KymoTrajectoryInvalidReason,
 } from '@/types/kymograph';
 import {
   deleteTrajectory,
@@ -20,6 +22,8 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => i);
 const G: KymoGeometry = { frames: rows(300), nColumns: 200 };
 /** Frames 2, 3 and 4 were deleted: row 2 is frame 5. */
 const GAP: KymoGeometry = { frames: [0, 1, 5, 6], nColumns: 50 };
+/** Frames 1 and 2 were deleted: only row 0 is its own frame. */
+const EARLY_GAP: KymoGeometry = { frames: [0, 3, 4, 5, 6], nColumns: 50 };
 
 const man = (id: string, points: KymoPoint[]): KymoTrajectory => ({
   id,
@@ -198,6 +202,43 @@ describe('splitTrajectory', () => {
         [6, 30],
       ],
     ]);
+  });
+
+  it('tells an anchor before the cut by its row, not by its frame', () => {
+    // The anchor on row 1 is frame 3, a number above the row of the cut.
+    const t = man('m_1', [
+      [0, 0],
+      [3, 9],
+      [6, 0],
+    ]);
+    const list = listOf(
+      splitTrajectory([t], 'm_1', 2, EARLY_GAP, 's_00000001')
+    );
+    expect(list.map(p => p.points)).toEqual([
+      [
+        [0, 0],
+        [3, 9],
+        [4, 6],
+      ],
+      [
+        [5, 3],
+        [6, 0],
+      ],
+    ]);
+  });
+
+  it('tells the last row by its row, not by its frame', () => {
+    // Row 3 is frame 5. Row 5 is not on the kymograph.
+    const t = man('m_1', [
+      [0, 0],
+      [3, 9],
+      [5, 0],
+    ]);
+    const split = (row: number) =>
+      splitTrajectory([t], 'm_1', row, EARLY_GAP, 's_00000001');
+    expect(split(3)).toEqual({ ok: false, refusal: 'endpoint' });
+    expect(split(4)).toEqual({ ok: false, refusal: 'outside_span' });
+    expect(split(5)).toEqual({ ok: false, refusal: 'outside_span' });
   });
 
   it('cuts a detected trajectory at its anchors', () => {
@@ -421,6 +462,36 @@ describe('mergeTrajectories', () => {
     ]);
   });
 
+  it('tells the anchors it keeps by their rows, not by their frames', () => {
+    const early = man('m_1', [
+      [0, 0],
+      [3, 9],
+      [6, 0],
+    ]);
+    const late = man('m_2', [
+      [0, 20],
+      [3, 29],
+      [6, 20],
+    ]);
+    const list = listOf(
+      mergeTrajectories(
+        [early, late],
+        { id: 'm_1', row: 2 },
+        { id: 'm_2', row: 3 },
+        EARLY_GAP
+      )
+    );
+    expect(list.map(p => p.points)).toEqual([
+      [
+        [0, 0],
+        [3, 9],
+        [4, 6],
+        [5, 23],
+        [6, 20],
+      ],
+    ]);
+  });
+
   it('is manual only when both parts were', () => {
     const auto: KymoTrajectory = {
       id: 'a1',
@@ -460,6 +531,28 @@ describe('mergeTrajectories', () => {
           [30, 50],
         ],
       },
+    ]);
+
+    // The other way round: what was detected or edited is the earlier part.
+    const intoB = (first: KymoTrajectory) =>
+      listOf(
+        mergeTrajectories(
+          [first, B],
+          { id: first.id, row: 5 },
+          { id: 'm_B', row: 25 },
+          G
+        )
+      );
+    const points = merged.points;
+    expect(
+      intoB({
+        id: 'a1',
+        source: 'auto',
+        points: rows(11).map((i): KymoPoint => [i, i]),
+      })
+    ).toEqual([{ id: 'a1', source: 'edited', points }]);
+    expect(intoB({ ...A, source: 'edited' })).toEqual([
+      { id: 'm_A', source: 'edited', points },
     ]);
   });
 
@@ -512,18 +605,25 @@ describe('mergeTrajectories', () => {
 function objection(
   list: readonly KymoTrajectory[],
   g: KymoGeometry
-): string | null {
+): KymoTrajectoryInvalidReason | null {
+  const { maxTrajectoriesPerSet, maxPointsPerTrajectory } = KYMO_LIMITS;
   const id = new RegExp(KYMO_LIMITS.idPattern);
   const frames = new Set(g.frames);
-  if (list.length > KYMO_LIMITS.maxTrajectoriesPerSet) return 'too many';
-  if (new Set(list.map(t => t.id)).size !== list.length) return 'duplicate id';
+  if (list.length > maxTrajectoriesPerSet) return 'too_many_trajectories';
+  if (new Set(list.map(t => t.id)).size !== list.length) return 'duplicate_id';
   for (const t of list) {
-    if (!id.test(t.id)) return `id ${t.id}`;
-    if (t.points.length < 2) return 'too few points';
+    if (!id.test(t.id)) return 'bad_id';
+    if (!KYMO_TRAJECTORY_SOURCES.includes(t.source)) return 'bad_source';
+    if (t.points.length < 2) return 'too_few_points';
+    if (t.points.length > maxPointsPerTrajectory) return 'too_many_points';
     for (const [i, [frame, column]] of t.points.entries()) {
-      if (!frames.has(frame)) return `frame ${frame}`;
-      if (i > 0 && frame <= t.points[i - 1][0]) return 'not increasing';
-      if (!(column >= 0 && column <= g.nColumns - 1)) return `column ${column}`;
+      // `null >= 0` is true, so a range check alone lets a missing column by.
+      if (!Number.isInteger(frame) || !Number.isFinite(column)) {
+        return 'bad_point';
+      }
+      if (!frames.has(frame)) return 'frame_not_in_video';
+      if (i > 0 && frame <= t.points[i - 1][0]) return 'frames_not_increasing';
+      if (column < 0 || column > g.nColumns - 1) return 'column_out_of_range';
     }
   }
   return null;
@@ -540,6 +640,40 @@ function frozen(list: readonly KymoTrajectory[]) {
 }
 
 describe('any sequence of edits', () => {
+  const missing = null as unknown as number;
+  const { maxTrajectoriesPerSet, maxPointsPerTrajectory } = KYMO_LIMITS;
+  const points = (...last: KymoPoint[]) => [man('m_1', [[0, 0], ...last])];
+  const ok = points([6, 49])[0];
+
+  // The next test is worth what this check sees.
+  it.each<[KymoTrajectoryInvalidReason | null, KymoTrajectory[]]>([
+    [null, []],
+    [null, [ok, { ...ok, id: 'm_2' }]],
+    [
+      'too_many_trajectories',
+      rows(maxTrajectoriesPerSet + 1).map(i => ({ ...ok, id: `m_${i}` })),
+    ],
+    ['duplicate_id', [ok, ok]],
+    ['bad_id', [{ ...ok, id: 'm 1' }]],
+    ['bad_source', [{ ...ok, source: 'moved' as 'edited' }]],
+    ['too_few_points', points()],
+    [
+      'too_many_points',
+      points(...rows(maxPointsPerTrajectory).map((i): KymoPoint => [i, 0])),
+    ],
+    ['bad_point', points([6, missing])],
+    ['bad_point', points([6, NaN])],
+    ['bad_point', points([missing, 9])],
+    ['bad_point', points([5.5, 9])],
+    ['frame_not_in_video', points([2, 9])],
+    ['frames_not_increasing', points([0, 9])],
+    ['frames_not_increasing', points([6, 9], [5, 9])],
+    ['column_out_of_range', points([6, -0.1])],
+    ['column_out_of_range', points([6, 49.1])],
+  ])('is checked for %s (case %#)', (reason, list) => {
+    expect(objection(list, GAP)).toBe(reason);
+  });
+
   it('leaves a list the server accepts and never changes an earlier one', () => {
     // Every third frame was deleted, so a row is never its own frameIndex.
     const g: KymoGeometry = {
