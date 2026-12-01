@@ -97,8 +97,9 @@ export function buildTrackFramePlan(
   };
 }
 
-/** The plans, least recently used first. In this process and not in Redis: ~300
- *  KB per plan would sit in a Redis that never evicts (`noeviction`). */
+/** The plans, least recently used first. In this process and not in Redis: a few
+ *  hundred KB per plan (500 KB of JSON for 300 rows of 40 points, measured
+ *  2026-12-01) would sit in a Redis that never evicts (`noeviction`). */
 const plans = new Map<string, TrackFramePlan>();
 
 /** The frame plan of one track as of a stamp read during this call; null when
