@@ -934,7 +934,10 @@ describe('acceptSet', () => {
   it('a set read at another version than expected is a conflict, and nothing is written', async () => {
     findUniqueAnswers({
       byKey: row({ id: 's1', trackId: 'T3', status: 'needs_review', version: 4 }),
+      byId: row({ id: 's1', trackId: 'T3', version: 6 }),
     });
+    // A write would succeed: only the version check can refuse it.
+    db.updateMany.mockResolvedValue({ count: 1 });
     const error = await rejection(acceptSet(input));
     expect(error).toBeInstanceOf(KymoSetConflictError);
     expect((error as KymoSetConflictError).code).toBe(
@@ -1053,6 +1056,7 @@ describe('attachOrphan', () => {
 
   it('an orphan read at another version than expected is a conflict, and nothing is written', async () => {
     findUniqueAnswers({ byId: { ...orphan, version: 4 }, byKey: null });
+    db.updateMany.mockResolvedValue({ count: 1 });
     const error = await rejection(attachOrphan(input));
     expect(error).toBeInstanceOf(KymoSetConflictError);
     expect((error as KymoSetConflictError).code).toBe(
