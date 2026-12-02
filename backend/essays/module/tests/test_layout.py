@@ -10,6 +10,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
 from mt_pipeline import layout  # noqa: E402
+from layout_fakes import FIELDS, FakeND2  # noqa: E402
 
 
 # --------------------------------------------------------------------------
@@ -80,3 +82,83 @@ def test_channel_key():
     (("New", "Prime BSI - TIRF:TIRF 488 AD", "laser", None), (None, "unknown"))])
 def test_classify_channel(args, expected):
     assert layout.classify_channel(*args) == expected
+
+
+# --------------------------------------------------------------------------
+# Headers: metadata only
+# --------------------------------------------------------------------------
+
+def _install(monkeypatch, tmp_path, fake, name="WellD04_x.nd2", size=7):
+    monkeypatch.setattr(layout.nd2, "ND2File", lambda p: fake)
+    (tmp_path / name).write_bytes(b"x" * size)
+    return tmp_path / name
+
+
+def test_read_header_reads_metadata_and_never_pixels(monkeypatch, tmp_path):
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000, positions=3, frames=5, size=(6, 8),
+                   configs=["Prime BSI - EPI:IRM", "Prime BSI - TIRF:TIRF 488"],
+                   light_paths=["Prime BSI - EPI", "Prime BSI - TIRF"],
+                   plane_texts=["Turret: Half Mirror", "Shutter(AOTF): Active"],
+                   bits=[16, 12], excitation=[None, 488.0])
+    fake.asarray = lambda: pytest.fail("a header read must not touch pixels")
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path)
+    assert (h.path, h.size, h.well_id, h.positions, h.frames, h.height, h.width, h.error) == (
+        "WellD04_x.nd2", 7, "D04", 3, 5, 6, 8, None)
+    assert h.px_um == pytest.approx(0.0722)
+    assert h.channels[0] == layout.ChannelHeader("WellD04_x.nd2", 0, "IRM", "Prime BSI - EPI:IRM", "irm", None, 16)
+    assert (h.channels[1].config, h.channels[1].light, h.channels[1].bits, h.channels[1].excitation_nm) == (
+        "Prime BSI - TIRF:TIRF 488", "laser", 12, 488.0)
+    assert h.stage_xy == tuple(FIELDS[:3]) and h.acquired_at == "2026-05-19T12:00:00Z"
+
+
+def test_the_path_is_relative_to_the_input_folder(monkeypatch, tmp_path):
+    (tmp_path / "plate 1").mkdir()
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000)
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake, name="plate 1/WellD04_x.nd2"), tmp_path)
+    assert (h.path, h.channels[1].file, h.well_id) == ("plate 1/WellD04_x.nd2", "plate 1/WellD04_x.nd2", "D04")
+
+
+def test_an_uncalibrated_axis_is_no_pixel_size(monkeypatch, tmp_path):
+    # A real uncalibrated axis reads 1.0, never blank: only axesCalibrated tells them apart.
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000, calibrated=False)
+    assert fake.voxel_size().x == 1.0
+    assert layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path).px_um is None
+
+
+def test_nothing_recorded_about_the_light_is_no_light(monkeypatch, tmp_path):
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000, positions=1)
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path)
+    assert [(c.config, c.light) for c in h.channels] == [("IRM", None), ("TIRF 488", None)]
+    assert (h.positions, h.frames, h.stage_xy) == (1, 1, None)
+
+
+def test_an_unreadable_file_is_a_header_with_an_error(monkeypatch, tmp_path):
+    def boom(_path):
+        raise OSError("boom")
+    monkeypatch.setattr(layout.nd2, "ND2File", boom)
+    (tmp_path / "WellE05_x.nd2").write_bytes(b"x" * 3)
+    h = layout.read_header(tmp_path / "WellE05_x.nd2", tmp_path)
+    assert (h.path, h.size, h.well_id, h.error, h.channels) == ("WellE05_x.nd2", 3, "E05", "OSError: boom", ())
+
+
+def test_read_headers_keeps_the_input_order(monkeypatch, tmp_path):
+    fakes = {"WellE05_a.nd2": FakeND2(["IRM"], base=1000), "WellD04_a.nd2": FakeND2(["TIRF 488"], base=2000)}
+    monkeypatch.setattr(layout.nd2, "ND2File", lambda p: fakes[Path(p).name])
+    for name in fakes:
+        (tmp_path / name).write_bytes(b"x")
+    hs = layout.read_headers([tmp_path / n for n in fakes], tmp_path)
+    assert [(h.path, h.channels[0].name) for h in hs] == [("WellE05_a.nd2", "IRM"), ("WellD04_a.nd2", "TIRF 488")]
+
+
+def test_file_header_json_round_trip(monkeypatch, tmp_path):
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000, positions=2, frames=3, size=(6, 8),
+                   configs=["Prime BSI - EPI:IRM", "Prime BSI - TIRF:TIRF 488"],
+                   light_paths=["Prime BSI - EPI", "Prime BSI - TIRF"],
+                   plane_texts=["Turret: Half Mirror", "Shutter(AOTF): Active"], excitation=[None, 488.0])
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path)
+    d = h.to_json()
+    assert {"wellId", "pxUm", "stageXy", "acquiredAt"} <= set(d) and "well_id" not in d
+    assert set(d["channels"][1]) == {"file", "index", "name", "config", "light", "excitationNm", "bits"}
+    assert layout.FileHeader.from_json(json.loads(json.dumps(d))) == h
+    broken = layout.FileHeader("WellE05_x.nd2", 3, "E05", (), 0, 0, 0, 0, None, None, None, error="OSError: boom")
+    assert layout.FileHeader.from_json(json.loads(json.dumps(broken.to_json()))) == broken

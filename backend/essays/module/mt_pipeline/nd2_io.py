@@ -31,7 +31,6 @@ an exit code.
 """
 from __future__ import annotations
 
-import datetime
 import json
 import os
 import re
@@ -46,12 +45,10 @@ from typing import Iterator, NamedTuple, Sequence
 import numpy as np
 import nd2
 
+# Moved to the layout, which reads headers without this module; imported back for the reader.
+from .layout import read_acquisition_time, stage_positions
+
 _MODULE_ROOT = Path(__file__).resolve().parents[1]
-
-# Julian Day Number of the Unix epoch (1970-01-01T00:00:00Z). ND2 stores the
-# acquisition instant as a JD float, which is what makes it unambiguous.
-_JD_UNIX_EPOCH = 2440587.5
-
 
 #: Reported when the shared estimator could not be imported at all. A blank
 #: quality would be indistinguishable from a measurement of zero.
@@ -672,18 +669,6 @@ def _channel_frames(f: "nd2.ND2File", channel_index: int) -> np.ndarray:
     return np.transpose(arr, [axes.index(a) for a in ("P", "T", "Y", "X")])
 
 
-def _stage_positions(f: "nd2.ND2File") -> "list[tuple[float, float]] | None":
-    """Stage XY of every position, in microns, or None if the file has none."""
-    try:
-        for loop in f.experiment:
-            if type(loop).__name__ == "XYPosLoop":
-                return [(float(p.stagePositionUm.x), float(p.stagePositionUm.y))
-                        for p in loop.parameters.points]
-    except Exception:  # noqa: BLE001 - optional metadata
-        pass
-    return None
-
-
 #: How far apart two files may place "the same" position. The stage reports
 #: what it was told to do, so files of one well agree to the micron; a field
 #: of view here is ~110 um wide, so 5 um can only be a different field.
@@ -694,7 +679,7 @@ def _check_same_positions(reference: "tuple[str, nd2.ND2File]",
                           other: "tuple[str, nd2.ND2File]") -> None:
     """Refuse to pair fields of view that are not the same fields."""
     (ref_name, ref_file), (name, f) = reference, other
-    ref_xy, xy = _stage_positions(ref_file), _stage_positions(f)
+    ref_xy, xy = stage_positions(ref_file), stage_positions(f)
     if ref_xy is None and xy is None:
         return  # Nothing to compare; the position COUNT is checked by shape.
     # Of 73 real files, all 3 multi-position ones carry a stage loop and none
@@ -738,50 +723,6 @@ def _frame_times_s(f: "nd2.ND2File", n_pos: int, n_t: int,
                 for p in range(n_pos)]
     except Exception:  # noqa: BLE001 - optional metadata
         return [tuple([None] * n_t) for _ in range(n_pos)]
-
-
-def read_acquisition_time(f: "nd2.ND2File") -> str | None:
-    """When the recording was acquired, as an ISO-8601 UTC string.
-
-    Two sources, deliberately in this order:
-
-    1. ``frame_metadata(0).channels[0].time.absoluteJulianDayNumber`` — a float
-       Julian Day, i.e. an absolute instant with no timezone or locale in it.
-       This is the one to trust.
-    2. ``text_info['date']`` — the acquisition PC's *local wall clock* rendered
-       in that PC's locale (``5/19/2026  23:48:04``). Month/day order is not
-       recoverable from the string alone, so it is never parsed, only passed
-       through verbatim as a last resort.
-
-    Returns ``None`` when the file carries neither, which is not an error — the
-    column is simply left blank.
-    """
-    try:
-        jd = f.frame_metadata(0).channels[0].time.absoluteJulianDayNumber
-        if jd:
-            ts = (float(jd) - _JD_UNIX_EPOCH) * 86400.0
-            return (datetime.datetime
-                    .fromtimestamp(ts, datetime.timezone.utc)
-                    .replace(microsecond=0)
-                    .isoformat()
-                    .replace("+00:00", "Z"))
-    except Exception:
-        # acquired_at is optional metadata: ND2 files from different NIS-Elements
-        # versions expose it in different places, or not at all. Each reader is
-        # tried in turn and the caller gets None if none of them work -- a well
-        # without a timestamp is still a well worth measuring.
-        pass
-    try:
-        raw = (f.text_info or {}).get("date")
-        if isinstance(raw, str) and raw.strip():
-            return raw.strip()
-    except Exception:
-        # acquired_at is optional metadata: ND2 files from different NIS-Elements
-        # versions expose it in different places, or not at all. Each reader is
-        # tried in turn and the caller gets None if none of them work -- a well
-        # without a timestamp is still a well worth measuring.
-        pass
-    return None
 
 
 def iter_positions(source: "Path | WellSource", *, irm_match=("irm",),

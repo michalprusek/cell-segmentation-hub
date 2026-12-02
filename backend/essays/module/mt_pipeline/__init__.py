@@ -6,9 +6,11 @@ IRM channel, measures the solution concentration, the number/length of
 microtubules and the on-MT vs background TIRF intensity, and writes a results
 table plus QC overlays.
 """
+from .layout import (ChannelHeader, FileHeader, read_acquisition_time, read_header,
+                     read_headers)
 from .nd2_io import (ChannelFocus, FocusQuality, Position, WellSource,
                      iter_positions, find_nd2_files, group_wells, judge_focus,
-                     parse_well_id, read_acquisition_time)
+                     parse_well_id)
 from .measure import measure_frame
 from .notices import NOTICE_CODES, Notice, json_line, notice_line
 from .report import (CsvWriter, FailureLog, FocusLog, cell, focus_result_cells,
@@ -16,6 +18,7 @@ from .report import (CsvWriter, FailureLog, FocusLog, cell, focus_result_cells,
                      FAILURE_COLUMNS, FOCUS_COLUMNS)
 
 __all__ = [
+    "ChannelHeader", "FileHeader", "read_header", "read_headers",
     "ChannelFocus", "FocusQuality", "Position", "WellSource", "iter_positions",
     "find_nd2_files", "group_wells", "judge_focus", "parse_well_id",
     "read_acquisition_time",

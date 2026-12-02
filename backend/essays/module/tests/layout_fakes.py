@@ -1,0 +1,163 @@
+"""Fakes shared by the layout, reader and evaluate tests.
+
+``FakeND2`` stands in for ``nd2.ND2File`` with real axis semantics and the
+metadata the layout reads (channel names, optical configurations, light paths,
+plane descriptions, bit depth, excitation, calibration). Every pixel value
+encodes its file, position and frame (see ``_value``), so a mix-up of files,
+positions or frames shows up as a wrong number.
+"""
+from __future__ import annotations
+
+import itertools
+import types
+
+import numpy as np
+
+#: Stage XY of the four fields of a well, in microns. Real values, from the
+#: first folder recorded one file per channel.
+FIELDS = [(34433.8, -19540.0), (33116.6, -19752.5),
+          (33798.5, -20317.1), (33810.6, -21055.5)]
+
+
+def _value(base: int, position: int, frame: int = 0) -> int:
+    """A pixel value that says where it came from: file, position, frame."""
+    return base + 100 * position + frame
+
+
+class FakeND2:
+    """Enough of ``nd2.ND2File`` for the reader and the header, with real axis semantics.
+
+    ``configs`` default to the channel names, as the optical configuration of most
+    real channels is named like the channel. ``light_paths`` and ``plane_texts``
+    default to nothing recorded, which leaves the light path unknown.
+    """
+
+    def __init__(self, channels, *, base, positions=4, frames=1, size=6,
+                 stage=FIELDS, extra_axis=None, time_outer=False,
+                 loop_indices=None, configs=None, light_paths=None,
+                 plane_texts=None, bits=None, excitation=None, calibrated=True):
+        self.channel_names = list(channels)
+        n = len(self.channel_names)
+        self.configs = list(configs) if configs is not None else list(self.channel_names)
+        self.light_paths = list(light_paths) if light_paths is not None else [None] * n
+        self.plane_texts = list(plane_texts) if plane_texts is not None else None
+        self.bits = list(bits) if bits is not None else [16] * n
+        self.excitation = list(excitation) if excitation is not None else [None] * n
+        self.calibrated = calibrated
+        self.asarray_calls = 0
+        height, width = (size, size) if isinstance(size, int) else size
+        self._positions, self._frames = positions, frames
+        # Time-outer: every position at t, then every position at t + 1.
+        self._time_outer = time_outer and frames > 1
+        self._loop_indices = loop_indices
+        # The file's loops, outermost first. Only a count above one makes a
+        # loop: none of the 70 single-position real files has an XYPosLoop,
+        # so nd2 gives them no "P" axis and no "P" key in loop_indices.
+        counts = {"P": positions, "T": frames}
+        self._loops = [(a, counts[a]) for a in
+                       (["T", "P"] if self._time_outer else ["P", "T"])
+                       if counts[a] > 1]
+        # None: the file records no stage positions (a single-position file
+        # has no stage loop to record them in).
+        self._stage = (None if stage is None or positions == 1
+                       else list(stage)[:positions])
+        self._axes = ([a for a, _n in self._loops]
+                      + (["C"] if len(channels) > 1 else [])
+                      + ([extra_axis] if extra_axis else []) + ["Y", "X"])
+        shape = {"P": positions, "T": frames, "C": len(channels),
+                 "Y": height, "X": width, extra_axis: 3}
+        self.data = np.zeros([shape[a] for a in self._axes], dtype=np.uint16)
+        for p in range(positions):
+            for t in range(frames):
+                for c in range(len(channels)):
+                    index = tuple({"P": p, "T": t, "C": c, extra_axis: slice(None),
+                                   "Y": slice(None), "X": slice(None)}[a]
+                                  for a in self._axes)
+                    # Channel c of a multi-channel file sits 10 000 apart.
+                    self.data[index] = _value(base + 10_000 * c, p, t)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def sizes(self):
+        return dict(zip(self._axes, self.data.shape))
+
+    @property
+    def metadata(self):
+        calibrated = (self.calibrated, self.calibrated, False)
+        return types.SimpleNamespace(channels=[
+            types.SimpleNamespace(
+                channel=types.SimpleNamespace(name=n, excitationLambdaNm=ex),
+                volume=types.SimpleNamespace(bitsPerComponentSignificant=b,
+                                             axesCalibrated=calibrated))
+            for n, ex, b in zip(self.channel_names, self.excitation, self.bits)])
+
+    def voxel_size(self):
+        # An uncalibrated axis reads 1.0 in a real file, never blank.
+        x = 0.0722 if self.calibrated else 1.0
+        return types.SimpleNamespace(x=x, y=x, z=1.0)
+
+    def unstructured_metadata(self):
+        """One sample setting per channel, stored in REVERSE plane order.
+
+        Real files map each plane to its setting through ``SampleIndex``; the
+        reversal makes a reader that pairs them by position read the wrong one.
+        """
+        n = len(self.channel_names)
+        settings = [{"OpticalConfigs": {"a0": {"OpticalConfigName": cfg}},
+                     "CameraSetting": {"LightPathName": lp}}
+                    for cfg, lp in zip(self.configs, self.light_paths)]
+        return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": {
+            "SampleSetting": {f"a{j}": settings[n - 1 - j] for j in range(n)},
+            "PlaneNew": {f"a{i}": {"SampleIndex": n - 1 - i} for i in range(n)},
+        }}}}
+
+    @property
+    def experiment(self):
+        if self._stage is None:
+            return []
+        points = [types.SimpleNamespace(
+            stagePositionUm=types.SimpleNamespace(x=x, y=y))
+            for x, y in self._stage]
+        loop = type("XYPosLoop", (), {})()
+        loop.parameters = types.SimpleNamespace(points=points)
+        return [loop]
+
+    @property
+    def loop_indices(self):
+        """Each frame's loop indices in sequence order, built as nd2 0.12.0
+        builds them: a product over the file's loops, keyed by those alone."""
+        if self._loop_indices is not None:
+            return self._loop_indices
+        axes = [a for a, _n in self._loops]
+        return tuple(dict(zip(axes, index)) for index in
+                     itertools.product(*(range(n) for _a, n in self._loops)))
+
+    def frame_metadata(self, index):
+        if self._time_outer:
+            # 10 s between time points, 0.5 s between the positions of one.
+            frame, position = divmod(index, self._positions)
+            seconds = 10.0 * frame + 0.5 * position
+        else:
+            # 0.2 s between the frames of a position, 4 s between positions.
+            position, frame = divmod(index, self._frames)
+            seconds = 4.0 * position + 0.2 * frame
+        return types.SimpleNamespace(channels=[types.SimpleNamespace(
+            time=types.SimpleNamespace(
+                absoluteJulianDayNumber=2461180.0 + seconds / 86400.0))])
+
+    @property
+    def text_info(self):
+        if self.plane_texts is None:
+            return {}
+        planes = "".join(f"Plane #{i + 1}:\r\n Name: {name}\r\n {text}\r\n"
+                         for i, (name, text) in enumerate(zip(self.channel_names, self.plane_texts)))
+        return {"description": "Metadata:\r\nDimensions: fake\r\n" + planes}
+
+    def asarray(self):
+        self.asarray_calls += 1
+        return self.data
