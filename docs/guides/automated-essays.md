@@ -63,8 +63,10 @@ measured and a second one was lost.
   measured as TIRF.
 - **A channel recorded without an optical configuration** counts as the
   channel of the same name that has one, when the folder holds exactly one
-  such channel. NIS left the configuration out of 1 of the 152 real channels:
-  an IRM recorded in the same session as an IRM that carries it.
+  such channel and no file holds that name both with and without one (two
+  channels of one file are two channels, and each is measured). NIS left the
+  configuration out of 1 of the 152 real channels: an IRM recorded in the same
+  session as an IRM that carries it.
 - **Exactly one channel is traced.** Two IRM channels, or none, leave the
   roles open.
 - **A channel one file records twice** under the same name and configuration

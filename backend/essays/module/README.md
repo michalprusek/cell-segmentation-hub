@@ -417,7 +417,9 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     channel of the same name that has one, when the folder holds exactly one
     such channel (1 of the 152 real channels has none: an IRM of the same
     session as an IRM that has one). With two configured channels of that
-    name it stays a channel of its own.
+    name it stays a channel of its own, and so it does when one file holds
+    the name both with and without a configuration: two channels of one
+    file are two channels, and each is read.
   * **Exactly one channel is traced**; two, or none, leave the roles open.
   * **A channel one file records twice** under the same name and
     configuration leaves its role open (`"reason":"twice_in_file"`), and the

@@ -21,7 +21,7 @@ the channel name alone, those two pass silently as TIRF.
 
 :func:`resolve` puts the headers of a whole folder together: one channel per
 (name, configuration), a channel recorded without a configuration counting as the
-configured channel of its name; file kinds, wells and their recordings, and the questions
+configured channel of its name unless one file holds both; file kinds, wells and their recordings, and the questions
 the files cannot answer. Its result is the same for every order of the files and
 of the channels inside them; order used to decide which TIRF channel was measured.
 """
@@ -532,14 +532,24 @@ def _counted_as(headers: "Sequence[FileHeader]") -> "dict[tuple[str, str], tuple
     of 152 channels without one). Counted apart they made two trace channels,
     and no answer could measure every well. With two configured channels of
     that name it cannot be told which one it is, so it stays its own.
+
+    Nor does it when one file holds the name both with and without a
+    configuration: two channels of one file are two channels, never one
+    recorded in another session. Merged, they were one channel recorded twice
+    in that file, whose only answer left both out; apart, each is read by its
+    own index. No real file does this.
     """
     recorded = {_identity(c) for _h, c in _occurrences(headers)}
     configured: "dict[str, set[str]]" = {}
     for name, config in recorded:
         if config:
             configured.setdefault(name, set()).add(config)
+    together = {c.name for h in headers if h.error is None for c in h.channels
+                if not config_suffix(c.config)
+                and any(o.name == c.name and config_suffix(o.config) for o in h.channels)}
     return {(name, config): ((name, next(iter(configured[name])))
-                             if not config and len(configured.get(name, ())) == 1 else (name, config))
+                             if not config and len(configured.get(name, ())) == 1 and name not in together
+                             else (name, config))
             for name, config in recorded}
 
 

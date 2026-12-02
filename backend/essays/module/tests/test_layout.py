@@ -451,9 +451,27 @@ def test_a_channel_recorded_twice_in_one_file_is_asked_about(names, key):
             layout.headless_plan(lay, on_question="default")
 
 
-def test_with_and_without_its_configuration_in_one_file_is_twice_in_one_file():
+def test_with_and_without_its_configuration_in_one_file_are_two_channels():
+    # Two channels of one file are never one channel recorded in another session,
+    # the only case an unconfigured channel counts as the configured one. Merged,
+    # they made twice_in_file, whose only answer left both recordings out.
+    h = fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "TIRF 488", "488 InSol"],
+                 configs=["IRM", "TIRF 488", "", "488 InSol"])
+    for order in (h.channels, h.channels[::-1]):
+        lay = layout.resolve([dataclasses.replace(h, channels=order)])
+        assert [(c.key, c.config, c.role, c.reason) for c in lay.channels] == [
+            ("488_InSol", "488 InSol", "solution", "ok"), ("IRM", "IRM", "trace", "ok"),
+            ("TIRF_488", "", "measure", "ok"), ("TIRF_488_2", "TIRF 488", "measure", "ok")]
+        # Both are measured, each read by its own index.
+        p = layout.headless_plan(lay, on_question="default")
+        (w,) = nd2_io.build_wells(lay, p, Path("/data"))
+        assert (w.problem, sorted((k, i) for k, _p, i in w.channels)) == (
+            None, [("488_InSol", 3), ("IRM", 0), ("TIRF_488", 2), ("TIRF_488_2", 1)])
+    # Two IRM channels of one file are two trace channels, which is still refused.
     lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "IRM", "TIRF 488"], configs=["IRM", "", None])])
-    assert {q.target: q.params["reason"] for q in lay.questions}["IRM"] == "twice_in_file"
+    assert {q.target: q.params["reason"] for q in lay.questions} == {"IRM": "two_trace", "IRM_2": "two_trace"}
+    with pytest.raises(layout.OpenQuestions):
+        layout.headless_plan(lay, on_question="default")
 
 
 def test_a_channel_recorded_twice_in_one_file_can_only_be_left_out():
