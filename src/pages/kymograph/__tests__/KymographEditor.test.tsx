@@ -1109,6 +1109,24 @@ describe('KymographEditor: leaving', () => {
     await loaded();
   });
 
+  it('the list follows the video when a frame is deleted after the kymograph has loaded', async () => {
+    renderPage();
+    await loaded();
+    expect(trackButton('T1').textContent).toContain('Frames 2–4');
+    // The list is read again without frame 2; the loaded kymograph still has
+    // a row for it.
+    act(() => {
+      qc.setQueryData(
+        kymographKeys.tracks('c1'),
+        tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+      );
+    });
+    await waitFor(() =>
+      expect(trackButton('T1').textContent).toContain('Frames 2–3')
+    );
+    expect(row(J2.id)).toBeInTheDocument();
+  });
+
   it('an orphan of a video without microtubules is numbered as the video editor counts', async () => {
     vi.mocked(getKymographTracks).mockResolvedValue(
       tracksResponse({
