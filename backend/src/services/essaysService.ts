@@ -24,6 +24,41 @@ const STALE_JOB_MS = 60 * 60 * 1000;
 // swept on this cadence once older than the max age.
 const STAGING_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
 const STAGING_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+// The retention sweep reads finished rows in pages of this many, by id.
+const SWEEP_PAGE = 200;
+const FINISHED_STATES = ['completed', 'failed'];
+/** Below this much free space on the uploads volume the sweep says, once a
+ *  day, how much the inputs it may not delete hold. It deletes nothing for it. */
+export const ESSAYS_DISK_WARN_GB = 200;
+const DISK_WARN_EVERY_MS = 24 * 60 * 60 * 1000;
+
+type FinishedRow = Pick<
+  EssayJob,
+  'id' | 'userId' | 'status' | 'updatedAt' | 'completedAt'
+>;
+
+/** Bytes in the files under `dir`, or null when `dir` does not exist. */
+async function dirBytes(dir: string): Promise<number | null> {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') {
+      return null;
+    }
+    throw e;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += (await dirBytes(p)) ?? 0;
+    } else if (entry.isFile()) {
+      total += (await fs.stat(p)).size;
+    }
+  }
+  return total;
+}
 
 /** Options the frontend may pass through to the module's evaluate.py. */
 export interface EssayJobOptions {
@@ -247,6 +282,7 @@ export class EssaysService {
   private http: AxiosInstance;
   private uploadDir: string;
   private zipping = new Set<string>(); // jobIds mid-zip — dedupe concurrent finalize
+  private lastDiskWarnAt = 0;
 
   private constructor() {
     this.http = axios.create({
@@ -889,39 +925,149 @@ export class EssaysService {
   }
 
   /**
-   * Drop input directories kept for a re-run once they outlive the window.
+   * Drop the input of finished runs once it outlives the retention window,
+   * counted from when the run finished.
    *
-   * Only touches `input/` — the result zip lives outside the job dir and stays
-   * until the user dismisses the job, so expiry costs the download, not the
-   * record. A job whose input is gone simply stops offering the re-run.
+   * Only touches `input/`: the result zip lives outside the job dir and stays
+   * until the user dismisses the job, so expiry costs the re-run, not the
+   * record. Never while KEEP_INPUT.json exists: that run left a recorded
+   * channel unmeasured, and the raw files are its only copy.
+   *
+   * The listing is a snapshot, so right before deleting, the row is read again
+   * as it was listed (same status, same updatedAt), then the marker. A rerun
+   * started since the listing has changed the row and is left alone. A rerun
+   * that lands in the milliseconds between that re-read and the rm still
+   * loses its input: its worker fails visibly with "input directory not
+   * found", and nothing is deleted that had not expired. Closing that gap
+   * needs an atomic claim on the row, which needs a column.
    */
-  private async sweepExpiredInputs(): Promise<void> {
-    if (ESSAYS_INPUT_RETENTION_DAYS <= 0) {
-      return;
+  private async sweepExpiredInputs(
+    now: Date = new Date()
+  ): Promise<{ removed: number; kept: number }> {
+    let removed = 0;
+    let kept = 0;
+    if (ESSAYS_INPUT_RETENTION_DAYS > 0) {
+      for await (const row of this.finishedRows()) {
+        if (
+          !isRetentionExpired(
+            row.completedAt ?? row.updatedAt,
+            ESSAYS_INPUT_RETENTION_DAYS,
+            now
+          )
+        ) {
+          continue;
+        }
+        if (!(await this.hasInput(row.userId, row.id))) {
+          continue; // already gone
+        }
+        const fresh = await prisma.essayJob.findFirst({
+          where: {
+            status: { in: FINISHED_STATES },
+            updatedAt: row.updatedAt,
+            id: row.id,
+          },
+          select: { id: true },
+        });
+        if (!fresh) {
+          continue;
+        }
+        if (await this.hasKeepMarker(row.userId, row.id)) {
+          kept++;
+          continue;
+        }
+        const inputDir = path.join(this.jobDir(row.userId, row.id), 'input');
+        try {
+          await fs.rm(inputDir, { recursive: true, force: true });
+        } catch (e) {
+          logger.warn(
+            `essays job ${row.id}: could not remove expired input: ${String(e)}`,
+            CTX
+          );
+          continue;
+        }
+        removed++;
+        logger.info(
+          `essays job ${row.id}: input expired after ${ESSAYS_INPUT_RETENTION_DAYS} d, removed`,
+          CTX
+        );
+      }
     }
-    const finished = await prisma.essayJob.findMany({
-      where: { status: { in: ['completed', 'failed'] } },
-      select: { id: true, userId: true, updatedAt: true },
-      orderBy: { updatedAt: 'asc' },
-      take: 200,
-    });
-    for (const job of finished) {
-      if (!isRetentionExpired(job.updatedAt, ESSAYS_INPUT_RETENTION_DAYS)) {
-        // Ordered by updatedAt, so the first unexpired row ends the sweep.
+    await this.warnIfDiskLow(now);
+    return { removed, kept };
+  }
+
+  /**
+   * Every finished row, a page at a time. Paging by id reaches every row; a
+   * single bounded query ordered by age left everything past its limit to
+   * expire never.
+   */
+  private async *finishedRows(): AsyncGenerator<FinishedRow> {
+    let cursor: string | undefined;
+    for (;;) {
+      const page: FinishedRow[] = await prisma.essayJob.findMany({
+        where: { status: { in: FINISHED_STATES } },
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          updatedAt: true,
+          completedAt: true,
+        },
+        orderBy: { id: 'asc' },
+        take: SWEEP_PAGE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      yield* page;
+      if (page.length < SWEEP_PAGE) {
         break;
       }
-      const inputDir = path.join(this.jobDir(job.userId, job.id), 'input');
-      try {
-        await fs.access(inputDir);
-      } catch {
-        continue; // already gone
+      cursor = page[page.length - 1].id;
+    }
+  }
+
+  /**
+   * Once a day while the uploads volume is below ESSAYS_DISK_WARN_GB free, log
+   * how many inputs KEEP_INPUT.json holds and how large they are. Those never
+   * expire, so this line is how an operator learns what fills the disk.
+   */
+  private async warnIfDiskLow(now: Date): Promise<void> {
+    if (now.getTime() - this.lastDiskWarnAt < DISK_WARN_EVERY_MS) {
+      return;
+    }
+    try {
+      const free = await this.diskFreeBytes();
+      if (free >= ESSAYS_DISK_WARN_GB * 1e9) {
+        return;
       }
-      await fs.rm(inputDir, { recursive: true, force: true }).catch(() => {});
-      logger.info(
-        `essays job ${job.id}: input expired after ${ESSAYS_INPUT_RETENTION_DAYS}d, removed`,
+      this.lastDiskWarnAt = now.getTime();
+      let count = 0;
+      let bytes = 0;
+      for await (const r of this.finishedRows()) {
+        if (!(await this.hasKeepMarker(r.userId, r.id))) {
+          continue;
+        }
+        const size = await dirBytes(
+          path.join(this.jobDir(r.userId, r.id), 'input')
+        );
+        if (size !== null) {
+          count++;
+          bytes += size;
+        }
+      }
+      logger.warn(
+        `essays: uploads volume has ${Math.round(free / 1e9)} GB free (below ${ESSAYS_DISK_WARN_GB} GB); ` +
+          `${count} kept input(s) hold ${(bytes / 1e9).toFixed(1)} GB; nothing is deleted because of this`,
         CTX
       );
+    } catch (e) {
+      logger.warn(`essays: low-disk check failed: ${String(e)}`, CTX);
     }
+  }
+
+  /** Free space on the uploads volume, as an unprivileged writer sees it. */
+  private async diskFreeBytes(): Promise<number> {
+    const st = await fs.statfs(this.uploadDir);
+    return st.bavail * st.bsize;
   }
 
   /** Remove orphaned upload temp files older than STAGING_MAX_AGE_MS. */

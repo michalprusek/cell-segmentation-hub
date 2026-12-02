@@ -18,6 +18,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'fs/promises';
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { logger } from '../../utils/logger';
 
 // The global test setup replaces `fs/promises` with a mock; this suite is
 // about what is really left on disk.
@@ -65,6 +66,11 @@ vi.mock('../export/exportFileOperations', () => ({
 type Mod = typeof import('../essaysService');
 interface Internals {
   finalize: (job: unknown, ws: Record<string, unknown>) => Promise<void>;
+  sweepExpiredInputs: (
+    now?: Date
+  ) => Promise<{ removed: number; kept: number }>;
+  diskFreeBytes: () => Promise<number>;
+  lastDiskWarnAt: number;
 }
 
 let ROOT = '';
@@ -72,6 +78,43 @@ let mod: Mod;
 let svc: Internals;
 
 const jobDir = (id: string) => join(ROOT, 'essays', 'u1', id);
+const inputOf = (id: string) => join(jobDir(id), 'input');
+const DAY = 24 * 60 * 60 * 1000;
+
+interface SweepRow {
+  id: string;
+  userId: string;
+  status: string;
+  updatedAt: Date;
+  completedAt: Date | null;
+}
+// What the sweep's findMany pages through: every row in the table.
+let rows: SweepRow[] = [];
+const done = (id: string, finished: string | Date): SweepRow => ({
+  id,
+  userId: 'u1',
+  status: 'completed',
+  updatedAt: new Date(finished),
+  completedAt: new Date(finished),
+});
+
+// A findMany that honours where.status, orderBy id, cursor, skip and take, so
+// paging is exercised rather than assumed.
+function pageOf(args: {
+  where?: { status?: { in?: string[] } };
+  take?: number;
+  skip?: number;
+  cursor?: { id: string };
+}): SweepRow[] {
+  const allowed = args.where?.status?.in;
+  const sorted = rows
+    .filter((r) => !allowed || allowed.includes(r.status))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const start = args.cursor
+    ? sorted.findIndex((r) => r.id === args.cursor!.id) + (args.skip ?? 0)
+    : 0;
+  return sorted.slice(start, start + (args.take ?? sorted.length));
+}
 
 const row = (id: string) => ({
   id,
@@ -132,7 +175,16 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
   prisma.essayJob.update.mockResolvedValue({});
+  rows = [];
+  prisma.essayJob.findMany.mockImplementation(async (a) => pageOf(a));
+  prisma.essayJob.findFirst.mockImplementation(
+    async (a: { where: { id: string } }) => ({ id: a.where.id })
+  );
+  // The host's real free space must not decide which tests log the line.
+  vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(10e12);
+  svc.lastDiskWarnAt = 0;
 });
 
 describe('finalize', () => {
@@ -190,4 +242,114 @@ describe('finalize', () => {
 
   it('keeps inputs for 30 days by default', () =>
     expect(mod.ESSAYS_INPUT_RETENTION_DAYS).toBe(30));
+});
+
+describe('sweepExpiredInputs', () => {
+  it('never deletes an input whose run left a channel unmeasured, even ten years later', async () => {
+    const dir = await makeJob('k1', { marker: true });
+    rows = [done('k1', '2026-12-01')];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2036-12-01T00:00:00Z'));
+    const result = await svc.sweepExpiredInputs();
+    expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+    expect(result).toEqual({ removed: 0, kept: 1 });
+  });
+
+  it('removes an expired input without a marker', async () => {
+    const dir = await makeJob('x1', {});
+    rows = [done('x1', '2026-10-01')];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+    const result = await svc.sweepExpiredInputs();
+    expect(existsSync(inputOf('x1'))).toBe(false);
+    // Only input/: the folder with status.json, and the row, stay.
+    expect(existsSync(dir)).toBe(true);
+    expect(result).toEqual({ removed: 1, kept: 0 });
+  });
+
+  it('pages past the first 200 rows', async () => {
+    // 450 ids in a shuffled order, so "sorted by id" is not "as inserted".
+    const ids = Array.from(
+      { length: 450 },
+      (_, i) => `r${String((i * 7919) % 450).padStart(3, '0')}`
+    );
+    for (const id of ids) {
+      await mkdir(inputOf(id), { recursive: true });
+    }
+    rows = ids.map((id) => done(id, '2026-01-01'));
+    const sortedIds = [...ids].sort();
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(rows.every((r) => !existsSync(inputOf(r.id)))).toBe(true);
+    expect(prisma.essayJob.findMany).toHaveBeenCalledTimes(3);
+    expect(prisma.essayJob.findMany.mock.calls[0][0]).toMatchObject({
+      take: 200,
+      orderBy: { id: 'asc' },
+    });
+    expect(prisma.essayJob.findMany.mock.calls[0][0]).not.toHaveProperty(
+      'cursor'
+    );
+    expect(prisma.essayJob.findMany.mock.calls[1][0]).toMatchObject({
+      take: 200,
+      skip: 1,
+      cursor: { id: sortedIds[199] },
+    });
+  });
+
+  it('leaves a row that changed after listing (a rerun started)', async () => {
+    await makeJob('c1', {});
+    rows = [done('c1', '2026-10-01')];
+    prisma.essayJob.findFirst.mockResolvedValue(null);
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(existsSync(join(inputOf('c1'), 'a.nd2'))).toBe(true);
+    // The re-read is a compare-and-set on what was listed.
+    expect(prisma.essayJob.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: 'c1',
+          status: { in: ['completed', 'failed'] },
+          updatedAt: rows[0].updatedAt,
+        },
+      })
+    );
+  });
+
+  it('expiry counts from completedAt when the run has one', async () => {
+    const now = new Date('2026-12-02T00:00:00Z');
+    const ago = (d: number) => new Date(now.getTime() - d * DAY);
+    for (const id of ['e1', 'e2', 'e3']) {
+      await makeJob(id, {});
+    }
+    rows = [
+      // Finished 31 days ago, touched yesterday: expired.
+      { ...done('e1', ago(31)), updatedAt: ago(1) },
+      // Finished 29 days ago: kept.
+      { ...done('e2', ago(29)), updatedAt: ago(1) },
+      // A run failed before it finished has no completedAt: updatedAt counts.
+      { ...done('e3', ago(31)), status: 'failed', completedAt: null },
+    ];
+    await svc.sweepExpiredInputs(now);
+    expect(['e1', 'e2', 'e3'].map((id) => existsSync(inputOf(id)))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it('logs the low-disk line once a day', async () => {
+    await makeJob('d1', { marker: true });
+    rows = [done('d1', '2026-11-30')];
+    vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
+    const t0 = new Date('2026-12-02T00:00:00Z');
+    const lowDisk = () =>
+      vi
+        .mocked(logger.warn)
+        .mock.calls.filter(([m]) => /150 GB free.*1 kept input/.test(m));
+    await svc.sweepExpiredInputs(t0);
+    await svc.sweepExpiredInputs(new Date(t0.getTime() + 60 * 60 * 1000));
+    expect(lowDisk()).toHaveLength(1);
+    await svc.sweepExpiredInputs(new Date(t0.getTime() + 25 * 60 * 60 * 1000));
+    expect(lowDisk()).toHaveLength(2);
+    // Nothing is deleted because of it.
+    expect(existsSync(join(inputOf('d1'), 'a.nd2'))).toBe(true);
+  });
 });
