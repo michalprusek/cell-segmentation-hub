@@ -632,6 +632,60 @@ describe('saveSet', () => {
     expect(db.create).toHaveBeenCalledTimes(1);
   });
 
+  it('accepts a point on a frame before the track appears: the kymograph has a row there', async () => {
+    // T4 has a polyline from frame 2 on; rows 0 and 1 sample that of frame 2.
+    const late = index([
+      {
+        trackId: 'T4',
+        ordinal: 1,
+        present: Object.fromEntries(TEN.filter(f => f >= 2).map(f => [f, `h${f}`])),
+      },
+    ]);
+    const onLate = {
+      trackId: 'T4',
+      index: late,
+      expectedGeometryHash: trackGeometryHash(late, 'T4'),
+    };
+    const fromFrame0: KymoTrajectory[] = [
+      {
+        id: 'a1',
+        source: 'manual',
+        points: [
+          [0, 5],
+          [4, 6],
+        ],
+      },
+    ];
+    db.create.mockResolvedValueOnce(row({ id: 's8', trackId: 'T4' }));
+
+    await expect(
+      saveSet(saveInput({ ...onLate, trajectories: fromFrame0 }))
+    ).resolves.toEqual(expect.objectContaining({ id: 's8' }));
+    expect(db.create).toHaveBeenCalledTimes(1);
+    expect(db.create.mock.calls[0][0].data.trajectories).toEqual(fromFrame0);
+
+    // A frame the video does not have is still refused.
+    const offFrame: KymoTrajectory[] = [
+      {
+        id: 'a1',
+        source: 'manual',
+        points: [
+          [3, 5],
+          [42, 6],
+        ],
+      },
+    ];
+    const error = await rejection(
+      saveSet(saveInput({ ...onLate, trajectories: offFrame }))
+    );
+    expect(error).toBeInstanceOf(KymoTrajectoryInvalidError);
+    expect((error as KymoTrajectoryInvalidError).details).toEqual({
+      trajectoryId: 'a1',
+      reason: 'frame_not_in_video',
+    });
+    expect(db.create).toHaveBeenCalledTimes(1);
+  });
+
   it('creates a set at version 1 with the fingerprint of the track', async () => {
     db.create.mockResolvedValueOnce(row({ id: 's9', trackId: 'T2', version: 1 }));
 
