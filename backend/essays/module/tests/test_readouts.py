@@ -438,7 +438,7 @@ def test_wells_log_writes_each_row_at_once(tmp_path):
     log.close()
 
 
-def test_run_settings_are_ascii_and_replace_the_file_whole(tmp_path):
+def test_run_settings_are_ascii_and_replace_the_file_whole(tmp_path, monkeypatch):
     path = tmp_path / "run_settings.json"
     path.write_text("an older run")
     report.write_run_settings(path, {"version": 1, "readouts": [{"channel": "TIRF 488 \u00b5"}]})
@@ -446,6 +446,17 @@ def test_run_settings_are_ascii_and_replace_the_file_whole(tmp_path):
     assert json.loads(text) == {"version": 1, "readouts": [{"channel": "TIRF 488 \u00b5"}]}
     assert text.startswith('{\n  "version": 1') and "\\u00b5" in text
     assert [p.name for p in tmp_path.iterdir()] == ["run_settings.json"]
+
+    def _dies_midway(self, data, encoding=None):
+        with open(self, "w") as fh:
+            fh.write(data[:5])
+        raise OSError("no space left on device")
+
+    # A write that dies half way leaves the file as it was, not a truncated one.
+    monkeypatch.setattr(Path, "write_text", _dies_midway)
+    with pytest.raises(OSError):
+        report.write_run_settings(path, {"version": 1, "readouts": []})
+    assert json.loads(path.read_bytes().decode("ascii"))["readouts"] == [{"channel": "TIRF 488 \u00b5"}]
 
 
 # --------------------------------------------------------------------------
