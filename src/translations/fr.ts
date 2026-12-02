@@ -3295,6 +3295,31 @@ export default {
         'Non mesurée : moins de 2 points se trouvent sur les images actuelles.',
       empty: 'Aucune trajectoire sur ce kymographe.',
     },
+    trackList: {
+      title: 'Microtubules',
+      empty:
+        'Cette vidéo n’a aucun microtubule suivi. Utilisez « Afficher le kymographe » sur une polyligne dans l’éditeur vidéo pour en voir une non suivie.',
+      edited: 'Modifié',
+      needsReview: 'À vérifier',
+      frames: 'Images {{first}}–{{last}}',
+      previewPending: 'Aperçu pas encore généré',
+      untracked: 'Polyligne non suivie · image {{frame}}',
+      orphansTitle: 'Modifications orphelines',
+      orphansHint:
+        'Ces trajectoires enregistrées ont perdu leur microtubule lorsque le suivi de la vidéo a été refait. Rattachez-les au microtubule ouvert ou supprimez-les. Elles ne sont pas exportées.',
+      orphanSummary:
+        '{{channel}} · trajectoires : {{count}} · à partir de l’image {{frame}}',
+      attachHere: 'Rattacher à {{label}}',
+      attachBlocked:
+        '{{label}} a déjà des trajectoires enregistrées sur {{channel}}',
+      attachDirty: 'Enregistrez ou annulez d’abord vos modifications',
+      attachPending:
+        'La vidéo est encore en cours de segmentation ou de suivi. Ces trajectoires peuvent revenir d’elles-mêmes à leur microtubule. Elles pourront être rattachées une fois cela terminé ; rechargez alors cette page.',
+      delete: 'Supprimer',
+      confirmDeleteTitle: 'Supprimer ces trajectoires orphelines ?',
+      confirmDeleteBody:
+        'Elles sont supprimées pour tous les membres de ce projet. Cette action est irréversible.',
+    },
   },
   segmenter: {
     dashboard: {

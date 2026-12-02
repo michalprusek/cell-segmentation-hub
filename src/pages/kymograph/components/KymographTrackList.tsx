@@ -1,0 +1,312 @@
+import { useId, useState } from 'react';
+import { ImageOff } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/contexts/useLanguage';
+import type {
+  KymoChannelDto,
+  KymoPreviewRef,
+  KymoSetDto,
+  KymoTrackSummary,
+} from '@/types/kymograph';
+
+export interface KymographTrackListProps {
+  tracks: readonly KymoTrackSummary[];
+  /** The channel on screen: badges and thumbnails are of this channel. */
+  channel: string | null;
+  channels: readonly KymoChannelDto[];
+  activeTrackId: string | null;
+  /** An untracked polyline opened from the video editor (read-only). */
+  transient: { frameIndex: number } | null;
+  orphans: readonly KymoSetDto[];
+  /** The editor has unsaved work: attaching reloads the working set of the
+   *  open microtubule, which would drop that work without asking. */
+  attachDisabled: boolean;
+  /** A set change of the page is on its way. */
+  busy: boolean;
+  onSelectTrack(trackId: string): void;
+  onAttachOrphan(set: KymoSetDto): void;
+  onDeleteOrphan(set: KymoSetDto): void;
+}
+
+const ROW =
+  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors';
+const ROW_ACTIVE =
+  'bg-blue-50 ring-1 ring-blue-300 dark:bg-blue-950/50 dark:ring-blue-800';
+const ROW_IDLE = 'hover:bg-gray-100 dark:hover:bg-gray-800';
+
+function Thumbnail({
+  preview,
+  pendingText,
+}: {
+  preview: KymoPreviewRef | undefined;
+  pendingText: string;
+}) {
+  // A kymograph is as tall as the video has frames and as wide as the
+  // microtubule is long: contain it, never crop it.
+  const box =
+    'h-12 w-10 flex-shrink-0 rounded border border-gray-200 dark:border-gray-700';
+  if (preview?.ready) {
+    return (
+      <img
+        src={preview.url}
+        alt=""
+        loading="lazy"
+        className={`${box} bg-black object-contain`}
+      />
+    );
+  }
+  return (
+    <span
+      role="img"
+      aria-label={pendingText}
+      title={pendingText}
+      className={`${box} flex items-center justify-center bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500`}
+    >
+      <ImageOff className="h-4 w-4" aria-hidden />
+    </span>
+  );
+}
+
+/**
+ * The microtubules of the video, with the untracked polyline being viewed and
+ * the orphaned edits of the video below them.
+ *
+ * An orphan is attached to the OPEN microtubule: the user opens the target
+ * first, then attaches "here". A picker inside the list would need a Select,
+ * and that is one more place where the target could differ from what is on
+ * screen.
+ */
+export function KymographTrackList({
+  tracks,
+  channel,
+  channels,
+  activeTrackId,
+  transient,
+  orphans,
+  attachDisabled,
+  busy,
+  onSelectTrack,
+  onAttachOrphan,
+  onDeleteOrphan,
+}: KymographTrackListProps) {
+  const { t } = useLanguage();
+  const listId = useId();
+  const orphansId = useId();
+  const [confirming, setConfirming] = useState<KymoSetDto | null>(null);
+
+  const active = tracks.find(tr => tr.trackId === activeTrackId) ?? null;
+  const channelLabel = (name: string): string =>
+    channels.find(c => c.name === name)?.displayName || name;
+  const pendingText = String(t('kymographEditor.trackList.previewPending'));
+
+  const badge = (track: KymoTrackSummary) => {
+    const set = channel != null ? track.sets[channel] : undefined;
+    if (!set) return null;
+    return set.status === 'needs_review' ? (
+      <span className="flex-shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+        {t('kymographEditor.trackList.needsReview')}
+      </span>
+    ) : (
+      <span className="flex-shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">
+        {t('kymographEditor.trackList.edited')}
+      </span>
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-col gap-4 text-sm">
+      <section className="flex min-h-0 flex-col gap-1">
+        <h2
+          id={listId}
+          className="px-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+        >
+          {t('kymographEditor.trackList.title')}
+        </h2>
+        {transient && (
+          <div aria-current="true" className={`${ROW} ${ROW_ACTIVE}`}>
+            {t('kymographEditor.trackList.untracked', {
+              frame: transient.frameIndex,
+            })}
+          </div>
+        )}
+        {tracks.length === 0 ? (
+          <p className="px-2 text-xs text-gray-500 dark:text-gray-400">
+            {t('kymographEditor.trackList.empty')}
+          </p>
+        ) : (
+          <ul aria-labelledby={listId} className="space-y-1">
+            {tracks.map(track => {
+              const isActive = track.trackId === activeTrackId;
+              return (
+                <li key={track.trackId}>
+                  <button
+                    type="button"
+                    aria-current={isActive ? 'true' : undefined}
+                    className={`${ROW} ${isActive ? ROW_ACTIVE : ROW_IDLE}`}
+                    onClick={() => {
+                      if (!isActive) onSelectTrack(track.trackId);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-gray-900 dark:text-gray-100">
+                        {track.label}
+                      </span>
+                      <span className="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                        {t('kymographEditor.trackList.frames', {
+                          first: track.firstFrameIndex,
+                          last: track.lastFrameIndex,
+                        })}
+                      </span>
+                    </span>
+                    {badge(track)}
+                    <Thumbnail
+                      preview={
+                        channel != null ? track.previews[channel] : undefined
+                      }
+                      pendingText={pendingText}
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {orphans.length > 0 && (
+        <section
+          aria-labelledby={orphansId}
+          className="flex flex-col gap-2 border-t border-gray-200 pt-3 dark:border-gray-700"
+        >
+          <h3
+            id={orphansId}
+            className="px-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+          >
+            {t('kymographEditor.trackList.orphansTitle')}
+          </h3>
+          <p className="px-2 text-xs text-gray-500 dark:text-gray-400">
+            {t('kymographEditor.trackList.orphansHint')}
+          </p>
+          <ul className="space-y-2">
+            {orphans.map(set => {
+              // Listed because its microtubule is not current, but the
+              // server has not orphaned it: the video is still being
+              // segmented or tracked, and the set may return by itself.
+              // Attaching it answers 422 until then.
+              const unsettled = set.status !== 'orphaned';
+              // One (channel, microtubule) holds one set: the server would
+              // answer KYMOGRAPH_SET_EXISTS.
+              const taken = active?.sets[set.channel] !== undefined;
+              const canAttach =
+                !busy && !unsettled && !taken && !attachDisabled;
+              // While a change is on its way the buttons are only disabled:
+              // a reason would be stale a moment later.
+              let hint: string | null = null;
+              if (!busy && !unsettled && active) {
+                if (taken) {
+                  hint = String(
+                    t('kymographEditor.trackList.attachBlocked', {
+                      label: active.label,
+                      channel: channelLabel(set.channel),
+                    })
+                  );
+                } else if (attachDisabled) {
+                  hint = String(t('kymographEditor.trackList.attachDirty'));
+                }
+              }
+              return (
+                <li
+                  key={set.id}
+                  className="space-y-1.5 rounded-md border border-gray-200 px-2 py-2 dark:border-gray-700"
+                >
+                  <p className="text-xs text-gray-700 dark:text-gray-300">
+                    {t('kymographEditor.trackList.orphanSummary', {
+                      channel: channelLabel(set.channel),
+                      count: set.trajectories.length,
+                      frame: set.seedFrameIndex,
+                    })}
+                  </p>
+                  {unsettled && (
+                    <p className="text-xs text-amber-700 dark:text-amber-300">
+                      {t('kymographEditor.trackList.attachPending')}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {active && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={!canAttach}
+                        onClick={() => onAttachOrphan(set)}
+                      >
+                        {t('kymographEditor.trackList.attachHere', {
+                          label: active.label,
+                        })}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-xs text-red-600 hover:text-red-700 dark:text-red-400"
+                      disabled={busy}
+                      onClick={() => setConfirming(set)}
+                    >
+                      {t('kymographEditor.trackList.delete')}
+                    </Button>
+                  </div>
+                  {hint && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {hint}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={open => {
+          if (!open) setConfirming(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader className="min-w-0">
+            <AlertDialogTitle>
+              {t('kymographEditor.trackList.confirmDeleteTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('kymographEditor.trackList.confirmDeleteBody')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              className="bg-red-600 text-white hover:bg-red-700"
+              onClick={() => {
+                if (confirming) onDeleteOrphan(confirming);
+                setConfirming(null);
+              }}
+            >
+              {t('kymographEditor.trackList.delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

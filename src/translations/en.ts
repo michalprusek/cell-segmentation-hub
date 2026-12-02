@@ -3293,6 +3293,30 @@ export default {
       unmeasured: 'Not measured: fewer than 2 points lie on current frames.',
       empty: 'No trajectories on this kymograph.',
     },
+    trackList: {
+      title: 'Microtubules',
+      empty:
+        'This video has no tracked microtubules. Use "Show kymograph" on a polyline in the video editor to view an untracked one.',
+      edited: 'Edited',
+      needsReview: 'Needs review',
+      frames: 'Frames {{first}}–{{last}}',
+      previewPending: 'Preview not rendered yet',
+      untracked: 'Untracked polyline · frame {{frame}}',
+      orphansTitle: 'Orphaned edits',
+      orphansHint:
+        'These saved trajectories lost their microtubule when the video was re-tracked. Attach them to the open microtubule or delete them. They are not exported.',
+      orphanSummary:
+        '{{channel}} · trajectories: {{count}} · from frame {{frame}}',
+      attachHere: 'Attach to {{label}}',
+      attachBlocked: '{{label}} already has saved trajectories on {{channel}}',
+      attachDirty: 'Save or undo your changes first',
+      attachPending:
+        'The video is still being segmented or tracked. These trajectories may return to their microtubule by themselves. They can be attached once that has finished; reload this page then.',
+      delete: 'Delete',
+      confirmDeleteTitle: 'Delete these orphaned trajectories?',
+      confirmDeleteBody:
+        'They are removed for everyone in this project. This cannot be undone.',
+    },
   },
   segmenter: {
     dashboard: {

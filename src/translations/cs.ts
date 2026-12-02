@@ -3240,6 +3240,31 @@ export default {
       unmeasured: 'Nezměřeno: na současných snímcích leží méně než 2 body.',
       empty: 'Na tomto kymografu nejsou žádné trajektorie.',
     },
+    trackList: {
+      title: 'Mikrotubuly',
+      empty:
+        'Toto video nemá žádné sledované mikrotubuly. Nesledovaný zobrazíte příkazem „Zobrazit kymograf“ na polylajnu ve video editoru.',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
+      frames: 'Snímky {{first}}–{{last}}',
+      previewPending: 'Náhled ještě není vykreslen',
+      untracked: 'Nesledovaný polylajn · snímek {{frame}}',
+      orphansTitle: 'Osiřelé úpravy',
+      orphansHint:
+        'Tyto uložené trajektorie ztratily svůj mikrotubulus, když bylo video znovu sledováno. Připojte je k otevřenému mikrotubulu, nebo je smažte. Neexportují se.',
+      orphanSummary:
+        '{{channel}} · trajektorie: {{count}} · od snímku {{frame}}',
+      attachHere: 'Připojit k {{label}}',
+      attachBlocked:
+        '{{label}} už má uložené trajektorie na kanálu {{channel}}',
+      attachDirty: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      attachPending:
+        'Video se stále segmentuje nebo sleduje. Tyto trajektorie se ke svému mikrotubulu mohou vrátit samy. Připojit je půjde, až to skončí; pak tuto stránku znovu načtěte.',
+      delete: 'Smazat',
+      confirmDeleteTitle: 'Smazat tyto osiřelé trajektorie?',
+      confirmDeleteBody:
+        'Budou odstraněny pro všechny v tomto projektu. Tuto akci nelze vrátit.',
+    },
   },
   segmenter: {
     dashboard: {

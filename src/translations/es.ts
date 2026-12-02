@@ -3280,6 +3280,30 @@ export default {
       unmeasured: 'Sin medir: menos de 2 puntos están en fotogramas actuales.',
       empty: 'No hay trayectorias en este kimógrafo.',
     },
+    trackList: {
+      title: 'Microtúbulos',
+      empty:
+        'Este vídeo no tiene microtúbulos seguidos. Use «Mostrar kimógrafo» sobre una polilínea en el editor de vídeo para ver una sin seguimiento.',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
+      frames: 'Fotogramas {{first}}–{{last}}',
+      previewPending: 'Vista previa aún no generada',
+      untracked: 'Polilínea sin seguimiento · fotograma {{frame}}',
+      orphansTitle: 'Ediciones huérfanas',
+      orphansHint:
+        'Estas trayectorias guardadas perdieron su microtúbulo cuando se volvió a hacer el seguimiento del vídeo. Asócielas al microtúbulo abierto o elimínelas. No se exportan.',
+      orphanSummary:
+        '{{channel}} · trayectorias: {{count}} · desde el fotograma {{frame}}',
+      attachHere: 'Asociar a {{label}}',
+      attachBlocked: '{{label}} ya tiene trayectorias guardadas en {{channel}}',
+      attachDirty: 'Primero guarde o deshaga sus cambios',
+      attachPending:
+        'El vídeo todavía se está segmentando o siguiendo. Estas trayectorias pueden volver a su microtúbulo por sí solas. Podrán asociarse cuando termine; recargue entonces esta página.',
+      delete: 'Eliminar',
+      confirmDeleteTitle: '¿Eliminar estas trayectorias huérfanas?',
+      confirmDeleteBody:
+        'Se eliminan para todos en este proyecto. Esta acción no se puede deshacer.',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3075,6 +3075,28 @@ export default {
       unmeasured: '未测量：位于当前帧上的点少于 2 个。',
       empty: '此时空图上没有轨迹。',
     },
+    trackList: {
+      title: '微管',
+      empty:
+        '此视频没有已跟踪的微管。在视频编辑器中对折线使用“显示时空图”，可查看未跟踪的折线。',
+      edited: '已编辑',
+      needsReview: '需要复核',
+      frames: '帧 {{first}}–{{last}}',
+      previewPending: '预览尚未生成',
+      untracked: '未跟踪的折线 · 第 {{frame}} 帧',
+      orphansTitle: '孤立的编辑',
+      orphansHint:
+        '视频重新跟踪后，这些已保存的轨迹失去了所属的微管。请将它们关联到当前打开的微管，或将其删除。它们不会被导出。',
+      orphanSummary: '{{channel}} · 轨迹：{{count}} · 起始帧 {{frame}}',
+      attachHere: '关联到 {{label}}',
+      attachBlocked: '{{label}} 在 {{channel}} 上已有保存的轨迹',
+      attachDirty: '请先保存或撤销您的更改',
+      attachPending:
+        '视频仍在分割或跟踪中。这些轨迹可能会自行回到所属的微管。完成后即可关联；届时请重新加载此页面。',
+      delete: '删除',
+      confirmDeleteTitle: '删除这些孤立的轨迹？',
+      confirmDeleteBody: '它们将对本项目中的所有人删除。此操作无法撤销。',
+    },
   },
   segmenter: {
     dashboard: {

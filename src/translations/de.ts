@@ -3303,6 +3303,32 @@ export default {
         'Nicht gemessen: weniger als 2 Punkte liegen auf aktuellen Frames.',
       empty: 'Keine Trajektorien auf diesem Kymograph.',
     },
+    trackList: {
+      title: 'Mikrotubuli',
+      empty:
+        'Dieses Video hat keine verfolgten Mikrotubuli. Mit „Kymograph anzeigen“ auf einer Polylinie im Video-Editor sehen Sie eine nicht verfolgte.',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
+      frames: 'Frames {{first}}–{{last}}',
+      previewPending: 'Vorschau noch nicht erstellt',
+      untracked: 'Nicht verfolgte Polylinie · Frame {{frame}}',
+      orphansTitle: 'Verwaiste Bearbeitungen',
+      orphansHint:
+        'Diese gespeicherten Trajektorien haben ihren Mikrotubulus verloren, als das Video neu verfolgt wurde. Hängen Sie sie an den geöffneten Mikrotubulus an oder löschen Sie sie. Sie werden nicht exportiert.',
+      orphanSummary:
+        '{{channel}} · Trajektorien: {{count}} · ab Frame {{frame}}',
+      attachHere: 'An {{label}} anhängen',
+      attachBlocked:
+        '{{label}} hat auf {{channel}} bereits gespeicherte Trajektorien',
+      attachDirty:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      attachPending:
+        'Das Video wird noch segmentiert oder verfolgt. Diese Trajektorien können von selbst zu ihrem Mikrotubulus zurückkehren. Anhängen lassen sie sich, sobald das abgeschlossen ist; laden Sie diese Seite dann neu.',
+      delete: 'Löschen',
+      confirmDeleteTitle: 'Diese verwaisten Trajektorien löschen?',
+      confirmDeleteBody:
+        'Sie werden für alle in diesem Projekt entfernt. Dies kann nicht rückgängig gemacht werden.',
+    },
   },
   segmenter: {
     dashboard: {
