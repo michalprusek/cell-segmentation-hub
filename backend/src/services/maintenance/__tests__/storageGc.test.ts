@@ -264,6 +264,34 @@ describe('planStorageGc — derived data', () => {
     expect(c.get('COS26-1.zip')).toMatchObject({ reason: 'export-expired', root: 'exports' });
     expect(c.has('COS26-2.zip')).toBe(false);
   });
+
+  it('collects thumbnails of a gone or non-container image and stale tmp files, keeps live ones', async () => {
+    const k = `projects/${P}/kymographs`;
+    await put(`${k}/${C}/GFP/track_a.0123456789abcdef.png`);
+    await put(`${k}/${C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`);
+    await put(`${k}/${C}/GFP/.track_b.0123456789abcdef.png.ffff0000.tmp`, NOW - 5 * 60_000);
+    await put(`${k}/${DEAD_C}/GFP/track_a.0123456789abcdef.png`);
+    await put(`${k}/${STILL}/GFP/track_a.0123456789abcdef.png`);
+    await put(`${k}/notes/readme.txt`);
+
+    const c = await plan();
+
+    expect(c.has(`${k}/${C}/GFP/track_a.0123456789abcdef.png`)).toBe(false);
+    expect(c.get(`${k}/${C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`)?.reason).toBe('kymograph-stale-tmp');
+    expect(c.has(`${k}/${C}/GFP/.track_b.0123456789abcdef.png.ffff0000.tmp`)).toBe(false);
+    expect(c.get(`${k}/${DEAD_C}`)).toMatchObject({ reason: 'kymograph-container-gone', kind: 'dir' });
+    expect(c.get(`${k}/${STILL}`)?.reason).toBe('kymograph-container-gone');
+    // The whole set: a negative `has` alone would also pass if the walker
+    // stopped matching anything.
+    expect([...c.keys()].filter(key => key.startsWith(k)).sort()).toEqual(
+      [`${k}/${C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`, `${k}/${DEAD_C}`, `${k}/${STILL}`].sort()
+    );
+  });
+
+  it('gives kymograph thumbnails the derived-data grace', () => {
+    expect(GRACE_MS['kymograph-container-gone']).toBe(24 * 60 * 60_000);
+    expect(GRACE_MS['kymograph-stale-tmp']).toBe(24 * 60 * 60_000);
+  });
 });
 
 describe('planStorageGc — what it must never enter', () => {
@@ -394,6 +422,24 @@ describe('runStorageGc', () => {
     expect(await exists(`projects/${DEAD_P}`)).toBe(false);
     expect(await exists(`${U}/${P}/originals/a.jpg`)).toBe(true);
     expect(summary.deletedFiles).toBeGreaterThanOrEqual(2);
+  });
+
+  it('deletes the thumbnails of a gone container in delete mode', async () => {
+    await put(`${U}/${P}/originals/a.jpg`);
+    await fs.writeFile(path.join(uploads, `${U}/${P}/originals/a.jpg`), 'x'.repeat(10_000)); // keeps the 50 % breaker quiet
+    await fs.utimes(path.join(uploads, `${U}/${P}/originals/a.jpg`), OLD / 1000, OLD / 1000);
+    await put(`projects/${P}/kymographs/${DEAD_C}/GFP/t.0123456789abcdef.png`);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toBeUndefined();
+    expect(summary.planned['kymograph-container-gone']).toMatchObject({ count: 1, files: 1 });
+    expect(await exists(`projects/${P}/kymographs/${DEAD_C}`)).toBe(false);
+    expect(await exists(`${U}/${P}/originals/a.jpg`)).toBe(true);
   });
 
   it('skips a candidate whose owner row has come back', async () => {
