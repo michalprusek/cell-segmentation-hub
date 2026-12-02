@@ -16,6 +16,7 @@ const HISTORY: GuardTarget = { kind: 'history' };
 interface Props {
   isDirty: boolean;
   save(): Promise<boolean>;
+  proceed(t: GuardTarget): void;
 }
 
 function setup(
@@ -29,13 +30,14 @@ function setup(
       useUnsavedGuard({
         isDirty: p.isDirty,
         save: p.save,
-        proceed,
+        proceed: p.proceed,
         onCancel,
       }),
     {
       initialProps: {
         isDirty: true,
         save: () => Promise.resolve(true),
+        proceed,
         ...initial,
       },
       wrapper: options.strict ? StrictMode : undefined,
@@ -138,6 +140,81 @@ describe('useUnsavedGuard', () => {
       open: true,
       saveFailed: false,
     });
+  });
+
+  it('a request that replaces a failed one does not inherit its failure', async () => {
+    const { result, onCancel } = setup({ save: () => Promise.resolve(false) });
+    act(() => result.current.request(TRACK));
+    await act(async () => result.current.dialog.onSaveAndLeave());
+    expect(result.current.dialog.saveFailed).toBe(true);
+    // A browser Back behind the dialog that still says the save failed.
+    act(() => result.current.request(HISTORY));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onCancel).toHaveBeenCalledWith(TRACK);
+    expect(result.current.dialog).toMatchObject({
+      open: true,
+      saveFailed: false,
+    });
+  });
+});
+
+// The page opens clean and becomes dirty, and its save and proceed are new
+// closures on every render: the guard must answer with the current ones.
+describe('useUnsavedGuard re-rendered', () => {
+  const resolved = () => Promise.resolve(true);
+
+  it('asks once the editor has become dirty', () => {
+    const { result, rerender, proceed } = setup({ isDirty: false });
+    rerender({ isDirty: true, save: resolved, proceed });
+    act(() => result.current.request(TRACK));
+    expect(proceed).not.toHaveBeenCalled();
+    expect(result.current.dialog.open).toBe(true);
+  });
+
+  it('goes at once once the editor is clean again', () => {
+    const { result, rerender, proceed } = setup({ isDirty: true });
+    rerender({ isDirty: false, save: resolved, proceed });
+    act(() => result.current.request(TRACK));
+    expect(proceed).toHaveBeenCalledTimes(1);
+    expect(proceed).toHaveBeenCalledWith(TRACK);
+    expect(result.current.dialog.open).toBe(false);
+  });
+
+  it('saves with the save of the render the click happens in', async () => {
+    const first = vi.fn(resolved);
+    const second = vi.fn(resolved);
+    const { result, rerender, proceed } = setup({ save: first });
+    act(() => result.current.request(TRACK));
+    rerender({ isDirty: true, save: second, proceed });
+    await act(async () => result.current.dialog.onSaveAndLeave());
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(proceed).toHaveBeenCalledWith(TRACK);
+  });
+
+  it('proceeds with the proceed of the render the save ends in', async () => {
+    const s = held<boolean>();
+    const save = () => s.promise;
+    const { result, rerender, proceed } = setup({ save });
+    act(() => result.current.request(TRACK));
+    act(() => result.current.dialog.onSaveAndLeave());
+    const later = vi.fn<(t: GuardTarget) => void>();
+    rerender({ isDirty: true, save, proceed: later });
+    await act(async () => s.resolve(true));
+    expect(proceed).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(later).toHaveBeenCalledWith(TRACK);
+  });
+
+  it('discards with the proceed of the render the click happens in', () => {
+    const { result, rerender, proceed } = setup();
+    act(() => result.current.request(TRACK));
+    const later = vi.fn<(t: GuardTarget) => void>();
+    rerender({ isDirty: true, save: resolved, proceed: later });
+    act(() => result.current.dialog.onDiscardAndLeave());
+    expect(proceed).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(later).toHaveBeenCalledWith(TRACK);
   });
 });
 
