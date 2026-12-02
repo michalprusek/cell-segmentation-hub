@@ -392,8 +392,12 @@ vi.mock('@/hooks/useKymographVideos', () => ({
 }));
 
 vi.mock('@/components/project/kymographs/ProjectKymographView', () => ({
-  default: (p: { videos: unknown[] }) => (
-    <div data-testid="kymograph-view" data-videos={p.videos.length} />
+  default: (p: { videos: unknown[]; loading: boolean }) => (
+    <div
+      data-testid="kymograph-view"
+      data-videos={p.videos.length}
+      data-loading={String(p.loading)}
+    />
   ),
 }));
 
@@ -423,12 +427,12 @@ vi.mock('@/components/project/ProjectToolbar', () => ({
     <div data-testid="project-toolbar">
       <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="selected-count">{selectedCount}</span>
-      <span data-testid="toolbar-frame-controls">
-        {String(
-          showViewControls !== false &&
-            showSearchBar !== false &&
-            showSelectAll !== false
-        )}
+      {/* One span per prop, as passed: the toolbar's own defaults differ
+          (select-all is off unless asked for), so the page must say each. */}
+      <span data-testid="toolbar-search">{String(showSearchBar)}</span>
+      <span data-testid="toolbar-select-all">{String(showSelectAll)}</span>
+      <span data-testid="toolbar-view-controls">
+        {String(showViewControls)}
       </span>
       <button data-testid="toggle-uploader" onClick={onToggleUploader}>
         Upload
@@ -726,6 +730,16 @@ describe('ProjectDetail page', () => {
       screen.queryByRole('button', {
         name: 'kymographProject.view.kymographs',
       });
+    /** Search, select-all and sort/grid/list, each as the page passed it. */
+    const expectFrameControls = (shown: 'true' | 'false') => {
+      for (const id of [
+        'toolbar-search',
+        'toolbar-select-all',
+        'toolbar-view-controls',
+      ]) {
+        expect(screen.getByTestId(id)).toHaveTextContent(shown);
+      }
+    };
 
     it('offers the toggle on a microtubule project with a tracked video', () => {
       wireHooks([makeImage()], { projectType: 'microtubules' });
@@ -759,10 +773,14 @@ describe('ProjectDetail page', () => {
         'data-videos',
         '1'
       );
-      expect(screen.queryByTestId('project-images')).toBeNull();
-      expect(screen.getByTestId('toolbar-frame-controls')).toHaveTextContent(
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-loading',
         'false'
       );
+      expect(screen.queryByTestId('project-images')).toBeNull();
+      // A select-all here would select frames that are not on screen, and
+      // bring back "Delete selected" for them.
+      expectFrameControls('false');
     });
 
     it('the frame view keeps every frame control', () => {
@@ -771,9 +789,7 @@ describe('ProjectDetail page', () => {
       renderPage();
       expect(screen.getByTestId('project-images')).toBeInTheDocument();
       expect(screen.queryByTestId('kymograph-view')).toBeNull();
-      expect(screen.getByTestId('toolbar-frame-controls')).toHaveTextContent(
-        'true'
-      );
+      expectFrameControls('true');
     });
 
     it('?view=kymographs falls back to frames when nothing is tracked', () => {
@@ -799,7 +815,11 @@ describe('ProjectDetail page', () => {
         isLoading: true,
       });
       renderPage('/project/proj-1?view=kymographs');
-      expect(screen.getByTestId('kymograph-view')).toBeInTheDocument();
+      // The view shows its skeleton, not an empty body, until the list comes.
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-loading',
+        'true'
+      );
       expect(screen.queryByTestId('project-images')).toBeNull();
     });
 
