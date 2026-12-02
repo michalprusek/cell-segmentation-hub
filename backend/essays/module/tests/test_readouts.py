@@ -1005,12 +1005,13 @@ def test_every_output_names_a_file_by_its_path_under_the_folder(run_with_headers
     channels = ["IRM", "TIRF 488", "488 InSol"]
     headers = [fakes.fh("plate1/WellD04_a.nd2", channels, positions=1),
                fakes.fh("plate1/WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T14:46:00Z"),
-               fakes.fh("plate2/WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T15:31:00Z")]
+               fakes.fh("plate2/WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T15:31:00Z"),
+               fakes.fh("plate2/WellE06_a.nd2", [], error="OSError: boom")]
     run = run_with_headers(headers, lambda source, plan: [_single(source, 0, np.full((8, 8), 2000, np.uint16))])
     assert [(r["well_id"], r["source_file"]) for r in run.table("failures.csv")] == [
-        ("D05", "plate1/WellD05_Seq0000.nd2"), ("D05", "plate2/WellD05_Seq0000.nd2")]
+        ("D05", "plate1/WellD05_Seq0000.nd2"), ("D05", "plate2/WellD05_Seq0000.nd2"), ("E06", "plate2/WellE06_a.nd2")]
     assert [w["files"] for w in run.table("wells.csv")] == [
-        "plate1/WellD04_a.nd2", "plate1/WellD05_Seq0000.nd2", "plate2/WellD05_Seq0000.nd2"]
+        "plate1/WellD04_a.nd2", "plate1/WellD05_Seq0000.nd2", "plate2/WellD05_Seq0000.nd2", "plate2/WellE06_a.nd2"]
     assert {(r["source_file"], r["segmentation_source_file"]) for r in run.table("results.csv")} == {
         ("plate1/WellD04_a.nd2", "plate1/WellD04_a.nd2")}
 
