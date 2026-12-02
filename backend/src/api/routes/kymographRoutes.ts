@@ -188,23 +188,37 @@ function sendKymographError(res: Response, err: unknown): void {
 // Body validators
 // ---------------------------------------------------------------------------
 
+/**
+ * Refuses a list where one value belongs. express-validator runs isInt, isIn
+ * and isFloat on each element of a list (and on none of an empty one), and
+ * `toInt` converts each element, so a repeated query parameter or a JSON list
+ * would otherwise pass and reach the store or the ML as a list.
+ */
+function oneValue(chain: ValidationChain): ValidationChain {
+  return chain.not().isArray().withMessage('must be one value, not a list').bail();
+}
+
 const positiveVersionInBody = (): ValidationChain =>
-  body('expectedVersion').isInt({ min: 1 }).toInt();
+  oneValue(body('expectedVersion')).isInt({ min: 1 }).toInt();
 
 const positiveVersionInQuery = (): ValidationChain =>
-  query('expectedVersion').isInt({ min: 1 }).toInt();
+  oneValue(query('expectedVersion')).isInt({ min: 1 }).toInt();
 
 const renderBody = [
   channelValidator('body'),
-  body('mode').isIn([...KYMO_RENDER_MODES]),
+  oneValue(body('mode')).isIn([...KYMO_RENDER_MODES]),
   body('channelColor')
     .optional()
     .isString()
     .matches(/^#[0-9A-Fa-f]{6}$/),
-  body('lineWidth').optional().isInt({ min: 1, max: 51 }).toInt(),
-  body('lineReduce').optional().isIn(['mean', 'max']),
-  body('intensityWidth').optional().isInt({ min: 1, max: 50 }).toInt(),
-  body('minIntensityMinusBg').optional().isFloat({ min: 0 }).toFloat(),
+  oneValue(body('lineWidth').optional()).isInt({ min: 1, max: 51 }).toInt(),
+  oneValue(body('lineReduce').optional()).isIn(['mean', 'max']),
+  oneValue(body('intensityWidth').optional())
+    .isInt({ min: 1, max: 50 })
+    .toInt(),
+  oneValue(body('minIntensityMinusBg').optional())
+    .isFloat({ min: 0 })
+    .toFloat(),
   // Strict: the render reads `includeImage === false`, so the string
   // 'false' would silently mean true.
   body('includeImage').optional().isBoolean({ strict: true }),

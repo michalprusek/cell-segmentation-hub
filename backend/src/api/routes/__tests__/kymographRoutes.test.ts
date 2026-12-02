@@ -407,6 +407,15 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     [{ includeCsv: 'true' }, 'includeCsv'],
     [{ mode: 'image', trajectories: TRAJECTORIES }, 'trajectories'],
     [{ mode: 'measure' }, 'trajectories'],
+    // express-validator runs isIn / isInt / isFloat on each element of a
+    // list, so a list of valid values (or an empty one) would pass as if it
+    // were one value.
+    [{ mode: ['auto'] }, 'mode'],
+    [{ mode: [] }, 'mode'],
+    [{ lineWidth: [3] }, 'lineWidth'],
+    [{ lineReduce: ['max'] }, 'lineReduce'],
+    [{ intensityWidth: [7] }, 'intensityWidth'],
+    [{ minIntensityMinusBg: [1] }, 'minIntensityMinusBg'],
   ])('render %j', async (over, field) => {
     await expect400(
       await request(app)
@@ -433,16 +442,22 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     await expect400(await request(app).delete(setByIdUrl()), 'expectedVersion');
   });
 
-  it.each(['0', '-1'])('DELETE with ?expectedVersion=%s', async version => {
-    await expect400(
-      await request(app).delete(`${setUrl()}?expectedVersion=${version}`),
-      'expectedVersion'
-    );
-    await expect400(
-      await request(app).delete(`${setByIdUrl()}?expectedVersion=${version}`),
-      'expectedVersion'
-    );
-  });
+  // The last one is a repeated parameter, which Express parses as a list.
+  it.each(['0', '-1', '2&expectedVersion=3'])(
+    'DELETE with ?expectedVersion=%s',
+    async version => {
+      await expect400(
+        await request(app).delete(`${setUrl()}?expectedVersion=${version}`),
+        'expectedVersion'
+      );
+      await expect400(
+        await request(app).delete(
+          `${setByIdUrl()}?expectedVersion=${version}`
+        ),
+        'expectedVersion'
+      );
+    }
+  );
 
   it('accept and attach without a positive integer expectedVersion', async () => {
     await expect400(
@@ -451,6 +466,16 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     );
     await expect400(
       await request(app).post(attachUrl()).send({ trackId: T }),
+      'expectedVersion'
+    );
+    await expect400(
+      await request(app).post(acceptUrl()).send({ expectedVersion: [4] }),
+      'expectedVersion'
+    );
+    await expect400(
+      await request(app)
+        .post(attachUrl())
+        .send({ trackId: T, expectedVersion: [4] }),
       'expectedVersion'
     );
     await expect400(
