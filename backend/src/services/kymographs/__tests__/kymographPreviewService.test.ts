@@ -1,0 +1,264 @@
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+
+// The global setup mocks the file system and sharp; this suite writes real PNGs.
+vi.unmock('sharp');
+vi.unmock('fs/promises');
+vi.unmock('fs');
+
+const h = vi.hoisted(() => ({ uploadDir: '', emitToProject: vi.fn() }));
+vi.mock('../../../utils/config', () => ({ config: { get UPLOAD_DIR() { return h.uploadDir; } } }));
+vi.mock('../../websocketService', () => ({ WebSocketService: { getInstance: () => ({ emitToProject: h.emitToProject }) } }));
+vi.mock('../../../utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+vi.mock('../../cacheService', () => ({ cacheService: { get: vi.fn(async () => null), set: vi.fn(async () => true) }, CacheService: { TTL_PRESETS: { MEDIUM: 1800 } } }));
+vi.mock('../../../db/prismaClient', () => ({ prisma: {} }));
+vi.mock('../kymographContext', async importOriginal => ({ ...(await importOriginal<typeof import('../kymographContext')>()), loadKymographContainerRow: vi.fn(), loadKymographContainerContext: vi.fn() }));
+vi.mock('../trackIndex', async importOriginal => ({ ...(await importOriginal<typeof import('../trackIndex')>()), getTrackIndex: vi.fn() }));
+vi.mock('../../kymographService', async importOriginal => ({ ...(await importOriginal<typeof import('../../kymographService')>()), buildKymographBatch: vi.fn() }));
+vi.mock('../trajectorySetStore', async importOriginal => ({ ...(await importOriginal<typeof import('../trajectorySetStore')>()), loadReconciledSets: vi.fn() }));
+
+import sharp from 'sharp';
+import { logger } from '../../../utils/logger';
+import { WebSocketEvent } from '../../../types/websocket';
+import { KYMO_SOCKET_EVENTS } from '../../../types/kymograph';
+import { getTrackIndex, trackGeometryHash, type TrackIndex } from '../trackIndex';
+import { loadKymographContainerRow, loadKymographContainerContext } from '../kymographContext';
+import { buildKymographBatch } from '../../kymographService';
+import { loadReconciledSets } from '../trajectorySetStore';
+import { getContainerTracks } from '../kymographCatalog';
+import { kymographPreviewVersion, kymographPreviewUrl, kymographPreviewFileKey, kymographPreviewChannelDirKey, kymographPreviewAbsPath, resolvePreviewColour } from '../kymographPreviewPaths';
+import { KymographPreviewService } from '../kymographPreviewService';
+
+const mockRow = vi.mocked(loadKymographContainerRow);
+const mockContext = vi.mocked(loadKymographContainerContext);
+const mockIndex = vi.mocked(getTrackIndex);
+const mockBatch = vi.mocked(buildKymographBatch);
+const mockReconciled = vi.mocked(loadReconciledSets);
+
+const P = '11111111-1111-4111-8111-111111111111';
+const C = '22222222-2222-4222-8222-222222222222';
+const C2 = '33333333-3333-4333-8333-333333333333';
+const UPDATED = new Date('2026-11-30T10:00:00.000Z');
+const CHANNELS = [
+  { name: 'IRM', type: 'irm', isSegmentationSource: true },
+  { name: 'GFP', type: 'fluorescent', displayColor: '#00ff00' },
+];
+const rowOf = (id: string, channels: unknown = CHANNELS) => ({ id, projectId: P, channels, pixelSizeUm: 0.1, frameIntervalMs: 500, updatedAt: UPDATED });
+/** A track index with frames 0..2; every track present on every frame, its own row hashes. */
+const idx = (containerId: string, ids: string[], salt = ''): TrackIndex => ({
+  containerId, stamp: 's',
+  frames: [0, 1, 2].map(f => ({ frameIndex: f, imageId: `${containerId}-f${f}` })),
+  tracks: ids.map((trackId, i) => ({ trackId, label: `T${i + 1}`, ordinal: i + 1, framesPresent: [0, 1, 2], firstFrameIndex: 0, lastFrameIndex: 2, nColumns: 10,
+    presentHashes: { '0': `${trackId}${salt}a`, '1': `${trackId}${salt}b`, '2': `${trackId}${salt}c` } })),
+});
+let rows: Record<string, ReturnType<typeof rowOf>>;
+let indexes: Record<string, TrackIndex>;
+let svc: KymographPreviewService;
+let PNG600 = '', PNG100 = '', PNG40 = '';
+const png = async (w: number, hgt: number) =>
+  (await sharp({ create: { width: w, height: hgt, channels: 3, background: '#808080' } }).png().toBuffer()).toString('base64');
+const answerAll = (b64: string) => async (inputs: Array<{ trackId?: string }>) => inputs.map(() => ({ result: { pngBase64: b64 } }));
+const version = (T: string, ch = 'GFP', c = C) => kymographPreviewVersion({ geometryHash: trackGeometryHash(indexes[c], T), channel: ch, colour: resolvePreviewColour(rows[c].channels, ch), containerUpdatedAt: rows[c].updatedAt });
+const file = (T: string, v: string, ch = 'GFP', c = C) => kymographPreviewAbsPath(kymographPreviewFileKey(P, c, ch, T, v));
+const chDir = (ch = 'GFP', c = C) => kymographPreviewAbsPath(kymographPreviewChannelDirKey(P, c, ch));
+const put = async (abs: string) => { await fs.mkdir(path.dirname(abs), { recursive: true }); await fs.writeFile(abs, 'x'); };
+const exists = (abs: string) => fs.access(abs).then(() => true, () => false);
+const idle = (s: KymographPreviewService) => vi.waitFor(() => expect(s.status()).toEqual({ queued: 0, running: null }), { timeout: 10_000 });
+const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
+
+beforeAll(async () => { PNG600 = await png(600, 300); PNG100 = await png(100, 50); PNG40 = await png(40, 20); });
+beforeEach(async () => {
+  vi.clearAllMocks();
+  h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-previews-'));
+  rows = { [C]: rowOf(C), [C2]: rowOf(C2) };
+  indexes = { [C]: idx(C, ['t1', 't2', 't3']), [C2]: idx(C2, ['t1']) };
+  mockRow.mockImplementation(async id => rows[id] as never);
+  mockIndex.mockImplementation(async id => indexes[id]);
+  mockContext.mockImplementation(async id => ({ marker: `ctx:${id}` }) as never);
+  mockBatch.mockImplementation(answerAll(PNG600) as never);
+  mockReconciled.mockImplementation(async id => ({ index: indexes[id], sets: [] }));
+  svc = new KymographPreviewService();
+});
+afterEach(async () => {
+  await idle(svc); // never rm the tree under a running job
+  await fs.rm(h.uploadDir, { recursive: true, force: true });
+});
+
+/** The trackIds of the batch call `n`, in the order they were sent. */
+const batchTrackIds = (n = 0) => mockBatch.mock.calls[n][0].map(i => i.trackId);
+/** The second argument of every `logger.warn` call with this message. */
+const warnsOf = (message: string) =>
+  vi.mocked(logger.warn).mock.calls.filter(c => c[0] === message).map(c => c[2]);
+
+describe('render job', () => {
+  it('renders every missing track once, as a PNG fitted inside 256 px, under its version', async () => {
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
+    await idle(svc);
+    for (const T of ['t1', 't2', 't3']) {
+      expect(await sharp(file(T, version(T))).metadata()).toMatchObject({ format: 'png', width: 256, height: 128 });
+    }
+    expect((await fs.readdir(chDir())).filter(n => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('never enlarges a small kymograph', async () => {
+    mockBatch.mockImplementation(answerAll(PNG100) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(await sharp(file('t1', version('t1'))).metadata()).toMatchObject({ width: 100, height: 50 });
+  });
+
+  it('sends background batches of track inputs that share one loaded context', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(mockBatch.mock.calls[0][0]).toEqual(
+      ['t1', 't2', 't3'].map(trackId => ({ videoContainerId: C, trackId, sourceChannel: 'GFP', channelColor: '#00ff00', detectVelocity: false, includeCsv: false, containerContext: { marker: `ctx:${C}` } }))
+    );
+    expect(mockBatch.mock.calls[0][1]).toEqual({ priority: 'background' });
+  });
+
+  it('148 tracks of one channel make exactly 3 batch calls of 60, 60 and 28, all background, one context', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([60, 60, 28]);
+    for (const c of mockBatch.mock.calls) {
+      expect(c[1]).toEqual({ priority: 'background' });
+    }
+    expect(mockContext).toHaveBeenCalledTimes(1);
+    const ctx = await mockContext.mock.results[0].value;
+    for (const c of mockBatch.mock.calls) {
+      for (const input of c[0]) {
+        expect(input.containerContext).toBe(ctx);
+      }
+    }
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject.mock.calls[0][2].previews).toHaveLength(148);
+  });
+
+  it('renders only what is missing', async () => {
+    await put(file('t1', version('t1')));
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 2 });
+    await idle(svc);
+    expect(batchTrackIds()).toEqual(['t2', 't3']);
+  });
+
+  it('does nothing when every preview exists', async () => {
+    for (const T of ['t1', 't2', 't3']) {
+      await put(file(T, version(T)));
+    }
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 0 });
+    expect(svc.status()).toEqual({ queued: 0, running: null });
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(mockContext).not.toHaveBeenCalled();
+    expect(h.emitToProject).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for a container with no tracked MT', async () => {
+    indexes[C] = idx(C, []);
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 0 });
+    await idle(svc);
+    expect(mockBatch).not.toHaveBeenCalled();
+  });
+
+  it('announces the job once, to the project room, under the shared event name', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject).toHaveBeenCalledWith(P, KYMO_SOCKET_EVENTS.previewsUpdated, {
+      projectId: P,
+      containerId: C,
+      channel: 'GFP',
+      previews: ['t1', 't2', 't3'].map(T => ({ trackId: T, previewUrl: kymographPreviewUrl(C, T, 'GFP', version(T)) })),
+    });
+  });
+
+  it('the backend enum names the shared socket event', () => {
+    expect(WebSocketEvent.KYMOGRAPH_PREVIEWS_UPDATED).toBe(KYMO_SOCKET_EVENTS.previewsUpdated);
+  });
+
+  it('runs one job at a time, FIFO, and deduplicates a queued or running key', async () => {
+    const gate = deferred();
+    mockBatch.mockImplementationOnce((async (inputs: unknown[]) => {
+      await gate.promise;
+      return inputs.map(() => ({ result: { pngBase64: PNG600 } }));
+    }) as never);
+    await svc.requestRender(C, 'GFP');
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
+    await svc.requestRender(C2, 'GFP');
+    await svc.requestRender(C, 'IRM');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    expect(svc.status()).toEqual({ queued: 2, running: `${C}:GFP` });
+    gate.resolve();
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => `${c[0][0].videoContainerId}:${c[0][0].sourceChannel}`)).toEqual([`${C}:GFP`, `${C2}:GFP`, `${C}:IRM`]);
+  });
+
+  it('reads the track index before the container rows', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    // The file is named after the index's geometry; reading the frames' rows
+    // after it means its pixels are at least as new, never older.
+    expect(mockContext).toHaveBeenCalledTimes(1);
+    expect(mockIndex.mock.invocationCallOrder.at(-1)).toBeLessThan(mockContext.mock.invocationCallOrder[0]);
+  });
+
+  it('a failed track costs only itself', async () => {
+    mockBatch.mockImplementation((async (inputs: Array<{ trackId?: string }>) =>
+      inputs.map(i => (i.trackId === 't2' ? { error: new Error('boom') } : { result: { pngBase64: PNG600 } }))) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(await exists(file('t1', version('t1')))).toBe(true);
+    expect(await exists(file('t2', version('t2')))).toBe(false);
+    expect(await exists(file('t3', version('t3')))).toBe(true);
+    expect(logger.warn).toHaveBeenCalledWith('Kymograph preview failed', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', trackId: 't2', error: 'boom' }));
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject.mock.calls[0][2].previews.map((p: { trackId: string }) => p.trackId)).toEqual(['t1', 't3']);
+  });
+
+  it('a thrown batch fails its own chunk and the queue moves on', async () => {
+    mockBatch.mockImplementation((async (inputs: Array<{ videoContainerId: string }>) => {
+      if (inputs[0].videoContainerId === C) {throw new Error('ml down');}
+      return inputs.map(() => ({ result: { pngBase64: PNG600 } }));
+    }) as never);
+    await svc.requestRender(C, 'GFP');
+    await svc.requestRender(C2, 'GFP');
+    await idle(svc);
+    expect(warnsOf('Kymograph preview failed')).toEqual(
+      ['t1', 't2', 't3'].map(T => expect.objectContaining({ containerId: C, channel: 'GFP', trackId: T, error: 'ml down' }))
+    );
+    expect(await exists(file('t1', version('t1', 'GFP', C2), 'GFP', C2))).toBe(true);
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject.mock.calls[0][2]).toMatchObject({ containerId: C2 });
+  });
+
+  it('a job that cannot load its rows is logged and the queue moves on', async () => {
+    mockContext.mockRejectedValueOnce(new Error('db gone'));
+    await svc.requestRender(C, 'GFP');
+    await svc.requestRender(C2, 'GFP');
+    await idle(svc);
+    expect(logger.warn).toHaveBeenCalledWith('Kymograph preview job failed', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', error: 'db gone' }));
+    expect(await exists(file('t1', version('t1', 'GFP', C2), 'GFP', C2))).toBe(true);
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject.mock.calls[0][2]).toMatchObject({ containerId: C2 });
+  });
+
+  it('agrees with the catalog: every file the job wrote is the URL GET .../tracks hands out, ready', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    const res = await getContainerTracks({ ...rows[C], name: 'video' } as never);
+    expect(res.tracks.map(t => t.previews.GFP)).toEqual(
+      ['t1', 't2', 't3'].map(T => ({ url: kymographPreviewUrl(C, T, 'GFP', version(T)), ready: true }))
+    );
+    expect(res.tracks.map(t => t.previews.IRM.ready)).toEqual([false, false, false]);
+  });
+
+  it('logs what it rendered, with the chunk count', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', tracks: 3, rendered: 3, failed: 0, mlChunks: 1, elapsedMs: expect.any(Number) }));
+  });
+});

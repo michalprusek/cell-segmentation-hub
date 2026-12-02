@@ -1,0 +1,326 @@
+/**
+ * Kymograph thumbnails of tracked microtubules, one job per (container,
+ * channel).
+ *
+ * ONE job runs at a time in the whole process, first come first served, and a
+ * (container, channel) that is already queued or running is not queued again.
+ * The ML service renders kymographs on a one-worker executor
+ * (`_KYMOGRAPH_EXECUTOR` in `tracker_kymograph.py`), and every batch a job
+ * sends goes through the kymograph ML gate as 'background'
+ * (`kymographMlGate.ts`), so an editor request waits at most for the one
+ * chunk already in flight, never for a whole job.
+ *
+ * A job reads the track index BEFORE the frames' rows. The file is named
+ * after the index's geometry, so pixels read afterwards are at least as new
+ * as that name, never older; the other order could store old pixels under a
+ * new name, and nothing would ever re-render them.
+ *
+ * Failures are logged per track and never reach a request: the route only
+ * learns whether something was queued.
+ */
+
+import fs from 'fs/promises';
+import path from 'path';
+import { randomBytes } from 'crypto';
+import { logger } from '../../utils/logger';
+import { SHARP_INPUT_LIMITS } from '../../constants/imageLimits';
+import { WebSocketEvent } from '../../types/websocket';
+import type {
+  KymographPreviewsUpdatedData,
+  KymoPreviewRequestResult,
+} from '../../types/kymograph';
+import { WebSocketService } from '../websocketService';
+import {
+  buildKymographBatch,
+  type KymographBatchOutcome,
+} from '../kymographService';
+import {
+  loadKymographContainerContext,
+  loadKymographContainerRow,
+  type KymographContainerContext,
+} from './kymographContext';
+import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex';
+import {
+  kymographPreviewAbsPath,
+  kymographPreviewFileKey,
+  kymographPreviewUrl,
+  kymographPreviewVersion,
+  resolvePreviewColour,
+} from './kymographPreviewPaths';
+
+/** ≤ 256 px on the long side. The spec leaves the size to the builder; the
+ *  kymograph is fitted inside (`fit: 'inside'`) and never enlarged. */
+export const KYMO_PREVIEW_MAX_PX = 256;
+
+/**
+ * Tracks per ML batch request of a render job.
+ *
+ * DEVIATION from spec §7.7 ('one background /kymograph/batch job (one frame
+ * decode per video)'): the ML refuses more than 64 items per request
+ * (`_BATCH_MAX_ITEMS = 64` in `tracker_kymograph.py`) and more than 3 840 000
+ * output pixels (`_BATCH_MAX_OUTPUT_PIXELS`), so a job over N tracked MTs
+ * sends ceil(N/60) chunks and the ML decodes each frame of the channel once
+ * per chunk: 148 MTs → 3 decodes per frame per (container, channel).
+ * `buildKymographBatch` splits a chunk further when its output exceeds the
+ * pixel budget (`kymographService.ts`, `ML_BATCH_MAX_OUTPUT_PIXELS`), so
+ * ceil(N/60) is the floor, not the ceiling. 60 is the export's chunk
+ * (`KYMOGRAPH_BATCH_MAX_ITEMS`), so both paths decode the same.
+ * Measured <MEASURED-PE>.
+ */
+export const KYMO_PREVIEW_BATCH_ITEMS = 60;
+
+type ContainerRow = KymographContainerContext['container'];
+
+/** The file a track's thumbnail has under the current version. */
+interface CurrentPreview {
+  trackId: string;
+  version: string;
+  filePath: string;
+}
+
+interface RenderJob {
+  key: string;
+  containerId: string;
+  channel: string;
+}
+
+const LOG_CONTEXT = 'KymographPreviews';
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export class KymographPreviewService {
+  private readonly queue: RenderJob[] = [];
+  private running: string | null = null;
+
+  /** `now` is a test clock; the singleton uses the real one. */
+  constructor(private readonly now: () => number = Date.now) {}
+
+  status(): { queued: number; running: string | null } {
+    return { queued: this.queue.length, running: this.running };
+  }
+
+  /**
+   * Queue a render of the channel's missing thumbnails. Answers how many are
+   * missing and whether a job will render them; the job itself runs later.
+   */
+  async requestRender(
+    containerId: string,
+    channel: string
+  ): Promise<KymoPreviewRequestResult> {
+    const row = await loadKymographContainerRow(containerId);
+    const index = await getTrackIndex(containerId);
+    const missing = await this.missingOf(
+      this.currentPreviews(row, index, channel)
+    );
+    if (missing.length === 0) {
+      return { queued: false, missing: 0 };
+    }
+    const key = `${containerId}:${channel}`;
+    if (this.running !== key && !this.queue.some(job => job.key === key)) {
+      this.queue.push({ key, containerId, channel });
+      void this.pump();
+    }
+    return { queued: true, missing: missing.length };
+  }
+
+  /** Every track's thumbnail under its current version. */
+  private currentPreviews(
+    row: ContainerRow,
+    index: TrackIndex,
+    channel: string
+  ): CurrentPreview[] {
+    const colour = resolvePreviewColour(row.channels, channel);
+    return index.tracks.map(({ trackId }) => {
+      const version = kymographPreviewVersion({
+        geometryHash: trackGeometryHash(index, trackId),
+        channel,
+        colour,
+        containerUpdatedAt: row.updatedAt,
+      });
+      const filePath = kymographPreviewAbsPath(
+        kymographPreviewFileKey(row.projectId, row.id, channel, trackId, version)
+      );
+      return { trackId, version, filePath };
+    });
+  }
+
+  private async missingOf(list: CurrentPreview[]): Promise<CurrentPreview[]> {
+    const present = await Promise.all(list.map(p => fileExists(p.filePath)));
+    return list.filter((_, i) => !present[i]);
+  }
+
+  private async pump(): Promise<void> {
+    if (this.running !== null) {
+      return;
+    }
+    const job = this.queue.shift();
+    if (!job) {
+      return;
+    }
+    this.running = job.key;
+    try {
+      await this.runJob(job);
+    } catch (error) {
+      logger.warn('Kymograph preview job failed', LOG_CONTEXT, {
+        containerId: job.containerId,
+        channel: job.channel,
+        error: errorMessage(error),
+      });
+    } finally {
+      this.running = null;
+      void this.pump();
+    }
+  }
+
+  private async runJob({ containerId, channel }: RenderJob): Promise<void> {
+    const started = this.now();
+    const row = await loadKymographContainerRow(containerId);
+    const index = await getTrackIndex(containerId);
+    // Recomputed: an earlier job, or a request since, may have rendered some.
+    const missing = await this.missingOf(
+      this.currentPreviews(row, index, channel)
+    );
+
+    const rendered: CurrentPreview[] = [];
+    let failed = 0;
+    let mlChunks = 0;
+    if (missing.length > 0) {
+      // After the index, never before: see the module comment.
+      const context = await loadKymographContainerContext(containerId);
+      const colour = resolvePreviewColour(row.channels, channel);
+      for (
+        let start = 0;
+        start < missing.length;
+        start += KYMO_PREVIEW_BATCH_ITEMS
+      ) {
+        const chunk = missing.slice(start, start + KYMO_PREVIEW_BATCH_ITEMS);
+        mlChunks++;
+        let outcomes: KymographBatchOutcome[];
+        try {
+          outcomes = await buildKymographBatch(
+            chunk.map(p => ({
+              videoContainerId: containerId,
+              trackId: p.trackId,
+              sourceChannel: channel,
+              channelColor: colour ?? undefined,
+              detectVelocity: false,
+              includeCsv: false,
+              containerContext: context,
+            })),
+            { priority: 'background' }
+          );
+        } catch (error) {
+          // A thrown batch fails its own chunk only.
+          outcomes = chunk.map(() => ({
+            error: error instanceof Error ? error : new Error(String(error)),
+          }));
+        }
+
+        for (let i = 0; i < chunk.length; i++) {
+          const target = chunk[i];
+          const outcome = outcomes[i];
+          try {
+            const pngBase64 = outcome?.result?.pngBase64;
+            if (!pngBase64) {
+              throw outcome?.error ?? new Error('the ML answered no image');
+            }
+            await this.writePreview(target.filePath, pngBase64);
+            rendered.push(target);
+          } catch (error) {
+            failed++;
+            logger.warn('Kymograph preview failed', LOG_CONTEXT, {
+              containerId,
+              channel,
+              trackId: target.trackId,
+              error: errorMessage(error),
+            });
+          }
+        }
+      }
+    }
+
+    if (rendered.length > 0) {
+      this.announce(row.projectId, containerId, channel, rendered);
+    }
+    logger.info('Kymograph previews rendered', LOG_CONTEXT, {
+      containerId,
+      channel,
+      tracks: index.tracks.length,
+      rendered: rendered.length,
+      failed,
+      mlChunks,
+      elapsedMs: this.now() - started,
+    });
+  }
+
+  /** Fit the kymograph inside the thumbnail box and write it under its final
+   *  name in one rename, so a reader never sees half a file. */
+  private async writePreview(
+    filePath: string,
+    pngBase64: string
+  ): Promise<void> {
+    const { default: sharp } = await import('sharp');
+    const png = await sharp(Buffer.from(pngBase64, 'base64'), SHARP_INPUT_LIMITS)
+      .resize({
+        width: KYMO_PREVIEW_MAX_PX,
+        height: KYMO_PREVIEW_MAX_PX,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .png()
+      .toBuffer();
+    const dir = path.dirname(filePath);
+    await fs.mkdir(dir, { recursive: true });
+    const tmp = path.join(
+      dir,
+      `.${path.basename(filePath)}.${randomBytes(4).toString('hex')}.tmp`
+    );
+    try {
+      await fs.writeFile(tmp, png);
+      await fs.rename(tmp, filePath);
+    } catch (error) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** One event per finished job, listing every track it rendered. */
+  private announce(
+    projectId: string,
+    containerId: string,
+    channel: string,
+    rendered: CurrentPreview[]
+  ): void {
+    let ws: WebSocketService | null;
+    try {
+      ws = WebSocketService.getInstance();
+    } catch {
+      // No socket server (a script, or start-up): the files are still there,
+      // and the next listing reports them ready.
+      ws = null;
+    }
+    const payload: KymographPreviewsUpdatedData = {
+      projectId,
+      containerId,
+      channel,
+      previews: rendered.map(r => ({
+        trackId: r.trackId,
+        previewUrl: kymographPreviewUrl(containerId, r.trackId, channel, r.version),
+      })),
+    };
+    ws?.emitToProject(projectId, WebSocketEvent.KYMOGRAPH_PREVIEWS_UPDATED, payload);
+  }
+}
+
+export const kymographPreviewService = new KymographPreviewService();
