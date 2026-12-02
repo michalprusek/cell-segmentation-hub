@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -29,6 +30,8 @@ from mt_pipeline.notices import Notice, notice_line  # noqa: E402
 
 N640 = notice_line(Notice("unmeasured", "warn", {"channel": "TIRF 640", "by": "rule"}))
 DONE = "[done] 1 positions, 2 microtubules, 0 failures in 0.1 min"
+UNMEASURED_640 = {"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "TIRF 640"}}
+EARLIER = '{"version":1,"reason":"unmeasured_channel","channels":["TIRF 640"],"writtenAt":"2026-12-01T10:00:00Z"}'
 
 
 @pytest.fixture
@@ -46,11 +49,17 @@ def worker(tmp_path, monkeypatch):
 
     # Whether the marker already exists at the moment each terminal status is written.
     seen: list[tuple[str, bool]] = []
+    # The notices status.json already holds at that moment: what the card shows while
+    # the run is going, and all a worker error leaves, because that branch writes none.
+    notices_before_end: list[list[dict] | None] = []
     real_set_status = essays_api._set_status
 
     def _spy(job_id, out_dir, **fields):
         if fields.get("state") in ("completed", "failed"):
             seen.append((fields["state"], (job_dir / "KEEP_INPUT.json").exists()))
+            status = job_dir / "status.json"
+            notices_before_end.append(
+                json.loads(status.read_text()).get("notices") if status.exists() else None)
         real_set_status(job_id, out_dir, **fields)
 
     monkeypatch.setattr(essays_api, "_set_status", _spy)
@@ -67,7 +76,8 @@ def worker(tmp_path, monkeypatch):
             jobId="j1", inputDir=str(job_dir / "input"), outDir=str(job_dir / "output")))
         return json.loads((job_dir / "status.json").read_text())
 
-    return types.SimpleNamespace(api=essays_api, job_dir=job_dir, seen=seen, run=run)
+    return types.SimpleNamespace(api=essays_api, job_dir=job_dir, seen=seen,
+                                 notices_before_end=notices_before_end, run=run)
 
 
 def test_unmeasured_channel_writes_the_marker_before_the_terminal_status(worker):
@@ -88,6 +98,66 @@ def test_a_crashed_rerun_leaves_the_earlier_marker(worker):
     (worker.job_dir / "KEEP_INPUT.json").write_text('{"version":1}')
     st = worker.run(["Traceback (most recent call last):"], 1)
     assert (st["state"], st["keepInput"]) == ("failed", True) and (worker.job_dir / "KEEP_INPUT.json").exists()
+
+
+def test_a_crash_after_an_unmeasured_notice_still_writes_the_marker(worker):
+    """The channel was named before the run died, so even a first run keeps its input."""
+    st = worker.run([N640, "Traceback (most recent call last):"], 1)
+    m = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert (st["state"], st["keepInput"]) == ("failed", True)
+    assert (m["reason"], m["channels"]) == ("unmeasured_channel", ["TIRF 640"])
+
+
+@pytest.mark.parametrize("failure", ["the GPU wait raises", "the input folder is gone"])
+def test_a_failure_outside_the_subprocess_reports_the_marker_and_leaves_it(worker, monkeypatch, failure):
+    marker = worker.job_dir / "KEEP_INPUT.json"
+    marker.write_text(EARLIER)
+    if failure == "the input folder is gone":
+        (worker.job_dir / "input").rmdir()
+    else:
+        def _raise(job_id, out_dir):
+            raise RuntimeError("nvidia-smi did not answer")
+        monkeypatch.setattr(worker.api, "_await_gpu", _raise)
+    st = worker.run([], 0)
+    assert (st["state"], st["keepInput"]) == ("failed", True) and marker.read_text() == EARLIER
+
+
+def test_the_last_resort_handler_reports_the_marker_and_leaves_it(worker, monkeypatch):
+    """_run_job escapes only when its own failure write raises; the queue's consumer
+    then writes the failure, and must not tell the card the raw files can expire."""
+    marker = worker.job_dir / "KEEP_INPUT.json"
+    marker.write_text(EARLIER)
+    written = threading.Event()
+    spy = worker.api._set_status
+
+    def _note(job_id, out_dir, **fields):
+        spy(job_id, out_dir, **fields)
+        if fields.get("state") == "failed":
+            written.set()
+
+    def _escape(req):
+        raise RuntimeError("status.json could not be written")
+
+    monkeypatch.setattr(worker.api, "_set_status", _note)
+    monkeypatch.setattr(worker.api, "_run_job", _escape)
+    worker.api._work.put(worker.api.ProcessRequest(
+        jobId="j1", inputDir=str(worker.job_dir / "input"), outDir=str(worker.job_dir / "output")))
+    # The module's own consumer thread takes the job. The bound only stops a broken
+    # handler from hanging the suite; nothing here depends on how long it takes.
+    assert written.wait(timeout=60)
+    st = json.loads((worker.job_dir / "status.json").read_text())
+    assert (st["state"], st["keepInput"]) == ("failed", True) and marker.read_text() == EARLIER
+
+
+def test_a_marker_that_cannot_be_checked_counts_as_kept(worker, monkeypatch):
+    """The backend's sweep keeps an input whose marker it cannot read; the card says the same."""
+    class _Unreadable:
+        def exists(self):
+            raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(worker.api, "_keep_path", lambda out_dir: _Unreadable())
+    (worker.job_dir / "input").rmdir()
+    assert worker.run([], 0)["keepInput"] is True
 
 
 def test_a_partial_rerun_leaves_the_earlier_marker(worker):
@@ -113,13 +183,30 @@ def test_non_ascii_and_undecodable_bytes_do_not_kill_the_parse_loop(worker):
     assert st["state"] == "completed" and st["notices"][0]["params"]["channel"] == "TIRF 488 µ"
 
 
+def test_a_parsed_notice_is_not_echoed_into_the_error(worker):
+    """A failed card shows the tail as its error; a notice there would be raw JSON."""
+    st = worker.run([N640, "Traceback (most recent call last):"], 1)
+    assert "Traceback" in st["error"] and "[notice]" not in st["error"]
+
+
+def test_a_notice_is_in_status_json_before_the_run_ends(worker):
+    """The card names the channel while the run is going, and a worker error after the
+    notice cannot lose it: the except branch writes no notices of its own."""
+    worker.run([N640, DONE], 0)
+    assert worker.notices_before_end == [[UNMEASURED_640]]
+
+
 def test_a_malformed_or_unknown_notice_is_tailed_and_dropped(worker):
     st = worker.run(['[notice] {not json', '[notice] {"code":"bogus","level":"warn","params":{}}'], 1)
     assert st["notices"] == [] and st["error"].count("[warn] unreadable notice") == 2
 
 
 def test_process_resets_the_previous_runs_notices(worker, monkeypatch):
-    worker.run([N640, DONE], 0)
+    worker.run([N640, "[done] 1 positions, 2 microtubules, 3 failures in 0.1 min"], 0)
+    before = json.loads((worker.job_dir / "status.json").read_text())
+    # Each field must hold something before the reset, or its assertion below proves nothing.
+    # failures matters most: a failed rerun's terminal status never sets it.
+    assert (before["failures"], before["notices"], before["keepInput"]) == (3, [UNMEASURED_640], True)
     monkeypatch.setattr(worker.api._work, "put", lambda req: None)
     worker.api.process(worker.api.ProcessRequest(jobId="j1", inputDir="essays/u1/j1/input", outDir="essays/u1/j1/output"))
     st = json.loads((worker.job_dir / "status.json").read_text())
