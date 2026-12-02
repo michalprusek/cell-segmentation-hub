@@ -63,10 +63,10 @@ export function isSafeChannelName(name: unknown): name is string {
  * and subtracts the signal the experiment records.
  *
  * The BACKEND now shares this one definition — videoUploadService (x2),
- * imageService, addChannelService and mtKymographExporter. Three editor
- * components still open-code it (`SegmentationEditorLayout`, `ChannelOverlayList`,
- * `KymographModal`) because they cannot import from `backend/src`; changing the
- * rule here does NOT change them, so migrate those through shared-types first
+ * imageService, addChannelService and mtKymographExporter. Two editor
+ * components still open-code it (`SegmentationEditorLayout`,
+ * `ChannelOverlayList`) because they cannot import from `backend/src`; changing
+ * the rule here does NOT change them, so migrate those through shared-types first
  * if the rule ever gains a step ("prefer `type === 'irm'` over index 0" is the
  * obvious next one).
  *
