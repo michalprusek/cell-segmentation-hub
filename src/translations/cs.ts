@@ -2281,7 +2281,7 @@ export default {
       },
       results: 'Co dostanete zpět',
       resultsList: {
-        csv: 'results.csv — jeden řádek na mikrotubulus s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame)',
+        csv: 'results.csv — jeden řádek na mikrotubulus s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame). Poslední tři sloupce uvádějí kanál, ze kterého se četla intenzita, kanál roztoku a jeho soubor',
         failures:
           'failures.csv — každá jamka či pozice, kterou nešlo zpracovat, a proč. Zapisuje se vždy, i když je prázdný',
         focus:
@@ -2300,7 +2300,7 @@ export default {
         'Model byl trénován na IRM, takže vlákna se trasují tam a fluorescenční kanál se čte jen podél těchto tras. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi třemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
-        'Vstupní soubory se smažou, jakmile běh čistě doběhne, a při potížích se drží týden — což je právě ten běh, který budete chtít zopakovat. Výsledek zůstává, dokud úlohu nesmažete.',
+        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh, ve kterém zůstal nahraný kanál nezměřený, je drží, dokud běh nesmažete. Výsledek zůstává, dokud úlohu nesmažete.',
     },
 
     // Segmenter

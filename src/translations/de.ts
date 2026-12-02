@@ -2332,7 +2332,7 @@ export default {
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
-        csv: 'results.csv — eine Zeile je Mikrotubulus mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame)',
+        csv: 'results.csv — eine Zeile je Mikrotubulus mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame). Die letzten drei Spalten nennen den Kanal, aus dem die Intensitäten gelesen wurden, den Lösungskanal und seine Datei',
         failures:
           'failures.csv — jede Vertiefung oder Position, die nicht erzeugt werden konnte, und warum. Sie wird immer geschrieben, auch wenn sie leer ist',
         focus:
@@ -2351,7 +2351,7 @@ export default {
         'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und der Fluoreszenzkanal nur entlang dieser Spuren gelesen. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen drei Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
-        'Eingabedateien werden entfernt, sobald ein Lauf sauber durchläuft, und eine Woche aufbewahrt, wenn nicht — genau der Lauf, den Sie wiederholen möchten. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf, der einen aufgenommenen Kanal nicht gemessen hat, behält sie, bis Sie den Lauf löschen. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
     },
 
     // Segmenter

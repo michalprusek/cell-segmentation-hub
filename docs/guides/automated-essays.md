@@ -20,7 +20,9 @@ channels. It can arrive in either of two layouts, and a folder may mix them:
   `WellD04_ChannelTIRF_488_Seq0001.nd2`,
   `WellD04_Channel488_InSol_Seq0002.nd2`). These are paired by the `Well<id>`
   in their names — nothing else about the names matters — and must show the
-  same positions: the same number of them, at the same stage coordinates.
+  same positions: the same number of them, at the same stage coordinates. A
+  well where one file records stage coordinates and another does not is
+  refused, because nothing then shows that the fields are the same.
 
 The TIRF channel may be a short **time series** (several frames per position).
 The microtubules are still traced once, on IRM, and then measured on **every**
@@ -37,7 +39,11 @@ The three channels:
 
 Channels are resolved **by name substring**, case-insensitively, so physical
 channel order does not matter. Defaults: `irm`, `tirf`, and
-`insol` / `in sol` / `solution`.
+`insol` / `in sol` / `solution`. Each role takes the first channel that
+matches, so a TIRF file holding both `TIRF 488` and `TIRF 640` is measured on
+the one recorded first only. A recorded channel that no role reads is **named on the
+job's card** and keeps the run's uploaded files (see
+[Retention](#retention)); it is never dropped silently.
 
 > **Why IRM is segmented and TIRF is only measured.** The v5H model was trained
 > on IRM. On TIRF it still emits confident-looking polylines that do not track
@@ -60,9 +66,13 @@ Files are found recursively, so a flat folder and a nested one both work.
 Non-`.nd2` files are dropped client-side; you get an info toast naming how many
 were kept. macOS AppleDouble `._*` sidecars are skipped.
 
-**Limits:** 100 GB per file, **512 files per upload**, `.nd2` extension only.
-Uploads stream to disk and are never buffered in memory, and nginx allows an
-hour of body transfer — a large folder is slow, not rejected.
+**Limits:** 100 GB per file, **1152 files per upload** (three 384-well
+plates), `.nd2` extension only. A larger selection is refused on the page
+before anything is sent, with a message naming both numbers; split the folder.
+The server refuses it too (`400 ESSAYS_TOO_MANY_FILES`), for a client that
+skips the page's check. Uploads stream to disk and are never buffered in
+memory, and nginx allows an hour of body transfer — a large folder is slow,
+not rejected.
 
 The **well id** is parsed from each filename with `Well\s*([A-Za-z]\d+)`, so
 `WellD04_something.nd2` becomes `D04`. Without a match the file stem is used.
@@ -107,12 +117,28 @@ _"3 well/position failure(s) — these wells are missing from `results.csv`.
 **partial run**: the wells that worked are in the CSV, the ones that did not are
 enumerated. Read the whole message — it is scrollable, not truncated.
 
+A finished run can also list **notices** under it, one line each, amber for a
+warning. Today there is one: _"TIRF 640 was recorded but not measured. The raw
+files stay until you delete the run."_ A well's files recorded a channel that
+none of the three roles read (see [What it does](#what-it-does)). It is named
+once per run, the first time a well shows it. The run's uploaded files are
+then kept until you delete the run, so the channel can still be measured
+later. `readout_channel` in `results.csv` says which channel each row was
+measured on.
+
 ### Queueing and GPU budget
 
 - **One job at a time.** A single worker thread drains an in-process queue; the
-  202 response tells you your queue position. The queue is in-memory, so an
-  essays-service restart loses queued (not running) work — a watchdog fails any
-  job whose row has not advanced for an hour.
+  202 response tells you your queue position. The queue is in memory, so an
+  essays-service restart loses every job it held, queued or running.
+- **Watchdog.** When a job's row has not changed for an hour, the backend asks
+  the worker about it (`GET /status/<id>`, 5 s timeout). If the worker still
+  reports it `queued`, `waiting_gpu` or `running` — a job waiting behind a long
+  run, for example — it is left alone and checked again an hour later.
+  Otherwise (the worker restarted and no longer knows the job, or did not
+  answer) the job fails with "Worker stopped reporting". The price: a run that
+  hangs while the worker still reports it running stays `Processing` until the
+  essays service is restarted.
 - **Start gate:** the job waits for at least **4 GB** free VRAM, polling every
   10 s for up to **30 minutes**, then runs on the CPU rather than blocking the
   queue forever.
@@ -140,20 +166,39 @@ first if you want to keep it (the confirmation dialog says so when a result
 exists). No options are stored or replayed, so a re-run reproduces the original
 exactly.
 
-The button only appears when the inputs are still on disk. That is checked
-against the filesystem, not guessed from the status.
+The button only appears when the inputs are still on disk, which is at least
+30 days after the last run (see [Retention](#retention)). That is checked
+against the filesystem, not guessed from the status. A run in flight shows no
+notices; if a re-run fails before the worker ever starts it, its card shows
+the notices of the last run that did start.
 
 ### Retention
 
-| Artifact               | Kept until                                                                                                                  |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Uploaded `.nd2` inputs | Deleted right after zipping **if the run finished cleanly**; otherwise kept for **7 days** (`ESSAYS_INPUT_RETENTION_DAYS`). |
-| Result ZIP             | Until you delete the job.                                                                                                   |
-| Job row                | Until you delete it. The list shows the newest 100.                                                                         |
+| Artifact               | Kept until                                                                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Uploaded `.nd2` inputs | **30 days** after **every** run, clean, partial or failed (`ESSAYS_INPUT_RETENTION_DAYS`). **Never** while the run left a recorded channel unmeasured (`KEEP_INPUT.json`). Deleting the job removes them. |
+| Result ZIP             | Until you delete the job.                                                                                                                                                                                 |
+| Job row                | Until you delete it. The list shows the newest 100.                                                                                                                                                       |
 
-Note the asymmetry, which is deliberate: a **partial** run is recorded as
-`completed` _with_ an error, and its inputs are **kept** — that is precisely the
-run you may want to repeat.
+Every run's inputs are kept, so any run can be repeated without uploading
+again. The 30 days count from when the run finished (`completedAt`; a run that
+failed has none, so its row's last update). A value of 0 or less keeps every
+input until the job is deleted.
+
+**A run that left a recorded channel unmeasured keeps its inputs until you
+delete the run.** The worker writes `KEEP_INPUT.json` into the job folder
+before it reports the run finished, and the sweep never deletes an input
+while that file exists: the raw files are the only copy of that channel. A
+later run of the same job that ends cleanly (no failed well, no unmeasured
+channel) removes the marker, and the 30 days apply again. A rerun that
+crashes, or ends with failed wells, leaves the marker where it is, because it
+proves nothing about the channels.
+
+The sweep runs every 30 minutes over **every** finished run, a page of 200 at
+a time. Just before deleting it reads the run again, then the marker, so a
+rerun started in the meantime keeps its input. When the uploads volume has
+less than 200 GB free, the backend logs once a day how many inputs the marker
+holds and how much space they take; nothing is deleted because of it.
 
 ---
 
@@ -183,44 +228,47 @@ that the measured band sits on the signal being integrated.
 Column order is fixed. New columns are **appended, never inserted**, because
 users index by position.
 
-| #   | Column                      | Meaning                                                                                                                                                                                                                                                   |
-| --- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `well_id`                   | Well id from the filename, else the file stem                                                                                                                                                                                                             |
-| 2   | `position`                  | 0-based field of view within the well                                                                                                                                                                                                                     |
-| 3   | `mt_id`                     | 1-based microtubule index **within that position**                                                                                                                                                                                                        |
-| 4   | `solution_intensity_median` | Median pixel of the 488-in-solution channel for the position (median, so bright filaments bleeding in do not move it)                                                                                                                                     |
-| 5   | `length_px`                 | Arc length of the centerline polyline, 2 dp                                                                                                                                                                                                               |
-| 6   | `length_um`                 | `length_px × pixel size`, 4 dp. **Blank** when the ND2 carries no voxel size                                                                                                                                                                              |
-| 7   | `mt_mean_intensity`         | Mean TIRF over the microtubule band                                                                                                                                                                                                                       |
-| 8   | `mt_std_intensity`          | **Sample** SD (`ddof = 1`, ImageJ convention); 0 for a single pixel                                                                                                                                                                                       |
-| 9   | `mt_sum_intensity`          | Integrated TIRF over the band                                                                                                                                                                                                                             |
-| 10  | `bg_mean_intensity`         | Mean TIRF over the background ring. **Blank if the ring is empty**                                                                                                                                                                                        |
-| 11  | `bg_median_intensity`       | Ring median using ImageJ's histogram tie rule (`sorted[n//2]`, the upper of two central values — _not_ NumPy's mean-of-two)                                                                                                                               |
-| 12  | `bg_sum_intensity`          | Integrated TIRF over the ring                                                                                                                                                                                                                             |
-| 13  | `net_mean_intensity`        | mean(band) − **mean**(ring). Kept for continuity with runs before 2026-08-13                                                                                                                                                                              |
-| 14  | `n_px_mt`                   | Pixels in the band                                                                                                                                                                                                                                        |
-| 15  | `n_px_bg`                   | Pixels in the ring                                                                                                                                                                                                                                        |
-| 16  | `source_file`               | Originating `.nd2` filename                                                                                                                                                                                                                               |
-| 17  | `acquired_at`               | Acquisition time, ISO-8601 UTC, from the ND2's absolute Julian day. Falls back to the file's own date string **verbatim** (an acquisition PC's local wall clock in its own locale, so month/day order is not recoverable). Per **file**, not per position |
-| 18  | `mt_median_intensity`       | The **band's** median (ImageJ tie rule)                                                                                                                                                                                                                   |
-| 19  | `signal_minus_background`   | mean(band) − **median**(ring) — the platform's standard readout                                                                                                                                                                                           |
-| 20  | `irm_tirf_dy`               | **Measured** IRM→TIRF offset for this position, in pixels. A diagnostic — never applied to a pixel. Blank unless `irm_tirf_reason` is `ok`                                                                                                                |
-| 21  | `irm_tirf_dx`               | The same, horizontally                                                                                                                                                                                                                                    |
-| 22  | `irm_tirf_quality`          | Peak dominance of that measurement (winning correlation peak over its best rival). Reported on a refusal too; blank only when nothing ran                                                                                                                 |
-| 23  | `irm_tirf_reason`           | `ok`, a refusal (`implausible_shift` / `low_confidence` — **expected on most rows**, since IRM and TIRF share no edges), or `estimator_unavailable` / `error:<Type>` meaning the measurement could not run at all                                         |
-| 24  | `focus_irm_score`           | Out-of-focus descriptor of the IRM frame: area occupied by structure more than 5 σ above the local background, in pixels per 10 000. **Advisory** — see `focus_qc.csv`                                                                                    |
-| 25  | `focus_tirf_score`          | The same for the TIRF frame (frame 0 of a time series)                                                                                                                                                                                                    |
-| 26  | `focus_flagged`             | `1` if either channel scored below its threshold, `0` if not, blank if nothing was measured. Nothing is excluded on it                                                                                                                                    |
-| 27  | `focus_reason`              | `ok`, or `;`-joined `oof:` / `unscoreable:` / `out_of_calibration:<channel>` tokens                                                                                                                                                                       |
-| 28  | `tirf_frame`                | 0-based TIRF frame this row was measured on. Always `0` for a recording with one TIRF frame                                                                                                                                                               |
-| 29  | `tirf_frames`               | How many TIRF frames the position has. `1` for every run before 2026-10-07                                                                                                                                                                                |
-| 30  | `tirf_frame_time_s`         | Seconds from the position's first TIRF frame to this one, from the ND2's own timestamps. Blank when the file does not say                                                                                                                                 |
-| 31  | `segmentation_source_file`  | The file that was **segmented** (IRM). `source_file` (16) is the file the intensities were read from; the two differ only for a well recorded as one file per channel                                                                                     |
-| 32  | `segmentation_model`        | The checkpoint that drew this row. Counts and lengths from different models are not comparable                                                                                                                                                            |
-| 33  | `decoder`                   | `lh`, or `instance_a_fallback` on a position past the L+H arc limit (a very dense field), whose curves come from a decoder the model was not measured with                                                                                                |
+| #   | Column                      | Meaning                                                                                                                                                                                                                                                                                                                                                                               |
+| --- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `well_id`                   | Well id from the filename, else the file stem                                                                                                                                                                                                                                                                                                                                         |
+| 2   | `position`                  | 0-based field of view within the well                                                                                                                                                                                                                                                                                                                                                 |
+| 3   | `mt_id`                     | 1-based microtubule index **within that position**                                                                                                                                                                                                                                                                                                                                    |
+| 4   | `solution_intensity_median` | Median pixel of the 488-in-solution channel for the position (median, so bright filaments bleeding in do not move it)                                                                                                                                                                                                                                                                 |
+| 5   | `length_px`                 | Arc length of the centerline polyline, 2 dp                                                                                                                                                                                                                                                                                                                                           |
+| 6   | `length_um`                 | `length_px × pixel size`, 4 dp. **Blank** when the ND2 carries no voxel size                                                                                                                                                                                                                                                                                                          |
+| 7   | `mt_mean_intensity`         | Mean TIRF over the microtubule band                                                                                                                                                                                                                                                                                                                                                   |
+| 8   | `mt_std_intensity`          | **Sample** SD (`ddof = 1`, ImageJ convention); 0 for a single pixel                                                                                                                                                                                                                                                                                                                   |
+| 9   | `mt_sum_intensity`          | Integrated TIRF over the band                                                                                                                                                                                                                                                                                                                                                         |
+| 10  | `bg_mean_intensity`         | Mean TIRF over the background ring. **Blank if the ring is empty**                                                                                                                                                                                                                                                                                                                    |
+| 11  | `bg_median_intensity`       | Ring median using ImageJ's histogram tie rule (`sorted[n//2]`, the upper of two central values — _not_ NumPy's mean-of-two)                                                                                                                                                                                                                                                           |
+| 12  | `bg_sum_intensity`          | Integrated TIRF over the ring                                                                                                                                                                                                                                                                                                                                                         |
+| 13  | `net_mean_intensity`        | mean(band) − **mean**(ring). Kept for continuity with runs before 2026-08-13                                                                                                                                                                                                                                                                                                          |
+| 14  | `n_px_mt`                   | Pixels in the band                                                                                                                                                                                                                                                                                                                                                                    |
+| 15  | `n_px_bg`                   | Pixels in the ring                                                                                                                                                                                                                                                                                                                                                                    |
+| 16  | `source_file`               | Originating `.nd2` filename                                                                                                                                                                                                                                                                                                                                                           |
+| 17  | `acquired_at`               | Acquisition time, ISO-8601 UTC, from the ND2's absolute Julian day. Falls back to the file's own date string **verbatim** (an acquisition PC's local wall clock in its own locale, so month/day order is not recoverable). Per **file**, not per position                                                                                                                             |
+| 18  | `mt_median_intensity`       | The **band's** median (ImageJ tie rule)                                                                                                                                                                                                                                                                                                                                               |
+| 19  | `signal_minus_background`   | mean(band) − **median**(ring) — the platform's standard readout                                                                                                                                                                                                                                                                                                                       |
+| 20  | `irm_tirf_dy`               | **Measured** IRM→TIRF offset for this position, in pixels. A diagnostic — never applied to a pixel. Blank unless `irm_tirf_reason` is `ok`                                                                                                                                                                                                                                            |
+| 21  | `irm_tirf_dx`               | The same, horizontally                                                                                                                                                                                                                                                                                                                                                                |
+| 22  | `irm_tirf_quality`          | Peak dominance of that measurement (winning correlation peak over its best rival). Reported on a refusal too; blank only when nothing ran                                                                                                                                                                                                                                             |
+| 23  | `irm_tirf_reason`           | `ok`, a refusal (`implausible_shift` / `low_confidence` — **expected on most rows**, since IRM and TIRF share no edges), or `estimator_unavailable` / `error:<Type>` meaning the measurement could not run at all                                                                                                                                                                     |
+| 24  | `focus_irm_score`           | Out-of-focus descriptor of the IRM frame: area occupied by structure more than 5 σ above the local background, in pixels per 10 000. **Advisory** — see `focus_qc.csv`                                                                                                                                                                                                                |
+| 25  | `focus_tirf_score`          | The same for the TIRF frame (frame 0 of a time series)                                                                                                                                                                                                                                                                                                                                |
+| 26  | `focus_flagged`             | `1` if either channel scored below its threshold, `0` if not, blank if nothing was measured. Nothing is excluded on it                                                                                                                                                                                                                                                                |
+| 27  | `focus_reason`              | `ok`, or `;`-joined `oof:` / `unscoreable:` / `out_of_calibration:<channel>` tokens                                                                                                                                                                                                                                                                                                   |
+| 28  | `tirf_frame`                | 0-based TIRF frame this row was measured on. Always `0` for a recording with one TIRF frame                                                                                                                                                                                                                                                                                           |
+| 29  | `tirf_frames`               | How many TIRF frames the position has. `1` for every run before 2026-10-07                                                                                                                                                                                                                                                                                                            |
+| 30  | `tirf_frame_time_s`         | Seconds from the position's first TIRF frame to this one, from the ND2's own timestamps, looked up in the file's own loop order. Blank when the file does not say, or when its loops do not account for every frame. Before 2026-12-02 a multi-position recording whose time loop runs outside its position loop read the next position's clock (2.376 s where the truth is 16.939 s) |
+| 31  | `segmentation_source_file`  | The file that was **segmented** (IRM). `source_file` (16) is the file the intensities were read from; the two differ only for a well recorded as one file per channel                                                                                                                                                                                                                 |
+| 32  | `segmentation_model`        | The checkpoint that drew this row. Counts and lengths from different models are not comparable                                                                                                                                                                                                                                                                                        |
+| 33  | `decoder`                   | `lh`, or `instance_a_fallback` on a position past the L+H arc limit (a very dense field), whose curves come from a decoder the model was not measured with                                                                                                                                                                                                                            |
+| 34  | `readout_channel`           | Recorded name of the channel the intensities (7–13, 18, 19) were read from, e.g. `TIRF 488`. Since 2026-12-02                                                                                                                                                                                                                                                                         |
+| 35  | `solution_channel`          | Recorded name of the channel `solution_intensity_median` (4) was read from                                                                                                                                                                                                                                                                                                            |
+| 36  | `solution_source_file`      | The file that solution channel came from. Differs from `source_file` (16) only for a well recorded as one file per channel                                                                                                                                                                                                                                                            |
 
 **With a TIRF time series the table is one row per microtubule _per frame_.**
-Columns 1–6, 14–17, 20–27, 32 and 33 describe the microtubule or its position and
+Columns 1–6, 14–17, 20–27 and 31–36 describe the microtubule or its position and
 repeat unchanged across its rows; the intensities (7–13, 18, 19) are per
 frame. To get the one-row-per-microtubule table of earlier runs, keep the rows
 where `tirf_frame` is `0`. The alignment (20–23) and focus (24–27) diagnostics
@@ -260,15 +308,18 @@ export uses (`backend/segmentation/models/mt_measure.py`). See
 
 ## Troubleshooting
 
-| Symptom                                             | Cause and fix                                                                                             |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| "No .nd2 files found"                               | The folder contained no `.nd2`. Nested folders are fine — check the extension.                            |
-| Run named `essays_2026-08-28`                       | The browser gave no folder name (a loose file, or a drag the OS did not describe). Cosmetic only.         |
-| Job stuck at 99 %                                   | Expected. Progress is capped until the ZIP is written.                                                    |
-| Badge says **CPU (GPU unavailable)**                | The worker container lost its GPU. Report it — it is not a normal state.                                  |
-| Completed, but wells are missing from `results.csv` | Read the amber message and `failures.csv`. Retry with **Run again**.                                      |
-| `Download` gives 403                                | The 10-minute token expired. Click Download again.                                                        |
-| Job failed with "Worker stopped reporting"          | The row did not advance for an hour. The essays service most likely restarted mid-run; use **Run again**. |
+| Symptom                                                      | Cause and fix                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "No .nd2 files found"                                        | The folder contained no `.nd2`. Nested folders are fine — check the extension.                                                                                                                                                                                                                                            |
+| Run named `essays_2026-08-28`                                | The browser gave no folder name (a loose file, or a drag the OS did not describe). Cosmetic only.                                                                                                                                                                                                                         |
+| Job stuck at 99 %                                            | Expected. Progress is capped until the ZIP is written.                                                                                                                                                                                                                                                                    |
+| Badge says **CPU (GPU unavailable)**                         | The worker container lost its GPU. Report it — it is not a normal state.                                                                                                                                                                                                                                                  |
+| Completed, but wells are missing from `results.csv`          | Read the amber message and `failures.csv`. Retry with **Run again**.                                                                                                                                                                                                                                                      |
+| `Download` gives 403                                         | The 10-minute token expired. Click Download again.                                                                                                                                                                                                                                                                        |
+| Job failed with "Worker stopped reporting"                   | The row did not change for an hour, and the worker no longer holds the job: it answered `unknown` (it restarted and lost its in-memory queue) or did not answer within 5 s. A job that is merely waiting behind another run is not failed. The inputs are still stored; use **Run again**.                                |
+| Completed, but "… was recorded but not measured"             | The well recorded a channel none of the three roles read, typically a second fluorescence channel (`TIRF 640` beside `TIRF 488`: only the first `tirf` match is measured). Nothing is lost: the uploaded files are kept until you delete the run. `readout_channel` in `results.csv` names the channel that was measured. |
+| Failed: "The run finished without producing results.csv …"   | The worker reported success but the output folder held no `results.csv` (it was emptied or removed under the run), so nothing was packaged; an empty archive would have replaced a good one. The uploaded files are still stored; use **Run again**.                                                                      |
+| "… files selected, but at most 1152 can be uploaded at once" | The folder has more `.nd2` files than one upload takes. Upload it in parts.                                                                                                                                                                                                                                               |
 
 ## Related
 

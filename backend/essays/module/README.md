@@ -62,6 +62,8 @@ earlier runs):
 | `bg_median_intensity` | median TIRF intensity over the background ring (robust to bright spots) |
 | `bg_sum_intensity` | summed TIRF intensity over the background ring |
 | `net_mean_intensity` | `mt_mean_intensity − bg_mean_intensity` (background-subtracted signal) |
+| `mt_median_intensity` | median TIRF intensity over the MT band (ImageJ's histogram tie rule) |
+| `signal_minus_background` | `mt_mean_intensity − bg_median_intensity`, the platform's standard readout |
 | `n_px_mt`, `n_px_bg` | number of pixels in the band / ring |
 | `source_file` | originating `.nd2` file name |
 | `acquired_at` | when the well was recorded, **ISO-8601 UTC** (e.g. `2026-05-19T21:48:02Z`) — read from the ND2 itself, so it identifies the run no matter how the folder is named |
@@ -76,6 +78,8 @@ earlier runs):
 | `segmentation_model`, `decoder` | which checkpoint drew this row, and with which decoder: `lh`, or `instance_a_fallback` on a position past the L+H arc limit (a very dense field). Counts and lengths from different models are not comparable |
 | `tirf_frame_time_s` | seconds from the position's first TIRF frame to this one, from the ND2's timestamps; blank when the file does not say |
 | `segmentation_source_file` | the file that was **segmented** (IRM). `source_file` is the file the intensities were read from; they differ only for a well recorded as one file per channel |
+| `readout_channel` | recorded name of the channel the intensities were read from (e.g. `TIRF 488`) |
+| `solution_channel`, `solution_source_file` | recorded name of the solution channel `solution_intensity_median` was read from, and the file it came from |
 
 `irm_tirf_dy` / `irm_tirf_dx` are blank whenever `irm_tirf_reason` is not `ok`:
 a refused estimate has no offset, and writing `0, 0` there would be
@@ -281,9 +285,8 @@ python evaluate.py --data /data/WellD04_....nd2 --out results/
 # fast smoke run: first well only, no overlay images
 python evaluate.py --data /data/wells --limit-wells 1 --no-overlays
 
-# custom band / background geometry and a higher detection threshold
-python evaluate.py --data /data/wells --mt-width 5 --bg-gap 1 --bg-width 5 \
-    --threshold 0.6
+# custom band / background geometry (a 7 px band, ring out to 3 x 7 = 21 px)
+python evaluate.py --data /data/wells --mt-width 7 --bg-margin 3
 
 # force CPU (default on Mac); 'cuda' uses the GPU if available
 python evaluate.py --data /data/wells --device cpu
@@ -302,10 +305,9 @@ keeps its partial results.
 | `--out` | `results` | Output directory (`results.csv`, `overlays/`, `annotations/`). |
 | `--weights` | auto-detected (see §4) | Checkpoint path. |
 | `--device` | `auto` | `auto` = CUDA if present else CPU. Also `cpu` / `cuda` / `mps`. |
-| `--threshold` | `0.5` | Seed-probability threshold of the segmentation model. Higher = stricter (fewer, more confident MTs). |
-| `--mt-width` | `5` | Width of the on-MT band across the centerline (px). |
-| `--bg-gap` | `1` | Gap between the MT band and the background ring (px). |
-| `--bg-width` | `5` | Width of the background ring (px). |
+| `--threshold` | the model's own (`0.995` for V16, `params_v16.json`) | Foreground-probability cut of the segmentation model. The generic 0.5 other models use would flood the instancer. |
+| `--mt-width` | `5` | Width of the on-MT band across the centerline (px); the ImageJ line-ROI stroke width. |
+| `--bg-margin` | `2.0` | Reach of the background ring as a multiple of `--mt-width` (2.0 = out to 10 px for a 5 px band). The ring excludes every microtubule's band. Replaced `--bg-gap` / `--bg-width` on 2026-08-13. |
 | `--irm-name` | `irm` | Substring identifying the IRM channel — the one that gets **segmented**. |
 | `--tirf-name` | `tirf` | Substring identifying the TIRF channel — the one that gets **measured**. |
 | `--solution-name` | `insol,in sol,solution` | Comma-separated substrings identifying the solution channel. |
@@ -328,13 +330,22 @@ keeps its partial results.
   carried by exactly one of them — two IRM files for one well is reported as
   a failed well, not guessed at. They must show the same positions: the same
   count, the same frame size as IRM for TIRF, and stage coordinates within
-  5 µm (a field here is ~110 µm wide). Two **complete** files with the same
-  well id are two wells, as before.
+  5 µm (a field here is ~110 µm wide). A well where one file has a stage loop
+  and another has none is refused as well: nothing then shows the fields are
+  the same (of 73 real files, all 3 multi-position ones carry a stage loop and
+  none of the 70 single-position ones does). Two **complete** files with the
+  same well id are two wells, as before.
 * The TIRF channel may carry a **time axis**. Each position is segmented once
   (IRM) and measured on every TIRF frame, one row per microtubule per frame
   (`tirf_frame`, `tirf_frames`, `tirf_frame_time_s`). A time axis in IRM or in
   the solution channel has no defined meaning yet: the first frame is used,
   with a warning.
+* `tirf_frame_time_s` looks each (position, time point) up through the file's
+  own loop order (`ND2File.loop_indices`). Assuming position-outer read the
+  next position's clock in a file whose time loop runs outside its position
+  loop: a real recording gave 0 / 2.376 / 4.804 s for position 0, where the
+  truth is 0 / 16.939 / 37.624 s. A file whose loops do not account for every
+  frame gets blank times rather than guessed ones.
 * A well holds **several positions** (fields of view) and **three channels**,
   all three of which are required. Channels are matched **by name**, not by
   order, so acquisition-order changes don't matter. By default it looks for:
@@ -343,7 +354,12 @@ keeps its partial results.
     background intensities are **measured**,
   * the **solution** channel — name contains `InSol` / `in sol` / `solution`.
   Override with `--irm-name` / `--tirf-name` / `--solution-name` if your channels
-  are named differently.
+  are named differently. Each role takes the **first** channel that matches,
+  so a TIRF file holding `TIRF 488` and `TIRF 640` is measured on the one
+  recorded first.
+  A recorded channel that no role read is never dropped silently: the run
+  prints it as a notice (§8), once per run, and the app keeps the uploaded
+  files until the run is deleted.
 * Pixel calibration is read from the ND2 (used for `length_um`); if it's
   missing, `length_um` is left blank and `length_px` is still reported.
 * The acquisition timestamp is read from the ND2 and reported as `acquired_at`.
@@ -401,7 +417,21 @@ results/
     └── ...
 ```
 
-Example `results.csv` rows:
+**Notices on stdout.** Besides the files, the run prints what a reader of the
+tables should know as one line per notice, for the app's job runner to put on
+the job's card:
+
+```
+[notice] {"code":"unmeasured","level":"warn","params":{"by":"rule","channel":"TIRF 640"}}
+```
+
+The JSON is ASCII-escaped with sorted keys (`mt_pipeline/notices.py`, the one
+Python copy of the notice codes), so a channel named with `µ` survives any
+locale. `unmeasured` names a recorded channel no role read; it is printed once
+per run, after the first well that shows it.
+
+Example `results.csv` rows (columns 1–27 of a run from August 2026; the later
+columns are listed in §1):
 
 ```csv
 well_id,position,mt_id,solution_intensity_median,length_px,length_um,mt_mean_intensity,mt_std_intensity,mt_sum_intensity,bg_mean_intensity,bg_median_intensity,bg_sum_intensity,net_mean_intensity,n_px_mt,n_px_bg,source_file,acquired_at,mt_median_intensity,signal_minus_background,irm_tirf_dy,irm_tirf_dx,irm_tirf_quality,irm_tirf_reason,focus_irm_score,focus_tirf_score,focus_flagged,focus_reason
@@ -461,22 +491,17 @@ microtubules bleeding into the channel.
 **Microtubule length.** The arc length of the model's centerline polyline
 (sum of segment lengths), in pixels and — using the ND2 calibration — microns.
 
-**On-MT band vs. background ring.** The centerline is rasterised and dilated to
-a fixed width to form the **MT band**; a strip *around* it (but outside it, and
-outside every other MT) forms the **background ring**:
+**On-MT band vs. background ring.** Both come from the shared measurement in
+`backend/segmentation/models/mt_measure.py`, the same code the project export
+uses:
 
-```
-   ...background ring...  gap  [====== MT band ======]  gap  ...background ring...
-        (--bg-width)    (--bg-gap)   (--mt-width)     (--bg-gap)    (--bg-width)
-         5 px            1 px          5 px            1 px          5 px
-```
-
-* The **MT band** (`--mt-width`, default **5** px) is the set of pixels counted
-  as "on the microtubule".
-* The **background ring** is every pixel within `--bg-gap + --bg-width` of *this*
-  microtubule but **not** within `--bg-gap` of *any* microtubule band. The gap
-  (default **1** px) drops point-spread-function bleed of the signal; excluding
-  *all* bands stops a neighbouring filament from inflating the background.
+* The **MT band** (`--mt-width`, default **5** px) is ImageJ's
+  `Roi.convertLineToArea` region for a line ROI of that stroke width, with butt
+  caps: the pixels ImageJ measures for the exported line ROI.
+* The **background ring** is every pixel within `--bg-margin × --mt-width`
+  (default 2.0 × 5 = **10** px) of *this* microtubule's band, minus the band of
+  **every** microtubule in the frame, so a neighbouring filament is never
+  counted as background.
 
 The image below shows the bands (red) and background rings (blue) on a real
 crowded field — note the rings never cross onto a neighbouring filament:
@@ -531,6 +556,8 @@ core normally is free.
 | `no .nd2 files found` | Check `--data`; the folder is searched recursively for `*.nd2`. |
 | `no channel matching ('irm',)` | The well has no IRM channel under that name — pass `--irm-name <substring>`. Segmentation needs IRM; the well is skipped rather than segmented on another channel. |
 | `no channel matching ('tirf',)` | Your TIRF channel is named differently — pass `--tirf-name <substring>` (likewise `--solution-name`). |
+| `[notice] {"code":"unmeasured",…,"channel":"TIRF 640"}` | The well recorded a channel no role read (each role takes the first match). Nothing failed; rerun with `--tirf-name "tirf 640"` to measure that channel. |
+| `… records no stage positions but … records N: the files cannot be shown to hold the same fields of view` | The files of one well disagree on whether they carry a stage loop, so their positions cannot be paired. The well is reported as a failure. |
 | `--irm-name and --tirf-name both resolve to channel ...` | Both roles landed on one channel, so segmentation and readout use the same image. Intentional only if you know your recording has a single usable channel. |
 | `weights_only` load warning on startup | Expected; the checkpoint embeds a small config object and the loader falls back safely. Set `ALLOW_UNSAFE_WEIGHTS=0` to refuse. |
 | Very slow on a Mac | Expected for a 140M-parameter network tiled over a large frame on CPU. Use a CUDA GPU for the full batch, or run overnight. |
@@ -549,12 +576,13 @@ self-contained; the backbone is rebuilt offline from the bundled config.
 **Does it need a GPU?** No, but a GPU is ~10× faster. CPU works fine for a few
 wells or an overnight batch.
 
-**Can I change the band / background widths?** Yes — `--mt-width`, `--bg-gap`,
-`--bg-width` (all in pixels). The defaults are 5 / 1 / 5.
+**Can I change the band / background widths?** Yes — `--mt-width` (pixels,
+default 5) and `--bg-margin` (a multiple of the width, default 2.0). Numbers
+measured with other values are not comparable with the defaults.
 
-**It found too few / too many microtubules.** Tune `--threshold` (default 0.5):
-higher finds fewer, more confident MTs; lower finds more (and more noise).
-Inspect `overlays/` to judge.
+**It found too few / too many microtubules.** `--threshold` overrides the
+model's own cut (0.995 for V16): higher finds fewer, more confident MTs; lower
+finds more (and more noise). Inspect `overlays/` to judge.
 
 **Can I segment a single image (not a well recording)?** Yes — `infer.py`
 handles one frame at a time and writes centerlines as JSON; see

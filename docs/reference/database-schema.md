@@ -149,8 +149,16 @@ One row per [Automated Essays](../guides/automated-essays.md) run.
 `cuda`, `cpu`, `cpu-degraded` or `cpu-busy`. `inputKey` and `outputKey` are
 storage keys; `resultZipKey` is set once the archive exists.
 
-Note that a **partial** run is stored as `completed` **with** an `error` — which
-is why the retention sweep keys on "did it finish cleanly", not on the status.
+Note that a **partial** run is stored as `completed` **with** an `error`.
+`error` can also hold an i18n key the page translates
+(`automatedEssays.error.emptyOutput`: the run left no `results.csv`).
+
+Input retention has **no column**. Every finished run's `input/` is kept for
+`ESSAYS_INPUT_RETENTION_DAYS` (default 30) counted from `completedAt`, or from
+`updatedAt` for a failed run that has none, and never while the worker's
+marker file `KEEP_INPUT.json` sits in the job folder (a recorded channel was
+not measured). The run's notices are likewise not stored here: they live in
+the job folder's `status.json` and reach the API through `toJobDto`.
 
 ### `ExportLog` → `export_logs`
 

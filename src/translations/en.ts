@@ -2311,7 +2311,7 @@ export default {
       },
       results: 'What you get back',
       resultsList: {
-        csv: 'results.csv — one row per microtubule, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame)',
+        csv: 'results.csv — one row per microtubule, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame). The last three columns name the channel the intensities were read from, the solution channel and its file',
         failures:
           'failures.csv — every well or position that could not be produced, and why. It is always written, even when empty',
         focus:
@@ -2329,7 +2329,7 @@ export default {
         'The model was trained on IRM, so the filaments are traced there and the fluorescence channel is only read along those traces. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding all three channels, or one file per channel — those are paired by the well name in the file names.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
-        'Input files are removed once a run finishes cleanly, and kept for a week if it did not — which is exactly the run you may want to repeat. The result stays until you delete the job.',
+        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run that left a recorded channel unmeasured keeps them until you delete the run. The result stays until you delete the job.',
     },
 
     // Segmenter

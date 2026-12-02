@@ -376,15 +376,32 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 
 ## Automated Essays
 
-| Method | Path                                     | Purpose                                                                           |
-| ------ | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 512, 100 GB each) plus `folderName` |
-| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                    |
-| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                               |
-| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                 |
-| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                    |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                  |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete the job, its files and its ZIP                                             |
+| Method | Path                                     | Purpose                                                                            |
+| ------ | ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 1152, 100 GB each) plus `folderName` |
+| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                     |
+| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                |
+| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                  |
+| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                     |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                   |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete the job, its files and its ZIP                                              |
+
+- **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
+  and `src/types/essays.ts`) is answered `400`
+  `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
+  The page checks the count before it sends anything.
+- **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
+  field by field by `toJobDto`. Its 15 keys: `id`, `name`, `status`,
+  `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
+  `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`.
+  `userId`, `inputKey` and `outputKey` are never sent.
+- `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
+  from the worker's `status.json`; it is empty while a run is queued or running.
+  `keepInput` is `true` while `KEEP_INPUT.json` exists, i.e. the run left a
+  recorded channel unmeasured and its input does not expire.
+- `error` may be an i18n key starting with `automatedEssays.error.`
+  (`automatedEssays.error.emptyOutput`); the page translates it. Every other
+  value is English text.
 
 See [Automated Essays](../guides/automated-essays.md).
 

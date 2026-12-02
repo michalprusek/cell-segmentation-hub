@@ -2324,7 +2324,7 @@ export default {
       },
       results: 'Ce que vous recevez',
       resultsList: {
-        csv: 'results.csv — une ligne par microtubule, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame)',
+        csv: 'results.csv — une ligne par microtubule, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame). Les trois dernières colonnes indiquent le canal sur lequel les intensités ont été lues, le canal de la solution et son fichier',
         failures:
           'failures.csv — chaque puits ou position qui n’a pas pu être produit, et pourquoi. Il est toujours écrit, même vide',
         focus:
@@ -2342,7 +2342,7 @@ export default {
         'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et le canal de fluorescence n’est lu que le long de ces tracés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant les trois canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
-        'Les fichiers d’entrée sont supprimés dès qu’une exécution se termine proprement, et conservés une semaine dans le cas contraire — c’est précisément l’exécution que vous voudrez peut-être refaire. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
+        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution qui a laissé un canal enregistré sans mesure les conserve jusqu’à ce que vous supprimiez l’exécution. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
     },
 
     // Segmenter

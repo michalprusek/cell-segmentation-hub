@@ -366,6 +366,40 @@ the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).
 
+`/health`'s `queued` counts jobs **waiting**, not the one running; `/status`
+answers from memory, so a restarted worker says `{"state": "unknown"}` about a
+job it lost. The backend's watchdog relies on that: it fails a job idle for an
+hour only when `/status` does not say `queued`, `waiting_gpu` or `running`.
+
+**Notices.** `evaluate.py` prints one line per notice,
+`[notice] {"code":…,"level":…,"params":{…}}`, the JSON ASCII-escaped with sorted
+keys (`notice_line` in `module/mt_pipeline/notices.py`, the one Python copy of
+the codes). The worker matches `^\[notice\] (\{.*\})\s*$`, checks the object
+against that same file, and stores it in `status.json` `notices`, in print
+order. A line that does not parse, or names an unknown code, goes to the
+error tail as a `[warn]` and never stops the job. The subprocess's output is
+decoded as UTF-8 with undecodable bytes replaced (and `PYTHONIOENCODING=utf-8`
+is set for it), so a channel named `TIRF 488 µ` cannot end the read loop.
+Today one code is emitted, `unmeasured` (`{channel, by: "rule"}`), once per
+channel per run.
+
+**`KEEP_INPUT.json`** sits beside `status.json` and the backend never deletes a
+job's `input/` while it exists. At the end of every run the worker decides it
+**before** the terminal `status.json` write, so the backend never reads a
+finished state before the marker is settled:
+
+| Run ended with                                                         | Marker                                                                                                 |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| any `unmeasured` notice                                                | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename) |
+| exit 0, no failed well, no `unmeasured` notice                         | deleted                                                                                                |
+| exit 1 or 2, a partial run, a missing input folder, a worker exception | left as it was: none of these proves the channels were measured                                        |
+
+`status.json` carries `keepInput` (whether the marker exists afterwards) and
+`notices`. `POST /process` resets `notices`, `questions`, `readouts`,
+`planMismatch` to `[]`, `keepInput` to `false` and `failures` to `0` when it
+queues a job, because `status.json` is merged into, and a rerun would
+otherwise show the previous run's notices until it finished.
+
 ## Related
 
 - [ML service architecture](../architecture/ml-service.md)
