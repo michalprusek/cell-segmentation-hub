@@ -76,6 +76,9 @@ export interface KymographEditorHeaderProps {
   onRevert(): void;
   canRedetect: boolean;
   onRedetect(): void;
+  /** The Revert or Re-detect confirm opened (true) or closed (false). The
+   *  page's shortcuts must not act on the working set behind it. */
+  onConfirmOpenChange?: (open: boolean) => void;
   onBackToProject(): void;
   onOpenVideoEditor(): void;
   /** Undefined: there is no microtubule before (after) this one. */
@@ -166,6 +169,7 @@ export function KymographEditorHeader({
   onRevert,
   canRedetect,
   onRedetect,
+  onConfirmOpenChange,
   onBackToProject,
   onOpenVideoEditor,
   onPrevTrack,
@@ -178,6 +182,10 @@ export function KymographEditorHeader({
   const { t } = useLanguage();
   const ids = useId();
   const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const showConfirm = (c: Confirming | null) => {
+    setConfirming(c);
+    onConfirmOpenChange?.(c !== null);
+  };
   const readOnly = saveState === 'readOnly';
   const label = (key: string) => String(t(key));
   const channelName = (c: KymoChannelDto) => c.displayName || c.name;
@@ -291,7 +299,7 @@ export function KymographEditorHeader({
             // A second change carrying the version the first is replacing
             // would be refused as a conflict with the user's own change.
             disabled={saveState === 'saving'}
-            onClick={() => setConfirming('revert')}
+            onClick={() => showConfirm('revert')}
           >
             <RotateCcw className="mr-1 h-4 w-4" aria-hidden />
             {t(`${H}.revert`)}
@@ -425,7 +433,7 @@ export function KymographEditorHeader({
             size="sm"
             className="h-8"
             disabled={readOnly || !canRedetect}
-            onClick={() => setConfirming('redetect')}
+            onClick={() => showConfirm('redetect')}
           >
             <Wand2 className="mr-1 h-4 w-4" aria-hidden />
             {t(`${H}.redetect`)}
@@ -477,7 +485,7 @@ export function KymographEditorHeader({
       <AlertDialog
         open={confirming !== null}
         onOpenChange={open => {
-          if (!open) setConfirming(null);
+          if (!open) showConfirm(null);
         }}
       >
         <AlertDialogContent>
@@ -494,7 +502,10 @@ export function KymographEditorHeader({
                 <AlertDialogAction
                   onClick={() => {
                     const asked = confirming;
-                    setConfirming(null);
+                    // Radix closes through onOpenChange(false) after this
+                    // too; closing here first tells the page before the
+                    // handler runs.
+                    showConfirm(null);
                     if (asked === 'revert') onRevert();
                     else onRedetect();
                   }}

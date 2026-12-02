@@ -213,6 +213,8 @@ export default function KymographEditor() {
     row: number;
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  // The header's Revert / Re-detect confirm.
+  const [headerConfirmOpen, setHeaderConfirmOpen] = useState(false);
 
   // ---- What is open: the MT (or untracked polyline) and the channel ----
   const channel =
@@ -677,7 +679,8 @@ export default function KymographEditor() {
 
   // ---- Shortcuts ----
   const present = editor.present;
-  const dialogOpen = guard.dialog.open || conflict !== null || helpOpen;
+  const dialogOpen =
+    guard.dialog.open || conflict !== null || helpOpen || headerConfirmOpen;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => setTool('select'),
     toolDraw: () => setTool('draw'),
@@ -878,6 +881,7 @@ export default function KymographEditor() {
         onRevert={() => undefined}
         canRedetect={false}
         onRedetect={() => undefined}
+        onConfirmOpenChange={setHeaderConfirmOpen}
         onBackToProject={() =>
           request({
             kind: 'route',

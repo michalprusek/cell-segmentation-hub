@@ -194,6 +194,32 @@ describe('KymographEditorHeader', () => {
     }
   );
 
+  it('tells the page while a confirm is open, so that its shortcuts can stay off', () => {
+    const onConfirmOpenChange = vi.fn();
+    const p = props({ onConfirmOpenChange });
+    render(<KymographEditorHeader {...p} />);
+    expect(onConfirmOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.click(button('Revert to automatic'));
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Cancel',
+      })
+    );
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(button('Re-detect'));
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Re-detect',
+      })
+    );
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(false);
+    expect(p.onRedetect).toHaveBeenCalledTimes(1);
+  });
+
   it('the tool buttons choose a tool and show the active one', () => {
     const p = props({ tool: 'split' });
     render(<KymographEditorHeader {...p} />);
