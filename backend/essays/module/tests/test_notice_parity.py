@@ -46,6 +46,17 @@ def test_a_bad_notice_is_refused(bad):
         Notice(**(dict(code="unmeasured", level="warn", params={"channel": "TIRF 640", "by": "rule"}) | bad))
 
 
+def test_a_notice_without_params_is_a_value_error_that_names_them():
+    with pytest.raises(ValueError, match="needs 'params'"):
+        Notice.from_json({"code": "unmeasured", "level": "warn"})
+
+
+@pytest.mark.parametrize("bad", [["unmeasured", "warn", {}], "unmeasured", None])
+def test_a_notice_that_is_not_an_object_is_a_value_error(bad):
+    with pytest.raises(ValueError, match="JSON object"):
+        Notice.from_json(bad)
+
+
 def test_json_line_uses_the_same_encoding():
     assert json_line("readouts", {"b": 1, "a": "x"}) == '[readouts] {"a":"x","b":1}'
 
