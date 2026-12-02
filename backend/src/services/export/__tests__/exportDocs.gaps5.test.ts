@@ -142,11 +142,23 @@ describe('generateReadme', () => {
   });
 
   it('lists neither when the kymograph stage is off or the project is not microtubules', () => {
+    // A spheroid project with the whole stage asked for, in both modes: only
+    // the project type can keep the line out.
+    const spheroid = (mode: string) =>
+      generateReadme({ ...makeProject(), type: 'spheroid' } as never, {
+        mtKymographs: {
+          enabled: true,
+          mode,
+          includeVelocityMetrics: true,
+          includeSegmentedImages: true,
+        },
+      } as ExportOptions);
     for (const r of [
       mt({ enabled: false }),
-      generateReadme({ ...makeProject(), type: 'spheroid' } as never, {
-        mtKymographs: { enabled: true, mode: 'kymograph' },
-      } as ExportOptions),
+      spheroid('kymograph'),
+      spheroid('profiles'),
+      // Kymograph mode with both outputs unticked writes no folder at all.
+      mt({ includeVelocityMetrics: false, includeSegmentedImages: false }),
     ]) {
       expect(r).not.toContain('* kymographs/');
       expect(r).not.toContain('* profiles/');
