@@ -523,6 +523,21 @@ describe('sweepExpiredInputs', () => {
 });
 
 describe('deleteJob', () => {
+  it.each(['queued', 'running'])(
+    'refuses a %s run: the worker would write its folder back with no row to own it',
+    async (status) => {
+      const id = `f-${status}`;
+      const dir = await makeJob(id, {});
+      prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status });
+      expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+        ok: false,
+        reason: 'in_flight',
+      });
+      expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+      expect(prisma.essayJob.delete).not.toHaveBeenCalled();
+    }
+  );
+
   it('removes the result zip by job id, also when a rerun detached it', async () => {
     // A rerun clears resultZipKey before it runs; one that then fails leaves
     // the earlier zip on disk with no row pointing at it, and storage GC never

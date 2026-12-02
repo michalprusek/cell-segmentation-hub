@@ -402,3 +402,30 @@ describe('AutomatedEssays measured channels on the card', () => {
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
   });
 });
+
+describe('AutomatedEssays delete', () => {
+  it('offers no delete on a run the worker still holds', async () => {
+    // Deleting it removed the folder and the row while the worker went on
+    // writing status.json, overlays and KEEP_INPUT.json into a folder it
+    // created again, which no row owned and nothing ever removed.
+    mockListEssayJobs.mockResolvedValue([
+      job({ id: 'q', status: 'queued', completedAt: null, resultZipKey: null }),
+      job({
+        id: 'r',
+        status: 'running',
+        completedAt: null,
+        resultZipKey: null,
+      }),
+      job({ id: 'c' }),
+    ]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await screen.findAllByText('20260601_201313_389');
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+  });
+});

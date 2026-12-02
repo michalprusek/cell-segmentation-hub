@@ -35,6 +35,7 @@ vi.mock('../../../utils/logger', () => ({
 }));
 // Stub the service so constructing the controller doesn't spin up axios/timers.
 const resolveDownload = vi.fn();
+const deleteJob = vi.fn();
 vi.mock('../../../services/essaysService', () => ({
   EssaysService: {
     getInstance: () => ({
@@ -42,7 +43,7 @@ vi.mock('../../../services/essaysService', () => ({
       submitJob: vi.fn(),
       listJobs: vi.fn(),
       getJob: vi.fn(),
-      deleteJob: vi.fn(),
+      deleteJob,
     }),
   },
 }));
@@ -51,6 +52,7 @@ vi.mock('../../../utils/response', () => ({
     unauthorized: vi.fn(),
     notFound: vi.fn(),
     badRequest: vi.fn(),
+    conflict: vi.fn(),
     internalError: vi.fn(),
   },
 }));
@@ -128,6 +130,39 @@ describe('parseOptions (evaluate.py option whitelist)', () => {
       irmName: 'reflect',
     });
     expect(parseOptions('{"irmName":42}')).toEqual({});
+  });
+});
+
+describe('EssaysController.deleteJob', () => {
+  const controller = new EssaysController();
+  const req = { user: { id: USER }, params: { jobId: JOB } } as never;
+  const mockRes = () => ({ json: vi.fn() }) as never as { json: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('refuses a run in flight with 409: the worker would write its folder back', async () => {
+    deleteJob.mockResolvedValue({ ok: false, reason: 'in_flight' });
+    const res = mockRes();
+    await controller.deleteJob(req, res as never);
+    expect(deleteJob).toHaveBeenCalledWith(USER, JOB);
+    expect(ResponseHelper.conflict).toHaveBeenCalledWith(
+      res,
+      expect.stringContaining('finished'),
+      expect.any(String),
+      'ESSAYS_STATE_CONFLICT'
+    );
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a run that is not there and success for one deleted', async () => {
+    deleteJob.mockResolvedValueOnce({ ok: false, reason: 'not_found' });
+    await controller.deleteJob(req, mockRes() as never);
+    expect(ResponseHelper.notFound).toHaveBeenCalled();
+    deleteJob.mockResolvedValueOnce({ ok: true });
+    const res = mockRes();
+    await controller.deleteJob(req, res as never);
+    expect(res.json).toHaveBeenCalledWith({ success: true });
+    expect(ResponseHelper.conflict).not.toHaveBeenCalled();
   });
 });
 

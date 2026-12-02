@@ -935,10 +935,23 @@ export class EssaysService {
     return this.jobDto(job);
   }
 
-  async deleteJob(userId: string, jobId: string): Promise<boolean> {
+  /**
+   * Delete a finished job: its folder, its result zip and its row. A job the
+   * worker may still hold (queued or running) is refused. The worker has no
+   * cancel, and every status line it writes creates the folder again, so a
+   * delete then left status.json, overlays and KEEP_INPUT.json in a folder no
+   * row owned, which the sweep never visits.
+   */
+  async deleteJob(
+    userId: string,
+    jobId: string
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
     const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
     if (!job) {
-      return false;
+      return { ok: false, reason: 'not_found' };
+    }
+    if (job.status === 'queued' || job.status === 'running') {
+      return { ok: false, reason: 'in_flight' };
     }
     // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
     // user deleting the run is what removes them. Addressed from the row, for
@@ -958,7 +971,7 @@ export class EssaysService {
       }
     }
     await prisma.essayJob.delete({ where: { id: jobId } });
-    return true;
+    return { ok: true };
   }
 
   /** Resolve a completed job's zip for download, with a path-traversal guard. */

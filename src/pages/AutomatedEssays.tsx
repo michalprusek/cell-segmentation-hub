@@ -329,15 +329,21 @@ const AutomatedEssays: React.FC = () => {
                         {t('automatedEssays.rerun')}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(job.id)}
-                      aria-label={String(t('automatedEssays.delete'))}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {/* Not while the worker may hold the run: it has no
+                        cancel, and its next status line would recreate the
+                        folder with no row to own it. The server refuses too. */}
+                    {(job.status === 'completed' ||
+                      job.status === 'failed') && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={deleteMutation.isPending}
+                        onClick={() => deleteMutation.mutate(job.id)}
+                        aria-label={String(t('automatedEssays.delete'))}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </Card>
