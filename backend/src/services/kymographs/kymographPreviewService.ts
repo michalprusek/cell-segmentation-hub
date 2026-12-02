@@ -4,18 +4,19 @@
  *
  * ONE job runs at a time in the whole process, first come first served, and a
  * (container, channel) that is already queued or running is not queued again.
- * One exception: a request that arrives while its key runs and needs a file
- * that job never planned (an MT edited, or a trackId re-minted, after the job
- * read the track index) queues the key once more when that job ends. Without
- * it nothing would render the new version, and that job's event, naming the
- * old version's URL, would put the old thumbnail back on a list that had
- * already fetched the new one. The extra job recomputes what is missing, so
- * it calls the ML only for what is still missing.
  * The ML service renders kymographs on a one-worker executor
  * (`_KYMOGRAPH_EXECUTOR` in `tracker_kymograph.py`), and every batch a job
  * sends goes through the kymograph ML gate as 'background'
  * (`kymographMlGate.ts`), so an editor request waits at most for the one
  * chunk already in flight, never for a whole job.
+ *
+ * One exception to the de-duplication: a request that arrives while its key
+ * runs and needs a file that job never planned (an MT edited, a trackId
+ * re-minted or the container row changed after the job read the index)
+ * queues the key once more when that job ends. Without it nothing would
+ * render the new version, and that job's event, naming the old version's URL,
+ * would put the old thumbnail back on a list that had already fetched the new
+ * one. The extra job recomputes what is missing, so the ML sees only that.
  *
  * A job reads the track index BEFORE the frames' rows. The file is named
  * after the index's geometry, so pixels read afterwards are at least as new
