@@ -21,7 +21,8 @@
  *    ordering, discard, cancel, and a failed save holding the dialog open
  *  - Kymographs button, and the requestLeave handle: through the same
  *    prompt; a destination given as a function is asked for only once the
- *    editor really leaves (after "Save and leave" has stored the frame)
+ *    editor really leaves (after "Save and leave" has stored the frame);
+ *    the handle follows the unsaved state of the latest render
  *
  * NOT tested:
  *  - startTransition side-effects — no observable JSDOM output.
@@ -733,6 +734,60 @@ describe('EditorHeader', () => {
       act(() => ref.current!.requestLeave(where));
       expect(where).toHaveBeenCalledTimes(1);
       expect(mockNavigate).toHaveBeenCalledWith('/y');
+    });
+
+    // The editor opens clean and is edited afterwards: a handle that kept
+    // the state it was created with would leave without asking, and the
+    // editor's unmount then drops the edits.
+    it('asks when the edits were made after the header mounted', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn().mockResolvedValue(true);
+      const ref = React.createRef<EditorHeaderHandle>();
+      const { rerender } = render(
+        <EditorHeader ref={ref} {...baseProps} onSave={onSave} />
+      );
+      rerender(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges
+          onSave={onSave}
+        />
+      );
+      act(() => ref.current!.requestLeave('/x'));
+      expect(
+        screen.getByRole('heading', { name: 'Save changes before leaving?' })
+      ).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId('unsaved-changes-discard'));
+      expect(mockNavigate).toHaveBeenCalledWith('/x');
+    });
+
+    it('leaves at once when the edits were saved after the header mounted', () => {
+      const onSave = vi.fn().mockResolvedValue(true);
+      const ref = React.createRef<EditorHeaderHandle>();
+      const { rerender } = render(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges
+          onSave={onSave}
+        />
+      );
+      rerender(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges={false}
+          onSave={onSave}
+        />
+      );
+      act(() => ref.current!.requestLeave('/x'));
+      expect(
+        screen.queryByRole('heading', { name: 'Save changes before leaving?' })
+      ).not.toBeInTheDocument();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/x');
     });
   });
 });
