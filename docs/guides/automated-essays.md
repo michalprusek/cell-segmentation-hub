@@ -57,9 +57,10 @@ measured and a second one was lost.
   optical configuration (only the part after its last colon) and the light
   path (IRM half mirror or LED, or a laser). A laser line in the name more than
   15 nm from the stored excitation is a disagreement too. On 73 real files with
-  152 channels this gives 123 channels a role and leaves 27 without one; it
-  catches the 2 channels called `TIRF 488 AD` that were recorded on the IRM
-  light path, which the channel name alone would have measured as TIRF.
+  152 channels this gives 123 channels a role and leaves 29 without one: 27
+  whose name states no role, and the 2 channels called `TIRF 488 AD` that were
+  recorded on the IRM light path, which the channel name alone would have
+  measured as TIRF.
 - **Exactly one channel is traced.** Two IRM channels, or none, leave the
   roles open.
 - **A channel without a role stops the run** before anything is measured or
@@ -114,9 +115,10 @@ memory, and nginx allows an hour of body transfer — a large folder is slow,
 not rejected.
 
 The **well id** is parsed from each filename with
-`Well[\s_]*([A-Za-z])0*(\d{1,2})`, case-insensitively, and written as a letter
-and two digits: `WellD04_something.nd2`, `WellD4…` and `Well_D04…` all become
-`D04`. Without a match the file stem is used.
+`Well[\s_]*([A-Za-z])0*(\d{1,2})(?!\d)`, case-insensitively, and written as a
+letter and two digits: `WellD04_something.nd2`, `WellD4…` and `Well_D04…` all
+become `D04`. A well number of three or more digits (`WellD100`) is no well id.
+Without a match the file stem is used.
 
 The **run name** is the dragged folder's name. If the browser gives no folder
 information the run is named `essays_YYYY-MM-DD`.
@@ -283,8 +285,9 @@ annotations/<well>_pos<N>.json               polylines, points and lengths
 
 `<KEY>` is the channel's recorded name with every run of other characters
 than letters and digits turned into one `_`: `TIRF 640` gives
-`results_TIRF_640.csv`. A run with one measured channel writes exactly the
-files every earlier run wrote. The second recording of a well recorded twice
+`results_TIRF_640.csv`. A run with one measured channel keeps every file name
+earlier runs used and adds two files, `wells.csv` and `run_settings.json`,
+which every run now writes. The second recording of a well recorded twice
 would be named `<well>_r2_pos<N>`, so it cannot overwrite the first; today
 such a well is not measured at all (see [What it does](#what-it-does)).
 
@@ -298,12 +301,21 @@ one verdict in all of them.
 
 `failures.csv` is written **always**, header-only when nothing failed — a
 header-only file states "nothing was lost"; a missing file cannot. Its columns:
-`well_id`, `position`, `source_file`, `stage` (`read` = an ND2 could not be
-opened, so the whole well is gone; `layout` = the well's files cannot be
-measured as they stand — recorded twice and nobody chose, a part other wells
-have is missing, files that do not fit together; `segment` = one position
-raised), `attempts` (more than 1 means the retry ran and the error outlived
-it), `error_type`, `error_message`.
+`well_id`, `position`, `source_file`, `stage`, `attempts` (more than 1 means
+the retry ran and the error outlived it), `error_type`, `error_message`. The
+stage says when the well was lost, and so where to look:
+
+- `read`: an ND2 could not be opened, or opening the well's files showed that
+  they do not fit together: another frame size, another number of positions,
+  other stage coordinates, or a file that changed after its header was read.
+  The whole well is gone, and `source_file` names every file of it
+  (`;`-joined). So a `read` row may mean files that do not belong together,
+  not a broken file; `error_message` says which.
+- `layout`: the headers alone show that the well cannot be measured as it
+  stands, for example recorded twice and nobody chose, a part other wells
+  have is missing, its kinds of file occur unevenly, or its measured channels
+  hold different numbers of frames.
+- `segment`: one position raised; the well's other positions are measured.
 
 `wells.csv` has one row per recording of every well the run was given,
 measured or not, written before the first well is measured: `well_id`,

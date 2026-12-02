@@ -614,7 +614,11 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
     files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
              folder.add("WellE05_a.nd2", OSError("boom")),
              *[folder.add(f"WellF06_Seq000{i}.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000))
-               for i in (0, 1)]]
+               for i in (0, 1)],
+             # Headers that fit, pixels that do not: only opening the files shows it.
+             folder.add("WellG07_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
+             folder.add("WellG07_ChannelTIRF_488_Seq0001.nd2", FakeND2(["TIRF 488"], base=2000, size=8)),
+             folder.add("WellG07_Channel488_InSol_Seq0002.nd2", FakeND2(["488 InSol"], base=3000))]
     fakes.patch_model(monkeypatch)
     monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
@@ -622,9 +626,14 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
     monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
     assert _run_main(tmp_path, monkeypatch, "--no-json") == 0
     with open(tmp_path / "out" / "failures.csv", newline="") as fh:
-        rows = [(r["well_id"], r["stage"], r["source_file"]) for r in csv.DictReader(fh)]
-    assert rows == [("E05", "read", "WellE05_a.nd2"), ("F06", "layout", "WellF06_Seq0000.nd2"),
-                    ("F06", "layout", "WellF06_Seq0001.nd2")]
+        rows = list(csv.DictReader(fh))
+    assert [(r["well_id"], r["stage"], r["source_file"]) for r in rows] == [
+        ("E05", "read", "WellE05_a.nd2"), ("F06", "layout", "WellF06_Seq0000.nd2"),
+        ("F06", "layout", "WellF06_Seq0001.nd2"),
+        ("G07", "read", "WellG07_Channel488_InSol_Seq0002.nd2;WellG07_ChannelIRM_Seq0000.nd2;"
+                        "WellG07_ChannelTIRF_488_Seq0001.nd2")]
+    assert rows[3]["error_message"] == ("WellG07_ChannelTIRF_488_Seq0001.nd2 frames are 8x8 px but "
+                                        "WellG07_ChannelIRM_Seq0000.nd2 frames are 6x6 px")
     with open(tmp_path / "out" / "results.csv", newline="") as fh:
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 

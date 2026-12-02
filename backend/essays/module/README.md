@@ -497,8 +497,9 @@ results/
 
 The key in a file name is the channel's recorded name with every run of other
 characters than letters and digits turned into one `_` (`TIRF 640` →
-`TIRF_640`). A run with one measured channel writes exactly the files earlier
-runs wrote. The second recording of a well recorded twice is named
+`TIRF_640`). A run with one measured channel keeps every file name earlier
+runs used and adds `wells.csv` and `run_settings.json`, which every run now
+writes. The second recording of a well recorded twice is named
 `D04_r2_pos0`, so it can never overwrite the first; recording 1 keeps the old
 names. `wells.csv` has the columns `well_id`, `recording`, `kind` (`sample`),
 `files` and `missing` (both `;`-joined), `positions`, `frames`, `problem`,

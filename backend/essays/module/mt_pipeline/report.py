@@ -148,10 +148,12 @@ def readout_tables(key: str, main: bool) -> "tuple[str, str]":
 # identified by diffing the two result zips.
 FAILURE_COLUMNS = [
     "well_id", "position", "source_file",
-    # "read" = the ND2 could not be opened (the whole well is absent),
-    # "layout" = the well's files cannot be measured as they stand (recorded
-    # twice and nobody chose, a part other wells have is missing, files that
-    # do not fit together), "segment" = the model raised on this one position.
+    # "read" = an ND2 could not be opened, or opening the well's files showed
+    # they do not fit together (frame size, position count, stage coordinates);
+    # the whole well is absent. "layout" = the headers alone show the well
+    # cannot be measured as it stands (recorded twice and nobody chose, a part
+    # other wells have is missing, uneven kinds of file), "segment" = the model
+    # raised on this one position.
     "stage",
     # How many tries it took to give up. > 1 means the retry ran and the error
     # outlived it, which separates a passing squall from a standing problem.
