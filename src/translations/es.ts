@@ -3264,6 +3264,15 @@ export default {
       panHint:
         'Rueda para hacer zoom · arrastra un espacio vacío (herramienta Seleccionar) o con el botón central para desplazar',
     },
+    source: {
+      auto: 'Automática',
+      edited: 'Editada',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trayectoria {{n}} ({{source}})',
+      changedFrame: 'El microtúbulo cambió en este fotograma',
+    },
   },
   segmenter: {
     dashboard: {

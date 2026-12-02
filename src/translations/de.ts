@@ -3286,6 +3286,15 @@ export default {
       panHint:
         'Scrollen zum Zoomen · leere Fläche ziehen (Werkzeug Auswählen) oder mit der mittleren Maustaste ziehen zum Verschieben',
     },
+    source: {
+      auto: 'Automatisch',
+      edited: 'Bearbeitet',
+      manual: 'Manuell',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Der Mikrotubulus hat sich in diesem Frame verändert',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3224,6 +3224,15 @@ export default {
       panHint:
         'Kolečkem přiblížíte · posunete tažením prázdného místa (nástroj Vybrat) nebo prostředním tlačítkem',
     },
+    source: {
+      auto: 'Automaticky',
+      edited: 'Upraveno',
+      manual: 'Ručně',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Mikrotubulus se na tomto snímku změnil',
+    },
   },
   segmenter: {
     dashboard: {

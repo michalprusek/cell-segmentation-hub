@@ -3277,6 +3277,15 @@ export default {
       panHint:
         'Scroll to zoom · drag empty space (Select tool) or middle-drag to pan',
     },
+    source: {
+      auto: 'Auto',
+      edited: 'Edited',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajectory {{n}} ({{source}})',
+      changedFrame: 'The microtubule changed on this frame',
+    },
   },
   segmenter: {
     dashboard: {

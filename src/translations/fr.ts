@@ -3278,6 +3278,15 @@ export default {
       panHint:
         'Molette pour zoomer · faites glisser une zone vide (outil Sélectionner) ou avec le bouton du milieu pour déplacer',
     },
+    source: {
+      auto: 'Auto',
+      edited: 'Modifiée',
+      manual: 'Manuelle',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajectoire {{n}} ({{source}})',
+      changedFrame: 'Le microtubule a changé sur cette image',
+    },
   },
   segmenter: {
     dashboard: {

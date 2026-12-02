@@ -3059,6 +3059,15 @@ export default {
     viewer: {
       panHint: '滚轮缩放 · 拖动空白处（选择工具）或按住中键拖动以平移',
     },
+    source: {
+      auto: '自动',
+      edited: '已编辑',
+      manual: '手动',
+    },
+    overlay: {
+      trajectoryTitle: '轨迹 {{n}}（{{source}}）',
+      changedFrame: '微管在此帧发生了变化',
+    },
   },
   segmenter: {
     dashboard: {
