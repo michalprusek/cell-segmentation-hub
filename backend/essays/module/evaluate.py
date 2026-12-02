@@ -261,6 +261,7 @@ def main() -> int:
                              measure_frame, CsvWriter, FailureLog, FocusLog,
                              cell, focus_result_cells, save_overlay,
                              save_annotation_json)
+    from mt_pipeline.notices import Notice, notice_line
 
     nd2_files = find_nd2_files(args.data)
     if not nd2_files:
@@ -322,6 +323,9 @@ def main() -> int:
 
     n_pos = n_mt = n_fail = 0
     decoders: Counter[str] = Counter()
+    # Recorded channels no role read, each named once per run. A TIRF file
+    # holding TIRF 488 and TIRF 640 used to lose 640 without a word.
+    announced: set[str] = set()
     t_start = time.time()
     for fi, f in enumerate(files, start=1):
         try:
@@ -337,6 +341,12 @@ def main() -> int:
                             error_type=type(e).__name__, error_message=str(e))
             print(f"[warn] ({fi}/{len(files)}) failed to read {f.name}: {e}")
             continue
+
+        # The job runner reads these lines and carries them to the card.
+        for name in dict.fromkeys(n for p in positions for n in p.unread_channels):
+            if name not in announced:
+                announced.add(name)
+                print(notice_line(Notice("unmeasured", "warn", {"channel": name, "by": "rule"})), flush=True)
 
         well = positions[0].well_id if positions else "?"
         for pos in positions:

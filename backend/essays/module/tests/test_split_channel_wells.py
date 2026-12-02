@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import csv
 import itertools
+import json
 import sys
 import types
 from pathlib import Path
@@ -627,8 +628,6 @@ def test_the_run_counts_microtubules_not_rows(run_evaluate, capsys):
 
 
 def test_the_annotation_lists_each_microtubule_once(run_evaluate):
-    import json
-
     run = run_evaluate([_position(0, frames=5)])
 
     payload = json.loads(
@@ -727,3 +726,17 @@ def test_the_row_names_whatever_channel_first_match_took(real_run, folder, capsy
     rows, _ = real_run(_incident_well(folder, tirf_order=("TIRF 640", "TIRF 488")), capsys)
     # First match still depends on the order inside the file; the row at least says what it took.
     assert {r["readout_channel"] for r in rows} == {"TIRF 640"}
+
+
+def _notices(lines):
+    return [json.loads(line[len("[notice] "):]) for line in lines if line.startswith("[notice] ")]
+
+
+def test_an_unread_channel_is_announced_once_per_run(real_run, folder, capsys):
+    _, lines = real_run(_incident_well(folder, "D04", 0) + _incident_well(folder, "D05", 3), capsys)
+    assert _notices(lines) == [{"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "TIRF 640"}}]
+
+
+def test_a_complete_well_announces_nothing(real_run, folder, capsys):
+    f = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=2))
+    assert _notices(real_run([f], capsys)[1]) == []
