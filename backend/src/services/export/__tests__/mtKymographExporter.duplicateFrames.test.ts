@@ -12,7 +12,11 @@ import * as os from 'os';
 import * as path from 'path';
 
 vi.mock('../../../db/prismaClient', () => ({
-  prisma: { image: { findMany: vi.fn(), findUnique: vi.fn() } },
+  prisma: {
+    image: { findMany: vi.fn(), findUnique: vi.fn() },
+    // The export asks for the video's saved kymograph sets; it has none.
+    kymographTrajectorySet: { findMany: vi.fn(async () => []) },
+  },
 }));
 vi.mock('../../../utils/config', () => ({
   config: {
@@ -35,6 +39,7 @@ vi.mock('axios');
 
 import axios from 'axios';
 import { prisma } from '../../../db/prismaClient';
+import { logger } from '../../../utils/logger';
 import { exportMicrotubuleKymographs } from '../mtKymographExporter';
 
 const mockFindMany = prisma.image.findMany as unknown as ReturnType<
@@ -189,6 +194,8 @@ describe('exportMicrotubuleKymographs on a duplicated frame row', () => {
     ]);
 
     expect(await run()).toEqual(['A__p1__g.png']);
+    // The saved sets were read, and there were none to name.
+    expect(logger.warn).not.toHaveBeenCalled();
     // Seeded on frame 1: the first row of frame 0 holds no polyline. The
     // builder would not find p1 there.
     expect(sampled()).toEqual([

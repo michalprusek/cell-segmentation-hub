@@ -82,6 +82,10 @@ import {
   type KymographServiceInput,
 } from '../kymographService';
 import { getTrackIndex, type TrackIndex } from '../kymographs/trackIndex';
+import {
+  loadReconciledSets,
+  type KymoSetRecord,
+} from '../kymographs/trajectorySetStore';
 import { resolveSegmentationSource } from '../video/types';
 
 const CTX = 'MTKymographExporter';
@@ -241,6 +245,9 @@ interface KymographJob {
   /** Output file stem, `<video>__<label>__<trackId>__<channel>` (tracked) or
    *  `<video>__<polyline>__<channel>` (untracked), every part sanitised. */
   stem: string;
+  /** The non-orphan saved set of (trackId, sourceChannel), measured instead of
+   *  detected. Always null for an untracked video and in profiles mode. */
+  set: KymoSetRecord | null;
 }
 
 /** All jobs of one video container, in the order they are dispatched. Grouping
@@ -435,6 +442,37 @@ async function containersOfSelection(
   return picked;
 }
 
+/** Key of a saved set among a video's sets: one per (MT, channel). */
+const setKey = (trackId: string, channel: string): string =>
+  `${trackId}\u0000${channel}`;
+
+/**
+ * Says, once for the video, how many of its non-orphan saved sets belong to a
+ * microtubule the track index does not have. While a video is being segmented
+ * or tracked again, `loadReconciledSets` does not orphan such a set (the new
+ * polylines may be the same filaments), so it keeps its status, the export
+ * leaves it out, and nothing else would tell the user: its orphaning, and the
+ * log line that comes with it, are deferred. An orphan is not counted: the
+ * editor and the log of its orphaning already report it.
+ */
+function warnSetsWithoutTrack(
+  videoName: string,
+  sets: KymoSetRecord[],
+  index: TrackIndex
+): void {
+  const current = new Set(index.tracks.map(t => t.trackId));
+  const n = sets.filter(
+    s => s.status !== 'orphaned' && !current.has(s.trackId)
+  ).length;
+  if (n > 0) {
+    logger.warn(
+      `Container ${videoName}: ${n} saved set(s) not exported, ` +
+        `their microtubule is not in the current segmentation`,
+      CTX
+    );
+  }
+}
+
 /** The frame indices of `segmentedFramesOf` rows: the frames an untracked
  *  kymograph, or a profiles export of any video, renders under a selection. */
 function frameIndicesOf(frames: Array<{ frameIndex: number | null }>): number[] {
@@ -586,8 +624,15 @@ export async function exportMicrotubuleKymographs(
     // resolved here then fails with `KymographTrackNotFoundError` and is
     // logged per MT; an untracked job whose seed polyline has become tracked
     // is served in track mode by the service (with a frame selection it fails,
-    // and is logged). Closing the window would mean resolving the MTs again
-    // inside Phase 2 for every export; the next export is right.
+    // and is logged). The saved sets among the lost jobs are named once per
+    // video after Phase 2. Not detected: a geometry change in the window is
+    // measured on the new geometry but exported with the set status read here
+    // (`saved` where a read now would say `needs_review`). A video whose rows a
+    // forced re-segment has just deleted has no tracks here, so it takes the
+    // untracked path (usually finding no seed frame) and its saved sets are
+    // named as not in the current segmentation. Closing the window would mean
+    // re-reading the index and reconciling the sets inside Phase 2 for every
+    // export; the next export is right.
     const jobs: KymographJob[] = [];
     const groups: ContainerJobGroup[] = [];
     let trackedContainers = 0;
@@ -608,8 +653,16 @@ export async function exportMicrotubuleKymographs(
       }
 
       let index: TrackIndex;
+      // Kymograph mode only: profiles detect nothing and measure nothing.
+      let sets: KymoSetRecord[] = [];
       try {
         index = await getTrackIndex(container.id);
+        // In the same `try` as the index: a video whose sets cannot be read is
+        // skipped. Exporting automatic numbers in place of a person's saved
+        // edits would be invisible; a missing video is not.
+        if (mode === 'kymograph' && index.tracks.length > 0) {
+          ({ sets } = await loadReconciledSets(container.id, index));
+        }
       } catch (err) {
         logger.warn(
           `Container ${container.name}: kymograph inputs could not be read ` +
@@ -639,31 +692,90 @@ export async function exportMicrotubuleKymographs(
           }
         }
         const capped = index.tracks.slice(0, MAX_TRACKED_MT_PER_CONTAINER);
+        const exported = new Set(capped.map(t => t.trackId));
+        const indexed = new Set(index.tracks.map(t => t.trackId));
+        // The non-orphan sets of the exported MTs, by (MT, channel). A set of
+        // an MT beyond the cap is lost to it and named in the cap warning; a
+        // set whose MT is not in the index at all is named on its own.
+        const setByKey = new Map<string, KymoSetRecord>();
+        let lostToCap = 0;
+        for (const saved of sets) {
+          if (saved.status === 'orphaned' || !indexed.has(saved.trackId)) {
+            continue;
+          }
+          if (exported.has(saved.trackId)) {
+            setByKey.set(setKey(saved.trackId, saved.channel), saved);
+          } else {
+            lostToCap++;
+          }
+        }
+        warnSetsWithoutTrack(container.name, sets, index);
         if (index.tracks.length > capped.length) {
           logger.warn(
             `Container ${container.name}: ${index.tracks.length} tracked ` +
-              `microtubules, capping kymograph export at ${MAX_TRACKED_MT_PER_CONTAINER}`,
+              `microtubules, capping kymograph export at ${MAX_TRACKED_MT_PER_CONTAINER}` +
+              (lostToCap > 0 ? ` (${lostToCap} saved set(s) not exported)` : ''),
             CTX
           );
         }
         trackedContainers++;
+        const jobOf = (
+          track: TrackIndex['tracks'][number],
+          sourceChannel: string
+        ): KymographJob => ({
+          containerId: container.id,
+          videoName: container.name,
+          sourceChannel,
+          microtubule: track.label,
+          trackId: track.trackId,
+          ...(frameFilter ? { frameFilter } : {}),
+          stem:
+            `${safeVideo}__${safeSegment(track.label)}__` +
+            `${safeSegment(track.trackId)}__${safeSegment(sourceChannel)}`,
+          set: setByKey.get(setKey(track.trackId, sourceChannel)) ?? null,
+        });
         for (const sourceChannel of sourceChannels) {
-          channelRuns.push(
-            capped.map(track => ({
-              containerId: container.id,
-              videoName: container.name,
-              sourceChannel,
-              microtubule: track.label,
-              trackId: track.trackId,
-              ...(frameFilter ? { frameFilter } : {}),
-              stem:
-                `${safeVideo}__${safeSegment(track.label)}__` +
-                `${safeSegment(track.trackId)}__${safeSegment(sourceChannel)}`,
-            }))
-          );
+          channelRuns.push(capped.map(track => jobOf(track, sourceChannel)));
+        }
+        // A set saved on a channel the export does not sample by default
+        // (e.g. IRM) must not be silently dropped, so that channel is
+        // exported too, but only for the MTs that have a set there:
+        // auto-detecting every MT on a channel nobody picked, because one set
+        // exists on it, would add N kymographs of ML time. Declared channels
+        // only, in container order; a set on a channel the video no longer
+        // has has no pixels left to measure.
+        for (const channel of new Set(channels.map(c => c.name))) {
+          if (sourceChannels.includes(channel)) {
+            continue;
+          }
+          const withSet = capped.filter(t => setByKey.has(setKey(t.trackId, channel)));
+          if (withSet.length > 0) {
+            channelRuns.push(withSet.map(track => jobOf(track, channel)));
+          }
         }
       } else {
         // UNTRACKED: the seed frame's polylines, as static lines.
+        //
+        // A video without tracks can still hold saved sets: a forced
+        // re-segment deletes its rows minutes before the tracker mints new
+        // ids, and the sets saved before it must not be missing from the
+        // workbook without a word. Its own `try`: the untracked path measures
+        // something else, so no saved number can be replaced by an automatic
+        // one here, and a failed read never stops it.
+        if (mode === 'kymograph') {
+          try {
+            const { sets: kept } = await loadReconciledSets(container.id, index);
+            warnSetsWithoutTrack(container.name, kept, index);
+          } catch (err) {
+            logger.warn(
+              `Container ${container.name}: saved kymograph sets could not be ` +
+                `read (${(err as Error).message}); any saved set of it is ` +
+                `missing from this export`,
+              CTX
+            );
+          }
+        }
+
         // Seed = the EARLIEST frame whose segmentation actually carries a
         // usable polyline. Frame 0 is frequently an empty / unsegmented record
         // while the polylines only appear from frame 1 on, so picking merely
@@ -724,6 +836,7 @@ export async function exportMicrotubuleKymographs(
               frameIndex: seedFrameIndex,
               frameFilter,
               stem: `${safeVideo}__${safeSegment(poly.id)}__${safeSegment(sourceChannel)}`,
+              set: null,
             }))
           );
         }
@@ -995,9 +1108,33 @@ export async function exportMicrotubuleKymographs(
     // alarm that cost a real half hour on 2026-09-01.
     let imageCount = 0;
 
+    // Videos whose saved sets were lost to a re-track during the export.
+    const retracked = new Map<string, { videoName: string; sets: number }>();
+
     await forEachJobOutcome(
       (job, containerContext) =>
-        job.trackId
+        job.set
+          ? {
+              // A saved set: measured as saved, never re-detected. No
+              // `minIntensityMinusBg`: the floor applies to detection only, and
+              // a saved set is what a person kept. No `intensityWidth` either,
+              // `set.detection.intensityWidth` deliberately unused: every
+              // trajectory of the workbook, saved or detected, is measured at
+              // the service default (5) with the dialog's line width and
+              // reduction, so one workbook holds one intensity definition. The
+              // editor's table uses the editor's settings and can differ.
+              videoContainerId: job.containerId,
+              trackId: job.trackId,
+              sourceChannel: job.sourceChannel,
+              detectVelocity: true,
+              renderOverlay: options.includeSegmentedImages,
+              containerContext,
+              lineWidth: options.lineWidth,
+              lineReduce: options.lineReduce,
+              includeCsv: false,
+              trajectories: job.set.trajectories,
+            }
+          : job.trackId
           ? {
               // Track mode: every frame. No polylineId / frameIndex (not read
               // in track mode) and never a frameFilter (the service refuses
@@ -1036,6 +1173,19 @@ export async function exportMicrotubuleKymographs(
       () => KYMOGRAPH_BATCH_MAX_ITEMS,
       async (job, jobIndex, outcome) => {
         try {
+          // The MT is gone: the video was re-tracked since Phase 1. Matched by
+          // NAME, not instanceof: the unit test's vi.mock of kymographService
+          // does not export the class, and vitest throws on an export the mock
+          // factory does not define. Only jobs that held a saved set are
+          // counted: an auto job loses nothing a person made.
+          if (job.set && outcome.error?.name === 'KymographTrackNotFoundError') {
+            const lostHere = retracked.get(job.containerId) ?? {
+              videoName: job.videoName,
+              sets: 0,
+            };
+            lostHere.sets++;
+            retracked.set(job.containerId, lostHere);
+          }
           if (!outcome.result) {
             throw (
               outcome.error ?? new Error('ML kymograph batch returned no item')
@@ -1116,6 +1266,16 @@ export async function exportMicrotubuleKymographs(
       }
     );
 
+    // Once per video: the per-MT 'Kymograph failed' lines do not say that saved
+    // edits are missing from the workbook.
+    for (const { videoName, sets } of retracked.values()) {
+      logger.warn(
+        `Container ${videoName}: ${sets} saved set(s) not exported, ` +
+          `the video was re-tracked during the export`,
+        CTX
+      );
+    }
+
     // Group the per-job rows by source channel — each channel becomes one
     // worksheet (channel = motor/protein) in velocity_metrics.xlsx. Walking the
     // slots in job order keeps every sheet in polyline order; a channel whose
@@ -1178,6 +1338,7 @@ export async function exportMicrotubuleKymographs(
       velocityRows: velocityRowCount,
       channels: rowsByChannel.size,
       trackedContainers,
+      savedSets: jobs.filter(job => job.set).length,
       elapsedMs: Date.now() - started,
     };
     if (wroteNothing && jobs.length > 0) {

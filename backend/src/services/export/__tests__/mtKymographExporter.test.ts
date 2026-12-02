@@ -34,6 +34,10 @@ vi.mock('../../kymographService', () => ({
 }));
 // Whether a video is tracked, and its microtubules, come from the track index.
 vi.mock('../../kymographs/trackIndex', () => ({ getTrackIndex: vi.fn() }));
+// The saved trajectory sets of a video, after reconciling them with its index.
+vi.mock('../../kymographs/trajectorySetStore', () => ({
+  loadReconciledSets: vi.fn(),
+}));
 
 import {
   exportMicrotubuleKymographs,
@@ -45,6 +49,7 @@ import {
   loadKymographContainerContext,
 } from '../../kymographService';
 import { getTrackIndex } from '../../kymographs/trackIndex';
+import { loadReconciledSets } from '../../kymographs/trajectorySetStore';
 
 const mockFindMany = prisma.image.findMany as unknown as ReturnType<
   typeof vi.fn
@@ -54,6 +59,7 @@ const mockLoadContext = loadKymographContainerContext as unknown as ReturnType<
   typeof vi.fn
 >;
 const mockTrackIndex = vi.mocked(getTrackIndex);
+const mockReconciled = vi.mocked(loadReconciledSets);
 
 interface FakeInput {
   videoContainerId: string;
@@ -114,7 +120,7 @@ describe('pickSourceChannels', () => {
 interface FakeContainer {
   id: string;
   name: string;
-  channels: Array<{ name: string; type?: string }>;
+  channels: Array<{ name: string; type?: string; isSegmentationSource?: boolean }>;
   frameCount: number;
   polylineIds: string[];
 }
@@ -257,6 +263,8 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     // Default: no video is tracked, so every test that does not say otherwise
     // runs the untracked seed-frame path.
     mockTrackIndex.mockImplementation(async (id: string) => untrackedIndex(id));
+    // Default: no video has a saved set.
+    mockReconciled.mockImplementation(async (_id, index) => ({ index, sets: [] }));
     // Default: every item of every batch succeeds with no detected tracks.
     mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
       inputs.map(() => ({ result: kymoResult(0, 0) }))
@@ -1123,6 +1131,352 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       expect(progress.every(([, t]) => t === 6)).toBe(true);
       expect(progress.at(-1)).toEqual([6, 6]);
       expect(progress).toHaveLength(6);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Saved sets: what a person kept in the kymograph editor is measured as it
+  // was saved, never re-detected, and never silently left out.
+  // -------------------------------------------------------------------------
+  describe('saved sets', () => {
+    const TR = [
+      {
+        id: 'm_0000000a',
+        source: 'manual',
+        points: [
+          [0, 1.5],
+          [2, 4],
+        ],
+      },
+    ];
+    const set = (
+      trackId: string,
+      channel: string,
+      status = 'ok',
+      detection: Record<string, unknown> | null = null
+    ) => ({
+      id: `set-${trackId}-${channel}`,
+      projectId: 'proj',
+      containerId: 'vidT',
+      trackId,
+      channel,
+      trajectories: TR,
+      fingerprint: { seedFrameIndex: 0, nColumns: 10, frames: {} },
+      status,
+      changedFrames: null,
+      detection,
+      version: 1,
+      updatedById: 'u1',
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-01T10:00:00.000Z'),
+    });
+    type FakeSet = ReturnType<typeof set>;
+    const G = [{ name: 'g', type: 'fluorescent' }];
+    const IRM_G = [
+      { name: 'IRM', type: 'irm', isSegmentationSource: true },
+      { name: 'g', type: 'fluorescent' },
+    ];
+    /** One tracked video `vidT` (name A) with the given channels and labels,
+     *  whose reconciled sets are `sets`. */
+    const trackedWithSets = (
+      sets: FakeSet[],
+      labels: string[] = ['T1', 'T2', 'T3'],
+      channels: FakeContainer['channels'] = G
+    ) => {
+      mockDb([{ id: 'vidT', name: 'A', channels, frameCount: 3, polylineIds: ['p1'] }]);
+      const index = trackedIndex('vidT', 3, labels);
+      mockTrackIndex.mockResolvedValue(index);
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: sets as never,
+      }));
+      return index;
+    };
+    const byTrack = (): Map<string | undefined, FakeInput> =>
+      new Map(dispatchedInputs().map(i => [i.trackId, i]));
+    const batches = (): string[][] =>
+      mockBatch.mock.calls.map(c =>
+        (c[0] as FakeInput[]).map(i => `${i.sourceChannel}/${i.trackId}`)
+      );
+    const said = (): string[] =>
+      vi.mocked(logger.warn).mock.calls.map(c => String(c[0]));
+    const exportedPayload = () =>
+      vi
+        .mocked(logger.info)
+        .mock.calls.find(c => c[0] === 'Microtubule kymographs exported')?.[2];
+    const NOT_IN_SEGMENTATION = 'not in the current segmentation';
+
+    it('measures a saved set and auto-detects the rest', async () => {
+      trackedWithSets([set('t1', 'g')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        minIntensityMinusBg: 20,
+      });
+
+      const t1 = byTrack().get('t1')!;
+      expect(t1).toMatchObject({ trajectories: TR, detectVelocity: true });
+      // The intensity floor is a detection setting: a kept trajectory is kept.
+      expect('minIntensityMinusBg' in t1).toBe(false);
+      const t0 = byTrack().get('t0')!;
+      expect(t0).toMatchObject({ minIntensityMinusBg: 20, detectVelocity: true });
+      expect('trajectories' in t0).toBe(false);
+    });
+
+    it('a saved set and an auto MT of one export are measured with identical lineWidth, lineReduce and intensityWidth', async () => {
+      trackedWithSets([
+        set('t1', 'g', 'ok', {
+          kymobutlerWeights: 'finetuned',
+          intensityWidth: 9,
+          minIntensityMinusBg: 0,
+        }),
+      ]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        lineWidth: 5,
+        lineReduce: 'max',
+      });
+
+      for (const trackId of ['t0', 't1']) {
+        const input = byTrack().get(trackId)!;
+        expect(input).toMatchObject({ lineWidth: 5, lineReduce: 'max' });
+        // One intensity definition per workbook: the service default for all.
+        expect('intensityWidth' in input).toBe(false);
+      }
+      expect('trajectories' in byTrack().get('t1')!).toBe(true);
+    });
+
+    it('reconciles once per tracked video, with the index it already holds', async () => {
+      const index = trackedWithSets([set('t1', 'g')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(mockReconciled.mock.calls).toHaveLength(1);
+      expect(mockReconciled.mock.calls[0][0]).toBe('vidT');
+      expect(mockReconciled.mock.calls[0][1]).toBe(index);
+    });
+
+    it('measures a needs-review set too', async () => {
+      trackedWithSets([set('t1', 'g', 'needs_review')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(byTrack().get('t1')).toMatchObject({ trajectories: TR });
+    });
+
+    it('never exports an orphaned set', async () => {
+      trackedWithSets([set('t1', 'g', 'orphaned')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        minIntensityMinusBg: 20,
+      });
+
+      const t1 = byTrack().get('t1')!;
+      expect('trajectories' in t1).toBe(false);
+      expect(t1).toMatchObject({ minIntensityMinusBg: 20 });
+    });
+
+    it('exports a set saved on a non-default channel, and only that MT there', async () => {
+      trackedWithSets([set('t1', 'IRM')], ['T1', 'T2', 'T3'], IRM_G);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2'], ['IRM/t1']]);
+      expect(byTrack().get('t1')).toMatchObject({ detectVelocity: true });
+      expect(
+        dispatchedInputs().find(i => i.sourceChannel === 'IRM')
+      ).toMatchObject({ trackId: 't1', trajectories: TR });
+    });
+
+    it('drops a set on a channel the video no longer has', async () => {
+      trackedWithSets([set('t1', 'gone')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().some(i => i.sourceChannel === 'gone')).toBe(false);
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2']]);
+    });
+
+    it('names saved sets lost to the 300 cap', async () => {
+      trackedWithSets(
+        [set('t300', 'g')],
+        Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(said().filter(m => m.includes('capping kymograph export at 300'))).toEqual([
+        'Container A: 301 tracked microtubules, capping kymograph export at 300 (1 saved set(s) not exported)',
+      ]);
+    });
+
+    it('reads no sets for profiles', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+        { id: 'vidU', name: 'U', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidT' ? trackedIndex('vidT', 3, ['T1']) : untrackedIndex(id)
+      );
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: [set('t0', 'g')] as never,
+      }));
+
+      await exportMicrotubuleKymographs('proj', outDir, { ...OPTS, mode: 'profiles' });
+
+      expect(mockReconciled).not.toHaveBeenCalled();
+      // Both videos still made their profiles.
+      expect(dispatchedInputs().map(i => i.videoContainerId)).toEqual(['vidT', 'vidU']);
+      expect(dispatchedInputs().some(i => 'trajectories' in i)).toBe(false);
+    });
+
+    it('skips a tracked video whose sets cannot be read, rather than exporting auto numbers in their place', async () => {
+      trackedWithSets([set('t1', 'g')]);
+      mockReconciled.mockRejectedValueOnce(new Error('db gone'));
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().some(i => i.videoContainerId === 'vidT')).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('A: kymograph inputs could not be read (db gone)'),
+        'MTKymographExporter'
+      );
+    });
+
+    it('logs how many saved sets it exported', async () => {
+      trackedWithSets([set('t0', 'g'), set('t2', 'g', 'needs_review')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(exportedPayload()).toMatchObject({ savedSets: 2, trackedContainers: 1 });
+    });
+
+    it('names the saved sets of a video that was re-tracked during the export, once per video', async () => {
+      mockDb([
+        { id: 'vidA', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+        { id: 'vidB', name: 'B', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidA'
+          ? trackedIndex('vidA', 3, ['T1', 'T2', 'T3', 'T4'])
+          : trackedIndex('vidB', 3, ['T1'])
+      );
+      mockReconciled.mockImplementation(async (id, idx) => ({
+        index: idx,
+        sets: (id === 'vidA'
+          ? [set('t1', 'g'), set('t2', 'g'), set('t3', 'g', 'needs_review')]
+          : [set('t0', 'g')]) as never,
+      }));
+      const gone = () => ({
+        error: Object.assign(new Error('Track gone not found in container vidA'), {
+          name: 'KymographTrackNotFoundError',
+        }),
+      });
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i =>
+          i.videoContainerId === 'vidB'
+            ? { result: kymoResult(0, 0) }
+            : i.trackId === 't2'
+              ? { error: new Error('boom') }
+              : gone()
+        )
+      );
+      const progress: Array<[number, number]> = [];
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      );
+
+      // t1 and t3: t0 is gone but held no set, t2 held one but failed for
+      // another reason.
+      expect(said().filter(m => m.includes('re-tracked during the export'))).toEqual([
+        'Container A: 2 saved set(s) not exported, the video was re-tracked during the export',
+      ]);
+      // The per-MT warnings stay.
+      expect(said().filter(m => m.startsWith('Kymograph failed for A/'))).toHaveLength(4);
+      expect(await fs.readdir(path.join(outDir, 'kymographs'))).toContain(
+        'B__T1__t0__g.png'
+      );
+      expect(progress.every(([, t]) => t === 5)).toBe(true);
+      expect(progress.at(-1)).toEqual([5, 5]);
+    });
+
+    it('leaves out a saved set whose microtubule the index does not have, and says so', async () => {
+      // The video is being re-segmented: `loadReconciledSets` has not orphaned
+      // the sets of the vanished MT, so they come back with status ok.
+      trackedWithSets(
+        [set('t1', 'g'), set('t_old', 'g'), set('t_old', 'IRM')],
+        ['T1', 'T2', 'T3'],
+        IRM_G
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2']]);
+      expect(exportedPayload()).toMatchObject({ savedSets: 1 });
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([
+        'Container A: 2 saved set(s) not exported, their microtubule is not in the current segmentation',
+      ]);
+
+      // A set without an MT is not a set lost to the cap.
+      vi.mocked(logger.warn).mockClear();
+      trackedWithSets(
+        [set('t300', 'g'), set('t_old', 'g')],
+        Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
+      );
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes('capping kymograph export at 300'))).toEqual([
+        'Container A: 301 tracked microtubules, capping kymograph export at 300 (1 saved set(s) not exported)',
+      ]);
+
+      // An orphan is reported in the editor and in the log of its orphaning.
+      vi.mocked(logger.warn).mockClear();
+      trackedWithSets([set('t_old', 'g', 'orphaned')]);
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([]);
+    });
+
+    it('says so when a video without tracks has saved sets', async () => {
+      // A forced re-segment has deleted the rows: no tracks, sets kept.
+      mockDb([{ id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: [
+          set('t1', 'g'),
+          set('t2', 'g', 'needs_review'),
+          set('t3', 'g', 'orphaned'),
+        ] as never,
+      }));
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(mockReconciled).toHaveBeenCalledWith('vidT', untrackedIndex('vidT'));
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([
+        'Container A: 2 saved set(s) not exported, their microtubule is not in the current segmentation',
+      ]);
+      // Otherwise the untracked path, exactly as before.
+      expect(dispatchedInputs().map(i => [i.polylineId, i.frameIndex])).toEqual([
+        ['p1', 0],
+      ]);
+      expect('trajectories' in dispatchedInputs()[0]).toBe(false);
+      expect(exportedPayload()).toMatchObject({ savedSets: 0, trackedContainers: 0 });
+
+      // No sets: nothing to say.
+      vi.clearAllMocks();
+      mockReconciled.mockImplementation(async (_id, idx) => ({ index: idx, sets: [] }));
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(mockReconciled).toHaveBeenCalledTimes(1);
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([]);
+
+      // The sets cannot be read: one warning, and the untracked export runs.
+      vi.clearAllMocks();
+      mockReconciled.mockRejectedValueOnce(new Error('db gone'));
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes('Container A') && m.includes('db gone'))).toHaveLength(1);
+      expect(dispatchedInputs().map(i => i.polylineId)).toEqual(['p1']);
     });
   });
 });
