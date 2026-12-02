@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KymographViewer,
@@ -109,6 +109,58 @@ describe('KymographViewer', () => {
     expect(api.scale).toBeCloseTo(2, 9);
     expect(api.toKymo(60, 70).column).toBeCloseTo(corner.column, 9);
     expect(api.toKymo(60, 70).row).toBeCloseTo(corner.row, 9);
+  });
+
+  it("measures the pointer from inside the viewport's border", () => {
+    // The viewport has a 1 px border: the bounding box includes it, the
+    // content's origin does not.
+    vi.spyOn(HTMLElement.prototype, 'clientLeft', 'get').mockReturnValue(1);
+    vi.spyOn(HTMLElement.prototype, 'clientTop', 'get').mockReturnValue(1);
+    render(<KymographViewer {...props()} />);
+
+    // (110 - 10 - 1 - 0) / 2 = 49.5; (110 - 20 - 1 - 50) / 2 = 19.5
+    expect(api.toKymo(110, 110)).toEqual({ column: 49.5, row: 19.5 });
+
+    // The wheel zooms about the kymograph point under the pointer, measured
+    // the same way.
+    const before = api.toKymo(60, 70);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    expect(api.scale).toBeCloseTo(2.2, 9);
+    expect(api.toKymo(60, 70).column).toBeCloseTo(before.column, 9);
+    expect(api.toKymo(60, 70).row).toBeCloseTo(before.row, 9);
+  });
+
+  it('keeps the page from scrolling while zooming and from autoscrolling while panning', () => {
+    render(<KymographViewer {...props({ panOnLeftDrag: true })} />);
+
+    const wheel = createEvent.wheel(viewport(), {
+      deltaY: -1,
+      clientX: 210,
+      clientY: 170,
+    });
+    fireEvent(viewport(), wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+
+    // The browser's middle-button action is autoscroll.
+    const middle = createEvent.mouseDown(viewport(), {
+      button: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    fireEvent(viewport(), middle);
+    expect(middle.defaultPrevented).toBe(true);
+    fireEvent.mouseUp(viewport(), { button: 1 });
+
+    // A left press still has to take the focus out of a field, or the
+    // editor's shortcuts would keep going to it.
+    const left = createEvent.mouseDown(viewport(), {
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    });
+    fireEvent(viewport(), left);
+    expect(left.defaultPrevented).toBe(false);
+    fireEvent.mouseUp(viewport(), { button: 0 });
   });
 
   it('keeps the zoom when only the image changes and fits again for a new size', () => {
