@@ -21,6 +21,7 @@ import { resolveSegmentationSource } from './video/types';
 import { convertImageForDisplay } from './video/pythonExtractor';
 import { previewUrlFor } from './previews/previewVersion';
 import { removePreviews } from './previews/previewFiles';
+import { removeKymographPreviewDir } from './kymographs/kymographPreviewPaths';
 import { assertSafeStorageSegment } from '../utils/storagePath';
 import { readCellSensPixelSizeUm } from './olympusCellSensScale';
 import { isWriteConflict } from './segmentationVersion';
@@ -1081,8 +1082,16 @@ export class ImageService {
     }
   }
 
-  /** `projects/<pid>/images/<containerId>/`: frames of every channel,
-   *  playback proxies, registration and drift data. */
+  /**
+   * `projects/<pid>/images/<containerId>/`: frames of every channel,
+   * playback proxies, registration and drift data.
+   *
+   * Also the container's kymograph thumbnails, which live beside it, not
+   * under it (`projects/<pid>/kymographs/<containerId>/`). A thumbnail job
+   * that finishes after this delete writes into a directory nobody owns; the
+   * storage GC collects it. Saved trajectory sets go with the row (foreign
+   * key cascade).
+   */
   private async removeContainerDir(
     projectId: string,
     containerId: string
@@ -1108,6 +1117,8 @@ export class ImageService {
         { containerId }
       );
     }
+    // Best effort; it logs and never throws.
+    await removeKymographPreviewDir(projectId, containerId);
   }
 
   /**
