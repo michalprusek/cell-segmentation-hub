@@ -995,6 +995,8 @@ def test_every_file_is_accounted_for(run_with_headers, capsys):
     assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "20260521_x"}
     # The job runner tells a partial run from a clean one by this count alone.
     assert _done_failures(capsys.readouterr().out) == len(run.table("failures.csv")) == 3
+    # Wells, not recordings: D05 recorded twice is one well.
+    assert (run.settings()["files"], run.settings()["wells"]) == (5, 4)
 
 
 def test_a_second_recording_is_named_apart(run_with_headers, capsys):
