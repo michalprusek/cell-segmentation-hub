@@ -307,6 +307,20 @@ def test_two_solutions_without_a_wavelength_are_asked_about():
     assert [(q.q, q.params["candidates"]) for q in two.questions] == [("Q3", ["InSol", "Solution"])]
 
 
+def test_a_partner_is_taken_only_when_it_is_the_only_one():
+    # 488 InSol recorded on two configurations: picking one would depend on key order.
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol", "488 InSol"],
+                                   configs=["IRM", "TIRF 488", "488 InSol", "Prime BSI - TIRF:488 InSol B"])])
+    assert lay.partners == {"TIRF_488": None}
+    assert [(q.q, q.target, q.options) for q in lay.questions] == [
+        ("Q3", "TIRF_488", ("488_InSol", "488_InSol_2", "none"))]
+    # Two measured channels without a wavelength never share the one solution channel silently.
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF", "TIRF b", "InSol"])])
+    assert lay.partners == {"TIRF": None, "TIRF_b": None}
+    assert [(q.target, q.params["candidates"]) for q in lay.questions if q.q == "Q3"] == [
+        ("TIRF", ["InSol"]), ("TIRF_b", ["InSol"])]
+
+
 def test_no_solution_channel_at_all_asks_nothing():
     # The real well D03 recorded IRM and TIRF 488 only: it is measured, with an empty solution column.
     lay = layout.resolve([fakes.fh("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488"], positions=3)])
@@ -424,6 +438,17 @@ def test_missing_part_is_q6():
     assert {w.well_id: w.missing for w in lay.wells} == {"D04": (), "E05": ("488_InSol",), "E06": ("IRM",)}
 
 
+def test_a_broken_well_makes_no_good_well_incomplete():
+    # E05 cannot be assembled and alone carries TIRF 640: the good wells are not short of it.
+    hs = fakes.classic(["D04", "D05"]) + [fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488", "TIRF 640", "488 InSol"]),
+                                          fakes.fh("WellE05_b.nd2", ["IRM"])]
+    lay = layout.resolve(hs)
+    w = {w.well_id: w for w in lay.wells}
+    assert "IRM is in 2 files" in w["E05"].problem
+    assert (w["D04"].missing, w["D05"].missing) == ((), ())
+    assert "Q6" not in {q.q for q in lay.questions}
+
+
 def test_an_unreadable_file_is_a_problem_not_a_channel():
     hs = fakes.classic(["D04"]) + [fakes.fh("WellE05_a.nd2", ["TIRF 561"], error="OSError: boom")]
     lay = layout.resolve(hs)
@@ -446,6 +471,9 @@ def test_signature_ignores_names_order_and_wells():
     same = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"])]
     assert layout.resolve(renamed).signature == layout.resolve(same).signature
     assert layout.resolve(fakes.classic(["D04"], split=True)).signature != s
+    # One position or several is part of the layout.
+    one = [dataclasses.replace(h, positions=1) for h in fakes.classic(["D04"])]
+    assert layout.resolve(one).signature != s
 
 
 def test_resolve_is_permutation_invariant():
