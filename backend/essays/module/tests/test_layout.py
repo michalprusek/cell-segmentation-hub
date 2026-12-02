@@ -25,7 +25,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
-from mt_pipeline import layout  # noqa: E402
+from mt_pipeline import layout, nd2_io  # noqa: E402
 import layout_fakes as fakes  # noqa: E402
 from layout_fakes import FIELDS, WELLS30, FakeND2  # noqa: E402
 
@@ -136,6 +136,15 @@ def test_the_path_is_relative_to_the_input_folder(monkeypatch, tmp_path):
     fake = FakeND2(["IRM", "TIRF 488"], base=1000)
     h = layout.read_header(_install(monkeypatch, tmp_path, fake, name="plate 1/WellD04_x.nd2"), tmp_path)
     assert (h.path, h.channels[1].file, h.well_id) == ("plate 1/WellD04_x.nd2", "plate 1/WellD04_x.nd2", "D04")
+
+
+def test_a_single_file_given_as_the_input_keeps_its_name(monkeypatch, tmp_path):
+    # evaluate.py --data may name one .nd2 file, which is then its own input folder.
+    f = _install(monkeypatch, tmp_path, FakeND2(["IRM", "TIRF 488"], base=1000), name="20260521_CH1_x.nd2")
+    (h,) = layout.read_headers(nd2_io.find_nd2_files(f), f)
+    assert (h.path, h.channels[0].file) == ("20260521_CH1_x.nd2", "20260521_CH1_x.nd2")
+    assert [(w.well_id, w.recordings[0].files) for w in layout.resolve([h]).wells] == [
+        ("20260521_CH1_x", ("20260521_CH1_x.nd2",))]
 
 
 def test_an_uncalibrated_axis_is_no_pixel_size(monkeypatch, tmp_path):

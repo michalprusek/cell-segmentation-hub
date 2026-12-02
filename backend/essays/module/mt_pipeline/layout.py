@@ -311,6 +311,8 @@ def read_header(path: Path, root: Path) -> FileHeader:
         rel = path.relative_to(root).as_posix()
     except ValueError:
         rel = path.name
+    if rel == ".":  # evaluate.py --data named this one file, so it is its own root
+        rel = path.name
     well_id, size = well_id_of(path.name), 0
     try:
         size = path.stat().st_size
