@@ -324,6 +324,13 @@ def test_without_loop_indices_the_times_are_blank_not_guessed(folder):
     assert next(iter_positions(well)).tirf_times_s == (None,) * 5
 
 
+def test_loops_that_do_not_match_the_frames_give_blank_times(folder):
+    """Loops that name a fifth position the pixels do not hold describe another layout."""
+    five = tuple({"P": p, "T": t} for p in range(5) for t in range(5))
+    (well,) = group_wells(_split_well(folder, tirf={"loop_indices": five}))
+    assert next(iter_positions(well)).tirf_times_s == (None,) * 5
+
+
 def test_a_single_tirf_frame_is_one_frame_and_no_stack(folder):
     (well,) = group_wells(_split_well(folder, tirf_frames=1))
 
