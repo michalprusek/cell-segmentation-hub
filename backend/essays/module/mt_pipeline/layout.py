@@ -18,8 +18,6 @@ excitation. Measured on all 73 real headers (152 channels): 123 channels get a
 role (29 trace, 94 measure), 27 are unknown and 2 are conflicts, exactly the two
 files where a channel called ``TIRF 488 AD`` was recorded on the IRM path. With
 the channel name alone, those two pass silently as TIRF.
-
-No ``from __future__ import annotations`` here, for the reason notices.py gives.
 """
 import datetime
 import re
