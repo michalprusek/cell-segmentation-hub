@@ -502,9 +502,14 @@ def _apply_keep(out_dir: str, action: KeepAction) -> bool:
             path.unlink(missing_ok=True)
     except OSError as e:
         # The job itself is fine; what is at risk is the input's retention.
-        print(f"[essays] WARN: cannot {action.action} {path}: {e}; the backend's "
-              "retention sweep still keeps the input while status.json records why "
-              "(its second guard)", file=sys.stderr, flush=True)
+        if action.action == "write":
+            consequence = ("the backend's retention sweep still keeps the input while "
+                           "status.json records why (its second guard)")
+        else:
+            consequence = ("the stale marker keeps the input until the run is deleted; "
+                           "remove the file by hand to let the input expire")
+        print(f"[essays] WARN: cannot {action.action} {path}: {e}; {consequence}",
+              file=sys.stderr, flush=True)
     return _keep_exists(out_dir)
 
 
