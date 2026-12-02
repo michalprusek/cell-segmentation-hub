@@ -464,7 +464,7 @@ def main() -> int:
             tirf_file = pos.tirf_file or f.name
             focus_log.record(well_id=pos.well_id, position=pos.position,
                              source_file=irm_file, acquired_at=pos.acquired_at,
-                             focus=pos.focus)
+                             focus=pos.focus, flagged=pos.focus_flagged)
             # IRM, not TIRF: the checkpoint was trained and validated on IRM
             # frames (TIRF is architecturally supported but unvalidated).
             # Feeding it TIRF produced confident, wrong centerlines for every
@@ -495,7 +495,7 @@ def main() -> int:
             # results.csv is one row per microtubule (per frame) and the
             # alignment belongs to the frame pair they were measured on.
             align = pos.alignment
-            focus_cells = focus_result_cells(pos.focus)
+            focus_cells = focus_result_cells(pos.focus, flagged=pos.focus_flagged)
             tirf_frames = pos.tirf_frames
             times = pos.tirf_times_s
             # The centerlines are the same for every frame, so are their bands.

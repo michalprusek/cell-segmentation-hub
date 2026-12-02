@@ -93,4 +93,5 @@ def test_model_columns_are_appended_never_inserted():
     """
     assert COLUMNS[31:33] == ["segmentation_model", "decoder"]
     assert COLUMNS[33:36] == ["readout_channel", "solution_channel", "solution_source_file"]
+    assert COLUMNS[36:38] == ["readout_label", "recording"] and len(COLUMNS) == 38
     assert COLUMNS[30] == "segmentation_source_file"

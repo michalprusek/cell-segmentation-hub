@@ -1,4 +1,5 @@
-"""Output writers: results CSV, QC overlay PNGs, polyline annotation JSON.
+"""Output writers: one results and one focus table per measured channel, the
+failures, wells.csv, run_settings.json, QC overlay PNGs, polyline annotation JSON.
 
 The CSV is written incrementally (one flush per position) so a long batch run
 keeps usable partial results if it is interrupted.
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -104,7 +106,38 @@ COLUMNS = [
     # TIRF 640 measured 488 only, and its tables said so nowhere but in
     # focus_qc.csv; the solution file was known to the reader and never written.
     "readout_channel", "solution_channel", "solution_source_file",
+    # Added 2026-12-02 with one table per measured channel: results.csv holds
+    # the main channel and results_<KEY>.csv each further one, with the same
+    # rows in the same order. `readout_label` is the user's name for this
+    # table's channel (blank without one); `recording` is 1, or 2 for the
+    # second recording of a well recorded twice. The tables of one run join on
+    # (well_id, recording, position, mt_id, tirf_frame).
+    "readout_label", "recording",
 ]
+
+
+def position_stem(well_id: str, recording: int, position: int) -> str:
+    """The name of a position's overlays and annotation.
+
+    ``D04_pos0``; the second recording of a well recorded twice is
+    ``D04_r2_pos0``, so it cannot overwrite the first one's files. Recording 1
+    keeps the name every earlier run used.
+    """
+    if recording == 1:
+        return f"{well_id}_pos{position}"
+    return f"{well_id}_r{recording}_pos{position}"
+
+
+def readout_tables(key: str, main: bool) -> "tuple[str, str]":
+    """``(results table, focus table)`` of one measured channel.
+
+    The main channel keeps the names every earlier run used, so existing
+    scripts read the same file; each further channel gets its key after one
+    underscore.
+    """
+    if main:
+        return "results.csv", "focus_qc.csv"
+    return f"results_{key}.csv", f"focus_qc_{key}.csv"
 
 
 # One row per well/position the run could not produce. Ships next to results.csv
@@ -146,6 +179,13 @@ FOCUS_COLUMNS = [
     # `out_of_calibration:<channel>`; the last is advisory and never changes
     # `flagged`. Blank cells mean nothing was measured — see `reason` for which
     # of `detector_unavailable` / `error:<Type>` it was.
+    #
+    # Each measured channel has its own focus table. `flagged` is the
+    # POSITION's verdict (IRM and the main channel) in every one of them, so
+    # the tables never disagree about a position; `reason` and the `tirf_*`
+    # block describe the table's own channel. A channel the fluorescence
+    # threshold was not fitted on adds `uncalibrated:<channel>` and leaves
+    # `tirf_flag` and `tirf_threshold` blank.
     "flagged", "reason",
     # Scores are focus_qc's descriptor: occupied structure area above 5 sigma,
     # in pixels per 10,000. `*_threshold` travels with them so a row stays
@@ -264,19 +304,22 @@ class FocusLog:
         self.n_unmeasured = 0
 
     def record(self, *, well_id: str, position: int, source_file: str,
-               acquired_at: str | None, focus) -> None:
+               acquired_at: str | None, focus, flagged: "bool | None") -> None:
         """Log one position's verdict.
 
-        ``focus`` is a ``mt_pipeline.nd2_io.FocusQuality`` or None. Taken as an
-        object rather than eighteen keyword arguments, and duck-typed rather
-        than imported, so this module stays free of the reader it writes for.
+        ``focus`` is a ``mt_pipeline.nd2_io.FocusQuality`` or None: IRM and
+        this table's channel. Taken as an object rather than eighteen keyword
+        arguments, and duck-typed rather than imported, so this module stays
+        free of the reader it writes for. ``flagged`` is the position's verdict,
+        which is written and counted; it differs from ``focus.flagged`` in the
+        table of a channel other than the main one.
         """
         row = {
             "well_id": well_id,
             "position": position,
             "source_file": source_file,
             "acquired_at": cell(acquired_at),
-            "flagged": _flag_cell(focus.flagged if focus else None),
+            "flagged": _flag_cell(flagged),
             # A position with no verdict at all still gets a row, and says so.
             "reason": focus.reason if focus else "",
         }
@@ -302,10 +345,9 @@ class FocusLog:
                 _rounded(channel.background, 3) if channel else None)
         self._w.writerow(row)
         self.n_rows += 1
-        verdict = focus.flagged if focus else None
-        if verdict is None:
+        if flagged is None:
             self.n_unmeasured += 1
-        elif verdict:
+        elif flagged:
             self.n_flagged += 1
         # Flush per row, like FailureLog: a batch that dies mid-run must still
         # hand over the verdicts it already reached.
@@ -315,18 +357,22 @@ class FocusLog:
         self._fh.close()
 
 
-def focus_result_cells(focus) -> dict:
-    """The four ``focus_*`` cells results.csv carries, for one position.
+def focus_result_cells(focus, *, flagged: "bool | None") -> dict:
+    """The four ``focus_*`` cells a results table carries, for one position.
 
     Built here beside ``COLUMNS`` so the row keys and the header cannot drift
     apart, and shared by every microtubule row of the position — results.csv is
     one row per microtubule and the verdict belongs to the frame pair they were
     measured on.
+
+    ``focus_flagged`` is ``flagged``, the position's verdict, identical in every
+    table of the run; the scores and the reason come from ``focus``, the
+    table's own channel.
     """
     return {
         "focus_irm_score": cell(_rounded(focus.irm.score) if focus else None),
         "focus_tirf_score": cell(_rounded(focus.tirf.score) if focus else None),
-        "focus_flagged": _flag_cell(focus.flagged if focus else None),
+        "focus_flagged": _flag_cell(flagged),
         "focus_reason": focus.reason if focus else "",
     }
 
@@ -402,6 +448,63 @@ class FailureLog:
         self._fh.close()
 
 
+# One row per recording of a well the run was given, measured or not: what the
+# headers say about it, and why it was not measured when it was not. Columns
+# are appended only. `files` and `missing` are `;`-joined; `missing` names the
+# channels other wells have and this one lacks.
+WELL_COLUMNS = ["well_id", "recording", "kind", "files", "positions", "frames",
+                "missing", "problem", "acquired_at", "px_um"]
+
+
+class WellsLog:
+    """wells.csv: every recording of every well, written before the first is measured."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = open(self.path, "w", newline="")
+        self._w = csv.DictWriter(self._fh, fieldnames=WELL_COLUMNS,
+                                 extrasaction="ignore")
+        self._w.writeheader()
+        self._fh.flush()
+        self.n_rows = 0
+
+    def record(self, *, well_id: str, recording: int, kind: str, files, positions,
+               frames, missing, problem: "str | None", acquired_at: "str | None",
+               px_um: "float | None") -> None:
+        self._w.writerow({
+            "well_id": well_id,
+            "recording": recording,
+            "kind": kind,
+            "files": ";".join(files),
+            "positions": cell(positions),
+            "frames": cell(frames),
+            "missing": ";".join(missing),
+            "problem": cell(problem),
+            "acquired_at": cell(acquired_at),
+            "px_um": cell(px_um),
+        })
+        self.n_rows += 1
+        # Flush per row, like the other logs: what was written survives a crash.
+        self._fh.flush()
+
+    def close(self) -> None:
+        self._fh.close()
+
+
+def write_run_settings(path: Path, payload: dict) -> None:
+    """Write run_settings.json whole or not at all: beside it first, then renamed over it.
+
+    ASCII only, so a channel name with a micro sign reads the same whatever
+    encoding its reader assumes.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=True), encoding="ascii")
+    os.replace(tmp, path)
+
+
 def _normalize_for_display(frame: np.ndarray) -> np.ndarray:
     """Percentile-stretch (1 / 99.5) to uint8 for visualisation."""
     img = frame.astype(np.float32)
@@ -434,17 +537,32 @@ def save_overlay(frame: np.ndarray, centerlines_rc: list[np.ndarray],
     cv2.imwrite(str(out_path), rgb)
 
 
+def _readout_json(readout) -> dict:
+    """One measured channel of a position, for its annotation. Duck-typed, like ``FocusLog``."""
+    own = readout.focus.tirf if readout.focus else None
+    return {
+        "key": readout.key, "channel": readout.channel, "label": readout.label,
+        "main": readout.main, "file": readout.file,
+        "solutionChannel": readout.solution_channel, "solutionFile": readout.solution_file,
+        "focus": None if own is None else {
+            "channel": own.name, "score": _rounded(own.score),
+            "flagged": own.flagged, "threshold": own.threshold},
+    }
+
+
 def save_annotation_json(well_id: str, position: int, source_file: str,
                          image_shape: tuple[int, int],
                          centerlines_rc: list[np.ndarray], rows: list[dict],
                          out_path: Path, acquired_at: str | None = None,
-                         focus=None) -> None:
+                         focus=None, *, recording: int = 1, readouts=()) -> None:
     """Write MT centerlines as polylines (points are ``{x, y}`` = col, row px).
 
     ``focus`` (a ``FocusQuality`` or None) rides along so a position's
     annotation stays self-describing: ``num_microtubules: 0`` on its own does
     not say whether the field was empty or out of focus, and that position has
-    no row in results.csv to say it either.
+    no row in results.csv to say it either. It is the main channel's; every
+    measured channel, with its own focus score, is listed under ``readouts``,
+    the main one first.
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -463,6 +581,7 @@ def save_annotation_json(well_id: str, position: int, source_file: str,
     payload = {
         "well_id": well_id,
         "position": position,
+        "recording": recording,
         "source_file": source_file,
         "acquired_at": acquired_at,
         "image_size": {"width": int(image_shape[1]), "height": int(image_shape[0])},
@@ -475,6 +594,8 @@ def save_annotation_json(well_id: str, position: int, source_file: str,
             "tirf": {"channel": focus.tirf.name, "score": _rounded(focus.tirf.score),
                      "flagged": focus.tirf.flagged, "threshold": focus.tirf.threshold},
         },
+        # Stable sort: the main channel first, the rest in the order given.
+        "readouts": [_readout_json(r) for r in sorted(readouts, key=lambda r: not r.main)],
         "polylines": polylines,
     }
     out_path.write_text(json.dumps(payload, indent=2))

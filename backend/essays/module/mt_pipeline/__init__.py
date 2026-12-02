@@ -13,9 +13,9 @@ from .nd2_io import (ChannelFocus, FocusQuality, Position, Readout, WellSource,
                      judge_focus_many)
 from .measure import measure_frame
 from .notices import NOTICE_CODES, Notice, json_line, notice_line
-from .report import (CsvWriter, FailureLog, FocusLog, cell, focus_result_cells,
-                     save_overlay, save_annotation_json, COLUMNS,
-                     FAILURE_COLUMNS, FOCUS_COLUMNS)
+from .report import (CsvWriter, FailureLog, FocusLog, WellsLog, cell, focus_result_cells,
+                     position_stem, readout_tables, save_overlay, save_annotation_json,
+                     write_run_settings, COLUMNS, FAILURE_COLUMNS, FOCUS_COLUMNS, WELL_COLUMNS)
 
 __all__ = [
     "ChannelHeader", "FileHeader", "read_header", "read_headers", "resolve", "headless_plan",
@@ -24,7 +24,7 @@ __all__ = [
     "read_acquisition_time",
     "measure_frame",
     "NOTICE_CODES", "Notice", "json_line", "notice_line",
-    "CsvWriter", "FailureLog", "FocusLog", "cell", "focus_result_cells",
-    "save_overlay", "save_annotation_json",
-    "COLUMNS", "FAILURE_COLUMNS", "FOCUS_COLUMNS",
+    "CsvWriter", "FailureLog", "FocusLog", "WellsLog", "cell", "focus_result_cells",
+    "position_stem", "readout_tables", "save_overlay", "save_annotation_json",
+    "write_run_settings", "COLUMNS", "FAILURE_COLUMNS", "FOCUS_COLUMNS", "WELL_COLUMNS",
 ]

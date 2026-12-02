@@ -13,6 +13,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """
 from __future__ import annotations
 
+import csv
 import json
 import sys
 import types
@@ -27,7 +28,8 @@ if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
 import mt_pipeline  # noqa: E402
-from mt_pipeline import layout, nd2_io  # noqa: E402
+from mt_pipeline import layout, nd2_io, report  # noqa: E402
+from mt_pipeline.report import COLUMNS  # noqa: E402
 import layout_fakes as fakes  # noqa: E402
 from layout_fakes import AD_NEW_FILE, FakeND2, _value  # noqa: E402
 
@@ -331,6 +333,119 @@ def test_a_position_needs_a_main_readout_first():
     other = nd2_io.Readout(**{**{f: getattr(r, f) for f in r.__dataclass_fields__}, "key": "TIRF_640", "main": False})
     with pytest.raises(ValueError):
         nd2_io.Position(well_id="D04", position=0, irm=F, px_um=None, readouts=(other, r))
+
+
+# --------------------------------------------------------------------------
+# The writers: one table per readout, the position's verdict in every one
+# --------------------------------------------------------------------------
+
+def _focus(name, score, flagged, threshold, reason, *, irm_flagged=False):
+    irm = nd2_io.ChannelFocus("IRM", 400.0, irm_flagged, 7.64, None, 1.0, 1.0)
+    return nd2_io.FocusQuality(irm, nd2_io.ChannelFocus(name, score, flagged, threshold, None, 1.0, 1.0), reason)
+
+
+#: A 640 nm readout as the reader leaves it: scored, never flagged, its verdict IRM's alone.
+UNFLAGGED_640 = _focus("TIRF 640", 0.5, None, None, "uncalibrated:TIRF 640")
+FLAGGED_488 = _focus("TIRF 488", 0.0, True, 0.184, "oof:TIRF 488")
+
+
+def test_columns_37_and_38_are_appended():
+    assert COLUMNS[33:38] == ["readout_channel", "solution_channel", "solution_source_file",
+                              "readout_label", "recording"] and len(COLUMNS) == 38
+
+
+def test_position_stem():
+    assert [report.position_stem(*a) for a in (("D04", 1, 0), ("D05", 2, 3))] == ["D04_pos0", "D05_r2_pos3"]
+
+
+def test_readout_tables():
+    assert (report.readout_tables("TIRF_640", False), report.readout_tables("TIRF_488", True)) == (
+        ("results_TIRF_640.csv", "focus_qc_TIRF_640.csv"), ("results.csv", "focus_qc.csv"))
+
+
+def test_wells_columns():
+    assert report.WELL_COLUMNS == ["well_id", "recording", "kind", "files", "positions", "frames",
+                                   "missing", "problem", "acquired_at", "px_um"]
+
+
+def test_focus_cells_take_the_position_verdict():
+    """``focus_flagged`` is the position's verdict; the score and the reason stay the table's own."""
+    assert UNFLAGGED_640.flagged is False
+    cells = report.focus_result_cells(UNFLAGGED_640, flagged=True)
+    assert cells == {"focus_irm_score": 400.0, "focus_tirf_score": 0.5, "focus_flagged": 1,
+                     "focus_reason": "uncalibrated:TIRF 640"}
+    assert report.focus_result_cells(FLAGGED_488, flagged=False)["focus_flagged"] == 0
+    assert report.focus_result_cells(None, flagged=None) == {
+        "focus_irm_score": "", "focus_tirf_score": "", "focus_flagged": "", "focus_reason": ""}
+
+
+def _csv(path) -> list:
+    with open(path, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_focus_log_writes_and_counts_the_position_verdict(tmp_path):
+    log = report.FocusLog(tmp_path / "focus_qc_TIRF_640.csv")
+    log.record(well_id="D04", position=0, source_file="a.nd2", acquired_at=None, focus=UNFLAGGED_640, flagged=True)
+    log.record(well_id="D04", position=1, source_file="a.nd2", acquired_at=None, focus=FLAGGED_488, flagged=False)
+    log.record(well_id="D04", position=2, source_file="a.nd2", acquired_at=None, focus=None, flagged=None)
+    first, second, third = _csv(log.path)
+    log.close()
+    assert (first["flagged"], first["reason"], first["tirf_channel"], first["tirf_flag"], first["tirf_threshold"]) == (
+        "1", "uncalibrated:TIRF 640", "TIRF 640", "", "")
+    assert (second["flagged"], second["tirf_flag"], third["flagged"]) == ("0", "1", "")
+    assert (log.n_rows, log.n_flagged, log.n_unmeasured) == (3, 1, 1)
+
+
+def _readout(key, channel, focus, *, main, solution_channel="", solution_file="", label=""):
+    return nd2_io.Readout(key=key, channel=channel, file=f"{key}.nd2", frames=np.zeros((1, 6, 6), np.uint16),
+                          times_s=(None,), solution=None, solution_channel=solution_channel,
+                          solution_file=solution_file, alignment=None, focus=focus, label=label, main=main)
+
+
+def test_annotation_carries_recording_and_readouts(tmp_path):
+    r488 = _readout("TIRF_488", "TIRF 488", FLAGGED_488, main=True, solution_channel="488 InSol",
+                    solution_file="sol.nd2", label="tubulin")
+    r640 = _readout("TIRF_640", "TIRF 640", UNFLAGGED_640, main=False)
+    path = tmp_path / "D05_r2_pos3.json"
+    report.save_annotation_json("D05", 3, "irm.nd2", (6, 6), [np.array([[1.0, 1.0], [1.0, 4.0]])],
+                                [{"mt_id": 1, "length_px": 3.0, "length_um": 0.2166}], path,
+                                acquired_at="2026-11-10T14:46:00Z", focus=r488.focus,
+                                recording=2, readouts=(r640, r488))
+    ann = json.loads(path.read_text())
+    assert (ann["well_id"], ann["position"], ann["recording"], ann["num_microtubules"]) == ("D05", 3, 2, 1)
+    assert ann["readouts"] == [
+        {"key": "TIRF_488", "channel": "TIRF 488", "label": "tubulin", "main": True, "file": "TIRF_488.nd2",
+         "solutionChannel": "488 InSol", "solutionFile": "sol.nd2",
+         "focus": {"channel": "TIRF 488", "score": 0.0, "flagged": True, "threshold": 0.184}},
+        {"key": "TIRF_640", "channel": "TIRF 640", "label": "", "main": False, "file": "TIRF_640.nd2",
+         "solutionChannel": "", "solutionFile": "",
+         "focus": {"channel": "TIRF 640", "score": 0.5, "flagged": None, "threshold": None}}]
+    assert ann["focus"]["tirf"]["channel"] == "TIRF 488" and ann["focus"]["flagged"] is True
+    report.save_annotation_json("D04", 0, "irm.nd2", (6, 6), [], [], path)
+    old = json.loads(path.read_text())
+    assert (old["recording"], old["readouts"], old["focus"]) == (1, [], None)
+
+
+def test_wells_log_writes_each_row_at_once(tmp_path):
+    log = report.WellsLog(tmp_path / "wells.csv")
+    log.record(well_id="D05", recording=2, kind="sample", files=["a.nd2", "sub/b.nd2"], positions=4, frames=5,
+               missing=["640 InSol", "TIRF 640"], problem=None, acquired_at=None, px_um=0.0722)
+    # Read before close: a run that dies later still leaves the rows it wrote.
+    assert _csv(log.path) == [{"well_id": "D05", "recording": "2", "kind": "sample", "files": "a.nd2;sub/b.nd2",
+                               "positions": "4", "frames": "5", "missing": "640 InSol;TIRF 640", "problem": "",
+                               "acquired_at": "", "px_um": "0.0722"}]
+    log.close()
+
+
+def test_run_settings_are_ascii_and_replace_the_file_whole(tmp_path):
+    path = tmp_path / "run_settings.json"
+    path.write_text("an older run")
+    report.write_run_settings(path, {"version": 1, "readouts": [{"channel": "TIRF 488 \u00b5"}]})
+    text = path.read_bytes().decode("ascii")
+    assert json.loads(text) == {"version": 1, "readouts": [{"channel": "TIRF 488 \u00b5"}]}
+    assert text.startswith('{\n  "version": 1') and "\\u00b5" in text
+    assert [p.name for p in tmp_path.iterdir()] == ["run_settings.json"]
 
 
 # --------------------------------------------------------------------------
