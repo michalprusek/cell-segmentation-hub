@@ -753,6 +753,23 @@ describe('PUT set', () => {
     });
   });
 
+  // A render of a saved, supplied or plain image answers `detection: null`,
+  // and the editor saves what the render sent: a hand-drawn set, or a set
+  // saved again, carries no detection.
+  it.each([
+    ['a create', null],
+    ['an update', 3],
+  ])('%s without a detection is saved with detection null', async (_l, expectedVersion) => {
+    save.mockResolvedValue(record({ version: 4 }));
+    await request(app)
+      .put(setUrl())
+      .send(saveBody({ detection: null, expectedVersion }))
+      .expect(200);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ detection: null, expectedVersion })
+    );
+  });
+
   it('a version conflict is a 409 with the current set', async () => {
     const current = record({ version: 4, status: 'needs_review', changedFrames: [2] });
     save.mockRejectedValue(
