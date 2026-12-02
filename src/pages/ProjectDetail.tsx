@@ -22,10 +22,17 @@ import {
 } from '@/components/project/SegmentChannelDialog';
 import { AddChannelDialog } from '@/components/project/AddChannelDialog';
 import { RemoveChannelDialog } from '@/components/project/RemoveChannelDialog';
+import ProjectKymographView from '@/components/project/kymographs/ProjectKymographView';
+import ProjectViewToggle from '@/components/project/kymographs/ProjectViewToggle';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SkeletonProjectImageGrid } from '@/components/ui/skeleton-variants';
 import { useSharedAdvancedExport } from '@/pages/export/hooks/useSharedAdvancedExport';
 import { useProjectData } from '@/hooks/useProjectData';
+import { useKymographVideos } from '@/hooks/useKymographVideos';
+import {
+  useProjectViewMode,
+  type ProjectViewMode,
+} from '@/hooks/useProjectViewMode';
 import { useImagePreviewUpdates } from '@/hooks/useImagePreviewUpdates';
 import { useImageFilter } from '@/hooks/useImageFilter';
 import { useProjectImageActions } from '@/hooks/useProjectImageActions';
@@ -159,6 +166,32 @@ const ProjectDetail = () => {
   // silently subject to it: the user cannot see or change the value there, so
   // the request carries the documented default instead of the per-user global.
   const effectiveDetectHoles = offersDetectHoles ? detectHoles : true;
+
+  // Frames or kymographs. Also after `useProjectData`, for the same reason as
+  // above: it reads `projectType`.
+  const isMtProject = isMicrotubuleProject(projectType);
+  const {
+    videos: kymographVideos,
+    hasTrackedVideos,
+    isLoading: kymographVideosLoading,
+  } = useKymographVideos(id, isMtProject);
+  const { view: requestedView, setView } = useProjectViewMode(id);
+  // A remembered or linked 'kymographs' shows only on an MT project with a
+  // tracked video; while the list loads it is kept, so a reload does not
+  // flash the frame gallery.
+  const view: ProjectViewMode =
+    requestedView === 'kymographs' &&
+    isMtProject &&
+    (hasTrackedVideos || kymographVideosLoading)
+      ? 'kymographs'
+      : 'frames';
+  // Every selection action (Delete, Segment, channels, the export's
+  // selection) acts on frame ids that the kymograph view does not show.
+  useEffect(() => {
+    if (view === 'kymographs') {
+      setSelectedImageIds(prev => (prev.size === 0 ? prev : new Set()));
+    }
+  }, [view]);
 
   const handleProjectTitleChange = useCallback(
     async (nextTitle: string) => {
@@ -1419,6 +1452,11 @@ const ProjectDetail = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
           >
+            {isMtProject && hasTrackedVideos && (
+              <div className="mb-4">
+                <ProjectViewToggle value={view} onChange={setView} />
+              </div>
+            )}
             <ProjectToolbar
               searchTerm={searchTerm}
               onSearchChange={handleSearch}
@@ -1445,7 +1483,11 @@ const ProjectDetail = () => {
               onRemoveChannel={() => setShowRemoveChannelDialog(true)}
               hasRemovableChannels={projectChannels.length > 0}
               canAddChannel={isMicrotubuleProject(projectType)}
-              showSelectAll={true}
+              // The kymograph view shows no frames to search, select, sort
+              // or lay out; the export stays.
+              showSearchBar={view === 'frames'}
+              showSelectAll={view === 'frames'}
+              showViewControls={view === 'frames'}
               onExportingChange={() => {}} // No longer needed - hook handles state
               onDownloadingChange={() => {}} // No longer needed - hook handles state
             />
@@ -1478,7 +1520,13 @@ const ProjectDetail = () => {
               wsConnected={exportHook.wsConnected}
             />
 
-            {loading ? (
+            {view === 'kymographs' && id ? (
+              <ProjectKymographView
+                projectId={id}
+                videos={kymographVideos}
+                loading={kymographVideosLoading}
+              />
+            ) : loading ? (
               // A skeleton grid rather than a lone spinner in an empty h-64
               // box: it shows how much is coming and holds the layout, so the
               // page does not jump when the images arrive. Matches the

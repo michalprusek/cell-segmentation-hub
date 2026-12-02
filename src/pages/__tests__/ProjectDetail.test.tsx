@@ -58,6 +58,7 @@ const {
   mockHandleDeleteImage,
   mockHandleOpenSegmentationEditor,
   mockRequestQueueStats,
+  mockUseKymographVideos,
 } = vi.hoisted(() => {
   // Mutable ref so tests can swap the useSegmentationQueue implementation
   // (e.g. to capture the callbacks the component passes in) without breaking
@@ -79,6 +80,7 @@ const {
     mockHandleDeleteImage: vi.fn(),
     mockHandleOpenSegmentationEditor: vi.fn(),
     mockRequestQueueStats: vi.fn(),
+    mockUseKymographVideos: vi.fn(),
   };
 });
 
@@ -385,6 +387,16 @@ vi.mock('@/components/project/ProjectHeader', () => ({
   ),
 }));
 
+vi.mock('@/hooks/useKymographVideos', () => ({
+  useKymographVideos: (...a: unknown[]) => mockUseKymographVideos(...a),
+}));
+
+vi.mock('@/components/project/kymographs/ProjectKymographView', () => ({
+  default: (p: { videos: unknown[] }) => (
+    <div data-testid="kymograph-view" data-videos={p.videos.length} />
+  ),
+}));
+
 vi.mock('@/components/project/ProjectToolbar', () => ({
   default: ({
     onToggleUploader,
@@ -393,6 +405,9 @@ vi.mock('@/components/project/ProjectToolbar', () => ({
     selectedCount,
     onSelectAllToggle,
     onBatchDelete,
+    showViewControls,
+    showSearchBar,
+    showSelectAll,
   }: {
     onToggleUploader: () => void;
     viewMode: string;
@@ -400,11 +415,21 @@ vi.mock('@/components/project/ProjectToolbar', () => ({
     selectedCount: number;
     onSelectAllToggle: () => void;
     onBatchDelete: () => void;
+    showViewControls?: boolean;
+    showSearchBar?: boolean;
+    showSelectAll?: boolean;
     [key: string]: unknown;
   }) => (
     <div data-testid="project-toolbar">
       <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="selected-count">{selectedCount}</span>
+      <span data-testid="toolbar-frame-controls">
+        {String(
+          showViewControls !== false &&
+            showSearchBar !== false &&
+            showSelectAll !== false
+        )}
+      </span>
       <button data-testid="toggle-uploader" onClick={onToggleUploader}>
         Upload
       </button>
@@ -566,9 +591,9 @@ vi.mock('@/components/project/SegmentChannelDialog', () => ({
 // Render helper + hook wiring
 // ---------------------------------------------------------------------------
 
-function renderPage() {
+function renderPage(path = '/project/proj-1') {
   return render(
-    <MemoryRouter initialEntries={['/project/proj-1']}>
+    <MemoryRouter initialEntries={[path]}>
       <ProjectDetail />
     </MemoryRouter>
   );
@@ -656,6 +681,11 @@ function wireHooksCapturingCallbacks(
 describe('ProjectDetail page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseKymographVideos.mockReturnValue({
+      videos: [],
+      hasTrackedVideos: false,
+      isLoading: false,
+    });
     mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
     mockGetSegmentationResults.mockResolvedValue(null);
     mockAddBatchToQueue.mockResolvedValue({ queuedCount: 1 });
@@ -680,6 +710,118 @@ describe('ProjectDetail page', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  // =========================================================================
+  // Frames / Kymographs view
+  // =========================================================================
+
+  describe('Frames / Kymographs view', () => {
+    const TRACKED = {
+      videos: [{ containerId: 'cA', hasTracks: true }],
+      hasTrackedVideos: true,
+      isLoading: false,
+    };
+    const toggle = () =>
+      screen.queryByRole('button', {
+        name: 'kymographProject.view.kymographs',
+      });
+
+    it('offers the toggle on a microtubule project with a tracked video', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(toggle()).toBeInTheDocument();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('hides it when no video is tracked', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage();
+      expect(toggle()).toBeNull();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('hides it on other project types and does not ask', () => {
+      wireHooks([makeImage()], { projectType: 'spheroid' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(toggle()).toBeNull();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', false);
+      expect(mockUseKymographVideos).not.toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('?view=kymographs shows the kymograph view without the frame controls', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-videos',
+        '1'
+      );
+      expect(screen.queryByTestId('project-images')).toBeNull();
+      expect(screen.getByTestId('toolbar-frame-controls')).toHaveTextContent(
+        'false'
+      );
+    });
+
+    it('the frame view keeps every frame control', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+      expect(screen.getByTestId('toolbar-frame-controls')).toHaveTextContent(
+        'true'
+      );
+    });
+
+    it('?view=kymographs falls back to frames when nothing is tracked', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+    });
+
+    it('?view=kymographs falls back to frames on a non-microtubule project', () => {
+      wireHooks([makeImage()], { projectType: 'spheroid' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+    });
+
+    it('keeps the kymograph view while the videos load', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue({
+        videos: [],
+        hasTrackedVideos: false,
+        isLoading: true,
+      });
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('kymograph-view')).toBeInTheDocument();
+      expect(screen.queryByTestId('project-images')).toBeNull();
+    });
+
+    it('switching to kymographs drops the frame selection', async () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      await userEvent.click(screen.getByTestId('select-img-1'));
+      await waitFor(() =>
+        expect(screen.getByTestId('selected-count').textContent).toBe('1')
+      );
+      await userEvent.click(toggle()!);
+      expect(screen.getByTestId('kymograph-view')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByTestId('selected-count').textContent).toBe('0')
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'kymographProject.view.frames' })
+      );
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.getByTestId('selected-count').textContent).toBe('0');
+    });
   });
 
   // =========================================================================
