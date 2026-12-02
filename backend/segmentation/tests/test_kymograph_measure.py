@@ -762,9 +762,15 @@ def test_a_saved_auto_set_after_the_velocity_cut_off_keeps_its_kinematics(
 # ── overlay styles ────────────────────────────────────────────────────────
 
 
-def _column_runs(png, col, rows):
-    """Run lengths along one overlay column: ``(painted runs, gaps)``."""
-    a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))[:rows, col]
+# A track from row 0 to row 39 is drawn from overlay row 1 to row 118, the
+# middle rows of its first and last three-row bands.
+LINE_ROWS = slice(1, 119)
+
+
+def _column_runs(png, col):
+    """Run lengths along one overlay column over ``LINE_ROWS``:
+    ``(painted runs, gaps)``."""
+    a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))[LINE_ROWS, col]
     painted = np.all(a == (163, 163, 163), axis=1)  # the colour of |net| < 0.02
     runs = [(v, sum(1 for _ in g)) for v, g in itertools.groupby(painted)]
     return [n for v, n in runs if v], [n for v, n in runs if not v]
@@ -775,12 +781,12 @@ BASE = np.zeros((40, 21, 3), np.uint8)
 
 
 def test_render_overlay_styles_by_source():
-    assert _column_runs(render_overlay(BASE, [TR]), 10, 118) == ([118], [])
+    assert _column_runs(render_overlay(BASE, [TR]), 10) == ([118], [])
     # PIL paints both ends of a line: 6 on / 4 off comes out as 7 / 3 ...
-    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="edited")]), 10, 118)
+    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="edited")]), 10)
     assert set(on) == {7} and len(off) == 12 and set(off[:-1]) == {3}
     # ... and 2 on / 3 off as 3 / 2.
-    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="manual")]), 10, 118)
+    on, off = _column_runs(render_overlay(BASE, [dict(TR, source="manual")]), 10)
     assert set(on) == {3} and len(off) == 23 and set(off) == {2}
 
 
@@ -788,6 +794,19 @@ def test_render_overlay_auto_source_is_the_solid_line():
     solid = render_overlay(BASE, [TR])
     assert render_overlay(BASE, [dict(TR, source="auto")]) == solid
     assert render_overlay(BASE, [dict(TR, source=None)]) == solid
+
+
+def test_render_overlay_draws_a_row_at_the_centre_of_its_band():
+    """Kymograph rows are pixel centres, as in matplotlib's imshow and the
+    editor, so row 2, stretched to overlay rows 6-8, is drawn on row 7. PIL
+    paints a 2-px line on its own row and the row below (measured, PIL 12.3.0):
+    the line covers rows 7-8, and row 6 stays empty. On the band's top row it
+    covered rows 6-7."""
+    flat = {"points": [[2, 3.0], [2, 15.0]], "net_pxframe": 0.0}
+    png = render_overlay(np.zeros((5, 21, 3), np.uint8), [flat], y_scale=3)
+    a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))
+    assert a.shape[:2] == (15, 21)
+    assert sorted(set(np.nonzero(a.any(axis=2))[0].tolist())) == [7, 8]
 
 
 @pytest.mark.parametrize("net, colour", [(1.0, (248, 113, 113)), (-1.0, (56, 189, 248))])
@@ -805,15 +824,16 @@ def test_a_dashed_line_is_the_solid_line_with_gaps(source, dashes, net, colour):
     assert columns.sum() == 2
     assert np.array_equal(columns, painted(upright, "auto").any(axis=0))
 
-    # 45 degrees in the overlay: 117 rows, but 165.5 px, so 17 and 34 periods of
-    # 10 and 5 px have begun by its end. Counted along the line itself.
+    # 45 degrees in the overlay, from (10, 1) to (127, 118): 117 rows, but
+    # 165.5 px, so 17 and 34 periods of 10 and 5 px have begun by its end.
+    # Counted along the line itself.
     slanted = [[0, 10.0], [39, 127.0]]
     dense = densify_track_points(slanted)
     assert len(dense) == 40  # as the endpoint draws it: a vertex every 4.24 px
     for line in (slanted, dense):
         dashed, solid = painted(line, source), painted(line, "auto")
         assert not (dashed & ~solid).any()
-        along = [dashed[i, 10 + i] for i in range(118)]
+        along = [dashed[1 + i, 10 + i] for i in range(118)]
         assert sum(1 for on, _ in itertools.groupby(along) if on) == dashes
 
 
@@ -824,4 +844,4 @@ def test_supplied_manual_track_is_dashed_in_the_endpoint_overlay(client, tmp_pat
         track = {"id": "m_1", "source": source, "points": [[0, 20.0], [39, 20.0]]}
         b = _post(client, frames, render_overlay=True, tracks=[track]).json()
         overlay = base64.b64decode(b["overlay_png_base64"])
-        assert len(_column_runs(overlay, 20, 118)[1]) == gaps
+        assert len(_column_runs(overlay, 20)[1]) == gaps

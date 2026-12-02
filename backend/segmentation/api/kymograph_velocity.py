@@ -1161,6 +1161,11 @@ def render_overlay(
     vertically by ``y_scale`` so the (usually short) time axis is readable —
     the same trick the offline prototype used. Returns PNG bytes.
 
+    Integer kymograph coordinates are pixel centres (matplotlib's ``imshow``
+    convention, which the editor follows), so a point on row ``t`` is drawn on
+    the middle row of the ``y_scale`` overlay rows that row ``t`` becomes,
+    ``t * y_scale + (y_scale - 1) / 2``, not on the top one.
+
     The line style says where the trajectory comes from (``tr["source"]``):
 
     ===================  ==========================================
@@ -1181,9 +1186,12 @@ def render_overlay(
         (X, T * y_scale), PILImage.NEAREST
     )
     draw = ImageDraw.Draw(img)
+    # The centre of a row's band; its top row would put every point a third
+    # of a row above the frame it belongs to.
+    centre = (y_scale - 1) / 2
     for tr in tracks:
         color = _track_color(tr["net_pxframe"])
-        pts = [(float(x), float(t) * y_scale) for t, x in tr["points"]]
+        pts = [(float(x), float(t) * y_scale + centre) for t, x in tr["points"]]
         if len(pts) > 1:
             dash = _SOURCE_DASH.get(tr.get("source"))
             if dash is None:
