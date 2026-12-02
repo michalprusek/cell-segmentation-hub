@@ -118,11 +118,6 @@ class FakeND2:
         return [loop]
 
     @property
-    def attributes(self):
-        return types.SimpleNamespace(
-            sequenceCount=self._positions * self._frames)
-
-    @property
     def loop_indices(self):
         """Each frame's loop indices in sequence order, built as nd2 0.12.0
         builds them: a product over the file's loops, keyed by those alone."""
