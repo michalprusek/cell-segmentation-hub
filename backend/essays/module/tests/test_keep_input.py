@@ -114,6 +114,18 @@ def test_the_marker_names_every_unmeasured_channel_in_notice_order(worker):
     assert [n["params"]["channel"] for n in st["notices"]] == ["640 InSol", "TIRF 640"]
 
 
+def test_a_channel_the_user_left_out_keeps_the_input_too(worker):
+    """--irm-name leaves the other IRM channel out by the user's choice: an information
+    line, not a warning, but the channel is unmeasured all the same and only the raw
+    files can measure it later. A clean rerun must not drop the earlier marker for it."""
+    (worker.job_dir / "KEEP_INPUT.json").write_text(EARLIER)
+    by_user = notice_line(Notice("unmeasured", "info", {"channel": "IRM VS", "by": "user"}))
+    st = worker.run([by_user, DONE], 0)
+    m = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert (m["reason"], m["channels"]) == ("unmeasured_channel", ["IRM VS"])
+    assert (st["state"], st["error"], st["keepInput"]) == ("completed", None, True)
+
+
 def test_a_clean_run_removes_an_earlier_marker(worker):
     (worker.job_dir / "KEEP_INPUT.json").write_text('{"version":1}')
     assert worker.run([DONE], 0)["keepInput"] is False and not (worker.job_dir / "KEEP_INPUT.json").exists()
