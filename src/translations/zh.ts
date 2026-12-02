@@ -3068,6 +3068,13 @@ export default {
       trajectoryTitle: '轨迹 {{n}}（{{source}}）',
       changedFrame: '微管在此帧发生了变化',
     },
+    metrics: {
+      title: '轨迹',
+      colSource: '来源',
+      pending: '正在更新…',
+      unmeasured: '未测量：位于当前帧上的点少于 2 个。',
+      empty: '此时空图上没有轨迹。',
+    },
   },
   segmenter: {
     dashboard: {

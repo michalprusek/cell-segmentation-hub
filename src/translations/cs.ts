@@ -3233,6 +3233,13 @@ export default {
       trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
       changedFrame: 'Mikrotubulus se na tomto snímku změnil',
     },
+    metrics: {
+      title: 'Trajektorie',
+      colSource: 'Zdroj',
+      pending: 'Aktualizuji…',
+      unmeasured: 'Nezměřeno: na současných snímcích leží méně než 2 body.',
+      empty: 'Na tomto kymografu nejsou žádné trajektorie.',
+    },
   },
   segmenter: {
     dashboard: {

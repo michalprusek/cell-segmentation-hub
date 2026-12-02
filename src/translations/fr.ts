@@ -3287,6 +3287,14 @@ export default {
       trajectoryTitle: 'Trajectoire {{n}} ({{source}})',
       changedFrame: 'Le microtubule a changé sur cette image',
     },
+    metrics: {
+      title: 'Trajectoires',
+      colSource: 'Source',
+      pending: 'Mise à jour…',
+      unmeasured:
+        'Non mesurée : moins de 2 points se trouvent sur les images actuelles.',
+      empty: 'Aucune trajectoire sur ce kymographe.',
+    },
   },
   segmenter: {
     dashboard: {

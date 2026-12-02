@@ -3273,6 +3273,13 @@ export default {
       trajectoryTitle: 'Trayectoria {{n}} ({{source}})',
       changedFrame: 'El microtúbulo cambió en este fotograma',
     },
+    metrics: {
+      title: 'Trayectorias',
+      colSource: 'Origen',
+      pending: 'Actualizando…',
+      unmeasured: 'Sin medir: menos de 2 puntos están en fotogramas actuales.',
+      empty: 'No hay trayectorias en este kimógrafo.',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3295,6 +3295,14 @@ export default {
       trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
       changedFrame: 'Der Mikrotubulus hat sich in diesem Frame verändert',
     },
+    metrics: {
+      title: 'Trajektorien',
+      colSource: 'Quelle',
+      pending: 'Wird aktualisiert…',
+      unmeasured:
+        'Nicht gemessen: weniger als 2 Punkte liegen auf aktuellen Frames.',
+      empty: 'Keine Trajektorien auf diesem Kymograph.',
+    },
   },
   segmenter: {
     dashboard: {
