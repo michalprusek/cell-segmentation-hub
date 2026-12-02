@@ -839,6 +839,22 @@ describe('saveSet', () => {
     expect(db.create).not.toHaveBeenCalled();
   });
 
+  it('an update stores the provenance of the detection, and clears an earlier one', async () => {
+    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
+    const detection = {
+      kymobutlerWeights: 'finetuned',
+      intensityWidth: 5,
+      minIntensityMinusBg: 0,
+    };
+
+    await saveSet(saveInput({ expectedVersion: 3, detection }));
+    await saveSet(saveInput({ expectedVersion: 3, detection: null }));
+
+    expect(db.updateMany).toHaveBeenCalledTimes(2);
+    expect(db.updateMany.mock.calls[0][0].data.detection).toEqual(detection);
+    expect(db.updateMany.mock.calls[1][0].data.detection).toBe(Prisma.DbNull);
+  });
+
   it('a stale update answers the set as it is now, or null when there is none', async () => {
     db.updateMany.mockResolvedValue({ count: 0 });
 
