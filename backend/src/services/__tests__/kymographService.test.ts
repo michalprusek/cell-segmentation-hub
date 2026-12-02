@@ -633,10 +633,23 @@ describe('buildKymograph', () => {
     });
 
     it('samples the nearest present frame where T is absent', async () => {
-      // Frame 0 has trackId, frame 1 has no matching sibling.
+      // T is in frames 0 (the seed) and 3; frames 1 and 2 lack it.
+      const unrelated = { id: 'unrelated', points: [{ x: 99, y: 99 }] };
       const frames = [
         makeFrame(0, [POLYLINE_TRACKED]),
-        makeFrame(1, [{ id: 'unrelated', points: [{ x: 99, y: 99 }] }]),
+        makeFrame(1, [unrelated]),
+        makeFrame(2, [unrelated]),
+        makeFrame(3, [
+          {
+            id: 'poly-frame3',
+            geometry: 'polyline',
+            points: [
+              { x: 5, y: 6 },
+              { x: 7, y: 8 },
+            ],
+            trackId: 'track-abc',
+          },
+        ]),
       ];
       mockPrisma.image.findMany.mockResolvedValue(frames);
       await buildKymograph({
@@ -647,10 +660,17 @@ describe('buildKymograph', () => {
       });
 
       const body = mockAxios.post.mock.calls[0][1];
-      // Frame 1 falls back to seed-frame geometry ([y,x] = [20,10], [40,30])
+      // Frame 1 is nearer frame 0 and samples T there, the seed geometry
+      // ([y,x] = [20,10], [40,30]).
       expect(body.frames[1].polyline_rc).toEqual([
         [20, 10],
         [40, 30],
+      ]);
+      // Frame 2 is nearer frame 3. Filling every gap from the seed would give
+      // it the seed geometry instead.
+      expect(body.frames[2].polyline_rc).toEqual([
+        [6, 5],
+        [8, 7],
       ]);
     });
 
@@ -1988,6 +2008,49 @@ describe('buildKymograph', () => {
       expect(framesOf(posted())).toEqual([2]);
     });
 
+    it('detects along the whole track, whether asked by trackId or from a frame', async () => {
+      // The velocity analysis and the kymograph export: detection, no selection.
+      const asked = [
+        { trackId: T, detectVelocity: true },
+        { polylineId: 'p1', frameIndex: 1, detectVelocity: true },
+        { polylineId: 'p3', frameIndex: 3, detectVelocity: true },
+      ];
+      for (const input of asked) {
+        const result = await buildKymograph({ ...base, ...input });
+        expect(result.trackId).toBe(T);
+      }
+      const bodies = mockAxios.post.mock.calls.map(x => x[1]);
+      expect(bodies).toHaveLength(3);
+      for (const body of bodies) {
+        expect(framesOf(body)).toEqual([0, 1, 2, 3, 4]);
+        expect(rowsOf(body)).toEqual([rc(P1), rc(P1), rc(P1), rc(P3), rc(P3)]);
+        expect(body.tracked).toBe(true);
+        expect(body.detect_velocity).toBe(true);
+      }
+
+      // The export sends the same inputs through the batch endpoint.
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: { results: asked.map(() => ({ kymograph: ML_RESPONSE.data })) },
+      });
+      const outcomes = await buildKymographBatch(
+        asked.map(input => ({ ...base, ...input }))
+      );
+      expect(outcomes.map(o => o.error)).toEqual([undefined, undefined, undefined]);
+      expect(outcomes.map(o => o.result?.trackId)).toEqual([T, T, T]);
+      expect(posted()).toEqual({ items: bodies });
+    });
+
+    it('serves a cached profiles selection of a track, which has no seed frame', async () => {
+      const result = await buildKymograph({
+        ...base,
+        trackId: T,
+        frameFilter: [2, 4],
+        useCache: true,
+      });
+      expect(result.trackId).toBe(T);
+      expect(framesOf(posted())).toEqual([2, 4]);
+    });
+
     it('checks the shape of the request before touching the database', async () => {
       await expect(
         buildKymograph({ ...base, trackId: 'bad id' })
@@ -2077,6 +2140,16 @@ describe('buildKymograph', () => {
         'Kymograph generated',
         'KymographService',
         expect.objectContaining({ trackId: T, tracked: true, frames: 5 })
+      );
+
+      // A request for one frame's polyline that is tracked reached the ML as
+      // its track's kymograph, and the log says which track.
+      vi.mocked(logger.info).mockClear();
+      await buildKymograph({ ...base, polylineId: 'p3', frameIndex: 3 });
+      expect(logger.info).toHaveBeenCalledWith(
+        'Kymograph generated',
+        'KymographService',
+        expect.objectContaining({ trackId: T, tracked: true, polylineId: 'p3' })
       );
 
       vi.mocked(logger.info).mockClear();
