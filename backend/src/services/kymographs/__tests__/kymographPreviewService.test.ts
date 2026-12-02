@@ -264,6 +264,38 @@ describe('render job', () => {
     expect(h.emitToProject.mock.calls[0][2].previews.map((p: { trackId: string }) => p.trackId)).toEqual(['t1', 't3']);
   });
 
+  it('an image the ML answered but that cannot be decoded fails only its own track', async () => {
+    const NOT_PNG = Buffer.from('not a png').toString('base64');
+    mockBatch.mockImplementation((async (inputs: Array<{ trackId?: string }>) =>
+      inputs.map(i => ({ result: { pngBase64: i.trackId === 't2' ? NOT_PNG : PNG600 } }))) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(await exists(file('t1', version('t1')))).toBe(true);
+    expect(await exists(file('t2', version('t2')))).toBe(false);
+    expect(await exists(file('t3', version('t3')))).toBe(true);
+    expect(warnsOf('Kymograph preview failed')).toEqual([expect.objectContaining({ containerId: C, channel: 'GFP', trackId: 't2' })]);
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(h.emitToProject.mock.calls[0][2].previews.map((p: { trackId: string }) => p.trackId)).toEqual(['t1', 't3']);
+    // Remembered like any other failure, so the next page view queues nothing.
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 1 });
+  });
+
+  it('a write that fails removes its tmp file and fails only its own track', async () => {
+    const writeFile = vi.spyOn(fs, 'writeFile');
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    const tmp = String(writeFile.mock.calls[0][0]);
+    expect(path.basename(tmp)).toMatch(/^\.t1\./);
+    expect(await exists(tmp)).toBe(false);
+    expect((await fs.readdir(chDir())).filter(n => n.endsWith('.tmp'))).toEqual([]);
+    expect(await exists(file('t1', version('t1')))).toBe(false);
+    expect(await exists(file('t2', version('t2')))).toBe(true);
+    expect(await exists(file('t3', version('t3')))).toBe(true);
+    expect(warnsOf('Kymograph preview failed')).toEqual([expect.objectContaining({ containerId: C, channel: 'GFP', trackId: 't1', error: 'ENOSPC' })]);
+    expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ rendered: 2, failed: 1 }));
+  });
+
   it('a thrown batch fails its own chunk and the queue moves on', async () => {
     mockBatch.mockImplementation((async (inputs: Array<{ videoContainerId: string }>) => {
       if (inputs[0].videoContainerId === C) {throw new Error('ml down');}
