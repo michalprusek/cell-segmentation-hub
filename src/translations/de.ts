@@ -3281,6 +3281,12 @@ export default {
       failed: 'Fehlgeschlagen',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint:
+        'Scrollen zum Zoomen · leere Fläche ziehen (Werkzeug Auswählen) oder mit der mittleren Maustaste ziehen zum Verschieben',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentierer',

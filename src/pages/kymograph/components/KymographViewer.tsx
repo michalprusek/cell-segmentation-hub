@@ -1,0 +1,324 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import { ArrowDown, Loader2, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/contexts/useLanguage';
+
+/** What the overlay needs to draw on the kymograph and to read the pointer. */
+export interface KymographViewerApi {
+  /** Screen pixels per kymograph unit: an overlay divides its stroke widths
+   *  by it to keep them the same size on screen at any zoom. */
+  scale: number;
+  /** A client (page) position in kymograph units: column across, row down. */
+  toKymo(clientX: number, clientY: number): { column: number; row: number };
+}
+
+export interface KymographViewerProps {
+  nColumns: number;
+  nRows: number;
+  imageSrc: string | null;
+  imageAlt: string;
+  status: 'loading' | 'error' | 'ready';
+  errorMessage?: string;
+  /** A left drag that reaches the viewport pans (the Select tool). The
+   *  overlay stops `mousedown` on its own elements, so a left drag on a
+   *  vertex never does. A middle-button drag pans anywhere. */
+  panOnLeftDrag: boolean;
+  /** Rendered inside <svg viewBox="0 0 nColumns nRows"
+   *  preserveAspectRatio="none">: a point at (column, row). */
+  children?: (api: KymographViewerApi) => ReactNode;
+}
+
+interface View {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+/** 5 % to 2000 %, as in the video editor's kymograph. */
+const clampScale = (s: number) => Math.min(Math.max(s, 0.05), 20);
+const WHEEL_STEP = 1.1;
+const BUTTON_STEP = 1.3;
+const MIDDLE_BUTTON = 1;
+
+/**
+ * The kymograph at its native size (one pixel per column and row) inside an
+ * overflow-hidden viewport, moved by one `translate() scale()` transform:
+ * centring is a matter of tx/ty, zoom keeps the point under the cursor, and
+ * pan is a plain translate. The overlay lives in the same transformed box,
+ * so it stays on the image at any zoom.
+ */
+export function KymographViewer({
+  nColumns,
+  nRows,
+  imageSrc,
+  imageAlt,
+  status,
+  errorMessage,
+  panOnLeftDrag,
+  children,
+}: KymographViewerProps) {
+  const { t } = useLanguage();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [panning, setPanning] = useState(false);
+  const panRef = useRef<{ x: number; y: number; tx: number; ty: number }>();
+  const fittedSizeRef = useRef<string | null>(null);
+  const hasSize = nColumns > 0 && nRows > 0;
+
+  const scale = view?.scale ?? 1;
+  const tx = view?.tx ?? 0;
+  const ty = view?.ty ?? 0;
+
+  const fit = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp || !hasSize) return;
+    const raw = Math.min(vp.clientWidth / nColumns, vp.clientHeight / nRows);
+    const s = clampScale(Number.isFinite(raw) && raw > 0 ? raw : 1);
+    setView({
+      scale: s,
+      tx: (vp.clientWidth - nColumns * s) / 2,
+      ty: (vp.clientHeight - nRows * s) / 2,
+    });
+  }, [hasSize, nColumns, nRows]);
+
+  // Fit only when the SIZE changes: a new image of the same kymograph (another
+  // channel, another line width) keeps the user's zoom and pan. Before paint,
+  // so there is no frame at the native scale.
+  useLayoutEffect(() => {
+    if (!hasSize) return;
+    const size = `${nColumns}x${nRows}`;
+    if (size === fittedSizeRef.current) return;
+    fittedSizeRef.current = size;
+    fit();
+  }, [hasSize, nColumns, nRows, fit]);
+
+  // The viewport's padding box, where the content is positioned: the border
+  // is inside getBoundingClientRect but outside the content's origin.
+  const origin = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) return { left: 0, top: 0 };
+    const rect = vp.getBoundingClientRect();
+    return { left: rect.left + vp.clientLeft, top: rect.top + vp.clientTop };
+  }, []);
+
+  /** Zoom by `factor` keeping the viewport point (cx, cy) where it is. */
+  const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
+    setView(prev => {
+      const cur = prev ?? { scale: 1, tx: 0, ty: 0 };
+      const next = clampScale(cur.scale * factor);
+      const ratio = next / cur.scale;
+      return {
+        scale: next,
+        tx: cx - (cx - cur.tx) * ratio,
+        ty: cy - (cy - cur.ty) * ratio,
+      };
+    });
+  }, []);
+
+  const zoomCentred = (factor: number) => {
+    const vp = viewportRef.current;
+    if (vp) zoomAt(factor, vp.clientWidth / 2, vp.clientHeight / 2);
+  };
+
+  // A native listener: React's wheel listener is passive, and only a
+  // non-passive one can keep the page from scrolling.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || !hasSize) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const o = origin();
+      zoomAt(
+        e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP,
+        e.clientX - o.left,
+        e.clientY - o.top
+      );
+    };
+    vp.addEventListener('wheel', onWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', onWheel);
+  }, [hasSize, origin, zoomAt]);
+
+  const startPan = (e: ReactMouseEvent) => {
+    panRef.current = { x: e.clientX, y: e.clientY, tx, ty };
+    setPanning(true);
+  };
+
+  // Capture phase: a middle drag pans even where the overlay stops the event.
+  const onMouseDownCapture = (e: ReactMouseEvent) => {
+    if (e.button !== MIDDLE_BUTTON) return;
+    // The browser's own middle-button action is autoscroll.
+    e.preventDefault();
+    startPan(e);
+  };
+
+  // Not prevented: a left press must still move the focus out of a field, or
+  // the editor's shortcuts would keep going to the field.
+  const onMouseDown = (e: ReactMouseEvent) => {
+    if (e.button === 0 && panOnLeftDrag) startPan(e);
+  };
+
+  // On the window, so that a pan goes on when the pointer leaves the viewport
+  // and ends when the button is released anywhere.
+  useEffect(() => {
+    if (!panning) return;
+    const onMove = (e: MouseEvent) => {
+      const start = panRef.current;
+      if (!start) return;
+      setView(
+        prev =>
+          prev && {
+            ...prev,
+            tx: start.tx + (e.clientX - start.x),
+            ty: start.ty + (e.clientY - start.y),
+          }
+      );
+    };
+    const onUp = () => {
+      panRef.current = undefined;
+      setPanning(false);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [panning]);
+
+  const toKymo = useCallback(
+    (clientX: number, clientY: number) => {
+      const o = origin();
+      return {
+        column: (clientX - o.left - tx) / scale,
+        row: (clientY - o.top - ty) / scale,
+      };
+    },
+    [origin, scale, tx, ty]
+  );
+  const api = useMemo(() => ({ scale, toKymo }), [scale, toKymo]);
+
+  const cursor = panning ? 'grabbing' : panOnLeftDrag ? 'grab' : undefined;
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <div className="flex min-h-0 flex-1">
+        {/* Time runs down: rows are frames. The arrow is an icon, not a glyph
+            in the rotated text, which would turn it sideways. */}
+        <div className="flex flex-col items-center justify-center gap-1 pr-1 text-xs text-muted-foreground">
+          <span
+            className="whitespace-nowrap"
+            style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+          >
+            {t('editor.kymograph.axisTime')}
+          </span>
+          <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </div>
+        <div className="relative min-w-0 flex-1">
+          {hasSize && (
+            <div className="absolute right-2 top-2 z-10 flex gap-1">
+              {(
+                [
+                  ['zoomIn', ZoomIn, () => zoomCentred(BUTTON_STEP)],
+                  ['zoomOut', ZoomOut, () => zoomCentred(1 / BUTTON_STEP)],
+                  ['fit', Maximize, fit],
+                ] as const
+              ).map(([key, Icon, onClick]) => {
+                const label = String(t(`editor.kymograph.${key}`));
+                return (
+                  <Button
+                    key={key}
+                    type="button"
+                    size="icon"
+                    variant="secondary"
+                    className="h-7 w-7"
+                    onClick={onClick}
+                    title={label}
+                    aria-label={label}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          <div
+            ref={viewportRef}
+            data-testid="kymograph-viewport"
+            className="relative h-full min-h-[300px] w-full select-none overflow-hidden rounded border bg-black/20"
+            style={{ cursor }}
+            onMouseDownCapture={onMouseDownCapture}
+            onMouseDown={onMouseDown}
+          >
+            {hasSize && view && (
+              <div
+                data-testid="kymograph-content"
+                className="absolute left-0 top-0 origin-top-left"
+                style={{
+                  width: nColumns,
+                  height: nRows,
+                  transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
+                }}
+              >
+                {imageSrc && (
+                  <img
+                    src={imageSrc}
+                    alt={imageAlt}
+                    className="block h-full w-full"
+                    style={{ imageRendering: 'pixelated' }}
+                    draggable={false}
+                  />
+                )}
+                <svg
+                  data-testid="kymograph-overlay"
+                  className="absolute inset-0 h-full w-full overflow-visible"
+                  viewBox={`0 0 ${nColumns} ${nRows}`}
+                  preserveAspectRatio="none"
+                >
+                  {children?.(api)}
+                </svg>
+              </div>
+            )}
+            {status === 'loading' && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="flex items-center gap-2 rounded bg-background/80 px-3 py-1.5 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  {t('editor.kymograph.computing')}
+                </span>
+              </div>
+            )}
+            {(status === 'error' || (status === 'ready' && !hasSize)) && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+                <span
+                  className={`min-w-0 break-words rounded bg-background/80 px-3 py-1.5 text-sm ${
+                    status === 'error'
+                      ? 'text-destructive'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  {status === 'error' && errorMessage
+                    ? errorMessage
+                    : t('editor.kymograph.empty')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2 pl-5 pt-1 text-xs text-muted-foreground">
+        <span>{t('editor.kymograph.axisAlong')}</span>
+        <span className="text-[10px]">
+          {t('kymographEditor.viewer.panHint')}
+        </span>
+      </div>
+    </div>
+  );
+}

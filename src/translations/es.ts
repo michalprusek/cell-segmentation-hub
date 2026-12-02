@@ -3259,6 +3259,12 @@ export default {
       failed: 'Fallido',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint:
+        'Rueda para hacer zoom · arrastra un espacio vacío (herramienta Seleccionar) o con el botón central para desplazar',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentador',

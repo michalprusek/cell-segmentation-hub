@@ -3219,6 +3219,12 @@ export default {
       failed: 'Selhalo',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint:
+        'Kolečkem přiblížíte · posunete tažením prázdného místa (nástroj Vybrat) nebo prostředním tlačítkem',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentátor',

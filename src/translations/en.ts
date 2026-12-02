@@ -3272,6 +3272,12 @@ export default {
       failed: 'Failed',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint:
+        'Scroll to zoom · drag empty space (Select tool) or middle-drag to pan',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmenter',

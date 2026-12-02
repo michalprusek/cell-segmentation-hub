@@ -3055,6 +3055,11 @@ export default {
       failed: '失败',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint: '滚轮缩放 · 拖动空白处（选择工具）或按住中键拖动以平移',
+    },
+  },
   segmenter: {
     dashboard: {
       title: '分割器',

@@ -3273,6 +3273,12 @@ export default {
       failed: 'Échec',
     },
   },
+  kymographEditor: {
+    viewer: {
+      panHint:
+        'Molette pour zoomer · faites glisser une zone vide (outil Sélectionner) ou avec le bouton du milieu pour déplacer',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmenteur',
