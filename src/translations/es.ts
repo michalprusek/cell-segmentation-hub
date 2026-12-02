@@ -3324,6 +3324,31 @@ export default {
       existsBody:
         'Asocie las trayectorias huérfanas a un microtúbulo que no tenga ninguna en este canal, o elimine primero uno de los conjuntos.',
     },
+    shortcuts: {
+      categories: {
+        tools: 'Herramientas',
+        edit: 'Edición',
+        navigation: 'Navegación',
+      },
+      select: 'Seleccionar trayectorias y vértices',
+      draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar',
+      split: 'Dividir una trayectoria donde hace clic',
+      merge: 'Unir: haga clic en un punto de una trayectoria y luego en otra',
+      deleteTrajectory: 'Eliminar la trayectoria seleccionada',
+      deleteVertex: 'Eliminar un vértice',
+      insertVertex: 'Insertar un vértice en la trayectoria seleccionada',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      save: 'Guardar',
+      prevTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      finishDraft: 'Terminar la trayectoria que se está dibujando',
+      cancel: 'Cancelar el dibujo o la unión',
+      rightClickVertex: 'Clic derecho en un vértice',
+      shiftClickSegment: 'Mayús+clic en un segmento',
+      footerNote:
+        'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo.',
+    },
   },
   segmenter: {
     dashboard: {

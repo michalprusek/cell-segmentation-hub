@@ -3349,6 +3349,32 @@ export default {
       existsBody:
         'Hängen Sie die verwaisten Trajektorien an einen Mikrotubulus an, der auf diesem Kanal keine hat, oder löschen Sie zuerst einen der Sätze.',
     },
+    shortcuts: {
+      categories: {
+        tools: 'Werkzeuge',
+        edit: 'Bearbeiten',
+        navigation: 'Navigation',
+      },
+      select: 'Trajektorien und Stützpunkte auswählen',
+      draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie',
+      split: 'Trajektorie an der angeklickten Stelle teilen',
+      merge:
+        'Verbinden: einen Punkt auf einer Trajektorie anklicken, dann auf einer anderen',
+      deleteTrajectory: 'Ausgewählte Trajektorie löschen',
+      deleteVertex: 'Stützpunkt löschen',
+      insertVertex: 'Stützpunkt in die ausgewählte Trajektorie einfügen',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      save: 'Speichern',
+      prevTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      finishDraft: 'Gezeichnete Trajektorie abschließen',
+      cancel: 'Zeichnen oder Verbinden abbrechen',
+      rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
+      shiftClickSegment: 'Umschalt+Klick auf ein Segment',
+      footerNote:
+        'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen.',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3340,6 +3340,32 @@ export default {
       existsBody:
         'Rattachez les trajectoires orphelines à un microtubule qui n’en a aucune sur ce canal, ou supprimez d’abord l’un des ensembles.',
     },
+    shortcuts: {
+      categories: {
+        tools: 'Outils',
+        edit: 'Édition',
+        navigation: 'Navigation',
+      },
+      select: 'Sélectionner des trajectoires et des sommets',
+      draw: 'Dessiner une trajectoire : cliquez pour ajouter des points, double-cliquez ou appuyez sur Entrée pour terminer',
+      split: 'Couper une trajectoire à l’endroit du clic',
+      merge:
+        'Fusionner : cliquez sur un point d’une trajectoire, puis sur une autre',
+      deleteTrajectory: 'Supprimer la trajectoire sélectionnée',
+      deleteVertex: 'Supprimer un sommet',
+      insertVertex: 'Insérer un sommet sur la trajectoire sélectionnée',
+      undo: 'Annuler',
+      redo: 'Rétablir',
+      save: 'Enregistrer',
+      prevTrack: 'Microtubule précédent',
+      nextTrack: 'Microtubule suivant',
+      finishDraft: 'Terminer la trajectoire en cours de dessin',
+      cancel: 'Annuler le dessin ou la fusion',
+      rightClickVertex: 'Clic droit sur un sommet',
+      shiftClickSegment: 'Maj+clic sur un segment',
+      footerNote:
+        'Ces raccourcis fonctionnent dans l’éditeur de kymographes lorsque vous ne saisissez pas de texte dans un champ.',
+    },
   },
   segmenter: {
     dashboard: {

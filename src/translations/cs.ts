@@ -3285,6 +3285,31 @@ export default {
       existsBody:
         'Připojte osiřelé trajektorie k mikrotubulu, který na tomto kanálu žádné nemá, nebo nejprve jednu ze sad smažte.',
     },
+    shortcuts: {
+      categories: {
+        tools: 'Nástroje',
+        edit: 'Úpravy',
+        navigation: 'Navigace',
+      },
+      select: 'Vybrat trajektorie a vrcholy',
+      draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte',
+      split: 'Rozdělit trajektorii v místě kliknutí',
+      merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
+      deleteTrajectory: 'Smazat vybranou trajektorii',
+      deleteVertex: 'Smazat vrchol',
+      insertVertex: 'Vložit vrchol do vybrané trajektorie',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      save: 'Uložit',
+      prevTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      finishDraft: 'Dokončit kreslenou trajektorii',
+      cancel: 'Zrušit kreslení nebo slučování',
+      rightClickVertex: 'Pravé kliknutí na vrchol',
+      shiftClickSegment: 'Shift+kliknutí na úsek',
+      footerNote:
+        'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole.',
+    },
   },
   segmenter: {
     dashboard: {

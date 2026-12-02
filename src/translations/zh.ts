@@ -3116,6 +3116,30 @@ export default {
       existsBody:
         '请将孤立的轨迹关联到在此通道上没有轨迹的微管，或先删除其中一组。',
     },
+    shortcuts: {
+      categories: {
+        tools: '工具',
+        edit: '编辑',
+        navigation: '导航',
+      },
+      select: '选择轨迹和顶点',
+      draw: '绘制轨迹：单击添加点，双击或按 Enter 完成',
+      split: '在单击处拆分轨迹',
+      merge: '合并：先单击一条轨迹上的点，再单击另一条',
+      deleteTrajectory: '删除选中的轨迹',
+      deleteVertex: '删除顶点',
+      insertVertex: '在选中的轨迹上插入顶点',
+      undo: '撤销',
+      redo: '重做',
+      save: '保存',
+      prevTrack: '上一根微管',
+      nextTrack: '下一根微管',
+      finishDraft: '完成正在绘制的轨迹',
+      cancel: '取消绘制或合并',
+      rightClickVertex: '右键单击顶点',
+      shiftClickSegment: 'Shift+单击线段',
+      footerNote: '在时空图编辑器中、未在输入框内输入时，这些快捷键可用。',
+    },
   },
   segmenter: {
     dashboard: {

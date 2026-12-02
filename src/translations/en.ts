@@ -3337,6 +3337,31 @@ export default {
       existsBody:
         'Attach the orphaned trajectories to a microtubule that has none on this channel, or delete one of the sets first.',
     },
+    shortcuts: {
+      categories: {
+        tools: 'Tools',
+        edit: 'Editing',
+        navigation: 'Navigation',
+      },
+      select: 'Select trajectories and vertices',
+      draw: 'Draw a trajectory: click to add points, double-click or Enter to finish',
+      split: 'Split a trajectory where you click',
+      merge: 'Merge: click a point on one trajectory, then on another',
+      deleteTrajectory: 'Delete the selected trajectory',
+      deleteVertex: 'Delete a vertex',
+      insertVertex: 'Insert a vertex on the selected trajectory',
+      undo: 'Undo',
+      redo: 'Redo',
+      save: 'Save',
+      prevTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      finishDraft: 'Finish the trajectory being drawn',
+      cancel: 'Cancel drawing or merging',
+      rightClickVertex: 'Right-click a vertex',
+      shiftClickSegment: 'Shift+click a segment',
+      footerNote:
+        'These shortcuts work in the kymograph editor when you are not typing in a field.',
+    },
   },
   segmenter: {
     dashboard: {
