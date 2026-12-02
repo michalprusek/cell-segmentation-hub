@@ -514,6 +514,9 @@ def test_name_flags_are_answers_and_must_be_unique(tmp_path, monkeypatch, capsys
     assert _run_main(tmp_path, monkeypatch, "--tirf-name", "640") == 0
     plan = seen.pop()
     assert plan.main == "TIRF_640"
+    # The card says the main channel was the user's answer, not the lowest wavelength.
+    assert {"code": "mainChannel", "level": "info", "params": {"channel": "TIRF 640", "rule": "answer"}} in _notices(
+        capsys.readouterr().out)
     # The flag's two answers; TIRF 640 has no solution channel of its wavelength, by default.
     assert [(a.q, a.target, a.value, a.by) for a in plan.answers] == [
         ("Q1", "TIRF_640", "measure", "user"), ("Q2", None, "TIRF_640", "user"),
@@ -878,3 +881,22 @@ def test_every_file_is_accounted_for(run_with_headers):
                      ("E06", "1", "WellE06_a.nd2", "", True)]
     assert "recorded 2 times" in run.table("wells.csv")[2]["problem"]
     assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "20260521_x"}
+
+
+def test_a_second_recording_is_named_apart(run_with_headers, capsys):
+    """Rows, files and notices of a second recording say which recording they are."""
+    headers = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=1) for w in ("D05", "E06")]
+
+    def make(source, plan):
+        p = _single(source, 0, np.full((8, 8), 2000, np.uint16), irm_value=0 if source.well_id == "E06" else 1000)
+        p.recording = 2
+        return [p]
+
+    run = run_with_headers(headers, make)
+    assert {(r["well_id"], r["recording"]) for r in run.table("results.csv")} == {("D05", "2")}
+    assert sorted(run.overlays) == ["D05_r2_pos0_irm.png", "D05_r2_pos0_tirf.png",
+                                    "E06_r2_pos0_irm.png", "E06_r2_pos0_tirf.png"]
+    assert run.annotation("D05_r2_pos0")["recording"] == 2
+    out = capsys.readouterr().out
+    assert "D05_r2_pos0: 2 MT" in out
+    assert {"code": "noMicrotubules", "level": "info", "params": {"n": 1, "wells": "E06_r2"}} in _notices(out)
