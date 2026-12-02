@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { trajectoryColor } from '@/lib/kymographGeometry';
 import type { KymoTrajectory, KymoTrajectoryMetrics } from '@/types/kymograph';
 import type { KymoMetricsView } from '../../hooks/useKymographRender';
 import {
@@ -188,6 +189,49 @@ describe('KymographMetricsTable', () => {
     rerender({ selectedId: 'm_1' });
     expect(row('m_1')).toHaveClass('bg-accent');
     expect(row('a1')).not.toHaveClass('bg-accent');
+
+    // A line hovered on the kymograph is lit in the table too, less strongly.
+    rerender({ selectedId: 'm_1', hoveredId: 'e_1' });
+    expect(row('e_1')).toHaveClass('bg-accent/50');
+    expect(row('e_1')).not.toHaveClass('bg-accent');
+    expect(row('m_1')).toHaveClass('bg-accent');
+    expect(row('m_1')).not.toHaveClass('bg-accent/50');
+  });
+
+  it('colours each row by the measured velocity, as the overlay colours its line', () => {
+    // The points go LEFT, the measurement says right: the two colours differ,
+    // so the dot tells which one was used.
+    const LEFT: KymoTrajectory = {
+      id: 'a1',
+      source: 'auto',
+      points: [
+        [0, 6],
+        [9, 1],
+      ],
+    };
+    // The DOM keeps a colour as rgb(); compare in that form.
+    const asCss = (colour: string) => {
+      const el = document.createElement('span');
+      el.style.backgroundColor = colour;
+      return el.style.backgroundColor;
+    };
+    const measured = asCss(trajectoryColor(LEFT.points, FRAMES, 0.5));
+    const geometric = asCss(trajectoryColor(LEFT.points, FRAMES));
+    expect(measured).not.toBe('');
+    expect(measured).not.toBe(geometric);
+    const dot = () =>
+      row('a1').querySelector<HTMLElement>('span.rounded-full')?.style
+        .backgroundColor;
+
+    const { rerender } = setup({
+      trajectories: [LEFT],
+      metrics: view([['a1', metrics({ netVelocityPxPerFrame: 0.5 })]]),
+    });
+    expect(dot()).toBe(measured);
+
+    // Not measured yet: the direction of the points.
+    rerender({ trajectories: [LEFT], metrics: view([]) });
+    expect(dot()).toBe(geometric);
   });
 
   it('reports what a detection hid, and only for a detection', () => {
