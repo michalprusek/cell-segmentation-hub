@@ -276,13 +276,17 @@ describe('KymographEditor: opening', () => {
     nav.hold = true;
     renderPage('/kymographs/p1/c1?track=track_gone&channel=GFP');
     await waitFor(() => expect(toast.info).toHaveBeenCalled());
+    // The list is read again, and has changed, before the URL write has
+    // landed: a render that still sees the old URL, with a new list. (A list
+    // equal to the cached one keeps its reference, and would re-run nothing.)
     act(() => {
-      qc.setQueryData(
-        kymographKeys.tracks('c1'),
-        tracksResponse({ videoName: 'renamed' })
-      );
+      const again = tracksResponse({ videoName: 'renamed' });
+      again.tracks = [
+        ...again.tracks,
+        { ...again.tracks[0], trackId: 'track_C', label: 'T3', ordinal: 3 },
+      ];
+      qc.setQueryData(kymographKeys.tracks('c1'), again);
     });
-    // Another render that still sees the old URL.
     await screen.findByText('renamed');
     expect(toast.info).toHaveBeenCalledTimes(1);
     expect(nav.held).toHaveBeenCalledTimes(1);

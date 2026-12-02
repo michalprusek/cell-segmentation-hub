@@ -147,7 +147,9 @@ export default function KymographEditor() {
   // Read on every visit: the server reconciles the saved sets with the tracks,
   // and re-attaches them, when the list is read. The app's default staleTime
   // (a minute) would serve the list of an earlier visit instead. Either option
-  // alone refetches on mount; both are set so that neither rests on the other.
+  // alone refetches on mount (the page test 'each visit refetches' stays green
+  // without one of them, and fails without both); both are set so that neither
+  // rests on the other.
   const tracks = useQuery({
     queryKey: kymographKeys.tracks(videoId),
     queryFn: ({ signal }) => getKymographTracks(videoId, signal),
@@ -509,6 +511,12 @@ export default function KymographEditor() {
   ]);
 
   // ---- Load: once per token ----
+  // `loadable` is the answer only once the user has stayed on the MT, and not
+  // while it is out of date or being read again. Here its "not being read
+  // again" adds nothing to "not out of date": this page never reads a render
+  // again that is not out of date (no refetch(), no refetch on focus or
+  // reconnect), so the page tests stay green without it; the render hook's
+  // own test 'is not the one at hand while it is being read again' needs it.
   const loadable = render.loadable;
   useEffect(() => {
     if (loadable === null || token === null) return;
