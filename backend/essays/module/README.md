@@ -75,7 +75,7 @@ table's own:
 | `mt_median_intensity` | median intensity over the MT band (ImageJ's histogram tie rule) |
 | `signal_minus_background` | `mt_mean_intensity − bg_median_intensity`, the platform's standard readout |
 | `n_px_mt`, `n_px_bg` | number of pixels in the band / ring |
-| `source_file` | the `.nd2` file the channel was read from |
+| `source_file` | the `.nd2` file the channel was read from, as its path under `--data` (`plate1/WellD04_….nd2`; the bare file name for a file at the top of `--data`, and in every run before 2026-12). `segmentation_source_file`, `solution_source_file` and the `source_file` of `focus_qc*.csv`, `failures.csv` and the annotations name files the same way |
 | `acquired_at` | when the well was recorded, **ISO-8601 UTC** (e.g. `2026-05-19T21:48:02Z`) — read from the ND2 itself, so it identifies the run no matter how the folder is named |
 | `irm_tirf_dy`, `irm_tirf_dx` | **measured** offset between IRM and the table's channel at this position, in pixels — a diagnostic, never applied (see below) |
 | `irm_tirf_quality` | peak dominance of that measurement: the winning correlation peak over its best rival |

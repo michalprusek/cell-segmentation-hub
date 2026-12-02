@@ -639,6 +639,7 @@ class WellSource:
     ``channels`` lists ``(key, path, index)`` for every channel the run reads:
     the trace, each measured channel and each solution partner present, in file
     order; ``path`` is the file as the layout names it.
+    ``root`` is the input folder the files lie under, when known.
     """
 
     well_id: str
@@ -647,11 +648,23 @@ class WellSource:
     recording: int = 1
     channels: "tuple[tuple[str, str, int], ...]" = ()
     problem_stage: "Literal['read', 'layout']" = "layout"
+    root: "Path | None" = None
 
     @property
     def name(self) -> str:
-        """What ``source_file`` says for the well as a whole."""
-        return ";".join(p.name for p in self.files)
+        """What ``source_file`` says for the well as a whole: each file as the
+        layout and every table name it, its path under the input folder."""
+        return ";".join(self._under_root(p) for p in self.files)
+
+    def _under_root(self, path: Path) -> str:
+        if self.root is not None:
+            try:
+                rel = Path(path).relative_to(self.root).as_posix()
+                if rel != ".":
+                    return rel
+            except ValueError:
+                pass
+        return Path(path).name
 
     def __fspath__(self) -> str:
         """The well's first file, so a well can stand where a path stood.
@@ -691,7 +704,7 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
             files = [f for r in w.recordings for f in r.files]
             unreadable = any(by_path[f].error is not None for f in files)
             out.append(WellSource(w.well_id, tuple(root / f for f in files), problem=w.problem,
-                                  problem_stage="read" if unreadable else "layout"))
+                                  problem_stage="read" if unreadable else "layout", root=root))
             continue
         recordings, problem = list(w.recordings), None
         if len(recordings) > 1:
@@ -725,7 +738,7 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
                         channels.append((key, path, c.index))
             out.append(WellSource(w.well_id, tuple(root / f for f in r.files),
                                   problem=problem or _recording_problem(w.well_id, plan, channels, unknown, by_path),
-                                  recording=r.recording, channels=tuple(channels)))
+                                  recording=r.recording, channels=tuple(channels), root=root))
     return out
 
 

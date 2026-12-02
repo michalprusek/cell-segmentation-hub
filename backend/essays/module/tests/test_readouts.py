@@ -999,6 +999,22 @@ def test_every_file_is_accounted_for(run_with_headers, capsys):
     assert (run.settings()["files"], run.settings()["wells"]) == (5, 4)
 
 
+def test_every_output_names_a_file_by_its_path_under_the_folder(run_with_headers):
+    """Plates in subfolders reuse file names; results, wells.csv and failures.csv
+    must name each file the same way, by its path under --data."""
+    channels = ["IRM", "TIRF 488", "488 InSol"]
+    headers = [fakes.fh("plate1/WellD04_a.nd2", channels, positions=1),
+               fakes.fh("plate1/WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T14:46:00Z"),
+               fakes.fh("plate2/WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T15:31:00Z")]
+    run = run_with_headers(headers, lambda source, plan: [_single(source, 0, np.full((8, 8), 2000, np.uint16))])
+    assert [(r["well_id"], r["source_file"]) for r in run.table("failures.csv")] == [
+        ("D05", "plate1/WellD05_Seq0000.nd2"), ("D05", "plate2/WellD05_Seq0000.nd2")]
+    assert [w["files"] for w in run.table("wells.csv")] == [
+        "plate1/WellD04_a.nd2", "plate1/WellD05_Seq0000.nd2", "plate2/WellD05_Seq0000.nd2"]
+    assert {(r["source_file"], r["segmentation_source_file"]) for r in run.table("results.csv")} == {
+        ("plate1/WellD04_a.nd2", "plate1/WellD04_a.nd2")}
+
+
 def test_a_second_recording_is_named_apart(run_with_headers, capsys):
     """Rows, files and notices of a second recording say which recording they are."""
     headers = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=1) for w in ("D05", "E06")]
