@@ -394,6 +394,36 @@ describe('KymographEditor: review', () => {
     expect(row(J2.id)).toBeInTheDocument();
     expect(saveState()).toBe('Saved');
   });
+
+  it('a re-detection that answers after the MT changed is not loaded into the new one', async () => {
+    const detection = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({ trackId })
+          : req.mode === 'auto'
+            ? detection.promise
+            : savedResponse(trackId === 'track_B' ? SET_B : SET)
+    );
+    renderPage();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-detect' }));
+    await confirmWith('Re-detect');
+    await waitFor(() => expect(renders('auto', 'track_A')).toHaveLength(1));
+
+    fireEvent.click(trackButton('T2')); // clean: no prompt
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded(); // B's table
+    // The request is dropped, also on the server's queue.
+    expect(renders('auto', 'track_A')[0][3]?.aborted).toBe(true);
+
+    await act(async () => detection.resolve(autoResponse()));
+    await pause(50);
+    expect(row(A1.id)).toBeNull();
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Saved');
+  });
 });
 
 describe('KymographEditor: orphaned edits', () => {
