@@ -7,7 +7,10 @@ import type { EssayJob } from '@prisma/client';
 import { prisma } from '../db';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
-import { assertSafeStorageSegment } from '../utils/storagePath';
+import {
+  assertSafeStorageSegment,
+  essayResultZipKey,
+} from '../utils/storagePath';
 import {
   type EssayJobDto,
   type EssayReadout,
@@ -944,9 +947,12 @@ export class EssaysService {
       .rm(this.jobDir(job.userId, job.id), { recursive: true, force: true })
       .catch(() => {});
     // Remove the persisted result zip (dismiss = delete the deliverable too).
-    if (job.resultZipKey) {
-      const base = path.resolve(this.uploadDir);
-      const zp = path.resolve(base, job.resultZipKey);
+    // By the job id as well as by the key: a rerun clears the key before it
+    // runs, and one that then fails leaves the earlier zip with nothing
+    // pointing at it, which storage GC never enters.
+    const base = path.resolve(this.uploadDir);
+    for (const key of new Set([job.resultZipKey, essayResultZipKey(job.id)])) {
+      const zp = key ? path.resolve(base, key) : '';
       if (zp.startsWith(base + path.sep)) {
         await fs.rm(zp, { force: true }).catch(() => {});
       }
@@ -1161,7 +1167,7 @@ export class EssaysService {
       const outputDir = path.join(this.jobDir(job.userId, job.id), 'output');
       // No results.csv means the run wrote nothing worth packaging, or the
       // folder was emptied under it. Zipping it anyway gives a valid, empty
-      // archive that would replace the good zip of an earlier run.
+      // archive that the card would offer as this run's result.
       if (!(await this.outputHasResults(outputDir))) {
         await prisma.essayJob.update({
           where: { id: job.id },
@@ -1182,9 +1188,9 @@ export class EssaysService {
       await fs.mkdir(exportDir(), { recursive: true });
       const stagedZip = await createZipArchive(outputDir, zipBase);
 
-      const resultsDir = path.join(this.uploadDir, 'essays-results');
-      await fs.mkdir(resultsDir, { recursive: true });
-      const persistentZip = path.join(resultsDir, `${job.id}.zip`);
+      const resultZipKey = essayResultZipKey(job.id);
+      const persistentZip = path.join(this.uploadDir, resultZipKey);
+      await fs.mkdir(path.dirname(persistentZip), { recursive: true });
       try {
         await fs.rename(stagedZip, persistentZip);
       } catch {
@@ -1193,7 +1199,6 @@ export class EssaysService {
         await fs.copyFile(stagedZip, persistentZip);
         await fs.rm(stagedZip, { force: true }).catch(() => {});
       }
-      const resultZipKey = path.posix.join('essays-results', `${job.id}.zip`);
 
       await prisma.essayJob.update({
         where: { id: job.id },

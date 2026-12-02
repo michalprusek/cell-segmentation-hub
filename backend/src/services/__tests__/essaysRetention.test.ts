@@ -40,6 +40,7 @@ const { prisma, http } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
+      delete: vi.fn(),
     },
   },
   http: { post: vi.fn(), get: vi.fn() },
@@ -518,6 +519,29 @@ describe('sweepExpiredInputs', () => {
     // Nothing is deleted because of it.
     expect(existsSync(join(inputOf('d1'), 'a.nd2'))).toBe(true);
     expect(existsSync(join(inputOf('d2'), 'a.nd2'))).toBe(true);
+  });
+});
+
+describe('deleteJob', () => {
+  it('removes the result zip by job id, also when a rerun detached it', async () => {
+    // A rerun clears resultZipKey before it runs; one that then fails leaves
+    // the earlier zip on disk with no row pointing at it, and storage GC never
+    // enters essays-results.
+    const id = 'z1';
+    await makeJob(id, { results: true });
+    const zip = join(ROOT, 'essays-results', `${id}.zip`);
+    await mkdir(dirname(zip), { recursive: true });
+    await writeFile(zip, 'the earlier run');
+    prisma.essayJob.findFirst.mockResolvedValue({
+      ...row(id),
+      status: 'failed',
+      resultZipKey: null,
+    });
+    prisma.essayJob.delete.mockResolvedValue({});
+    await mod.EssaysService.getInstance().deleteJob('u1', id);
+    expect(existsSync(zip)).toBe(false);
+    expect(existsSync(jobDir(id))).toBe(false);
+    expect(prisma.essayJob.delete).toHaveBeenCalledWith({ where: { id } });
   });
 });
 

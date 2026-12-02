@@ -3,7 +3,10 @@ import path from 'path';
 import { prisma } from '../db';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
-import { assertSafeStorageSegment } from '../utils/storagePath';
+import {
+  assertSafeStorageSegment,
+  essayResultZipKey,
+} from '../utils/storagePath';
 
 /**
  * The files that belong to one account or one project, for deleting them
@@ -116,7 +119,7 @@ export async function collectUserFiles(userId: string): Promise<UserFiles> {
     prisma.project.findMany({ where: { userId }, select: { id: true } }),
     prisma.essayJob.findMany({
       where: { userId },
-      select: { resultZipKey: true },
+      select: { id: true, resultZipKey: true },
     }),
     prisma.apiJob.findMany({ where: { userId }, select: { id: true } }),
     // Segmenter datasets cascade from the user row; their files do not.
@@ -129,6 +132,9 @@ export async function collectUserFiles(userId: string): Promise<UserFiles> {
     if (job.resultZipKey) {
       fileKeys.add(job.resultZipKey);
     }
+    // By the id too: a rerun that failed detached its earlier zip from the
+    // row, and the file stays where every run of the job writes it.
+    fileKeys.add(essayResultZipKey(job.id));
   }
 
   const dirKeys = new Set<string>();

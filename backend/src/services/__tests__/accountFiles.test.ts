@@ -70,8 +70,9 @@ describe('collectUserFiles', () => {
       { id: OWN_PROJECT },
     ] as never);
     vi.mocked(prisma.essayJob.findMany).mockResolvedValue([
-      { resultZipKey: 'essays-results/job-1.zip' },
-      { resultZipKey: null },
+      { id: 'job-1', resultZipKey: 'essays-results/job-1.zip' },
+      // A rerun that failed detached its earlier zip: the key is gone, the file is not.
+      { id: 'job-2', resultZipKey: null },
     ] as never);
     vi.mocked(prisma.apiJob.findMany).mockResolvedValue([
       { id: 'job-xyz' },
@@ -101,6 +102,7 @@ describe('collectUserFiles', () => {
         'converted/img-own.png',
         'converted/img-by-sharee.png',
         'essays-results/job-1.zip',
+        'essays-results/job-2.zip',
       ])
     );
     expect(fileKeys).not.toContain(null);
