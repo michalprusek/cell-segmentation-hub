@@ -444,7 +444,10 @@ describe('getContainerTracks', () => {
   // Not orphaned, but its trackId is no longer in the index: its orphaning is
   // held back while the video is still being segmented or tracked.
   const S9 = setRecord('s9', 'T_gone', 'IRM', 'ok', 7);
-  const SETS = [S1, S3, S4, S2, S9];
+  // Orphaned, and its trackId is current again: reconcile never re-attaches
+  // an orphaned set, so it stays an orphan until someone attaches it.
+  const S5 = setRecord('s5', 'track_b', 'IRM', 'orphaned', 6);
+  const SETS = [S1, S3, S4, S2, S9, S5];
 
   function versionOf(trackId: string, channel: string, colour: string | null) {
     return kymographPreviewVersion({
@@ -540,7 +543,7 @@ describe('getContainerTracks', () => {
   it('orphans: the orphaned sets AND a non-orphan set whose trackId is not current', async () => {
     arrange();
     const { tracks, orphans } = await getContainerTracks(CONTAINER);
-    expect(orphans).toStrictEqual([toSetDto(S3), toSetDto(S9)]);
+    expect(orphans).toStrictEqual([toSetDto(S3), toSetDto(S9), toSetDto(S5)]);
     // The held-back set keeps its own status and version on the wire.
     const s9 = orphans.find(s => s.id === 's9');
     expect(s9?.status).toBe('ok');
@@ -549,6 +552,16 @@ describe('getContainerTracks', () => {
     for (const track of tracks) {
       expect(Object.values(track.sets).map(s => s.id)).not.toContain('s9');
     }
+  });
+
+  it('an orphaned set whose trackId is current again stays an orphan, on no track', async () => {
+    arrange();
+    const { tracks, orphans } = await getContainerTracks(CONTAINER);
+    expect(tracks[1].trackId).toBe('track_b');
+    // On the card it would count as edited and leave the list where the user
+    // attaches or deletes it.
+    expect(tracks[1].sets).not.toHaveProperty('IRM');
+    expect(orphans.find(s => s.id === 's5')).toStrictEqual(toSetDto(S5));
   });
 
   it("previews: every channel of every track, at the version of its geometry, colour and the container's time", async () => {
