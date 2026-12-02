@@ -187,9 +187,9 @@ export interface MTKymographOptions {
    *  this field) sends; both render the identical kymograph, because
    *  `kymographService` omits the ML field at the default either way.
    *
-   *  Deliberately NOT coupled to the editor modal's line-width control: the two
-   *  are separate surfaces with separate persistence, exactly like `mode` and
-   *  `includeVelocityMetrics`. Range (1…51) is validated at the route and
+   *  Deliberately NOT coupled to the kymograph editor's line-width control: the
+   *  two are separate surfaces with separate persistence, exactly like `mode`
+   *  and `includeVelocityMetrics`. Range (1…51) is validated at the route and
    *  clamped again in `kymographService`.
    *
    *  It applies to BOTH modes. The ML service renders the profile plots of
@@ -204,7 +204,8 @@ export interface MTKymographOptions {
   /** Absolute intensity floor for detected trajectories, in RAW SAMPLE UNITS
    *  (counts above each trajectory's own local background). Trajectories below
    *  it are dropped before the overlay is rendered, so the segmented-kymograph
-   *  images, the velocity workbook and the modal all show one set.
+   *  images and the velocity workbook show one set. Never sent with a saved
+   *  set: what a person kept is measured as kept.
    *
    *  Absent / 0 = off, which is what every export did before this field, and
    *  the ML request then omits the field entirely.

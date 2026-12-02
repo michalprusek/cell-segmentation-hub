@@ -763,8 +763,8 @@ describe('exportMicrotubuleKymographs fan-out', () => {
 
   // -------------------------------------------------------------------------
   // Line width: the export's own control, forwarded to every kymograph it
-  // builds. The editor modal has the same setting on a separate surface; these
-  // assert the EXPORT's value travels, not that the two are coupled.
+  // builds. The kymograph editor has the same setting on a separate surface;
+  // these assert the EXPORT's value travels, not that the two are coupled.
   // -------------------------------------------------------------------------
 
   const oneChannelDb = (): void =>
