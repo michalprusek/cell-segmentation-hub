@@ -365,9 +365,12 @@ def main() -> int:
     if n_split:
         print(f"[info] {n_split} of them are recorded as one file per channel "
               f"({len(nd2_files)} .nd2 files in the folder)")
-    # The job runner reads these lines and carries them to the card.
+    # The job runner reads these lines and carries them to the card. A channel
+    # the user left out is information; one the rules left out is a warning,
+    # because nobody chose to lose it.
     for item in unused_channels(plan):
-        print(notice_line(Notice("unmeasured", "warn", item)), flush=True)
+        level = "info" if item["by"] == "user" else "warn"
+        print(notice_line(Notice("unmeasured", level, item)), flush=True)
     # Only the main readout is measured so far; every other measured channel is
     # named, so none is lost without a word.
     for ch in readout_order(plan)[1:]:

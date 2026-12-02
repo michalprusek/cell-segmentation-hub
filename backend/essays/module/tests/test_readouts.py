@@ -258,6 +258,10 @@ def _run_main(tmp_path, monkeypatch, *args):
     return evaluate.main()
 
 
+def _notices(out: str) -> list:
+    return [json.loads(line[len("[notice] "):]) for line in out.splitlines() if line.startswith("[notice] ")]
+
+
 def _plan_seen(monkeypatch):
     """Records the plan the run hands to the reader; the reader yields nothing."""
     seen: list = []
@@ -304,9 +308,14 @@ def test_name_flags_are_answers_and_must_be_unique(tmp_path, monkeypatch, capsys
         ("Q3", "TIRF_640", "none", "default")]
 
     fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    capsys.readouterr()
     assert _run_main(tmp_path, monkeypatch, "--irm-name", "488 ad", "--tirf-name", "new") == 0
     roles = {c.key: (c.role, c.by) for c in seen.pop().channels}
     assert roles == {"IRM": ("skip", "user"), "New": ("measure", "user"), "TIRF_488_AD": ("trace", "user")}
+    # Left out by the user's own flag: said, but as information, so the card does
+    # not turn amber over a choice somebody made on purpose.
+    assert _notices(capsys.readouterr().out) == [
+        {"code": "unmeasured", "level": "info", "params": {"by": "user", "channel": "IRM"}}]
 
     fakes.patch_layout(monkeypatch, mt_pipeline, fakes.classic(["D04"]))
     capsys.readouterr()
