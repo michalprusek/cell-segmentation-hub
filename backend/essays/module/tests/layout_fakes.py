@@ -28,19 +28,24 @@ class FakeND2:
     """Enough of ``nd2.ND2File`` for the reader and the header, with real axis semantics.
 
     ``configs`` default to the channel names, as the optical configuration of most
-    real channels is named like the channel. ``light_paths`` and ``plane_texts``
+    real channels is named like the channel; a tuple gives one channel several
+    configuration entries, in that order. ``light_paths`` and ``plane_texts``
     default to nothing recorded, which leaves the light path unknown.
+    ``plane_markers=False`` writes the description as the real single-channel
+    files do (16 of 73), with no ``Plane #`` header before the channel's text.
     """
 
     def __init__(self, channels, *, base, positions=4, frames=1, size=6,
                  stage=FIELDS, extra_axis=None, time_outer=False,
                  loop_indices=None, configs=None, light_paths=None,
-                 plane_texts=None, bits=None, excitation=None, calibrated=True):
+                 plane_texts=None, bits=None, excitation=None, calibrated=True,
+                 plane_markers=True):
         self.channel_names = list(channels)
         n = len(self.channel_names)
         self.configs = list(configs) if configs is not None else list(self.channel_names)
         self.light_paths = list(light_paths) if light_paths is not None else [None] * n
         self.plane_texts = list(plane_texts) if plane_texts is not None else None
+        self.plane_markers = plane_markers
         self.bits = list(bits) if bits is not None else [16] * n
         self.excitation = list(excitation) if excitation is not None else [None] * n
         self.calibrated = calibrated
@@ -108,7 +113,8 @@ class FakeND2:
         reversal makes a reader that pairs them by position read the wrong one.
         """
         n = len(self.channel_names)
-        settings = [{"OpticalConfigs": {"a0": {"OpticalConfigName": cfg}},
+        settings = [{"OpticalConfigs": {f"a{k}": {"OpticalConfigName": name} for k, name in
+                                        enumerate(cfg if isinstance(cfg, tuple) else (cfg,))},
                      "CameraSetting": {"LightPathName": lp}}
                     for cfg, lp in zip(self.configs, self.light_paths)]
         return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": {
@@ -154,7 +160,8 @@ class FakeND2:
     def text_info(self):
         if self.plane_texts is None:
             return {}
-        planes = "".join(f"Plane #{i + 1}:\r\n Name: {name}\r\n {text}\r\n"
+        planes = "".join((f"Plane #{i + 1}:\r\n" if self.plane_markers else "")
+                         + f" Name: {name}\r\n {text}\r\n"
                          for i, (name, text) in enumerate(zip(self.channel_names, self.plane_texts)))
         return {"description": "Metadata:\r\nDimensions: fake\r\n" + planes}
 

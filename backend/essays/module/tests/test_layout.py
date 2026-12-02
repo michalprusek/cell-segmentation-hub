@@ -147,6 +147,26 @@ def test_nothing_recorded_about_the_light_is_no_light(monkeypatch, tmp_path):
     assert (h.positions, h.frames, h.stage_xy) == (1, 1, None)
 
 
+@pytest.mark.parametrize("name,text,light", [("IRM", "Turret: Half Mirror", "irm"),
+                                             ("TIRF 488", "Shutter(AOTF): Open", "laser")])
+def test_a_single_channel_description_without_plane_headers_still_gives_the_light(
+        monkeypatch, tmp_path, name, text, light):
+    # 16 of the 73 real files hold one channel and write no "Plane #" header. Six IRM
+    # channels among them can be told from the laser path only by that undivided text.
+    fake = FakeND2([name], base=1000, positions=1, plane_texts=[text], plane_markers=False)
+    assert "Plane #" not in fake.text_info["description"]
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path)
+    assert [c.light for c in h.channels] == [light]
+
+
+def test_the_configuration_is_the_first_name_that_is_not_empty(monkeypatch, tmp_path):
+    fake = FakeND2(["IRM", "New", "TIRF 488"], base=1000,
+                   configs=[("", "Prime BSI - EPI:IRM"), ("",),
+                            ("Prime BSI - TIRF:TIRF 488", "Prime BSI - TIRF:TIRF 640")])
+    h = layout.read_header(_install(monkeypatch, tmp_path, fake), tmp_path)
+    assert [c.config for c in h.channels] == ["Prime BSI - EPI:IRM", "", "Prime BSI - TIRF:TIRF 488"]
+
+
 def test_an_unreadable_file_is_a_header_with_an_error(monkeypatch, tmp_path):
     def boom(_path):
         raise OSError("boom")
