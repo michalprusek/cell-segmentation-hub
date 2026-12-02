@@ -391,23 +391,32 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
   The page checks the count before it sends anything.
 - **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
-  field by field by `toJobDto`. Its 15 keys: `id`, `name`, `status`,
+  field by field by `toJobDto`. Its 16 keys: `id`, `name`, `status`,
   `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
-  `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`.
-  `userId`, `inputKey` and `outputKey` are never sent.
+  `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
+  `readouts`. `userId`, `inputKey` and `outputKey` are never sent.
 - `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
   from the worker's `status.json`, followed by an `unmeasured` notice
   (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
   run did not name itself (a re-run that failed before it read a well leaves
-  the earlier marker in place but reports no notices). It is empty while a run
+  the earlier marker in place but reports no notices). A run refused because
+  a channel has no role carries a `layoutRefused` notice naming those
+  channels, and no second `unmeasured` line for them. It is empty while a run
   is queued or running.
+- `readouts` is the finished run's list of measured channels,
+  `{key, channel, main}`, the main one (`results.csv`) first; `key` is the
+  suffix of that channel's `results_<key>.csv`. Each item is checked and an
+  item that is not that shape is dropped and logged. It is empty while a run
+  is queued or running, for a run refused before it measured anything, and for
+  a run finished before readouts existed.
 - `keepInput`, for a finished run, is `true` while `KEEP_INPUT.json` exists,
   i.e. a run left a recorded channel unmeasured and the input does not expire.
   It is always `false` while the run is queued or running, whatever is on
   disk, by the same rule as `notices`.
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
-  value is English text.
+  value is English text. A run refused for a channel without a role is
+  `failed` with `error: null`: nothing failed, and its notices say why.
 
 See [Automated Essays](../guides/automated-essays.md).
 

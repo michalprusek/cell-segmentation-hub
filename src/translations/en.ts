@@ -2311,22 +2311,32 @@ export default {
       },
       results: 'What you get back',
       resultsList: {
-        csv: 'results.csv — one row per microtubule, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame). The last three columns name the channel the intensities were read from, the solution channel and its file',
+        csv: 'results.csv — one row per microtubule of the main channel, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame). Columns 34–36 name the channel the intensities were read from, its solution channel and the file of that channel',
         failures:
           'failures.csv — every well or position that could not be produced, and why. It is always written, even when empty',
         focus:
           'focus_qc.csv — one row per position with an out-of-focus score for the segmented and the measured channel. results.csv carries the same verdict per filament',
         overlays:
-          'Two overlay images per position: one checking the segmentation against its own input, one checking the measured band against the signal',
+          'Overlay images per position: one checking the segmentation against its own input, and one per measured channel checking the measured band against the signal',
         annotations:
           'A JSON file per position with the traced centerlines and their lengths',
+        perChannel:
+          'results_<KEY>.csv — one more table for every further measured channel, for example results_TIRF_640.csv for TIRF 640, with the same rows in the same order as results.csv. Each channel is read along the same traced filaments and takes the solution channel of its own wavelength; focus_qc_<KEY>.csv holds its focus scores',
+        wells:
+          'wells.csv — one row per recording of each well: its files, positions and frames, a channel it lacks, and why it was not measured when it was not',
+        runSettings:
+          'run_settings.json — what decided the run: the role of each channel and who set it, which table holds which channel, and every notice shown on the card',
       },
       focusNote: 'The out-of-focus flag is advisory — nothing is discarded.',
       focusNoteText:
         'It measures how much of a frame is occupied by structure standing clear of the noise, so a densely covered field can still pass while defocused; it errs towards keeping data, not towards throwing it away. Its thresholds were fitted on one acquisition, so a different exposure or camera is reported as out_of_calibration in the reason column — that is a note about the threshold, not about your frame.',
       channelNote: 'IRM is segmented, fluorescence is measured.',
       channelNoteText:
-        'The model was trained on IRM, so the filaments are traced there and the fluorescence channel is only read along those traces. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding all three channels, or one file per channel — those are paired by the well name in the file names.',
+        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. A channel whose role this does not settle (a name such as New, or TIRF 488 recorded on the IRM light path) stops the run before anything is measured: the card names it and the uploaded files are kept. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
+      mainChannelNote:
+        'With several fluorescence channels, results.csv holds the lowest wavelength.',
+      mainChannelNoteText:
+        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the one with the lowest wavelength (TIRF 488 before TIRF 640), and the run card says which channel it is. A channel without a solution channel of its own wavelength gets an empty solution column rather than the value of another wavelength, and the card says that too.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
         'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run that left a recorded channel unmeasured keeps them until you delete the run. The result stays until you delete the job.',

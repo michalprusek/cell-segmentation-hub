@@ -2316,22 +2316,32 @@ export default {
       },
       results: 'Qué recibe',
       resultsList: {
-        csv: 'results.csv: una fila por microtúbulo, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame). Las tres últimas columnas indican el canal del que se leyeron las intensidades, el canal de la solución y su archivo',
+        csv: 'results.csv: una fila por microtúbulo del canal principal, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame). Las columnas 34–36 indican el canal del que se leyeron las intensidades, su canal de solución y el archivo de este',
         failures:
           'failures.csv: cada pocillo o posición que no pudo producirse, y por qué. Se escribe siempre, aunque esté vacío',
         focus:
           'focus_qc.csv: una fila por posición con una puntuación de desenfoque para el canal segmentado y el medido. results.csv lleva el mismo veredicto por filamento',
         overlays:
-          'Dos imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada, la otra la banda medida frente a la señal',
+          'Imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada y, por cada canal medido, otra comprueba la banda medida frente a la señal',
         annotations:
           'Un archivo JSON por posición con las líneas centrales trazadas y sus longitudes',
+        perChannel:
+          'results_<KEY>.csv: una tabla más por cada canal medido adicional, por ejemplo results_TIRF_640.csv para TIRF 640, con las mismas filas en el mismo orden que results.csv. Cada canal se lee a lo largo de los mismos filamentos trazados y toma el canal de solución de su propia longitud de onda; sus puntuaciones de desenfoque están en focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv: una fila por cada grabación de un pocillo: sus archivos, posiciones y fotogramas, un canal que le falta y, si no se midió, por qué',
+        runSettings:
+          'run_settings.json: lo que decidió la ejecución: el papel de cada canal y quién lo fijó, qué tabla contiene qué canal y todos los avisos mostrados en la tarjeta',
       },
       focusNote: 'La marca de desenfoque es orientativa: no se descarta nada.',
       focusNoteText:
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y el canal de fluorescencia solo se lee a lo largo de esos trazos. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con los tres canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Un canal cuyo papel no queda claro así (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM) detiene la ejecución antes de medir nada: la tarjeta lo nombra y los archivos subidos se conservan. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+      mainChannelNote:
+        'Con varios canales de fluorescencia, results.csv contiene la longitud de onda más baja.',
+      mainChannelNoteText:
+        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el de longitud de onda más baja (TIRF 488 antes que TIRF 640), y la tarjeta de la ejecución indica cuál es. Un canal sin canal de solución de su longitud de onda deja vacía la columna de solución en lugar de tomar el valor de otra longitud de onda, y la tarjeta también lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
         'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución que dejó sin medir un canal grabado los conserva hasta que borre la ejecución. El resultado permanece hasta que borre el trabajo.',

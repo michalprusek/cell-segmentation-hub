@@ -371,32 +371,50 @@ answers from memory, so a restarted worker says `{"state": "unknown"}` about a
 job it lost. The backend's watchdog relies on that: it fails a job idle for an
 hour only when `/status` does not say `queued`, `waiting_gpu` or `running`.
 
-**Notices.** `evaluate.py` prints one line per notice,
-`[notice] {"code":…,"level":…,"params":{…}}`, the JSON ASCII-escaped with sorted
-keys (`notice_line` in `module/mt_pipeline/notices.py`, the one Python copy of
-the codes). The worker matches `^\[notice\] (\{.*\})\s*$`, checks the object
-against that same file, and stores it in `status.json` `notices`, in print
-order. A line that does not parse, or names an unknown code, goes to the
-error tail as a `[warn]` and never stops the job. The subprocess's output is
-decoded as UTF-8 with undecodable bytes replaced (and `PYTHONIOENCODING=utf-8`
-is set for it), so a channel named `TIRF 488 µ` cannot end the read loop.
-Today one code is emitted, `unmeasured` (`{channel, by: "rule"}`), once per
-channel per run.
+**Tagged lines.** `evaluate.py` prints three kinds of line for the worker,
+each one JSON object ASCII-escaped with sorted keys (`json_line` in
+`module/mt_pipeline/notices.py`, the one Python copy of the notice codes):
+
+| Line                                                      | When                                                | Stored in `status.json`               |
+| --------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| `[readouts] {"readouts":[{"key","channel","main"}, …]}`   | once, before the first well; the main channel first | `readouts`                            |
+| `[notice] {"code","level","params"}`                      | one per notice, in print order                      | `notices` (written as each arrives)   |
+| `[question] {"q","target","params","options","blocking"}` | one per open question, only before exit 3           | `questions` (with the terminal state) |
+
+The worker matches `^\[notice\] (\{.*\})\s*$`, and the same pattern for
+`[readouts]` and `[question]`; a notice
+is checked against `notices.py`, a question must carry `q` and `params` (and a
+string `params.name` when there is one), and the readouts must be a list (the
+backend checks each item). A line that does not parse goes to the error tail
+as a `[warn]` and never stops the job, and none of these lines counts as
+progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
+replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
+`TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
+`noSolution`, `focusUncalibrated` and `unmeasured` before the first well,
+`saturated` and `noMicrotubules` after the last, `layoutRefused` on exit 3.
+
+**Exit 3: the folder needs answers.** A channel without a role stops
+`evaluate.py` before it writes anything or loads the model. The worker then
+sets `state: "failed"`, `error: null` and `questions` (the parsed `[question]`
+lines), and writes the marker below. Nothing failed and nothing was measured,
+so there is no error text; the card shows the `layoutRefused` notice instead.
+An exit 3 with no readable question keeps the output tail as `error`, so the
+card never says nothing at all.
 
 **`KEEP_INPUT.json`** sits beside `status.json` and the backend never deletes a
 job's `input/` while it exists. At the end of every run the worker decides it
 **before** the terminal `status.json` write, so the backend never reads a
 finished state before the marker is settled:
 
-| Run ended with                                                                                                      | Marker                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| any `unmeasured` notice                                                                                             | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename) |
-| exit 3, no `unmeasured` notice: the run stopped to ask how to read the folder (no `evaluate.py` path exits 3 today) | written: `{"version":1,"reason":"layout_question","channels":[],"writtenAt":"…Z"}`                     |
-| exit 0, no failed well, no `unmeasured` notice                                                                      | deleted                                                                                                |
-| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception                | left as it was: none of these proves the channels were measured                                        |
+| Run ended with                                                                                           | Marker                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| any `unmeasured` notice                                                                                  | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                           |
+| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted |
+| exit 0, no failed well, no `unmeasured` notice                                                           | deleted                                                                                                                          |
+| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception     | left as it was: none of these proves the channels were measured                                                                  |
 
-`status.json` carries `keepInput` (whether the marker exists afterwards) and
-`notices`. `POST /process` resets `notices`, `questions`, `readouts`,
+`status.json` carries `keepInput` (whether the marker exists afterwards),
+`notices`, `readouts` and, after exit 3, `questions`. `POST /process` resets `notices`, `questions`, `readouts`,
 `planMismatch` to `[]`, `keepInput` to `false` and `failures` to `0` when it
 queues a job, because `status.json` is merged into, and a rerun would
 otherwise show the previous run's notices until it finished.

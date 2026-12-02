@@ -2281,15 +2281,21 @@ export default {
       },
       results: 'Co dostanete zpět',
       resultsList: {
-        csv: 'results.csv — jeden řádek na mikrotubulus s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame). Poslední tři sloupce uvádějí kanál, ze kterého se četla intenzita, kanál roztoku a jeho soubor',
+        csv: 'results.csv — jeden řádek na mikrotubulus hlavního kanálu s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame). Sloupce 34–36 uvádějí kanál, ze kterého se četla intenzita, jeho kanál roztoku a soubor tohoto kanálu',
         failures:
           'failures.csv — každá jamka či pozice, kterou nešlo zpracovat, a proč. Zapisuje se vždy, i když je prázdný',
         focus:
           'focus_qc.csv — jeden řádek na pozici se skóre rozostření pro segmentovaný a měřený kanál. Stejný verdikt nese i results.csv u každého vlákna',
         overlays:
-          'Dva překryvné obrázky na pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu, druhý měřený pás proti signálu',
+          'Překryvné obrázky pro každou pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu a pro každý měřený kanál jeden kontroluje měřený pás proti signálu',
         annotations:
           'Soubor JSON pro každou pozici s vytrasovanými osami vláken a jejich délkami',
+        perChannel:
+          'results_<KEY>.csv — další tabulka pro každý další měřený kanál, např. results_TIRF_640.csv pro TIRF 640, se stejnými řádky ve stejném pořadí jako results.csv. Každý kanál se čte podél týchž vytrasovaných vláken a bere kanál roztoku své vlastní vlnové délky; jeho skóre rozostření jsou ve focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — jeden řádek na každé nahrání jamky: její soubory, pozice a snímky, kanál, který jí chybí, a proč se neměřila, pokud se neměřila',
+        runSettings:
+          'run_settings.json — co o běhu rozhodlo: role každého kanálu a kdo ji určil, která tabulka obsahuje který kanál, a všechna upozornění zobrazená na kartě',
       },
       focusNote:
         'Příznak rozostření je pouze informativní — nic se nezahazuje.',
@@ -2297,7 +2303,11 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a fluorescenční kanál se čte jen podél těchto tras. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi třemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Kanál, jehož roli to neurčí (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), zastaví běh dřív, než se cokoli změří: karta ho jmenuje a nahrané soubory zůstanou. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+      mainChannelNote:
+        'Je-li fluorescenčních kanálů víc, results.csv obsahuje ten s nejnižší vlnovou délkou.',
+      mainChannelNoteText:
+        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál s nejnižší vlnovou délkou (TIRF 488 před TIRF 640) a karta běhu uvádí, který to je. Kanál bez kanálu roztoku své vlnové délky má sloupec roztoku prázdný, nikdy hodnotu jiné vlnové délky, a karta to také uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
         'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh, ve kterém zůstal nahraný kanál nezměřený, je drží, dokud běh nesmažete. Výsledek zůstává, dokud úlohu nesmažete.',

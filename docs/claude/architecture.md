@@ -389,14 +389,15 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   `input/` stays `ESSAYS_INPUT_RETENTION_DAYS` (30, also in the production
   compose file) from `completedAt ?? updatedAt` for EVERY run, and never while
   `KEEP_INPUT.json` exists. The worker writes that marker on an `unmeasured`
-  notice (a recorded channel no role read; `evaluate.py` prints
-  `[notice] {json}`, `essays_api.py` stores the list in `status.json`), deletes
+  notice (a recorded channel the run does not read; `evaluate.py` prints
+  `[notice] {json}`, `essays_api.py` stores the list in `status.json`) and on
+  exit 3 (a channel without a role, reason `layout_question`), deletes
   it only after exit 0 with no failed well and no such notice, and leaves it on
   anything else; always BEFORE the terminal `status.json` write. The sweep
   pages every finished row by id (`take: 200`; one bounded query left rows
   past its limit never expiring) and re-reads the row (same status and
   `updatedAt`) and then the marker just before `rm`. Notices have no column:
-  `toJobDto` (enumerative, 15 keys) reads them from `status.json` for finished
+  `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost
   by a recreated worker, exit 2 at model load) leaves the earlier marker but
@@ -410,6 +411,38 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   failed only when the worker's `/status` (5 s) does not report `queued`,
   `waiting_gpu` or `running`, so a job queued behind a long run survives; a
   subprocess that hangs while reported `running` is no longer failed from here.
+- **Every channel is measured (2026-12-02).** Until then `nd2_io` measured
+  whichever `tirf` channel came first, so channel ORDER decided which of
+  `TIRF 488` / `TIRF 640` was measured and the other was lost (the incident
+  run). Now:
+  - **`mt_pipeline/layout.py` is the only copy of the role rules** (no
+    TypeScript copy; the backend and browser ask the worker). A role needs the
+    channel name, the optical-configuration name after its LAST colon, the
+    light path and the stored excitation (±15 nm) to agree. On 73 real headers
+    / 152 channels: 29 trace, 94 measure, 27 unknown, 2 conflicts (the two
+    `TIRF 488 AD` recorded on the IRM path, which the name alone passes as
+    TIRF); `tests/fixtures/real_channels.json` freezes it. `resolve` sorts the
+    channel occurrences before every "first", so its result is identical for
+    every permutation of files and channels — do not iterate the headers in
+    the order given.
+  - `headless_plan(on_question="default")`: a role (Q1) is NEVER defaulted —
+    exit 3, `[question]` lines, nothing written, model not loaded, input kept;
+    the main channel defaults to the lowest wavelength (notice `mainChannel`);
+    an unclear solution partner defaults to none (`noSolution`), never to
+    another wavelength; a well recorded twice or missing a part fails (stage
+    `layout`).
+  - **Read once, geometry once.** `iter_positions` reads each file with ONE
+    `asarray` and takes every channel from it (the old reader loaded the whole
+    file once per role); `evaluate._position_geometry` builds the bands and
+    rings once per position and `measure_frame(..., geometry=)` reuses them
+    for every frame and channel. `measure.py` may still define only
+    `measure_frame`.
+  - **Tables line up**: `results.csv` / `results_<KEY>.csv` have the same rows
+    in the same order (join key `well_id, recording, position, mt_id,
+tirf_frame`); `focus_flagged` is the POSITION's verdict (IRM + main) in
+    every table, and a channel other than 488 nm is `uncalibrated:<ch>`, scored
+    and never flagged. `[ok]`, `[done]` and `mtCount` count microtubules once,
+    not per table. The DTO carries `readouts` (`[readouts]` line, main first).
 - **The module is vendored at `backend/essays/module`** (it was a separate private repo cloned at image build until 2026-08-11 — no more git clone, build secret, or network at build time).
 - **The model code has ONE copy**, in `backend/segmentation/models/microtubule` (`wrapper.py`, `net.py`, `instance/`, `vendor/dynamic_network_architectures/`, `params_sparse35.json`, `params_v16.json`). The checkpoint's file name selects the pipeline. **Essays runs the model interactive runs (owner's standing rule, 2026-11-03): when the interactive model changes, essays moves in the same change**, and `backend/essays/tests/test_batch_follows_interactive.py` fails if they differ. The essays module imports it via `_mt_package.ensure_on_path()` (`MT_PACKAGE_DIR=/app/models` in the image, populated by a `COPY` from the repo — _not_ inherited from the ml base image, so a stale ml image can never make the worker run older model code). Before this, the two copies drifted in opposite directions for months and neither side got the other's fix. **Do not re-introduce a second copy**; a change to `wrapper.py` or anything under `instance/` reaches both callers, so re-verify BOTH the essays batch run and interactive MT segmentation when touching them.
 - **The metrics have ONE copy too**, in `backend/segmentation/models/mt_measure.py` — band rasterisation (ImageJ `Roi.convertLineToArea`), the per-MT background ring, and the ImageJ statistics (histogram-tie median, `ddof=1`). `api/mt_metrics.py` (project export), `module/mt_pipeline/measure.py` (essays batch) and `api/kymograph_velocity.py` (kymograph trajectory intensities, since 2026-09-01) all import that one file; the essays adapter only swaps `(row,col)`→`(x,y)` and names CSV columns, and the kymograph one only swaps `(frame,x)`→`(x,y)`. Before 2026-08-13 they were separate implementations and had drifted: the export was aligned to ImageJ in 2026-07 (PRs #301, #304) while the essays module was still a private repo, so on one real frame with identical centerlines the two disagreed on band area by −7.8 %…+26.5 %, on ring area by 2.2×, and on the **net signal by a median of +9.9 % (max +33.2 %)** — only length agreed. **Do not re-introduce a local band/ring/statistic**; `test_metrics_match_export.py` asserts the adapter defines nothing but `measure_frame`, and `test_mt_metrics_band.py` asserts the export's helpers _are_ the shared objects. Note `mt_measure.py` sits BESIDE the `microtubule` package, not inside it: importing that package loads the model wrapper and therefore torch, which measuring pixels does not need (and which would make the export's tests skip on a driverless box). **`rasterize_band` and `vicinity_mask` were vectorised on 2026-09-01 and the result is deliberately harder to read than the loops it replaced — do not "simplify" either back.** `rasterize_band` builds every offset quadrilateral and joint triangle for the whole polyline at once and fills them in one flattened pixel pass (`_fill_convex_polygons`), because a fill's cost was ~80 µs of numpy CALL overhead regardless of whether it covered 30 pixels or 3 000; `vicinity_mask` finds the band's bounding box with two `any` reductions instead of `np.nonzero`, which on a 2048² frame was **1.190 s of that function's 1.220 s** for 162 MTs. Together: `frame_geometry` 1.977 s → 0.220 s per essays position and 0.676 s → 0.072 s per export frame, `tracks_intensity` 12.7 → 1.3 ms per trajectory. It is **bit-identical, not close**: 8 820 randomised + real-production `rasterize_band` cases and 10 965 `vicinity_mask` combinations compare equal under `np.array_equal`, and a real `/mt-metrics` export (7 200 rows) and a real essays well (162 MTs) byte-diff clean. The arithmetic is kept in the scalar form's exact groupings for that reason — the `_EPS` 1e-9 tie-breaker has only ~10× of headroom over the rounding noise of an algebraically-equal rewrite at 2048² coordinates, so an "obvious" hoist in `cross` is not safe. The docstrings carry the numbers.

@@ -2332,15 +2332,21 @@ export default {
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
-        csv: 'results.csv — eine Zeile je Mikrotubulus mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame). Die letzten drei Spalten nennen den Kanal, aus dem die Intensitäten gelesen wurden, den Lösungskanal und seine Datei',
+        csv: 'results.csv — eine Zeile je Mikrotubulus des Hauptkanals mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame). Die Spalten 34–36 nennen den Kanal, aus dem die Intensitäten gelesen wurden, seinen Lösungskanal und dessen Datei',
         failures:
           'failures.csv — jede Vertiefung oder Position, die nicht erzeugt werden konnte, und warum. Sie wird immer geschrieben, auch wenn sie leer ist',
         focus:
           'focus_qc.csv — eine Zeile je Position mit einem Unschärfewert für den segmentierten und den gemessenen Kanal. results.csv trägt dasselbe Urteil je Filament',
         overlays:
-          'Zwei Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, das andere das Messband gegen das Signal',
+          'Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, und je gemessenem Kanal eines das Messband gegen das Signal',
         annotations:
           'Eine JSON-Datei je Position mit den verfolgten Mittellinien und ihren Längen',
+        perChannel:
+          'results_<KEY>.csv — eine weitere Tabelle für jeden weiteren gemessenen Kanal, etwa results_TIRF_640.csv für TIRF 640, mit denselben Zeilen in derselben Reihenfolge wie results.csv. Jeder Kanal wird entlang derselben verfolgten Filamente gelesen und nimmt den Lösungskanal seiner eigenen Wellenlänge; seine Unschärfewerte stehen in focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — eine Zeile je Aufnahme eines Wells: seine Dateien, Positionen und Bilder, ein fehlender Kanal und, falls es nicht gemessen wurde, warum',
+        runSettings:
+          'run_settings.json — was den Lauf bestimmt hat: die Rolle jedes Kanals und wer sie festgelegt hat, welche Tabelle welchen Kanal enthält, und jeder Hinweis auf der Karte',
       },
       focusNote:
         'Die Unschärfe-Markierung ist ein Hinweis — nichts wird verworfen.',
@@ -2348,7 +2354,11 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und der Fluoreszenzkanal nur entlang dieser Spuren gelesen. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen drei Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Ein Kanal, dessen Rolle sich so nicht klären lässt (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), hält den Lauf an, bevor etwas gemessen wird: Die Karte nennt ihn, und die hochgeladenen Dateien bleiben erhalten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+      mainChannelNote:
+        'Bei mehreren Fluoreszenzkanälen enthält results.csv die niedrigste Wellenlänge.',
+      mainChannelNoteText:
+        'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal mit der niedrigsten Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Ein Kanal ohne Lösungskanal seiner Wellenlänge bekommt eine leere Lösungsspalte statt des Werts einer anderen Wellenlänge, und die Karte sagt auch das.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
         'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf, der einen aufgenommenen Kanal nicht gemessen hat, behält sie, bis Sie den Lauf löschen. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',

@@ -2324,22 +2324,32 @@ export default {
       },
       results: 'Ce que vous recevez',
       resultsList: {
-        csv: 'results.csv — une ligne par microtubule, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame). Les trois dernières colonnes indiquent le canal sur lequel les intensités ont été lues, le canal de la solution et son fichier',
+        csv: 'results.csv — une ligne par microtubule du canal principal, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame). Les colonnes 34 à 36 indiquent le canal sur lequel les intensités ont été lues, son canal de solution et le fichier de celui-ci',
         failures:
           'failures.csv — chaque puits ou position qui n’a pas pu être produit, et pourquoi. Il est toujours écrit, même vide',
         focus:
           'focus_qc.csv — une ligne par position, avec un score de flou pour le canal segmenté et pour le canal mesuré. results.csv porte le même verdict pour chaque filament',
         overlays:
-          'Deux images superposées par position : l’une vérifie la segmentation par rapport à son propre signal d’entrée, l’autre la bande mesurée par rapport au signal',
+          'Images superposées par position : l’une vérifie la segmentation par rapport à son propre signal d’entrée et, pour chaque canal mesuré, une autre vérifie la bande mesurée par rapport au signal',
         annotations:
           'Un fichier JSON par position, avec les lignes médianes tracées et leurs longueurs',
+        perChannel:
+          'results_<KEY>.csv — une table de plus pour chaque canal mesuré supplémentaire, par exemple results_TIRF_640.csv pour TIRF 640, avec les mêmes lignes dans le même ordre que results.csv. Chaque canal est lu le long des mêmes filaments tracés et prend le canal de solution de sa propre longueur d’onde ; ses scores de flou sont dans focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — une ligne par enregistrement de chaque puits : ses fichiers, positions et images, un canal qui lui manque et, s’il n’a pas été mesuré, pourquoi',
+        runSettings:
+          'run_settings.json — ce qui a décidé l’exécution : le rôle de chaque canal et qui l’a fixé, quelle table contient quel canal, et chaque avis affiché sur la carte',
       },
       focusNote: 'L’indicateur de flou est consultatif — rien n’est écarté.',
       focusNoteText:
         'Il mesure quelle part de l’image est occupée par de la structure se détachant nettement du bruit : un champ densément couvert peut donc passer même flou. Il penche du côté de la conservation des données, jamais de leur rejet. Ses seuils ont été ajustés sur une seule acquisition ; une autre exposition ou une autre caméra est donc signalée out_of_calibration dans la colonne reason — c’est une remarque sur le seuil, pas sur votre image.',
       channelNote: 'L’IRM est segmentée, la fluorescence est mesurée.',
       channelNoteText:
-        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et le canal de fluorescence n’est lu que le long de ces tracés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant les trois canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Un canal dont le rôle n’est pas ainsi établi (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM) arrête l’exécution avant toute mesure : la carte le nomme et les fichiers importés sont conservés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+      mainChannelNote:
+        'Avec plusieurs canaux de fluorescence, results.csv contient la plus courte longueur d’onde.',
+      mainChannelNoteText:
+        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient celui de plus courte longueur d’onde (TIRF 488 avant TIRF 640), et la carte de l’exécution indique lequel. Un canal sans canal de solution de sa longueur d’onde a une colonne de solution vide plutôt que la valeur d’une autre longueur d’onde, et la carte le signale aussi.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
         'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution qui a laissé un canal enregistré sans mesure les conserve jusqu’à ce que vous supprimiez l’exécution. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
