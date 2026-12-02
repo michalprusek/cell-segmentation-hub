@@ -35,7 +35,17 @@ export interface ProjectKymographViewProps {
  * one project-wide channel. Missing previews are asked for once per video and
  * channel per page view, and arrive through the socket.
  */
-export default function ProjectKymographView({
+export default function ProjectKymographView(
+  props: ProjectKymographViewProps
+): JSX.Element {
+  // `/project/:id` is not keyed, so the page and this view stay mounted when
+  // only the id changes (Back/Forward, the upload panel's link). Keyed by
+  // project, the next project starts on its own default channel instead of
+  // a choice made in the last one, which it may not even have.
+  return <KymographViewOfProject key={props.projectId} {...props} />;
+}
+
+function KymographViewOfProject({
   projectId,
   videos,
   loading,

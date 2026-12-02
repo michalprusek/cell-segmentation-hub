@@ -289,6 +289,57 @@ describe('ProjectKymographView', () => {
     expect(screen.getByText('Rendering…')).toBeInTheDocument();
   });
 
+  describe('moving to another project', () => {
+    // The project page stays mounted when only its id changes (Back/Forward,
+    // the upload panel's link), and so does this view.
+    const D = video({ containerId: 'cD', name: 'D.nd2' });
+    const inProject = (
+      client: ReturnType<typeof makeQueryClient>,
+      projectId: string,
+      videos: ProjectKymographViewProps['videos']
+    ) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ProjectKymographView
+            projectId={projectId}
+            videos={videos}
+            loading={false}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    it('forgets a channel the next project does not have', async () => {
+      const user = userEvent.setup();
+      const client = makeQueryClient();
+      const { rerender } = render(inProject(client, 'p1', [A]));
+      await chooseChannel(user, 'Cy5');
+      expect(
+        screen.getByRole('combobox', { name: 'Channel' })
+      ).toHaveTextContent('Cy5');
+      rerender(inProject(client, 'p2', [D]));
+      await screen.findByRole('heading', { name: 'D.nd2' });
+      expect(
+        screen.getByRole('combobox', { name: 'Channel' })
+      ).toHaveTextContent('488_nm');
+      expect(screen.queryByText(/This video has no/)).toBeNull();
+    });
+
+    it('starts the next project on its own default channel', async () => {
+      const user = userEvent.setup();
+      const client = makeQueryClient();
+      const { rerender } = render(inProject(client, 'p1', [A]));
+      await chooseChannel(user, 'Cy5');
+      rerender(
+        inProject(client, 'p2', [{ ...D, channels: [CH_IRM, CH_488, CH_640] }])
+      );
+      await screen.findByRole('heading', { name: 'D.nd2' });
+      expect(
+        screen.getByRole('combobox', { name: 'Channel' })
+      ).toHaveTextContent('488_nm');
+    });
+  });
+
   it('shows a loading state while the videos load', () => {
     renderView({ videos: [], loading: true });
     expect(
