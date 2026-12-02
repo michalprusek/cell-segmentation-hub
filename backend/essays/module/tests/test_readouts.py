@@ -320,3 +320,48 @@ def test_nothing_to_measure_exits_2(tmp_path, monkeypatch, capsys):
     assert _run_main(tmp_path, monkeypatch) == 2 and loads == []
     assert "[error]" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_a_file_that_changed_after_its_header_was_read_is_refused(folder):
+    files = _new_layout_well(folder)
+    p, (src,) = _plan_wells(files)
+    folder.files["WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2"].channel_names.reverse()
+    with pytest.raises(ValueError, match="changed after its header was read"):
+        list(nd2_io.iter_positions(src, p))
+
+
+def test_files_of_one_name_in_two_folders_are_each_read_from_their_own_path(monkeypatch, tmp_path):
+    """The layout names a file by its path under the input folder; a file of the same
+    name one folder down is a different file, and must not stand in for it."""
+    fakes_by_path = {tmp_path / "WellD04_t.nd2": FakeND2(["IRM"], base=1000),
+                     tmp_path / "sub" / "WellD04_t.nd2": FakeND2(["TIRF 488", "488 InSol"], base=2000)}
+    for path in fakes_by_path:
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(layout.nd2, "ND2File", lambda p: fakes_by_path[Path(p)])
+    monkeypatch.setattr(nd2_io, "measure_alignment", lambda a, b: None)
+    monkeypatch.setattr(nd2_io, "judge_focus_many", lambda irm, readouts, **k: tuple(None for _ in readouts))
+    (p, *_rest) = fakes.read_positions(sorted(fakes_by_path), tmp_path)
+    assert (p.irm_file, p.tirf_file) == ("WellD04_t.nd2", "sub/WellD04_t.nd2")
+    assert [int(a.flat[0]) for a in (p.irm, p.tirf, p.solution)] == [_value(1000, 0), _value(2000, 0), _value(12000, 0)]
+
+
+def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkeypatch, folder):
+    import csv
+    import evaluate
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+             folder.add("WellE05_a.nd2", OSError("boom")),
+             *[folder.add(f"WellF06_Seq000{i}.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000))
+               for i in (0, 1)]]
+    fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [{"mt_id": 1}])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    assert _run_main(tmp_path, monkeypatch, "--no-json") == 0
+    with open(tmp_path / "out" / "failures.csv", newline="") as fh:
+        rows = [(r["well_id"], r["stage"], r["source_file"]) for r in csv.DictReader(fh)]
+    assert rows == [("E05", "read", "WellE05_a.nd2"), ("F06", "layout", "WellF06_Seq0000.nd2"),
+                    ("F06", "layout", "WellF06_Seq0001.nd2")]
+    with open(tmp_path / "out" / "results.csv", newline="") as fh:
+        assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
