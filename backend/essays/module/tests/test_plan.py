@@ -105,6 +105,10 @@ def test_default_main_is_the_lowest_wavelength_in_any_order():
                                                           sol=("640 InSol", "488 InSol"))), on_question="default")
     # Key order (TIRF_640 < TIRF_b_488) differs from wavelength order.
     assert p.main == "TIRF_b_488"
+    # A channel whose name carries no wavelength comes last, not as 0 nm.
+    for names in (["IRM", "TIRF", "TIRF 561"], ["IRM", "TIRF 561", "TIRF"]):
+        p = layout.headless_plan(layout.resolve([fakes.fh("WellD04_a.nd2", names)]), on_question="default")
+        assert p.main == "TIRF_561" and [(a.q, a.value, a.by) for a in p.answers] == [("Q2", "TIRF_561", "default")]
 
 
 def test_default_q3_leaves_the_solution_empty_and_the_channel_unused():
