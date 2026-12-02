@@ -139,14 +139,26 @@ describe('useProjectViewMode', () => {
   it('a project switch re-reads the store', () => {
     store.set('project-view-mode:p1', 'frames');
     store.set('project-view-mode:p2', 'kymographs');
+    // The view of every render, kept or discarded: a re-read in an effect
+    // would first commit the new project with the old project's choice and
+    // mount the wrong view for a frame.
+    const views: string[] = [];
     const { result, rerender } = renderHook(
-      ({ projectId }: { projectId: string }) => useProjectViewMode(projectId),
+      ({ projectId }: { projectId: string }) => {
+        const mode = useProjectViewMode(projectId);
+        views.push(mode.view);
+        return mode;
+      },
       { wrapper: routerAt('/project/p1'), initialProps: { projectId: 'p1' } }
     );
     expect(result.current.view).toBe('frames');
+    views.splice(0);
     rerender({ projectId: 'p2' });
     expect(result.current.view).toBe('kymographs');
+    expect([...new Set(views)]).toEqual(['kymographs']);
+    views.splice(0);
     rerender({ projectId: 'p1' });
     expect(result.current.view).toBe('frames');
+    expect([...new Set(views)]).toEqual(['frames']);
   });
 });
