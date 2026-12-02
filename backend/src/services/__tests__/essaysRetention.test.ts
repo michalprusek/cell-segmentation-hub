@@ -18,6 +18,7 @@ import {
   mkdtemp,
   mkdir,
   writeFile,
+  readFile,
   rm,
   truncate,
 } from 'fs/promises';
@@ -252,6 +253,31 @@ describe('finalize', () => {
     // Kept for inspection, and the input for a re-run.
     expect(existsSync(join(dir, 'output', 'failures.csv'))).toBe(true);
     expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+  });
+
+  it('a late finalize of a run another tick already packaged changes nothing', async () => {
+    // Zipping a large output outlasts the 5 s tick, so two ticks can both hold
+    // a 'running' snapshot. The first packaged the run and removed output/;
+    // the second must stop at the re-read. Reaching the results.csv check
+    // instead would fail the good row as empty and hide its zip.
+    const dir = await makeJob('j3', { results: true });
+    await rm(join(dir, 'output'), { recursive: true });
+    const zip = join(ROOT, 'essays-results', 'j3.zip');
+    await mkdir(dirname(zip), { recursive: true });
+    await writeFile(zip, 'good');
+    prisma.essayJob.findUnique.mockResolvedValue({
+      ...row('j3'),
+      status: 'completed',
+      resultZipKey: 'essays-results/j3.zip',
+    });
+    await svc.finalize(row('j3'), {
+      state: 'completed',
+      mtCount: 5,
+      error: null,
+    });
+    expect(prisma.essayJob.update).not.toHaveBeenCalled();
+    expect(await readFile(zip, 'utf8')).toBe('good');
+    expect(existsSync(join(inputOf('j3'), 'a.nd2'))).toBe(true);
   });
 
   it('keeps inputs for 30 days by default', () =>
