@@ -1,14 +1,18 @@
-import React, {
+import {
+  forwardRef,
   startTransition,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
+  type ForwardedRef,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '@/contexts/useLanguage';
 import { motion } from 'framer-motion';
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
   Home,
@@ -59,29 +63,42 @@ interface EditorHeaderProps {
    *  reads as "the user paused this", which is the opposite of what happened. */
   videoIsBuffering?: boolean;
   onVideoToggle?: () => void;
+  /** Where the header's Kymographs button goes; no button without it. */
+  kymographsUrl?: string;
 }
 
-const EditorHeader = ({
-  projectId,
-  projectTitle,
-  imageName,
-  currentImageIndex,
-  totalImages,
-  onNavigate,
-  hasUnsavedChanges = false,
-  onSave,
-  imageId,
-  segmentationStatus,
-  lastUpdate,
-  queueStats,
-  isWebSocketConnected = false,
-  videoFrameCount,
-  videoFrameIndex,
-  onVideoFrameChange,
-  videoIsPlaying,
-  videoIsBuffering,
-  onVideoToggle,
-}: EditorHeaderProps) => {
+export interface EditorHeaderHandle {
+  /** Leave the editor for `destination`, through the unsaved-changes prompt.
+   *  A function is called only once the editor really leaves: after "Save
+   *  and leave" has stored the frame, so it can name what that save made. */
+  requestLeave(destination: string | (() => string)): void;
+}
+
+const EditorHeaderRender = (
+  {
+    projectId,
+    projectTitle,
+    imageName,
+    currentImageIndex,
+    totalImages,
+    onNavigate,
+    hasUnsavedChanges = false,
+    onSave,
+    imageId,
+    segmentationStatus,
+    lastUpdate,
+    queueStats,
+    isWebSocketConnected = false,
+    videoFrameCount,
+    videoFrameIndex,
+    onVideoFrameChange,
+    videoIsPlaying,
+    videoIsBuffering,
+    onVideoToggle,
+    kymographsUrl,
+  }: EditorHeaderProps,
+  ref: ForwardedRef<EditorHeaderHandle>
+) => {
   const navigate = useNavigate();
   const { t } = useLanguage();
 
@@ -96,9 +113,10 @@ const EditorHeader = ({
 
   // Where the user asked to go, held while the unsaved-changes prompt is up.
   // `null` closes the dialog, so this doubles as its open state.
-  const [pendingDestination, setPendingDestination] = useState<string | null>(
-    null
-  );
+  // Wrapped: setState CALLS a bare function instead of storing it.
+  const [pendingDestination, setPendingDestination] = useState<{
+    to: string | (() => string);
+  } | null>(null);
   const [isSavingBeforeLeave, setIsSavingBeforeLeave] = useState(false);
   const [saveBeforeLeaveFailed, setSaveBeforeLeaveFailed] = useState(false);
   const mountedRef = useRef(true);
@@ -113,9 +131,12 @@ const EditorHeader = ({
   // blocking the route change behind the editor's heavy re-render, which is
   // what used to freeze navigation after a segmentation.
   const leave = useCallback(
-    (destination: string) => {
+    (destination: string | (() => string)) => {
+      // Resolved here and not at the click: after "Save and leave" has stored the frame.
+      const to =
+        typeof destination === 'function' ? destination() : destination;
       startTransition(() => {
-        navigate(destination);
+        navigate(to);
       });
     },
     [navigate]
@@ -131,16 +152,17 @@ const EditorHeader = ({
   // all — the one outcome this component exists to prevent — so the dialog
   // opens either way and simply drops its Save button when it cannot save.
   const requestLeave = useCallback(
-    (destination: string) => {
+    (destination: string | (() => string)) => {
       if (hasUnsavedChanges) {
         setSaveBeforeLeaveFailed(false);
-        setPendingDestination(destination);
+        setPendingDestination({ to: destination });
         return;
       }
       leave(destination);
     },
     [hasUnsavedChanges, leave]
   );
+  useImperativeHandle(ref, () => ({ requestLeave }), [requestLeave]);
 
   const handleBackClick = useCallback(() => {
     requestLeave(`/project/${projectId}`);
@@ -160,7 +182,7 @@ const EditorHeader = ({
     setPendingDestination(null);
     setSaveBeforeLeaveFailed(false);
     if (destination) {
-      leave(destination);
+      leave(destination.to);
     }
   }, [pendingDestination, leave]);
 
@@ -190,7 +212,7 @@ const EditorHeader = ({
       return;
     }
     setPendingDestination(null);
-    leave(destination);
+    leave(destination.to);
   }, [pendingDestination, onSave, leave]);
 
   return (
@@ -240,6 +262,24 @@ const EditorHeader = ({
 
         {/* Right section - Navigation and Progress */}
         <div className="flex shrink-0 items-center gap-3">
+          {/* Icon only below `xl`, where this side of the header is full; the
+            accessible name and the tooltip still say what it opens. */}
+          {kymographsUrl && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 shrink-0"
+              data-testid="open-kymographs"
+              aria-label={String(t('kymographEditor.openFromVideoEditor'))}
+              title={String(t('kymographEditor.openFromVideoEditor'))}
+              onClick={() => requestLeave(kymographsUrl)}
+            >
+              <Activity className="h-4 w-4 xl:mr-1" />
+              <span className="hidden xl:inline">
+                {t('kymographEditor.openFromVideoEditor')}
+              </span>
+            </Button>
+          )}
           {/* WebSocket Connection Status. Deliberately not a live region: the
             editor socket flaps in some sessions, and re-announcing
             "Online"/"Offline" on every flip is noise. The colour and the
@@ -420,5 +460,10 @@ const EditorHeader = ({
     </>
   );
 };
+
+const EditorHeader = forwardRef<EditorHeaderHandle, EditorHeaderProps>(
+  EditorHeaderRender
+);
+EditorHeader.displayName = 'EditorHeader';
 
 export default EditorHeader;

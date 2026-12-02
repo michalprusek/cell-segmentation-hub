@@ -3056,6 +3056,7 @@ export default {
     },
   },
   kymographEditor: {
+    openFromVideoEditor: '时空图',
     viewer: {
       panHint: '滚轮缩放 · 拖动空白处（选择工具）或按住中键拖动以平移',
     },

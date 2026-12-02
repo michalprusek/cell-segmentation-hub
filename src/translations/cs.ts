@@ -3220,6 +3220,7 @@ export default {
     },
   },
   kymographEditor: {
+    openFromVideoEditor: 'Kymografy',
     viewer: {
       panHint:
         'Kolečkem přiblížíte · posunete tažením prázdného místa (nástroj Vybrat) nebo prostředním tlačítkem',

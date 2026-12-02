@@ -39,7 +39,7 @@ import ModeInstructions from './canvas/ModeInstructions';
 import CanvasTemporaryGeometryLayer from './canvas/CanvasTemporaryGeometryLayer';
 import { FpsMeter } from '@/lib/rendering/FpsMeter';
 
-import EditorHeader from './EditorHeader';
+import EditorHeader, { type EditorHeaderHandle } from './EditorHeader';
 import StatusBar from './StatusBar';
 import EditorLayout from './layout/EditorLayout';
 
@@ -80,6 +80,11 @@ export interface SegmentationEditorLayoutProps {
   // Composite hook objects, threaded through verbatim.
   editor: EditorApi;
   video: VideoApi;
+
+  /** The header's handle, for the orchestrator's own ways out. */
+  headerRef?: React.Ref<EditorHeaderHandle>;
+  /** Where the header's Kymographs button goes; no button without it. */
+  kymographsUrl?: string;
 
   // Route / context-derived scalars
   user: { id?: string } | null | undefined;
@@ -243,6 +248,8 @@ export interface SegmentationEditorLayoutProps {
 const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   editor,
   video,
+  headerRef,
+  kymographsUrl,
   user,
   projectId,
   imageId,
@@ -365,6 +372,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
       <EditorLayout>
         {/* Header */}
         <EditorHeader
+          ref={headerRef}
+          kymographsUrl={kymographsUrl}
           projectId={projectId || ''}
           projectTitle={project?.name || t('projects.noProjects')}
           imageName={

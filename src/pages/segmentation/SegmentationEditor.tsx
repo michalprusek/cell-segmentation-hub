@@ -57,6 +57,9 @@ import SegmentationErrorBoundary from './components/SegmentationErrorBoundary';
 // Presentational render tree — pure component, all values threaded via props.
 import SegmentationEditorLayout from './components/SegmentationEditorLayout';
 import StaleSaveDialog from './components/StaleSaveDialog';
+import type { EditorHeaderHandle } from './components/EditorHeader';
+import { kymographEditorUrl } from '@/lib/kymographApi';
+import { isKymographTrackedPolyline } from './utils/kymographEntry';
 import type { NeuriteColorMode } from './components/NeuriteAssignmentToggle';
 import { useMtTypeLabels } from './hooks/useMtTypeLabels';
 
@@ -1951,6 +1954,35 @@ const SegmentationEditor = () => {
     ]
   );
 
+  // The header's handle: a way out of the editor through its unsaved-changes
+  // prompt.
+  const headerRef = useRef<EditorHeaderHandle>(null);
+
+  // The header's Kymographs button: the selected microtubule when it is
+  // tracked, otherwise the first one. A render-time value, so `editor.polygons`
+  // is the list on screen here (handlers read `getPolygons()`).
+  const kymographsUrl = useMemo(() => {
+    if (!isVideoMode || !isMicrotubuleProject) return undefined;
+    if (!projectId || !videoContainerId) return undefined;
+    const selected = editor.polygons.find(
+      p => p.id === editor.selectedPolygonId
+    );
+    return kymographEditorUrl(
+      projectId,
+      videoContainerId,
+      isKymographTrackedPolyline(selected)
+        ? { track: selected.trackId }
+        : undefined
+    );
+  }, [
+    isVideoMode,
+    isMicrotubuleProject,
+    projectId,
+    videoContainerId,
+    editor.polygons,
+    editor.selectedPolygonId,
+  ]);
+
   // Reads the CURRENT polygons for the delete-scope hook — `editorRef` rather
   // than `editor.polygons` so a handler fired from a portalled dialog never
   // sees a render-old snapshot.
@@ -2806,6 +2838,8 @@ const SegmentationEditor = () => {
       <SegmentationEditorLayout
         editor={editor}
         video={video}
+        headerRef={headerRef}
+        kymographsUrl={kymographsUrl}
         user={user}
         projectId={projectId}
         imageId={imageId}

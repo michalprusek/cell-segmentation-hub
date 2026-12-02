@@ -3282,6 +3282,7 @@ export default {
     },
   },
   kymographEditor: {
+    openFromVideoEditor: 'Kymographen',
     viewer: {
       panHint:
         'Scrollen zum Zoomen · leere Fläche ziehen (Werkzeug Auswählen) oder mit der mittleren Maustaste ziehen zum Verschieben',

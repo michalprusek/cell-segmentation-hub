@@ -3260,6 +3260,7 @@ export default {
     },
   },
   kymographEditor: {
+    openFromVideoEditor: 'Kimógrafos',
     viewer: {
       panHint:
         'Rueda para hacer zoom · arrastra un espacio vacío (herramienta Seleccionar) o con el botón central para desplazar',

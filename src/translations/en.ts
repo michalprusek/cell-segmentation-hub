@@ -3273,6 +3273,7 @@ export default {
     },
   },
   kymographEditor: {
+    openFromVideoEditor: 'Kymographs',
     viewer: {
       panHint:
         'Scroll to zoom · drag empty space (Select tool) or middle-drag to pan',

@@ -313,9 +313,14 @@ vi.mock('@/lib/rendering/FpsMeter', () => ({
 // ─── child component stubs ────────────────────────────────────────────────────
 
 const capturedHeader = vi.hoisted(() => ({ current: null as any }));
+/** The header's handle: where the editor asked to leave for. */
+const mockHeaderRequestLeave = vi.hoisted(() => vi.fn());
 vi.mock('../components/EditorHeader', () => ({
-  default: (props: any) => {
+  default: React.forwardRef((props: any, ref: any) => {
     capturedHeader.current = props;
+    React.useImperativeHandle(ref, () => ({
+      requestLeave: mockHeaderRequestLeave,
+    }));
     const { currentImageIndex, totalImages, imageName } = props;
     return (
       <div
@@ -325,7 +330,7 @@ vi.mock('../components/EditorHeader', () => ({
         data-name={imageName}
       />
     );
-  },
+  }),
 }));
 
 vi.mock('../components/VerticalToolbar', () => ({
@@ -2908,6 +2913,93 @@ describe('kymograph seed frame', () => {
     const overlayProps = () => capturedOverlayProps.current;
     expect(overlayProps()?.frameIndex).toBe(2);
     expect(overlayProps()?.kymographFrameIndex).toBe(3);
+  });
+});
+
+// ─── the header's Kymographs button ──────────────────────────────────────────
+
+describe('Kymographs button', () => {
+  const FRAMES = [
+    { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
+    { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
+    { id: 'f2', frameIndex: 2, segmentationStatus: 'segmented' },
+  ];
+  const TWO_POINTS = [
+    { x: 0, y: 0 },
+    { x: 5, y: 5 },
+  ];
+  const POLY_2 = {
+    id: 'poly-2',
+    geometry: 'polyline',
+    trackId: 'track_abc',
+    points: TWO_POINTS,
+  };
+
+  beforeEach(() => {
+    mockProjectData.projectType = 'microtubules';
+    mockProjectData.images = [
+      {
+        id: 'f1',
+        name: 'frame 1',
+        parentVideoId: 'vid-1',
+        frameIndex: 1,
+        segmentationStatus: 'segmented',
+        width: 10,
+        height: 10,
+      },
+    ] as any;
+    mockParams.imageId = 'f1';
+    mockVideo.container = {
+      id: 'vid-1',
+      frames: FRAMES,
+      channels: [],
+      frameCount: 3,
+    };
+    mockVideo.frameIndex = 1;
+    mockVideo.currentFrame = FRAMES[1];
+    mockEditor.polygons = [POLY_2];
+    capturedHeader.current = null;
+  });
+
+  const url = () => capturedHeader.current?.kymographsUrl;
+
+  it('opens the selected microtubule when it is tracked', () => {
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1?track=track_abc');
+  });
+
+  it('opens the first microtubule when nothing is selected', () => {
+    renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1');
+  });
+
+  it('a selected polyline whose trackId the server would refuse opens the first microtubule', () => {
+    mockEditor.polygons = [{ ...POLY_2, trackId: 'bad id' }];
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1');
+  });
+
+  it('is not offered outside microtubule projects', () => {
+    mockProjectData.projectType = 'spheroid';
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(capturedHeader.current).not.toBeNull();
+    expect(url()).toBeUndefined();
+  });
+
+  it('is not offered for a frame that is not shown as a video', () => {
+    mockVideo.container = {
+      id: 'vid-1',
+      frames: [FRAMES[1]],
+      channels: [],
+      frameCount: 1,
+    };
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(capturedHeader.current).not.toBeNull();
+    expect(url()).toBeUndefined();
   });
 });
 
