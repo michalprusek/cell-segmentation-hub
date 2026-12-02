@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 import types
 from collections import Counter
@@ -608,7 +609,14 @@ def test_files_of_one_name_in_two_folders_are_each_read_from_their_own_path(monk
     assert [int(a.flat[0]) for a in (p.irm, p.tirf, p.solution)] == [_value(1000, 0), _value(2000, 0), _value(12000, 0)]
 
 
-def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkeypatch, folder):
+def _done_failures(out: str) -> int:
+    """F of the ``[done] N positions, M microtubules, F failures`` line, the one number
+    the job runner reads to tell a partial run from a clean one."""
+    (f,) = re.findall(r"^\[done\] \d+ positions?, \d+ microtubules?, (\d+) failures?", out, re.MULTILINE)
+    return int(f)
+
+
+def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkeypatch, folder, capsys):
     import csv
     import evaluate
     files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
@@ -634,6 +642,8 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
                         "WellG07_ChannelTIRF_488_Seq0001.nd2")]
     assert rows[3]["error_message"] == ("WellG07_ChannelTIRF_488_Seq0001.nd2 frames are 8x8 px but "
                                         "WellG07_ChannelIRM_Seq0000.nd2 frames are 6x6 px")
+    # Every lost well is counted, whether the layout refused it or its files could not be read together.
+    assert _done_failures(capsys.readouterr().out) == len(rows) == 4
     with open(tmp_path / "out" / "results.csv", newline="") as fh:
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 
@@ -964,7 +974,7 @@ def test_wells_csv_names_the_channel_a_measured_well_lacks(run_with_headers):
     assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "D05"}
 
 
-def test_every_file_is_accounted_for(run_with_headers):
+def test_every_file_is_accounted_for(run_with_headers, capsys):
     channels = ["IRM", "TIRF 488", "488 InSol"]
     headers = [fakes.fh("WellD04_a.nd2", channels, positions=2),
                fakes.fh("WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T14:46:00Z"),
@@ -983,6 +993,8 @@ def test_every_file_is_accounted_for(run_with_headers):
                      ("E06", "1", "WellE06_a.nd2", "", True)]
     assert "recorded 2 times" in run.table("wells.csv")[2]["problem"]
     assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "20260521_x"}
+    # The job runner tells a partial run from a clean one by this count alone.
+    assert _done_failures(capsys.readouterr().out) == len(run.table("failures.csv")) == 3
 
 
 def test_a_second_recording_is_named_apart(run_with_headers, capsys):
