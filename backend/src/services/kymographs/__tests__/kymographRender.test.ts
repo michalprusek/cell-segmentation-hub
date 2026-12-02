@@ -88,8 +88,10 @@ const OPTIONS: KymographCallOptions = {
   priority: 'interactive',
 };
 
-/** Frames 0, 1 and 3 (frame 2 was deleted); track T, 11 columns wide. Two
- *  indexes with different `hashPrefix` differ in T's geometry hash. */
+/** Frames 0, 1 and 3 (frame 2 was deleted); track T, 11 columns wide, with a
+ *  polyline of its own on frames 0 and 3 only: its kymograph row for frame 1
+ *  samples the nearest one, as on real data. Two indexes with different
+ *  `hashPrefix` differ in T's geometry hash. */
 function indexWith(hashPrefix: string): TrackIndex {
   return {
     containerId: 'c1',
@@ -100,13 +102,12 @@ function indexWith(hashPrefix: string): TrackIndex {
         trackId: 'T',
         label: 'T1',
         ordinal: 1,
-        framesPresent: [0, 1, 3],
+        framesPresent: [0, 3],
         firstFrameIndex: 0,
         lastFrameIndex: 3,
         nColumns: 11,
         presentHashes: {
           '0': `${hashPrefix}0`,
-          '1': `${hashPrefix}1`,
           '3': `${hashPrefix}3`,
         },
       },
@@ -728,6 +729,29 @@ describe("mode 'measure'", () => {
       reason: 'frame_not_in_video',
     });
     expect(build).not.toHaveBeenCalled();
+  });
+
+  it('a point on a frame where T has no polyline of its own is accepted: every frame of the video is a row', async () => {
+    const onBorrowedRow: KymoTrajectory[] = [
+      {
+        id: 'm_00000002',
+        source: 'manual',
+        points: [
+          [0, 1],
+          [1, 2],
+          [3, 4],
+        ],
+      },
+    ];
+    expect(INDEX_A.tracks[0].framesPresent).not.toContain(1);
+    const response = await render({
+      channel: 'GFP',
+      mode: 'measure',
+      trajectories: onBorrowedRow,
+    });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(build.mock.calls[0][0].trajectories).toEqual(onBorrowedRow);
+    expect(response.trajectoriesOrigin).toBe('supplied');
   });
 
   it("a column past the track's last column is refused", async () => {
