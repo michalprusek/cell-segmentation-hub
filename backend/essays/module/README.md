@@ -629,8 +629,15 @@ line: segmentation plus measuring every channel and frame.
 | ---- | ------------ | -------------------------------- |
 | 3 positions, 2048×2048, IRM + TIRF 488 (205 microtubules) | 4.3–7.2 s | 0.3 min |
 | 1 position, 920×928, IRM + TIRF 488, 41 frames | 1.7 s | under 0.1 min |
-| 7 positions, 1024×1024, IRM + TIRF 640 + TIRF 488, 19 frames each, **both channels measured** | 0.7–1.6 s | 12.0 s |
-| the same file before 2026-12-02, **one channel measured** | 0.7–1.3 s | 16.3 s |
+| 7 positions, 1024×1024, IRM + TIRF 640 + TIRF 488, 19 frames each, **both channels measured** | 0.7–1.6 s | 0.1 min, both runs |
+| the same file before 2026-12-02, **one channel measured** | 0.7–1.3 s | 0.6 min, then 0.2 min |
+
+The last column is the `[done]` line's time, which starts after the model
+loaded and is printed to 0.1 min. The first two files ran once; the third ran
+twice on each side, and its per-position ranges cover both runs. Timed around
+the whole process instead (Python start, imports, header reads and model load
+included), its second pair of runs took 12.0 s with both channels against
+16.3 s before, one run each.
 
 A second measured channel costs almost nothing per position: the band and
 ring geometry is built once per position and reused for every channel and
