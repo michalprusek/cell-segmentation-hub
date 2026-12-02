@@ -20,7 +20,8 @@ files where a channel called ``TIRF 488 AD`` was recorded on the IRM path. With
 the channel name alone, those two pass silently as TIRF.
 
 :func:`resolve` puts the headers of a whole folder together: one channel per
-(name, configuration), file kinds, wells and their recordings, and the questions
+(name, configuration), a channel recorded without a configuration counting as the
+configured channel of its name; file kinds, wells and their recordings, and the questions
 the files cannot answer. Its result is the same for every order of the files and
 of the channels inside them; order used to decide which TIRF channel was measured.
 """
@@ -347,7 +348,8 @@ Q1_OPTIONS: "tuple[str, ...]" = ("trace", "measure", "solution", "skip")
 
 @dataclass(frozen=True)
 class LayoutChannel:
-    """One channel of the folder. Its identity across files and wells is (name, config)."""
+    """One channel of the folder. Its identity across files and wells is (name, config);
+    an occurrence without a configuration may count as a configured one (``_counted_as``)."""
     key: str                        # unique in the layout
     name: str
     config: str                     # config_suffix of the optical configuration
@@ -510,7 +512,35 @@ class LayoutError(ValueError):
 
 
 def _identity(c: ChannelHeader) -> "tuple[str, str]":
+    """The channel as recorded: its name and its configuration suffix."""
     return c.name, config_suffix(c.config)
+
+
+def _counted_as(headers: "Sequence[FileHeader]") -> "dict[tuple[str, str], tuple[str, str]]":
+    """The identity each recorded (name, configuration) counts as in this folder.
+
+    A channel recorded without a configuration counts as the configured channel
+    of the same name, when the folder has exactly one. NIS leaves the
+    configuration out of some recordings of one session: in the real set,
+    recordings _002 and _000 of one experiment, 22 min apart, hold the same IRM
+    channel, once with the configuration "IRM" and once with none (the only one
+    of 152 channels without one). Counted apart they made two trace channels,
+    and no answer could measure every well. With two configured channels of
+    that name it cannot be told which one it is, so it stays its own.
+    """
+    recorded = {_identity(c) for _h, c in _occurrences(headers)}
+    configured: "dict[str, set[str]]" = {}
+    for name, config in recorded:
+        if config:
+            configured.setdefault(name, set()).add(config)
+    return {(name, config): ((name, next(iter(configured[name])))
+                             if not config and len(configured.get(name, ())) == 1 else (name, config))
+            for name, config in recorded}
+
+
+def identity_keys(headers: "Sequence[FileHeader]") -> "dict[tuple[str, str], str]":
+    """The layout key of every recorded (name, configuration suffix) of the folder."""
+    return _rule_channels(headers)[1]
 
 
 def _kind_id(h: FileHeader) -> str:
@@ -552,18 +582,21 @@ def _assign_keys(identities: "Sequence[tuple[str, str]]") -> "dict[tuple[str, st
 
 def _rule_channels(headers: "Sequence[FileHeader]",
                    ) -> "tuple[list[LayoutChannel], dict[tuple[str, str], str]]":
-    """Rules 1-2 for every channel of the folder, and the key of every identity.
+    """Rules 1-2 for every channel of the folder, and the key of every identity
+    as recorded (see ``_counted_as``).
 
     Occurrences are put in one canonical order first; every "first" below means
     first in that order, which is what keeps the result free of the file order.
     The first occurrence that is not ``ok`` speaks for the channel, light and
     excitation included, so a Q1 shows the recording that raised it.
     """
+    counted_as = _counted_as(headers)
     occ = sorted(_occurrences(headers), key=_occurrence_order)
     groups: "dict[tuple[str, str], list[tuple[FileHeader, ChannelHeader]]]" = {}
     for h, c in occ:
-        groups.setdefault(_identity(c), []).append((h, c))
+        groups.setdefault(counted_as[_identity(c)], []).append((h, c))
     keys = _assign_keys(list(groups))
+    keys.update({recorded: keys[ident] for recorded, ident in counted_as.items()})
     channels = []
     for ident, found in groups.items():
         verdicts = [classify_channel(c.name, c.config, c.light, c.excitation_nm) for _h, c in found]
@@ -597,7 +630,7 @@ def _recording(files: "Sequence[FileHeader]", number: int = 1) -> Recording:
                      max((h.positions for h in readable), default=0))
 
 
-def _recordings(well_id: str, files: "Sequence[FileHeader]",
+def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
                 ) -> "tuple[tuple[Recording, ...], str | None]":
     """The recordings of one well, or one recording of all its files and a problem."""
     bad = [h for h in files if h.error is not None]
@@ -615,12 +648,12 @@ def _recordings(well_id: str, files: "Sequence[FileHeader]",
     recordings = []
     for i in range(next(iter(counts.values()), 0)):
         part = [hs[i] for hs in ranked.values()]
-        holders: "dict[tuple[str, str], list[str]]" = {}
+        holders: "dict[str, tuple[str, list[str]]]" = {}
         for h in part:
             for c in h.channels:
-                holders.setdefault(_identity(c), []).append(h.path)
+                holders.setdefault(keys[_identity(c)], (c.name, []))[1].append(h.path)
         twice = [f"channel {name} is in {len(paths)} files ({', '.join(sorted(paths))})"
-                 for (name, _cfg), paths in sorted(holders.items()) if len(set(paths)) > 1]
+                 for name, paths in sorted(holders.values()) if len(set(paths)) > 1]
         if twice:
             return (_recording(files),), f"well {well_id} cannot be assembled: " + "; ".join(twice)
         recordings.append(_recording(part, i + 1))
@@ -635,7 +668,7 @@ def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
         by_well.setdefault(h.well_id or PurePosixPath(h.path).stem, []).append(h)
     found = {}
     for well_id in sorted(by_well):
-        recordings, problem = _recordings(well_id, by_well[well_id])
+        recordings, problem = _recordings(well_id, by_well[well_id], keys)
         present = {keys[_identity(c)] for h in by_well[well_id] if h.error is None for c in h.channels}
         found[well_id] = (recordings, problem, present)
     everywhere = set().union(*(present for _r, problem, present in found.values() if problem is None))

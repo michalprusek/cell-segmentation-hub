@@ -47,7 +47,7 @@ import nd2
 
 # Moved to the layout, which reads headers without this module; imported back for the reader.
 from .layout import (FOCUS_CALIBRATED_NM, calibrated_px_um, channel_key, config_suffix,
-                     read_acquisition_time, stage_positions)
+                     identity_keys, read_acquisition_time, stage_positions)
 
 if TYPE_CHECKING:
     from .layout import Layout
@@ -680,7 +680,9 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
     root = Path(root)
     by_path = {h.path: h for h in layout.files}
     roles = {c.key: c for c in plan.channels}
-    key_of = {(c.name, c.config): c.key for c in plan.channels}
+    # The layout's own keys, so a channel recorded without its configuration is
+    # found under the configured channel it counts as.
+    key_of = identity_keys(layout.files)
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
     used = {k for k, c in roles.items() if c.role in ("trace", "measure")} | partners
     out: "list[WellSource]" = []
@@ -717,7 +719,7 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
             for path in r.files:
                 for c in by_path[path].channels:
                     key = key_of.get((c.name, config_suffix(c.config)))
-                    if key is None:
+                    if key is None or key not in roles:
                         unknown.append(f"{c.name} in {path}")
                     elif key in used:
                         channels.append((key, path, c.index))

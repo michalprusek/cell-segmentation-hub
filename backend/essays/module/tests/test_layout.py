@@ -369,6 +369,51 @@ def test_one_conflicting_recording_opens_the_channel():
     assert {c.key: c.role for c in lay.channels}["TIRF_488"] is None
 
 
+def _irm_with_and_without_configuration():
+    # The real pair file_01 / file_04: recordings _002 and _000 of one experiment,
+    # 22 min apart, hold the same IRM channel, one with the configuration "IRM"
+    # and one with none. Here they are two wells of one folder.
+    return [fakes.fh("WellD04_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"],
+                     configs=["Prime BSI - EPI:IRM", None, None]),
+            fakes.fh("WellD05_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"], configs=["", None, None])]
+
+
+def test_a_channel_recorded_without_a_configuration_is_the_configured_one():
+    hs = _irm_with_and_without_configuration()
+    for order in (hs, hs[::-1]):
+        lay = layout.resolve([dataclasses.replace(h, channels=h.channels[::-1]) for h in order])
+        assert [(c.key, c.config, c.role) for c in lay.channels] == [
+            ("488_InSol", "488 InSol", "solution"), ("IRM", "IRM", "trace"), ("TIRF_488", "TIRF 488", "measure")]
+        assert lay.questions == () and [(w.well_id, w.missing, w.problem) for w in lay.wells] == [
+            ("D04", (), None), ("D05", (), None)]
+        assert lay.signature == layout.resolve(fakes.classic(["D04"])).signature
+    # Each well is read with its own IRM.
+    p = layout.headless_plan(lay, on_question="default")
+    wells = nd2_io.build_wells(lay, p, Path("/data"))
+    assert [(w.well_id, w.problem, sorted(k for k, _p, _i in w.channels)) for w in wells] == [
+        ("D04", None, ["488_InSol", "IRM", "TIRF_488"]), ("D05", None, ["488_InSol", "IRM", "TIRF_488"])]
+
+
+def test_without_one_configured_channel_of_its_name_an_unconfigured_one_stays_apart():
+    # With two configurations of that name, which one it is cannot be told.
+    hs = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488"], configs=["IRM", None]),
+          fakes.fh("WellD05_a.nd2", ["IRM", "TIRF 488"], configs=["IRM VS", None]),
+          fakes.fh("WellD06_a.nd2", ["IRM", "TIRF 488"], configs=["", None])]
+    lay = layout.resolve(hs)
+    assert sorted((c.key, c.config) for c in lay.channels if c.name == "IRM") == [
+        ("IRM", ""), ("IRM_2", "IRM"), ("IRM_3", "IRM VS")]
+    # Only a name, never a configuration, is borrowed: TIRF 488 recorded without one stays TIRF 488.
+    lone = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488"], configs=["", ""])])
+    assert [(c.key, c.config) for c in lone.channels] == [("IRM", ""), ("TIRF_488", "")]
+
+
+def test_a_channel_in_two_files_of_one_recording_counts_with_and_without_its_configuration():
+    hs = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"]),
+          fakes.fh("WellD04_ChannelIRM_Seq0001.nd2", ["IRM"], configs=[""])]
+    (w,) = layout.resolve(hs).wells
+    assert "IRM is in 2 files" in w.problem
+
+
 def test_key_collision_is_ordered_by_name_and_config():
     hs = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF_488", "488 InSol"], configs=["IRM", "TIRF_488R", "488 InSol"]),
           fakes.fh("WellD05_a.nd2", ["IRM", "TIRF 488", "488 InSol"])]
@@ -518,8 +563,11 @@ def test_real_files_are_permutation_invariant():
         for perm in itertools.permutations(h.channels):
             assert layout.resolve([dataclasses.replace(h, channels=perm)]) == one
     base = layout.resolve(headers)
-    # 17 distinct (name, configuration) pairs; three names occur with two configurations.
-    assert len(base.channels) == 17 and {"IRM_2", "TIRF_488_2", "TIRF_561_2"} <= {c.key for c in base.channels}
+    # 17 distinct (name, configuration) pairs make 16 channels: the one IRM recorded
+    # without a configuration is the configured IRM. TIRF 561 occurs with two
+    # configurations, and TIRF_488 shares its key with TIRF 488.
+    assert len(base.channels) == 16 and {"TIRF_488_2", "TIRF_561_2"} <= {c.key for c in base.channels}
+    assert [(c.key, c.config) for c in base.channels if c.name == "IRM"] == [("IRM", "IRM")]
     for seed in range(20):
         rnd = random.Random(seed)
         hs = [dataclasses.replace(h, channels=tuple(rnd.sample(h.channels, len(h.channels)))) for h in headers]
