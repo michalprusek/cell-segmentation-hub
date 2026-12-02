@@ -322,8 +322,11 @@ vi.mock('@/lib/rendering/FpsMeter', () => ({
 
 // ─── child component stubs ────────────────────────────────────────────────────
 
+// A forwardRef, as the real header is: the editor hands it a ref.
 vi.mock('../components/EditorHeader', () => ({
-  default: () => <div data-testid="editor-header" />,
+  default: React.forwardRef((_props: any, _ref: any) => (
+    <div data-testid="editor-header" />
+  )),
 }));
 
 vi.mock('../components/VerticalToolbar', () => ({

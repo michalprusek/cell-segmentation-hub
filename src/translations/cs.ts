@@ -1574,7 +1574,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. intenzita trajektorie',
       minIntensityHelp:
-        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše.',
+        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše. Platí jen pro automaticky detekované trajektorie: uložené úpravy kymografů se exportují tak, jak byly uloženy.',
+      trackedSelectionNotice:
+        'U sledovaných videí výběr určuje jen to, která videa se exportují; jejich kymografy vždy použijí všechny snímky. Částečně vybráno: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Metriky mikrotubulů',
@@ -1865,7 +1867,7 @@ export default {
       containers: 'Kontejnery a snímky',
       containerFacts: {
         frames:
-          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1.',
+          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1. Editor kymografu čísluje snímky také od 1, stejně jako počítadlo snímků ve Video editoru, zatímco sloupce start_frame a end_frame v exportu kymografů jsou indexy snímků počítané od 0; smazání snímku posune čísla pozdějších snímků v editoru, tyto indexy však ne.',
         hidden:
           'Samotný kontejner se v galerii nezobrazuje a nikdy se nesegmentuje — segmentují se jen snímky.',
         positions:
@@ -3042,25 +3044,15 @@ export default {
     kymograph: {
       title: 'Kymograf',
       sourceChannel: 'Zdrojový kanál',
-      tracked: '🔗 Sledováno napříč snímky',
-      untracked: '⚠ Statická čára (bez sledování)',
       computing: 'Počítám kymograf…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Zobrazit kymograf',
       axisTime: 'Čas (snímky)',
       axisAlong: 'Podél mikrotubule (px) →',
       zoomIn: 'Přiblížit',
       zoomOut: 'Oddálit',
       fit: 'Přizpůsobit',
-      zoomHint: 'táhni pro posun · kolečko pro zoom',
       empty: 'Kymograf nelze spočítat.',
-      velocityAnalysis: 'Analýza rychlosti',
-      velocityHint:
-        'Najde pohybující se částice a jejich rychlosti. Znovu čte každý snímek, takže čekání zhruba zdvojnásobí.',
-      velocityIdle:
-        'Analýza rychlosti je vypnutá — bez ní se kymograf načte rychleji.',
-      analyseVelocities: 'Spustit analýzu rychlosti',
       velocityComputing: 'Analyzuji rychlosti…',
       widthLabel: 'Šířka intenzity',
       widthHint:
@@ -3219,6 +3211,164 @@ export default {
       failed: 'Selhalo',
     },
   },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymografy',
+    viewer: {
+      panHint:
+        'Kolečkem přiblížíte · posunete tažením prázdného místa (nástroj Vybrat) nebo prostředním tlačítkem',
+    },
+    source: {
+      auto: 'Automaticky',
+      edited: 'Upraveno',
+      manual: 'Ručně',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Mikrotubulus se na tomto snímku změnil',
+    },
+    metrics: {
+      title: 'Trajektorie',
+      colSource: 'Zdroj',
+      pending: 'Aktualizuji…',
+      unmeasured: 'Nezměřeno: na současných snímcích leží méně než 2 body.',
+      empty: 'Na tomto kymografu nejsou žádné trajektorie.',
+    },
+    trackList: {
+      title: 'Mikrotubuly',
+      empty:
+        'Toto video nemá žádné sledované mikrotubuly. Nesledovaný zobrazíte příkazem „Zobrazit kymograf“ na polylajnu ve video editoru.',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
+      frames: 'Snímky {{first}}–{{last}}',
+      previewPending: 'Náhled ještě není vykreslen',
+      untracked: 'Nesledovaný polylajn · snímek {{frame}}',
+      untrackedNoFrame: 'Nesledovaný polylajn',
+      orphansTitle: 'Osiřelé úpravy',
+      orphansHint:
+        'Tyto uložené trajektorie ztratily svůj mikrotubulus, když bylo video znovu sledováno. Připojte je k otevřenému mikrotubulu, nebo je smažte. Neexportují se.',
+      orphanSummary:
+        '{{channel}} · trajektorie: {{count}} · od snímku {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajektorie: {{count}} · od smazaného snímku',
+      attachHere: 'Připojit k {{label}}',
+      attachBlocked:
+        '{{label}} už má uložené trajektorie na kanálu {{channel}}',
+      attachDirty: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      attachPending:
+        'Video se stále segmentuje nebo sleduje. Tyto trajektorie se ke svému mikrotubulu mohou vrátit samy. Připojit je půjde, až to skončí; pak tuto stránku znovu načtěte.',
+      delete: 'Smazat',
+      confirmDeleteTitle: 'Smazat tyto osiřelé trajektorie?',
+      confirmDeleteBody:
+        'Budou odstraněny pro všechny v tomto projektu. Tuto akci nelze vrátit.',
+    },
+    unsaved: {
+      title: 'Uložit změny trajektorií?',
+      description:
+        'Trajektorie na tomto kymografu mají neuložené změny. Pokud budete pokračovat bez uložení, přijdete o ně.',
+      saveAndContinue: 'Uložit a pokračovat',
+      discard: 'Zahodit změny',
+    },
+    conflict: {
+      title: 'Tyto trajektorie změnil někdo jiný',
+      body: 'Jiný uživatel uložil tento kymograf poté, co jste ho otevřeli. Znovu načtěte stránku, abyste viděli jeho verzi; vaše neuložené změny zde budou zahozeny.',
+      geometryBody:
+        'Mikrotubulus se ve videu změnil poté, co byl tento kymograf načten. Znovu načtěte aktuální kymograf; vaše neuložené změny zde budou zahozeny.',
+      keepEditing: 'Pokračovat v úpravách',
+      reload: 'Znovu načíst',
+      leftBehind:
+        'Poslední změnu trajektorií, kterou jste provedli před opuštěním toho kymografu, se nepodařilo uložit.',
+      existsTitle: 'Tento mikrotubulus už má uložené trajektorie',
+      existsBody:
+        'Připojte osiřelé trajektorie k mikrotubulu, který na tomto kanálu žádné nemá, nebo nejprve jednu ze sad smažte.',
+      orphanTitle: 'Tyto osiřelé trajektorie se změnily',
+      orphanBody:
+        'Někdo je po načtení tohoto seznamu změnil nebo smazal, nebo se vrátily ke svému mikrotubulu. Načtěte seznam znovu, abyste je viděli v aktuální podobě; kymograf otevřený zde si své změny ponechá.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Nástroje',
+        edit: 'Úpravy',
+        navigation: 'Navigace',
+      },
+      select: 'Vybrat trajektorie a vrcholy',
+      draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte',
+      split: 'Rozdělit trajektorii v místě kliknutí',
+      merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
+      deleteTrajectory: 'Smazat vybranou trajektorii',
+      deleteVertex: 'Smazat vrchol',
+      insertVertex: 'Vložit vrchol do vybrané trajektorie',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      save: 'Uložit',
+      prevTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      finishDraft: 'Dokončit kreslenou trajektorii',
+      cancel: 'Zrušit kreslení nebo slučování',
+      rightClickVertex: 'Pravé kliknutí na vrchol',
+      shiftClickSegment: 'Shift+kliknutí na úsek',
+      footerNote:
+        'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole.',
+    },
+    header: {
+      backToProject: 'Zpět na projekt',
+      videoEditor: 'Video editor',
+      previousTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      saved: 'Uloženo',
+      unsaved: 'Neuložené změny',
+      saving: 'Ukládám…',
+      readOnly: 'Jen pro čtení: nesledovaný polylajn',
+      save: 'Uložit',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      revert: 'Vrátit na automatické',
+      revertTitle: 'Vrátit na automatickou detekci?',
+      revertBody:
+        'Tím se smažou uložené trajektorie tohoto mikrotubulu na tomto kanálu pro všechny v projektu a zahodí se zde neuložené změny. Kymograf se vrátí k automatické detekci.',
+      redetect: 'Znovu detekovat',
+      redetectTitle: 'Nahradit trajektorie novou automatickou detekcí?',
+      redetectBody:
+        'Nahradí se všechny trajektorie na tomto kymografu. Vrátit to můžete pomocí Ctrl+Z.',
+      redetecting: 'Detekuji…',
+      detection: 'Detekce',
+      minIntensityRedetect: 'Uplatní se při „Znovu detekovat“.',
+      tools: 'Nástroje trajektorií',
+      downloadMatrix: 'CSV intenzit',
+    },
+    page: {
+      loading: 'Načítám mikrotubuly…',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      trackGone:
+        'Tento mikrotubulus už ve videu není (video bylo znovu sledováno).',
+      saved: 'Trajektorie uloženy',
+      saveFailed: 'Uložení se nezdařilo. Vaše změny tu zůstávají.',
+      transientBanner:
+        'Tento polylajn není sledován napříč snímky. Jeho kymograf si můžete prohlédnout, ale jeho trajektorie nelze uložit.',
+      pointsDropped:
+        'Body na smazaných snímcích byly z trajektorií odstraněny (počet snímků: {{count}}).',
+    },
+    review: {
+      banner:
+        'Snímky změněné od uložení těchto trajektorií: {{count}}. Zkontrolujte je a pak zvolte Přijmout. Uložením se také označí jako zkontrolované.',
+      accept: 'Přijmout',
+      acceptDisabled: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      accepted: 'Označeno jako zkontrolované',
+    },
+    refusal: {
+      min_vertices: 'Trajektorie potřebuje alespoň 2 body.',
+      not_increasing: 'Každý bod musí být časově později než předchozí.',
+      duplicate_row: 'Na tomto snímku už bod je.',
+      outside_span: 'Klikněte se Shiftem mezi dva body vybrané trajektorie.',
+      too_many_points:
+        'Tato trajektorie už má nejvyšší povolený počet bodů ({{max}}).',
+      too_many_trajectories:
+        'Tento kymograf už má nejvyšší povolený počet trajektorií ({{max}}).',
+      same_time_index: 'Dva body na stejném snímku nelze spojit.',
+      endpoint: 'Trajektorii nelze rozdělit na jejím konci.',
+      not_found: 'Tato trajektorie už neexistuje.',
+      piece_dropped: 'Část kratší než 2 body byla odstraněna.',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentátor',
@@ -3332,6 +3482,31 @@ export default {
       points: '{{count}} bodů',
       changeClass: 'Změnit třídu',
       delete: 'Smazat polygon',
+    },
+  },
+  kymographProject: {
+    view: { label: 'Zobrazit', frames: 'Snímky', kymographs: 'Kymografy' },
+    channel: 'Kanál',
+    loading: 'Načítání kymografů…',
+    section: {
+      frames: 'Snímky: {{count}}',
+      microtubules: 'Mikrotubuly: {{count}}',
+      microtubulesUnknown: 'Mikrotubuly: –',
+      edited: 'Upraveno: {{count}}',
+      needsReview: 'Ke kontrole: {{count}}',
+      channelMissing:
+        'Toto video nemá kanál {{channel}}; zobrazuje se {{fallback}}.',
+      empty: 'Toto video nemá žádné sledované mikrotubuly.',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      retry: 'Zkusit znovu',
+      showMore: 'Zobrazit další ({{count}})',
+    },
+    card: {
+      open: 'Otevřít {{label}} v editoru kymografu',
+      pending: 'Vykresluje se…',
+      unavailable: 'Bez náhledu',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
     },
   },
   admin: {

@@ -101,9 +101,7 @@ const mockVideo = vi.hoisted(() => ({
 }));
 
 const stableT = vi.hoisted(() => (k: string) => k);
-const capturedOverlayProps = vi.hoisted(() => ({
-  current: null as Record<string, unknown> | null,
-}));
+
 const stableAbort = vi.hoisted(() => ({
   getSignal: vi.fn(() => ({ aborted: false })),
   abortAllOperations: vi.fn(),
@@ -313,9 +311,14 @@ vi.mock('@/lib/rendering/FpsMeter', () => ({
 // ─── child component stubs ────────────────────────────────────────────────────
 
 const capturedHeader = vi.hoisted(() => ({ current: null as any }));
+/** The header's handle: where the editor asked to leave for. */
+const mockHeaderRequestLeave = vi.hoisted(() => vi.fn());
 vi.mock('../components/EditorHeader', () => ({
-  default: (props: any) => {
+  default: React.forwardRef((props: any, ref: any) => {
     capturedHeader.current = props;
+    React.useImperativeHandle(ref, () => ({
+      requestLeave: mockHeaderRequestLeave,
+    }));
     const { currentImageIndex, totalImages, imageName } = props;
     return (
       <div
@@ -325,7 +328,7 @@ vi.mock('../components/EditorHeader', () => ({
         data-name={imageName}
       />
     );
-  },
+  }),
 }));
 
 vi.mock('../components/VerticalToolbar', () => ({
@@ -491,10 +494,7 @@ vi.mock('../components/SegmentationErrorBoundary', () => ({
 }));
 
 vi.mock('../components/VideoModeOverlay', () => ({
-  VideoModeOverlay: (props: Record<string, unknown>) => {
-    capturedOverlayProps.current = props;
-    return null;
-  },
+  VideoModeOverlay: () => null,
 }));
 
 vi.mock('../contexts/ImageDisplayContext', () => ({
@@ -2870,44 +2870,280 @@ describe('navContext — standalone images', () => {
   });
 });
 
-// ─── the kymograph is opened on the frame on screen ───────────────────────────
+// ─── "Show kymograph" opens the kymograph editor ──────────────────────────────
 
 describe('kymograph seed frame', () => {
-  // The kymograph route resolves the polyline by `Image.frameIndex`; the
-  // slider's `frameIndex` is a position in the frame ARRAY. They differ once a
-  // frame row is deleted, and the position then opened another frame's
-  // polyline. The layout must hand the overlay the row's own index.
-  it("hands the overlay the frame row's frameIndex, not its slider position", () => {
-    const FRAMES = [
-      { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
-      { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
-      { id: 'f3', frameIndex: 3, segmentationStatus: 'segmented' },
-    ];
+  // The kymograph route resolves an untracked polyline by `Image.frameIndex`;
+  // the slider's `frameIndex` is a position in the frame ARRAY. They differ
+  // once a frame row is deleted, and the position then opened another frame's
+  // polyline. "Show kymograph" must name the row's own index.
+  const FRAMES = [
+    { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
+    { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
+    { id: 'f3', frameIndex: 3, segmentationStatus: 'segmented' },
+  ];
+  const TWO_POINTS = [
+    { x: 0, y: 0 },
+    { x: 5, y: 5 },
+  ];
+  const POLY1 = {
+    id: 'poly-1',
+    type: 'external',
+    geometry: 'polyline',
+    points: TWO_POINTS,
+  };
+  const POLY2 = { ...POLY1, id: 'poly-2', trackId: 'track_abc' };
+  const frameRow = (id: string, frameIndex: number) => ({
+    id,
+    name: `frame ${frameIndex}`,
+    parentVideoId: 'vid-1',
+    frameIndex,
+    segmentationStatus: 'segmented',
+    width: 10,
+    height: 10,
+  });
+
+  /** Where the last "Show kymograph" leaves for, as the header resolves it
+   *  when it really leaves. */
+  const destination = () => {
+    const d = mockHeaderRequestLeave.mock.calls.at(-1)![0];
+    return typeof d === 'function' ? d() : d;
+  };
+  const showKymograph = (polygonId: string) =>
+    act(() => mockChildProps.canvasPolygon.onShowKymograph(polygonId));
+
+  beforeEach(() => {
+    mockProjectData.projectType = 'microtubules';
+    mockProjectData.images = [frameRow('f3', 3)] as any;
+    mockParams.imageId = 'f3';
+    mockVideo.container = { id: 'vid-1', frames: FRAMES, channels: [] };
+    mockVideo.frameIndex = 2;
+    mockVideo.currentFrame = FRAMES[2];
+    mockEditor.polygons = [POLY1, POLY2];
+    mockEditor.getPolygons.mockReturnValue([POLY1, POLY2]);
+    // Not reset by the suite's beforeEach.
+    mockChildProps.canvasPolygon = null;
+    mockHeaderRequestLeave.mockClear();
+  });
+
+  it("an untracked polyline opens on its frame row's frameIndex, not the slider position", () => {
+    renderEditor();
+    showKymograph('poly-1');
+    expect(mockHeaderRequestLeave).toHaveBeenCalledTimes(1);
+    expect(destination()).toBe(
+      '/kymographs/proj-1/vid-1?polyline=poly-1&frame=3'
+    );
+  });
+
+  it('a tracked microtubule opens by its trackId', () => {
+    renderEditor();
+    showKymograph('poly-2');
+    expect(destination()).toBe('/kymographs/proj-1/vid-1?track=track_abc');
+  });
+
+  it('is not offered outside microtubule projects', () => {
+    mockProjectData.projectType = 'spheroid';
+    renderEditor();
+    expect(mockChildProps.canvasPolygon).not.toBeNull();
+    expect(mockChildProps.canvasPolygon.onShowKymograph).toBeUndefined();
+  });
+
+  it('the save before leaving gave the polyline its track', async () => {
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [POLY1, POLY2],
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: 'A1',
+    });
+    renderEditor();
+    await loaded();
+    showKymograph('poly-1');
+
+    // "Save and leave": the server mints the id; the canvas has not rendered
+    // it yet, so `getPolygons` still has the untracked copy.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [{ ...POLY1, trackId: 'mt_0123abcd' }, POLY2],
+      updatedAt: 'A2',
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        mockEditor.polygons,
+        'f3',
+        { width: 10, height: 10 },
+        undefined
+      );
+    });
+    expect(mockEditor.adoptTrackIds).toHaveBeenCalled();
+    expect(mockEditor.getPolygons()).toEqual([POLY1, POLY2]);
+    expect(destination()).toBe('/kymographs/proj-1/vid-1?track=mt_0123abcd');
+  });
+
+  it('a polyline tracked by the time the editor leaves opens as its microtubule', () => {
+    renderEditor();
+    showKymograph('poly-1');
+    mockEditor.getPolygons.mockReturnValue([
+      { ...POLY1, trackId: 'mt_0123abcd' },
+      POLY2,
+    ]);
+    expect(destination()).toBe('/kymographs/proj-1/vid-1?track=mt_0123abcd');
+  });
+
+  it('a polygon id is not looked up in another frame', async () => {
+    mockProjectData.images = [frameRow('f1', 1), frameRow('f3', 3)] as any;
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    showKymograph('poly-1');
+
+    // The arrow keys still step frames behind the leave dialog. The same ids
+    // there name other microtubules.
+    mockParams.imageId = 'f1';
+    mockEditor.getPolygons.mockReturnValue([
+      { ...POLY1, trackId: 'track_other' },
+      { ...POLY2, trackId: 'track_other_2' },
+    ]);
+    view.rerender(tree());
+    await act(async () => {});
+    expect(destination()).toBe(
+      '/kymographs/proj-1/vid-1?polyline=poly-1&frame=3'
+    );
+  });
+
+  it('the ids a save gave one frame do not name the polylines of another', async () => {
+    mockProjectData.images = [frameRow('f1', 1), frameRow('f3', 3)] as any;
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [POLY1, POLY2],
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: 'A1',
+    });
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await loaded();
+
+    // A save on f3 gives its poly-1 a track.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [{ ...POLY1, trackId: 'mt_0123abcd' }, POLY2],
+      updatedAt: 'A2',
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        mockEditor.polygons,
+        'f3',
+        { width: 10, height: 10 },
+        undefined
+      );
+    });
+    expect(mockEditor.adoptTrackIds).toHaveBeenCalled();
+
+    // On f1, poly-1 is another polyline, and an untracked one.
+    mockParams.imageId = 'f1';
+    view.rerender(tree());
+    await loaded();
+    showKymograph('poly-1');
+    expect(destination()).toBe(
+      '/kymographs/proj-1/vid-1?polyline=poly-1&frame=1'
+    );
+  });
+});
+
+// ─── the header's Kymographs button ──────────────────────────────────────────
+
+describe('Kymographs button', () => {
+  const FRAMES = [
+    { id: 'f0', frameIndex: 0, segmentationStatus: 'segmented' },
+    { id: 'f1', frameIndex: 1, segmentationStatus: 'segmented' },
+    { id: 'f2', frameIndex: 2, segmentationStatus: 'segmented' },
+  ];
+  const TWO_POINTS = [
+    { x: 0, y: 0 },
+    { x: 5, y: 5 },
+  ];
+  const POLY_2 = {
+    id: 'poly-2',
+    geometry: 'polyline',
+    trackId: 'track_abc',
+    points: TWO_POINTS,
+  };
+
+  beforeEach(() => {
     mockProjectData.projectType = 'microtubules';
     mockProjectData.images = [
       {
-        id: 'f3',
-        name: 'frame 3',
+        id: 'f1',
+        name: 'frame 1',
         parentVideoId: 'vid-1',
-        frameIndex: 3,
+        frameIndex: 1,
         segmentationStatus: 'segmented',
         width: 10,
         height: 10,
       },
     ] as any;
-    mockParams.imageId = 'f3';
-    mockVideo.container = { id: 'vid-1', frames: FRAMES, channels: [] };
-    mockVideo.frameIndex = 2;
-    mockVideo.currentFrame = FRAMES[2];
-    capturedOverlayProps.current = null;
+    mockParams.imageId = 'f1';
+    mockVideo.container = {
+      id: 'vid-1',
+      frames: FRAMES,
+      channels: [],
+      frameCount: 3,
+    };
+    mockVideo.frameIndex = 1;
+    mockVideo.currentFrame = FRAMES[1];
+    mockEditor.polygons = [POLY_2];
+    capturedHeader.current = null;
+  });
 
+  const url = () => capturedHeader.current?.kymographsUrl;
+
+  it('opens the selected microtubule when it is tracked', () => {
+    mockEditor.selectedPolygonId = 'poly-2';
     renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1?track=track_abc');
+  });
 
-    // Read through a function: TypeScript keeps `.current` narrowed to the
-    // `null` assigned above across the render call.
-    const overlayProps = () => capturedOverlayProps.current;
-    expect(overlayProps()?.frameIndex).toBe(2);
-    expect(overlayProps()?.kymographFrameIndex).toBe(3);
+  it('opens the first microtubule when nothing is selected', () => {
+    renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1');
+  });
+
+  it('a selected polyline whose trackId the server would refuse opens the first microtubule', () => {
+    mockEditor.polygons = [{ ...POLY_2, trackId: 'bad id' }];
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(url()).toBe('/kymographs/proj-1/vid-1');
+  });
+
+  it('is not offered outside microtubule projects', () => {
+    mockProjectData.projectType = 'spheroid';
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(capturedHeader.current).not.toBeNull();
+    expect(url()).toBeUndefined();
+  });
+
+  it('is not offered for a frame that is not shown as a video', () => {
+    mockVideo.container = {
+      id: 'vid-1',
+      frames: [FRAMES[1]],
+      channels: [],
+      frameCount: 1,
+    };
+    mockEditor.selectedPolygonId = 'poly-2';
+    renderEditor();
+    expect(capturedHeader.current).not.toBeNull();
+    expect(url()).toBeUndefined();
   });
 });
 

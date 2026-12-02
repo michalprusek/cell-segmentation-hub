@@ -1587,7 +1587,9 @@ export default {
       lineReduceMax: 'Máximo',
       minIntensityLabel: 'Intensidad mínima de trayectoria',
       minIntensityHelp:
-        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas.',
+        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas. Solo se aplica a las trayectorias detectadas automáticamente: las ediciones guardadas del kimógrafo se exportan tal como se guardaron.',
+      trackedSelectionNotice:
+        'En los vídeos seguidos, la selección solo decide qué vídeos se exportan; sus kimógrafos siempre usan todos los fotogramas. Seleccionados en parte: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Métricas de microtúbulos',
@@ -1895,7 +1897,7 @@ export default {
       containers: 'Contenedores y fotogramas',
       containerFacts: {
         frames:
-          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1.',
+          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1. El editor de kimógrafos también numera los fotogramas desde 1, como el contador de fotogramas del editor de vídeo, mientras que las columnas start_frame y end_frame de la exportación de kimógrafos son índices de fotograma que empiezan en 0; eliminar un fotograma desplaza los números de los fotogramas posteriores en el editor, pero no estos índices.',
         hidden:
           'El contenedor nunca aparece en la galería y nunca se segmenta: solo se segmentan los fotogramas.',
         positions:
@@ -3082,25 +3084,15 @@ export default {
     kymograph: {
       title: 'Kimógrafo',
       sourceChannel: 'Canal de origen',
-      tracked: '🔗 Seguido entre fotogramas',
-      untracked: '⚠ Línea estática (sin seguimiento)',
       computing: 'Calculando kimógrafo…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Mostrar kimógrafo',
       axisTime: 'Tiempo (frames)',
       axisAlong: 'A lo largo del microtúbulo (px) →',
       zoomIn: 'Acercar',
       zoomOut: 'Alejar',
       fit: 'Ajustar a la vista',
-      zoomHint: 'arrastra para desplazar · rueda para zoom',
       empty: 'No se pudo calcular el kimograma.',
-      velocityAnalysis: 'Análisis de velocidad',
-      velocityHint:
-        'Detecta partículas en movimiento y sus velocidades. Vuelve a leer todos los fotogramas, por lo que aproximadamente duplica la espera.',
-      velocityIdle:
-        'El análisis de velocidad está desactivado — el kimograma se carga más rápido sin él.',
-      analyseVelocities: 'Analizar velocidades',
       velocityComputing: 'Analizando velocidades…',
       widthLabel: 'Ancho de intensidad',
       widthHint:
@@ -3259,6 +3251,165 @@ export default {
       failed: 'Fallido',
     },
   },
+  kymographEditor: {
+    openFromVideoEditor: 'Kimógrafos',
+    viewer: {
+      panHint:
+        'Rueda para hacer zoom · arrastra un espacio vacío (herramienta Seleccionar) o con el botón central para desplazar',
+    },
+    source: {
+      auto: 'Automática',
+      edited: 'Editada',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trayectoria {{n}} ({{source}})',
+      changedFrame: 'El microtúbulo cambió en este fotograma',
+    },
+    metrics: {
+      title: 'Trayectorias',
+      colSource: 'Origen',
+      pending: 'Actualizando…',
+      unmeasured: 'Sin medir: menos de 2 puntos están en fotogramas actuales.',
+      empty: 'No hay trayectorias en este kimógrafo.',
+    },
+    trackList: {
+      title: 'Microtúbulos',
+      empty:
+        'Este vídeo no tiene microtúbulos seguidos. Use «Mostrar kimógrafo» sobre una polilínea en el editor de vídeo para ver una sin seguimiento.',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
+      frames: 'Fotogramas {{first}}–{{last}}',
+      previewPending: 'Vista previa aún no generada',
+      untracked: 'Polilínea sin seguimiento · fotograma {{frame}}',
+      untrackedNoFrame: 'Polilínea sin seguimiento',
+      orphansTitle: 'Ediciones huérfanas',
+      orphansHint:
+        'Estas trayectorias guardadas perdieron su microtúbulo cuando se volvió a hacer el seguimiento del vídeo. Asócielas al microtúbulo abierto o elimínelas. No se exportan.',
+      orphanSummary:
+        '{{channel}} · trayectorias: {{count}} · desde el fotograma {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trayectorias: {{count}} · desde un fotograma eliminado',
+      attachHere: 'Asociar a {{label}}',
+      attachBlocked: '{{label}} ya tiene trayectorias guardadas en {{channel}}',
+      attachDirty: 'Primero guarde o deshaga sus cambios',
+      attachPending:
+        'El vídeo todavía se está segmentando o siguiendo. Estas trayectorias pueden volver a su microtúbulo por sí solas. Podrán asociarse cuando termine; recargue entonces esta página.',
+      delete: 'Eliminar',
+      confirmDeleteTitle: '¿Eliminar estas trayectorias huérfanas?',
+      confirmDeleteBody:
+        'Se eliminan para todos en este proyecto. Esta acción no se puede deshacer.',
+    },
+    unsaved: {
+      title: '¿Guardar los cambios de las trayectorias?',
+      description:
+        'Las trayectorias de este kimógrafo tienen cambios sin guardar. Si continúa sin guardar, se perderán.',
+      saveAndContinue: 'Guardar y continuar',
+      discard: 'Descartar cambios',
+    },
+    conflict: {
+      title: 'Otra persona ha cambiado estas trayectorias',
+      body: 'Otro usuario guardó este kimógrafo después de que usted lo abriera. Recargue para ver su versión; sus cambios sin guardar aquí se descartarán.',
+      geometryBody:
+        'El microtúbulo cambió en el vídeo después de cargar este kimógrafo. Recargue para ver el kimógrafo actual; sus cambios sin guardar aquí se descartarán.',
+      keepEditing: 'Seguir editando',
+      reload: 'Recargar',
+      leftBehind:
+        'No se pudo guardar el último cambio de trayectorias que hizo antes de salir de ese kimógrafo.',
+      existsTitle: 'Este microtúbulo ya tiene trayectorias guardadas',
+      existsBody:
+        'Asocie las trayectorias huérfanas a un microtúbulo que no tenga ninguna en este canal, o elimine primero uno de los conjuntos.',
+      orphanTitle: 'Estas trayectorias huérfanas han cambiado',
+      orphanBody:
+        'Alguien las cambió o eliminó después de que esta página las listara, o volvieron a su microtúbulo. Vuelva a cargar la lista para verlas como están ahora; el kimógrafo abierto aquí conserva sus cambios.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Herramientas',
+        edit: 'Edición',
+        navigation: 'Navegación',
+      },
+      select: 'Seleccionar trayectorias y vértices',
+      draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar',
+      split: 'Dividir una trayectoria donde hace clic',
+      merge: 'Unir: haga clic en un punto de una trayectoria y luego en otra',
+      deleteTrajectory: 'Eliminar la trayectoria seleccionada',
+      deleteVertex: 'Eliminar un vértice',
+      insertVertex: 'Insertar un vértice en la trayectoria seleccionada',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      save: 'Guardar',
+      prevTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      finishDraft: 'Terminar la trayectoria que se está dibujando',
+      cancel: 'Cancelar el dibujo o la unión',
+      rightClickVertex: 'Clic derecho en un vértice',
+      shiftClickSegment: 'Mayús+clic en un segmento',
+      footerNote:
+        'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo.',
+    },
+    header: {
+      backToProject: 'Volver al proyecto',
+      videoEditor: 'Editor de vídeo',
+      previousTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      saved: 'Guardado',
+      unsaved: 'Cambios sin guardar',
+      saving: 'Guardando…',
+      readOnly: 'Solo lectura: polilínea sin seguimiento',
+      save: 'Guardar',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      revert: 'Volver a lo automático',
+      revertTitle: '¿Volver a la detección automática?',
+      revertBody:
+        'Esto elimina las trayectorias guardadas de este microtúbulo en este canal para todos en el proyecto y descarta aquí los cambios sin guardar. El kimógrafo vuelve a la detección automática.',
+      redetect: 'Volver a detectar',
+      redetectTitle:
+        '¿Reemplazar las trayectorias por una nueva detección automática?',
+      redetectBody:
+        'Se reemplazan todas las trayectorias de este kimógrafo. Puede deshacerlo con Ctrl+Z.',
+      redetecting: 'Detectando…',
+      detection: 'Detección',
+      minIntensityRedetect: 'Se aplica al volver a detectar.',
+      tools: 'Herramientas de trayectoria',
+      downloadMatrix: 'CSV de intensidades',
+    },
+    page: {
+      loading: 'Cargando microtúbulos…',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      trackGone:
+        'Ese microtúbulo ya no está en el vídeo (se volvió a hacer su seguimiento).',
+      saved: 'Trayectorias guardadas',
+      saveFailed: 'No se pudo guardar. Sus cambios siguen aquí.',
+      transientBanner:
+        'Esta polilínea no tiene seguimiento entre fotogramas. Puede ver su kimógrafo, pero sus trayectorias no se pueden guardar.',
+      pointsDropped:
+        'Se eliminaron de las trayectorias los puntos de fotogramas borrados (fotogramas: {{count}}).',
+    },
+    review: {
+      banner:
+        'Fotogramas cambiados desde que se guardaron estas trayectorias: {{count}}. Revíselos y luego pulse Aceptar. Guardar también los marca como revisados.',
+      accept: 'Aceptar',
+      acceptDisabled: 'Primero guarde o deshaga sus cambios',
+      accepted: 'Marcado como revisado',
+    },
+    refusal: {
+      min_vertices: 'Una trayectoria necesita al menos 2 puntos.',
+      not_increasing: 'Cada punto debe ser posterior en el tiempo al anterior.',
+      duplicate_row: 'Ya hay un punto en este fotograma.',
+      outside_span:
+        'Haga clic con Mayús entre dos puntos de la trayectoria seleccionada.',
+      too_many_points:
+        'Esta trayectoria ya tiene el número máximo de puntos ({{max}}).',
+      too_many_trajectories:
+        'Este kimógrafo ya tiene el número máximo de trayectorias ({{max}}).',
+      same_time_index: 'No se pueden unir dos puntos del mismo fotograma.',
+      endpoint: 'No se puede dividir una trayectoria en su extremo.',
+      not_found: 'Esa trayectoria ya no existe.',
+      piece_dropped: 'Se eliminó un fragmento de menos de 2 puntos.',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentador',
@@ -3372,6 +3523,31 @@ export default {
       points: '{{count}} puntos',
       changeClass: 'Cambiar clase',
       delete: 'Eliminar polígono',
+    },
+  },
+  kymographProject: {
+    view: { label: 'Mostrar', frames: 'Fotogramas', kymographs: 'Kimógrafos' },
+    channel: 'Canal',
+    loading: 'Cargando kimógrafos…',
+    section: {
+      frames: 'Fotogramas: {{count}}',
+      microtubules: 'Microtúbulos: {{count}}',
+      microtubulesUnknown: 'Microtúbulos: –',
+      edited: 'Editados: {{count}}',
+      needsReview: 'Por revisar: {{count}}',
+      channelMissing:
+        'Este vídeo no tiene el canal {{channel}}; se muestra {{fallback}}.',
+      empty: 'Este vídeo no tiene microtúbulos seguidos.',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      retry: 'Reintentar',
+      showMore: 'Mostrar más ({{count}})',
+    },
+    card: {
+      open: 'Abrir {{label}} en el editor de kimógrafos',
+      pending: 'Generando…',
+      unavailable: 'Sin vista previa',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
     },
   },
   admin: {

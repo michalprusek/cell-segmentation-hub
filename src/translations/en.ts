@@ -1571,7 +1571,9 @@ export default {
       lineReduceMax: 'Max',
       minIntensityLabel: 'Min. trajectory intensity',
       minIntensityHelp:
-        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all.',
+        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all. It applies only to automatically detected trajectories: saved kymograph edits are exported as saved.',
+      trackedSelectionNotice:
+        'For tracked videos the selection only decides which videos are exported; their kymographs always use every frame. Partly selected: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Microtubule metrics',
@@ -1893,7 +1895,7 @@ export default {
       containers: 'Containers and frames',
       containerFacts: {
         frames:
-          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface.',
+          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface. The kymograph editor counts frames from 1 too, as the video editor’s frame counter does, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices; deleting a frame shifts the editor’s numbers of the later frames but not these indices.',
         hidden:
           'The container itself is never shown in the gallery and is never segmented — only frames are.',
         positions:
@@ -3095,25 +3097,15 @@ export default {
     kymograph: {
       title: 'Kymograph',
       sourceChannel: 'Source channel',
-      tracked: '🔗 Tracked across frames',
-      untracked: '⚠ Static line (no tracking)',
       computing: 'Computing kymograph…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Show kymograph',
       axisTime: 'Time (frames)',
       axisAlong: 'Along microtubule (px) →',
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
       fit: 'Fit to view',
-      zoomHint: 'drag to pan · scroll to zoom',
       empty: 'Kymograph could not be computed.',
-      velocityAnalysis: 'Velocity analysis',
-      velocityHint:
-        'Finds moving particles and their velocities. It re-reads every frame, so it roughly doubles the wait.',
-      velocityIdle:
-        'Velocity analysis is off — the kymograph loads faster without it.',
-      analyseVelocities: 'Analyse velocities',
       velocityComputing: 'Analysing velocities…',
       widthLabel: 'Intensity width',
       widthHint:
@@ -3272,6 +3264,164 @@ export default {
       failed: 'Failed',
     },
   },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymographs',
+    viewer: {
+      panHint:
+        'Scroll to zoom · drag empty space (Select tool) or middle-drag to pan',
+    },
+    source: {
+      auto: 'Auto',
+      edited: 'Edited',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajectory {{n}} ({{source}})',
+      changedFrame: 'The microtubule changed on this frame',
+    },
+    metrics: {
+      title: 'Trajectories',
+      colSource: 'Source',
+      pending: 'Updating…',
+      unmeasured: 'Not measured: fewer than 2 points lie on current frames.',
+      empty: 'No trajectories on this kymograph.',
+    },
+    trackList: {
+      title: 'Microtubules',
+      empty:
+        'This video has no tracked microtubules. Use "Show kymograph" on a polyline in the video editor to view an untracked one.',
+      edited: 'Edited',
+      needsReview: 'Needs review',
+      frames: 'Frames {{first}}–{{last}}',
+      previewPending: 'Preview not rendered yet',
+      untracked: 'Untracked polyline · frame {{frame}}',
+      untrackedNoFrame: 'Untracked polyline',
+      orphansTitle: 'Orphaned edits',
+      orphansHint:
+        'These saved trajectories lost their microtubule when the video was re-tracked. Attach them to the open microtubule or delete them. They are not exported.',
+      orphanSummary:
+        '{{channel}} · trajectories: {{count}} · from frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajectories: {{count}} · from a deleted frame',
+      attachHere: 'Attach to {{label}}',
+      attachBlocked: '{{label}} already has saved trajectories on {{channel}}',
+      attachDirty: 'Save or undo your changes first',
+      attachPending:
+        'The video is still being segmented or tracked. These trajectories may return to their microtubule by themselves. They can be attached once that has finished; reload this page then.',
+      delete: 'Delete',
+      confirmDeleteTitle: 'Delete these orphaned trajectories?',
+      confirmDeleteBody:
+        'They are removed for everyone in this project. This cannot be undone.',
+    },
+    unsaved: {
+      title: 'Save trajectory changes?',
+      description:
+        'The trajectories on this kymograph have unsaved changes. If you continue without saving, they will be lost.',
+      saveAndContinue: 'Save and continue',
+      discard: 'Discard changes',
+    },
+    conflict: {
+      title: 'Someone else changed these trajectories',
+      body: 'Another user saved this kymograph after you opened it. Reload to see their version; your unsaved changes here will be discarded.',
+      geometryBody:
+        'The microtubule changed in the video after this kymograph was loaded. Reload to see the current kymograph; your unsaved changes here will be discarded.',
+      keepEditing: 'Keep editing',
+      reload: 'Reload',
+      leftBehind:
+        'The last trajectory change you made before leaving that kymograph could not be stored.',
+      existsTitle: 'This microtubule already has saved trajectories',
+      existsBody:
+        'Attach the orphaned trajectories to a microtubule that has none on this channel, or delete one of the sets first.',
+      orphanTitle: 'These orphaned trajectories have changed',
+      orphanBody:
+        'Someone changed or deleted them after this page listed them, or they returned to their microtubule. Reload the list to see them as they are now; the kymograph open here keeps its changes.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Tools',
+        edit: 'Editing',
+        navigation: 'Navigation',
+      },
+      select: 'Select trajectories and vertices',
+      draw: 'Draw a trajectory: click to add points, double-click or Enter to finish',
+      split: 'Split a trajectory where you click',
+      merge: 'Merge: click a point on one trajectory, then on another',
+      deleteTrajectory: 'Delete the selected trajectory',
+      deleteVertex: 'Delete a vertex',
+      insertVertex: 'Insert a vertex on the selected trajectory',
+      undo: 'Undo',
+      redo: 'Redo',
+      save: 'Save',
+      prevTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      finishDraft: 'Finish the trajectory being drawn',
+      cancel: 'Cancel drawing or merging',
+      rightClickVertex: 'Right-click a vertex',
+      shiftClickSegment: 'Shift+click a segment',
+      footerNote:
+        'These shortcuts work in the kymograph editor when you are not typing in a field.',
+    },
+    header: {
+      backToProject: 'Back to project',
+      videoEditor: 'Video editor',
+      previousTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      saved: 'Saved',
+      unsaved: 'Unsaved changes',
+      saving: 'Saving…',
+      readOnly: 'Read only: untracked polyline',
+      save: 'Save',
+      undo: 'Undo',
+      redo: 'Redo',
+      revert: 'Revert to automatic',
+      revertTitle: 'Revert to automatic detection?',
+      revertBody:
+        'This deletes the saved trajectories of this microtubule on this channel for everyone in the project, and discards unsaved changes here. The kymograph goes back to automatic detection.',
+      redetect: 'Re-detect',
+      redetectTitle: 'Replace the trajectories with a new automatic detection?',
+      redetectBody:
+        'Every trajectory on this kymograph is replaced. You can undo this with Ctrl+Z.',
+      redetecting: 'Detecting…',
+      detection: 'Detection',
+      minIntensityRedetect: 'Applies when you Re-detect.',
+      tools: 'Trajectory tools',
+      downloadMatrix: 'Intensity CSV',
+    },
+    page: {
+      loading: 'Loading microtubules…',
+      loadFailed: "Could not load this video's microtubules.",
+      trackGone:
+        'That microtubule is no longer in the video (it was re-tracked).',
+      saved: 'Trajectories saved',
+      saveFailed: 'Saving failed. Your changes are still here.',
+      transientBanner:
+        'This polyline is not tracked across frames. You can view its kymograph, but its trajectories cannot be saved.',
+      pointsDropped:
+        'Points on {{count}} deleted frame(s) were removed from the trajectories.',
+    },
+    review: {
+      banner:
+        'Frames changed since these trajectories were saved: {{count}}. Check them, then Accept. Saving also marks them as checked.',
+      accept: 'Accept',
+      acceptDisabled: 'Save or undo your changes first',
+      accepted: 'Marked as checked',
+    },
+    refusal: {
+      min_vertices: 'A trajectory needs at least 2 points.',
+      not_increasing: 'Each point must be later in time than the previous one.',
+      duplicate_row: 'There is already a point on this frame.',
+      outside_span:
+        'Shift-click between two points of the selected trajectory.',
+      too_many_points:
+        'This trajectory already has the maximum number of points ({{max}}).',
+      too_many_trajectories:
+        'This kymograph already has the maximum number of trajectories ({{max}}).',
+      same_time_index: 'Cannot connect two points on the same frame.',
+      endpoint: 'Cannot split at the end of a trajectory.',
+      not_found: 'That trajectory no longer exists.',
+      piece_dropped: 'A piece shorter than 2 points was removed.',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmenter',
@@ -3383,6 +3533,31 @@ export default {
       points: '{{count}} pts',
       changeClass: 'Change class',
       delete: 'Delete polygon',
+    },
+  },
+  kymographProject: {
+    view: { label: 'Show', frames: 'Frames', kymographs: 'Kymographs' },
+    channel: 'Channel',
+    loading: 'Loading kymographs…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Microtubules: {{count}}',
+      microtubulesUnknown: 'Microtubules: –',
+      edited: 'Edited: {{count}}',
+      needsReview: 'Needs review: {{count}}',
+      channelMissing:
+        'This video has no {{channel}} channel; showing {{fallback}}.',
+      empty: 'No tracked microtubules in this video.',
+      loadFailed: 'Could not load the microtubules of this video.',
+      retry: 'Retry',
+      showMore: 'Show more ({{count}})',
+    },
+    card: {
+      open: 'Open {{label}} in the kymograph editor',
+      pending: 'Rendering…',
+      unavailable: 'No preview',
+      edited: 'Edited',
+      needsReview: 'Needs review',
     },
   },
   admin: {

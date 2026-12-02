@@ -1599,7 +1599,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. Trajektorienintensität',
       minIntensityHelp:
-        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle.',
+        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle. Gilt nur für automatisch erkannte Trajektorien: gespeicherte Kymograph-Bearbeitungen werden so exportiert, wie sie gespeichert wurden.',
+      trackedSelectionNotice:
+        'Bei verfolgten Videos entscheidet die Auswahl nur, welche Videos exportiert werden; ihre Kymographen verwenden immer alle Frames. Teilweise ausgewählt: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Mikrotubuli-Metriken',
@@ -1910,7 +1912,7 @@ export default {
       containers: 'Container und Einzelbilder',
       containerFacts: {
         frames:
-          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt.',
+          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt. Auch der Kymograph-Editor zählt Einzelbilder ab 1, wie der Bildzähler des Video-Editors, während die Spalten start_frame und end_frame des Kymograph-Exports Einzelbild-Indizes ab 0 sind; das Löschen eines Einzelbilds verschiebt die Nummern der späteren Einzelbilder im Editor, diese Indizes aber nicht.',
         hidden:
           'Der Container selbst erscheint nie in der Galerie und wird nie segmentiert — nur die Einzelbilder.',
         positions:
@@ -3103,25 +3105,15 @@ export default {
     kymograph: {
       title: 'Kymograph',
       sourceChannel: 'Quellkanal',
-      tracked: '🔗 Über Frames hinweg verfolgt',
-      untracked: '⚠ Statische Linie (keine Verfolgung)',
       computing: 'Kymograph wird berechnet…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Kymograph anzeigen',
       axisTime: 'Zeit (Frames)',
       axisAlong: 'Entlang Mikrotubulus (px) →',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
       fit: 'Einpassen',
-      zoomHint: 'ziehen zum Verschieben · Rad zum Zoomen',
       empty: 'Kymograph konnte nicht berechnet werden.',
-      velocityAnalysis: 'Geschwindigkeitsanalyse',
-      velocityHint:
-        'Findet bewegte Partikel und ihre Geschwindigkeiten. Dabei wird jedes Einzelbild erneut gelesen, was die Wartezeit etwa verdoppelt.',
-      velocityIdle:
-        'Die Geschwindigkeitsanalyse ist aus — ohne sie lädt das Kymograph schneller.',
-      analyseVelocities: 'Geschwindigkeiten analysieren',
       velocityComputing: 'Geschwindigkeiten werden analysiert…',
       widthLabel: 'Intensitätsbreite',
       widthHint:
@@ -3281,6 +3273,171 @@ export default {
       failed: 'Fehlgeschlagen',
     },
   },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymographen',
+    viewer: {
+      panHint:
+        'Scrollen zum Zoomen · leere Fläche ziehen (Werkzeug Auswählen) oder mit der mittleren Maustaste ziehen zum Verschieben',
+    },
+    source: {
+      auto: 'Automatisch',
+      edited: 'Bearbeitet',
+      manual: 'Manuell',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Der Mikrotubulus hat sich in diesem Frame verändert',
+    },
+    metrics: {
+      title: 'Trajektorien',
+      colSource: 'Quelle',
+      pending: 'Wird aktualisiert…',
+      unmeasured:
+        'Nicht gemessen: weniger als 2 Punkte liegen auf aktuellen Frames.',
+      empty: 'Keine Trajektorien auf diesem Kymograph.',
+    },
+    trackList: {
+      title: 'Mikrotubuli',
+      empty:
+        'Dieses Video hat keine verfolgten Mikrotubuli. Mit „Kymograph anzeigen“ auf einer Polylinie im Video-Editor sehen Sie eine nicht verfolgte.',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
+      frames: 'Frames {{first}}–{{last}}',
+      previewPending: 'Vorschau noch nicht erstellt',
+      untracked: 'Nicht verfolgte Polylinie · Frame {{frame}}',
+      untrackedNoFrame: 'Nicht verfolgte Polylinie',
+      orphansTitle: 'Verwaiste Bearbeitungen',
+      orphansHint:
+        'Diese gespeicherten Trajektorien haben ihren Mikrotubulus verloren, als das Video neu verfolgt wurde. Hängen Sie sie an den geöffneten Mikrotubulus an oder löschen Sie sie. Sie werden nicht exportiert.',
+      orphanSummary:
+        '{{channel}} · Trajektorien: {{count}} · ab Frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · Trajektorien: {{count}} · ab einem gelöschten Frame',
+      attachHere: 'An {{label}} anhängen',
+      attachBlocked:
+        '{{label}} hat auf {{channel}} bereits gespeicherte Trajektorien',
+      attachDirty:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      attachPending:
+        'Das Video wird noch segmentiert oder verfolgt. Diese Trajektorien können von selbst zu ihrem Mikrotubulus zurückkehren. Anhängen lassen sie sich, sobald das abgeschlossen ist; laden Sie diese Seite dann neu.',
+      delete: 'Löschen',
+      confirmDeleteTitle: 'Diese verwaisten Trajektorien löschen?',
+      confirmDeleteBody:
+        'Sie werden für alle in diesem Projekt entfernt. Dies kann nicht rückgängig gemacht werden.',
+    },
+    unsaved: {
+      title: 'Änderungen an den Trajektorien speichern?',
+      description:
+        'Die Trajektorien auf diesem Kymograph haben ungespeicherte Änderungen. Wenn Sie ohne Speichern fortfahren, gehen sie verloren.',
+      saveAndContinue: 'Speichern und fortfahren',
+      discard: 'Änderungen verwerfen',
+    },
+    conflict: {
+      title: 'Jemand anderes hat diese Trajektorien geändert',
+      body: 'Ein anderer Benutzer hat diesen Kymograph gespeichert, nachdem Sie ihn geöffnet haben. Laden Sie neu, um seine Version zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      geometryBody:
+        'Der Mikrotubulus hat sich im Video geändert, nachdem dieser Kymograph geladen wurde. Laden Sie neu, um den aktuellen Kymograph zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      keepEditing: 'Weiter bearbeiten',
+      reload: 'Neu laden',
+      leftBehind:
+        'Die letzte Änderung an Trajektorien, die Sie vor dem Verlassen dieses Kymographen vorgenommen haben, konnte nicht gespeichert werden.',
+      existsTitle: 'Dieser Mikrotubulus hat bereits gespeicherte Trajektorien',
+      existsBody:
+        'Hängen Sie die verwaisten Trajektorien an einen Mikrotubulus an, der auf diesem Kanal keine hat, oder löschen Sie zuerst einen der Sätze.',
+      orphanTitle: 'Diese verwaisten Trajektorien haben sich geändert',
+      orphanBody:
+        'Jemand hat sie geändert oder gelöscht, nachdem diese Seite sie aufgelistet hat, oder sie sind zu ihrem Mikrotubulus zurückgekehrt. Laden Sie die Liste neu, um sie im aktuellen Zustand zu sehen; der hier geöffnete Kymograph behält seine Änderungen.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Werkzeuge',
+        edit: 'Bearbeiten',
+        navigation: 'Navigation',
+      },
+      select: 'Trajektorien und Stützpunkte auswählen',
+      draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie',
+      split: 'Trajektorie an der angeklickten Stelle teilen',
+      merge:
+        'Verbinden: einen Punkt auf einer Trajektorie anklicken, dann auf einer anderen',
+      deleteTrajectory: 'Ausgewählte Trajektorie löschen',
+      deleteVertex: 'Stützpunkt löschen',
+      insertVertex: 'Stützpunkt in die ausgewählte Trajektorie einfügen',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      save: 'Speichern',
+      prevTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      finishDraft: 'Gezeichnete Trajektorie abschließen',
+      cancel: 'Zeichnen oder Verbinden abbrechen',
+      rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
+      shiftClickSegment: 'Umschalt+Klick auf ein Segment',
+      footerNote:
+        'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen.',
+    },
+    header: {
+      backToProject: 'Zurück zum Projekt',
+      videoEditor: 'Video-Editor',
+      previousTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      saved: 'Gespeichert',
+      unsaved: 'Ungespeicherte Änderungen',
+      saving: 'Wird gespeichert…',
+      readOnly: 'Nur lesen: nicht verfolgte Polylinie',
+      save: 'Speichern',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      revert: 'Auf automatisch zurücksetzen',
+      revertTitle: 'Auf automatische Erkennung zurücksetzen?',
+      revertBody:
+        'Damit werden die gespeicherten Trajektorien dieses Mikrotubulus auf diesem Kanal für alle im Projekt gelöscht und ungespeicherte Änderungen hier verworfen. Der Kymograph kehrt zur automatischen Erkennung zurück.',
+      redetect: 'Neu erkennen',
+      redetectTitle:
+        'Trajektorien durch eine neue automatische Erkennung ersetzen?',
+      redetectBody:
+        'Jede Trajektorie auf diesem Kymograph wird ersetzt. Mit Strg+Z können Sie das rückgängig machen.',
+      redetecting: 'Erkennung läuft…',
+      detection: 'Erkennung',
+      minIntensityRedetect: 'Wirkt beim „Neu erkennen“.',
+      tools: 'Trajektorien-Werkzeuge',
+      downloadMatrix: 'Intensitäts-CSV',
+    },
+    page: {
+      loading: 'Mikrotubuli werden geladen…',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      trackGone:
+        'Dieser Mikrotubulus ist nicht mehr im Video (es wurde neu verfolgt).',
+      saved: 'Trajektorien gespeichert',
+      saveFailed: 'Speichern fehlgeschlagen. Ihre Änderungen sind noch da.',
+      transientBanner:
+        'Diese Polylinie wird nicht über Frames hinweg verfolgt. Sie können ihren Kymograph ansehen, ihre Trajektorien aber nicht speichern.',
+      pointsDropped:
+        'Punkte auf gelöschten Frames wurden aus den Trajektorien entfernt (Anzahl Frames: {{count}}).',
+    },
+    review: {
+      banner:
+        'Seit dem Speichern dieser Trajektorien geänderte Frames: {{count}}. Prüfen Sie sie und klicken Sie dann auf Übernehmen. Speichern markiert sie ebenfalls als geprüft.',
+      accept: 'Übernehmen',
+      acceptDisabled:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      accepted: 'Als geprüft markiert',
+    },
+    refusal: {
+      min_vertices: 'Eine Trajektorie braucht mindestens 2 Punkte.',
+      not_increasing: 'Jeder Punkt muss zeitlich nach dem vorherigen liegen.',
+      duplicate_row: 'Auf diesem Frame gibt es bereits einen Punkt.',
+      outside_span:
+        'Klicken Sie mit gedrückter Umschalttaste zwischen zwei Punkte der ausgewählten Trajektorie.',
+      too_many_points:
+        'Diese Trajektorie hat bereits die Höchstzahl an Punkten ({{max}}).',
+      too_many_trajectories:
+        'Dieser Kymograph hat bereits die Höchstzahl an Trajektorien ({{max}}).',
+      same_time_index:
+        'Zwei Punkte auf demselben Frame lassen sich nicht verbinden.',
+      endpoint: 'Eine Trajektorie lässt sich nicht an ihrem Ende teilen.',
+      not_found: 'Diese Trajektorie existiert nicht mehr.',
+      piece_dropped: 'Ein Stück mit weniger als 2 Punkten wurde entfernt.',
+    },
+  },
   segmenter: {
     dashboard: {
       title: 'Segmentierer',
@@ -3394,6 +3551,31 @@ export default {
       points: '{{count}} Punkte',
       changeClass: 'Klasse ändern',
       delete: 'Polygon löschen',
+    },
+  },
+  kymographProject: {
+    view: { label: 'Anzeigen', frames: 'Frames', kymographs: 'Kymographen' },
+    channel: 'Kanal',
+    loading: 'Kymographen werden geladen…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Mikrotubuli: {{count}}',
+      microtubulesUnknown: 'Mikrotubuli: –',
+      edited: 'Bearbeitet: {{count}}',
+      needsReview: 'Zu prüfen: {{count}}',
+      channelMissing:
+        'Dieses Video hat keinen Kanal {{channel}}; angezeigt wird {{fallback}}.',
+      empty: 'Dieses Video hat keine verfolgten Mikrotubuli.',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      retry: 'Erneut versuchen',
+      showMore: 'Mehr anzeigen ({{count}})',
+    },
+    card: {
+      open: '{{label}} im Kymograph-Editor öffnen',
+      pending: 'Wird erstellt…',
+      unavailable: 'Keine Vorschau',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
     },
   },
   admin: {

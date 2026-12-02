@@ -2,7 +2,8 @@
  * VideoModeOverlay — behavioral unit tests
  *
  * Covered behaviours:
- *  - Renders null (no visible output) until the kymograph is opened
+ *  - Renders nothing, also when the old kymograph event arrives: the
+ *    kymograph editor page replaced the modal it opened
  *  - Drives the EDITOR's playback state (props), not a second useVideoFrames
  *    instance of its own — the private one made every key press a no-op
  *  - Keyboard ← dispatched on document calls step(-1)
@@ -12,11 +13,6 @@
  *  - Arrow keys are ignored when the event target is a TEXTAREA element
  *  - Arrow keys are ignored when the event target is contentEditable
  *  - On mount, calls setFrameIndex (ImageDisplayContext) with frameIndex
- *  - Kymograph modal is NOT rendered for non-microtubule projectType even
- *    if 'segmentation:open-kymograph' event is dispatched
- *  - Kymograph modal IS rendered for projectType='microtubules' after
- *    'segmentation:open-kymograph' CustomEvent
- *  - KymographModal receives correct polylineId from CustomEvent detail
  *
  * NOT tested:
  *  - Actual keyboard trusted events on canvas (jsdom limitation — covered by E2E)
@@ -25,7 +21,7 @@
 
 import React, { act } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { VideoModeOverlay } from '../VideoModeOverlay';
 
 // ---------------------------------------------------------------------------
@@ -61,25 +57,6 @@ vi.mock('../../contexts/ImageDisplayContext', () => ({
   }),
 }));
 
-vi.mock('../KymographModal', () => ({
-  KymographModal: ({
-    polylineId,
-    open,
-    frameIndex,
-  }: {
-    polylineId: string;
-    open: boolean;
-    frameIndex: number;
-  }) =>
-    open ? (
-      <div
-        data-testid="kymograph-modal"
-        data-polyline-id={polylineId}
-        data-frame-index={frameIndex}
-      />
-    ) : null,
-}));
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -90,11 +67,9 @@ function renderOverlay(
 ) {
   return render(
     <VideoModeOverlay
-      videoContainerId="vid-1"
       frameIndex={0}
       step={mockStep}
       toggle={mockToggle}
-      channels={[]}
       {...props}
     />
   );
@@ -129,13 +104,18 @@ describe('VideoModeOverlay', () => {
   // -------------------------------------------------------------------------
 
   describe('rendering', () => {
-    it('renders nothing before a kymograph is opened', () => {
+    // The event the removed kymograph modal was opened by. "Show kymograph"
+    // now opens the kymograph editor page; nothing here may answer it.
+    it('renders nothing, even after a segmentation:open-kymograph event', async () => {
       const { container } = renderOverlay();
       expect(container).toBeEmptyDOMElement();
-    });
-
-    it('renders nothing on a microtubule project either, until then', () => {
-      const { container } = renderOverlay({ projectType: 'microtubules' });
+      await act(async () => {
+        document.dispatchEvent(
+          new CustomEvent('segmentation:open-kymograph', {
+            detail: { polylineId: 'pl-1' },
+          })
+        );
+      });
       expect(container).toBeEmptyDOMElement();
     });
   });
@@ -228,109 +208,6 @@ describe('VideoModeOverlay', () => {
     it("mirrors the editor's frameIndex into the display context", () => {
       renderOverlay({ frameIndex: 2 });
       expect(mockSetDisplayFrame).toHaveBeenCalledWith(2);
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // Kymograph modal — CustomEvent
-  // -------------------------------------------------------------------------
-
-  describe('kymograph modal', () => {
-    it('does not render KymographModal for projectType != microtubules even after event', async () => {
-      renderOverlay({ projectType: 'spheroid' });
-
-      await act(async () => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: { polylineId: 'pl-1' },
-          })
-        );
-      });
-
-      expect(screen.queryByTestId('kymograph-modal')).toBeNull();
-    });
-
-    it('renders KymographModal for microtubules projectType after event', async () => {
-      renderOverlay({ projectType: 'microtubules' });
-
-      await act(async () => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: { polylineId: 'pl-42' },
-          })
-        );
-      });
-
-      expect(screen.getByTestId('kymograph-modal')).toBeInTheDocument();
-    });
-
-    it('passes the correct polylineId to KymographModal', async () => {
-      renderOverlay({ projectType: 'microtubules' });
-
-      await act(async () => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: { polylineId: 'pl-special' },
-          })
-        );
-      });
-
-      const modal = screen.getByTestId('kymograph-modal');
-      expect(modal).toHaveAttribute('data-polyline-id', 'pl-special');
-    });
-
-    // The backend resolves the polyline by `Image.frameIndex`. After a frame
-    // card is deleted the frame row's index and its position in the slider's
-    // array differ, and sending the position opened the WRONG frame's
-    // polyline (or a 500 "Frame N not found").
-    it("sends the frame row's frameIndex, not its position, when frames have a gap", async () => {
-      // Frames [0, 1, 3]: the slider is at position 2, which is frame 3.
-      renderOverlay({
-        projectType: 'microtubules',
-        frameIndex: 2,
-        kymographFrameIndex: 3,
-      });
-
-      await act(async () => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: { polylineId: 'pl-1' },
-          })
-        );
-      });
-
-      expect(screen.getByTestId('kymograph-modal')).toHaveAttribute(
-        'data-frame-index',
-        '3'
-      );
-    });
-
-    it('ignores events with missing polylineId in detail', async () => {
-      renderOverlay({ projectType: 'microtubules' });
-
-      await act(async () => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: {},
-          })
-        );
-      });
-
-      expect(screen.queryByTestId('kymograph-modal')).toBeNull();
-    });
-
-    it('cleans up kymograph event listener on unmount', async () => {
-      const { unmount } = renderOverlay({ projectType: 'microtubules' });
-      unmount();
-
-      // Dispatching after unmount should not cause React state-update errors
-      expect(() => {
-        document.dispatchEvent(
-          new CustomEvent('segmentation:open-kymograph', {
-            detail: { polylineId: 'pl-1' },
-          })
-        );
-      }).not.toThrow();
     });
   });
 });

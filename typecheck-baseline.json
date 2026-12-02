@@ -298,10 +298,6 @@
         "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 1,
         "TS2339: Property 'position' does not exist on type 'QueueStats'.": 1
       },
-      "src/pages/segmentation/components/KymographModal.tsx": {
-        "TS2322: Type 'string | string[] | undefined' is not assignable to type 'string | undefined'.": 1,
-        "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 5
-      },
       "src/pages/segmentation/components/MicrotubuleInstancePanel.tsx": {
         "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 2,
         "TS2322: Type '{autoFocus: true; type: \"text\"; value: string; onChange: (e: ChangeEvent<HTMLInputElement>) => void; onBlur: () => void; onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void; placeholder: string; className: string; \"aria-label\": string | string[]; }' is not assignable to type 'DetailedHTMLProps<InputHTMLAttributes<HTMLInputElement>, HTMLInputElement>'.": 1
@@ -876,10 +872,6 @@
       "src/pages/segmentation/components/EditorHeader.tsx": {
         "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 1,
         "TS2339: Property 'position' does not exist on type 'QueueStats'.": 1
-      },
-      "src/pages/segmentation/components/KymographModal.tsx": {
-        "TS2322: Type 'string | string[] | undefined' is not assignable to type 'string | undefined'.": 1,
-        "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 5
       },
       "src/pages/segmentation/components/MicrotubuleInstancePanel.tsx": {
         "TS2322: Type 'string | string[]' is not assignable to type 'string | undefined'.": 2,

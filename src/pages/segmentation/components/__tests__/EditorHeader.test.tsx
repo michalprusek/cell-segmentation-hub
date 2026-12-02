@@ -19,6 +19,10 @@
  *  - Video mode: Play/Pause button calls onVideoToggle
  *  - Unsaved-changes prompt: opens instead of navigating, save-then-leave
  *    ordering, discard, cancel, and a failed save holding the dialog open
+ *  - Kymographs button, and the requestLeave handle: through the same
+ *    prompt; a destination given as a function is asked for only once the
+ *    editor really leaves (after "Save and leave" has stored the frame);
+ *    the handle follows the unsaved state of the latest render
  *
  * NOT tested:
  *  - startTransition side-effects — no observable JSDOM output.
@@ -30,7 +34,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
-import EditorHeader from '../EditorHeader';
+import EditorHeader, { type EditorHeaderHandle } from '../EditorHeader';
 
 // ---------------------------------------------------------------------------
 // Mock heavy / side-effect dependencies
@@ -583,6 +587,207 @@ describe('EditorHeader', () => {
         expect(mockNavigate).toHaveBeenCalledWith('/dashboard')
       );
       expect(mockNavigate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Kymographs button', () => {
+    const KYMOGRAPHS = '/kymographs/proj-1/vid-1?track=track_abc';
+
+    it('is absent without a kymographs URL', () => {
+      render(<EditorHeader {...baseProps} />);
+      expect(screen.queryByTestId('open-kymographs')).not.toBeInTheDocument();
+    });
+
+    it('opens the kymograph editor when nothing is unsaved', async () => {
+      const user = userEvent.setup();
+      render(<EditorHeader {...baseProps} kymographsUrl={KYMOGRAPHS} />);
+      const button = screen.getByTestId('open-kymographs');
+      expect(button).toHaveTextContent('Kymographs');
+      expect(button).toHaveAccessibleName('Kymographs');
+      await user.click(button);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(KYMOGRAPHS);
+    });
+
+    it('opens the unsaved dialog without navigating, and Discard then goes there', async () => {
+      const user = userEvent.setup();
+      render(
+        <EditorHeader
+          {...baseProps}
+          hasUnsavedChanges
+          onSave={vi.fn().mockResolvedValue(true)}
+          kymographsUrl={KYMOGRAPHS}
+        />
+      );
+      await user.click(screen.getByTestId('open-kymographs'));
+      expect(
+        screen.getByRole('heading', { name: 'Save changes before leaving?' })
+      ).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await user.click(screen.getByTestId('unsaved-changes-discard'));
+      expect(mockNavigate).toHaveBeenCalledWith(KYMOGRAPHS);
+    });
+  });
+
+  describe('requestLeave handle', () => {
+    const dirty = (onSave: () => Promise<boolean>) => ({
+      ...baseProps,
+      hasUnsavedChanges: true,
+      onSave,
+    });
+    /** A save the test answers. */
+    const heldSave = () => {
+      let answer: (saved: boolean) => void = () => {};
+      const onSave = vi.fn(
+        () =>
+          new Promise<boolean>(resolve => {
+            answer = resolve;
+          })
+      );
+      return { onSave, answer: (saved: boolean) => answer(saved) };
+    };
+
+    it('opens the dialog with unsaved edits, and Discard goes to the destination', async () => {
+      const user = userEvent.setup();
+      const ref = React.createRef<EditorHeaderHandle>();
+      render(
+        <EditorHeader ref={ref} {...dirty(vi.fn().mockResolvedValue(true))} />
+      );
+      act(() => ref.current!.requestLeave('/x'));
+      expect(
+        screen.getByRole('heading', { name: 'Save changes before leaving?' })
+      ).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId('unsaved-changes-discard'));
+      expect(mockNavigate).toHaveBeenCalledWith('/x');
+    });
+
+    it('asks for the destination only after the save', async () => {
+      const user = userEvent.setup();
+      const order: string[] = [];
+      const where = vi.fn(() => {
+        order.push('where');
+        return '/y';
+      });
+      const save = heldSave();
+      const ref = React.createRef<EditorHeaderHandle>();
+      render(<EditorHeader ref={ref} {...dirty(save.onSave)} />);
+
+      // React calls a bare function handed to setState: it must not be one.
+      act(() => ref.current!.requestLeave(where));
+      expect(
+        screen.getByRole('heading', { name: 'Save changes before leaving?' })
+      ).toBeInTheDocument();
+      expect(where).not.toHaveBeenCalled();
+
+      await user.click(screen.getByTestId('unsaved-changes-save'));
+      expect(save.onSave).toHaveBeenCalledTimes(1);
+      expect(where).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await act(async () => {
+        order.push('saved');
+        save.answer(true);
+      });
+      expect(where).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(['saved', 'where']);
+      expect(mockNavigate).toHaveBeenCalledWith('/y');
+    });
+
+    it('with Discard, asks for the destination once', async () => {
+      const user = userEvent.setup();
+      const where = vi.fn(() => '/y');
+      const ref = React.createRef<EditorHeaderHandle>();
+      render(
+        <EditorHeader ref={ref} {...dirty(vi.fn().mockResolvedValue(true))} />
+      );
+      act(() => ref.current!.requestLeave(where));
+      expect(where).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId('unsaved-changes-discard'));
+      expect(where).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/y');
+    });
+
+    it('with Cancel, never asks for the destination', async () => {
+      const user = userEvent.setup();
+      const where = vi.fn(() => '/y');
+      const ref = React.createRef<EditorHeaderHandle>();
+      render(
+        <EditorHeader ref={ref} {...dirty(vi.fn().mockResolvedValue(true))} />
+      );
+      act(() => ref.current!.requestLeave(where));
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('unsaved-changes-save')
+        ).not.toBeInTheDocument()
+      );
+      expect(where).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('without unsaved edits, asks for the destination at once', () => {
+      const where = vi.fn(() => '/y');
+      const ref = React.createRef<EditorHeaderHandle>();
+      render(<EditorHeader ref={ref} {...baseProps} />);
+      act(() => ref.current!.requestLeave(where));
+      expect(where).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/y');
+    });
+
+    // The editor opens clean and is edited afterwards: a handle that kept
+    // the state it was created with would leave without asking, and the
+    // editor's unmount then drops the edits.
+    it('asks when the edits were made after the header mounted', async () => {
+      const user = userEvent.setup();
+      const onSave = vi.fn().mockResolvedValue(true);
+      const ref = React.createRef<EditorHeaderHandle>();
+      const { rerender } = render(
+        <EditorHeader ref={ref} {...baseProps} onSave={onSave} />
+      );
+      rerender(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges
+          onSave={onSave}
+        />
+      );
+      act(() => ref.current!.requestLeave('/x'));
+      expect(
+        screen.getByRole('heading', { name: 'Save changes before leaving?' })
+      ).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId('unsaved-changes-discard'));
+      expect(mockNavigate).toHaveBeenCalledWith('/x');
+    });
+
+    it('leaves at once when the edits were saved after the header mounted', () => {
+      const onSave = vi.fn().mockResolvedValue(true);
+      const ref = React.createRef<EditorHeaderHandle>();
+      const { rerender } = render(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges
+          onSave={onSave}
+        />
+      );
+      rerender(
+        <EditorHeader
+          ref={ref}
+          {...baseProps}
+          hasUnsavedChanges={false}
+          onSave={onSave}
+        />
+      );
+      act(() => ref.current!.requestLeave('/x'));
+      expect(
+        screen.queryByRole('heading', { name: 'Save changes before leaving?' })
+      ).not.toBeInTheDocument();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/x');
     });
   });
 });

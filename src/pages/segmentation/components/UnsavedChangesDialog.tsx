@@ -28,6 +28,11 @@ export interface UnsavedChangesDialogProps {
    *  says so, because the alternative — closing on a failed save — is how the
    *  edits used to disappear silently. */
   saveFailed?: boolean;
+  /** Wording of another editor; each defaults to the segmentation editor's. */
+  title?: string;
+  description?: string;
+  saveLabel?: string;
+  discardLabel?: string;
 }
 
 /**
@@ -52,6 +57,10 @@ const UnsavedChangesDialog = ({
   onDiscardAndLeave,
   isSaving = false,
   saveFailed = false,
+  title,
+  description,
+  saveLabel,
+  discardLabel,
 }: UnsavedChangesDialogProps) => {
   const { t } = useLanguage();
 
@@ -68,10 +77,10 @@ const UnsavedChangesDialog = ({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {t('segmentation.toolbar.leaveConfirmTitle')}
+            {title ?? t('segmentation.toolbar.leaveConfirmTitle')}
           </DialogTitle>
           <DialogDescription>
-            {t('segmentation.toolbar.leaveConfirmDescription')}
+            {description ?? t('segmentation.toolbar.leaveConfirmDescription')}
           </DialogDescription>
         </DialogHeader>
         {saveFailed && (
@@ -97,7 +106,7 @@ const UnsavedChangesDialog = ({
             data-testid="unsaved-changes-discard"
             onClick={onDiscardAndLeave}
           >
-            {t('segmentation.toolbar.leaveWithoutSaving')}
+            {discardLabel ?? t('segmentation.toolbar.leaveWithoutSaving')}
           </Button>
           {onSaveAndLeave && (
             <Button
@@ -110,7 +119,7 @@ const UnsavedChangesDialog = ({
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               {isSaving
                 ? t('segmentation.toolbar.saving')
-                : t('segmentation.toolbar.saveAndLeave')}
+                : (saveLabel ?? t('segmentation.toolbar.saveAndLeave'))}
             </Button>
           )}
         </DialogFooter>

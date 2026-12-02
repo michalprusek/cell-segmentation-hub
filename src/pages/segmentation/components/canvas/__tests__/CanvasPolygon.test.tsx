@@ -39,7 +39,8 @@ vi.mock('../PolygonVertices', () => ({
 const menuProps = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../../context-menu/PolygonContextMenu', () => ({
   default: (props: any) => {
-    const { children, polygonId, onDelete, onSlice, onEdit } = props;
+    const { children, polygonId, onDelete, onSlice, onEdit, onShowKymograph } =
+      props;
     counters.polygonRenders++;
     menuProps.current = props;
     return (
@@ -52,6 +53,10 @@ vi.mock('../../context-menu/PolygonContextMenu', () => ({
           <rect data-testid="delete-button" onClick={() => onDelete?.()} />
           <rect data-testid="slice-button" onClick={() => onSlice?.()} />
           <rect data-testid="edit-button" onClick={() => onEdit?.()} />
+          <rect
+            data-testid="kymograph-button"
+            onClick={() => onShowKymograph?.()}
+          />
         </g>
       </g>
     );
@@ -931,6 +936,26 @@ describe('CanvasPolygon', () => {
         <svg>{show({ onPropagateToImages, polygon: mockPolygon })}</svg>
       );
       expect(menuProps.current.onPropagateToImages).toBeUndefined();
+    });
+
+    it('a new onShowKymograph reaches the menu of a polyline, with its id', () => {
+      const line = createMockPolygon({ ...mockPolygon, geometry: 'polyline' });
+      const [a, b] = [vi.fn(), vi.fn()];
+      const show = (over: object) => (
+        <svg>
+          <CanvasPolygon {...defaultProps} polygon={line} {...over} />
+        </svg>
+      );
+      const { rerender } = render(show({ onShowKymograph: a }));
+      // Everything else as before: only the comparator lets `b` through.
+      rerender(show({ onShowKymograph: b }));
+      fireEvent.click(screen.getByTestId('kymograph-button'));
+      expect(b.mock.calls).toEqual([['test-polygon']]);
+      expect(a).not.toHaveBeenCalled();
+
+      // A closed polygon has no kymograph.
+      rerender(show({ onShowKymograph: b, polygon: mockPolygon }));
+      expect(menuProps.current.onShowKymograph).toBeUndefined();
     });
 
     it('memoizes polygon rendering', () => {
