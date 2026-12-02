@@ -405,7 +405,8 @@ def _keep_exists(out_dir: str) -> bool:
         return True
 
 
-def _keep_action(notices: Sequence[dict], code: int) -> KeepAction:
+def _keep_action(notices: Sequence[dict], code: int,
+                 n_fail: int | None = None) -> KeepAction:
     unmeasured = [n for n in notices if n["code"] == "unmeasured"]
     if unmeasured:
         names = (n["params"].get("channel") for n in unmeasured)
@@ -413,11 +414,13 @@ def _keep_action(notices: Sequence[dict], code: int) -> KeepAction:
                           tuple(dict.fromkeys(str(c) for c in names if c not in (None, ""))))
     if code == 3:
         return KeepAction("write", "layout_question")
-    if code == 0:
+    if code == 0 and not n_fail:
         return KeepAction("delete")
     # A crash or an operator error proves nothing about the channels, so the
     # marker of an earlier run stands. Deleting it here would let a rerun that
-    # died at model load expire the input of a channel still unmeasured.
+    # died at model load expire the input of a channel still unmeasured. A
+    # partial run is no better: a well that fails to read prints no notice, so
+    # its channels are unknown, not measured.
     return KeepAction("leave")
 
 
@@ -572,7 +575,7 @@ def _run_job(req: ProcessRequest) -> None:
         code = proc.wait()
         # The marker first: the backend acts on a terminal state as soon as it
         # reads one, and must find the marker already there.
-        keep = _apply_keep(out_dir, _keep_action(notices, code))
+        keep = _apply_keep(out_dir, _keep_action(notices, code, n_fail=n_fail))
         _set_status(job_id, out_dir, **_terminal_fields(job_id, code, n_fail, tail), notices=list(notices), keepInput=keep)
     except Exception as e:  # noqa: BLE001 — surface any failure to the backend
         # repr, not str: str(KeyError()) and str(RuntimeError()) are empty, which

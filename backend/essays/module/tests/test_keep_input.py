@@ -90,6 +90,18 @@ def test_a_crashed_rerun_leaves_the_earlier_marker(worker):
     assert (st["state"], st["keepInput"]) == ("failed", True) and (worker.job_dir / "KEEP_INPUT.json").exists()
 
 
+def test_a_partial_rerun_leaves_the_earlier_marker(worker):
+    """A well that fails to read prints no notice, so a rerun that lost it cannot say its
+    channels were measured: TIRF 640 is still in the raw files and nobody measured it."""
+    worker.run([N640, DONE], 0)
+    marker = worker.job_dir / "KEEP_INPUT.json"
+    first = marker.read_text()
+    st = worker.run(["[warn] (1/1) failed to read WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2: MemoryError",
+                     "[done] 0 positions, 0 microtubules, 1 failures in 0.1 min"], 0)
+    assert (st["state"], st["failures"], st["notices"], st["keepInput"]) == ("completed", 1, [], True)
+    assert marker.read_text() == first
+
+
 def test_exit_3_writes_the_marker(worker):
     worker.run([], 3)
     assert json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())["reason"] == "layout_question"
