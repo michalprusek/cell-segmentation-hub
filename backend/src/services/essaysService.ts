@@ -16,9 +16,10 @@ import {
 
 const CTX = 'EssaysService';
 const RECONCILE_INTERVAL_MS = 5000;
-// A job whose row has not advanced for this long (worker crashed / redeployed /
-// status.json unreadable) is declared dead by the watchdog. Comfortably above
-// the worker's 30-min GPU-wait ceiling so a legitimately-waiting job is safe.
+// After this long without a change to its row, the watchdog asks the worker
+// about a job. It fails the job only when /status does not report it as
+// queued, waiting_gpu or running (a crashed or redeployed worker). Comfortably
+// above the worker's 30-min GPU-wait ceiling.
 const STALE_JOB_MS = 60 * 60 * 1000;
 // Before failing an idle row the watchdog asks the worker; these states mean
 // the worker still has the job (queued behind another run, waiting for the

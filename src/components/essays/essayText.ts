@@ -2,10 +2,11 @@
 const ERROR_KEY_PREFIX = 'automatedEssays.error.';
 
 /**
- * The text to show for a job's stored `error`. The backend stores its own
- * errors as i18n keys so the card can say them in the reader's language; the
- * worker's messages are plain English text and are shown as they are. A key
- * this build has no text for is shown raw rather than hidden.
+ * The text to show for a job's stored `error`. One that starts with
+ * `automatedEssays.error.` is an i18n key the backend wrote, so the card says
+ * it in the reader's language. Every other stored error, from the backend or
+ * the worker, is English text and is shown as written. A key this build has
+ * no text for is shown raw rather than hidden.
  */
 export function essayErrorText(
   error: string,
