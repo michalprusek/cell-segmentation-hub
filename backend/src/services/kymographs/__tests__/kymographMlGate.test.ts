@@ -86,6 +86,52 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus().active).toBe(0);
   });
 
+  it('queues a request that arrives while a handed-over waiter runs', async () => {
+    let running = 0;
+    let mostAtOnce = 0;
+    const counted =
+      <T>(work: () => Promise<T>) =>
+      async (): Promise<T> => {
+        running += 1;
+        mostAtOnce = Math.max(mostAtOnce, running);
+        try {
+          return await work();
+        } finally {
+          running -= 1;
+        }
+      };
+    const a = deferred();
+    const b = deferred<string>();
+    const taskB = vi.fn(counted(() => b.promise));
+    const A = gate.runOnKymographMl('interactive', undefined, counted(() => a.promise));
+    const B = gate.runOnKymographMl('interactive', undefined, taskB);
+    await flush();
+
+    // A's release hands the permit straight to B.
+    a.resolve();
+    await A;
+    await flush();
+    expect(taskB).toHaveBeenCalledTimes(1);
+
+    const taskC = vi.fn(counted(async () => 'c'));
+    const C = gate.runOnKymographMl('interactive', undefined, taskC);
+    await flush();
+
+    // The handed-over permit is still counted, so C waits for B.
+    expect(taskC).not.toHaveBeenCalled();
+    expect(gate.kymographMlGateStatus()).toEqual({
+      active: 1,
+      waitingInteractive: 1,
+      waitingBackground: 0,
+    });
+
+    b.resolve('b');
+    await expect(B).resolves.toBe('b');
+    await expect(C).resolves.toBe('c');
+    expect(mostAtOnce).toBe(1);
+    expect(gate.kymographMlGateStatus().active).toBe(0);
+  });
+
   it('drops a waiter whose signal aborts before its turn, without running it', async () => {
     const a = deferred();
     const ctl = new AbortController();
