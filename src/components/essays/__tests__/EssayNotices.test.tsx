@@ -48,7 +48,7 @@ beforeEach(() => overrides.clear());
 afterEach(() => cleanup());
 
 describe('EssayNotices', () => {
-  it('renders N1 amber with the channel name', () => {
+  it('renders the unmeasured notice amber with the channel name', () => {
     render(<EssayNotices notices={[unmeasured]} />);
     const li = screen.getByTestId('essay-job-notice');
     expect(li).toHaveTextContent(
