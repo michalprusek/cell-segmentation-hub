@@ -1,4 +1,17 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: { essayJob: { findMany: vi.fn(), findFirst: vi.fn() } },
+}));
+vi.mock('../../../db', () => ({ prisma: prismaMock }));
+// The real service, used by the job-list block below, would pull in archiver.
+vi.mock('../../../services/export/exportFileOperations', () => ({
+  createZipArchive: vi.fn(),
+  sanitizeFilename: (s: string) => s,
+}));
 
 const mockRecordExportEvent = vi.fn().mockResolvedValue(undefined);
 vi.mock('../../../services/exportAuditService', () => ({
@@ -11,7 +24,10 @@ vi.mock('../../../utils/config', () => ({
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     NODE_ENV: 'test',
     ESSAYS_SERVICE_URL: 'http://essays:8000',
-    UPLOAD_DIR: '/app/uploads',
+    // The job-list block points the real service at a temporary folder.
+    get UPLOAD_DIR() {
+      return process.env.ESSAYS_TEST_ROOT || '/app/uploads';
+    },
   },
 }));
 vi.mock('../../../utils/logger', () => ({
@@ -213,5 +229,83 @@ describe('EssaysController.downloadJob (download-token sentinel)', () => {
     const { token } = issueDownloadToken(JOB, SENTINEL, USER);
     await controller.downloadJob(reqWithToken(token), mockRes());
     expect(ResponseHelper.notFound).toHaveBeenCalled();
+  });
+});
+
+describe('EssaysController.listJobs with the real service (what GET /api/essays/jobs sends)', () => {
+  // The service is stubbed for the tests above, so a DTO field dropped on its
+  // way to the response could not show there. Here the controller answers
+  // from the real service, reading a real job folder.
+  type Real = typeof import('../../../services/essaysService');
+  const ROW = {
+    id: JOB,
+    userId: USER,
+    name: 'n',
+    status: 'completed',
+    progress: 100,
+    fileCount: 3,
+    mtCount: 7,
+    device: 'cuda',
+    inputKey: 'k',
+    outputKey: 'k',
+    resultZipKey: 'essays-results/x.zip',
+    error: null,
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    updatedAt: new Date('2026-12-01T11:00:00Z'),
+    completedAt: new Date('2026-12-01T11:00:00Z'),
+  };
+  const RUNNING = {
+    ...ROW,
+    id: '44444444-4444-4444-4444-444444444444',
+    status: 'running',
+    resultZipKey: null,
+    completedAt: null,
+  };
+  const TIRF_488 = { key: 'TIRF_488', channel: 'TIRF 488', main: true };
+  const TIRF_640 = { key: 'TIRF_640', channel: 'TIRF 640', main: false };
+  let root = '';
+  let controller: EssaysController;
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'essays-controller-'));
+    process.env.ESSAYS_TEST_ROOT = root;
+    const real = await vi.importActual<Real>('../../../services/essaysService');
+    controller = new EssaysController();
+    (controller as unknown as { service: unknown }).service =
+      real.EssaysService.getInstance();
+    const job = join(root, 'essays', USER, JOB);
+    mkdirSync(join(job, 'input'), { recursive: true });
+    writeFileSync(
+      join(job, 'status.json'),
+      JSON.stringify({ state: 'completed', notices: [], readouts: [TIRF_640, TIRF_488] })
+    );
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    delete process.env.ESSAYS_TEST_ROOT;
+  });
+
+  it('sends readouts on every job, main first, and none for a run in flight', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([ROW, RUNNING]);
+    const res = { json: vi.fn() };
+    await controller.listJobs({ user: { id: USER } } as never, res as never);
+    expect(ResponseHelper.internalError).not.toHaveBeenCalled();
+    const { jobs } = res.json.mock.calls[0][0] as { jobs: Record<string, unknown>[] };
+    expect(jobs).toHaveLength(2);
+    for (const job of jobs) {
+      expect(Object.prototype.hasOwnProperty.call(job, 'readouts')).toBe(true);
+    }
+    expect(jobs.map((j) => j.readouts)).toEqual([[TIRF_488, TIRF_640], []]);
+  });
+
+  it('getJob sends them too', async () => {
+    prismaMock.essayJob.findFirst.mockResolvedValue(ROW);
+    const res = { json: vi.fn() };
+    await controller.getJob(
+      { user: { id: USER }, params: { jobId: JOB } } as never,
+      res as never
+    );
+    expect(res.json.mock.calls[0][0].job.readouts).toEqual([TIRF_488, TIRF_640]);
   });
 });

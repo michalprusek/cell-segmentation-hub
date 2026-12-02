@@ -33,6 +33,16 @@ export interface Notice {
 /** Most .nd2 files one upload may carry. */
 export const ESSAYS_MAX_FILES = 1152;
 
+/** One channel a run measured into its own table, as the card lists it. */
+export interface EssayReadout {
+  /** The channel's key, the suffix of its results_<key>.csv. */
+  key: string;
+  /** The channel's name as recorded. */
+  channel: string;
+  /** Its table is results.csv. */
+  main: boolean;
+}
+
 export const isNoticeCode = (v: unknown): v is NoticeCode =>
   typeof v === 'string' && (NOTICE_CODES as readonly string[]).includes(v);
 
@@ -59,4 +69,6 @@ export interface EssayJobDto {
   notices: Notice[];
   /** KEEP_INPUT.json exists: a recorded channel is unmeasured, so the input never expires. */
   keepInput: boolean;
+  /** The channels the run measured, main first; empty while it is in flight. */
+  readouts: EssayReadout[];
 }

@@ -8,7 +8,12 @@ import { prisma } from '../db';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { assertSafeStorageSegment } from '../utils/storagePath';
-import { type EssayJobDto, type Notice, isNoticeCode } from '../types/essays';
+import {
+  type EssayJobDto,
+  type EssayReadout,
+  type Notice,
+  isNoticeCode,
+} from '../types/essays';
 import {
   createZipArchive,
   sanitizeFilename,
@@ -108,7 +113,15 @@ interface WorkerStatus {
   /** KEEP_INPUT.json existed when the run ended. The card asks the disk
    *  instead (hasKeepMarker), since the marker is what the sweep obeys. */
   keepInput?: boolean;
+  /** The channels the run measured; checked by parseReadouts. */
+  readouts?: unknown;
+  /** What the folder needs answered before it can be measured (exit 3). */
+  questions?: unknown;
 }
+
+/** A run that stopped because the folder needs answers: nothing in it failed. */
+const hasQuestions = (ws: WorkerStatus): boolean =>
+  Array.isArray(ws.questions) && ws.questions.length > 0;
 
 /** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
  *  While it exists the sweep never deletes the run's input. */
@@ -163,6 +176,47 @@ export function parseNotices(raw: unknown, jobId: string): Notice[] {
 }
 
 /**
+ * The channels the run measured, main first, as far as the card can show them.
+ *
+ * Checked like the notices, for the same reason: status.json is parsed with
+ * an unchecked cast. Each readout dropped is logged.
+ */
+export function parseReadouts(raw: unknown, jobId: string): EssayReadout[] {
+  if (raw === undefined) {
+    return []; // a status.json written before runs had readouts
+  }
+  if (!Array.isArray(raw)) {
+    logger.warn(`essays job ${jobId}: readouts is not a list, none shown`, CTX);
+    return [];
+  }
+  const kept: EssayReadout[] = [];
+  for (const item of raw) {
+    const r = (typeof item === 'object' && item !== null ? item : {}) as {
+      key?: unknown;
+      channel?: unknown;
+      main?: unknown;
+    };
+    if (
+      typeof r.key === 'string' &&
+      r.key !== '' &&
+      typeof r.channel === 'string' &&
+      r.channel !== '' &&
+      typeof r.main === 'boolean'
+    ) {
+      kept.push({ key: r.key, channel: r.channel, main: r.main });
+    } else {
+      logger.warn(
+        `essays job ${jobId}: dropped readout, the card cannot show ` +
+          `${String(JSON.stringify(item)).slice(0, 200)}`,
+        CTX
+      );
+    }
+  }
+  // The worker prints the main channel first; the card does not rely on it.
+  return [...kept.filter((r) => r.main), ...kept.filter((r) => !r.main)];
+}
+
+/**
  * The card's notices: the run's own, then an `unmeasured` notice for every
  * channel KEEP_INPUT.json keeps the input for that the run did not name.
  *
@@ -198,7 +252,12 @@ function withKeptChannels(notices: Notice[], kept: string[]): Notice[] {
  */
 export function toJobDto(
   row: EssayJob,
-  extras: { canRerun: boolean; notices: Notice[]; keepInput: boolean }
+  extras: {
+    canRerun: boolean;
+    notices: Notice[];
+    keepInput: boolean;
+    readouts: EssayReadout[];
+  }
 ): EssayJobDto {
   return {
     id: row.id,
@@ -217,6 +276,7 @@ export function toJobDto(
     canRerun: extras.canRerun,
     notices: extras.notices,
     keepInput: extras.keepInput,
+    readouts: extras.readouts,
   };
 }
 
@@ -633,7 +693,12 @@ export class EssaysService {
    */
   private async jobDto(job: EssayJob): Promise<EssayJobDto> {
     if (job.status !== 'completed' && job.status !== 'failed') {
-      return toJobDto(job, { canRerun: false, notices: [], keepInput: false });
+      return toJobDto(job, {
+        canRerun: false,
+        notices: [],
+        keepInput: false,
+        readouts: [],
+      });
     }
     const [ws, keepInput, canRerun] = await Promise.all([
       this.readWorkerStatus(job.userId, job.id),
@@ -645,6 +710,7 @@ export class EssaysService {
       canRerun,
       notices: withKeptChannels(parseNotices(ws?.notices, job.id), kept),
       keepInput,
+      readouts: parseReadouts(ws?.readouts, job.id),
     });
   }
 
@@ -906,19 +972,25 @@ export class EssaysService {
       return true;
     }
     if (ws.state === 'failed') {
+      // A run refused for open questions measured nothing and broke nothing:
+      // its notice tells the card why, and an error would paint it as broken.
+      const error = ws.error || (hasQuestions(ws) ? null : 'processing failed');
       await prisma.essayJob.update({
         where: { id: job.id },
         data: {
           status: 'failed',
-          error: ws.error || 'processing failed',
+          error,
           progress: clampProgress(ws.progress ?? job.progress),
         },
       });
-      logger.error(
-        `essays job ${job.id} failed: ${ws.error || 'processing failed'}`,
-        undefined,
-        CTX
-      );
+      if (error === null) {
+        logger.info(
+          `essays job ${job.id} stopped: the folder needs answers before it can be measured`,
+          CTX
+        );
+      } else {
+        logger.error(`essays job ${job.id} failed: ${error}`, undefined, CTX);
+      }
       return true;
     }
     // queued | waiting_gpu | running. Update ONLY when something changed, so the

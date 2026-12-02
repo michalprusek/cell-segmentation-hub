@@ -62,6 +62,7 @@ import {
   coerceDevice,
   isRetentionExpired,
   parseNotices,
+  parseReadouts,
 } from '../essaysService';
 import { logger } from '../../utils/logger';
 
@@ -113,6 +114,9 @@ const marker = (channels: unknown, extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 const KEPT_640 = marker(['TIRF 640']);
+// The channels a run measured, as the worker stores them.
+const TIRF_488 = { key: 'TIRF_488', channel: 'TIRF 488', main: true };
+const TIRF_640_READOUT = { key: 'TIRF_640', channel: 'TIRF 640', main: false };
 
 // A complete essay_jobs row, as Prisma returns it.
 const row = {
@@ -322,6 +326,36 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
     // Either no update at all (nothing changed) or the previous value retained —
     // never the junk value.
     if (call) expect(call[0].data.device).toBe('cuda');
+  });
+
+  it('keeps error null for a run refused for open questions', async () => {
+    // Nothing failed: the folder needs answers, and the card says so through
+    // the run's notice. An error text would paint it as a broken run.
+    await reconcile({ state: 'failed', error: null, questions: [{ q: 'Q1' }] });
+    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    expect([data.status, data.error]).toEqual(['failed', null]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('still says processing failed for a failure without questions', async () => {
+    await reconcile({ state: 'failed', error: null, questions: [] });
+    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    expect([data.status, data.error]).toEqual(['failed', 'processing failed']);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('processing failed'),
+      undefined,
+      'EssaysService'
+    );
+  });
+
+  it("keeps the worker's own error when a refused run still has one", async () => {
+    await reconcile({
+      state: 'failed',
+      error: 'evaluate.py exited with code 3',
+      questions: [{ q: 'Q1' }],
+    });
+    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    expect(data.error).toBe('evaluate.py exited with code 3');
   });
 });
 
@@ -782,6 +816,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       JSON.stringify({
         state: 'completed',
         notices: [unmeasured, { code: 'bogus', level: 'warn', params: {} }],
+        readouts: [TIRF_488, TIRF_640_READOUT],
       })
     );
     fsAccess.mockResolvedValue(undefined);
@@ -802,6 +837,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       canRerun: true,
       notices: [unmeasured],
       keepInput: true,
+      readouts: [TIRF_488, TIRF_640_READOUT],
     });
     expect(running).toStrictEqual({
       id: 'b',
@@ -819,6 +855,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       canRerun: false,
       notices: [],
       keepInput: false,
+      readouts: [],
     });
     expect(Object.keys(dto).sort()).toEqual([
       'canRerun',
@@ -833,6 +870,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       'name',
       'notices',
       'progress',
+      'readouts',
       'resultZipKey',
       'status',
       'updatedAt',
@@ -881,7 +919,12 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       .mockResolvedValue(row);
     prismaMock.essayJob.findUnique.mockResolvedValue(running);
     fsReadFile.mockResolvedValue(
-      JSON.stringify({ state: 'completed', mtCount: 7, notices: [unmeasured] })
+      JSON.stringify({
+        state: 'completed',
+        mtCount: 7,
+        notices: [unmeasured],
+        readouts: [TIRF_488],
+      })
     );
     fsAccess.mockResolvedValue(undefined);
     const dto = await svc().getJob(USER, 'a');
@@ -907,7 +950,29 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       canRerun: true,
       notices: [unmeasured],
       keepInput: true,
+      readouts: [TIRF_488],
     });
+  });
+
+  it('carries readouts from status.json into the job DTO, main first', async () => {
+    // The worker prints the main channel first; the card must not depend on it.
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'completed', readouts: [TIRF_640_READOUT, TIRF_488] })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.readouts).toEqual([TIRF_488, TIRF_640_READOUT]);
+  });
+
+  it('getJob carries the readouts too', async () => {
+    prismaMock.essayJob.findFirst.mockResolvedValue(row);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'completed', readouts: [TIRF_640_READOUT, TIRF_488] })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const dto = await svc().getJob(USER, 'a');
+    expect(dto?.readouts).toEqual([TIRF_488, TIRF_640_READOUT]);
   });
 
   it('logs a status.json it cannot read instead of silently showing no notices', async () => {
@@ -1090,6 +1155,45 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       ).toBe(true);
     }
   );
+});
+
+describe('parseReadouts (the channels a run measured, for the card)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('drops a malformed readout with a warning', () => {
+    expect(parseReadouts([{ key: 1 }], 'j')).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops each readout the card cannot show, and says so for each', () => {
+    const bad = [
+      { key: 'TIRF_488', channel: 'TIRF 488', main: 'yes' },
+      { key: 'TIRF_488', channel: '', main: true },
+      { key: '', channel: 'TIRF 488', main: true },
+      { key: 'TIRF_488', main: true },
+      null,
+      'TIRF_488',
+    ];
+    expect(parseReadouts([...bad, TIRF_640_READOUT], 'j')).toEqual([TIRF_640_READOUT]);
+    expect(logger.warn).toHaveBeenCalledTimes(bad.length);
+  });
+
+  it('keeps only the three known keys, and the worker order after the main one', () => {
+    const tirf561 = { key: 'TIRF_561', channel: 'TIRF 561', main: false };
+    expect(
+      parseReadouts([{ ...TIRF_640_READOUT, label: 'x' }, tirf561, TIRF_488], 'j')
+    ).toEqual([TIRF_488, TIRF_640_READOUT, tirf561]);
+  });
+
+  it('reads a status.json from before runs had readouts as none, quietly', () => {
+    expect(parseReadouts(undefined, 'j')).toEqual([]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a readouts field that is not a list', () => {
+    expect(parseReadouts({ readouts: [TIRF_488] }, 'j')).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('parseNotices (status.json is parsed with an unchecked cast)', () => {
