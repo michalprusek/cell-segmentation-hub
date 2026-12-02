@@ -159,6 +159,9 @@ export interface SegmentationEditorLayoutProps {
   /** Canvas right-click: propagate this MT into all following frames.
    *  Undefined where no frame can follow. */
   handlePropagateTrack?: (polygonId: string) => void;
+  /** Canvas right-click: open the kymograph editor for this polyline.
+   *  Undefined where there is no kymograph (not a microtubule video). */
+  handleShowKymograph?: (polygonId: string) => void;
   /** Canvas right-click: propagate this MT, or the multi-selection, to other
    *  images of the project. Undefined when there are none. */
   handlePropagateToImages?: (polygonId: string) => void;
@@ -289,6 +292,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handleSelectPolygon,
   handleDeletePolygonOrTrack,
   handlePropagateTrack,
+  handleShowKymograph,
   handlePropagateToImages,
   propagateToImagesDialog,
   handleCanvasSelect,
@@ -570,6 +574,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                               : undefined
                           }
                           onPropagateTrack={handlePropagateTrack}
+                          onShowKymograph={handleShowKymograph}
                           videoFrameCount={video.container?.frameCount}
                           onSlicePolygon={handleSlicePolygonFromContextMenu}
                           onEditPolygon={handleEditPolygonFromContextMenu}
@@ -673,8 +678,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           onHighlightSoma={setHighlightedSomaId}
                           // Drives sperm-vs-microtubule context-menu
                           // gating inside PolygonContextMenu — sperm
-                          // items appear only on sperm projects, the
-                          // kymograph item only on microtubule projects.
+                          // items appear only on sperm projects. The
+                          // kymograph item needs `onShowKymograph` as well,
+                          // which only a microtubule video hands over.
                           projectType={projectType}
                         />
                       ))}

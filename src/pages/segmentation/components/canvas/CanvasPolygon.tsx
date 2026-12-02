@@ -90,6 +90,8 @@ interface CanvasPolygonProps {
   availableInstanceIds?: string[];
   /** Propagate this microtubule into all following frames (MT only). */
   onPropagateTrack?: (polygonId: string) => void;
+  /** Open the kymograph editor for this polyline (MT videos only). */
+  onShowKymograph?: (polygonId: string) => void;
   /** Total frames in the video — shown in the "delete whole track" dialog. */
   videoFrameCount?: number;
   onDeleteVertex?: (polygonId: string, vertexIndex: number) => void;
@@ -167,6 +169,7 @@ const CanvasPolygon = React.memo(
     onChangeInstanceId,
     availableInstanceIds,
     onPropagateTrack,
+    onShowKymograph,
     videoFrameCount,
     onDeleteVertex,
     onDuplicateVertex,
@@ -579,6 +582,10 @@ const CanvasPolygon = React.memo(
       () => onPropagateTrack?.(id),
       [onPropagateTrack, id]
     );
+    const handleShowKymograph = useCallback(
+      () => onShowKymograph?.(id),
+      [onShowKymograph, id]
+    );
     const handlePropagateToImages = useCallback(
       () => onPropagateToImages?.(id),
       [onPropagateToImages, id]
@@ -655,6 +662,9 @@ const CanvasPolygon = React.memo(
         availableInstanceIds={isPolyline ? availableInstanceIds : undefined}
         onPropagate={
           isPolyline && onPropagateTrack ? handlePropagate : undefined
+        }
+        onShowKymograph={
+          isPolyline && onShowKymograph ? handleShowKymograph : undefined
         }
         onPropagateSelected={isPolyline ? onPropagateSelected : undefined}
         onPropagateToImages={
@@ -980,6 +990,7 @@ const CanvasPolygon = React.memo(
       prevProps.onChangeInstanceId === nextProps.onChangeInstanceId &&
       prevProps.availableInstanceIds === nextProps.availableInstanceIds &&
       prevProps.onPropagateTrack === nextProps.onPropagateTrack &&
+      prevProps.onShowKymograph === nextProps.onShowKymograph &&
       prevProps.videoFrameCount === nextProps.videoFrameCount &&
       prevProps.isMultiSelected === nextProps.isMultiSelected &&
       prevProps.multiSelectCount === nextProps.multiSelectCount &&
