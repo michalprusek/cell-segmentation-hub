@@ -2368,6 +2368,107 @@ describe('buildKymograph', () => {
       expect(outcomes.map(o => o.result.trackId)).toEqual([T, null]);
     });
   });
+
+  // ── Measuring supplied trajectories ───────────────────────────────────────
+
+  describe('measure supplied trajectories', () => {
+    const T = 'track_a';
+    /** Arc 4 px -> 5 columns, so the last column is 4. */
+    const polyline = {
+      id: 'p',
+      geometry: 'polyline',
+      trackId: T,
+      points: [
+        { x: 0, y: 0 },
+        { x: 4, y: 0 },
+      ],
+    };
+    const base = {
+      videoContainerId: 'container-1',
+      trackId: T,
+      sourceChannel: 'GFP',
+      detectVelocity: true,
+      minIntensityMinusBg: 7,
+    };
+    const posted = () => mockAxios.post.mock.calls[0][1];
+
+    beforeEach(() => {
+      mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+      // Rows 0..3 are frames 10..13.
+      mockPrisma.image.findMany.mockResolvedValue(
+        [10, 11, 12, 13].map(f => makeFrame(f, [polyline]))
+      );
+    });
+
+    it('sends them as rows and in-range columns, without the intensity floor', async () => {
+      await buildKymograph({
+        ...base,
+        trajectories: [
+          {
+            id: 'a1',
+            source: 'auto',
+            points: [
+              [10, 0.5],
+              [12, 3.2],
+            ],
+          },
+          {
+            id: 'm_00000001',
+            source: 'manual',
+            points: [
+              [11, 99],
+              [13, 2],
+            ],
+          },
+          // Frame 9 is not a row: one point is left, too few to measure.
+          {
+            id: 'e',
+            source: 'edited',
+            points: [
+              [9, 1],
+              [10, 1],
+            ],
+          },
+        ],
+      });
+
+      const body = posted();
+      expect(body.tracks).toEqual([
+        {
+          id: 'a1',
+          source: 'auto',
+          points: [
+            [0, 0.5],
+            [2, 3.2],
+          ],
+        },
+        // Column 99 is clamped to the last column.
+        {
+          id: 'm_00000001',
+          source: 'manual',
+          points: [
+            [1, 4],
+            [3, 2],
+          ],
+        },
+      ]);
+      // The floor would drop trajectories a human kept.
+      expect(body).not.toHaveProperty('min_intensity_minus_bg');
+      expect(body.detect_velocity).toBe(true);
+    });
+
+    it('sends an empty saved set as nothing to measure, not as a request to detect', async () => {
+      await buildKymograph({ ...base, trajectories: [] });
+      expect(posted().tracks).toEqual([]);
+      expect(posted()).not.toHaveProperty('min_intensity_minus_bg');
+    });
+
+    it('leaves the body of a request without trajectories as it was', async () => {
+      await buildKymograph(base);
+      expect(posted()).not.toHaveProperty('tracks');
+      expect(posted().min_intensity_minus_bg).toBe(7);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

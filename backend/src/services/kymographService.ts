@@ -836,6 +836,40 @@ interface MlKymographBody {
   render_overlay?: true;
   render_profiles?: true;
   include_csv?: false;
+  /** MEASURE these trajectories instead of detecting: `[row, column]`, row =
+   *  index into this body's frames sorted by `frame`. Present only when the
+   *  caller supplied trajectories (`[]` = measure nothing). */
+  tracks?: Array<{
+    id: string;
+    source: KymoTrajectorySource;
+    points: Array<[number, number]>;
+  }>;
+}
+
+/** Supplied trajectories (frameIndex space) as the ML measures them.
+ *
+ *  `rowFrames` are the frames actually sent, ascending, which is the order the
+ *  ML numbers its rows in. A point on a frame that is not a row is dropped; a
+ *  column is clamped into the kymograph, whose width the ML checks; and a
+ *  trajectory left with fewer than 2 points, the ML's minimum, is not sent. */
+function suppliedTracksFor(
+  trajectories: KymoTrajectory[],
+  rowFrames: number[],
+  nColumns: number
+): MlKymographBody['tracks'] {
+  const rowOf = new Map(rowFrames.map((frame, row) => [frame, row]));
+  return trajectories
+    .map(t => ({
+      id: t.id,
+      source: t.source,
+      points: t.points
+        .filter(([frame]) => rowOf.has(frame))
+        .map(([frame, column]): [number, number] => [
+          rowOf.get(frame),
+          Math.min(Math.max(column, 0), nColumns - 1),
+        ]),
+    }))
+    .filter(t => t.points.length >= 2);
 }
 
 /** What `buildMlBody` built, and which geometry it was built from. */
@@ -921,6 +955,7 @@ async function buildMlBody(
 
   let trackPlan: TrackFramePlan | null = null;
   let framesPayload: MlKymographBody['frames'];
+  let suppliedTracks: MlKymographBody['tracks'] | undefined;
   if (trackId !== null) {
     trackPlan = containerContext
       ? buildTrackFramePlan(containerContext, trackId, CONTEXT_PLAN_STAMP)
@@ -934,6 +969,15 @@ async function buildMlBody(
       ? trackPlan.rows.filter(r => frameFilterSet.has(r.frameIndex))
       : trackPlan.rows;
     framesPayload = rows.map(r => framePayload(r.frameIndex, r.points));
+    // Only a track has trajectories to measure (`planKymograph` refuses them
+    // otherwise).
+    if (input.trajectories !== undefined) {
+      suppliedTracks = suppliedTracksFor(
+        input.trajectories,
+        rows.map(r => r.frameIndex),
+        trackPlan.nColumns
+      );
+    }
   } else {
     framesPayload = selectedFrames.map(f =>
       framePayload(f.frameIndex, staticPoints)
@@ -978,10 +1022,15 @@ async function buildMlBody(
     // Same discipline again: omitted when the floor is off, so a caller that
     // never touches it posts the body it always did — which is also what keeps
     // an un-recreated ml container (whose model is `extra="forbid"`) from
-    // 422-ing every kymograph while a deploy is half done.
-    ...(minIntensityMinusBg > 0
+    // 422-ing every kymograph while a deploy is half done. Never sent with
+    // supplied trajectories: a saved set is what a human kept, and the floor
+    // would drop some of it.
+    ...(minIntensityMinusBg > 0 && suppliedTracks === undefined
       ? { min_intensity_minus_bg: minIntensityMinusBg }
       : {}),
+    // Absent unless the caller supplied trajectories, so every other body is
+    // unchanged. An empty list is sent as one: measure nothing, do not detect.
+    ...(suppliedTracks !== undefined ? { tracks: suppliedTracks } : {}),
   };
   return { body, trackedMode, trackId, trackPlan };
 }
