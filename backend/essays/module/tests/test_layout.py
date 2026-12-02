@@ -63,7 +63,10 @@ def test_config_suffix_reads_after_the_last_colon():
     ("pE-300, Shutter(pE-300): Active", "Prime BSI - EPI", "irm"), ("", "Prime BSI - TIRF", "laser"),
     # The LED marks IRM only on the EPI path.
     ("pE-300, Shutter(pE-300): Active", "Prime BSI - TIRF", "laser"),
-    ("Shutter(LU-N): Open", None, "laser"), ("", None, None)])
+    ("Shutter(LU-N): Open", None, "laser"), ("", None, None),
+    # The two other patterns real descriptions carry: 6 IRM-path planes name a
+    # neutral-density turret position, 1 laser plane the shutter AOTF(1).
+    ("Turret: Neutral Density", None, "irm"), ("Shutter(AOTF(1)): Active", None, "laser")])
 def test_light_path(text, path, light):
     assert layout.light_path(text, path) == light
 
@@ -243,7 +246,8 @@ def test_real_channels_frozen_table():
 
 
 def test_real_light_paths_match_the_research():
-    # read_header made the fixture: a reader that lost the light path would still pass the role counts.
+    # Pins the fixture, not light_path: read_header wrote these values when the fixture was
+    # made, and this test never calls it. test_light_path holds the patterns themselves.
     assert Counter((r or why, c["light"]) for c, (r, why) in ALL) == {
         ("trace", "irm"): 29, ("measure", "laser"): 94, ("unknown", "laser"): 18, ("unknown", None): 9,
         ("conflict_config", "irm"): 2}
