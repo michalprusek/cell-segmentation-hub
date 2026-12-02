@@ -1084,6 +1084,69 @@ describe('KymographEditor: leaving', () => {
     // left: the video editor's counter reads 2 and 3 there.
     expect(trackButton('T1').textContent).toContain('Frames 2–3');
   });
+
+  // The numbers come from the video's frame list, not from a loaded render:
+  // a render can take minutes on an uncached microtubule, and a video whose
+  // microtubules were all re-tracked away loads none.
+  it('the list numbers frames while the kymograph is still loading', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+    );
+    const image = held<KymoRenderResponse>();
+    const saved = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation((_c, _trackId, req) =>
+      req.mode === 'image' ? image.promise : saved.promise
+    );
+    renderPage();
+    await waitFor(() => expect(renders('saved', 'track_A')).toHaveLength(1));
+    expect(row(J2.id)).toBeNull();
+    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+
+    await act(async () => {
+      image.resolve(imageResponse({ frames: [0, 1, 3] }));
+      saved.resolve(savedResponse(SET, { frames: [0, 1, 3] }));
+    });
+    await loaded();
+  });
+
+  it('an orphan of a video without microtubules is numbered as the video editor counts', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({
+        frames: FRAMES.filter(f => f.frameIndex !== 2),
+        tracks: [],
+        orphans: [
+          {
+            ...SET,
+            id: 's9',
+            trackId: 'track_old',
+            status: 'orphaned',
+            trajectories: [J1],
+            seedFrameIndex: 3,
+          },
+          {
+            ...SET,
+            id: 's10',
+            trackId: 'track_older',
+            status: 'orphaned',
+            seedFrameIndex: 2,
+          },
+        ],
+      })
+    );
+    renderPage('/kymographs/p1/c1');
+    const orphans = within(
+      await screen.findByRole('region', { name: 'Orphaned edits' })
+    );
+    // frameIndex 3 is the third frame left; frameIndex 2 was deleted.
+    expect(
+      orphans.getByText('GFP 488 · trajectories: 1 · from frame 3')
+    ).toBeInTheDocument();
+    expect(
+      orphans.getByText('GFP 488 · trajectories: 2 · from a deleted frame')
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+    expect(renderKymographTrack).not.toHaveBeenCalled();
+  });
 });
 
 describe('KymographEditor: the rest of the page', () => {
