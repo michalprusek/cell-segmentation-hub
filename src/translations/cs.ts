@@ -3217,6 +3217,21 @@ export default {
     notice: {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
+      noSolution:
+        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný.',
+      focusUncalibrated:
+        '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
+      saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
+      noMicrotubules: 'V {{count}} jamkách nejsou mikrotubuly: {{wells}}.',
+      layoutRefused:
+        '{{count}} kanálů potřebuje určit roli, než se složka dá změřit: {{channels}}. Nic se neměřilo, surová data zůstávají.',
+      mainChannel:
+        'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
+    },
+    noticeRule: {
+      lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
+      answer: 'vaše volba',
+      memory: 'zapamatováno z dřívější složky',
     },
     error: {
       emptyOutput:

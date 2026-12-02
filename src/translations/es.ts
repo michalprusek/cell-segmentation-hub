@@ -3257,6 +3257,22 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      noSolution:
+        'No hay canal de solución para {{channel}}: la columna de solución está vacía.',
+      focusUncalibrated:
+        '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
+      saturated:
+        '{{channel}}: el {{p}} % de los píxeles bajo los microtúbulos está saturado.',
+      noMicrotubules: 'No hay microtúbulos en {{count}} pocillos: {{wells}}.',
+      layoutRefused:
+        '{{count}} canal(es) necesitan un rol antes de poder medir esta carpeta: {{channels}}. No se midió nada; los archivos sin procesar se conservan.',
+      mainChannel:
+        'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
+    },
+    noticeRule: {
+      lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
+      answer: 'tu elección',
+      memory: 'recordado de una carpeta anterior',
     },
     error: {
       emptyOutput:

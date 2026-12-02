@@ -3279,6 +3279,22 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      noSolution:
+        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer.',
+      focusUncalibrated:
+        '{{channel}}: Die Fokusprüfung ist für diesen Kanal nicht kalibriert, nur Werte.',
+      saturated:
+        '{{channel}}: {{p}} % der Pixel unter Mikrotubuli sind gesättigt.',
+      noMicrotubules: 'Keine Mikrotubuli in {{count}} Wells: {{wells}}.',
+      layoutRefused:
+        '{{count}} Kanal/Kanäle brauchen eine Rolle, bevor dieser Ordner gemessen werden kann: {{channels}}. Es wurde nichts gemessen; die Rohdaten bleiben erhalten.',
+      mainChannel:
+        'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
+    },
+    noticeRule: {
+      lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
+      answer: 'Ihre Wahl',
+      memory: 'aus einem früheren Ordner übernommen',
     },
     error: {
       emptyOutput:

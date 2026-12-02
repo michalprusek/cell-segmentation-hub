@@ -3271,6 +3271,22 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+      noSolution:
+        'Aucun canal de solution pour {{channel}} : la colonne de solution est vide.',
+      focusUncalibrated:
+        '{{channel}} : le contrôle de la mise au point n’est pas calibré pour ce canal, scores uniquement.',
+      saturated:
+        '{{channel}} : {{p}} % des pixels sous les microtubules sont saturés.',
+      noMicrotubules: 'Aucun microtubule dans {{count}} puits : {{wells}}.',
+      layoutRefused:
+        '{{count}} canal(aux) doivent recevoir un rôle avant que ce dossier puisse être mesuré : {{channels}}. Rien n’a été mesuré ; les fichiers bruts sont conservés.',
+      mainChannel:
+        'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
+    },
+    noticeRule: {
+      lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
+      answer: 'votre choix',
+      memory: 'repris d’un dossier précédent',
     },
     error: {
       emptyOutput:

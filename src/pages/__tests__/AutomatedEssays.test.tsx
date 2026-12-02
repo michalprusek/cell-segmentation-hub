@@ -320,3 +320,81 @@ describe('AutomatedEssays run notices and stored error keys', () => {
     expect(el.textContent).not.toContain('automatedEssays.error');
   });
 });
+
+describe('AutomatedEssays measured channels on the card', () => {
+  const renderList = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+  it('lists the measured channels, main first', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        readouts: [
+          { key: 'TIRF_640', channel: 'TIRF 640', main: false },
+          { key: 'TIRF_488', channel: 'TIRF 488', main: true },
+        ],
+      }),
+    ]);
+    renderList();
+    const line = await screen.findByTestId('essay-job-readouts');
+    expect(line).toHaveTextContent(/TIRF 488 \+ TIRF 640/);
+    // On the card's one line of facts, right after the file count.
+    expect(line.parentElement).toHaveTextContent(
+      /180 file\(s\) · TIRF 488 \+ TIRF 640 · 182333 microtubules/
+    );
+  });
+
+  it('renders an old card without readouts', async () => {
+    const old: Partial<EssayJob> = job();
+    delete old.readouts;
+    mockListEssayJobs.mockResolvedValue([old]);
+    renderList();
+    const facts = await screen.findByText(/180 file\(s\)/);
+    expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
+    expect(facts.textContent).not.toContain('+');
+  });
+
+  it('says nothing about channels when the list is empty', async () => {
+    mockListEssayJobs.mockResolvedValue([job({ readouts: [] })]);
+    renderList();
+    await screen.findByText(/180 file\(s\)/);
+    expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
+  });
+
+  it('shows why a run refused for open questions measured nothing, without an error', async () => {
+    // The worker stops before the model loads; the backend keeps error null,
+    // so the notice is the whole explanation on the card.
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: null,
+        resultZipKey: null,
+        mtCount: 0,
+        keepInput: true,
+        notices: [
+          {
+            code: 'layoutRefused',
+            level: 'warn',
+            params: { n: 1, channels: 'New' },
+          },
+        ],
+      }),
+    ]);
+    renderList();
+    const li = await screen.findByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'layoutRefused');
+    expect(li).toHaveTextContent(
+      '1 channel(s) need a role before this folder can be measured: New. Nothing was measured; the raw files are kept.'
+    );
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});

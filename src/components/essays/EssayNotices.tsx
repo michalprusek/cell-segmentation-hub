@@ -8,6 +8,10 @@ import { NOTICE_CODES, type Notice } from '@/types/essays';
  * grey for information. A code this build does not know shows nothing, and so
  * does a known code whose text a later release adds: a raw key on the card
  * tells the reader nothing.
+ *
+ * The texts count with `count`, the worker's `n`. The main channel's rule is a
+ * word of its own: one without a text here is shown as the worker wrote it,
+ * because the sentence still says which channel results.csv holds.
  */
 export default function EssayNotices({
   notices,
@@ -15,10 +19,20 @@ export default function EssayNotices({
   notices: Notice[];
 }): JSX.Element | null {
   const { t } = useLanguage();
+  const options = (n: Notice): Record<string, string | number> => {
+    const o: Record<string, string | number> = { ...n.params };
+    if (n.params.n !== undefined) o.count = n.params.n;
+    if (n.code === 'mainChannel' && n.params.rule !== undefined) {
+      const ruleKey = `automatedEssays.noticeRule.${n.params.rule}`;
+      const rule = String(t(ruleKey));
+      o.rule = rule === ruleKey ? n.params.rule : rule;
+    }
+    return o;
+  };
   const shown = (notices ?? []).flatMap((n, i) => {
     if (!(NOTICE_CODES as readonly string[]).includes(n.code)) return [];
     const key = `automatedEssays.notice.${n.code}`;
-    const text = String(t(key, n.params));
+    const text = String(t(key, options(n)));
     return text === key ? [] : [{ n, text, i }];
   });
   if (shown.length === 0) return null;

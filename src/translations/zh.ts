@@ -3054,6 +3054,19 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
+      noSolution: '{{channel}} 没有溶液通道：溶液列为空。',
+      focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
+      saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
+      noMicrotubules: '{{count}} 个孔位中没有微管：{{wells}}。',
+      layoutRefused:
+        '{{count}} 个通道需要先指定角色，才能测量此文件夹：{{channels}}。未进行任何测量；原始文件已保留。',
+      mainChannel:
+        'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
+    },
+    noticeRule: {
+      lowestWavelength: '最低波长，未经询问自动选择',
+      answer: '您的选择',
+      memory: '沿用之前文件夹的设置',
     },
     error: {
       emptyOutput:

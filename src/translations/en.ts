@@ -3270,6 +3270,22 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
+      noSolution:
+        'No solution channel for {{channel}}: the solution column is empty.',
+      focusUncalibrated:
+        '{{channel}}: the focus check is not calibrated for this channel, scores only.',
+      saturated:
+        '{{channel}}: {{p}} % of pixels under microtubules are saturated.',
+      noMicrotubules: 'No microtubules in {{count}} wells: {{wells}}.',
+      layoutRefused:
+        '{{count}} channel(s) need a role before this folder can be measured: {{channels}}. Nothing was measured; the raw files are kept.',
+      mainChannel:
+        'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
+    },
+    noticeRule: {
+      lowestWavelength: 'lowest wavelength, chosen without asking',
+      answer: 'your choice',
+      memory: 'remembered from an earlier folder',
     },
     error: {
       emptyOutput:

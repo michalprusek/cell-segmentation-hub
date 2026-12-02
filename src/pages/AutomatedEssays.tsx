@@ -229,6 +229,20 @@ const AutomatedEssays: React.FC = () => {
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                       {t('automatedEssays.fileCount', { count: job.fileCount })}
+                      {/* Channel names are data, shown as recorded. */}
+                      {job.readouts && job.readouts.length > 0 && (
+                        <>
+                          {' · '}
+                          <span data-testid="essay-job-readouts">
+                            {[
+                              ...job.readouts.filter(r => r.main),
+                              ...job.readouts.filter(r => !r.main),
+                            ]
+                              .map(r => r.channel)
+                              .join(' + ')}
+                          </span>
+                        </>
+                      )}
                       {job.mtCount > 0 && (
                         <>
                           {' · '}

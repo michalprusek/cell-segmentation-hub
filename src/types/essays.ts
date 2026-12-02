@@ -30,6 +30,15 @@ export interface Notice {
 /** Most .nd2 files one upload may carry. */
 export const ESSAYS_MAX_FILES = 1152;
 
+/** One channel a run measured into its own table. */
+export interface EssayReadout {
+  key: string;
+  /** The channel's name as recorded. */
+  channel: string;
+  /** Its table is results.csv. */
+  main: boolean;
+}
+
 /** A single Automated Essays run (batch microtubule assay of a .nd2 folder). */
 export interface EssayJob {
   id: string;
@@ -64,6 +73,11 @@ export interface EssayJob {
   notices: Notice[];
   /** A recorded channel is unmeasured, so the input is kept until deleted. */
   keepInput: boolean;
+  /**
+   * The channels the run measured, main first. Absent on a card from before
+   * runs measured every channel, empty while a run is in flight.
+   */
+  readouts?: EssayReadout[];
 }
 
 /** Optional module options the user can tune before running. */

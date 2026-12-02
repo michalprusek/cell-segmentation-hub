@@ -132,6 +132,91 @@ describe('EssayNotices', () => {
   });
 });
 
+describe('EssayNotices: the notices of a run that measures every channel', () => {
+  it.each([
+    [
+      'noSolution',
+      'warn',
+      { channel: 'TIRF 640' },
+      'No solution channel for TIRF 640: the solution column is empty.',
+    ],
+    [
+      'focusUncalibrated',
+      'info',
+      { channel: 'TIRF 640' },
+      'TIRF 640: the focus check is not calibrated for this channel, scores only.',
+    ],
+    [
+      'saturated',
+      'warn',
+      { channel: 'TIRF 488', p: 0.4 },
+      'TIRF 488: 0.4 % of pixels under microtubules are saturated.',
+    ],
+    [
+      'noMicrotubules',
+      'info',
+      { n: 2, wells: 'D04, E05' },
+      'No microtubules in 2 wells: D04, E05.',
+    ],
+    [
+      'layoutRefused',
+      'warn',
+      { n: 2, channels: 'New, TIRF 488 AD' },
+      '2 channel(s) need a role before this folder can be measured: New, TIRF 488 AD. Nothing was measured; the raw files are kept.',
+    ],
+    [
+      'mainChannel',
+      'info',
+      { channel: 'TIRF 488', rule: 'lowestWavelength' },
+      'results.csv holds TIRF 488 (lowest wavelength, chosen without asking). Every other measured channel has its own table.',
+    ],
+  ] as const)('renders %s with its params', (code, level, params, text) => {
+    render(<EssayNotices notices={[{ code, level, params }]} />);
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveTextContent(text);
+    expect(li).toHaveAttribute('data-level', level);
+    expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+  });
+
+  it.each([
+    ['lowestWavelength', /\(lowest wavelength, chosen without asking\)/],
+    ['answer', /\(your choice\)/],
+    ['memory', /\(remembered from an earlier folder\)/],
+  ])('names the rule behind the main channel: %s', (rule, text) => {
+    render(
+      <EssayNotices
+        notices={[
+          {
+            code: 'mainChannel',
+            level: 'info',
+            params: { channel: 'TIRF 488', rule },
+          },
+        ]}
+      />
+    );
+    expect(screen.getByTestId('essay-job-notice')).toHaveTextContent(text);
+  });
+
+  it('shows a rule this build has no text for as the worker wrote it', () => {
+    // The channel in results.csv is what matters; a missing rule text must
+    // not hide it, nor put a key on the card.
+    render(
+      <EssayNotices
+        notices={[
+          {
+            code: 'mainChannel',
+            level: 'info',
+            params: { channel: 'TIRF 488', rule: 'labelled' },
+          },
+        ]}
+      />
+    );
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveTextContent('results.csv holds TIRF 488 (labelled).');
+    expect(li.textContent).not.toContain('automatedEssays.');
+  });
+});
+
 describe('essayErrorText', () => {
   const t = (k: string) =>
     k === 'automatedEssays.error.emptyOutput' ? 'translated' : k;
