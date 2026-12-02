@@ -1,4 +1,6 @@
 import { afterAll, beforeAll } from 'vitest';
+import { screen } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import en from '@/translations/en';
@@ -89,6 +91,36 @@ export function held<T>(): {
     reject = b;
   });
   return { promise, resolve, reject };
+}
+
+/** jsdom lacks these; Radix Select calls them while it is open. */
+const SELECT_GAPS = {
+  hasPointerCapture: () => false,
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+} as const;
+
+/** Pick `option` in the Radix Select named `combobox`, as a user does. The
+ *  jsdom gaps are filled only for the two clicks. */
+// eslint-disable-next-line react-refresh/only-export-components
+export async function chooseOption(
+  user: UserEvent,
+  combobox: string,
+  option: string
+): Promise<void> {
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  const added = Object.entries(SELECT_GAPS)
+    .filter(([name]) => !(name in proto))
+    .map(([name, stub]) => {
+      proto[name] = stub;
+      return name;
+    });
+  try {
+    await user.click(screen.getByRole('combobox', { name: combobox }));
+    await user.click(await screen.findByRole('option', { name: option }));
+  } finally {
+    for (const name of added) delete proto[name];
+  }
 }
 
 /** Whether closing the tab would ask now. */

@@ -55,6 +55,7 @@ import {
 } from '../testing/editorFixtures';
 import {
   asksBeforeClosing,
+  chooseOption,
   enT,
   held,
   LocationProbe,
@@ -200,29 +201,8 @@ const listWithout = (trackId: string) => {
 const pause = (ms: number) =>
   act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
-/** jsdom lacks these; Radix Select calls them while it is open. */
-const SELECT_GAPS = {
-  hasPointerCapture: () => false,
-  releasePointerCapture: () => {},
-  scrollIntoView: () => {},
-} as const;
-/** Pick `option` in the Radix Select named `combobox`, as a user does. The
- *  jsdom gaps are filled only for the two clicks. */
-const choose = async (combobox: string, option: string) => {
-  const proto = Element.prototype as unknown as Record<string, unknown>;
-  const added = Object.entries(SELECT_GAPS)
-    .filter(([name]) => !(name in proto))
-    .map(([name, stub]) => {
-      proto[name] = stub;
-      return name;
-    });
-  try {
-    await user.click(screen.getByRole('combobox', { name: combobox }));
-    await user.click(await screen.findByRole('option', { name: option }));
-  } finally {
-    for (const name of added) delete proto[name];
-  }
-};
+const choose = (combobox: string, option: string) =>
+  chooseOption(user, combobox, option);
 
 /** The answers of the server unless a test says otherwise. */
 const serve = (
