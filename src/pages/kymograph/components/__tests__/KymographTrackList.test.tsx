@@ -105,9 +105,17 @@ const ORPHAN = makeSet({
   ],
 });
 
+// A video that has every frame from 0 to 12: there the video editor's frame
+// counter reads frameIndex + 1.
+const FRAMES = Array.from({ length: 13 }, (_, i) => i);
+// The same video after frame 2 was deleted: frameIndex 3 is the third frame
+// left, and the video editor's counter reads 3 on it.
+const FRAMES_WITHOUT_2 = [0, 1, 3, 4];
+
 function setup(over: Partial<KymographTrackListProps> = {}) {
   const p: KymographTrackListProps = {
     tracks: [TRACK_A, TRACK_B],
+    frames: FRAMES,
     channel: 'GFP',
     channels: CHANNELS,
     activeTrackId: 'track_A',
@@ -239,6 +247,51 @@ describe('KymographTrackList: microtubules', () => {
     for (const row of trackRows()) {
       expect(row.querySelector('[aria-current="true"]')).toBeNull();
     }
+  });
+});
+
+// The video editor's frame counter shows a frame's place among the frames the
+// video still has, so once a frame is deleted the frames after it read one
+// less than frameIndex + 1. The list must give the number the user can type
+// into that counter.
+describe('KymographTrackList: frame numbers after a deleted frame', () => {
+  it('numbers each frame by its place among the frames the video still has', () => {
+    setup({
+      frames: FRAMES_WITHOUT_2,
+      tracks: [
+        makeTrack('track_C', 'T3', { firstFrameIndex: 3, lastFrameIndex: 4 }),
+      ],
+      activeTrackId: null,
+      transient: { frameIndex: 3 },
+      orphans: [makeSet({ trackId: 'track_gone', seedFrameIndex: 3 })],
+    });
+    expect(rowOf('T3').textContent).toContain('Frames 3–4');
+    expect(
+      screen.getByText('Untracked polyline · frame 3')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('GFP 488 · trajectories: 1 · from frame 3')
+    ).toBeInTheDocument();
+  });
+
+  it('gives no number to a frame the video no longer has', () => {
+    setup({
+      frames: FRAMES_WITHOUT_2,
+      tracks: [
+        makeTrack('track_C', 'T3', { firstFrameIndex: 2, lastFrameIndex: 4 }),
+      ],
+      activeTrackId: null,
+      transient: { frameIndex: 2 },
+      orphans: [makeSet({ trackId: 'track_gone', seedFrameIndex: 2 })],
+    });
+    expect(rowOf('T3').textContent).not.toMatch(/Frames/);
+    const untracked = screen.getByText('Untracked polyline');
+    expect(untracked.closest('[aria-current="true"]')).not.toBeNull();
+    expect(screen.queryByText(/Untracked polyline · frame/)).toBeNull();
+    expect(
+      screen.getByText('GFP 488 · trajectories: 1 · from a deleted frame')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/from frame/)).toBeNull();
   });
 });
 

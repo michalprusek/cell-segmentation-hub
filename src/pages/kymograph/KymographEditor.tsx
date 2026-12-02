@@ -856,6 +856,12 @@ export default function KymographEditor() {
       new Map((tracks.data?.frames ?? []).map(f => [f.frameIndex, f.imageId])),
     [tracks.data]
   );
+  // The frames the video still has, in order: the list numbers a frame by its
+  // place here, as the video editor's frame counter does.
+  const videoFrames = useMemo(
+    () => (tracks.data?.frames ?? []).map(f => f.frameIndex),
+    [tracks.data]
+  );
   // The frame of the row the pointer was last on; else where the MT starts.
   const focusRow =
     rowFocus !== null && rowFocus.token === token ? rowFocus.row : null;
@@ -1154,6 +1160,7 @@ export default function KymographEditor() {
         <aside className="w-full shrink-0 overflow-y-auto lg:w-64">
           <KymographTrackList
             tracks={list}
+            frames={videoFrames}
             channel={channel}
             channels={channels}
             activeTrackId={trackId}

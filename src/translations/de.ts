@@ -1912,7 +1912,7 @@ export default {
       containers: 'Container und Einzelbilder',
       containerFacts: {
         frames:
-          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt. Auch der Kymograph-Editor zählt Einzelbilder ab 1, während die Spalten start_frame und end_frame des Kymograph-Exports Einzelbild-Indizes ab 0 sind.',
+          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt. Auch der Kymograph-Editor zählt Einzelbilder ab 1, wie der Bildzähler des Video-Editors, während die Spalten start_frame und end_frame des Kymograph-Exports Einzelbild-Indizes ab 0 sind; das Löschen eines Einzelbilds verschiebt die Nummern der späteren Einzelbilder im Editor, diese Indizes aber nicht.',
         hidden:
           'Der Container selbst erscheint nie in der Galerie und wird nie segmentiert — nur die Einzelbilder.',
         positions:
@@ -3305,11 +3305,14 @@ export default {
       frames: 'Frames {{first}}–{{last}}',
       previewPending: 'Vorschau noch nicht erstellt',
       untracked: 'Nicht verfolgte Polylinie · Frame {{frame}}',
+      untrackedNoFrame: 'Nicht verfolgte Polylinie',
       orphansTitle: 'Verwaiste Bearbeitungen',
       orphansHint:
         'Diese gespeicherten Trajektorien haben ihren Mikrotubulus verloren, als das Video neu verfolgt wurde. Hängen Sie sie an den geöffneten Mikrotubulus an oder löschen Sie sie. Sie werden nicht exportiert.',
       orphanSummary:
         '{{channel}} · Trajektorien: {{count}} · ab Frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · Trajektorien: {{count}} · ab einem gelöschten Frame',
       attachHere: 'An {{label}} anhängen',
       attachBlocked:
         '{{label}} hat auf {{channel}} bereits gespeicherte Trajektorien',

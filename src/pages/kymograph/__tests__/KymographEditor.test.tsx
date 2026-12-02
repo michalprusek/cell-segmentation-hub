@@ -1072,6 +1072,18 @@ describe('KymographEditor: leaving', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Video editor' }));
     await waitFor(() => expect(probe()).toBe('/segmentation/p1/img-3'));
   });
+
+  it("the list numbers frames as the video editor's counter does across a deleted frame", async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+    );
+    serve(() => savedResponse(SET, { frames: [0, 1, 3] }));
+    renderPage();
+    await loaded();
+    // T1 is on frameIndex 1..3, which are the second and third of the frames
+    // left: the video editor's counter reads 2 and 3 there.
+    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+  });
 });
 
 describe('KymographEditor: the rest of the page', () => {

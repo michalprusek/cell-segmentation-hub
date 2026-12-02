@@ -1770,7 +1770,7 @@ export default {
       containers: '容器与帧',
       containerFacts: {
         frames:
-          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。时空图编辑器同样从 1 开始计数帧，而时空图导出中的 start_frame 和 end_frame 列是从 0 开始的帧索引。',
+          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。时空图编辑器同样从 1 开始计数帧，与视频编辑器的帧计数器一致，而时空图导出中的 start_frame 和 end_frame 列是从 0 开始的帧索引；删除一帧会使编辑器中其后各帧的编号前移，但这些索引不变。',
         hidden: '容器本身不会出现在图库中，也从不参与分割 — 只有帧才会。',
         positions: '在多个载物台位置采集的 ND2 会按位置拆分为多个项目条目。',
         calibration:
@@ -3078,10 +3078,12 @@ export default {
       frames: '帧 {{first}}–{{last}}',
       previewPending: '预览尚未生成',
       untracked: '未跟踪的折线 · 第 {{frame}} 帧',
+      untrackedNoFrame: '未跟踪的折线',
       orphansTitle: '孤立的编辑',
       orphansHint:
         '视频重新跟踪后，这些已保存的轨迹失去了所属的微管。请将它们关联到当前打开的微管，或将其删除。它们不会被导出。',
       orphanSummary: '{{channel}} · 轨迹：{{count}} · 起始帧 {{frame}}',
+      orphanSummaryFrameDeleted: '{{channel}} · 轨迹：{{count}} · 起始帧已删除',
       attachHere: '关联到 {{label}}',
       attachBlocked: '{{label}} 在 {{channel}} 上已有保存的轨迹',
       attachDirty: '请先保存或撤销您的更改',

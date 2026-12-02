@@ -1895,7 +1895,7 @@ export default {
       containers: 'Containers and frames',
       containerFacts: {
         frames:
-          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface. The kymograph editor counts frames from 1 too, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices.',
+          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface. The kymograph editor counts frames from 1 too, as the video editor’s frame counter does, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices; deleting a frame shifts the editor’s numbers of the later frames but not these indices.',
         hidden:
           'The container itself is never shown in the gallery and is never segmented — only frames are.',
         positions:
@@ -3295,11 +3295,14 @@ export default {
       frames: 'Frames {{first}}–{{last}}',
       previewPending: 'Preview not rendered yet',
       untracked: 'Untracked polyline · frame {{frame}}',
+      untrackedNoFrame: 'Untracked polyline',
       orphansTitle: 'Orphaned edits',
       orphansHint:
         'These saved trajectories lost their microtubule when the video was re-tracked. Attach them to the open microtubule or delete them. They are not exported.',
       orphanSummary:
         '{{channel}} · trajectories: {{count}} · from frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajectories: {{count}} · from a deleted frame',
       attachHere: 'Attach to {{label}}',
       attachBlocked: '{{label}} already has saved trajectories on {{channel}}',
       attachDirty: 'Save or undo your changes first',

@@ -1903,7 +1903,7 @@ export default {
       containers: 'Conteneurs et images',
       containerFacts: {
         frames:
-          'Un import donne un conteneur et une entrée par image ; dans l’interface, les images sont numérotées à partir de 1. L’éditeur de kymographes numérote lui aussi les images à partir de 1, tandis que les colonnes start_frame et end_frame de l’export des kymographes sont des indices d’image comptés à partir de 0.',
+          'Un import donne un conteneur et une entrée par image ; dans l’interface, les images sont numérotées à partir de 1. L’éditeur de kymographes numérote lui aussi les images à partir de 1, comme le compteur d’images de l’éditeur vidéo, tandis que les colonnes start_frame et end_frame de l’export des kymographes sont des indices d’image comptés à partir de 0 ; supprimer une image décale les numéros des images suivantes dans l’éditeur, mais pas ces indices.',
         hidden:
           'Le conteneur lui-même n’apparaît jamais dans la galerie et n’est jamais segmenté : seules les images le sont.',
         positions:
@@ -3297,11 +3297,14 @@ export default {
       frames: 'Images {{first}}–{{last}}',
       previewPending: 'Aperçu pas encore généré',
       untracked: 'Polyligne non suivie · image {{frame}}',
+      untrackedNoFrame: 'Polyligne non suivie',
       orphansTitle: 'Modifications orphelines',
       orphansHint:
         'Ces trajectoires enregistrées ont perdu leur microtubule lorsque le suivi de la vidéo a été refait. Rattachez-les au microtubule ouvert ou supprimez-les. Elles ne sont pas exportées.',
       orphanSummary:
         '{{channel}} · trajectoires : {{count}} · à partir de l’image {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajectoires : {{count}} · à partir d’une image supprimée',
       attachHere: 'Rattacher à {{label}}',
       attachBlocked:
         '{{label}} a déjà des trajectoires enregistrées sur {{channel}}',

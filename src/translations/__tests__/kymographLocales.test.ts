@@ -60,10 +60,10 @@ describe.each(SUBTREES)('%s', path => {
   );
 });
 
-// The kymograph editor shows frames counted from 1, like the video editor,
-// while the export's start_frame and end_frame hold the 0-based frameIndex.
-// The documentation page says both, in every language; the column names are
-// identifiers and stay untranslated.
+// The kymograph editor numbers frames from 1 as the video editor's frame
+// counter does (a place among the frames left), while the export's start_frame
+// and end_frame hold the 0-based frameIndex. The documentation page says both,
+// in every language; the column names are identifiers and stay untranslated.
 describe('docs.videosChannels.containerFacts.frames', () => {
   it.each(Object.entries(locales))(
     '%s: says how the kymograph editor and the export number frames',
@@ -78,7 +78,7 @@ describe('docs.videosChannels.containerFacts.frames', () => {
 
   it('says it in English in these words', () => {
     expect(en.docs.videosChannels.containerFacts.frames).toContain(
-      'The kymograph editor counts frames from 1 too, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices.'
+      'The kymograph editor counts frames from 1 too, as the video editor’s frame counter does, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices; deleting a frame shifts the editor’s numbers of the later frames but not these indices.'
     );
   });
 });

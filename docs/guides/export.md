@@ -397,8 +397,9 @@ has a multi-frame container. Otherwise the mode is forced to **profiles**.
 `intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
 `pixel_size_um`, `frame_interval_ms`. The `<channel> segments` sheets list one
 row per run or pause; their `start_frame` and `end_frame` are 0-based frame
-indices, while the kymograph editor, like the video editor, counts frames
-from 1.
+indices, while the kymograph editor counts frames from 1 as the video editor's
+frame counter does. Deleting a frame shifts the editor's numbers of the later
+frames but not these indices.
 
 Caps, always logged when hit: **60 microtubules per container** and **300
 profile frames per microtubule × channel**.

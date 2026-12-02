@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/useLanguage';
+import { frameIndexToRow } from '@/lib/kymographGeometry';
 import type {
   KymoChannelDto,
   KymoPreviewRef,
@@ -21,6 +22,9 @@ import type {
 
 export interface KymographTrackListProps {
   tracks: readonly KymoTrackSummary[];
+  /** frameIndex of every frame the video still has, ascending (one per
+   *  kymograph row). The frame numbers shown are places in this list. */
+  frames: readonly number[];
   /** The channel on screen: badges and thumbnails are of this channel. */
   channel: string | null;
   channels: readonly KymoChannelDto[];
@@ -47,10 +51,21 @@ const ROW_ACTIVE =
   'bg-blue-50 ring-1 ring-blue-300 dark:bg-blue-950/50 dark:ring-blue-800';
 const ROW_IDLE = 'hover:bg-gray-100 dark:hover:bg-gray-800';
 
-/** A frame as the user reads it: counted from 1, as the video editor's frame
- *  counter does. Everything that is data (URLs, requests, sets, the export)
- *  keeps the 0-based frameIndex. */
-const shownFrame = (frameIndex: number): number => frameIndex + 1;
+/**
+ * A frame as the video editor's frame counter shows it: its place among the
+ * frames the video still has, counted from 1 (that counter is a position in
+ * the video's frame list, not frameIndex + 1). The two differ after a deleted
+ * frame: with frames [0, 1, 3, 4], frameIndex 3 is frame 3. null for a frame
+ * the video no longer has, which the counter cannot show. Everything that is
+ * data (URLs, requests, sets, the export) keeps the 0-based frameIndex.
+ */
+const shownFrame = (
+  frames: readonly number[],
+  frameIndex: number
+): number | null => {
+  const row = frameIndexToRow(frames, frameIndex);
+  return row < 0 ? null : row + 1;
+};
 
 function Thumbnail({
   preview,
@@ -96,6 +111,7 @@ function Thumbnail({
  */
 export function KymographTrackList({
   tracks,
+  frames,
   channel,
   channels,
   activeTrackId,
@@ -121,6 +137,9 @@ export function KymographTrackList({
   const channelLabel = (name: string): string =>
     channels.find(c => c.name === name)?.displayName || name;
   const pendingText = String(t('kymographEditor.trackList.previewPending'));
+  const transientFrame = transient
+    ? shownFrame(frames, transient.frameIndex)
+    : null;
 
   const badge = (track: KymoTrackSummary) => {
     const set = channel != null ? track.sets[channel] : undefined;
@@ -147,9 +166,11 @@ export function KymographTrackList({
         </h2>
         {transient && (
           <div aria-current="true" className={`${ROW} ${ROW_ACTIVE}`}>
-            {t('kymographEditor.trackList.untracked', {
-              frame: shownFrame(transient.frameIndex),
-            })}
+            {transientFrame === null
+              ? t('kymographEditor.trackList.untrackedNoFrame')
+              : t('kymographEditor.trackList.untracked', {
+                  frame: transientFrame,
+                })}
           </div>
         )}
         {tracks.length === 0 ? (
@@ -160,6 +181,10 @@ export function KymographTrackList({
           <ul aria-labelledby={listId} className="space-y-1">
             {tracks.map(track => {
               const isActive = track.trackId === activeTrackId;
+              // Both come from the index that lists `frames`, so a miss is not
+              // expected; it would show no number rather than a wrong one.
+              const first = shownFrame(frames, track.firstFrameIndex);
+              const last = shownFrame(frames, track.lastFrameIndex);
               return (
                 <li key={track.trackId}>
                   <button
@@ -174,12 +199,14 @@ export function KymographTrackList({
                       <span className="block truncate font-medium text-gray-900 dark:text-gray-100">
                         {track.label}
                       </span>
-                      <span className="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                        {t('kymographEditor.trackList.frames', {
-                          first: shownFrame(track.firstFrameIndex),
-                          last: shownFrame(track.lastFrameIndex),
-                        })}
-                      </span>
+                      {first !== null && last !== null && (
+                        <span className="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                          {t('kymographEditor.trackList.frames', {
+                            first,
+                            last,
+                          })}
+                        </span>
+                      )}
                     </span>
                     {badge(track)}
                     <Thumbnail
@@ -220,6 +247,7 @@ export function KymographTrackList({
               // One (channel, microtubule) holds one set: the server would
               // answer KYMOGRAPH_SET_EXISTS.
               const taken = active?.sets[set.channel] !== undefined;
+              const seedFrame = shownFrame(frames, set.seedFrameIndex);
               const canAttach =
                 !busy && !unsettled && !taken && !attachDisabled;
               // While a change is on its way the buttons are only disabled:
@@ -243,11 +271,19 @@ export function KymographTrackList({
                   className="space-y-1.5 rounded-md border border-gray-200 px-2 py-2 dark:border-gray-700"
                 >
                   <p className="text-xs text-gray-700 dark:text-gray-300">
-                    {t('kymographEditor.trackList.orphanSummary', {
-                      channel: channelLabel(set.channel),
-                      count: set.trajectories.length,
-                      frame: shownFrame(set.seedFrameIndex),
-                    })}
+                    {seedFrame === null
+                      ? t(
+                          'kymographEditor.trackList.orphanSummaryFrameDeleted',
+                          {
+                            channel: channelLabel(set.channel),
+                            count: set.trajectories.length,
+                          }
+                        )
+                      : t('kymographEditor.trackList.orphanSummary', {
+                          channel: channelLabel(set.channel),
+                          count: set.trajectories.length,
+                          frame: seedFrame,
+                        })}
                   </p>
                   {unsettled && (
                     <p className="text-xs text-amber-700 dark:text-amber-300">

@@ -1897,7 +1897,7 @@ export default {
       containers: 'Contenedores y fotogramas',
       containerFacts: {
         frames:
-          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1. El editor de kimógrafos también numera los fotogramas desde 1, mientras que las columnas start_frame y end_frame de la exportación de kimógrafos son índices de fotograma que empiezan en 0.',
+          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1. El editor de kimógrafos también numera los fotogramas desde 1, como el contador de fotogramas del editor de vídeo, mientras que las columnas start_frame y end_frame de la exportación de kimógrafos son índices de fotograma que empiezan en 0; eliminar un fotograma desplaza los números de los fotogramas posteriores en el editor, pero no estos índices.',
         hidden:
           'El contenedor nunca aparece en la galería y nunca se segmenta: solo se segmentan los fotogramas.',
         positions:
@@ -3282,11 +3282,14 @@ export default {
       frames: 'Fotogramas {{first}}–{{last}}',
       previewPending: 'Vista previa aún no generada',
       untracked: 'Polilínea sin seguimiento · fotograma {{frame}}',
+      untrackedNoFrame: 'Polilínea sin seguimiento',
       orphansTitle: 'Ediciones huérfanas',
       orphansHint:
         'Estas trayectorias guardadas perdieron su microtúbulo cuando se volvió a hacer el seguimiento del vídeo. Asócielas al microtúbulo abierto o elimínelas. No se exportan.',
       orphanSummary:
         '{{channel}} · trayectorias: {{count}} · desde el fotograma {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trayectorias: {{count}} · desde un fotograma eliminado',
       attachHere: 'Asociar a {{label}}',
       attachBlocked: '{{label}} ya tiene trayectorias guardadas en {{channel}}',
       attachDirty: 'Primero guarde o deshaga sus cambios',

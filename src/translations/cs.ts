@@ -1867,7 +1867,7 @@ export default {
       containers: 'Kontejnery a snímky',
       containerFacts: {
         frames:
-          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1. Editor kymografu čísluje snímky také od 1, zatímco sloupce start_frame a end_frame v exportu kymografů jsou indexy snímků počítané od 0.',
+          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1. Editor kymografu čísluje snímky také od 1, stejně jako počítadlo snímků ve Video editoru, zatímco sloupce start_frame a end_frame v exportu kymografů jsou indexy snímků počítané od 0; smazání snímku posune čísla pozdějších snímků v editoru, tyto indexy však ne.',
         hidden:
           'Samotný kontejner se v galerii nezobrazuje a nikdy se nesegmentuje — segmentují se jen snímky.',
         positions:
@@ -3242,11 +3242,14 @@ export default {
       frames: 'Snímky {{first}}–{{last}}',
       previewPending: 'Náhled ještě není vykreslen',
       untracked: 'Nesledovaný polylajn · snímek {{frame}}',
+      untrackedNoFrame: 'Nesledovaný polylajn',
       orphansTitle: 'Osiřelé úpravy',
       orphansHint:
         'Tyto uložené trajektorie ztratily svůj mikrotubulus, když bylo video znovu sledováno. Připojte je k otevřenému mikrotubulu, nebo je smažte. Neexportují se.',
       orphanSummary:
         '{{channel}} · trajektorie: {{count}} · od snímku {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajektorie: {{count}} · od smazaného snímku',
       attachHere: 'Připojit k {{label}}',
       attachBlocked:
         '{{label}} už má uložené trajektorie na kanálu {{channel}}',
