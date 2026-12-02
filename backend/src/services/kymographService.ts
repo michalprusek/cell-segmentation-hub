@@ -185,8 +185,16 @@ const CACHE_NAMESPACE = 'kymograph';
  *  so detected tracks of an unchanged request can differ. ANY later change of
  *  that default (switching to a variant, or rolling back) needs the
  *  `kymograph` namespace flushed, or entries made under the previous variant
- *  are served for up to the TTL; this bump covers only the first deploy. */
-const CACHE_SCHEMA_VERSION = 3;
+ *  are served for up to the TTL; this bump covers only the first deploy.
+ *
+ *  4 (2026-12-02): trajectory points and phases are reported in frame indices
+ *  instead of kymograph rows, every trajectory carries an id and a source, and
+ *  the result names the track it was served for (`trackId`). A tracked
+ *  polyline is rendered from its track's frame plan, whichever frame it was
+ *  opened from. The key also gained `trackId` (two tracks of one container
+ *  shared a key before), and `includeCsv` (a result cached without its CSV was
+ *  served to a caller that wanted it). */
+const CACHE_SCHEMA_VERSION = 4;
 
 /** 30 minutes.
  *
@@ -341,7 +349,9 @@ export interface KymographServiceInput {
    *  one pass, and would push thousands of 0.6 MB entries that nothing will
    *  ever read into a Redis running `maxmemory 0` / `noeviction`. A 20-video,
    *  2-channel project at MAX_MT_PER_CONTAINER would be ~1.4 GB of write-only
-   *  cache, on the instance that also holds sessions. */
+   *  cache, on the instance that also holds sessions.
+   *
+   *  Ignored with `trajectories`: a measure request is never cached. */
   useCache?: boolean;
   /** Pre-loaded per-container rows (see `loadKymographContainerContext`).
    *  Every kymograph of one container reads the identical container + frame
@@ -575,14 +585,17 @@ function kymographCacheKey(
 ): string {
   const descriptor = JSON.stringify({
     v: CACHE_SCHEMA_VERSION,
-    polylineId: input.polylineId,
-    frameIndex: input.frameIndex,
+    trackId: input.trackId ?? null,
+    polylineId: input.polylineId ?? null,
+    frameIndex: input.frameIndex ?? null,
     sourceChannel: input.sourceChannel,
     channelColor: input.channelColor ?? null,
     detectVelocity: input.detectVelocity === true,
     renderOverlay:
       input.detectVelocity === true && input.renderOverlay === true,
     renderProfiles: input.renderProfiles === true,
+    // A result without its CSV must not answer a caller that wants it.
+    includeCsv: input.includeCsv !== false,
     intensityWidth: input.intensityWidth ?? DEFAULT_INTENSITY_WIDTH,
     // The RESOLVED values, not the raw input — see `resolveLineWidth`. At the
     // default (width 1) these two add a constant to every descriptor, so
@@ -1285,8 +1298,11 @@ export async function buildKymograph(
   // parses the container's polygon JSON (~745 ms on a real 300-frame
   // container). Moving the lookup after it would give the modal's warm path
   // back the cost the cache exists to remove.
+  //
+  // A measure request is never cached: its trajectories are not in the key,
+  // and the saved set it measures has its own version.
   let cacheKey: string | null = null;
-  if (input.useCache) {
+  if (input.useCache && !input.trajectories) {
     const stamp = (f: KymographFrameMeta, index: number): FrameStamp => ({
       f: index,
       img: f.updatedAt.getTime(),
@@ -1322,6 +1338,14 @@ export async function buildKymograph(
   }
 
   const built = await buildMlBody(input, plan);
+  // A track render with a selection may sample a polyline from a frame the
+  // selection left out (a row falls back to the nearest frame that has the
+  // track), and the key stamps only the selected frames, so it is never
+  // written. A static line with a selection still is: its seed frame is
+  // stamped, so that entry stops matching once the polyline becomes tracked.
+  if (cacheKey && built.trackedMode && plan.frameFilterSet) {
+    cacheKey = null;
+  }
   const res = await axios.post(
     `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`,
     built.body,

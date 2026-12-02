@@ -1452,6 +1452,7 @@ describe('buildKymograph', () => {
         { ...INPUT, lineWidth: 5 },
         { ...INPUT, lineWidth: 5, lineReduce: 'max' as const },
         { ...INPUT, frameFilter: [0] },
+        { ...INPUT, includeCsv: false },
         { ...INPUT, videoContainerId: 'container-2' },
       ];
       for (const variant of variants) {
@@ -1518,6 +1519,131 @@ describe('buildKymograph', () => {
       const second = await buildKymograph(INPUT);
       expect(first).toEqual(second);
       expect(mockAxios.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('serves a CSV caller a fresh render, not a cached includeCsv:false result', async () => {
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: { ...ML_RESPONSE.data, csv_base64: null },
+        })
+        .mockResolvedValue(ML_RESPONSE);
+
+      const withoutCsv = await buildKymograph({ ...INPUT, includeCsv: false });
+      expect(withoutCsv.csvBase64).toBeNull();
+      const withCsv = await buildKymograph(INPUT);
+
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+      expect(withCsv.csvBase64).toBe('ZnJhbW');
+    });
+
+    describe('of tracked microtubules', () => {
+      /** The calls of a cache mock made for the response cache. A tracked
+       *  render also reads and writes the track index, under its own
+       *  namespace. `optsAt` is where the options argument sits. */
+      const responseCacheCalls = (
+        mock: ReturnType<typeof vi.fn>,
+        optsAt: number
+      ) =>
+        mock.mock.calls.filter(c => c[optsAt]?.namespace === 'kymograph');
+      const responseCacheKeys = () =>
+        responseCacheCalls(cacheMocks.get, 1).map(c => c[0] as string);
+
+      /** Frames 0..4: `track_a` in frames 1 and 3 with different geometry,
+       *  `track_b` in every frame. */
+      const trackedFrames = () =>
+        [0, 1, 2, 3, 4].map(f =>
+          makeFrame(f, [
+            ...(f === 1
+              ? [{ ...POLYLINE_STATIC, id: 'p1', trackId: 'track_a' }]
+              : []),
+            ...(f === 3
+              ? [
+                  {
+                    id: 'p3',
+                    geometry: 'polyline',
+                    trackId: 'track_a',
+                    points: [
+                      { x: 12, y: 22 },
+                      { x: 34, y: 44 },
+                    ],
+                  },
+                ]
+              : []),
+            {
+              id: `b${f}`,
+              geometry: 'polyline',
+              trackId: 'track_b',
+              points: [
+                { x: 50, y: 60 },
+                { x: 70, y: 80 },
+              ],
+            },
+          ])
+        );
+      const base = {
+        videoContainerId: 'container-1',
+        sourceChannel: 'IRM',
+        useCache: true,
+      };
+
+      beforeEach(() => {
+        mockPrisma.image.findMany.mockResolvedValue(trackedFrames());
+      });
+
+      it('keys a trackId render apart from a legacy polyline render of the same MT, and two MTs apart', async () => {
+        await buildKymograph({ ...base, trackId: 'track_a' });
+        await buildKymograph({ ...base, polylineId: 'p1', frameIndex: 1 });
+        await buildKymograph({ ...base, trackId: 'track_b' });
+
+        expect(mockAxios.post).toHaveBeenCalledTimes(3);
+        expect(new Set(responseCacheKeys()).size).toBe(3);
+        expect(responseCacheCalls(cacheMocks.set, 2)).toHaveLength(3);
+
+        // The legacy request again: a warm hit, still naming its track.
+        const warm = await buildKymograph({
+          ...base,
+          polylineId: 'p1',
+          frameIndex: 1,
+        });
+        expect(mockAxios.post).toHaveBeenCalledTimes(3);
+        expect(warm.trackId).toBe('track_a');
+      });
+
+      it('never caches a measure request', async () => {
+        const measure = {
+          ...base,
+          trackId: 'track_a',
+          detectVelocity: true,
+          trajectories: [
+            {
+              id: 'm_00000001',
+              source: 'manual' as const,
+              points: [
+                [1, 2],
+                [3, 4],
+              ] as Array<[number, number]>,
+            },
+          ],
+        };
+        await buildKymograph(measure);
+        await buildKymograph(measure);
+
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        expect(responseCacheCalls(cacheMocks.get, 1)).toEqual([]);
+        expect(responseCacheCalls(cacheMocks.set, 2)).toEqual([]);
+      });
+
+      it('never writes a track-mode render that used a frameFilter', async () => {
+        const profiles = { ...base, trackId: 'track_a', frameFilter: [0, 2] };
+        await buildKymograph(profiles);
+        await buildKymograph(profiles);
+
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        // Looked up, never written.
+        expect(responseCacheKeys()).toHaveLength(2);
+        expect(responseCacheCalls(cacheMocks.set, 2)).toEqual([]);
+      });
     });
   });
 
@@ -2220,7 +2346,7 @@ describe('buildKymograph', () => {
       expect(posted()).toEqual({ items: bodies });
     });
 
-    it('serves a cached profiles selection of a track, which has no seed frame', async () => {
+    it('serves a profiles selection of a track with the cache on, which has no seed frame', async () => {
       const result = await buildKymograph({
         ...base,
         trackId: T,
