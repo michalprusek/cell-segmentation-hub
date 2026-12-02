@@ -385,6 +385,23 @@ def test_a_channel_no_role_reads_is_named_not_dropped(folder):
     assert int(positions[1].tirf.flat[0]) == _value(2000, 1)      # channel 0 of the file, not 640 (12 000 + …)
 
 
+def test_a_second_colour_in_a_one_file_well_is_named(folder):
+    """The classic layout: one file per well, here with a second colour in it."""
+    path = folder.add("WellD03_ChannelIRM_TIRF_488_TIRF_640_Seq0000.nd2",
+                      FakeND2([IRM, TIRF, "TIRF 640", SOL], base=1000, positions=2))
+    assert [p.unread_channels for p in iter_positions(path)] == [("TIRF 640",)] * 2
+
+
+def test_unread_channels_keep_the_files_order_and_each_name_once(folder):
+    """In the order of the well's files; a name two files record is one line on the card."""
+    files = [folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2([IRM, "New"], base=1000)),
+             folder.add("WellD04_ChannelTIRF_488_Seq0001.nd2",
+                        FakeND2([TIRF, "TIRF 640", "TIRF 561", "New"], base=2000, frames=5)),
+             folder.add("WellD04_Channel488_InSol_Seq0002.nd2", FakeND2([SOL], base=3000))]
+    (well,) = group_wells(files)
+    assert {p.unread_channels for p in iter_positions(well)} == {("New", "TIRF 640", "TIRF 561")}
+
+
 def test_a_complete_one_file_well_has_nothing_unread(folder):
     path = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=3))
     assert {p.unread_channels for p in iter_positions(path)} == {()}
