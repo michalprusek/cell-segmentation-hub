@@ -974,7 +974,12 @@ describe('attachOrphan', () => {
     // under orphans, but only a settled read decides that it is one.
     ['whose track is not in the index', 'T_gone'],
   ])('a set that is not orphaned cannot be attached: %s', async (_l, trackId) => {
-    findUniqueAnswers({ byId: row({ id: 's1', trackId, status: 'ok' }) });
+    // Attachable in every other respect: only its status refuses it.
+    findUniqueAnswers({
+      byId: row({ id: 's1', trackId, status: 'ok', version: 5 }),
+      byKey: null,
+    });
+    db.updateMany.mockResolvedValue({ count: 1 });
     const error = await rejection(attachOrphan(input));
     expect(error).toBeInstanceOf(KymoSetStateError);
     expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_SET_NOT_ORPHANED');
