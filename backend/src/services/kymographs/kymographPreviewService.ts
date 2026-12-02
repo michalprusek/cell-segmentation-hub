@@ -4,6 +4,13 @@
  *
  * ONE job runs at a time in the whole process, first come first served, and a
  * (container, channel) that is already queued or running is not queued again.
+ * One exception: a request that arrives while its key runs and needs a file
+ * that job never planned (an MT edited, or a trackId re-minted, after the job
+ * read the track index) queues the key once more when that job ends. Without
+ * it nothing would render the new version, and that job's event, naming the
+ * old version's URL, would put the old thumbnail back on a list that had
+ * already fetched the new one. The extra job recomputes what is missing, so
+ * it calls the ML only for what is still missing.
  * The ML service renders kymographs on a one-worker executor
  * (`_KYMOGRAPH_EXECUTOR` in `tracker_kymograph.py`), and every batch a job
  * sends goes through the kymograph ML gate as 'background'
@@ -130,6 +137,10 @@ async function fileExists(filePath: string): Promise<boolean> {
 export class KymographPreviewService {
   private readonly queue: RenderJob[] = [];
   private running: string | null = null;
+  /** The files the running job renders; null until it has read the index. */
+  private runningPlan: Set<string> | null = null;
+  /** The files requests for the running key asked for while it ran. */
+  private readonly runningNeeds = new Set<string>();
   /** `${containerId}:${channel}:${trackId}:${version}` -> retry not before. */
   private readonly failedUntil = new Map<string, number>();
 
@@ -157,11 +168,20 @@ export class KymographPreviewService {
       return { queued: false, missing: 0 };
     }
     // Backed-off tracks still count as missing; they only queue nothing.
-    if (missing.every(p => this.isBackedOff(containerId, channel, p))) {
+    const renderable = missing.filter(
+      p => !this.isBackedOff(containerId, channel, p)
+    );
+    if (renderable.length === 0) {
       return { queued: false, missing: missing.length };
     }
     const key = `${containerId}:${channel}`;
-    if (this.running !== key && !this.queue.some(job => job.key === key)) {
+    if (this.running === key) {
+      // Checked against the job's plan when it ends (see pump): the job may
+      // not have read the index yet.
+      for (const p of renderable) {
+        this.runningNeeds.add(p.filePath);
+      }
+    } else if (!this.queue.some(job => job.key === key)) {
       this.queue.push({ key, containerId, channel });
       void this.pump();
     }
@@ -311,7 +331,16 @@ export class KymographPreviewService {
         error: errorMessage(error),
       });
     } finally {
+      // A request that needs a file this job never planned gets one more run
+      // of the key (see the module comment); a true duplicate gets none.
+      const plan = this.runningPlan;
+      const unplanned = [...this.runningNeeds].some(f => !plan?.has(f));
       this.running = null;
+      this.runningPlan = null;
+      this.runningNeeds.clear();
+      if (unplanned) {
+        this.queue.push(job);
+      }
       void this.pump();
     }
   }
@@ -326,6 +355,7 @@ export class KymographPreviewService {
     const missing = (await this.missingOf(current)).filter(
       p => !this.isBackedOff(containerId, channel, p)
     );
+    this.runningPlan = new Set(missing.map(p => p.filePath));
 
     const rendered: CurrentPreview[] = [];
     let failed = 0;

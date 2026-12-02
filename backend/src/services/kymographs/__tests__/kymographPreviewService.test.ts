@@ -195,6 +195,31 @@ describe('render job', () => {
     gate.resolve();
     await idle(svc);
     expect(mockBatch.mock.calls.map(c => `${c[0][0].videoContainerId}:${c[0][0].sourceChannel}`)).toEqual([`${C}:GFP`, `${C2}:GFP`, `${C}:IRM`]);
+    // One job per key: the duplicate while C:GFP ran asked for nothing that job did not render.
+    expect(vi.mocked(logger.info).mock.calls.filter(c => c[0] === 'Kymograph previews rendered')).toHaveLength(3);
+  });
+
+  it('a request for a version the running job never read renders it once that job ends', async () => {
+    const gate = deferred();
+    mockBatch.mockImplementationOnce((async (inputs: unknown[]) => {
+      await gate.promise;
+      return inputs.map(() => ({ result: { pngBase64: PNG600 } }));
+    }) as never);
+    await svc.requestRender(C, 'GFP');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    const before = version('t1');
+    // t1 is edited while the job renders: new row hashes, so a new version.
+    indexes[C] = { ...indexes[C], tracks: indexes[C].tracks.map(tr => (tr.trackId === 't1' ? { ...tr, presentHashes: { '0': 'edited-a', '1': 'edited-b', '2': 'edited-c' } } : tr)) };
+    const after = version('t1');
+    expect(after).not.toBe(before);
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
+    gate.resolve();
+    await idle(svc);
+    expect(await exists(file('t1', after))).toBe(true);
+    expect(await exists(file('t1', before))).toBe(false); // the second job pruned it
+    expect(batchTrackIds(1)).toEqual(['t1']);
+    // The list the FE refetched names the new URL; the last event must not take it back.
+    expect(h.emitToProject.mock.calls.at(-1)![2].previews).toEqual([{ trackId: 't1', previewUrl: kymographPreviewUrl(C, 't1', 'GFP', after) }]);
   });
 
   it('reads the track index before the container rows', async () => {
