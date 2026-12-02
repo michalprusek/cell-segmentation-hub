@@ -447,6 +447,31 @@ describe('planReconcile', () => {
     ]);
   });
 
+  it('keeps the changed frames of a set under review that it orphans', () => {
+    // Orphaning changes the status and nothing else, so the frames that were
+    // still waiting for review stay listed.
+    const s = set({
+      id: 's1',
+      trackId: 'T_old',
+      status: 'needs_review',
+      changedFrames: [4],
+    });
+    expect(planReconcile(index(TEN, [t2([6, 7])]), [s])).toEqual([
+      {
+        setId: 's1',
+        expectedVersion: 3,
+        kind: 'orphan',
+        fromTrackId: 'T_old',
+        toTrackId: null,
+        status: 'orphaned',
+        changedFrames: [4],
+        nColumns: 101,
+        trajectories: TRAJECTORIES,
+        matchRatio: 0.8,
+      },
+    ]);
+  });
+
   it('picks the best match, then the smaller ordinal', () => {
     const t1Near: TrackSpec = { ...t2([6]), trackId: 'T1', ordinal: 1 };
     expect(
