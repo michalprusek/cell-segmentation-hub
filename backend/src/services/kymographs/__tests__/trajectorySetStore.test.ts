@@ -54,12 +54,29 @@ vi.mock('../trackIndex', async importOriginal => ({
 }));
 
 import { logger } from '../../../utils/logger';
-import { getTrackIndex, type TrackIndex } from '../trackIndex';
 import {
+  getTrackIndex,
+  rowHashesFor,
+  trackGeometryHash,
+  type TrackIndex,
+} from '../trackIndex';
+import {
+  KymoSetConflictError,
+  KymoSetNotFoundError,
+  KymoSetStateError,
+  acceptSet,
+  attachOrphan,
+  changedFramesBetween,
+  countSetsByContainer,
+  deleteSetById,
+  deleteSetByTrack,
+  fingerprintFor,
   getSetById,
   listContainerSets,
   loadReconciledSets,
+  saveSet,
 } from '../trajectorySetStore';
+import { KymoTrajectoryInvalidError } from '../trajectoryValidation';
 import type { KymoSetStatus, KymoTrajectory } from '../../../types/kymograph';
 
 const TEN = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -480,5 +497,638 @@ describe('loadReconciledSets', () => {
     expect(result.sets).toEqual([
       expect.objectContaining({ id: 's1', trackId: 'T1', version: 3 }),
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------
+
+type Row = ReturnType<typeof row>;
+
+/** `findUnique` answers by the shape of its WHERE: by id, or by the
+ *  (container, track, channel) key. */
+function findUniqueAnswers(opts: { byId?: Row | null; byKey?: Row | null }) {
+  db.findUnique.mockImplementation(({ where }) =>
+    Promise.resolve(
+      where.id !== undefined ? (opts.byId ?? null) : (opts.byKey ?? null)
+    )
+  );
+}
+
+const KEY_T2 = {
+  where: {
+    containerId_trackId_channel: {
+      containerId: 'c1',
+      trackId: 'T2',
+      channel: 'GFP',
+    },
+  },
+};
+
+/** The error a promise rejects with; fails the test when it resolves. */
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('expected a rejection');
+    },
+    (error: unknown) => error
+  );
+}
+
+function uniqueViolation() {
+  return new Prisma.PrismaClientKnownRequestError('dup', {
+    code: 'P2002',
+    clientVersion: 'test',
+  });
+}
+
+/** T2: 101 columns. T3: 201 columns, and frame 3 differs from the `h`
+ *  baseline. */
+const IDX = index([
+  { trackId: 'T2', ordinal: 1, present: hashes('h') },
+  { trackId: 'T3', ordinal: 2, nColumns: 201, present: hashes('h', [3]) },
+]);
+
+function saveInput(overrides: Partial<Parameters<typeof saveSet>[0]> = {}) {
+  return {
+    projectId: 'p1',
+    containerId: 'c1',
+    trackId: 'T2',
+    channel: 'GFP',
+    trajectories: TRAJECTORIES,
+    detection: null,
+    expectedVersion: null,
+    expectedGeometryHash: trackGeometryHash(IDX, 'T2'),
+    userId: 'u1',
+    index: IDX,
+    ...overrides,
+  };
+}
+
+describe('saveSet', () => {
+  it('refuses a track that is not in the index before it looks at the trajectories', async () => {
+    const error = await rejection(
+      saveSet(
+        saveInput({
+          trackId: 'T_gone',
+          trajectories: 'not a list' as unknown as KymoTrajectory[],
+        })
+      )
+    );
+    expect(error).toBeInstanceOf(KymoSetStateError);
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_TRACK_NOT_FOUND');
+    expect(db.create).not.toHaveBeenCalled();
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('validates against the video’s frames and the track’s own width, and writes nothing on a failure', async () => {
+    const offFrame: KymoTrajectory[] = [
+      {
+        id: 'a1',
+        source: 'manual',
+        points: [
+          [0, 5],
+          [42, 6],
+        ],
+      },
+    ];
+    let error = await rejection(saveSet(saveInput({ trajectories: offFrame })));
+    expect(error).toBeInstanceOf(KymoTrajectoryInvalidError);
+    expect((error as KymoTrajectoryInvalidError).details).toEqual({
+      trajectoryId: 'a1',
+      reason: 'frame_not_in_video',
+    });
+
+    // Column 150 is outside T2 (101 columns) ...
+    const wide: KymoTrajectory[] = [
+      {
+        id: 'a1',
+        source: 'manual',
+        points: [
+          [0, 5],
+          [1, 150],
+        ],
+      },
+    ];
+    error = await rejection(
+      saveSet(saveInput({ trajectories: wide, expectedVersion: 3 }))
+    );
+    expect((error as KymoTrajectoryInvalidError).details.reason).toBe(
+      'column_out_of_range'
+    );
+    expect(db.create).not.toHaveBeenCalled();
+    expect(db.updateMany).not.toHaveBeenCalled();
+
+    // ... and inside T3 (201 columns).
+    db.create.mockResolvedValueOnce(row({ id: 's9', trackId: 'T3' }));
+    await saveSet(
+      saveInput({
+        trackId: 'T3',
+        trajectories: wide,
+        expectedGeometryHash: trackGeometryHash(IDX, 'T3'),
+      })
+    );
+    expect(db.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a set at version 1 with the fingerprint of the track', async () => {
+    db.create.mockResolvedValueOnce(row({ id: 's9', trackId: 'T2', version: 1 }));
+
+    const saved = await saveSet(saveInput());
+
+    expect(db.create).toHaveBeenCalledWith({
+      data: {
+        projectId: 'p1',
+        containerId: 'c1',
+        trackId: 'T2',
+        channel: 'GFP',
+        trajectories: TRAJECTORIES,
+        fingerprint: fingerprintFor(IDX, 'T2'),
+        status: 'ok',
+        changedFrames: Prisma.DbNull,
+        detection: Prisma.DbNull,
+        version: 1,
+        updatedById: 'u1',
+      },
+    });
+    const { data } = db.create.mock.calls[0][0];
+    expect(data.changedFrames).toBe(Prisma.DbNull);
+    expect(data.detection).toBe(Prisma.DbNull);
+    expect(saved).toEqual(expect.objectContaining({ id: 's9', version: 1 }));
+  });
+
+  it('stores the provenance of the detection when there is one', async () => {
+    const detection = {
+      kymobutlerWeights: 'finetuned',
+      intensityWidth: 5,
+      minIntensityMinusBg: 0,
+    };
+    db.create.mockResolvedValueOnce(row({ id: 's9', trackId: 'T2' }));
+    await saveSet(saveInput({ detection }));
+    expect(db.create.mock.calls[0][0].data.detection).toEqual(detection);
+  });
+
+  it('a create that loses the race for the key answers the set that won', async () => {
+    db.create.mockRejectedValueOnce(uniqueViolation());
+    findUniqueAnswers({ byKey: row({ id: 's7', trackId: 'T2', version: 1 }) });
+
+    const error = await rejection(saveSet(saveInput()));
+
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current).toEqual(
+      expect.objectContaining({ id: 's7', version: 1 })
+    );
+    expect(db.findUnique).toHaveBeenCalledWith(KEY_T2);
+  });
+
+  it('any other error of a create propagates', async () => {
+    db.create.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(saveSet(saveInput())).rejects.toThrow('connection lost');
+  });
+
+  it.each([
+    ['another geometry', 'f'.repeat(40)],
+    ['no geometry', null],
+  ])(
+    'create against changed geometry -> 409, create not called (%s)',
+    async (_label, expectedGeometryHash) => {
+      const error = await rejection(
+        saveSet(saveInput({ expectedGeometryHash }))
+      );
+      expect(error).toBeInstanceOf(KymoSetConflictError);
+      expect((error as KymoSetConflictError).code).toBe(
+        'KYMOGRAPH_SET_VERSION_CONFLICT'
+      );
+      expect((error as KymoSetConflictError).current).toBeNull();
+      expect(db.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it('updates are not compared with the geometry', async () => {
+    db.updateMany.mockResolvedValueOnce({ count: 1 });
+    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
+
+    await saveSet(saveInput({ expectedVersion: 3, expectedGeometryHash: null }));
+
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates with a compare-and-set on the version, never an orphaned set, and answers the re-read set', async () => {
+    db.updateMany.mockResolvedValueOnce({ count: 1 });
+    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
+
+    const saved = await saveSet(saveInput({ expectedVersion: 3 }));
+
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+    const [{ where, data }] = db.updateMany.mock.calls[0];
+    expect(where).toEqual({
+      containerId: 'c1',
+      trackId: 'T2',
+      channel: 'GFP',
+      version: 3,
+      status: { not: 'orphaned' },
+    });
+    expect(data).toEqual(
+      expect.objectContaining({
+        trajectories: TRAJECTORIES,
+        version: { increment: 1 },
+        status: 'ok',
+        changedFrames: Prisma.DbNull,
+        fingerprint: fingerprintFor(IDX, 'T2'),
+        updatedById: 'u1',
+      })
+    );
+    expect(data.changedFrames).toBe(Prisma.DbNull);
+    expect(db.findUnique).toHaveBeenCalledWith(KEY_T2);
+    expect(saved).toEqual(expect.objectContaining({ id: 's1', version: 4 }));
+    expect(db.create).not.toHaveBeenCalled();
+  });
+
+  it('a stale update answers the set as it is now, or null when there is none', async () => {
+    db.updateMany.mockResolvedValue({ count: 0 });
+
+    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
+    let error = await rejection(saveSet(saveInput({ expectedVersion: 3 })));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current.version).toBe(4);
+
+    findUniqueAnswers({ byKey: null });
+    error = await rejection(saveSet(saveInput({ expectedVersion: 3 })));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).current).toBeNull();
+  });
+});
+
+describe('deletes', () => {
+  const cases = [
+    {
+      name: 'deleteSetByTrack',
+      run: () =>
+        deleteSetByTrack({
+          containerId: 'c1',
+          trackId: 'T2',
+          channel: 'GFP',
+          expectedVersion: 2,
+        }),
+      where: { containerId: 'c1', trackId: 'T2', channel: 'GFP', version: 2 },
+      reread: KEY_T2,
+    },
+    {
+      name: 'deleteSetById',
+      run: () => deleteSetById({ setId: 's1', expectedVersion: 2 }),
+      where: { id: 's1', version: 2 },
+      reread: { where: { id: 's1' } },
+    },
+  ];
+
+  it.each(cases)('$name deletes with a compare-and-set on the version', async c => {
+    db.deleteMany.mockResolvedValueOnce({ count: 1 });
+    await expect(c.run()).resolves.toBeUndefined();
+    expect(db.deleteMany).toHaveBeenCalledWith({ where: c.where });
+  });
+
+  it.each(cases)('$name: a stale version answers the set as it is now', async c => {
+    db.deleteMany.mockResolvedValueOnce({ count: 0 });
+    const current = row({ id: 's1', trackId: 'T2', version: 3 });
+    findUniqueAnswers({ byId: current, byKey: current });
+
+    const error = await rejection(c.run());
+
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current.version).toBe(3);
+    expect(db.findUnique).toHaveBeenCalledWith(c.reread);
+  });
+
+  it.each(cases)('$name: a set that is gone is not found', async c => {
+    db.deleteMany.mockResolvedValueOnce({ count: 0 });
+    findUniqueAnswers({});
+    await expect(c.run()).rejects.toBeInstanceOf(KymoSetNotFoundError);
+  });
+});
+
+describe('acceptSet', () => {
+  const input = {
+    containerId: 'c1',
+    trackId: 'T3',
+    channel: 'GFP',
+    expectedVersion: 5,
+    userId: 'u2',
+    index: IDX,
+  };
+
+  it('a missing set is not found', async () => {
+    findUniqueAnswers({ byKey: null });
+    await expect(acceptSet(input)).rejects.toBeInstanceOf(KymoSetNotFoundError);
+    expect(db.findUnique).toHaveBeenCalledWith({
+      where: {
+        containerId_trackId_channel: {
+          containerId: 'c1',
+          trackId: 'T3',
+          channel: 'GFP',
+        },
+      },
+    });
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('an orphaned set cannot be accepted', async () => {
+    findUniqueAnswers({
+      byKey: row({ id: 's1', trackId: 'T3', status: 'orphaned' }),
+    });
+    const error = await rejection(acceptSet(input));
+    expect(error).toBeInstanceOf(KymoSetStateError);
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_SET_ORPHANED');
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a set whose track is not in the index cannot be accepted', async () => {
+    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T_gone' }) });
+    const error = await rejection(acceptSet({ ...input, trackId: 'T_gone' }));
+    expect(error).toBeInstanceOf(KymoSetStateError);
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_TRACK_NOT_FOUND');
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('re-baselines on the current geometry and rescales the points to the track’s width', async () => {
+    const stored = row({
+      id: 's1',
+      trackId: 'T3',
+      status: 'needs_review',
+      changedFrames: [3],
+      version: 5,
+    });
+    findUniqueAnswers({
+      byKey: stored,
+      byId: row({ id: 's1', trackId: 'T3', version: 6 }),
+    });
+    db.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const accepted = await acceptSet(input);
+
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+    const [{ where, data }] = db.updateMany.mock.calls[0];
+    expect(where).toEqual({ id: 's1', version: 5 });
+    expect(data).toEqual(
+      expect.objectContaining({
+        fingerprint: fingerprintFor(IDX, 'T3'),
+        status: 'ok',
+        changedFrames: Prisma.DbNull,
+        trajectories: [
+          {
+            id: 'a1',
+            source: 'auto',
+            points: [
+              [0, 100],
+              [9, 200],
+            ],
+          },
+        ],
+        version: { increment: 1 },
+        updatedById: 'u2',
+      })
+    );
+    expect(data.changedFrames).toBe(Prisma.DbNull);
+    expect(accepted).toEqual(expect.objectContaining({ id: 's1', version: 6 }));
+  });
+
+  it('keeps the stored points when the width is the same', async () => {
+    findUniqueAnswers({
+      byKey: row({ id: 's1', trackId: 'T2', status: 'needs_review', version: 5 }),
+      byId: row({ id: 's1', trackId: 'T2', version: 6 }),
+    });
+    db.updateMany.mockResolvedValueOnce({ count: 1 });
+    await acceptSet({ ...input, trackId: 'T2' });
+    expect(db.updateMany.mock.calls[0][0].data).not.toHaveProperty(
+      'trajectories'
+    );
+  });
+
+  it('a set written between the read and the write answers the set as it is now', async () => {
+    findUniqueAnswers({
+      byKey: row({ id: 's1', trackId: 'T3', status: 'needs_review', version: 5 }),
+      byId: row({ id: 's1', trackId: 'T3', version: 7 }),
+    });
+    db.updateMany.mockResolvedValueOnce({ count: 0 });
+    const error = await rejection(acceptSet(input));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current.version).toBe(7);
+  });
+
+  // The rescaled points come from the row that was read: written under a
+  // newer version they would replace that version's points with older ones.
+  it('a set read at another version than expected is a conflict, and nothing is written', async () => {
+    findUniqueAnswers({
+      byKey: row({ id: 's1', trackId: 'T3', status: 'needs_review', version: 4 }),
+    });
+    const error = await rejection(acceptSet(input));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current.version).toBe(4);
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('attachOrphan', () => {
+  const input = {
+    setId: 's1',
+    trackId: 'T3',
+    expectedVersion: 5,
+    userId: 'u2',
+    index: IDX,
+  };
+  const orphan = row({
+    id: 's1',
+    trackId: 'T_old',
+    status: 'orphaned',
+    version: 5,
+  });
+
+  it('a missing set is not found', async () => {
+    findUniqueAnswers({ byId: null });
+    await expect(attachOrphan(input)).rejects.toBeInstanceOf(
+      KymoSetNotFoundError
+    );
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['anchored to a current track', 'T2'],
+    // Its orphaning was held back while the video was unsettled: it is listed
+    // under orphans, but only a settled read decides that it is one.
+    ['whose track is not in the index', 'T_gone'],
+  ])('a set that is not orphaned cannot be attached: %s', async (_l, trackId) => {
+    findUniqueAnswers({ byId: row({ id: 's1', trackId, status: 'ok' }) });
+    const error = await rejection(attachOrphan(input));
+    expect(error).toBeInstanceOf(KymoSetStateError);
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_SET_NOT_ORPHANED');
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a track that is not in the index cannot take it', async () => {
+    findUniqueAnswers({ byId: orphan });
+    const error = await rejection(attachOrphan({ ...input, trackId: 'T_none' }));
+    expect(error).toBeInstanceOf(KymoSetStateError);
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_TRACK_NOT_FOUND');
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a track that already has a set on the channel cannot take it', async () => {
+    const holder = row({ id: 's2', trackId: 'T3' });
+    findUniqueAnswers({ byId: orphan, byKey: holder });
+    const error = await rejection(attachOrphan(input));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe('KYMOGRAPH_SET_EXISTS');
+    expect((error as KymoSetConflictError).current).toEqual(
+      expect.objectContaining({ id: 's2' })
+    );
+    expect(db.findUnique).toHaveBeenCalledWith({
+      where: {
+        containerId_trackId_channel: {
+          containerId: 'c1',
+          trackId: 'T3',
+          channel: 'GFP',
+        },
+      },
+    });
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('attaches for review with the changed frames, keeping the baseline frames', async () => {
+    findUniqueAnswers({ byId: orphan, byKey: null });
+    db.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await attachOrphan(input);
+
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+    const [{ where, data }] = db.updateMany.mock.calls[0];
+    expect(where).toEqual({ id: 's1', version: 5, status: 'orphaned' });
+    const changed = changedFramesBetween(
+      orphan.fingerprint.frames,
+      rowHashesFor(IDX, 'T3')
+    );
+    expect(changed).toEqual([3]);
+    expect(data).toEqual(
+      expect.objectContaining({
+        trackId: 'T3',
+        status: 'needs_review',
+        changedFrames: changed,
+        fingerprint: { ...orphan.fingerprint, nColumns: 201 },
+        trajectories: [
+          {
+            id: 'a1',
+            source: 'auto',
+            points: [
+              [0, 100],
+              [9, 200],
+            ],
+          },
+        ],
+        version: { increment: 1 },
+        updatedById: 'u2',
+      })
+    );
+  });
+
+  it('an orphan read at another version than expected is a conflict, and nothing is written', async () => {
+    findUniqueAnswers({ byId: { ...orphan, version: 4 }, byKey: null });
+    const error = await rejection(attachOrphan(input));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current.version).toBe(4);
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('an orphan written between the read and the write answers the set as it is now', async () => {
+    let idReads = 0;
+    db.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve(
+        where.id === undefined
+          ? null
+          : idReads++ === 0
+            ? orphan
+            : { ...orphan, status: 'needs_review', version: 6 }
+      )
+    );
+    db.updateMany.mockResolvedValueOnce({ count: 0 });
+    const error = await rejection(attachOrphan(input));
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).current.version).toBe(6);
+  });
+
+  it('a track taken between the check and the write is a conflict with its set', async () => {
+    const holder = row({ id: 's2', trackId: 'T3' });
+    let keyReads = 0;
+    db.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve(
+        where.id !== undefined ? orphan : keyReads++ === 0 ? null : holder
+      )
+    );
+    db.updateMany.mockRejectedValueOnce(uniqueViolation());
+
+    const error = await rejection(attachOrphan(input));
+
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe('KYMOGRAPH_SET_EXISTS');
+    expect((error as KymoSetConflictError).current).toEqual(
+      expect.objectContaining({ id: 's2' })
+    );
+  });
+});
+
+describe('countSetsByContainer', () => {
+  it('counts saved (ok + needs_review), needs-review and orphaned sets per container and channel', async () => {
+    db.groupBy.mockResolvedValueOnce([
+      { containerId: 'c1', channel: 'GFP', status: 'ok', _count: { _all: 2 } },
+      {
+        containerId: 'c1',
+        channel: 'GFP',
+        status: 'needs_review',
+        _count: { _all: 1 },
+      },
+      {
+        containerId: 'c1',
+        channel: 'IRM',
+        status: 'orphaned',
+        _count: { _all: 4 },
+      },
+      { containerId: 'c2', channel: 'GFP', status: 'ok', _count: { _all: 5 } },
+    ]);
+
+    const counts = await countSetsByContainer('p1');
+
+    expect(db.groupBy).toHaveBeenCalledWith({
+      by: ['containerId', 'channel', 'status'],
+      where: { projectId: 'p1' },
+      _count: { _all: true },
+    });
+    expect(counts).toEqual(
+      new Map([
+        [
+          'c1',
+          {
+            GFP: { saved: 3, needsReview: 1, orphaned: 0 },
+            IRM: { saved: 0, needsReview: 0, orphaned: 4 },
+          },
+        ],
+        ['c2', { GFP: { saved: 5, needsReview: 0, orphaned: 0 } }],
+      ])
+    );
   });
 });

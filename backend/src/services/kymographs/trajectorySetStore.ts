@@ -27,6 +27,7 @@ import { prisma } from '../../db/prismaClient';
 import {
   KYMO_ERROR_CODES,
   type KymoDetectionProvenance,
+  type KymoSetCounts,
   type KymoSetDto,
   type KymoSetStatus,
   type KymoTrajectory,
@@ -35,9 +36,14 @@ import { logger } from '../../utils/logger';
 import {
   getTrackIndex,
   rowHashesFor,
+  trackGeometryHash,
   type TrackEntry,
   type TrackIndex,
 } from './trackIndex';
+import {
+  KymoTrajectoryInvalidError,
+  validateTrajectories,
+} from './trajectoryValidation';
 
 // ---------------------------------------------------------------------------
 // Types and errors
@@ -624,4 +630,349 @@ export async function loadReconciledSets(
   }
 
   return { index, sets: await listContainerSets(containerId) };
+}
+
+// ---------------------------------------------------------------------------
+// Writes of the editor
+// ---------------------------------------------------------------------------
+
+async function findByKey(
+  containerId: string,
+  trackId: string,
+  channel: string
+): Promise<KymoSetRecord | null> {
+  const row = await prisma.kymographTrajectorySet.findUnique({
+    where: { containerId_trackId_channel: { containerId, trackId, channel } },
+  });
+  return row ? toRecord(row) : null;
+}
+
+function requireTrack(index: TrackIndex, trackId: string): TrackEntry {
+  const entry = findTrack(index, trackId);
+  if (!entry) {
+    throw new KymoSetStateError(KYMO_ERROR_CODES.trackNotFound);
+  }
+  return entry;
+}
+
+/** A write whose data is derived from the row read just before it is only
+ *  safe on that very row: the client's version must be the one read. */
+function requireReadVersion(set: KymoSetRecord, expectedVersion: number): void {
+  if (set.version !== expectedVersion) {
+    throw new KymoSetConflictError(KYMO_ERROR_CODES.setVersionConflict, set);
+  }
+}
+
+/** The set after a compare-and-set by id: the row as written, or a conflict
+ *  carrying the row as it is now. */
+async function afterWriteById(
+  written: number,
+  setId: string
+): Promise<KymoSetRecord> {
+  const current = await getSetById(setId);
+  if (!current) {
+    throw new KymoSetNotFoundError();
+  }
+  if (written === 0) {
+    throw new KymoSetConflictError(
+      KYMO_ERROR_CODES.setVersionConflict,
+      current
+    );
+  }
+  return current;
+}
+
+/**
+ * Stores the user's trajectories of (container, track, channel), drawn on
+ * the geometry of `index`. `expectedVersion` null creates the set; a number
+ * replaces the set at that version, unless it is orphaned. Either way the set
+ * is re-baselined on the current geometry and is 'ok' afterwards.
+ *
+ * Throws KymoSetStateError(KYMOGRAPH_TRACK_NOT_FOUND),
+ * KymoTrajectoryInvalidError, or KymoSetConflictError carrying the set as it
+ * is now (null when there is none); nothing is written then.
+ */
+export async function saveSet(input: {
+  projectId: string;
+  containerId: string;
+  trackId: string;
+  channel: string;
+  trajectories: KymoTrajectory[];
+  detection: KymoDetectionProvenance | null;
+  expectedVersion: number | null;
+  expectedGeometryHash: string | null;
+  userId: string;
+  index: TrackIndex;
+}): Promise<KymoSetRecord> {
+  const { projectId, containerId, trackId, channel, index } = input;
+  const entry = requireTrack(index, trackId);
+  const { value: trajectories, error } = validateTrajectories(
+    input.trajectories,
+    {
+      frameIndices: new Set(index.frames.map(f => f.frameIndex)),
+      nColumns: entry.nColumns,
+    }
+  );
+  if (error) {
+    throw new KymoTrajectoryInvalidError(error);
+  }
+  const fingerprint = fingerprintFor(index, trackId);
+
+  if (input.expectedVersion === null) {
+    // Spec §5 anti-goal 1: a stored trajectory must never land on another
+    // place of the kymograph than the one it was drawn on. An update is
+    // protected by its version, which every read bumps when the geometry
+    // changed; a create has no version, so the render's geometry is compared
+    // instead. Points drawn before a re-track are refused, not re-based.
+    if (input.expectedGeometryHash !== trackGeometryHash(index, trackId)) {
+      throw new KymoSetConflictError(KYMO_ERROR_CODES.setVersionConflict, null);
+    }
+    try {
+      const row = await prisma.kymographTrajectorySet.create({
+        data: {
+          projectId,
+          containerId,
+          trackId,
+          channel,
+          trajectories: json(trajectories),
+          fingerprint: json(fingerprint),
+          status: 'ok',
+          changedFrames: Prisma.DbNull,
+          detection: input.detection ? json(input.detection) : Prisma.DbNull,
+          version: 1,
+          updatedById: input.userId,
+        },
+      });
+      return toRecord(row);
+    } catch (createError) {
+      if (isUniqueViolation(createError)) {
+        throw new KymoSetConflictError(
+          KYMO_ERROR_CODES.setVersionConflict,
+          await findByKey(containerId, trackId, channel)
+        );
+      }
+      throw createError;
+    }
+  }
+
+  const { count } = await prisma.kymographTrajectorySet.updateMany({
+    where: {
+      containerId,
+      trackId,
+      channel,
+      version: input.expectedVersion,
+      status: { not: 'orphaned' },
+    },
+    data: {
+      trajectories: json(trajectories),
+      fingerprint: json(fingerprint),
+      status: 'ok',
+      changedFrames: Prisma.DbNull,
+      detection: input.detection ? json(input.detection) : Prisma.DbNull,
+      version: { increment: 1 },
+      updatedById: input.userId,
+      updatedAt: new Date(),
+    },
+  });
+  const current = await findByKey(containerId, trackId, channel);
+  if (count === 0 || !current) {
+    throw new KymoSetConflictError(
+      KYMO_ERROR_CODES.setVersionConflict,
+      current
+    );
+  }
+  return current;
+}
+
+async function deleteWhere(
+  where: Prisma.KymographTrajectorySetWhereInput,
+  reread: () => Promise<KymoSetRecord | null>
+): Promise<void> {
+  const { count } = await prisma.kymographTrajectorySet.deleteMany({ where });
+  if (count > 0) {
+    return;
+  }
+  const current = await reread();
+  if (current) {
+    throw new KymoSetConflictError(
+      KYMO_ERROR_CODES.setVersionConflict,
+      current
+    );
+  }
+  throw new KymoSetNotFoundError();
+}
+
+/** Deletes the set at that version; the MT is automatic again. */
+export async function deleteSetByTrack(input: {
+  containerId: string;
+  trackId: string;
+  channel: string;
+  expectedVersion: number;
+}): Promise<void> {
+  const { containerId, trackId, channel, expectedVersion } = input;
+  await deleteWhere(
+    { containerId, trackId, channel, version: expectedVersion },
+    () => findByKey(containerId, trackId, channel)
+  );
+}
+
+export async function deleteSetById(input: {
+  setId: string;
+  expectedVersion: number;
+}): Promise<void> {
+  await deleteWhere({ id: input.setId, version: input.expectedVersion }, () =>
+    getSetById(input.setId)
+  );
+}
+
+/**
+ * Takes the current geometry as the set's new baseline: the user has looked
+ * at the changed frames and the points still fit. The points are rescaled
+ * when the width changed after the read that asked for the review.
+ */
+export async function acceptSet(input: {
+  containerId: string;
+  trackId: string;
+  channel: string;
+  expectedVersion: number;
+  userId: string;
+  index: TrackIndex;
+}): Promise<KymoSetRecord> {
+  const { containerId, trackId, channel, index } = input;
+  const set = await findByKey(containerId, trackId, channel);
+  if (!set) {
+    throw new KymoSetNotFoundError();
+  }
+  if (set.status === 'orphaned') {
+    throw new KymoSetStateError(KYMO_ERROR_CODES.setOrphaned);
+  }
+  // A set whose orphaning was held back while the video was unsettled.
+  const entry = requireTrack(index, trackId);
+  requireReadVersion(set, input.expectedVersion);
+
+  const fromColumns = set.fingerprint.nColumns;
+  const { count } = await prisma.kymographTrajectorySet.updateMany({
+    where: { id: set.id, version: input.expectedVersion },
+    data: {
+      fingerprint: json(fingerprintFor(index, trackId)),
+      status: 'ok',
+      changedFrames: Prisma.DbNull,
+      ...(fromColumns !== entry.nColumns
+        ? {
+            trajectories: json(
+              rescaleTrajectories(set.trajectories, fromColumns, entry.nColumns)
+            ),
+          }
+        : {}),
+      version: { increment: 1 },
+      updatedById: input.userId,
+      updatedAt: new Date(),
+    },
+  });
+  return afterWriteById(count, set.id);
+}
+
+/**
+ * Gives an orphaned set to track `trackId`, for review: the frames whose
+ * geometry differs from the set's baseline are listed, the points are rescaled
+ * to the track's width, and the baseline frames stay until Accept or Save.
+ */
+export async function attachOrphan(input: {
+  setId: string;
+  trackId: string;
+  expectedVersion: number;
+  userId: string;
+  index: TrackIndex;
+}): Promise<KymoSetRecord> {
+  const { trackId, index } = input;
+  const set = await getSetById(input.setId);
+  if (!set) {
+    throw new KymoSetNotFoundError();
+  }
+  // Also a set listed under orphans only because its orphaning was held back
+  // while the video was unsettled: a settled read decides first.
+  if (set.status !== 'orphaned') {
+    throw new KymoSetStateError(KYMO_ERROR_CODES.setNotOrphaned);
+  }
+  const entry = requireTrack(index, trackId);
+  const holder = await findByKey(set.containerId, trackId, set.channel);
+  if (holder) {
+    throw new KymoSetConflictError(KYMO_ERROR_CODES.setExists, holder);
+  }
+  requireReadVersion(set, input.expectedVersion);
+
+  const fp = set.fingerprint;
+  let written: number;
+  try {
+    const result = await prisma.kymographTrajectorySet.updateMany({
+      where: { id: set.id, version: input.expectedVersion, status: 'orphaned' },
+      data: {
+        trackId,
+        status: 'needs_review',
+        changedFrames: changedFramesBetween(
+          fp.frames,
+          rowHashesFor(index, trackId)
+        ),
+        fingerprint: json({ ...fp, nColumns: entry.nColumns }),
+        trajectories: json(
+          rescaleTrajectories(set.trajectories, fp.nColumns, entry.nColumns)
+        ),
+        version: { increment: 1 },
+        updatedById: input.userId,
+        updatedAt: new Date(),
+      },
+    });
+    written = result.count;
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new KymoSetConflictError(
+        KYMO_ERROR_CODES.setExists,
+        await findByKey(set.containerId, trackId, set.channel)
+      );
+    }
+    throw error;
+  }
+  return afterWriteById(written, set.id);
+}
+
+/** Per container and channel: the sets that hold edits (ok or needs_review),
+ *  the ones of those waiting for review, and the orphaned ones. A set whose
+ *  orphaning is held back while the video is unsettled still counts as saved. */
+export async function countSetsByContainer(
+  projectId: string
+): Promise<Map<string, Record<string, KymoSetCounts>>> {
+  const groups = await prisma.kymographTrajectorySet.groupBy({
+    by: ['containerId', 'channel', 'status'],
+    where: { projectId },
+    _count: { _all: true },
+  });
+  const byContainer = new Map<string, Map<string, KymoSetCounts>>();
+  for (const group of groups) {
+    let channels = byContainer.get(group.containerId);
+    if (!channels) {
+      channels = new Map();
+      byContainer.set(group.containerId, channels);
+    }
+    let counts = channels.get(group.channel);
+    if (!counts) {
+      counts = { saved: 0, needsReview: 0, orphaned: 0 };
+      channels.set(group.channel, counts);
+    }
+    const n = group._count._all;
+    if (group.status === 'orphaned') {
+      counts.orphaned += n;
+    } else {
+      counts.saved += n;
+      if (group.status === 'needs_review') {
+        counts.needsReview += n;
+      }
+    }
+  }
+  // Built from Maps, so that no channel name can reach an object's prototype.
+  return new Map(
+    [...byContainer].map(([containerId, channels]) => [
+      containerId,
+      Object.fromEntries(channels),
+    ])
+  );
 }
