@@ -502,6 +502,41 @@ describe("mode 'saved'", () => {
     expect(response.detection).toBeNull();
   });
 
+  it('an empty saved set is measured as saved, never detected again', async () => {
+    // A user who deleted every detection and saved said "nothing moves on
+    // this MT"; a new detection would bring the deleted ones back.
+    const EMPTY = setRecord('s1', 'T', 'GFP', 'ok', []);
+    arrangeSaved([EMPTY]);
+    // As the ML answers: a detection finds DETECTED, measuring [] finds nothing.
+    build.mockImplementation(async input =>
+      result({ tracks: input.trajectories ? [] : DETECTED })
+    );
+    const response = await render({
+      channel: 'GFP',
+      mode: 'saved',
+      intensityWidth: 7,
+      minIntensityMinusBg: 12.5,
+    });
+    const [input] = build.mock.calls[0];
+    expect(input).toEqual({
+      videoContainerId: 'c1',
+      trackId: 'T',
+      sourceChannel: 'GFP',
+      channelColor: undefined,
+      lineWidth: undefined,
+      lineReduce: undefined,
+      detectVelocity: true,
+      intensityWidth: 7,
+      trajectories: [],
+      includeCsv: false,
+    });
+    expect(input).not.toHaveProperty('useCache');
+    expect(response.trajectoriesOrigin).toBe('saved');
+    expect(response.trajectories).toEqual([]);
+    expect(response.set).toStrictEqual(toSetDto(EMPTY));
+    expect(response.detection).toBeNull();
+  });
+
   it('a stored point on a deleted frame: no refusal, the stored trajectory goes to the ML verbatim and comes back measured', async () => {
     const onDeleted: KymoTrajectory[] = [
       {
