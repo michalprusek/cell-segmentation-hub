@@ -19,6 +19,7 @@
  * learns whether something was queued.
  */
 
+import type { Dirent } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -40,8 +41,11 @@ import {
   type KymographContainerContext,
 } from './kymographContext';
 import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex';
+import { toChannelDtos } from './kymographCatalog';
 import {
   kymographPreviewAbsPath,
+  kymographPreviewChannelDirKey,
+  kymographPreviewDirKey,
   kymographPreviewFileKey,
   kymographPreviewUrl,
   kymographPreviewVersion,
@@ -88,6 +92,18 @@ const LOG_CONTEXT = 'KymographPreviews';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A directory's entries; none when it does not exist. */
+async function listDir(dir: string): Promise<Dirent[]> {
+  try {
+    return await fs.readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -188,9 +204,8 @@ export class KymographPreviewService {
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
     // Recomputed: an earlier job, or a request since, may have rendered some.
-    const missing = await this.missingOf(
-      this.currentPreviews(row, index, channel)
-    );
+    const current = this.currentPreviews(row, index, channel);
+    const missing = await this.missingOf(current);
 
     const rendered: CurrentPreview[] = [];
     let failed = 0;
@@ -250,6 +265,8 @@ export class KymographPreviewService {
       }
     }
 
+    const pruned = await this.prune(row, channel, current);
+
     if (rendered.length > 0) {
       this.announce(row.projectId, containerId, channel, rendered);
     }
@@ -260,8 +277,79 @@ export class KymographPreviewService {
       rendered: rendered.length,
       failed,
       mlChunks,
+      pruned,
       elapsedMs: this.now() - started,
     });
+  }
+
+  /**
+   * Delete what the current index no longer names: in the channel's dir every
+   * file but the current version of a current track, and beside it every
+   * channel dir the container no longer declares. Answers how many entries
+   * went.
+   *
+   * Superseded versions and re-minted trackIds are removed only here: the
+   * storage GC cannot compute versions without the track index. Dot files are
+   * an in-flight or crashed write and are never pruned here; the storage GC
+   * removes them after a day. A container that declares no channels at all
+   * (a legacy row) keeps its channel dirs, since nothing says which are gone.
+   */
+  private async prune(
+    row: ContainerRow,
+    channel: string,
+    current: CurrentPreview[]
+  ): Promise<number> {
+    const keep = new Set(current.map(p => `${p.trackId}.${p.version}.png`));
+    const channelDir = kymographPreviewAbsPath(
+      kymographPreviewChannelDirKey(row.projectId, row.id, channel)
+    );
+    const stale: Array<{ entry: string; abs: string }> = [];
+    try {
+      for (const entry of await listDir(channelDir)) {
+        if (!entry.name.startsWith('.') && !keep.has(entry.name)) {
+          stale.push({
+            entry: `${channel}/${entry.name}`,
+            abs: path.join(channelDir, entry.name),
+          });
+        }
+      }
+      const declared = new Set(toChannelDtos(row.channels).map(c => c.name));
+      if (declared.size > 0) {
+        const containerDir = kymographPreviewAbsPath(
+          kymographPreviewDirKey(row.projectId, row.id)
+        );
+        for (const entry of await listDir(containerDir)) {
+          if (entry.isDirectory() && !declared.has(entry.name)) {
+            stale.push({
+              entry: entry.name,
+              abs: path.join(containerDir, entry.name),
+            });
+          }
+        }
+      }
+    } catch (error) {
+      logger.warn('Kymograph preview prune failed', LOG_CONTEXT, {
+        containerId: row.id,
+        channel,
+        error: errorMessage(error),
+      });
+    }
+
+    let pruned = 0;
+    for (const { entry, abs } of stale) {
+      try {
+        await fs.rm(abs, { recursive: true, force: true });
+        pruned++;
+      } catch (error) {
+        logger.warn('Kymograph preview prune failed', LOG_CONTEXT, {
+          containerId: row.id,
+          channel,
+          entry,
+          error: errorMessage(error),
+        });
+      }
+    }
+    return pruned;
   }
 
   /** Fit the kymograph inside the thumbnail box and write it under its final

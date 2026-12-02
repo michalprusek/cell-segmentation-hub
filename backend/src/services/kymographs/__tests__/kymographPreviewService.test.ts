@@ -262,3 +262,59 @@ describe('render job', () => {
     expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', tracks: 3, rendered: 3, failed: 0, mlChunks: 1, elapsedMs: expect.any(Number) }));
   });
 });
+
+describe('prune', () => {
+  const OLD = '0000000000000000';
+  const OTHER = 'aaaaaaaaaaaaaaaa';
+  const TMP = '.t1.x.png.abcd1234.tmp';
+  beforeEach(async () => {
+    await put(file('t1', OLD)); // an old version
+    await put(file('t9', OTHER)); // t9 is not in the index: a re-minted trackId
+    await put(path.join(chDir(), 'notes.txt'));
+    await put(path.join(chDir(), TMP));
+    await put(file('t2', version('t2'))); // current, so this job does not render t2
+    await put(file('t1', OTHER, 'OLDCH'));
+    await put(file('t1', OTHER, 'IRM'));
+  });
+
+  it('keeps exactly the current file of every current track, and dot files', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(batchTrackIds()).toEqual(['t1', 't3']);
+    expect((await fs.readdir(chDir())).sort()).toEqual(
+      [TMP, `t1.${version('t1')}.png`, `t2.${version('t2')}.png`, `t3.${version('t3')}.png`].sort()
+    );
+  });
+
+  it('removes channel dirs the container no longer declares', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(await exists(chDir('OLDCH'))).toBe(false);
+    expect(await exists(chDir('IRM'))).toBe(true);
+    expect(await exists(chDir('GFP'))).toBe(true);
+  });
+
+  it('leaves sibling channel dirs alone when the container declares no channels', async () => {
+    rows[C] = rowOf(C, []);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(await exists(chDir('OLDCH'))).toBe(true);
+    expect(await exists(chDir('IRM'))).toBe(true);
+  });
+
+  it('a prune failure is logged, never thrown', async () => {
+    vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EBUSY'));
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(h.emitToProject).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('Kymograph preview prune failed', 'KymographPreviews', expect.objectContaining({ error: 'EBUSY' }));
+  });
+
+  it('reports how much it pruned', async () => {
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    // The old t1, t9, notes.txt and the OLDCH dir.
+    expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', pruned: 4 }));
+  });
+});
