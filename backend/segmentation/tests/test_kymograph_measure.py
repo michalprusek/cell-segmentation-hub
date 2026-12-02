@@ -17,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image as PILImage
+from PIL import ImageDraw
 
 SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
@@ -803,12 +804,56 @@ def test_render_overlay_draws_a_row_at_the_centre_of_its_band(y_scale, rows):
     row 7 of 6-8 at the default scale 3 (on the band's top row it was row 6),
     y 9.5 of 8-11 at 4, row 12 of 10-14 at 5. PIL paints a 2-px line from the
     row it floors y to and the row below (measured, PIL 12.3.0), hence two rows.
-    Scales 4 and 5 pin the formula, not only the +1 it gives at 3."""
+    These rows show only the whole-pixel part of the centre: scale 4 tells it
+    from y_scale / 2 and scale 5 from a fixed +1, but y 9 and 9.5 paint the
+    same rows. The half pixel is pinned by the next test."""
     flat = {"points": [[2, 3.0], [2, 15.0]], "net_pxframe": 0.0}
     png = render_overlay(np.zeros((5, 21, 3), np.uint8), [flat], y_scale=y_scale)
     a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))
     assert a.shape[:2] == (5 * y_scale, 21)
     assert sorted(set(np.nonzero(a.any(axis=2))[0].tolist())) == rows
+
+
+@pytest.mark.parametrize("source", [None, "edited", "manual"])
+@pytest.mark.parametrize(
+    "y_scale, ys",
+    [(3, [7.0, 10.0, 13.0]), (4, [9.5, 13.5, 17.5]), (5, [12.0, 17.0, 22.0])],
+)
+def test_render_overlay_hands_pil_the_centre_of_each_band(
+    monkeypatch, y_scale, ys, source
+):
+    """PIL truncates a solid line's vertices to whole pixels (measured, PIL
+    12.3.0), so its pixels cannot tell y 9.5 from 9; a dash ends at a
+    fractional point along the line, where they differ (at scale 4, y + 1
+    instead of + 1.5 moves 8 pixels of this track dashed 'edited', 12 dashed
+    'manual' and none drawn solid). So the coordinates handed to PIL are what
+    pins the centre: rows 2, 3 and 4 become y 9.5, 13.5 and 17.5 at scale 4,
+    every vertex of the solid line and every dash end on the line through
+    them."""
+    real_draw = ImageDraw.Draw
+    drawn = []
+
+    class Recording:
+        def __init__(self, img, *args):
+            self._draw = real_draw(img, *args)
+
+        def line(self, xy, *args, **kwargs):
+            drawn.append([(float(x), float(y)) for x, y in xy])
+            self._draw.line(xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw, "Draw", Recording)
+    xs = [3.0, 9.0, 15.0]
+    tr = {"points": [[2, 3.0], [3, 9.0], [4, 15.0]], "net_pxframe": 0.0}
+    render_overlay(
+        np.zeros((5, 21, 3), np.uint8), [dict(tr, source=source)], y_scale=y_scale
+    )
+    if source is None:
+        assert drawn == [list(zip(xs, ys))]
+    else:
+        assert len(drawn) > 1 and drawn[0][0] == (xs[0], ys[0])
+        ends = np.array([p for dash in drawn for p in dash])
+        on_line = np.interp(ends[:, 0], xs, ys)
+        assert np.allclose(ends[:, 1], on_line, rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("net, colour", [(1.0, (248, 113, 113)), (-1.0, (56, 189, 248))])
