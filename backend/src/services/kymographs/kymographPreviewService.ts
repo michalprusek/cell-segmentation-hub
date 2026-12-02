@@ -73,6 +73,17 @@ export const KYMO_PREVIEW_MAX_PX = 256;
  */
 export const KYMO_PREVIEW_BATCH_ITEMS = 60;
 
+/** A track whose thumbnail failed to render is not re-batched for this long.
+ *  Mirrors `FAILURE_BACKOFF_MS` of the image previews
+ *  (`previews/previewService.ts`), so an ML outage or a track that always
+ *  fails is not re-rendered on every page view; `requestRender` can then
+ *  answer `{ queued: false, missing > 0 }`. Keyed by version, so a track
+ *  that changed is tried again at once. */
+export const KYMO_PREVIEW_FAILURE_BACKOFF_MS = 10 * 60_000;
+
+/** Above this many remembered failures the expired ones are dropped. */
+const FAILURE_MAP_SWEEP_SIZE = 5000;
+
 type ContainerRow = KymographContainerContext['container'];
 
 /** The file a track's thumbnail has under the current version. */
@@ -118,6 +129,8 @@ async function fileExists(filePath: string): Promise<boolean> {
 export class KymographPreviewService {
   private readonly queue: RenderJob[] = [];
   private running: string | null = null;
+  /** `${containerId}:${channel}:${trackId}:${version}` -> retry not before. */
+  private readonly failedUntil = new Map<string, number>();
 
   /** `now` is a test clock; the singleton uses the real one. */
   constructor(private readonly now: () => number = Date.now) {}
@@ -141,6 +154,10 @@ export class KymographPreviewService {
     );
     if (missing.length === 0) {
       return { queued: false, missing: 0 };
+    }
+    // Backed-off tracks still count as missing; they only queue nothing.
+    if (missing.every(p => this.isBackedOff(containerId, channel, p))) {
+      return { queued: false, missing: missing.length };
     }
     const key = `${containerId}:${channel}`;
     if (this.running !== key && !this.queue.some(job => job.key === key)) {
@@ -176,6 +193,39 @@ export class KymographPreviewService {
     return list.filter((_, i) => !present[i]);
   }
 
+  private failureKey(
+    containerId: string,
+    channel: string,
+    preview: CurrentPreview
+  ): string {
+    return `${containerId}:${channel}:${preview.trackId}:${preview.version}`;
+  }
+
+  private isBackedOff(
+    containerId: string,
+    channel: string,
+    preview: CurrentPreview
+  ): boolean {
+    const until = this.failedUntil.get(
+      this.failureKey(containerId, channel, preview)
+    );
+    return until !== undefined && until > this.now();
+  }
+
+  private rememberFailure(key: string): void {
+    const now = this.now();
+    // Bounded: expired entries go whenever the map grows past a few thousand,
+    // so a project full of failing tracks cannot grow it without limit.
+    if (this.failedUntil.size >= FAILURE_MAP_SWEEP_SIZE) {
+      for (const [k, until] of this.failedUntil) {
+        if (until <= now) {
+          this.failedUntil.delete(k);
+        }
+      }
+    }
+    this.failedUntil.set(key, now + KYMO_PREVIEW_FAILURE_BACKOFF_MS);
+  }
+
   private async pump(): Promise<void> {
     if (this.running !== null) {
       return;
@@ -203,9 +253,12 @@ export class KymographPreviewService {
     const started = this.now();
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
-    // Recomputed: an earlier job, or a request since, may have rendered some.
     const current = this.currentPreviews(row, index, channel);
-    const missing = await this.missingOf(current);
+    // Recomputed: an earlier job may have rendered some, and a track that
+    // failed since the request was queued waits out its backoff.
+    const missing = (await this.missingOf(current)).filter(
+      p => !this.isBackedOff(containerId, channel, p)
+    );
 
     const rendered: CurrentPreview[] = [];
     let failed = 0;
@@ -252,8 +305,12 @@ export class KymographPreviewService {
             }
             await this.writePreview(target.filePath, pngBase64);
             rendered.push(target);
+            this.failedUntil.delete(
+              this.failureKey(containerId, channel, target)
+            );
           } catch (error) {
             failed++;
+            this.rememberFailure(this.failureKey(containerId, channel, target));
             logger.warn('Kymograph preview failed', LOG_CONTEXT, {
               containerId,
               channel,

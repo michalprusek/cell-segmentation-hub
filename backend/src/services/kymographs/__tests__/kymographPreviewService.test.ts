@@ -29,7 +29,7 @@ import { buildKymographBatch } from '../../kymographService';
 import { loadReconciledSets } from '../trajectorySetStore';
 import { getContainerTracks } from '../kymographCatalog';
 import { kymographPreviewVersion, kymographPreviewUrl, kymographPreviewFileKey, kymographPreviewChannelDirKey, kymographPreviewAbsPath, resolvePreviewColour } from '../kymographPreviewPaths';
-import { KymographPreviewService } from '../kymographPreviewService';
+import { KymographPreviewService, KYMO_PREVIEW_FAILURE_BACKOFF_MS } from '../kymographPreviewService';
 
 const mockRow = vi.mocked(loadKymographContainerRow);
 const mockContext = vi.mocked(loadKymographContainerContext);
@@ -316,5 +316,56 @@ describe('prune', () => {
     await idle(svc);
     // The old t1, t9, notes.txt and the OLDCH dir.
     expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ containerId: C, channel: 'GFP', pruned: 4 }));
+  });
+});
+
+describe('failure backoff', () => {
+  // A test clock for this service only: the global Date.now is not frozen,
+  // so vi.waitFor keeps its own timeout.
+  let t: number;
+  let s: KymographPreviewService;
+  /** Render C:GFP once with t2 failing, then forget the calls. */
+  const failT2Once = async () => {
+    mockBatch.mockImplementationOnce((async (inputs: Array<{ trackId?: string }>) =>
+      inputs.map(i => (i.trackId === 't2' ? { error: new Error('boom') } : { result: { pngBase64: PNG600 } }))) as never);
+    await s.requestRender(C, 'GFP');
+    await idle(s);
+    expect(await exists(file('t2', version('t2')))).toBe(false);
+    mockBatch.mockClear();
+  };
+  beforeEach(() => {
+    t = Date.parse('2026-11-30T12:00:00.000Z');
+    s = new KymographPreviewService(() => t);
+  });
+  afterEach(async () => {
+    await idle(s);
+  });
+
+  it('does not re-queue a track that failed within the backoff', async () => {
+    await failT2Once();
+    t += KYMO_PREVIEW_FAILURE_BACKOFF_MS - 1;
+    expect(await s.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 1 });
+    expect(s.status()).toEqual({ queued: 0, running: null });
+    expect(mockBatch).not.toHaveBeenCalled();
+    t += 2;
+    expect(await s.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 1 });
+    await idle(s);
+    expect(batchTrackIds()).toEqual(['t2']);
+  });
+
+  it('a new version of a failed track is not backed off', async () => {
+    await failT2Once();
+    indexes[C] = idx(C, ['t1', 't2', 't3'], 'moved'); // new row hashes, so new versions
+    expect(await s.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
+    await idle(s);
+    expect(batchTrackIds()).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('a backed-off track does not hold back a renderable one', async () => {
+    await failT2Once();
+    await fs.rm(file('t3', version('t3')));
+    expect(await s.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 2 });
+    await idle(s);
+    expect(batchTrackIds()).toEqual(['t3']);
   });
 });
