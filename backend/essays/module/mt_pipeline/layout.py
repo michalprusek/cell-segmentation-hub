@@ -38,7 +38,7 @@ from typing import Iterator, Literal, Mapping, Sequence
 import nd2
 
 from .answers import (  # noqa: F401  re-exported: callers and tests name them as layout.*
-    ANSWER_BY, Q1_OPTIONS, QUESTION_KINDS, Answer, Choice, WellKind)
+    ANSWER_BY, Q1_OPTIONS, QUESTION_KINDS, Answer)
 from .plan import PLAN_VERSION, ExpectedFile, Plan, PlanChannel, PlanError
 
 Role = Literal["trace", "measure", "solution"]
