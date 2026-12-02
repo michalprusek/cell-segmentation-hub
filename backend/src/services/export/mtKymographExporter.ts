@@ -87,6 +87,11 @@ import {
   type KymoSetRecord,
 } from '../kymographs/trajectorySetStore';
 import { resolveSegmentationSource } from '../video/types';
+import {
+  SEGMENT_HEADER,
+  VELOCITY_HEADER,
+  exportSetStatus,
+} from './mtKymographColumns';
 
 const CTX = 'MTKymographExporter';
 
@@ -305,58 +310,15 @@ export function pickSourceChannels(channels: ChannelMeta[]): string[] {
   return [resolveSegmentationSource(channels) as string];
 }
 
-/** One velocity row, in the exact column order of ``VELOCITY_HEADER``. Cells are
+/** One velocity row, in the exact column order of ``VELOCITY_HEADER``
+ *  (``mtKymographColumns.ts``, where the columns are described). Cells are
  *  written to Excel as their native type — numbers stay numeric, ``null`` is an
- *  empty cell (uncalibrated / no background band), ``bright`` is a boolean. */
+ *  empty cell (uncalibrated / no background band, an untracked video's
+ *  trackId), ``bright`` is a boolean. */
 type VelocityRow = Array<string | number | boolean | null>;
-
-const VELOCITY_HEADER = [
-  'video',
-  'microtubule',
-  'track',
-  'net_velocity_um_s',
-  'net_velocity_px_frame',
-  'snr',
-  'total_run_length_um',
-  'total_run_time_s',
-  'intensity_signal',
-  'intensity_background',
-  'intensity_minus_background',
-  'bright',
-  'edge_touch',
-  'pixel_size_um',
-  'frame_interval_ms',
-];
 
 /** One segment row, in the column order of ``SEGMENT_HEADER``. */
 type SegmentRow = Array<string | number | boolean | null>;
-
-/** Per-phase columns. The identity trio (video, microtubule, track) is the same
- *  as the trajectory sheet's, so a segment can always be traced back to the
- *  trajectory it was cut from, and `segment` numbers the phases within that
- *  trajectory in time order. The statistics are the trajectory ones measured
- *  over the phase: `kind` says whether the particle was running or paused,
- *  `velocity_*` is the fitted slope over the phase, `run_length_um` its
- *  distance and `run_time_s` its duration. */
-const SEGMENT_HEADER = [
-  'video',
-  'microtubule',
-  'track',
-  'segment',
-  'kind',
-  'direction',
-  'start_frame',
-  'end_frame',
-  'run_time_s',
-  'run_length_um',
-  'velocity_um_s',
-  'velocity_px_frame',
-  'intensity_signal',
-  'intensity_background',
-  'intensity_minus_background',
-  'pixel_size_um',
-  'frame_interval_ms',
-];
 
 /** Excel worksheet names must be ≤31 chars, non-blank, unique, and free of
  *  ``* ? : \ / [ ]``. Sanitise the channel name and de-duplicate against the
@@ -394,7 +356,7 @@ async function writeVelocityWorkbook(
   const used = new Set<string>();
   for (const channel of [...rowsByChannel.keys()].sort()) {
     const sheet = workbook.addWorksheet(safeSheetName(channel, used));
-    sheet.addRow(VELOCITY_HEADER);
+    sheet.addRow([...VELOCITY_HEADER]);
     for (const row of rowsByChannel.get(channel) ?? []) {
       sheet.addRow(row);
     }
@@ -408,7 +370,7 @@ async function writeVelocityWorkbook(
     const sheet = workbook.addWorksheet(
       safeSheetName(`${channel} segments`, used)
     );
-    sheet.addRow(SEGMENT_HEADER);
+    sheet.addRow([...SEGMENT_HEADER]);
     for (const row of segmentsByChannel?.get(channel) ?? []) {
       sheet.addRow(row);
     }
@@ -1215,13 +1177,17 @@ export async function exportMicrotubuleKymographs(
           if (options.includeVelocityMetrics && result.tracks) {
             // One row per trajectory (no per-run breakdown), parked in this
             // job's slot so the worksheet order follows the job list.
-            // One row per motion/pause phase, carrying the same identity trio
+            // One row per motion/pause phase, carrying the same identity block
             // so a segment can be traced back to its trajectory.
+            const setStatus = exportSetStatus(job.set ?? null);
             segmentSlots[jobIndex] = result.tracks.flatMap((tr, ti) =>
               (tr.phases ?? []).map((ph, pi) => [
                 job.videoName,
                 job.microtubule,
+                job.trackId,
                 ti + 1,
+                tr.source,
+                setStatus,
                 pi + 1,
                 ph.kind,
                 ph.direction,
@@ -1241,7 +1207,10 @@ export async function exportMicrotubuleKymographs(
             rowSlots[jobIndex] = result.tracks.map((tr, ti) => [
               job.videoName,
               job.microtubule,
+              job.trackId,
               ti + 1,
+              tr.source,
+              setStatus,
               tr.netVelocityUmPerSec,
               tr.netVelocityPxPerFrame,
               tr.snr,

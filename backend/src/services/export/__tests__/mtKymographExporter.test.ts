@@ -43,6 +43,7 @@ import {
   exportMicrotubuleKymographs,
   pickSourceChannels,
 } from '../mtKymographExporter';
+import { exportSetStatus } from '../mtKymographColumns';
 import { prisma } from '../../../db/prismaClient';
 import {
   buildKymographBatch,
@@ -238,6 +239,9 @@ function kymoResult(tracks: number, seed: number): unknown {
     filteredTrackCount: 0,
     overlayPngBase64: 'b3Y=',
     tracks: Array.from({ length: tracks }, (_, t) => ({
+      id: `a${t + 1}`,
+      source: 'auto',
+      phases: [],
       points: [[0, 0]],
       netVelocityPxPerFrame: seed + t,
       netVelocityUmPerSec: seed + t,
@@ -532,10 +536,10 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     wb.getWorksheet('g')?.eachRow((row, i) => {
       if (i > 1) {
         const values = row.values as unknown[];
-        rows.push([String(values[2]), Number(values[5])]);
+        rows.push([String(values[2]), Number(values[8])]);
       }
     });
-    // Column 5 is net_velocity_px_frame = the seed, i.e. 10x the MT number.
+    // Column 8 is net_velocity_px_frame = the seed, i.e. 10x the MT number.
     expect(rows).toEqual([
       ['p1', 10],
       ['p2', 20],
@@ -1478,5 +1482,184 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       expect(said().filter(m => m.includes('Container A') && m.includes('db gone'))).toHaveLength(1);
       expect(dispatchedInputs().map(i => i.polylineId)).toEqual(['p1']);
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Workbook columns: every row says which MT, which track of the editor,
+  // where its trajectory came from and whether a person saved it.
+  // -------------------------------------------------------------------------
+  describe('workbook columns', () => {
+    const G = [{ name: 'g', type: 'fluorescent' }];
+    type Ws = import('exceljs').Worksheet;
+    const readWorkbook = async () => {
+      type ExcelJsDefault = typeof import('exceljs');
+      const ExcelJS = (
+        (await import('exceljs')) as unknown as { default: ExcelJsDefault }
+      ).default;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.readFile(path.join(outDir, 'kymographs/velocity_metrics.xlsx'));
+      return wb;
+    };
+    const headerOf = (ws: Ws | undefined): unknown[] =>
+      (ws!.getRow(1).values as unknown[]).slice(1);
+    /** Each data row's six identity cells; exceljs reads an empty cell as a
+     *  hole, so holes become null. */
+    const identityRows = (ws: Ws | undefined): unknown[][] => {
+      const out: unknown[][] = [];
+      ws!.eachRow((row, i) => {
+        if (i > 1) {
+          out.push(Array.from((row.values as unknown[]).slice(1, 7), v => v ?? null));
+        }
+      });
+      return out;
+    };
+    const phase = (startFrame: number, endFrame: number) => ({
+      kind: 'run',
+      direction: 1,
+      startFrame,
+      endFrame,
+      durationS: 1,
+      velocityPxPerFrame: 1,
+      velocityUmPerSec: 1,
+      displacementUm: 1,
+      intensitySignal: 1,
+      intensityBackground: 1,
+      intensityMinusBackground: 1,
+    });
+    /** A result whose trajectories have these sources (and these phases). */
+    const resultWith = (
+      tracks: Array<{ source: string; phases?: unknown[] }>
+    ): unknown => {
+      const base = kymoResult(tracks.length, 1) as { tracks: object[] };
+      return {
+        ...base,
+        tracks: base.tracks.map((t, i) => ({
+          ...t,
+          source: tracks[i].source,
+          phases: tracks[i].phases ?? [],
+        })),
+      };
+    };
+    const savedSet = (trackId: string, status: string) => ({
+      id: `set-${trackId}`,
+      trackId,
+      channel: 'g',
+      status,
+      trajectories: [],
+    });
+    const oneTrackedVideo = (labels: string[], sets: unknown[] = []) => {
+      mockDb([{ id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockTrackIndex.mockResolvedValue(trackedIndex('vidT', 3, labels));
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: sets as never,
+      }));
+    };
+
+    it('writes the contract column order in both sheets', async () => {
+      oneTrackedVideo(['T1']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto', phases: [phase(0, 2)] }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      expect(headerOf(wb.getWorksheet('g'))).toEqual([
+        'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
+        'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
+        'total_run_time_s', 'intensity_signal', 'intensity_background',
+        'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
+        'frame_interval_ms',
+      ]);
+      expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
+        'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
+        'segment', 'kind', 'direction', 'start_frame', 'end_frame', 'run_time_s',
+        'run_length_um', 'velocity_um_s', 'velocity_px_frame', 'intensity_signal',
+        'intensity_background', 'intensity_minus_background', 'pixel_size_um',
+        'frame_interval_ms',
+      ]);
+    });
+
+    it('identifies every row by label, trackId, source and set status', async () => {
+      oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'needs_review')]);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result:
+            i.trackId === 't1'
+              ? resultWith([{ source: 'edited' }, { source: 'manual' }])
+              : resultWith([{ source: 'auto' }]),
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+        ['A', 'T1', 't0', 1, 'auto', 'auto'],
+        ['A', 'kinesin', 't1', 1, 'edited', 'needs_review'],
+        ['A', 'kinesin', 't1', 2, 'manual', 'needs_review'],
+      ]);
+    });
+
+    it('marks a saved set with status ok as saved', async () => {
+      oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'ok')]);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result: resultWith([{ source: i.trackId === 't1' ? 'manual' : 'auto' }]),
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+        ['A', 'T1', 't0', 1, 'auto', 'auto'],
+        ['A', 'kinesin', 't1', 1, 'manual', 'saved'],
+      ]);
+    });
+
+    it('leaves trackId empty and calls an untracked video auto', async () => {
+      mockDb([{ id: 'vidU', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto' }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+        ['A', 'p1', null, 1, 'auto', 'auto'],
+      ]);
+    });
+
+    it('copies phase frames as given (the service maps rows to frames)', async () => {
+      oneTrackedVideo(['T1']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto', phases: [phase(5, 9)] }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const ws = (await readWorkbook()).getWorksheet('g segments');
+      const header = headerOf(ws);
+      const cells = ws!.getRow(2).values as unknown[];
+      expect(cells[header.indexOf('start_frame') + 1]).toBe(5);
+      expect(cells[header.indexOf('end_frame') + 1]).toBe(9);
+      expect(Array.from(cells.slice(1, 8), v => v ?? null)).toEqual([
+        'A', 'T1', 't0', 1, 'auto', 'auto', 1,
+      ]);
+    });
+  });
+});
+
+describe('exportSetStatus', () => {
+  it('names no set auto, an ok set saved and a set to review needs_review', () => {
+    expect(
+      [null, { status: 'ok' }, { status: 'needs_review' }].map(s =>
+        exportSetStatus(s as never)
+      )
+    ).toEqual(['auto', 'saved', 'needs_review']);
+  });
+
+  it('refuses an orphaned set, which is never exported', () => {
+    expect(() => exportSetStatus({ status: 'orphaned' } as never)).toThrow();
   });
 });
