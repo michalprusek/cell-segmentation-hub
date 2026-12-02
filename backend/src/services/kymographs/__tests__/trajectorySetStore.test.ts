@@ -291,13 +291,14 @@ describe('loadReconciledSets', () => {
     async status => {
       statuses = ['segmented', status];
       const idx = index([{ trackId: 'T2', ordinal: 1, present: hashes('z') }]);
-      db.findMany.mockResolvedValueOnce([row({ id: 's1', trackId: 'T_old' })]);
+      // Every read answers, so a wrong write fails on the assertions below.
+      db.findMany.mockResolvedValue([row({ id: 's1', trackId: 'T_old' })]);
 
       const { sets } = await loadReconciledSets('c1', idx);
 
-      expect(db.count).toHaveBeenCalledTimes(1);
       expect(db.updateMany).not.toHaveBeenCalled();
       expect(orphanWarnings()).toEqual([]);
+      expect(db.count).toHaveBeenCalledTimes(1);
       // Nothing was written, so nothing is read again.
       expect(db.findMany).toHaveBeenCalledTimes(1);
       expect(sets).toEqual([
@@ -309,7 +310,7 @@ describe('loadReconciledSets', () => {
   it('no orphan write on an index without tracks', async () => {
     // Every frame is final, but the tracker has not written its ids back yet.
     statuses = ['segmented', 'segmented', 'segmented'];
-    db.findMany.mockResolvedValueOnce([row({ id: 's1', trackId: 'T_old' })]);
+    db.findMany.mockResolvedValue([row({ id: 's1', trackId: 'T_old' })]);
 
     const { sets } = await loadReconciledSets('c1', index([]));
 
