@@ -444,7 +444,7 @@ export async function containerStamp(
 }
 
 /** The cached index of the container, if it is the one this stamp describes. */
-async function cachedTrackIndex(
+export async function cachedTrackIndex(
   containerId: string,
   stamp: string
 ): Promise<TrackIndex | null> {

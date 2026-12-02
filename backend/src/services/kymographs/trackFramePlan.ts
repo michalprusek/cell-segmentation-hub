@@ -12,6 +12,7 @@ import {
 } from './kymographContext';
 import {
   buildTrackIndexFromContext,
+  cachedTrackIndex,
   cacheTrackIndex,
   canonicalPolylineHash,
   containerStamp,
@@ -118,8 +119,18 @@ export async function getTrackFramePlan(
   }
 
   const context = await loadKymographContainerContext(containerId);
-  // The scan is paid for: whoever asks for the index next does not repeat it.
-  await cacheTrackIndex(buildTrackIndexFromContext(context, stamp));
+  // Index the same scan, so that whoever asks for the index next does not
+  // load the polygons again, but only when Redis lacks the index of this
+  // stamp: the render path asks for the index just before the plan, and the
+  // index costs more than the plan. Measured 2026-12-01 on 300 frames x 60
+  // tracks x 40 points: parse + plan 217-241 ms, the index on the parsed
+  // context 248-302 ms, both on the event loop. Rebuilt every time, it made a
+  // cold plan after `getTrackIndex` take 816-873 ms (database included) and
+  // rewrite the same 538 KB entry; with this check, one GET of 2-9 ms, it
+  // takes 537-584 ms and writes nothing.
+  if (!(await cachedTrackIndex(containerId, stamp))) {
+    await cacheTrackIndex(buildTrackIndexFromContext(context, stamp));
+  }
 
   const plan = buildTrackFramePlan(context, trackId, stamp);
   plans.delete(key);

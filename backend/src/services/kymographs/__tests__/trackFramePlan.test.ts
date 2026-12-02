@@ -42,6 +42,7 @@ import {
   buildTrackIndexFromContext,
   canonicalPolylineHash,
   containerStamp,
+  getTrackIndex,
   peekTrackIndex,
   rowHashesFor,
   seedColumns,
@@ -419,6 +420,30 @@ describe('getTrackFramePlan', () => {
     ]);
     expect(await peekTrackIndex('c1')).toEqual(index);
     expect(contextLoads()).toBe(1);
+  });
+
+  it('leaves alone the index Redis holds for this stamp', async () => {
+    const index = await getTrackIndex('c1');
+    cache.set.mockClear();
+    await getTrackFramePlan('c1', 'tA');
+    await getTrackFramePlan('c1', 'tB');
+    expect(cache.set).not.toHaveBeenCalled();
+    expect(await peekTrackIndex('c1')).toEqual(index);
+    expect(contextLoads()).toBe(3);
+  });
+
+  it('replaces a cached index of an older stamp', async () => {
+    const old = buildTrackIndexFromContext(ctx(fixtureRows()), 'old');
+    cache.store.set('kymograph-index:c1', old);
+    await getTrackFramePlan('c1', 'tA');
+    const { stamp } = await containerStamp('c1');
+    expect(cache.set.mock.calls).toEqual([
+      [
+        'c1',
+        buildTrackIndexFromContext(ctx(fixtureRows()), stamp),
+        { namespace: 'kymograph-index', ttl: 1800 },
+      ],
+    ]);
   });
 
   it('writes nothing to Redis on a hit', async () => {
