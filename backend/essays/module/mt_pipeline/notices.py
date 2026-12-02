@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
 
-# The order is the documentation's N1..N11; the backend and the frontend keep the same list.
+# The order is fixed: new codes are appended, and the backend and frontend lists must match it.
 NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated",
                                  "saturated", "noMicrotubules", "sharpnessVaries", "layoutRefused",
                                  "mainChannel", "incompleteWell", "flatNotApplied")

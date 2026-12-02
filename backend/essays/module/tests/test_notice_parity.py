@@ -23,7 +23,7 @@ from mt_pipeline.notices import NOTICE_CODES, Notice, json_line, notice_line  # 
 UNMEASURED = Notice("unmeasured", "warn", {"channel": "TIRF 488 µ", "by": "rule"})
 
 
-def test_codes_are_n1_to_n11_in_order():
+def test_codes_are_the_fixed_list_in_order():
     assert NOTICE_CODES == ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated", "saturated",
                             "noMicrotubules", "sharpnessVaries", "layoutRefused", "mainChannel",
                             "incompleteWell", "flatNotApplied")
