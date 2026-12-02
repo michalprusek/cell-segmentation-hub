@@ -45,8 +45,9 @@ const EssaysDropzone: React.FC<EssaysDropzoneProps> = ({
       return;
     }
     if (nd2.length > ESSAYS_MAX_FILES) {
-      // The server refuses the whole upload past this count, and only after
-      // every byte has been sent; say so now, with both numbers.
+      // The server refuses the whole upload past this count, but only once
+      // the files before the extra one have been sent; say so now, with both
+      // numbers.
       toast.error(
         t('automatedEssays.tooManyFiles', {
           count: nd2.length,

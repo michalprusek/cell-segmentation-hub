@@ -797,8 +797,8 @@ export class EssaysService {
   /**
    * Whether the worker still has this job. Its /status answers from memory, so
    * a restarted worker says 'unknown' about a job it lost. No answer within
-   * the timeout counts as not held: a worker that cannot answer cannot be
-   * running anything we will hear about either.
+   * the timeout counts as not held, so an unreachable worker gets the same
+   * verdict as before the watchdog asked.
    */
   private async workerStillHolds(jobId: string): Promise<boolean> {
     try {
