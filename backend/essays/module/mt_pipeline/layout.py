@@ -30,6 +30,7 @@ import datetime
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Iterator, Literal, Mapping, Sequence
@@ -44,7 +45,7 @@ Role = Literal["trace", "measure", "solution"]
 Choice = Literal["trace", "measure", "solution", "skip"]
 Light = Literal["irm", "laser"]
 Q1Reason = Literal["unknown", "two_roles", "conflict_config", "conflict_light",
-                   "conflict_wavelength", "two_trace", "no_trace"]
+                   "conflict_wavelength", "two_trace", "no_trace", "twice_in_file"]
 WellKind = Literal["sample", "dye_high", "dye_low", "blank", "dark", "skip"]
 
 #: Laser lines a channel name may carry. A three-digit number that is not one of
@@ -344,6 +345,10 @@ QUESTION_KINDS = ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6")
 ANSWER_BY = ("user", "memory", "rule", "default")
 #: Q1's options, in the order the screen offers them.
 Q1_OPTIONS: "tuple[str, ...]" = ("trace", "measure", "solution", "skip")
+#: The Q1 reason of a channel one file records twice under the same name and
+#: configuration. Its pixels are found by name, so whatever role it took, one
+#: of the two would be read for both; leaving it out is the only answer.
+TWICE_IN_FILE = "twice_in_file"
 
 
 @dataclass(frozen=True)
@@ -597,11 +602,13 @@ def _rule_channels(headers: "Sequence[FileHeader]",
         groups.setdefault(counted_as[_identity(c)], []).append((h, c))
     keys = _assign_keys(list(groups))
     keys.update({recorded: keys[ident] for recorded, ident in counted_as.items()})
+    twice = {key for h in headers if h.error is None
+             for key, n in Counter(keys[_identity(c)] for c in h.channels).items() if n > 1}
     channels = []
     for ident, found in groups.items():
         verdicts = [classify_channel(c.name, c.config, c.light, c.excitation_nm) for _h, c in found]
         first = next((i for i, (_r, why) in enumerate(verdicts) if why != "ok"), 0)
-        role, reason = verdicts[first]
+        role, reason = verdicts[first] if keys[ident] not in twice else (None, TWICE_IN_FILE)
         rep = found[first][1]
         channels.append(LayoutChannel(
             key=keys[ident], name=ident[0], config=ident[1], wavelength=wavelength_nm(ident[0]),
@@ -742,7 +749,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
 
     q1 = [Question("Q1", k, {"name": by_key[k].name, "config": by_key[k].config, "light": by_key[k].light,
                              "excitationNm": by_key[k].excitation_nm, "reason": reasons[k]},
-                   Q1_OPTIONS, True)
+                   ("skip",) if reasons[k] == TWICE_IN_FILE else Q1_OPTIONS, True)
           for k in sorted(roles) if roles[k] is None]
     measure = [by_key[k] for k in sorted(roles) if roles[k] == "measure"]
     solutions = [by_key[k] for k in sorted(roles) if roles[k] == "solution"]
@@ -886,10 +893,13 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
         raise LayoutError("no file could be read: "
                           + ("; ".join(f"{h.path}: {h.error}" for h in layout.files) or "the folder is empty"))
     base, keys = _rule_channels(layout.files)
-    known = {c.key for c in base}
+    known = {c.key: c for c in base}
     for (q, target), a in given.items():
         if q == "Q1" and (target not in known or a.value not in Q1_OPTIONS):
             raise PlanError(f"Q1 {target}: {a.value!r} is not a role of a channel of this folder")
+        if q == "Q1" and known[target].reason == TWICE_IN_FILE and a.value != "skip":
+            raise PlanError(f"Q1 {target}: {known[target].name} is recorded twice in one file, "
+                            "so the run cannot tell its recordings apart; it can only be left out")
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")

@@ -414,6 +414,40 @@ def test_a_channel_in_two_files_of_one_recording_counts_with_and_without_its_con
     assert "IRM is in 2 files" in w.problem
 
 
+@pytest.mark.parametrize("names,key", [
+    (["IRM", "TIRF 488", "TIRF 640", "TIRF 640"], "TIRF_640"),
+    (["IRM", "IRM", "TIRF 488"], "IRM"),
+    (["IRM", "TIRF 488", "TIRF 488", "488 InSol"], "TIRF_488"),
+    (["IRM", "TIRF 488", "488 InSol", "488 InSol"], "488_InSol")])
+def test_a_channel_recorded_twice_in_one_file_is_asked_about(names, key):
+    # Read by key, one of the two would never be read and the other would be
+    # read in its place; which one depended on the order inside the file.
+    for order in (names, names[::-1]):
+        lay = layout.resolve([fakes.fh("WellD04_a.nd2", order), fakes.fh("WellD05_a.nd2", names)])
+        (q,) = [q for q in lay.questions if q.target == key]
+        assert (q.q, q.params["reason"], q.options) == ("Q1", "twice_in_file", ("skip",))
+        with pytest.raises(layout.OpenQuestions):
+            layout.headless_plan(lay, on_question="default")
+
+
+def test_with_and_without_its_configuration_in_one_file_is_twice_in_one_file():
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "IRM", "TIRF 488"], configs=["IRM", "", None])])
+    assert {q.target: q.params["reason"] for q in lay.questions}["IRM"] == "twice_in_file"
+
+
+def test_a_channel_recorded_twice_in_one_file_can_only_be_left_out():
+    from mt_pipeline.plan import PlanError, unused_channels
+
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "TIRF 640", "TIRF 640"])])
+    for value in ("measure", "solution", "trace"):
+        with pytest.raises((PlanError, layout.LayoutError)):
+            layout.headless_plan(lay, on_question="default", answers=[layout.Answer("Q1", "TIRF_640", value, "user")])
+    p = layout.headless_plan(lay, on_question="default", answers=[layout.Answer("Q1", "TIRF_640", "skip", "user")])
+    assert unused_channels(p) == [{"channel": "TIRF 640", "by": "user"}]
+    (w,) = nd2_io.build_wells(lay, p, Path("/data"))
+    assert (w.problem, sorted(k for k, _p, _i in w.channels)) == (None, ["IRM", "TIRF_488"])
+
+
 def test_key_collision_is_ordered_by_name_and_config():
     hs = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF_488", "488 InSol"], configs=["IRM", "TIRF_488R", "488 InSol"]),
           fakes.fh("WellD05_a.nd2", ["IRM", "TIRF 488", "488 InSol"])]
