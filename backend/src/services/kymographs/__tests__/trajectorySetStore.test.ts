@@ -696,6 +696,8 @@ describe('saveSet', () => {
   ])(
     'create against changed geometry -> 409, create not called (%s)',
     async (_label, expectedGeometryHash) => {
+      // A create would succeed, so only the comparison can refuse it.
+      db.create.mockResolvedValue(row({ id: 's9', trackId: 'T2', version: 1 }));
       const error = await rejection(
         saveSet(saveInput({ expectedGeometryHash }))
       );
