@@ -21,6 +21,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 from __future__ import annotations
 
 import csv
+import itertools
 import sys
 import types
 from pathlib import Path
@@ -56,15 +57,23 @@ class FakeND2:
                  stage=FIELDS, extra_axis=None, time_outer=False,
                  loop_indices=None):
         self.channel_names = list(channels)
-        # None: the file has no stage loop at all.
-        self._stage = None if stage is None else list(stage)[:positions]
         self._positions, self._frames = positions, frames
         # Time-outer: every position at t, then every position at t + 1.
         self._time_outer = time_outer and frames > 1
         self._loop_indices = loop_indices
-        loops = (["T", "P"] if self._time_outer
-                 else ["P"] + (["T"] if frames > 1 else []))
-        self._axes = (loops + (["C"] if len(channels) > 1 else [])
+        # The file's loops, outermost first. Only a count above one makes a
+        # loop: none of the 70 single-position real files has an XYPosLoop,
+        # so nd2 gives them no "P" axis and no "P" key in loop_indices.
+        counts = {"P": positions, "T": frames}
+        self._loops = [(a, counts[a]) for a in
+                       (["T", "P"] if self._time_outer else ["P", "T"])
+                       if counts[a] > 1]
+        # None: the file records no stage positions (a single-position file
+        # has no stage loop to record them in).
+        self._stage = (None if stage is None or positions == 1
+                       else list(stage)[:positions])
+        self._axes = ([a for a, _n in self._loops]
+                      + (["C"] if len(channels) > 1 else [])
                       + ([extra_axis] if extra_axis else []) + ["Y", "X"])
         shape = {"P": positions, "T": frames, "C": len(channels),
                  "Y": size, "X": size, extra_axis: 3}
@@ -115,16 +124,13 @@ class FakeND2:
 
     @property
     def loop_indices(self):
-        """``(P, T)`` of each frame in sequence order, keyed as nd2 keys them."""
+        """Each frame's loop indices in sequence order, built as nd2 0.12.0
+        builds them: a product over the file's loops, keyed by those alone."""
         if self._loop_indices is not None:
             return self._loop_indices
-        if self._time_outer:
-            return tuple({"T": t, "P": p} for t in range(self._frames)
-                         for p in range(self._positions))
-        if self._frames > 1:
-            return tuple({"P": p, "T": t} for p in range(self._positions)
-                         for t in range(self._frames))
-        return tuple({"P": p} for p in range(self._positions))
+        axes = [a for a, _n in self._loops]
+        return tuple(dict(zip(axes, index)) for index in
+                     itertools.product(*(range(n) for _a, n in self._loops)))
 
     def frame_metadata(self, index):
         if self._time_outer:
@@ -329,6 +335,20 @@ def test_loops_that_do_not_match_the_frames_give_blank_times(folder):
     five = tuple({"P": p, "T": t} for p in range(5) for t in range(5))
     (well,) = group_wells(_split_well(folder, tirf={"loop_indices": five}))
     assert next(iter_positions(well)).tirf_times_s == (None,) * 5
+
+
+def test_a_single_position_recording_keeps_its_frame_times(folder):
+    """70 of 73 real files hold one position and no stage loop, so nd2 keys
+    their frames by the time point alone."""
+    fake = FakeND2([IRM, SOL, TIRF], base=1000, positions=1, frames=5)
+    path = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", fake)
+    assert "P" not in fake.sizes and {tuple(li) for li in fake.loop_indices} == {("T",)}
+
+    (position,) = iter_positions(path)
+
+    assert position.tirf_times_s == (0.0, 0.2, 0.4, 0.6, 0.8)
+    assert [int(f.flat[0]) for f in position.tirf_frames] == [
+        _value(21_000, 0, t) for t in range(5)]
 
 
 def test_a_single_tirf_frame_is_one_frame_and_no_stack(folder):
