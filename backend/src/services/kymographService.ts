@@ -111,7 +111,7 @@ const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
  *  before that date are not comparable with later ones. 5 is also
  *  `mt_measure`'s own `thickness_px` default, so at these settings a
  *  trajectory and a microtubule are measured by the identical geometry. */
-const DEFAULT_INTENSITY_WIDTH = 5;
+export const DEFAULT_INTENSITY_WIDTH = 5;
 
 /** How the samples across `lineWidth` collapse to one column value. Mirrors the
  *  ML `KymographRequest.line_reduce`. */
