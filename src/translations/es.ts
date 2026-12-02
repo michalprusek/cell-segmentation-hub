@@ -3082,25 +3082,15 @@ export default {
     kymograph: {
       title: 'Kimógrafo',
       sourceChannel: 'Canal de origen',
-      tracked: '🔗 Seguido entre fotogramas',
-      untracked: '⚠ Línea estática (sin seguimiento)',
       computing: 'Calculando kimógrafo…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Mostrar kimógrafo',
       axisTime: 'Tiempo (frames)',
       axisAlong: 'A lo largo del microtúbulo (px) →',
       zoomIn: 'Acercar',
       zoomOut: 'Alejar',
       fit: 'Ajustar a la vista',
-      zoomHint: 'arrastra para desplazar · rueda para zoom',
       empty: 'No se pudo calcular el kimograma.',
-      velocityAnalysis: 'Análisis de velocidad',
-      velocityHint:
-        'Detecta partículas en movimiento y sus velocidades. Vuelve a leer todos los fotogramas, por lo que aproximadamente duplica la espera.',
-      velocityIdle:
-        'El análisis de velocidad está desactivado — el kimograma se carga más rápido sin él.',
-      analyseVelocities: 'Analizar velocidades',
       velocityComputing: 'Analizando velocidades…',
       widthLabel: 'Ancho de intensidad',
       widthHint:

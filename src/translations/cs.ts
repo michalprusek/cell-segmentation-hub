@@ -3042,25 +3042,15 @@ export default {
     kymograph: {
       title: 'Kymograf',
       sourceChannel: 'Zdrojový kanál',
-      tracked: '🔗 Sledováno napříč snímky',
-      untracked: '⚠ Statická čára (bez sledování)',
       computing: 'Počítám kymograf…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Zobrazit kymograf',
       axisTime: 'Čas (snímky)',
       axisAlong: 'Podél mikrotubule (px) →',
       zoomIn: 'Přiblížit',
       zoomOut: 'Oddálit',
       fit: 'Přizpůsobit',
-      zoomHint: 'táhni pro posun · kolečko pro zoom',
       empty: 'Kymograf nelze spočítat.',
-      velocityAnalysis: 'Analýza rychlosti',
-      velocityHint:
-        'Najde pohybující se částice a jejich rychlosti. Znovu čte každý snímek, takže čekání zhruba zdvojnásobí.',
-      velocityIdle:
-        'Analýza rychlosti je vypnutá — bez ní se kymograf načte rychleji.',
-      analyseVelocities: 'Spustit analýzu rychlosti',
       velocityComputing: 'Analyzuji rychlosti…',
       widthLabel: 'Šířka intenzity',
       widthHint:

@@ -1551,7 +1551,7 @@ const SegmentationEditor = () => {
 
   // Lift video-frames state to editor scope so the header (Play
   // button + scrubber) and the still-mounted VideoModeOverlay
-  // (kymograph modal + key bindings) read from the same source.
+  // (key bindings) read from the same source.
   // useVideoFrames(null) short-circuits internally via `enabled: !!id`.
   const video = useVideoFrames(videoContainerId);
   // A container is in video / multi-channel mode when it has more than one

@@ -2,7 +2,7 @@ import { pickDefaultSegmentationChannel } from '@/lib/segmentationChannelDefault
 import React from 'react';
 import { generateSafePolygonKey } from '@/lib/polygonIdUtils';
 import { ensureBrowserCompatibleUrl } from '@/lib/tiffUtils';
-import { isMicrotubuleProject } from '@/types';
+import { isMicrotubuleProject, type ProjectType } from '@/types';
 import { isUnassignedNeurite } from '../utils/somaAssignmentColor';
 import { resolveMtColor } from '../utils/instanceColors';
 
@@ -90,7 +90,7 @@ export interface SegmentationEditorLayoutProps {
   user: { id?: string } | null | undefined;
   projectId: string | undefined;
   imageId: string | undefined;
-  projectType: React.ComponentProps<typeof VideoModeOverlay>['projectType'];
+  projectType: ProjectType | undefined;
   project: { name?: string } | null | undefined;
   selectedImage: {
     id: string;
@@ -405,15 +405,11 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
 
         {videoContainerId && (
           <VideoModeOverlay
-            videoContainerId={videoContainerId}
-            projectType={projectType}
             // The editor's single useVideoFrames instance, so the keyboard
             // controls drive the same (buffer-gated) playback the header does.
             frameIndex={video.frameIndex}
-            kymographFrameIndex={video.currentFrame?.frameIndex}
             step={video.step}
             toggle={video.toggle}
-            channels={video.container?.channels ?? null}
           />
         )}
 

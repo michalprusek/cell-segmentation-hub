@@ -3103,25 +3103,15 @@ export default {
     kymograph: {
       title: 'Kymograph',
       sourceChannel: 'Quellkanal',
-      tracked: '🔗 Über Frames hinweg verfolgt',
-      untracked: '⚠ Statische Linie (keine Verfolgung)',
       computing: 'Kymograph wird berechnet…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Kymograph anzeigen',
       axisTime: 'Zeit (Frames)',
       axisAlong: 'Entlang Mikrotubulus (px) →',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
       fit: 'Einpassen',
-      zoomHint: 'ziehen zum Verschieben · Rad zum Zoomen',
       empty: 'Kymograph konnte nicht berechnet werden.',
-      velocityAnalysis: 'Geschwindigkeitsanalyse',
-      velocityHint:
-        'Findet bewegte Partikel und ihre Geschwindigkeiten. Dabei wird jedes Einzelbild erneut gelesen, was die Wartezeit etwa verdoppelt.',
-      velocityIdle:
-        'Die Geschwindigkeitsanalyse ist aus — ohne sie lädt das Kymograph schneller.',
-      analyseVelocities: 'Geschwindigkeiten analysieren',
       velocityComputing: 'Geschwindigkeiten werden analysiert…',
       widthLabel: 'Intensitätsbreite',
       widthHint:
