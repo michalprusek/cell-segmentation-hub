@@ -270,6 +270,10 @@ describe('planStorageGc — derived data', () => {
     await put(`${k}/${C}/GFP/track_a.0123456789abcdef.png`);
     await put(`${k}/${C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`);
     await put(`${k}/${C}/GFP/.track_b.0123456789abcdef.png.ffff0000.tmp`, NOW - 5 * 60_000);
+    // Old, but each has only one half of the `.*.tmp` shape: neither is a
+    // write the render job left behind.
+    await put(`${k}/${C}/GFP/.keep`);
+    await put(`${k}/${C}/GFP/x.tmp`);
     await put(`${k}/${DEAD_C}/GFP/track_a.0123456789abcdef.png`);
     // Goes with its directory: planned again on its own, its bytes would be
     // counted twice.
