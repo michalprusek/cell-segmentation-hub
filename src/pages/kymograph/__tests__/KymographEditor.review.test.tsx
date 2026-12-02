@@ -119,6 +119,7 @@ const URL_A = '/kymographs/p1/c1?track=track_A&channel=GFP';
 const URL_B = '/kymographs/p1/c1?track=track_B&channel=GFP';
 const CONFLICT_TITLE = 'Someone else changed these trajectories';
 const EXISTS_TITLE = 'This microtubule already has saved trajectories';
+const ORPHAN_CONFLICT_TITLE = 'These orphaned trajectories have changed';
 const BANNER =
   'Frames changed since these trajectories were saved: 2. Check them, then Accept. Saving also marks them as checked.';
 const PENDING =
@@ -775,6 +776,45 @@ describe('KymographEditor: orphaned edits', () => {
     await pause(50);
     expect(renders('saved', 'track_A')).toHaveLength(savedBefore);
     expect(screen.getByTestId('draft')).toBeInTheDocument();
+  });
+
+  // The conflict concerns the orphan, not the kymograph open: the dialog must
+  // not say that the open kymograph changed, and its Reload must not throw
+  // the open kymograph's unsaved changes away.
+  it('a delete that finds the orphan changed asks about the orphans, and its Reload keeps the open kymograph', async () => {
+    listWith({ orphans: [ORPHAN] });
+    vi.mocked(deleteKymographSetById).mockRejectedValueOnce(
+      new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
+        currentVersion: 3,
+        set: null,
+      })
+    );
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    const listsAtStart = lists();
+    fireEvent.click(orphanDeleteButton());
+    await confirmWith('Delete');
+    expect(await screen.findByText(ORPHAN_CONFLICT_TITLE)).toBeInTheDocument();
+    expect(
+      screen.getByText(enT('kymographEditor.conflict.orphanBody'))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    // The failure itself has the list read again.
+    await waitFor(() => expect(lists()).toBe(listsAtStart + 1));
+    await pause(50);
+
+    const savedBefore = renders('saved', 'track_A').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() =>
+      expect(screen.queryByText(ORPHAN_CONFLICT_TITLE)).toBeNull()
+    );
+    await waitFor(() => expect(lists()).toBe(listsAtStart + 2));
+    await pause(50);
+    expect(renders('saved', 'track_A')).toHaveLength(savedBefore);
+    expect(row(J2.id)).toBeNull();
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Unsaved changes');
   });
 
   it('the shortcuts are off while the orphan delete confirm is open', async () => {

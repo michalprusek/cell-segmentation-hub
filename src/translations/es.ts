@@ -3314,6 +3314,9 @@ export default {
       existsTitle: 'Este microtúbulo ya tiene trayectorias guardadas',
       existsBody:
         'Asocie las trayectorias huérfanas a un microtúbulo que no tenga ninguna en este canal, o elimine primero uno de los conjuntos.',
+      orphanTitle: 'Estas trayectorias huérfanas han cambiado',
+      orphanBody:
+        'Alguien las cambió o eliminó después de que esta página las listara, o volvieron a su microtúbulo. Vuelva a cargar la lista para verlas como están ahora; el kimógrafo abierto aquí conserva sus cambios.',
     },
     shortcuts: {
       categories: {

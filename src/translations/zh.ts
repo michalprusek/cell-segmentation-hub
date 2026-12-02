@@ -3107,6 +3107,9 @@ export default {
       existsTitle: '此微管已有保存的轨迹',
       existsBody:
         '请将孤立的轨迹关联到在此通道上没有轨迹的微管，或先删除其中一组。',
+      orphanTitle: '这些孤立的轨迹已更改',
+      orphanBody:
+        '在此页面列出它们之后，有人更改或删除了它们，或者它们已回到其微管。重新加载列表以查看其当前状态；此处打开的时空图会保留其更改。',
     },
     shortcuts: {
       categories: {

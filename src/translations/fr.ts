@@ -3330,6 +3330,9 @@ export default {
       existsTitle: 'Ce microtubule a déjà des trajectoires enregistrées',
       existsBody:
         'Rattachez les trajectoires orphelines à un microtubule qui n’en a aucune sur ce canal, ou supprimez d’abord l’un des ensembles.',
+      orphanTitle: 'Ces trajectoires orphelines ont changé',
+      orphanBody:
+        'Quelqu’un les a modifiées ou supprimées après que cette page les a listées, ou elles ont retrouvé leur microtubule. Rechargez la liste pour les voir telles qu’elles sont maintenant ; le kymographe ouvert ici conserve ses modifications.',
     },
     shortcuts: {
       categories: {

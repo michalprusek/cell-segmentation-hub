@@ -3275,6 +3275,9 @@ export default {
       existsTitle: 'Tento mikrotubulus už má uložené trajektorie',
       existsBody:
         'Připojte osiřelé trajektorie k mikrotubulu, který na tomto kanálu žádné nemá, nebo nejprve jednu ze sad smažte.',
+      orphanTitle: 'Tyto osiřelé trajektorie se změnily',
+      orphanBody:
+        'Někdo je po načtení tohoto seznamu změnil nebo smazal, nebo se vrátily ke svému mikrotubulu. Načtěte seznam znovu, abyste je viděli v aktuální podobě; kymograf otevřený zde si své změny ponechá.',
     },
     shortcuts: {
       categories: {

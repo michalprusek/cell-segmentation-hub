@@ -104,7 +104,9 @@ interface Loaded {
 }
 
 interface Conflict {
-  kind: 'version' | 'geometry' | 'exists';
+  /** `'orphan'`: the delete of an orphan met a newer version of it. It is
+   *  about the list, not about the working set on screen. */
+  kind: 'version' | 'geometry' | 'exists' | 'orphan';
   /** The nonce before Reload was pressed; Keep editing goes back to it. */
   previousNonce: number | null;
 }
@@ -341,7 +343,7 @@ export default function KymographEditor() {
     error: unknown,
     stillHere: () => boolean,
     keys: SetKeys,
-    isCreate = false
+    { isCreate = false, orphan = false } = {}
   ) => {
     invalidateKymographSet(qc, keys);
     const code = (error as { response?: { data?: { code?: string } } } | null)
@@ -355,8 +357,9 @@ export default function KymographEditor() {
     } else if (error instanceof KymographSetConflictError) {
       guardRef.current?.dismiss(); // the reload dialog takes over from the leave prompt
       setConflict({
-        kind:
-          error.code === KYMO_ERROR_CODES.setExists
+        kind: orphan
+          ? 'orphan'
+          : error.code === KYMO_ERROR_CODES.setExists
             ? 'exists'
             : isCreate && error.details.currentVersion === null
               ? 'geometry'
@@ -403,7 +406,7 @@ export default function KymographEditor() {
       }
       return sent.seq;
     } catch (error) {
-      reportMutationError(error, stillHere, keys, isCreate);
+      reportMutationError(error, stillHere, keys, { isCreate });
       return null;
     }
   };
@@ -630,8 +633,12 @@ export default function KymographEditor() {
   const onConflictReload = () => {
     if (!conflict) return;
     // The dialog of an attach that found a set does not say that edits are
-    // discarded: with unsaved work it only reads the list again.
-    if (conflict.kind === 'exists' && hasUnsavedWork) {
+    // discarded: with unsaved work it only reads the list again. Nor does the
+    // one of an orphan, which is about the list alone.
+    if (
+      conflict.kind === 'orphan' ||
+      (conflict.kind === 'exists' && hasUnsavedWork)
+    ) {
       void qc.invalidateQueries({ queryKey: kymographKeys.tracks(videoId) });
       setConflict(null);
       return;
@@ -739,7 +746,7 @@ export default function KymographEditor() {
         await deleteKymographSetById(orphan.id, orphan.version);
         invalidateKymographSet(qc, keys);
       } catch (error) {
-        reportMutationError(error, stillHere, keys);
+        reportMutationError(error, stillHere, keys, { orphan: true });
       }
     });
   };
@@ -1204,16 +1211,20 @@ export default function KymographEditor() {
           t(
             conflict?.kind === 'exists'
               ? 'kymographEditor.conflict.existsTitle'
-              : 'kymographEditor.conflict.title'
+              : conflict?.kind === 'orphan'
+                ? 'kymographEditor.conflict.orphanTitle'
+                : 'kymographEditor.conflict.title'
           )
         )}
         body={String(
           t(
             conflict?.kind === 'exists'
               ? 'kymographEditor.conflict.existsBody'
-              : conflict?.kind === 'geometry'
-                ? 'kymographEditor.conflict.geometryBody'
-                : 'kymographEditor.conflict.body'
+              : conflict?.kind === 'orphan'
+                ? 'kymographEditor.conflict.orphanBody'
+                : conflict?.kind === 'geometry'
+                  ? 'kymographEditor.conflict.geometryBody'
+                  : 'kymographEditor.conflict.body'
           )
         )}
         reloadLabel={String(t('kymographEditor.conflict.reload'))}

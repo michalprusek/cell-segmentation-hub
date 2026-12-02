@@ -3327,6 +3327,9 @@ export default {
       existsTitle: 'This microtubule already has saved trajectories',
       existsBody:
         'Attach the orphaned trajectories to a microtubule that has none on this channel, or delete one of the sets first.',
+      orphanTitle: 'These orphaned trajectories have changed',
+      orphanBody:
+        'Someone changed or deleted them after this page listed them, or they returned to their microtubule. Reload the list to see them as they are now; the kymograph open here keeps its changes.',
     },
     shortcuts: {
       categories: {

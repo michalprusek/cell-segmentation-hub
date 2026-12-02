@@ -3339,6 +3339,9 @@ export default {
       existsTitle: 'Dieser Mikrotubulus hat bereits gespeicherte Trajektorien',
       existsBody:
         'Hängen Sie die verwaisten Trajektorien an einen Mikrotubulus an, der auf diesem Kanal keine hat, oder löschen Sie zuerst einen der Sätze.',
+      orphanTitle: 'Diese verwaisten Trajektorien haben sich geändert',
+      orphanBody:
+        'Jemand hat sie geändert oder gelöscht, nachdem diese Seite sie aufgelistet hat, oder sie sind zu ihrem Mikrotubulus zurückgekehrt. Laden Sie die Liste neu, um sie im aktuellen Zustand zu sehen; der hier geöffnete Kymograph behält seine Änderungen.',
     },
     shortcuts: {
       categories: {
