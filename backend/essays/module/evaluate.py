@@ -252,6 +252,20 @@ def build_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
+def _position_geometry(centerlines_rc, shape, *, mt_width: int, bg_margin: float):
+    """The bands and background rings of one position's centerlines.
+
+    Built once per position and handed to ``measure_frame`` for every frame and
+    every measured channel: they depend on the centerlines and the frame size
+    only. The model gives ``(row, col)``, the shared code works in ``(x, y)``.
+    """
+    from mt_pipeline.measure import mt_measure
+
+    h, w = shape
+    polylines_xy = [np.asarray(cl, dtype=np.float32)[:, ::-1] for cl in centerlines_rc]
+    return mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
+
+
 class _FlagError(ValueError):
     """A name flag that does not name exactly one channel, or names one already named."""
 
@@ -481,12 +495,16 @@ def main() -> int:
             focus_cells = focus_result_cells(pos.focus)
             tirf_frames = pos.tirf_frames
             times = pos.tirf_times_s
+            # The centerlines are the same for every frame, so are their bands.
+            geom = _position_geometry(centerlines, pos.irm.shape,
+                                      mt_width=args.mt_width,
+                                      bg_margin=args.bg_margin)
             rows: list[dict] = []
             for t, tirf in enumerate(tirf_frames):
                 frame_rows = measure_frame(tirf, centerlines,
                                            mt_width=args.mt_width,
                                            bg_margin=args.bg_margin,
-                                           px_um=pos.px_um)
+                                           px_um=pos.px_um, geometry=geom)
                 for r in frame_rows:
                     r["well_id"] = pos.well_id
                     r["position"] = pos.position

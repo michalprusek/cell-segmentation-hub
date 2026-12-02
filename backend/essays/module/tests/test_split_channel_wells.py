@@ -481,6 +481,26 @@ def test_each_position_is_segmented_once_and_measured_on_every_frame(run_evaluat
     assert run.measured == [_value(2000, p, t) for p in (0, 1) for t in range(3)]
 
 
+def test_the_band_geometry_is_built_once_per_position_for_every_frame(run_evaluate, monkeypatch):
+    """The bands depend on the centerlines only, so a time series reuses them."""
+    import evaluate
+
+    built, used = [], []
+    real = evaluate._position_geometry
+
+    def _build(centerlines, shape, **kw):
+        built.append(real(centerlines, shape, **kw))
+        return built[-1]
+
+    monkeypatch.setattr(evaluate, "_position_geometry", _build)
+    monkeypatch.setattr(mt_pipeline, "measure_frame",
+                        lambda frame, centerlines, **kw: used.append(kw["geometry"]) or [])
+    run_evaluate([_position(0, frames=3), _position(1, frames=3)])
+
+    assert len(built) == 2 and [len(g.bands) for g in built] == [2, 2]
+    assert [id(g) for g in used] == [id(built[0])] * 3 + [id(built[1])] * 3
+
+
 def test_a_microtubule_has_one_row_per_tirf_frame(run_evaluate):
     run = run_evaluate([_position(0, frames=3)])
 

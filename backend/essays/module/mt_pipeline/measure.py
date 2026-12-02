@@ -49,20 +49,36 @@ import mt_measure  # noqa: E402  (needs the path set above)
 
 def measure_frame(tirf: np.ndarray, centerlines_rc: list[np.ndarray],
                   *, mt_width: int = 5, bg_margin: float = 2.0,
-                  px_um: float | None = None) -> list[dict]:
+                  px_um: float | None = None, geometry=None) -> list[dict]:
     """Measure every MT in one frame and return one CSV row per filament.
 
-    ``centerlines_rc`` are ``(M, 2)`` ``(row, col)`` arrays as the v7 model emits
+    ``centerlines_rc`` are ``(M, 2)`` ``(row, col)`` arrays as the model emits
     them; the shared code works in ``(x, y)``, so they are swapped on the way in.
-    Getting that swap wrong is invisible on a square frame, which is why it
-    happens here, once, rather than at each call site.
+    Getting that swap wrong is invisible on a square frame.
+
+    ``geometry`` is ``mt_measure.frame_geometry`` of these centerlines on a frame
+    of this size, built once by the caller and reused for every frame and every
+    channel of a position: the bands and rings depend on the centerlines only,
+    and rebuilding them per frame repeated the same work for every frame of a
+    time series and every measured channel. It then decides the band and ring,
+    and ``mt_width``/``bg_margin`` are not read. One that cannot belong to these
+    centerlines or this frame (another count of bands, another frame size) is a
+    ``ValueError``, never a measurement of the wrong pixels.
     """
     h, w = tirf.shape
     img = tirf.astype(np.float64)
-    polylines_xy = [np.asarray(cl, dtype=np.float32)[:, ::-1]
-                    for cl in centerlines_rc]
-
-    geom = mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
+    if geometry is None:
+        polylines_xy = [np.asarray(cl, dtype=np.float32)[:, ::-1]
+                        for cl in centerlines_rc]
+        geom = mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
+    elif len(geometry.bands) != len(centerlines_rc) or any(
+            band.shape != tirf.shape for band in geometry.bands[:1]):
+        raise ValueError(
+            f"the geometry holds {len(geometry.bands)} band(s) of "
+            f"{geometry.bands[0].shape if geometry.bands else 'no'} px for "
+            f"{len(centerlines_rc)} centerline(s) on a {tirf.shape} frame")
+    else:
+        geom = geometry
 
     rows: list[dict] = []
     for i, (band, ring, length_px) in enumerate(
