@@ -3375,6 +3375,32 @@ export default {
       footerNote:
         'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen.',
     },
+    header: {
+      backToProject: 'Zurück zum Projekt',
+      videoEditor: 'Video-Editor',
+      previousTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      saved: 'Gespeichert',
+      unsaved: 'Ungespeicherte Änderungen',
+      saving: 'Wird gespeichert…',
+      readOnly: 'Nur lesen: nicht verfolgte Polylinie',
+      save: 'Speichern',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      revert: 'Auf automatisch zurücksetzen',
+      revertTitle: 'Auf automatische Erkennung zurücksetzen?',
+      revertBody:
+        'Damit werden die gespeicherten Trajektorien dieses Mikrotubulus auf diesem Kanal für alle im Projekt gelöscht und ungespeicherte Änderungen hier verworfen. Der Kymograph kehrt zur automatischen Erkennung zurück.',
+      redetect: 'Neu erkennen',
+      redetectTitle:
+        'Trajektorien durch eine neue automatische Erkennung ersetzen?',
+      redetectBody:
+        'Jede Trajektorie auf diesem Kymograph wird ersetzt. Mit Strg+Z können Sie das rückgängig machen.',
+      detection: 'Erkennung',
+      minIntensityRedetect: 'Wirkt beim „Neu erkennen“.',
+      tools: 'Trajektorien-Werkzeuge',
+      downloadMatrix: 'Intensitäts-CSV',
+    },
   },
   segmenter: {
     dashboard: {

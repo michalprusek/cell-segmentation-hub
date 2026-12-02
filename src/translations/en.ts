@@ -3362,6 +3362,31 @@ export default {
       footerNote:
         'These shortcuts work in the kymograph editor when you are not typing in a field.',
     },
+    header: {
+      backToProject: 'Back to project',
+      videoEditor: 'Video editor',
+      previousTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      saved: 'Saved',
+      unsaved: 'Unsaved changes',
+      saving: 'Saving…',
+      readOnly: 'Read only: untracked polyline',
+      save: 'Save',
+      undo: 'Undo',
+      redo: 'Redo',
+      revert: 'Revert to automatic',
+      revertTitle: 'Revert to automatic detection?',
+      revertBody:
+        'This deletes the saved trajectories of this microtubule on this channel for everyone in the project, and discards unsaved changes here. The kymograph goes back to automatic detection.',
+      redetect: 'Re-detect',
+      redetectTitle: 'Replace the trajectories with a new automatic detection?',
+      redetectBody:
+        'Every trajectory on this kymograph is replaced. You can undo this with Ctrl+Z.',
+      detection: 'Detection',
+      minIntensityRedetect: 'Applies when you Re-detect.',
+      tools: 'Trajectory tools',
+      downloadMatrix: 'Intensity CSV',
+    },
   },
   segmenter: {
     dashboard: {

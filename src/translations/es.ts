@@ -3349,6 +3349,32 @@ export default {
       footerNote:
         'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo.',
     },
+    header: {
+      backToProject: 'Volver al proyecto',
+      videoEditor: 'Editor de vídeo',
+      previousTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      saved: 'Guardado',
+      unsaved: 'Cambios sin guardar',
+      saving: 'Guardando…',
+      readOnly: 'Solo lectura: polilínea sin seguimiento',
+      save: 'Guardar',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      revert: 'Volver a lo automático',
+      revertTitle: '¿Volver a la detección automática?',
+      revertBody:
+        'Esto elimina las trayectorias guardadas de este microtúbulo en este canal para todos en el proyecto y descarta aquí los cambios sin guardar. El kimógrafo vuelve a la detección automática.',
+      redetect: 'Volver a detectar',
+      redetectTitle:
+        '¿Reemplazar las trayectorias por una nueva detección automática?',
+      redetectBody:
+        'Se reemplazan todas las trayectorias de este kimógrafo. Puede deshacerlo con Ctrl+Z.',
+      detection: 'Detección',
+      minIntensityRedetect: 'Se aplica al volver a detectar.',
+      tools: 'Herramientas de trayectoria',
+      downloadMatrix: 'CSV de intensidades',
+    },
   },
   segmenter: {
     dashboard: {

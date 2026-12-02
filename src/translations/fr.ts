@@ -3366,6 +3366,32 @@ export default {
       footerNote:
         'Ces raccourcis fonctionnent dans l’éditeur de kymographes lorsque vous ne saisissez pas de texte dans un champ.',
     },
+    header: {
+      backToProject: 'Retour au projet',
+      videoEditor: 'Éditeur vidéo',
+      previousTrack: 'Microtubule précédent',
+      nextTrack: 'Microtubule suivant',
+      saved: 'Enregistré',
+      unsaved: 'Modifications non enregistrées',
+      saving: 'Enregistrement…',
+      readOnly: 'Lecture seule : polyligne non suivie',
+      save: 'Enregistrer',
+      undo: 'Annuler',
+      redo: 'Rétablir',
+      revert: 'Revenir à l’automatique',
+      revertTitle: 'Revenir à la détection automatique ?',
+      revertBody:
+        'Cela supprime les trajectoires enregistrées de ce microtubule sur ce canal pour tous les membres du projet, et abandonne ici les modifications non enregistrées. Le kymographe revient à la détection automatique.',
+      redetect: 'Redétecter',
+      redetectTitle:
+        'Remplacer les trajectoires par une nouvelle détection automatique ?',
+      redetectBody:
+        'Toutes les trajectoires de ce kymographe sont remplacées. Vous pouvez annuler avec Ctrl+Z.',
+      detection: 'Détection',
+      minIntensityRedetect: 'S’applique lorsque vous redétectez.',
+      tools: 'Outils de trajectoire',
+      downloadMatrix: 'CSV des intensités',
+    },
   },
   segmenter: {
     dashboard: {

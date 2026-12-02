@@ -3310,6 +3310,31 @@ export default {
       footerNote:
         'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole.',
     },
+    header: {
+      backToProject: 'Zpět na projekt',
+      videoEditor: 'Video editor',
+      previousTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      saved: 'Uloženo',
+      unsaved: 'Neuložené změny',
+      saving: 'Ukládám…',
+      readOnly: 'Jen pro čtení: nesledovaný polylajn',
+      save: 'Uložit',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      revert: 'Vrátit na automatické',
+      revertTitle: 'Vrátit na automatickou detekci?',
+      revertBody:
+        'Tím se smažou uložené trajektorie tohoto mikrotubulu na tomto kanálu pro všechny v projektu a zahodí se zde neuložené změny. Kymograf se vrátí k automatické detekci.',
+      redetect: 'Znovu detekovat',
+      redetectTitle: 'Nahradit trajektorie novou automatickou detekcí?',
+      redetectBody:
+        'Nahradí se všechny trajektorie na tomto kymografu. Vrátit to můžete pomocí Ctrl+Z.',
+      detection: 'Detekce',
+      minIntensityRedetect: 'Uplatní se při „Znovu detekovat“.',
+      tools: 'Nástroje trajektorií',
+      downloadMatrix: 'CSV intenzit',
+    },
   },
   segmenter: {
     dashboard: {
