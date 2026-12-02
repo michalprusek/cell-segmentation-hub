@@ -114,13 +114,15 @@ class FakeND2:
     default to nothing recorded, which leaves the light path unknown.
     ``plane_markers=False`` writes the description as the real single-channel
     files do (16 of 73), with no ``Plane #`` header before the channel's text.
+    ``start_s`` moves the file's whole clock later, and ``px_um`` is its pixel
+    size when calibrated, so files of one well can be told apart by either.
     """
 
     def __init__(self, channels, *, base, positions=4, frames=1, size=6,
                  stage=FIELDS, extra_axis=None, time_outer=False,
                  loop_indices=None, configs=None, light_paths=None,
                  plane_texts=None, bits=None, excitation=None, calibrated=True,
-                 plane_markers=True):
+                 plane_markers=True, start_s=0.0, px_um=0.0722):
         self.channel_names = list(channels)
         n = len(self.channel_names)
         self.configs = list(configs) if configs is not None else list(self.channel_names)
@@ -130,6 +132,7 @@ class FakeND2:
         self.bits = list(bits) if bits is not None else [16] * n
         self.excitation = list(excitation) if excitation is not None else [None] * n
         self.calibrated = calibrated
+        self.start_s, self.px_um = start_s, px_um
         self.asarray_calls = 0
         height, width = (size, size) if isinstance(size, int) else size
         self._positions, self._frames = positions, frames
@@ -184,7 +187,7 @@ class FakeND2:
 
     def voxel_size(self):
         # An uncalibrated axis reads 1.0 in a real file, never blank.
-        x = 0.0722 if self.calibrated else 1.0
+        x = self.px_um if self.calibrated else 1.0
         return types.SimpleNamespace(x=x, y=x, z=1.0)
 
     def unstructured_metadata(self):
@@ -235,7 +238,7 @@ class FakeND2:
             seconds = 4.0 * position + 0.2 * frame
         return types.SimpleNamespace(channels=[types.SimpleNamespace(
             time=types.SimpleNamespace(
-                absoluteJulianDayNumber=2461180.0 + seconds / 86400.0))])
+                absoluteJulianDayNumber=2461180.0 + (self.start_s + seconds) / 86400.0))])
 
     @property
     def text_info(self):

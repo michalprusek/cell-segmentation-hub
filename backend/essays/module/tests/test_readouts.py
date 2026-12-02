@@ -944,10 +944,10 @@ def test_wells_csv_and_run_settings(two_readout_run):
     assert (w["well_id"], w["recording"], w["kind"], w["positions"], w["frames"], w["missing"], w["problem"]) == (
         "D04", "1", "sample", "2", "3", "", "")
     assert sorted(w["files"].split(";")) == sorted([IRM_FILE, TIRF_FILE, SOL_FILE])
-    # The segmented file's time, which the rows carry too; the solution file,
-    # first by name, was recorded two minutes later.
+    # The segmented file's time, from its header; the solution file, first by name,
+    # was recorded two minutes later. The rows here carry this fixture's value: the
+    # real reader's choice of file is pinned in test_split_channel_wells.py.
     assert (w["acquired_at"], w["px_um"]) == ("2026-11-10T14:46:00Z", "0.0722")
-    assert {r["acquired_at"] for r in run.table("results.csv")} == {w["acquired_at"]}
     s = run.settings()
     assert (s["version"], s["plan"]["main"], s["readouts"][1]["table"], s["readouts"][1]["focusCalibrated"],
             s["module"]["segmentationModel"]) == (1, "TIRF_488", "results_TIRF_640.csv", False, "fake")

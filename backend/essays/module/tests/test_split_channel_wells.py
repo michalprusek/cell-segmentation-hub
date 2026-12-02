@@ -724,6 +724,31 @@ def test_each_table_names_the_files_of_its_own_channel(real_run, folder, capsys,
                    for r in table)
 
 
+def test_the_irm_file_dates_the_well_and_each_table_keeps_its_files_clock(real_run, folder, capsys, tmp_path,
+                                                                          monkeypatch):
+    """Every file of the well has a clock and a pixel size of its own, each started a
+    minute after the one before: the TIRF 488 file 0.2 s per frame, the TIRF 640 file
+    time-outer at 10 s per frame. The segmented IRM file dates the well and gives the
+    pixel size; each table's frame times are its own channel's file's."""
+    spec = [("IRM", [IRM], 1000, 1, {}), ("TIRF_488", [TIRF], 2000, 5, {"start_s": 60.0, "px_um": 0.5}),
+            ("488_InSol", [SOL], 3000, 1, {"start_s": 120.0, "px_um": 0.5}),
+            ("TIRF_640", ["TIRF 640"], 4000, 5, {"start_s": 180.0, "time_outer": True, "px_um": 0.5}),
+            ("640_InSol", ["640 InSol"], 5000, 1, {"start_s": 240.0, "px_um": 0.5})]
+    files = [folder.add(f"WellD04_Channel{tag}_Seq{i:04d}.nd2", FakeND2(names, base=base, frames=frames, **extra))
+             for i, (tag, names, base, frames, extra) in enumerate(spec)]
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [
+        {"mt_id": 1, "length_px": 3.0, "length_um": kw["px_um"], "mt_mean_intensity": int(np.asarray(frame).flat[0])}])
+    rows, _ = real_run(files, capsys)
+    with open(tmp_path / "out" / "results_TIRF_640.csv", newline="") as fh:
+        other = list(csv.DictReader(fh))
+    for table, step in ((rows, 0.2), (other, 10.0)):
+        assert [float(r["tirf_frame_time_s"]) for r in table if r["position"] == "1"] == [
+            round(step * t, 3) for t in range(5)]
+    irm_time, tirf_time = (layout.read_acquisition_time(folder.files[f.name]) for f in files[:2])
+    assert irm_time != tirf_time and {r["acquired_at"] for r in rows + other} == {irm_time}
+    assert {r["length_um"] for r in rows + other} == {"0.0722"}
+
+
 def test_a_complete_well_announces_nothing(real_run, folder, capsys):
     f = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=2))
     assert _notices(real_run([f], capsys)[1]) == []
