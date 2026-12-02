@@ -204,7 +204,8 @@ def test_file_header_json_round_trip(monkeypatch, tmp_path):
 # --------------------------------------------------------------------------
 
 REAL = json.loads((Path(__file__).parent / "fixtures" / "real_channels.json").read_text())["files"]
-# Typed from the research logs (oc.log, recognise.log), never generated: key = (name, config suffix).
+# Typed by hand from the recognition run on all 73 real headers (2026-12-01), never
+# generated from this fixture: key = (name, config suffix).
 EXPECTED = {
     ("TIRF 488", "TIRF 488"): ("measure", "ok"), ("TIRF 640", "TIRF 640"): ("measure", "ok"),
     ("IRM", "IRM"): ("trace", "ok"), ("TIRF 561", "TIRF 561"): ("measure", "ok"),
