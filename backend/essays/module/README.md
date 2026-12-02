@@ -439,8 +439,11 @@ after the answers, no checkpoint; `3` a channel needs a role: one
   the run prints it as an `unmeasured` notice (§8) and lists it in
   `run_settings.json`, and the app keeps the uploaded files until the run is
   deleted.
-* Pixel calibration is read from the ND2 (used for `length_um`); if it's
-  missing, `length_um` is left blank and `length_px` is still reported.
+* Pixel calibration is read from the ND2 (used for `length_um`), and only
+  when the ND2 marks its X axis as calibrated (`axesCalibrated`). An
+  uncalibrated axis reads 1.0 µm/px, never blank, so until 2026-12
+  `length_um` of such a file was `length_px × 1.0`; it is now left blank, as
+  is `px_um` in `wells.csv`, and `length_px` is still reported.
 * The acquisition timestamp is read from the ND2 and reported as `acquired_at`.
 
 **Are per-channel files registered to each other?** In that layout the
