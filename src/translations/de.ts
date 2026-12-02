@@ -3280,6 +3280,12 @@ export default {
       'Die gemeinsam genutzte GPU war während der gesamten Wartezeit belegt, daher lief dieser Durchlauf auf der CPU und dauerte länger. Es liegt kein Fehler vor, eine Meldung ist nicht nötig.',
     download: 'Herunterladen',
     delete: 'Löschen',
+    deleteConfirm:
+      'Diesen Lauf und seine hochgeladenen Dateien löschen? Das lässt sich nicht rückgängig machen.',
+    deleteConfirmKept:
+      'Der Lauf hat einen aufgenommenen Kanal oder ein Well nicht gemessen, und diese Dateien sind die einzige Kopie davon.',
+    deleteConfirmZip:
+      'Das Ergebnis-ZIP wird ebenfalls gelöscht; laden Sie es vorher herunter, wenn Sie es behalten möchten.',
     deleteFailed: 'Der Lauf konnte nicht gelöscht werden',
     noNd2Found: 'In diesem Ordner wurden keine .nd2-Aufnahmen gefunden',
     someIgnored:

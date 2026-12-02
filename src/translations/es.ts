@@ -3259,6 +3259,12 @@ export default {
       'La GPU compartida estuvo ocupada durante toda la espera, así que se ejecutó en la CPU y tardó más. No hay ningún problema, no es necesario informarlo.',
     download: 'Descargar',
     delete: 'Eliminar',
+    deleteConfirm:
+      '¿Eliminar esta ejecución y sus archivos subidos? No se puede deshacer.',
+    deleteConfirmKept:
+      'La ejecución dejó sin medir un canal grabado o un pocillo, y estos archivos son su única copia.',
+    deleteConfirmZip:
+      'También se elimina el ZIP de resultados; descárgalo antes si quieres conservarlo.',
     deleteFailed: 'No se pudo eliminar la ejecución',
     noNd2Found: 'No se encontraron grabaciones .nd2 en esa carpeta',
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',

@@ -16,8 +16,8 @@
  * clamps in a real browser but not in jsdom, so it has to be asserted directly —
  * jsdom does no layout, and a text assertion alone would pass on the bug).
  *
- * NOT tested here: upload/dropzone, download token flow, delete — unrelated to
- * the report.
+ * NOT tested here: upload/dropzone, download token flow — unrelated to the
+ * report. Delete is at the end: it asks first, and says what it cannot undo.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -33,19 +33,23 @@ import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
 import type { EssayJob } from '@/types/essays';
 
-const { mockListEssayJobs, mockUploadEssays, mockToastError } = vi.hoisted(
-  () => ({
-    mockListEssayJobs: vi.fn(),
-    mockUploadEssays: vi.fn(),
-    mockToastError: vi.fn(),
-  })
-);
+const {
+  mockListEssayJobs,
+  mockUploadEssays,
+  mockToastError,
+  mockDeleteEssayJob,
+} = vi.hoisted(() => ({
+  mockListEssayJobs: vi.fn(),
+  mockUploadEssays: vi.fn(),
+  mockToastError: vi.fn(),
+  mockDeleteEssayJob: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({
   default: {
     listEssayJobs: mockListEssayJobs,
     uploadEssays: mockUploadEssays,
-    deleteEssayJob: vi.fn(),
+    deleteEssayJob: mockDeleteEssayJob,
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
   },
@@ -427,5 +431,54 @@ describe('AutomatedEssays delete', () => {
     );
     await screen.findAllByText('20260601_201313_389');
     expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+  });
+});
+
+describe('AutomatedEssays delete asks first', () => {
+  const renderList = async (jobs: EssayJob[]) => {
+    mockListEssayJobs.mockResolvedValue(jobs);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    return screen.findByRole('button', { name: 'Delete' });
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a cancelled confirmation sends no DELETE', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await renderList([job()]));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(mockDeleteEssayJob).not.toHaveBeenCalled();
+  });
+
+  it('a confirmed one deletes that run', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mockDeleteEssayJob.mockResolvedValue(undefined);
+    fireEvent.click(await renderList([job({ id: 'job-7' })]));
+    await waitFor(() =>
+      expect(mockDeleteEssayJob).toHaveBeenCalledWith('job-7')
+    );
+  });
+
+  it.each([
+    [{ keepInput: true, resultZipKey: 'essays-results/job-1.zip' }, true, true],
+    [{ keepInput: true, resultZipKey: null }, true, false],
+    [
+      { keepInput: false, resultZipKey: 'essays-results/job-1.zip' },
+      false,
+      true,
+    ],
+    [{ keepInput: false, resultZipKey: null }, false, false],
+  ])('names what is lost: %o', async (over, kept, zip) => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await renderList([job(over)]));
+    const text = String(confirm.mock.calls[0][0]);
+    expect(text).toContain('cannot be undone');
+    expect(text.includes('only copy')).toBe(kept);
+    expect(text.includes('result zip')).toBe(zip);
   });
 });

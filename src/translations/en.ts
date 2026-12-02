@@ -3272,6 +3272,12 @@ export default {
       'The shared GPU was busy for the whole wait, so this ran on the CPU and took longer. Nothing is wrong — no need to report it.',
     download: 'Download',
     delete: 'Delete',
+    deleteConfirm:
+      'Delete this run and its uploaded files? This cannot be undone.',
+    deleteConfirmKept:
+      'The run left a recorded channel or a well unmeasured, and these files are its only copy.',
+    deleteConfirmZip:
+      'The result zip is deleted too; download it first if you want to keep it.',
     deleteFailed: 'Could not delete the run',
     noNd2Found: 'No .nd2 well recordings found in that folder',
     someIgnored: 'Using {{kept}} of {{total}} files (only .nd2 is processed)',

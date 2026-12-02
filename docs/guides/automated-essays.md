@@ -258,6 +258,12 @@ again. The 30 days count from when the run finished (`completedAt`; a run that
 failed has none, so its row's last update). A value of 0 or less keeps every
 input until the job is deleted.
 
+**Delete** (the bin on a finished run's card) asks first, and the question
+says what cannot be brought back: the uploaded files, which for a run that
+left a channel or a well unmeasured are its only copy, and the result ZIP. A
+queued or running run has no Delete: the worker cannot be stopped, and it
+would write the run's folder back.
+
 **A run that left a recorded channel unmeasured, or stopped because a channel
 has no role, or left a well unmeasured because it was recorded twice or lacks
 a part the other wells have, keeps its inputs until you delete the run.** The worker writes

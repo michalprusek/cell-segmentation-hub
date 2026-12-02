@@ -3272,6 +3272,12 @@ export default {
       "Le GPU partagé est resté occupé pendant toute l'attente ; cette exécution s'est donc déroulée sur le CPU et a pris plus de temps. Rien d'anormal, inutile de le signaler.",
     download: 'Télécharger',
     delete: 'Supprimer',
+    deleteConfirm:
+      'Supprimer ce traitement et ses fichiers téléversés ? Cette action est irréversible.',
+    deleteConfirmKept:
+      'Le traitement a laissé un canal enregistré ou un puits non mesuré, et ces fichiers en sont la seule copie.',
+    deleteConfirmZip:
+      'Le ZIP des résultats est aussi supprimé ; téléchargez-le d’abord si vous voulez le conserver.',
     deleteFailed: 'Impossible de supprimer l’exécution',
     noNd2Found: 'Aucun enregistrement .nd2 trouvé dans ce dossier',
     someIgnored:

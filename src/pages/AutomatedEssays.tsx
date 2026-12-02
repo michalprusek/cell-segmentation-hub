@@ -132,6 +132,20 @@ const AutomatedEssays: React.FC = () => {
     if (window.confirm(warn)) rerunMutation.mutate(job.id);
   };
 
+  /** Deleting a run cannot be undone and takes its uploaded files with it,
+   *  which for a run that left a channel or a well unmeasured are the only
+   *  copy; say so, and say when a result zip goes too. */
+  const confirmDelete = (job: EssayJob) => {
+    const warn = [
+      String(t('automatedEssays.deleteConfirm')),
+      job.keepInput ? String(t('automatedEssays.deleteConfirmKept')) : '',
+      job.resultZipKey ? String(t('automatedEssays.deleteConfirmZip')) : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (window.confirm(warn)) deleteMutation.mutate(job.id);
+  };
+
   const handleDownload = async (job: EssayJob) => {
     try {
       const { token } = await apiClient.getEssayDownloadToken(job.id);
@@ -338,7 +352,7 @@ const AutomatedEssays: React.FC = () => {
                         size="sm"
                         variant="ghost"
                         disabled={deleteMutation.isPending}
-                        onClick={() => deleteMutation.mutate(job.id)}
+                        onClick={() => confirmDelete(job)}
                         aria-label={String(t('automatedEssays.delete'))}
                       >
                         <Trash2 className="h-4 w-4" />

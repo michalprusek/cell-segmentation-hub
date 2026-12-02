@@ -3218,6 +3218,11 @@ export default {
       'Společné GPU bylo po celou dobu čekání obsazené, takže běh proběhl na CPU a trval déle. Nic není rozbité, není třeba to hlásit.',
     download: 'Stáhnout',
     delete: 'Smazat',
+    deleteConfirm: 'Smazat tento běh i jeho nahraná data? Nejde to vrátit.',
+    deleteConfirmKept:
+      'Běh nezměřil některý nahraný kanál nebo jamku a tato data jsou jejich jediná kopie.',
+    deleteConfirmZip:
+      'Smaže se i archiv s výsledky; pokud ho chcete zachovat, nejdřív si ho stáhněte.',
     deleteFailed: 'Úlohu se nepodařilo smazat',
     noNd2Found: 'V dané složce nebyly nalezeny žádné záznamy .nd2',
     someIgnored:

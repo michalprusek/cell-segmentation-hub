@@ -3055,6 +3055,10 @@ export default {
       '共享 GPU 在整个等待期间都处于繁忙状态，因此本次运行在 CPU 上完成，耗时更长。这不是故障，无需报告。',
     download: '下载',
     delete: '删除',
+    deleteConfirm: '要删除此任务及其上传的文件吗？此操作无法撤销。',
+    deleteConfirmKept:
+      '此任务有已记录的通道或孔位未被测量，这些文件是它们唯一的副本。',
+    deleteConfirmZip: '结果 ZIP 也会被删除；如需保留，请先下载。',
     deleteFailed: '无法删除该任务',
     noNd2Found: '该文件夹中未找到 .nd2 记录',
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
