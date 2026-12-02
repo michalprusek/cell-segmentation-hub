@@ -281,6 +281,30 @@ describe('AutomatedEssays run notices and stored error keys', () => {
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
   });
 
+  it('shows the unmeasured channel of a failed run next to its error', async () => {
+    // The run printed the notice, then died on a later well. Its input is
+    // kept because of that channel, so this card has to name it.
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: 'evaluate.py exited with code 1',
+        resultZipKey: null,
+        notices: [
+          {
+            code: 'unmeasured',
+            level: 'warn',
+            params: { channel: 'TIRF 640', by: 'rule' },
+          },
+        ],
+      }),
+    ]);
+    const el = await renderPage();
+    expect(el).toHaveTextContent('evaluate.py exited with code 1');
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'unmeasured');
+    expect(li).toHaveTextContent('TIRF 640 was recorded but not measured.');
+  });
+
   it('translates an error stored as an i18n key', async () => {
     mockListEssayJobs.mockResolvedValue([
       job({
