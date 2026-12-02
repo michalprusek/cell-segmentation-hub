@@ -337,13 +337,17 @@ describe('sweepExpiredInputs', () => {
 
   it('logs the low-disk line once a day', async () => {
     await makeJob('d1', { marker: true });
-    rows = [done('d1', '2026-11-30')];
+    // A recent run without a marker: its input exists but is not "kept".
+    await makeJob('d2', {});
+    rows = [done('d1', '2026-11-30'), done('d2', '2026-11-30')];
     vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
     const t0 = new Date('2026-12-02T00:00:00Z');
     const lowDisk = () =>
       vi
         .mocked(logger.warn)
-        .mock.calls.filter(([m]) => /150 GB free.*1 kept input/.test(m));
+        .mock.calls.filter(([m]) =>
+          /150 GB free.*; 1 kept input\(s\) hold/.test(m)
+        );
     await svc.sweepExpiredInputs(t0);
     await svc.sweepExpiredInputs(new Date(t0.getTime() + 60 * 60 * 1000));
     expect(lowDisk()).toHaveLength(1);
@@ -351,5 +355,6 @@ describe('sweepExpiredInputs', () => {
     expect(lowDisk()).toHaveLength(2);
     // Nothing is deleted because of it.
     expect(existsSync(join(inputOf('d1'), 'a.nd2'))).toBe(true);
+    expect(existsSync(join(inputOf('d2'), 'a.nd2'))).toBe(true);
   });
 });
