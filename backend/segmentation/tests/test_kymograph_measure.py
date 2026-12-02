@@ -796,17 +796,19 @@ def test_render_overlay_auto_source_is_the_solid_line():
     assert render_overlay(BASE, [dict(TR, source=None)]) == solid
 
 
-def test_render_overlay_draws_a_row_at_the_centre_of_its_band():
+@pytest.mark.parametrize("y_scale, rows", [(3, [7, 8]), (4, [9, 10]), (5, [12, 13])])
+def test_render_overlay_draws_a_row_at_the_centre_of_its_band(y_scale, rows):
     """Kymograph rows are pixel centres, as in matplotlib's imshow and the
-    editor, so row 2, stretched to overlay rows 6-8, is drawn on row 7. PIL
-    paints a 2-px line on its own row and the row below (measured, PIL 12.3.0):
-    the line covers rows 7-8, and row 6 stays empty. On the band's top row it
-    covered rows 6-7."""
+    editor, so row 2 is drawn on the middle of the overlay rows it becomes:
+    row 7 of 6-8 at the default scale 3 (on the band's top row it was row 6),
+    y 9.5 of 8-11 at 4, row 12 of 10-14 at 5. PIL paints a 2-px line from the
+    row it floors y to and the row below (measured, PIL 12.3.0), hence two rows.
+    Scales 4 and 5 pin the formula, not only the +1 it gives at 3."""
     flat = {"points": [[2, 3.0], [2, 15.0]], "net_pxframe": 0.0}
-    png = render_overlay(np.zeros((5, 21, 3), np.uint8), [flat], y_scale=3)
+    png = render_overlay(np.zeros((5, 21, 3), np.uint8), [flat], y_scale=y_scale)
     a = np.asarray(PILImage.open(io.BytesIO(png)).convert("RGB"))
-    assert a.shape[:2] == (15, 21)
-    assert sorted(set(np.nonzero(a.any(axis=2))[0].tolist())) == [7, 8]
+    assert a.shape[:2] == (5 * y_scale, 21)
+    assert sorted(set(np.nonzero(a.any(axis=2))[0].tolist())) == rows
 
 
 @pytest.mark.parametrize("net, colour", [(1.0, (248, 113, 113)), (-1.0, (56, 189, 248))])
