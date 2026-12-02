@@ -125,6 +125,8 @@ interface FakeContainer {
   channels: Array<{ name: string; type?: string; isSegmentationSource?: boolean }>;
   frameCount: number;
   polylineIds: string[];
+  /** Frame indices whose row has no segmentation yet. */
+  unsegmentedFrames?: number[];
 }
 
 /** Wire `prisma.image.findMany` for the queries the exporter makes: the
@@ -176,7 +178,7 @@ function mockDb(containers: FakeContainer[]): void {
       return Array.from({ length: c.frameCount }, (_, i) => ({
         id: `${c.id}-f${i}`,
         frameIndex: i,
-        segmentation: { polygons },
+        segmentation: c.unsegmentedFrames?.includes(i) ? null : { polygons },
       })).filter(
         f =>
           (!id || id.in.includes(f.id)) &&
@@ -1095,6 +1097,32 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       expect(dispatchedInputs()).toHaveLength(1);
       expect(dispatchedInputs()[0]).toMatchObject({ trackId: 't0', renderProfiles: true });
       expect(keysIn(dispatchedInputs()[0], ['frameFilter', 'polylineId'])).toEqual([]);
+    });
+
+    it('profiles of a tracked video whose selected frames are all unsegmented skip the video', async () => {
+      // The service reads an empty frame filter as "every frame", so sending
+      // one would export every frame of a video the user picked none of.
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'], unsegmentedFrames: [1] },
+        { id: 'vidU', name: 'U', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidT' ? trackedIndex('vidT', 3, ['T1']) : untrackedIndex(id)
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, { ...OPTS, mode: 'profiles' }, [
+        'vidT-f1',
+        'vidU-f0',
+      ]);
+
+      // vidT was picked (its index was read) and then skipped; vidU, in the
+      // same export, shows the export itself ran.
+      expect(mockTrackIndex).toHaveBeenCalledWith('vidT');
+      expect(
+        dispatchedInputs().map(i => [i.videoContainerId, i.trackId, i.polylineId, i.frameFilter])
+      ).toEqual([['vidU', undefined, 'q1', [0]]]);
+      expect(mockLoadContext).not.toHaveBeenCalledWith('vidT');
+      expect(await fs.readdir(path.join(outDir, 'profiles'))).toEqual(['U__q1__g.csv']);
     });
 
     it('skips a container whose track index fails, still exporting the rest', async () => {
