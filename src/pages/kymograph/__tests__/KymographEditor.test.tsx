@@ -199,6 +199,30 @@ const listWithout = (trackId: string) => {
 const pause = (ms: number) =>
   act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
+/** jsdom lacks these; Radix Select calls them while it is open. */
+const SELECT_GAPS = {
+  hasPointerCapture: () => false,
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+} as const;
+/** Pick `option` in the Radix Select named `combobox`, as a user does. The
+ *  jsdom gaps are filled only for the two clicks. */
+const choose = async (combobox: string, option: string) => {
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  const added = Object.entries(SELECT_GAPS)
+    .filter(([name]) => !(name in proto))
+    .map(([name, stub]) => {
+      proto[name] = stub;
+      return name;
+    });
+  try {
+    await user.click(screen.getByRole('combobox', { name: combobox }));
+    await user.click(await screen.findByRole('option', { name: option }));
+  } finally {
+    for (const name of added) delete proto[name];
+  }
+};
+
 /** The answers of the server unless a test says otherwise. */
 const serve = (
   saved: (trackId: string) => KymoRenderResponse = trackId =>
@@ -885,6 +909,45 @@ describe('KymographEditor: leaving', () => {
       await screen.findByRole('button', { name: 'Discard changes' })
     );
     await waitFor(() => expect(probe()).toBe(URL_B));
+  });
+
+  it('asks before switching channel with unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+
+    await choose('Source channel', 'IRM');
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe()).toBe(URL_A);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() =>
+      expect(probe()).toBe('/kymographs/p1/c1?track=track_A&channel=IRM')
+    );
+  });
+
+  it('an untracked polyline keeps its polyline and frame on another channel', async () => {
+    renderPage(TRANSIENT);
+    await loaded(A2.id);
+    await choose('Source channel', 'IRM');
+    await waitFor(() =>
+      expect(probe()).toBe(
+        '/kymographs/p1/c1?channel=IRM&polyline=polyline_3&frame=2'
+      )
+    );
+    expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
+  });
+
+  it('Back to project asks with unsaved edits, then opens the kymograph view', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to project' }));
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe()).toBe(URL_A);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await screen.findByText('PROJECT');
+    expect(probe()).toBe('/project/p1?view=kymographs');
   });
 
   it('Save and continue saves, then switches', async () => {
