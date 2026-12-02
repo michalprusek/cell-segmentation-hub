@@ -714,6 +714,10 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     partners: "dict[str, str | None]" = {}
     asked_partners: "set[str]" = set()
     for m in measure:
+        partners[m.key], ask = _rule_partner(m, measure, solutions)
+        if not ask:
+            # The rule decided: an answer may neither empty its partner nor swap in another wavelength.
+            continue
         a = answers.get(("Q3", m.key))
         if a is not None:
             if a.value != "none" and a.value not in {s.key for s in solutions}:
@@ -721,11 +725,9 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             partners[m.key] = None if a.value == "none" else a.value
             applied.append(a)
             continue
-        partners[m.key], ask = _rule_partner(m, measure, solutions)
-        if ask:
-            candidates = [s.key for s in solutions]
-            asked_partners.update(candidates)
-            rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
+        candidates = [s.key for s in solutions]
+        asked_partners.update(candidates)
+        rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
 
     main = None
     a = answers.get(("Q2", None))

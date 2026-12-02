@@ -9,6 +9,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -160,6 +161,22 @@ def test_a_trace_given_by_answer_counts_as_the_trace():
     assert p.main == "TIRF_488" and {c.key: c.solution for c in p.channels}["TIRF_488"] == "488_InSol"
 
 
+def test_a_trace_named_beside_an_irm_channel_asks_about_the_irm():
+    # The CLI name flags arrive as these answers. The channel called IRM is still a
+    # trace by its name, so it is asked about: one more answer fixes the folder,
+    # where a refusal for two traces would leave nothing to answer.
+    flags = [Answer("Q1", "TIRF_488_AD", "trace", "user"), Answer("Q1", "New", "measure", "user")]
+    with pytest.raises(layout.OpenQuestions) as e:
+        layout.headless_plan(layout.resolve([fakes.AD_NEW_FILE]), on_question="default", answers=flags)
+    assert [(q.q, q.target, q.params["reason"]) for q in e.value.questions] == [("Q1", "IRM", "two_trace")]
+    p = layout.headless_plan(layout.resolve([fakes.AD_NEW_FILE]), on_question="default",
+                             answers=[*flags, Answer("Q1", "IRM", "skip", "user")])
+    assert p.main == "New" and plan.unused_channels(p) == [{"channel": "IRM", "by": "user"}]
+    # The real file has no IRM channel: the two answers alone plan it.
+    real = dataclasses.replace(fakes.AD_NEW_FILE, channels=fakes.AD_NEW_FILE.channels[1:])
+    assert layout.headless_plan(layout.resolve([real]), on_question="default", answers=flags).main == "New"
+
+
 def test_nothing_to_measure_is_a_layout_error():
     lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM"])])
     with pytest.raises(layout.LayoutError, match="measure"):
@@ -216,7 +233,6 @@ def test_expected_lists_every_readable_file():
 
 @pytest.mark.parametrize("answers,labels", [
     ([Answer("Q2", None, "IRM", "user")], {}),                       # asked, and not one of its options
-    ([Answer("Q3", "TIRF_640", "IRM", "user")], {}),
     ([Answer("Q1", "NOPE", "skip", "user")], {}),                    # no such channel
     ([Answer("Q1", "IRM", "maybe", "user")], {}),
     ([Answer("Q2", None, "TIRF_488", "user"), Answer("Q2", None, "TIRF_640", "user")], {}),
@@ -229,11 +245,49 @@ def test_an_answer_no_option_fits_is_a_plan_error(answers, labels):
         layout.apply_answers(_new_layout(), answers, labels)
 
 
+def _irm_missing():
+    hs = [h for h in fakes.classic(["D04", "E06"], split=True) if not (h.well_id == "E06" and "IRM" in h.path)]
+    return layout.resolve(hs)
+
+
+def _partner_unclear():
+    return layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"])])
+
+
+@pytest.mark.parametrize("make,answer,where", [
+    # A well without its IRM has nothing to trace on: it can only be left out.
+    (_irm_missing, Answer("Q6", "E06", "measure", "user"), "Q6 E06"),
+    (lambda: layout.resolve(_twice()), Answer("Q5", "D05", "3", "user"), "Q5 D05"),
+    (lambda: layout.resolve(_twice()), Answer("Q5", "D05", "x", "user"), "Q5 D05"),
+    (lambda: layout.resolve(_twice()), Answer("Q5", "*", "3", "user"), "Q5 D05"),
+    (_partner_unclear, Answer("Q3", "TIRF_640", "IRM", "user"), "Q3 TIRF_640")],
+    ids=["q6-measure-without-irm", "q5-no-such-recording", "q5-not-a-number", "q5-all-wells", "q3-not-a-solution"])
+def test_an_answer_no_option_of_its_question_fits_is_a_plan_error(make, answer, where):
+    lay = make()
+    assert answer.target in {q.target for q in lay.questions} | {"*"}
+    with pytest.raises(plan.PlanError, match=where):
+        layout.apply_answers(lay, [answer])
+
+
+def test_a_well_without_its_irm_can_be_left_out():
+    assert layout.apply_answers(_irm_missing(), [Answer("Q6", "E06", "skip", "user")]).missing == {"E06": "skip"}
+
+
 def test_an_answer_to_a_question_not_asked_counts_for_nothing():
     lay = layout.resolve(fakes.classic(["D04"]))
     p = layout.apply_answers(lay, [Answer("Q2", None, "IRM", "user"), Answer("Q5", "D04", "1", "user"),
                                    Answer("Q3", "IRM", "none", "user"), Answer("Q6", "E09", "skip", "user")])
     assert p == layout.apply_answers(lay, [])
+    # Rule 4 pairs TIRF 488 with 488 InSol, so no Q3 is asked: an answer can neither
+    # empty that partner nor swap in the solution channel of another wavelength.
+    lay = layout.resolve(fakes.classic(["D04"], sol=("488 InSol", "640 InSol")))
+    assert lay.questions == () and lay.partners == {"TIRF_488": "488_InSol"}
+    for value in ("none", "640_InSol"):
+        a = Answer("Q3", "TIRF_488", value, "user")
+        p = layout.apply_answers(lay, [a])
+        assert {c.key: c.solution for c in p.channels}["TIRF_488"] == "488_InSol" and p.answers == ()
+        assert p == layout.apply_answers(lay, [])
+        assert layout.headless_plan(lay, on_question="default", answers=[a]) == p
     # A role always counts: a Q1 answer may confirm what the rules say.
     p = layout.apply_answers(lay, [Answer("Q1", "IRM", "trace", "user")])
     assert {c.key: c.by for c in p.channels}["IRM"] == "user" and len(p.answers) == 1
