@@ -1,11 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import en from '@/translations/en';
 
 // Helpers for the kymograph tests. Not a test file: vitest collects only
 // `*.test.*` and `*.spec.*`, and nothing outside the tests imports this.
-// Once a component is exported from here, every other export needs
-// `// eslint-disable-next-line react-refresh/only-export-components`; before
-// that, ESLint reports the directive itself as unused.
+// A component is exported from here, so every other export needs
+// `// eslint-disable-next-line react-refresh/only-export-components`.
 
 /**
  * `t()` over the English dictionary, so that a test reads the text a user
@@ -13,6 +13,7 @@ import en from '@/translations/en';
  * `{{name}}`, and only for the names given. A missing key comes back as the
  * key, as in the app.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function enT(key: string, options?: Record<string, unknown>): string {
   let node: unknown = en;
   for (const part of key.split('.')) {
@@ -28,6 +29,7 @@ export function enT(key: string, options?: Record<string, unknown>): string {
 }
 
 /** `vi.mock('@/contexts/useLanguage', async () => (await import(...)).useLanguageEnModule)` */
+// eslint-disable-next-line react-refresh/only-export-components
 export const useLanguageEnModule = {
   useLanguage: () => ({
     language: 'en' as const,
@@ -38,6 +40,7 @@ export const useLanguageEnModule = {
 };
 
 /** A client for one test; a failed query is not retried. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function makeQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
@@ -47,6 +50,7 @@ export function makeQueryClient(): QueryClient {
  * them: with the library's default staleTime of 0, a query that forgets its
  * own refetch options would still refetch, and the test could not tell.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function makeAppQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
@@ -57,4 +61,52 @@ export function makeAppQueryClient(): QueryClient {
       },
     },
   });
+}
+
+/** The current location, for a test to read: the path and query as text, the
+ *  history state as JSON (`null` when there is none). */
+export function LocationProbe(): JSX.Element {
+  const location = useLocation();
+  return (
+    <div data-testid="location" data-state={JSON.stringify(location.state)}>
+      {location.pathname + location.search}
+    </div>
+  );
+}
+
+/** A promise the test settles: what a request is held with. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function held<T>(): {
+  promise: Promise<T>;
+  resolve(value: T): void;
+  reject(error: unknown): void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((a, b) => {
+    resolve = a;
+    reject = b;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Whether closing the tab would ask now. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function asksBeforeClosing(): boolean {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+/** Run `fn` outside act(): React then schedules as in a browser, so the renders
+ *  between a navigate() and the transition that commits it can be observed. */
+// eslint-disable-next-line react-refresh/only-export-components
+export async function withoutAct(fn: () => Promise<void>): Promise<void> {
+  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    await fn();
+  } finally {
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+  }
 }

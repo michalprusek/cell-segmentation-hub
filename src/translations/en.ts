@@ -3317,6 +3317,26 @@ export default {
       confirmDeleteBody:
         'They are removed for everyone in this project. This cannot be undone.',
     },
+    unsaved: {
+      title: 'Save trajectory changes?',
+      description:
+        'The trajectories on this kymograph have unsaved changes. If you continue without saving, they will be lost.',
+      saveAndContinue: 'Save and continue',
+      discard: 'Discard changes',
+    },
+    conflict: {
+      title: 'Someone else changed these trajectories',
+      body: 'Another user saved this kymograph after you opened it. Reload to see their version; your unsaved changes here will be discarded.',
+      geometryBody:
+        'The microtubule changed in the video after this kymograph was loaded. Reload to see the current kymograph; your unsaved changes here will be discarded.',
+      keepEditing: 'Keep editing',
+      reload: 'Reload',
+      leftBehind:
+        'The last trajectory change you made before leaving that kymograph could not be stored.',
+      existsTitle: 'This microtubule already has saved trajectories',
+      existsBody:
+        'Attach the orphaned trajectories to a microtubule that has none on this channel, or delete one of the sets first.',
+    },
   },
   segmenter: {
     dashboard: {

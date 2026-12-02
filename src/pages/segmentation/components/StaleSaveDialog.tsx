@@ -19,6 +19,11 @@ export interface StaleSaveDialogProps {
   onReload: () => void;
   /** A reload started from this dialog is in flight. */
   isReloading?: boolean;
+  /** Wording of another editor; each defaults to the segmentation editor's. */
+  title?: string;
+  body?: string;
+  reloadLabel?: string;
+  keepEditingLabel?: string;
 }
 
 /**
@@ -41,6 +46,10 @@ const StaleSaveDialog = ({
   onOpenChange,
   onReload,
   isReloading = false,
+  title,
+  body,
+  reloadLabel,
+  keepEditingLabel,
 }: StaleSaveDialogProps) => {
   const { t } = useLanguage();
 
@@ -54,9 +63,11 @@ const StaleSaveDialog = ({
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{t('segmentation.staleSave.title')}</DialogTitle>
+          <DialogTitle>
+            {title ?? t('segmentation.staleSave.title')}
+          </DialogTitle>
           <DialogDescription>
-            {t('segmentation.staleSave.body')}
+            {body ?? t('segmentation.staleSave.body')}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="gap-2 sm:gap-0">
@@ -65,11 +76,11 @@ const StaleSaveDialog = ({
             onClick={() => onOpenChange(false)}
             disabled={isReloading}
           >
-            {t('segmentation.staleSave.keepEditing')}
+            {keepEditingLabel ?? t('segmentation.staleSave.keepEditing')}
           </Button>
           <Button onClick={onReload} disabled={isReloading}>
             {isReloading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {t('segmentation.staleSave.reload')}
+            {reloadLabel ?? t('segmentation.staleSave.reload')}
           </Button>
         </DialogFooter>
       </DialogContent>

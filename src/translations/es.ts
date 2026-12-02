@@ -3304,6 +3304,26 @@ export default {
       confirmDeleteBody:
         'Se eliminan para todos en este proyecto. Esta acción no se puede deshacer.',
     },
+    unsaved: {
+      title: '¿Guardar los cambios de las trayectorias?',
+      description:
+        'Las trayectorias de este kimógrafo tienen cambios sin guardar. Si continúa sin guardar, se perderán.',
+      saveAndContinue: 'Guardar y continuar',
+      discard: 'Descartar cambios',
+    },
+    conflict: {
+      title: 'Otra persona ha cambiado estas trayectorias',
+      body: 'Otro usuario guardó este kimógrafo después de que usted lo abriera. Recargue para ver su versión; sus cambios sin guardar aquí se descartarán.',
+      geometryBody:
+        'El microtúbulo cambió en el vídeo después de cargar este kimógrafo. Recargue para ver el kimógrafo actual; sus cambios sin guardar aquí se descartarán.',
+      keepEditing: 'Seguir editando',
+      reload: 'Recargar',
+      leftBehind:
+        'No se pudo guardar el último cambio de trayectorias que hizo antes de salir de ese kimógrafo.',
+      existsTitle: 'Este microtúbulo ya tiene trayectorias guardadas',
+      existsBody:
+        'Asocie las trayectorias huérfanas a un microtúbulo que no tenga ninguna en este canal, o elimine primero uno de los conjuntos.',
+    },
   },
   segmenter: {
     dashboard: {

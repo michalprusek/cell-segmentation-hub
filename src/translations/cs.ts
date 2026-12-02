@@ -3265,6 +3265,26 @@ export default {
       confirmDeleteBody:
         'Budou odstraněny pro všechny v tomto projektu. Tuto akci nelze vrátit.',
     },
+    unsaved: {
+      title: 'Uložit změny trajektorií?',
+      description:
+        'Trajektorie na tomto kymografu mají neuložené změny. Pokud budete pokračovat bez uložení, přijdete o ně.',
+      saveAndContinue: 'Uložit a pokračovat',
+      discard: 'Zahodit změny',
+    },
+    conflict: {
+      title: 'Tyto trajektorie změnil někdo jiný',
+      body: 'Jiný uživatel uložil tento kymograf poté, co jste ho otevřeli. Znovu načtěte stránku, abyste viděli jeho verzi; vaše neuložené změny zde budou zahozeny.',
+      geometryBody:
+        'Mikrotubulus se ve videu změnil poté, co byl tento kymograf načten. Znovu načtěte aktuální kymograf; vaše neuložené změny zde budou zahozeny.',
+      keepEditing: 'Pokračovat v úpravách',
+      reload: 'Znovu načíst',
+      leftBehind:
+        'Poslední změnu trajektorií, kterou jste provedli před opuštěním toho kymografu, se nepodařilo uložit.',
+      existsTitle: 'Tento mikrotubulus už má uložené trajektorie',
+      existsBody:
+        'Připojte osiřelé trajektorie k mikrotubulu, který na tomto kanálu žádné nemá, nebo nejprve jednu ze sad smažte.',
+    },
   },
   segmenter: {
     dashboard: {

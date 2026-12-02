@@ -3097,6 +3097,25 @@ export default {
       confirmDeleteTitle: '删除这些孤立的轨迹？',
       confirmDeleteBody: '它们将对本项目中的所有人删除。此操作无法撤销。',
     },
+    unsaved: {
+      title: '保存轨迹更改？',
+      description:
+        '此时空图上的轨迹有未保存的更改。如果不保存就继续，这些更改将会丢失。',
+      saveAndContinue: '保存并继续',
+      discard: '放弃更改',
+    },
+    conflict: {
+      title: '其他人更改了这些轨迹',
+      body: '在您打开此时空图后，另一位用户保存了它。请重新加载以查看其版本；您在此处未保存的更改将被放弃。',
+      geometryBody:
+        '加载此时空图后，视频中的微管发生了变化。请重新加载以查看当前时空图；您在此处未保存的更改将被放弃。',
+      keepEditing: '继续编辑',
+      reload: '重新加载',
+      leftBehind: '您在离开该时空图之前所做的最后一次轨迹更改未能保存。',
+      existsTitle: '此微管已有保存的轨迹',
+      existsBody:
+        '请将孤立的轨迹关联到在此通道上没有轨迹的微管，或先删除其中一组。',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3329,6 +3329,26 @@ export default {
       confirmDeleteBody:
         'Sie werden für alle in diesem Projekt entfernt. Dies kann nicht rückgängig gemacht werden.',
     },
+    unsaved: {
+      title: 'Änderungen an den Trajektorien speichern?',
+      description:
+        'Die Trajektorien auf diesem Kymograph haben ungespeicherte Änderungen. Wenn Sie ohne Speichern fortfahren, gehen sie verloren.',
+      saveAndContinue: 'Speichern und fortfahren',
+      discard: 'Änderungen verwerfen',
+    },
+    conflict: {
+      title: 'Jemand anderes hat diese Trajektorien geändert',
+      body: 'Ein anderer Benutzer hat diesen Kymograph gespeichert, nachdem Sie ihn geöffnet haben. Laden Sie neu, um seine Version zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      geometryBody:
+        'Der Mikrotubulus hat sich im Video geändert, nachdem dieser Kymograph geladen wurde. Laden Sie neu, um den aktuellen Kymograph zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      keepEditing: 'Weiter bearbeiten',
+      reload: 'Neu laden',
+      leftBehind:
+        'Die letzte Änderung an Trajektorien, die Sie vor dem Verlassen dieses Kymographen vorgenommen haben, konnte nicht gespeichert werden.',
+      existsTitle: 'Dieser Mikrotubulus hat bereits gespeicherte Trajektorien',
+      existsBody:
+        'Hängen Sie die verwaisten Trajektorien an einen Mikrotubulus an, der auf diesem Kanal keine hat, oder löschen Sie zuerst einen der Sätze.',
+    },
   },
   segmenter: {
     dashboard: {

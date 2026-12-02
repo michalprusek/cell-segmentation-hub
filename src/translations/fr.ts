@@ -3320,6 +3320,26 @@ export default {
       confirmDeleteBody:
         'Elles sont supprimées pour tous les membres de ce projet. Cette action est irréversible.',
     },
+    unsaved: {
+      title: 'Enregistrer les modifications des trajectoires ?',
+      description:
+        'Les trajectoires de ce kymographe ont des modifications non enregistrées. Si vous continuez sans enregistrer, elles seront perdues.',
+      saveAndContinue: 'Enregistrer et continuer',
+      discard: 'Abandonner les modifications',
+    },
+    conflict: {
+      title: 'Quelqu’un d’autre a modifié ces trajectoires',
+      body: 'Un autre utilisateur a enregistré ce kymographe après que vous l’avez ouvert. Rechargez pour voir sa version ; vos modifications non enregistrées ici seront abandonnées.',
+      geometryBody:
+        'Le microtubule a changé dans la vidéo après le chargement de ce kymographe. Rechargez pour voir le kymographe actuel ; vos modifications non enregistrées ici seront abandonnées.',
+      keepEditing: 'Continuer à modifier',
+      reload: 'Recharger',
+      leftBehind:
+        'La dernière modification de trajectoires faite avant de quitter ce kymographe n’a pas pu être enregistrée.',
+      existsTitle: 'Ce microtubule a déjà des trajectoires enregistrées',
+      existsBody:
+        'Rattachez les trajectoires orphelines à un microtubule qui n’en a aucune sur ce canal, ou supprimez d’abord l’un des ensembles.',
+    },
   },
   segmenter: {
     dashboard: {
