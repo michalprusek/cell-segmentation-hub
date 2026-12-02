@@ -88,13 +88,23 @@ describe('kymographProjectView', () => {
     sets: { '488_nm': { saved: 2, needsReview: 1, orphaned: 4 } },
   });
 
-  it('counts from the summary before the tracks load', () =>
+  it('counts from the summary before the tracks load', () => {
     expect(sectionCounts(v, undefined, '488_nm')).toEqual({
       frames: 300,
       microtubules: null,
       edited: 2,
       needsReview: 1,
-    }));
+    });
+    // A video whose track index is built already knows its microtubules, and
+    // a section below the fold shows them before it loads its tracks. Zero is
+    // a count, not "unknown".
+    expect(sectionCounts({ ...v, trackCount: 7 }, undefined, '488_nm')).toEqual(
+      { frames: 300, microtubules: 7, edited: 2, needsReview: 1 }
+    );
+    expect(
+      sectionCounts({ ...v, trackCount: 0 }, undefined, '488_nm').microtubules
+    ).toBe(0);
+  });
 
   it('a channel without sets counts zero', () =>
     expect(sectionCounts(v, undefined, 'IRM')).toEqual({
