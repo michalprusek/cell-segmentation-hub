@@ -395,7 +395,10 @@ has a multi-frame container. Otherwise the mode is forced to **profiles**.
 `video`, `microtubule`, `track`, `net_velocity_um_s`, `net_velocity_px_frame`,
 `snr`, `total_run_length_um`, `total_run_time_s`, `intensity_signal`,
 `intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
-`pixel_size_um`, `frame_interval_ms`.
+`pixel_size_um`, `frame_interval_ms`. The `<channel> segments` sheets list one
+row per run or pause; their `start_frame` and `end_frame` are 0-based frame
+indices, while the kymograph editor, like the video editor, counts frames
+from 1.
 
 Caps, always logged when hit: **60 microtubules per container** and **300
 profile frames per microtubule × channel**.

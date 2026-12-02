@@ -1895,7 +1895,7 @@ export default {
       containers: 'Containers and frames',
       containerFacts: {
         frames:
-          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface.',
+          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface. The kymograph editor counts frames from 1 too, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices.',
         hidden:
           'The container itself is never shown in the gallery and is never segmented — only frames are.',
         positions:

@@ -47,6 +47,11 @@ const ROW_ACTIVE =
   'bg-blue-50 ring-1 ring-blue-300 dark:bg-blue-950/50 dark:ring-blue-800';
 const ROW_IDLE = 'hover:bg-gray-100 dark:hover:bg-gray-800';
 
+/** A frame as the user reads it: counted from 1, as the video editor's frame
+ *  counter does. Everything that is data (URLs, requests, sets, the export)
+ *  keeps the 0-based frameIndex. */
+const shownFrame = (frameIndex: number): number => frameIndex + 1;
+
 function Thumbnail({
   preview,
   pendingText,
@@ -143,7 +148,7 @@ export function KymographTrackList({
         {transient && (
           <div aria-current="true" className={`${ROW} ${ROW_ACTIVE}`}>
             {t('kymographEditor.trackList.untracked', {
-              frame: transient.frameIndex,
+              frame: shownFrame(transient.frameIndex),
             })}
           </div>
         )}
@@ -171,8 +176,8 @@ export function KymographTrackList({
                       </span>
                       <span className="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
                         {t('kymographEditor.trackList.frames', {
-                          first: track.firstFrameIndex,
-                          last: track.lastFrameIndex,
+                          first: shownFrame(track.firstFrameIndex),
+                          last: shownFrame(track.lastFrameIndex),
                         })}
                       </span>
                     </span>
@@ -241,7 +246,7 @@ export function KymographTrackList({
                     {t('kymographEditor.trackList.orphanSummary', {
                       channel: channelLabel(set.channel),
                       count: set.trajectories.length,
-                      frame: set.seedFrameIndex,
+                      frame: shownFrame(set.seedFrameIndex),
                     })}
                   </p>
                   {unsettled && (

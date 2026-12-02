@@ -1903,7 +1903,7 @@ export default {
       containers: 'Conteneurs et images',
       containerFacts: {
         frames:
-          'Un import donne un conteneur et une entrée par image ; dans l’interface, les images sont numérotées à partir de 1.',
+          'Un import donne un conteneur et une entrée par image ; dans l’interface, les images sont numérotées à partir de 1. L’éditeur de kymographes numérote lui aussi les images à partir de 1, tandis que les colonnes start_frame et end_frame de l’export des kymographes sont des indices d’image comptés à partir de 0.',
         hidden:
           'Le conteneur lui-même n’apparaît jamais dans la galerie et n’est jamais segmenté : seules les images le sont.',
         positions:

@@ -1770,7 +1770,7 @@ export default {
       containers: '容器与帧',
       containerFacts: {
         frames:
-          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。',
+          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。时空图编辑器同样从 1 开始计数帧，而时空图导出中的 start_frame 和 end_frame 列是从 0 开始的帧索引。',
         hidden: '容器本身不会出现在图库中，也从不参与分割 — 只有帧才会。',
         positions: '在多个载物台位置采集的 ND2 会按位置拆分为多个项目条目。',
         calibration:

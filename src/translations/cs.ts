@@ -1867,7 +1867,7 @@ export default {
       containers: 'Kontejnery a snímky',
       containerFacts: {
         frames:
-          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1.',
+          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1. Editor kymografu čísluje snímky také od 1, zatímco sloupce start_frame a end_frame v exportu kymografů jsou indexy snímků počítané od 0.',
         hidden:
           'Samotný kontejner se v galerii nezobrazuje a nikdy se nesegmentuje — segmentují se jen snímky.',
         positions:

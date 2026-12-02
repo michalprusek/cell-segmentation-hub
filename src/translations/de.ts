@@ -1912,7 +1912,7 @@ export default {
       containers: 'Container und Einzelbilder',
       containerFacts: {
         frames:
-          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt.',
+          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt. Auch der Kymograph-Editor zählt Einzelbilder ab 1, während die Spalten start_frame und end_frame des Kymograph-Exports Einzelbild-Indizes ab 0 sind.',
         hidden:
           'Der Container selbst erscheint nie in der Galerie und wird nie segmentiert — nur die Einzelbilder.',
         positions:

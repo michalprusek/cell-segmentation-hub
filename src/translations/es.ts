@@ -1897,7 +1897,7 @@ export default {
       containers: 'Contenedores y fotogramas',
       containerFacts: {
         frames:
-          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1.',
+          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1. El editor de kimógrafos también numera los fotogramas desde 1, mientras que las columnas start_frame y end_frame de la exportación de kimógrafos son índices de fotograma que empiezan en 0.',
         hidden:
           'El contenedor nunca aparece en la galería y nunca se segmenta: solo se segmentan los fotogramas.',
         positions:

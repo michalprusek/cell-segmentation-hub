@@ -1238,6 +1238,14 @@ describe('KymographEditor: an untracked polyline', () => {
     await loaded(A2.id);
     expect(renderTransientKymograph).toHaveBeenCalled();
     expect(renderKymographTrack).not.toHaveBeenCalled();
+    // The URL's frame=2 is the frameIndex the server reads; the list shows
+    // it counted from 1, like the video editor.
+    for (const [req] of vi.mocked(renderTransientKymograph).mock.calls) {
+      expect(req.frameIndex).toBe(2);
+    }
+    expect(
+      screen.getByText('Untracked polyline · frame 3')
+    ).toBeInTheDocument();
     expect(
       screen.getByText(enT('kymographEditor.page.transientBanner'))
     ).toBeInTheDocument();

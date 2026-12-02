@@ -574,8 +574,9 @@ describe('KymographEditor: orphaned edits', () => {
     serveAutoForA();
     renderPage();
     await loaded(A2.id);
+    // seedFrameIndex 1, shown counted from 1.
     expect(
-      screen.getByText('GFP 488 · trajectories: 1 · from frame 1')
+      screen.getByText('GFP 488 · trajectories: 1 · from frame 2')
     ).toBeInTheDocument();
 
     // Not over unsaved changes.

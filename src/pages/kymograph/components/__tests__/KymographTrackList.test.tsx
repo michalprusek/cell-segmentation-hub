@@ -138,17 +138,29 @@ const orphanItem = (summary: string) => {
   if (!li) throw new Error(`no orphan ${summary}`);
   return li;
 };
-const ORPHAN_SUMMARY = 'GFP 488 · trajectories: 2 · from frame 1';
+// Frames are shown counted from 1, like the video editor; the set holds the
+// 0-based frameIndex (seedFrameIndex 1 is the second frame).
+const ORPHAN_SUMMARY = 'GFP 488 · trajectories: 2 · from frame 2';
 
 describe('KymographTrackList: microtubules', () => {
-  it('lists the tracks in the given order with their label and frames', () => {
-    setup({ tracks: [TRACK_B, TRACK_A] });
+  it('lists the tracks in the given order with their label and frames, counted from 1', () => {
+    setup({
+      tracks: [
+        TRACK_B,
+        TRACK_A,
+        makeTrack('track_C', 'T3', { firstFrameIndex: 0, lastFrameIndex: 0 }),
+      ],
+    });
     const rows = trackRows();
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
+    // frameIndex 4..9 is the fifth to the tenth frame, as the video editor
+    // numbers them.
     expect(rows[0].textContent).toContain('T2');
-    expect(rows[0].textContent).toContain('Frames 4–9');
+    expect(rows[0].textContent).toContain('Frames 5–10');
     expect(rows[1].textContent).toContain('T1');
-    expect(rows[1].textContent).toContain('Frames 1–3');
+    expect(rows[1].textContent).toContain('Frames 2–4');
+    expect(rows[2].textContent).toContain('T3');
+    expect(rows[2].textContent).toContain('Frames 1–1');
   });
 
   it('marks the active row and reports a click on another one', () => {
@@ -220,9 +232,9 @@ describe('KymographTrackList: microtubules', () => {
     ).toBeInTheDocument();
   });
 
-  it('an untracked polyline is the active item', () => {
+  it('an untracked polyline is the active item, its frame counted from 1', () => {
     setup({ activeTrackId: null, transient: { frameIndex: 12 } });
-    const item = screen.getByText('Untracked polyline · frame 12');
+    const item = screen.getByText('Untracked polyline · frame 13');
     expect(item.closest('[aria-current="true"]')).not.toBeNull();
     for (const row of trackRows()) {
       expect(row.querySelector('[aria-current="true"]')).toBeNull();
@@ -279,7 +291,7 @@ describe('KymographTrackList: orphaned edits', () => {
     channel: 'IRM',
     status: 'orphaned',
   });
-  const IRM_SUMMARY = 'IRM · trajectories: 1 · from frame 1';
+  const IRM_SUMMARY = 'IRM · trajectories: 1 · from frame 2';
 
   it('attaches an orphan of another channel beside a set on the open one', () => {
     const p = setup({
