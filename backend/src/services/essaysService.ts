@@ -12,6 +12,7 @@ import {
   type EssayJobDto,
   type EssayReadout,
   type Notice,
+  WELL_REASONS_ASKED,
   isNoticeCode,
 } from '../types/essays';
 import {
@@ -126,6 +127,33 @@ const hasQuestions = (ws: WorkerStatus): boolean =>
 /** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
  *  While it exists the sweep never deletes the run's input. */
 export const KEEP_INPUT_FILE = 'KEEP_INPUT.json';
+
+/**
+ * Whether a run's status.json records something only its raw files can
+ * measure later: a channel left unmeasured, a refusal for a channel without a
+ * role or open questions, or a well left for a question. The worker's
+ * _keep_action writes KEEP_INPUT.json for the same things; this reads what
+ * the run printed while it went on, so it still holds when that write failed.
+ */
+function statusKeepsInput(ws: WorkerStatus): boolean {
+  const asked: ReadonlySet<string> = new Set(WELL_REASONS_ASKED);
+  const notices = Array.isArray(ws.notices) ? (ws.notices as unknown[]) : [];
+  return (
+    hasQuestions(ws) ||
+    notices.some((item) => {
+      const n = (typeof item === 'object' && item !== null ? item : {}) as {
+        code?: unknown;
+        params?: { reason?: unknown } | null;
+      };
+      return (
+        n.code === 'unmeasured' ||
+        n.code === 'layoutRefused' ||
+        (n.code === 'wellsNotMeasured' &&
+          asked.has(String(n.params?.reason)))
+      );
+    })
+  );
+}
 
 const isFlatParams = (p: unknown): p is Record<string, string | number> =>
   typeof p === 'object' &&
@@ -738,7 +766,7 @@ export class EssaysService {
     }
     const [ws, keepInput, canRerun] = await Promise.all([
       this.readWorkerStatus(job.userId, job.id),
-      this.hasKeepMarker(job.userId, job.id),
+      this.keepsInput(job.userId, job.id),
       this.hasInput(job.userId, job.id),
     ]);
     const kept = keepInput
@@ -825,6 +853,51 @@ export class EssaysService {
       logger.error(
         `essays: cannot check ${KEEP_INPUT_FILE} for ${jobId}, counting it as present: ${String(e)}`,
         undefined,
+        CTX
+      );
+      return true;
+    }
+  }
+
+  /**
+   * Whether the sweep must keep this run's input: KEEP_INPUT.json exists, or
+   * status.json records what the marker is for. Two guards, because the
+   * worker writes the marker at the end of a run and only warns when that
+   * write fails, which a full disk makes likely just when it matters. The
+   * card reports this, so it never promises to keep what the sweep removes.
+   */
+  private async keepsInput(userId: string, jobId: string): Promise<boolean> {
+    return (
+      (await this.hasKeepMarker(userId, jobId)) ||
+      (await this.statusSaysKeep(userId, jobId))
+    );
+  }
+
+  /** statusKeepsInput of the run's status.json. None is a no; one that
+   *  cannot be read or parsed is a yes, by the marker's rule. */
+  private async statusSaysKeep(userId: string, jobId: string): Promise<boolean> {
+    let text: string;
+    try {
+      text = await fs.readFile(
+        path.join(this.jobDir(userId, jobId), 'status.json'),
+        'utf8'
+      );
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      logger.error(
+        `essays: cannot read status.json for ${jobId}, keeping its input: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      return true;
+    }
+    try {
+      return statusKeepsInput(JSON.parse(text) as WorkerStatus);
+    } catch {
+      logger.warn(
+        `essays: status.json for ${jobId} is not JSON, keeping its input: ${text.slice(0, 200)}`,
         CTX
       );
       return true;
@@ -1200,8 +1273,8 @@ export class EssaysService {
    *
    * Only touches `input/`: the result zip lives outside the job dir and stays
    * until the user dismisses the job, so expiry costs the re-run, not the
-   * record. Never while KEEP_INPUT.json exists: that run left a recorded
-   * channel unmeasured, and the raw files are its only copy.
+   * record. Never while keepsInput holds: that run left a recorded channel or
+   * a well unmeasured, and the raw files are its only copy.
    *
    * The listing is a snapshot, so right before deleting, the row is read again
    * as it was listed (same status, same updatedAt), then the marker. A rerun
@@ -1241,7 +1314,7 @@ export class EssaysService {
         if (!fresh) {
           continue;
         }
-        if (await this.hasKeepMarker(row.userId, row.id)) {
+        if (await this.keepsInput(row.userId, row.id)) {
           kept++;
           continue;
         }
@@ -1297,8 +1370,8 @@ export class EssaysService {
 
   /**
    * Once a day while the uploads volume is below ESSAYS_DISK_WARN_GB free, log
-   * how many inputs KEEP_INPUT.json holds and how large they are. Those never
-   * expire, so this line is how an operator learns what fills the disk.
+   * how many inputs the sweep keeps (keepsInput) and how large they are. Those
+   * never expire, so this line is how an operator learns what fills the disk.
    */
   private async warnIfDiskLow(now: Date): Promise<void> {
     if (now.getTime() - this.lastDiskWarnAt < DISK_WARN_EVERY_MS) {
@@ -1313,7 +1386,7 @@ export class EssaysService {
       let count = 0;
       let bytes = 0;
       for await (const r of this.finishedRows()) {
-        if (!(await this.hasKeepMarker(r.userId, r.id))) {
+        if (!(await this.keepsInput(r.userId, r.id))) {
           continue;
         }
         const size = await dirBytes(

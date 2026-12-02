@@ -140,6 +140,25 @@ def test_a_well_left_for_a_question_keeps_the_input(worker, reason, kept):
         assert json.loads(marker.read_text())["reason"] == "layout_question"
 
 
+def test_a_marker_the_disk_refuses_leaves_the_notice_in_status_json(worker, monkeypatch):
+    """ENOSPC on KEEP_INPUT.json: the backend's second guard reads status.json,
+    so the notice that asked for the marker must be there, terminal or not."""
+    import errno
+
+    real_write_text = Path.write_text
+
+    def _full(self, *args, **kwargs):
+        if self.name == "KEEP_INPUT.json.tmp":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", _full)
+    st = worker.run([N640, DONE], 0)
+    assert not (worker.job_dir / "KEEP_INPUT.json").exists()
+    assert (st["state"], st["keepInput"], st["notices"]) == ("completed", False, [UNMEASURED_640])
+    assert worker.notices_before_end == [[UNMEASURED_640]]
+
+
 def test_a_clean_run_removes_an_earlier_marker(worker):
     (worker.job_dir / "KEEP_INPUT.json").write_text('{"version":1}')
     assert worker.run([DONE], 0)["keepInput"] is False and not (worker.job_dir / "KEEP_INPUT.json").exists()

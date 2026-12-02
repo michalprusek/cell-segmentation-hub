@@ -312,6 +312,118 @@ describe('sweepExpiredInputs', () => {
     expect(result).toEqual({ removed: 1, kept: 0 });
   });
 
+  // The worker writes KEEP_INPUT.json at the end of a run and only warns when
+  // that write fails (ENOSPC, EDQUOT, EIO), which is when retention matters.
+  // status.json already holds what the run said while it went on, so it is a
+  // second, independent guard.
+  const UNMEASURED = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+  it.each([
+    ['an unmeasured channel', { state: 'completed', notices: [UNMEASURED] }],
+    [
+      'a run stopped for a channel without a role',
+      {
+        state: 'running',
+        notices: [
+          {
+            code: 'layoutRefused',
+            level: 'warn',
+            params: { n: 1, channels: 'New' },
+          },
+        ],
+      },
+    ],
+    [
+      'open questions',
+      {
+        state: 'failed',
+        questions: [{ q: 'Q1', target: 'New', params: { name: 'New' } }],
+      },
+    ],
+    [
+      'a well left for a question',
+      {
+        state: 'completed',
+        notices: [
+          {
+            code: 'wellsNotMeasured',
+            level: 'warn',
+            params: { reason: 'recordedTwice', n: 1, wells: 'D05' },
+          },
+        ],
+      },
+    ],
+    ['a status.json that cannot be parsed', '{"state": "compl'],
+  ])(
+    'keeps an input without a marker when status.json records %s',
+    async (_what, status) => {
+      const id = `m-${_what.replace(/\W+/g, '-')}`;
+      const dir = await makeJob(id, {});
+      await writeFile(
+        join(dir, 'status.json'),
+        typeof status === 'string' ? status : JSON.stringify(status)
+      );
+      rows = [done(id, '2026-01-01')];
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-02-15T00:00:00Z'));
+      const result = await svc.sweepExpiredInputs();
+      expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
+      expect(result).toEqual({ removed: 0, kept: 1 });
+      // The card says the same as the sweep does.
+      prisma.essayJob.findFirst.mockResolvedValue({
+        ...row(id),
+        status: 'completed',
+      });
+      const dto = await mod.EssaysService.getInstance().getJob('u1', id);
+      expect(dto?.keepInput).toBe(true);
+    }
+  );
+
+  it.each([
+    [
+      'a clean run',
+      {
+        state: 'completed',
+        notices: [
+          {
+            code: 'focusUncalibrated',
+            level: 'info',
+            params: { channel: 'TIRF 640' },
+          },
+        ],
+        questions: [],
+      },
+    ],
+    [
+      'a well whose files could not be read',
+      {
+        state: 'completed',
+        notices: [
+          {
+            code: 'wellsNotMeasured',
+            level: 'warn',
+            params: { reason: 'unreadable', n: 1, wells: 'E06' },
+          },
+        ],
+      },
+    ],
+  ])(
+    'removes an expired input when status.json records %s',
+    async (_what, status) => {
+      const id = `c-${_what.replace(/\W+/g, '-')}`;
+      const dir = await makeJob(id, {});
+      await writeFile(join(dir, 'status.json'), JSON.stringify(status));
+      rows = [done(id, '2026-01-01')];
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-02-15T00:00:00Z'));
+      expect(await svc.sweepExpiredInputs()).toEqual({ removed: 1, kept: 0 });
+      expect(existsSync(inputOf(id))).toBe(false);
+    }
+  );
+
   it('pages past the first 200 rows', async () => {
     // 450 ids in a shuffled order, so "sorted by id" is not "as inserted".
     const ids = Array.from(

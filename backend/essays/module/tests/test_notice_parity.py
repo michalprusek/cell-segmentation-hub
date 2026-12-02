@@ -18,7 +18,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
-from mt_pipeline.notices import NOTICE_CODES, Notice, json_line, notice_line  # noqa: E402
+from mt_pipeline.notices import NOTICE_CODES, WELL_REASONS, WELL_REASONS_ASKED, Notice, json_line, notice_line  # noqa: E402
 
 UNMEASURED = Notice("unmeasured", "warn", {"channel": "TIRF 488 µ", "by": "rule"})
 
@@ -83,3 +83,16 @@ def test_python_and_typescript_list_the_same_codes_in_the_same_order(rel):
     block = re.search(r"export const NOTICE_CODES = \[(.*?)\] as const;", (root / rel).read_text(), re.S)  # missing file FAILS
     assert block, rel
     assert re.findall(r"['\"]([^'\"]+)['\"]", block.group(1)) == list(NOTICE_CODES)
+
+
+def test_the_backend_keeps_the_input_for_the_same_wells_as_the_worker():
+    """The sweep's second guard reads status.json by this list; the worker writes
+    KEEP_INPUT.json by its own. Both directions: a reason on one side only fails."""
+    root = _repo_root()
+    if root is None:
+        pytest.skip("not a repository checkout (the essays image has no TypeScript)")
+    block = re.search(r"export const WELL_REASONS_ASKED = \[(.*?)\] as const;",
+                      (root / "backend/src/types/essays.ts").read_text(), re.S)
+    assert block
+    assert re.findall(r"['\"]([^'\"]+)['\"]", block.group(1)) == list(WELL_REASONS_ASKED)
+    assert set(WELL_REASONS_ASKED) <= set(WELL_REASONS)

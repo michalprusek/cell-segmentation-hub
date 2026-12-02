@@ -24,6 +24,14 @@ export const NOTICE_CODES = [
 
 export type NoticeCode = (typeof NOTICE_CODES)[number];
 
+/**
+ * Why a whole well was not measured (`wellsNotMeasured` param `reason`) when
+ * it was a question nobody could answer yet. Such a well keeps the run's
+ * input; WELL_REASONS_ASKED in notices.py is the worker's copy, and
+ * test_notice_parity.py compares the two.
+ */
+export const WELL_REASONS_ASKED = ['recordedTwice', 'missingPart'] as const;
+
 /** One thing a run wants the user to know, as the worker printed it. */
 export interface Notice {
   code: NoticeCode;
