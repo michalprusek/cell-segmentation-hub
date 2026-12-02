@@ -212,35 +212,20 @@ export function sanitizeNd2Name(original: string): string {
  * timer (so runs progress even with no client polling), and zips the output on
  * completion. Job state lives in Postgres; the worker is a stateless GPU runner.
  */
-/** Days a not-cleanly-finished run's input is kept so it can be re-run.
- *  0 or negative turns the TTL off and keeps them until the job is deleted. */
+/**
+ * Days a run's input is kept after it finishes, whatever its outcome, so it can
+ * be re-run without another upload. A clean run used to lose its input at once,
+ * and with it every recorded channel the run did not measure. KEEP_INPUT.json
+ * keeps an input past this window; 0 or negative keeps every input until the
+ * job is deleted.
+ */
 export const ESSAYS_INPUT_RETENTION_DAYS = Number.parseInt(
-  process.env.ESSAYS_INPUT_RETENTION_DAYS ?? '7',
+  process.env.ESSAYS_INPUT_RETENTION_DAYS ?? '30',
   10
 );
 
-/**
- * Whether a finished job's input .nd2 files are worth keeping for a re-run.
- *
- * A run that finished CLEANLY is deleted as it always was: the zip is the whole
- * artifact and the input is tens of GB. Anything else is kept, because that is
- * precisely the run someone will want to repeat.
- *
- * Note the condition is "did it finish cleanly", NOT "is the status failed".
- * evaluate.py exits 0 even when individual wells failed to read or segment, so a
- * PARTIAL run is stored as `completed` carrying an `error` — which is the case
- * the user actually reported ("nebyla paměť na segmentaci všech jamek"). Keying
- * on status alone would delete the input for exactly the runs worth repeating.
- */
-export function shouldKeepInput(job: {
-  status: string;
-  error?: string | null;
-}): boolean {
-  if (job.status !== 'completed' && job.status !== 'failed') {
-    return false;
-  }
-  return job.status === 'failed' || Boolean(job.error);
-}
+/** Stored in `error` (and translated by the page) when a run left no results.csv. */
+export const EMPTY_OUTPUT_ERROR = 'automatedEssays.error.emptyOutput';
 
 /** Whether a kept input has outlived the retention window.
  *  The boundary counts as still inside it — a TTL that fires early deletes the
@@ -432,8 +417,9 @@ export class EssaysService {
    *
    * The point of the feature: a run that did not finish cleanly used to leave
    * nothing to repeat, so the same 9.9 GB folder was uploaded again. The input
-   * now survives such a run (see shouldKeepInput), and this hands it back to the
-   * worker under the SAME job id.
+   * now survives every run (ESSAYS_INPUT_RETENTION_DAYS, or while
+   * KEEP_INPUT.json exists), and this hands it back to the worker under the
+   * SAME job id.
    *
    * Reusing the row rather than creating a new one is deliberate. A new row
    * would have to point at another row's input directory, and then neither of
@@ -624,9 +610,9 @@ export class EssaysService {
     if (!job) {
       return false;
     }
-    // Raw job dir is usually already gone (freed on completion); remove it if a
-    // failed/in-progress job still has it. Addressed from the row, for the
-    // reason spelled out in rerunJob.
+    // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
+    // user deleting the run is what removes them. Addressed from the row, for
+    // the reason spelled out in rerunJob.
     await fs
       .rm(this.jobDir(job.userId, job.id), { recursive: true, force: true })
       .catch(() => {});
@@ -794,6 +780,21 @@ export class EssaysService {
       }
 
       const outputDir = path.join(this.jobDir(job.userId, job.id), 'output');
+      // No results.csv means the run wrote nothing worth packaging, or the
+      // folder was emptied under it. Zipping it anyway gives a valid, empty
+      // archive that would replace the good zip of an earlier run.
+      if (!(await this.outputHasResults(outputDir))) {
+        await prisma.essayJob.update({
+          where: { id: job.id },
+          data: { status: 'failed', error: EMPTY_OUTPUT_ERROR },
+        });
+        logger.error(
+          `essays job ${job.id}: output has no results.csv, nothing packaged; output/ kept for inspection`,
+          undefined,
+          CTX
+        );
+        return;
+      }
       const zipBase = `${sanitizeFilename(job.name)}_${job.id.slice(0, 8)}`;
       // Zip the raw output. createZipArchive writes into EXPORT_DIR (the
       // container-ephemeral ./exports) — ensure it exists, then MOVE the archive
@@ -832,38 +833,24 @@ export class EssaysService {
       });
       logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
 
-      // Free the raw OUTPUT now that the persisted zip is the sole download
-      // artifact. The result zip lives outside the job dir (essays-results/) and
-      // stays until the user dismisses the job.
-      //
-      // The INPUT is a separate decision. Deleting it unconditionally is what
-      // forced a re-upload of the same 9.9 GB folder after every imperfect run,
-      // so it survives when the run did not finish cleanly — see
-      // shouldKeepInput, and note that a PARTIAL run is stored as 'completed'
-      // with an error, not as 'failed'. A TTL sweep drops it later.
-      const keepInput = shouldKeepInput({
-        status: 'completed',
-        error: ws.error ?? null,
-      });
-      const dir = this.jobDir(job.userId, job.id);
-      const toRemove = keepInput ? [path.join(dir, 'output')] : [dir];
-      for (const target of toRemove) {
-        await fs
-          .rm(target, { recursive: true, force: true })
-          .catch((e) =>
-            logger.warn(
-              `essays job ${job.id}: post-zip cleanup failed for ${target}: ${String(e)}`,
-              CTX
-            )
-          );
-      }
-      if (keepInput) {
-        logger.info(
-          `essays job ${job.id}: run was not clean, keeping input for re-run ` +
-            `(retention ${ESSAYS_INPUT_RETENTION_DAYS}d)`,
-          CTX
+      // The zip on the uploads volume is now the only copy of the output.
+      // The input is never removed here: sweepExpiredInputs drops it after the
+      // retention window, and never while KEEP_INPUT.json exists.
+      const removeAfterZip = outputDir;
+      await fs
+        .rm(removeAfterZip, { recursive: true, force: true })
+        .catch((e) =>
+          logger.warn(
+            `essays job ${job.id}: post-zip cleanup failed for ${removeAfterZip}: ${String(e)}`,
+            CTX
+          )
         );
-      }
+      logger.info(
+        ESSAYS_INPUT_RETENTION_DAYS > 0
+          ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} exists`
+          : `essays job ${job.id}: input kept until the job is deleted`,
+        CTX
+      );
     } catch (e) {
       // A zip failure must NOT loop forever (the job would stay 'running' and be
       // re-attempted every tick). Mark it failed so it reaches a terminal state
@@ -887,7 +874,20 @@ export class EssaysService {
     }
   }
 
-  /** Remove orphaned upload temp files older than STAGING_MAX_AGE_MS. */
+  /** Whether the run wrote results.csv. Only "no such file" is a no; any other
+   *  error is thrown, so an unreadable folder fails as unpackaged, not as empty. */
+  private async outputHasResults(outputDir: string): Promise<boolean> {
+    try {
+      await fs.access(path.join(outputDir, 'results.csv'));
+      return true;
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      throw e;
+    }
+  }
+
   /**
    * Drop input directories kept for a re-run once they outlive the window.
    *
@@ -924,6 +924,7 @@ export class EssaysService {
     }
   }
 
+  /** Remove orphaned upload temp files older than STAGING_MAX_AGE_MS. */
   private async sweepStaging(): Promise<void> {
     const stagingDir = path.join(this.uploadDir, 'essays', '_staging');
     let entries: string[];

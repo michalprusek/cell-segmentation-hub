@@ -59,7 +59,6 @@ import {
   sanitizeNd2Name,
   EssaysService,
   coerceDevice,
-  shouldKeepInput,
   isRetentionExpired,
   parseNotices,
 } from '../essaysService';
@@ -294,37 +293,10 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
 // 'failed'. evaluate.py returns 0 even when individual wells failed to read or
 // segment, so a PARTIAL run is stored as 'completed' carrying an `error` — and
 // that is exactly the case Roman hit ("nebyla paměť na segmentaci všech jamek").
-// Keying retention on status alone would therefore miss his case entirely;
-// these tests key it on whether the run finished cleanly.
-
-describe('shouldKeepInput (which runs are worth re-running)', () => {
-  it('deletes the input after a clean run, as before', () => {
-    expect(shouldKeepInput({ status: 'completed', error: null })).toBe(false);
-    expect(shouldKeepInput({ status: 'completed', error: '' })).toBe(false);
-  });
-
-  it('keeps the input when the job failed outright', () => {
-    expect(
-      shouldKeepInput({
-        status: 'failed',
-        error: 'Worker stopped reporting (job timed out).',
-      })
-    ).toBe(true);
-  });
-
-  it('keeps the input when a "completed" run was actually partial', () => {
-    // The case that keying on status would miss.
-    expect(
-      shouldKeepInput({ status: 'completed', error: '12 wells failed to read' })
-    ).toBe(true);
-  });
-
-  it('does not keep anything for a job still in flight', () => {
-    // Nothing to decide yet; the finalize path has not run.
-    expect(shouldKeepInput({ status: 'running', error: null })).toBe(false);
-    expect(shouldKeepInput({ status: 'queued', error: null })).toBe(false);
-  });
-});
+// Every run now keeps its input for the retention window, clean or not, so no
+// rule has to guess which runs are worth repeating. What finalize and the sweep
+// leave on disk is tested on a real filesystem in essaysRetention.test.ts; the
+// rerun tests below cover both kinds of unclean run.
 
 describe('isRetentionExpired (the TTL that stops kept inputs growing)', () => {
   const DAY = 24 * 60 * 60 * 1000;
