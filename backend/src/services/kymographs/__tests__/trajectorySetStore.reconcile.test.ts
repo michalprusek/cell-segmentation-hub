@@ -342,6 +342,44 @@ describe('planReconcile', () => {
     ]);
   });
 
+  it('rescales a set under review when a frame it already lists changes width again', () => {
+    // Frame 0 is listed already, so the list does not grow: only the width
+    // tells this index apart from what is stored.
+    const s = set({
+      id: 's1',
+      trackId: 'T',
+      status: 'needs_review',
+      changedFrames: [0],
+    });
+    const changes = planReconcile(tIdx([0], 201), [s]);
+    expect(changes).toEqual([
+      {
+        setId: 's1',
+        expectedVersion: 3,
+        kind: 'review',
+        fromTrackId: 'T',
+        toTrackId: 'T',
+        status: 'needs_review',
+        changedFrames: [0],
+        nColumns: 201,
+        trajectories: [
+          {
+            ...TRAJECTORIES[0],
+            points: [
+              [0, 100],
+              [9, 200],
+            ],
+          },
+        ],
+        matchRatio: null,
+      },
+    ]);
+
+    expect(planReconcile(tIdx([0], 201), [applied(s, changes[0])])).toEqual(
+      []
+    );
+  });
+
   it(`re-attaches at exactly the ${KYMO_REATTACH_MIN_MATCH} match ratio`, () => {
     const s = set({ id: 's1', trackId: 'T_old' });
     expect(planReconcile(index(TEN, [t2([6])]), [s])).toEqual([
