@@ -54,6 +54,8 @@ def test_config_suffix_reads_after_the_last_colon():
 @pytest.mark.parametrize("text,path,light", [
     ("Turret: Half Mirror", None, "irm"), ("Shutter(AOTF): Active Half Mirror", None, "laser"),
     ("pE-300, Shutter(pE-300): Active", "Prime BSI - EPI", "irm"), ("", "Prime BSI - TIRF", "laser"),
+    # The LED marks IRM only on the EPI path.
+    ("pE-300, Shutter(pE-300): Active", "Prime BSI - TIRF", "laser"),
     ("Shutter(LU-N): Open", None, "laser"), ("", None, None)])
 def test_light_path(text, path, light):
     assert layout.light_path(text, path) == light
@@ -77,7 +79,19 @@ def test_channel_key():
     (("IRM", "Prime BSI - EPI:IRM", "laser", None), (None, "conflict_light")),
     (("TIRF 488", "TIRF 488", "laser", 561.0), (None, "conflict_wavelength")),
     (("TIRF 488", "TIRF 488", "laser", 500.0), ("measure", "ok")),
+    # The limit is "more than 15 nm": 15 nm off still agrees, 16 nm does not.
+    (("TIRF 488", "TIRF 488", "laser", 503.0), ("measure", "ok")),
+    (("TIRF 488", "TIRF 488", "laser", 504.0), (None, "conflict_wavelength")),
     (("IRM", "IRM", "irm", 400.0), ("trace", "ok")),
+    # A trace channel's stored excitation says nothing: real IRM channels store 400, 500 or 561.
+    (("IRM 561", "IRM", "irm", 400.0), ("trace", "ok")),
+    # TIRF and InSol share the light path, so only the two names can tell them apart.
+    (("488 InSol", "Prime BSI - TIRF:488 InSol", "laser", 488.0), ("solution", "ok")),
+    (("TIRF 488", "Prime BSI - TIRF:488 InSol", "laser", 488.0), (None, "conflict_config")),
+    (("488 InSol", "Prime BSI - TIRF:TIRF 488", "laser", 488.0), (None, "conflict_config")),
+    (("488 InSol", "Prime BSI - EPI:IRM", "irm", None), (None, "conflict_config")),
+    (("488 InSol", "488 InSol", "irm", None), (None, "conflict_light")),
+    (("488 InSol", "488 InSol", "laser", 640.0), (None, "conflict_wavelength")),
     (("TIRF 488 InSol", "", "laser", None), (None, "two_roles")),
     # The configuration name can only contradict the channel name, never give it a role.
     (("New", "Prime BSI - TIRF:TIRF 488 AD", "laser", None), (None, "unknown"))])
