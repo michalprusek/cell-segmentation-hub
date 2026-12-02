@@ -879,7 +879,8 @@ describe('buildKymograph', () => {
       });
       // The phase ending on row 9 is dropped.
       expect(res.tracks[0].phases).toHaveLength(1);
-      // Duration stays in ROW units: (3 - 2) rows x 0.5 s.
+      // (3 - 2) rows x 0.5 s. Rows 2..3 are frames 5..6, so this phase does
+      // not straddle the gap; the next test covers one that does.
       expect(res.tracks[0].phases[0]).toMatchObject({
         startFrame: 5,
         endFrame: 6,
@@ -905,6 +906,32 @@ describe('buildKymograph', () => {
           droppedPhases: 1,
         })
       );
+    });
+
+    it('counts the duration of a phase that straddles the gap in rows, not frames', async () => {
+      mockAxios.post = vi.fn().mockResolvedValue(
+        answer({
+          tracks: [
+            mlTrack({
+              points: [
+                [1, 1],
+                [2, 2],
+              ],
+              phases: [mlPhase(1, 2)],
+            }),
+          ],
+        })
+      );
+      const res = await render();
+
+      // Rows 1..2 are frames 1..5: one row interval is 0.5 s, while the four
+      // frame intervals between them would make it 2 s.
+      expect(res.tracks[0].phases).toHaveLength(1);
+      expect(res.tracks[0].phases[0]).toMatchObject({
+        startFrame: 1,
+        endFrame: 5,
+        durationS: 0.5,
+      });
     });
 
     it('names a detected track whose id and source keys are absent the same way', async () => {
@@ -1646,6 +1673,25 @@ describe('buildKymograph', () => {
 
         expect(mockAxios.post).toHaveBeenCalledTimes(2);
         // Looked up, never written.
+        expect(responseCacheKeys()).toHaveLength(2);
+        expect(responseCacheCalls(cacheMocks.set, 2)).toEqual([]);
+      });
+
+      it('never writes a frameFilter render of a polyline whose track serves it', async () => {
+        // No trackId in the request, but the seed p1 is tracked, so the render
+        // is the track's: a row can sample frame 3's polyline, which the key
+        // does not stamp.
+        const legacy = {
+          ...base,
+          polylineId: 'p1',
+          frameIndex: 1,
+          frameFilter: [0, 2],
+        };
+        const first = await buildKymograph(legacy);
+        await buildKymograph(legacy);
+
+        expect(first.trackId).toBe('track_a');
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
         expect(responseCacheKeys()).toHaveLength(2);
         expect(responseCacheCalls(cacheMocks.set, 2)).toEqual([]);
       });
@@ -3091,6 +3137,34 @@ describe('ML gate', () => {
     });
   });
 
+  it('an explicit priority overrides the default of either entry point', async () => {
+    const hold = holdGate('background');
+    let single: Promise<unknown>;
+    let batch: Promise<unknown>;
+    let queuedAs: ReturnType<typeof kymographMlGateStatus>;
+    try {
+      // The single render queues first, so arrival order alone, or the two
+      // defaults, would serve it first.
+      single = buildKymograph(input(), { priority: 'background' });
+      await vi.waitFor(() => expect(waitingTotal()).toBe(1));
+      batch = buildKymographBatch([input()], { priority: 'interactive' });
+      await vi.waitFor(() => expect(waitingTotal()).toBe(2));
+      queuedAs = kymographMlGateStatus();
+    } finally {
+      await hold.release();
+    }
+    await Promise.all([single, batch]);
+
+    expect(mockAxios.post.mock.calls.map(c => c[0])).toEqual([
+      BATCH_URL,
+      SINGLE_URL,
+    ]);
+    expect(queuedAs).toMatchObject({
+      waitingInteractive: 1,
+      waitingBackground: 1,
+    });
+  });
+
   it('an in-flight render finishes for a client that left', async () => {
     const answer = deferred<typeof ML_RESPONSE>();
     mockAxios.post = vi.fn(() => answer.promise);
@@ -3164,6 +3238,9 @@ describe('ML gate', () => {
     }
 
     expect(mockAxios.post).toHaveBeenCalledTimes(1);
+    // The batch's signal never reaches its HTTP call either: aborting it must
+    // not cancel a request the ML would finish anyway.
+    expect(mockAxios.post.mock.calls[0][2]).toStrictEqual({ timeout: 600000 });
     expect(waitingAfterAbort).toBe(0);
     expect(outcomes[0].error?.message).toContain('poly-missing');
     expect(outcomes[1].result?.pngBase64).toBe('iVBOR');
