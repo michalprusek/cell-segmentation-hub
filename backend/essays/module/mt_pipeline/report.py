@@ -98,6 +98,12 @@ COLUMNS = [
     # or `instance_a_fallback` on a position past the L+H arc limit (a very dense
     # field), whose curves come from a decoder the model was not measured with.
     "segmentation_model", "decoder",
+    # Added 2026-12-02. The recorded names of the channel this row was measured
+    # on and of its solution channel, and the file the solution came from
+    # (blank when there is none). A run whose TIRF file held TIRF 488 and
+    # TIRF 640 measured 488 only, and its tables said so nowhere but in
+    # focus_qc.csv; the solution file was known to the reader and never written.
+    "readout_channel", "solution_channel", "solution_source_file",
 ]
 
 

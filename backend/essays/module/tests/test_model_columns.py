@@ -86,6 +86,12 @@ def test_a_position_past_the_arc_limit_is_marked_and_counted(run_evaluate, capsy
 
 
 def test_model_columns_are_appended_never_inserted():
-    """Downstream scripts index this CSV by column POSITION."""
-    assert COLUMNS[-2:] == ["segmentation_model", "decoder"]
+    """Downstream scripts index this CSV by column POSITION.
+
+    The two model columns were the last ones until the readout and solution channel
+    columns were appended after them; they moved off the end on purpose and keep
+    their indices 31 and 32.
+    """
+    assert COLUMNS[31:33] == ["segmentation_model", "decoder"]
+    assert COLUMNS[33:36] == ["readout_channel", "solution_channel", "solution_source_file"]
     assert COLUMNS[30] == "segmentation_source_file"

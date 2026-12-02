@@ -401,6 +401,9 @@ def main() -> int:
                     r["solution_intensity_median"] = round(solution_median, 3)
                     r["source_file"] = tirf_file
                     r["segmentation_source_file"] = irm_file
+                    r["readout_channel"] = pos.tirf_channel
+                    r["solution_channel"] = pos.solution_channel
+                    r["solution_source_file"] = pos.solution_file
                     r["segmentation_model"] = weights.stem
                     r["decoder"] = decoder
                     r["acquired_at"] = pos.acquired_at

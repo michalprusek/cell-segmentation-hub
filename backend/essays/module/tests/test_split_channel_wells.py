@@ -670,3 +670,60 @@ def test_an_unassemblable_well_is_recorded_as_a_failed_well(tmp_path, monkeypatc
     assert "2 files with a IRM channel" in failure["error_message"]
     # All four files are named, so none of them has silently gone missing.
     assert failure["source_file"].count(".nd2") == 4
+
+
+# --------------------------------------------------------------------------
+# The run through the real reader: what each row names
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def real_run(tmp_path, monkeypatch):
+    """``evaluate.main()`` over fake files read by the REAL reader and writers.
+
+    Only the model, the measurement and the overlays are stand-ins. Returns the
+    results.csv rows and the run's stdout lines.
+    """
+    import evaluate
+
+    class _FakeModel:
+        def load_weights(self, weights, device):
+            return self
+
+        def predict(self, frame, seed_threshold=None):
+            return {"centerlines_rc": [np.array([[1.0, 1.0], [1.0, 4.0]])], "decoder": "lh"}
+
+    monkeypatch.setitem(sys.modules, "microtubule",
+                        types.SimpleNamespace(MicrotubuleModel=_FakeModel))
+    monkeypatch.setattr(evaluate, "resolve_device", lambda requested: "cpu")
+    monkeypatch.setattr(evaluate, "ensure_weights", lambda w: Path(w))
+    # A retry would otherwise sit out the real back-off.
+    monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mt_pipeline, "measure_frame",
+                        lambda frame, centerlines, **kw: [{"mt_id": 1, "length_px": 3.0}])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    out_dir = tmp_path / "out"
+
+    def _run(files, capsys):
+        monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: sorted(files))
+        monkeypatch.setattr(sys, "argv", [
+            "evaluate.py", "--data", "/data", "--out", str(out_dir),
+            "--weights", str(tmp_path / "fake.pt"), "--device", "cpu", "--no-json"])
+        capsys.readouterr()
+        assert evaluate.main() == 0
+        with open(out_dir / "results.csv", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        return rows, capsys.readouterr().out.splitlines()
+
+    return _run
+
+
+def test_every_row_names_its_readout_and_solution_channel_and_file(real_run, folder, capsys):
+    rows, _ = real_run(_incident_well(folder), capsys)
+    assert rows and {(r["readout_channel"], r["solution_channel"], r["solution_source_file"]) for r in rows} == {
+        ("TIRF 488", "488 InSol", "WellD04_Channel488_InSol_Seq0002.nd2")}
+
+
+def test_the_row_names_whatever_channel_first_match_took(real_run, folder, capsys):
+    rows, _ = real_run(_incident_well(folder, tirf_order=("TIRF 640", "TIRF 488")), capsys)
+    # First match still depends on the order inside the file; the row at least says what it took.
+    assert {r["readout_channel"] for r in rows} == {"TIRF 640"}
