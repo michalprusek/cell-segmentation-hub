@@ -96,6 +96,28 @@ describe('useKymographVideos', () => {
     expect(result.current.hasTrackedVideos).toBe(true);
   });
 
+  // The project page keeps a linked kymograph view while this is true, rather
+  // than flipping to frames because no video is known to be tracked yet.
+  it('reports loading until the list arrives', async () => {
+    let arrive!: (videos: KymoVideoSummary[]) => void;
+    vi.mocked(listKymographVideos).mockReturnValue(
+      new Promise(resolve => {
+        arrive = resolve;
+      })
+    );
+    const { result } = renderHook(() => useKymographVideos('p1', true), {
+      wrapper,
+    });
+    expect(result.current).toEqual({
+      videos: [],
+      hasTrackedVideos: false,
+      isLoading: true,
+    });
+    arrive([A, B]);
+    await waitFor(() => expect(result.current.videos).toEqual([A, B]));
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('hasTrackedVideos is false when no video has tracks', async () => {
     vi.mocked(listKymographVideos).mockResolvedValue([B]);
     const { result } = renderHook(() => useKymographVideos('p1', true), {
