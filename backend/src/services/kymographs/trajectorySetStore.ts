@@ -22,6 +22,8 @@
  * a stale remnant of its old trackId, while the tracker is still converging,
  * find its way back to the re-minted track afterwards.
  */
+import { Prisma, type KymographTrajectorySet } from '@prisma/client';
+import { prisma } from '../../db/prismaClient';
 import {
   KYMO_ERROR_CODES,
   type KymoDetectionProvenance,
@@ -29,7 +31,13 @@ import {
   type KymoSetStatus,
   type KymoTrajectory,
 } from '../../types/kymograph';
-import { rowHashesFor, type TrackEntry, type TrackIndex } from './trackIndex';
+import { logger } from '../../utils/logger';
+import {
+  getTrackIndex,
+  rowHashesFor,
+  type TrackEntry,
+  type TrackIndex,
+} from './trackIndex';
 
 // ---------------------------------------------------------------------------
 // Types and errors
@@ -417,4 +425,203 @@ export function toSetDto(record: KymoSetRecord): KymoSetDto {
     updatedAt: record.updatedAt.toISOString(),
     updatedById: record.updatedById,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Reads and the writes of a reconcile
+// ---------------------------------------------------------------------------
+
+const LOG_CONTEXT = 'KymographSets';
+
+function toRecord(row: KymographTrajectorySet): KymoSetRecord {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    containerId: row.containerId,
+    trackId: row.trackId,
+    channel: row.channel,
+    trajectories: row.trajectories as unknown as KymoTrajectory[],
+    fingerprint: row.fingerprint as unknown as KymoFingerprint,
+    status: row.status as KymoSetStatus,
+    changedFrames: (row.changedFrames as unknown as number[] | null) ?? null,
+    detection:
+      (row.detection as unknown as KymoDetectionProvenance | null) ?? null,
+    version: row.version,
+    updatedById: row.updatedById,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** A value for a JSON column. A nullable one takes `value ?? Prisma.DbNull`
+ *  instead: Prisma 5 refuses a bare null for a `Json?` column. */
+function json(value: unknown): Prisma.InputJsonValue {
+  return value as Prisma.InputJsonValue;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  );
+}
+
+/** Every set of the container, by channel, then in the order they were made. */
+export async function listContainerSets(
+  containerId: string
+): Promise<KymoSetRecord[]> {
+  const rows = await prisma.kymographTrajectorySet.findMany({
+    where: { containerId },
+    orderBy: [{ channel: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+  });
+  return rows.map(toRecord);
+}
+
+export async function getSetById(
+  setId: string
+): Promise<KymoSetRecord | null> {
+  const row = await prisma.kymographTrajectorySet.findUnique({
+    where: { id: setId },
+  });
+  return row ? toRecord(row) : null;
+}
+
+/** Is the container between a (re-)segmentation and the tracker's write-back?
+ *  A forced re-segment deletes every segmentation row in the enqueue
+ *  transaction (queueService.ts:538), long before the tracker mints new ids
+ *  (a ~95 s ML call on 300 frames, and up to an hour with the recovery waits
+ *  of trackerService.ts). 'orphaned' is final for reconcile, so one GET in
+ *  that window would orphan every set of the video although the new polylines
+ *  may be bit-identical (spec goal G7). Not covered, accepted: a read between
+ *  two of the tracker's write-back transactions (TX_CHUNK_SIZE rows each,
+ *  every frame already final), and a re-segment of only SOME frames, between
+ *  their last result and the write-back, when the track lived only there.
+ *  A set orphaned in those windows is attached by hand. */
+async function isUnsettled(
+  containerId: string,
+  index: TrackIndex
+): Promise<boolean> {
+  if (index.tracks.length === 0) {
+    return true;
+  }
+  const pending = await prisma.image.count({
+    where: {
+      parentVideoId: containerId,
+      segmentationStatus: { in: ['queued', 'processing'] },
+    },
+  });
+  return pending > 0;
+}
+
+/**
+ * The container's sets, after writing what `planReconcile` says they need
+ * against the current track index (`index`, or the one read now). Each write
+ * is a compare-and-set on the version the plan was made from: a set someone
+ * wrote in between is left to the next read. When anything was written, the
+ * sets are read again and that is what comes back. Nothing runs in the
+ * background.
+ *
+ * No set is orphaned while the container is unsettled (`isUnsettled`): it
+ * keeps its trackId, status and version, and a later, settled read decides.
+ * Reviews and re-attachments are written all the same, because a save's
+ * compare-and-set relies on the version they bump.
+ *
+ * A 'needs_review' can come from a MIXED state, and that is expected. While
+ * the tracker converges (MAX_CONSECUTIVE_TRACKER_RERUNS and
+ * MAX_TRACKER_BATCH_WAITS in trackerService.ts, up to about an hour), the old
+ * id can remain on a few frames the tracker skipped. The set is then anchored
+ * to that remnant: nearly every frame is listed as changed, and the columns
+ * are rescaled to the remnant's width. Once the tracker has converged the set
+ * re-attaches to the new id with its columns rescaled back, and stays
+ * 'needs_review' until Accept or Save. That way back exists only because a
+ * read never rebases the baseline (`fingerprint.frames`).
+ */
+export async function loadReconciledSets(
+  containerId: string,
+  index?: TrackIndex
+): Promise<{ index: TrackIndex; sets: KymoSetRecord[] }> {
+  index ??= await getTrackIndex(containerId);
+  const sets = await listContainerSets(containerId);
+
+  const planned = planReconcile(index, sets);
+  const changes =
+    planned.some(c => c.kind === 'orphan') &&
+    (await isUnsettled(containerId, index))
+      ? planned.filter(c => c.kind !== 'orphan')
+      : planned;
+  if (changes.length === 0) {
+    return { index, sets };
+  }
+
+  const byId = new Map(sets.map(s => [s.id, s]));
+  for (const change of changes) {
+    const set = byId.get(change.setId);
+    const subject = {
+      setId: change.setId,
+      channel: set.channel,
+      from: change.fromTrackId,
+      to: change.toTrackId,
+    };
+    let written: number;
+    try {
+      const result = await prisma.kymographTrajectorySet.updateMany({
+        where: { id: change.setId, version: change.expectedVersion },
+        data: {
+          trackId: change.toTrackId ?? change.fromTrackId,
+          status: change.status,
+          changedFrames: change.changedFrames ?? Prisma.DbNull,
+          trajectories: json(change.trajectories),
+          // The baseline frames stay; the column space follows the points.
+          fingerprint: json({ ...set.fingerprint, nColumns: change.nColumns }),
+          version: { increment: 1 },
+          // The compare-and-set token here is `version`, so a plain timestamp
+          // is enough. The segmentation writers stamp nextVersion(read)
+          // instead, because their updatedAt IS their version.
+          updatedAt: new Date(),
+        },
+      });
+      written = result.count;
+    } catch (error) {
+      // Another set took (container, track, channel) after the plan was made.
+      if (change.kind === 'reattach' && isUniqueViolation(error)) {
+        logger.warn(
+          'Kymograph set re-attach skipped: the track already has a set on this channel',
+          LOG_CONTEXT,
+          subject
+        );
+        continue;
+      }
+      throw error;
+    }
+
+    if (written === 0) {
+      logger.debug(
+        'Kymograph set changed after it was read; the next read reconciles it',
+        LOG_CONTEXT,
+        { ...subject, kind: change.kind }
+      );
+    } else if (change.kind === 'reattach') {
+      logger.info('Kymograph set re-attached', LOG_CONTEXT, {
+        ...subject,
+        matchRatio: change.matchRatio,
+      });
+    } else if (change.kind === 'orphan') {
+      logger.warn('Kymograph set orphaned', LOG_CONTEXT, {
+        setId: change.setId,
+        channel: set.channel,
+        trackId: change.fromTrackId,
+        bestMatchRatio: change.matchRatio,
+      });
+    } else {
+      logger.info('Kymograph set needs review', LOG_CONTEXT, {
+        setId: change.setId,
+        channel: set.channel,
+        trackId: change.fromTrackId,
+        changedFrames: change.changedFrames?.length ?? 0,
+        nColumns: change.nColumns,
+      });
+    }
+  }
+
+  return { index, sets: await listContainerSets(containerId) };
 }
