@@ -379,8 +379,12 @@ export default function KymographEditor() {
     }
   };
 
+  // A mutation's answer belongs to the load of the working set it was asked
+  // from. Coming back to an MT loads it afresh under the same load token, so
+  // the token alone would hand an answer of the earlier visit to this one;
+  // `loadedSeq` is never used twice.
   const mutations = useSetMutations({
-    token,
+    token: isLoaded ? `${token}|${editor.state.loadedSeq}` : token,
     presentSeq: editor.present?.seq ?? null,
     saveNow,
   });

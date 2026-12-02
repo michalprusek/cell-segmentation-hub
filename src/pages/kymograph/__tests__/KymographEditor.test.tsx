@@ -573,6 +573,40 @@ describe('KymographEditor: saving', () => {
     ]);
   });
 
+  it('a save that answers after the user came back to the MT leaves the fresh load alone', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    // Back before B has loaded. A is loaded afresh, under the same MT,
+    // channel and nonce, from the answer cached before the save: J2 is back.
+    fireEvent.click(trackButton('T1'));
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    await loaded();
+    expect(saveState()).toBe('Saving…');
+
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await pause(50);
+    expect(saveState()).toBe('Saved');
+    expect(toast.success).not.toHaveBeenCalled();
+
+    // Saved with the version this load came with, so the server can tell
+    // that it is out of date, instead of storing J2 again over the save.
+    await deleteRow(J1.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toMatchObject({ trajectories: [J2], expectedVersion: 4 });
+  });
+
   it('closing the tab asks while a save is on its way, also after leaving the editor', async () => {
     const a = holdPut();
     const view = renderPage();
