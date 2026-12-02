@@ -229,6 +229,52 @@ const STORED: KymoTrajectory[] = [
   },
 ];
 
+/** What KymoButler detects on T, as the service answers it. */
+const DETECTED = [
+  mlTrack(
+    'a1',
+    'auto',
+    [
+      [0, 2],
+      [1, 3],
+      [3, 5],
+    ],
+    1
+  ),
+  mlTrack(
+    'a2',
+    'auto',
+    [
+      [1, 7],
+      [3, 8],
+    ],
+    2
+  ),
+];
+
+/** DETECTED as a render answers it: id, source and points, the metrics apart. */
+const DETECTED_ANSWER = [
+  {
+    id: 'a1',
+    source: 'auto',
+    points: [
+      [0, 2],
+      [1, 3],
+      [3, 5],
+    ],
+    metrics: metrics(1),
+  },
+  {
+    id: 'a2',
+    source: 'auto',
+    points: [
+      [1, 7],
+      [3, 8],
+    ],
+    metrics: metrics(2),
+  },
+];
+
 function render(request: KymoRenderRequest, trackId = 'T') {
   return renderKymographTrack(
     { container: CONTAINER, trackId, request },
@@ -313,28 +359,6 @@ describe("mode 'image'", () => {
 });
 
 describe("mode 'auto'", () => {
-  const DETECTED = [
-    mlTrack(
-      'a1',
-      'auto',
-      [
-        [0, 2],
-        [1, 3],
-        [3, 5],
-      ],
-      1
-    ),
-    mlTrack(
-      'a2',
-      'auto',
-      [
-        [1, 7],
-        [3, 8],
-      ],
-      2
-    ),
-  ];
-
   it('detects, through the response cache, with the intensity settings', async () => {
     await render({
       channel: 'GFP',
@@ -365,27 +389,7 @@ describe("mode 'auto'", () => {
     const response = await render({ channel: 'GFP', mode: 'auto' });
     expect(response.trajectoriesOrigin).toBe('auto');
     expect(response.set).toBeNull();
-    expect(response.trajectories).toStrictEqual([
-      {
-        id: 'a1',
-        source: 'auto',
-        points: [
-          [0, 2],
-          [1, 3],
-          [3, 5],
-        ],
-        metrics: metrics(1),
-      },
-      {
-        id: 'a2',
-        source: 'auto',
-        points: [
-          [1, 7],
-          [3, 8],
-        ],
-        metrics: metrics(2),
-      },
-    ]);
+    expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
     expect(Object.keys(response.trajectories[0].metrics ?? {})).toHaveLength(
       11
     );
@@ -552,6 +556,7 @@ describe("mode 'saved'", () => {
     ],
   ])('%s -> exactly the auto path', async (_label, sets) => {
     arrangeSaved(sets);
+    build.mockResolvedValueOnce(result({ tracks: DETECTED }));
     const response = await render({
       channel: 'GFP',
       mode: 'saved',
@@ -577,6 +582,9 @@ describe("mode 'saved'", () => {
     expect(response.trajectoriesOrigin).toBe('auto');
     expect(response.set).toBeNull();
     expect(response.mode).toBe('saved');
+    // The editor loads every MT in 'saved' mode: an MT nobody edited opens on
+    // these detections.
+    expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
     expect(response.detection).toStrictEqual({
       kymobutlerWeights: 'finetuned',
       intensityWidth: 7,
