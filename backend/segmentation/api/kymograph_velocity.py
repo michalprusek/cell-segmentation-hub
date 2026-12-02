@@ -1161,10 +1161,12 @@ def render_overlay(
     vertically by ``y_scale`` so the (usually short) time axis is readable —
     the same trick the offline prototype used. Returns PNG bytes.
 
-    Integer kymograph coordinates are pixel centres (matplotlib's ``imshow``
-    convention, which the editor follows), so a point on row ``t`` is drawn on
-    the middle row of the ``y_scale`` overlay rows that row ``t`` becomes,
-    ``t * y_scale + (y_scale - 1) / 2``, not on the top one.
+    Integer kymograph coordinates are pixel centres, as in matplotlib's
+    ``imshow``, so a point on row ``t`` is drawn on the middle row of the
+    ``y_scale`` overlay rows that row ``t`` becomes,
+    ``t * y_scale + (y_scale - 1) / 2``, not on the top one. A browser view
+    that draws the same trajectories over the kymograph has to place them the
+    same way, or the two pictures disagree by up to half a row.
 
     The line style says where the trajectory comes from (``tr["source"]``):
 

@@ -799,8 +799,8 @@ def test_render_overlay_auto_source_is_the_solid_line():
 
 @pytest.mark.parametrize("y_scale, rows", [(3, [7, 8]), (4, [9, 10]), (5, [12, 13])])
 def test_render_overlay_draws_a_row_at_the_centre_of_its_band(y_scale, rows):
-    """Kymograph rows are pixel centres, as in matplotlib's imshow and the
-    editor, so row 2 is drawn on the middle of the overlay rows it becomes:
+    """Kymograph rows are pixel centres, as in matplotlib's imshow, so row 2
+    is drawn on the middle of the overlay rows it becomes:
     row 7 of 6-8 at the default scale 3 (on the band's top row it was row 6),
     y 9.5 of 8-11 at 4, row 12 of 10-14 at 5. PIL paints a 2-px line from the
     row it floors y to and the row below (measured, PIL 12.3.0), hence two rows.
