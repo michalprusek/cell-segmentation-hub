@@ -588,10 +588,18 @@ describe('reconcile watchdog (asks the worker before failing an idle job)', () =
     }
   );
 
-  it.each([[{ data: { state: 'unknown' } }], [new Error('ECONNREFUSED')]])(
+  it.each([
+    [{ data: { state: 'unknown' } }],
+    [new Error('ECONNREFUSED')],
+    [{ data: { state: 'completed' } }],
+    [{ data: { state: 'failed' } }],
+  ])(
     'fails a job the worker does not hold (%#)',
     async (answer) => {
-      // 'unknown' is what a restarted worker says about a job it lost.
+      // 'unknown' is what a restarted worker says about a job it lost. A
+      // finished answer reaches here only when status.json could not be read;
+      // counted as held, the row would be touched every hour and never leave
+      // the active set.
       if (answer instanceof Error) {
         http.get.mockRejectedValue(answer);
       } else {
