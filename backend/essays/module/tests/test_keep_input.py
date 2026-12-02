@@ -251,13 +251,18 @@ def test_exit_3_is_failed_without_error_and_keeps_input(worker):
 
 
 def test_the_refusal_marker_names_each_channel_without_a_role_once_and_sorted(worker):
-    """Only role questions name a recorded channel; a main-channel question names none. One
-    name recorded under two configurations is two questions and one channel name."""
+    """Only role questions name a channel the input is kept for. Any other question is about a
+    channel that has its role, so it names none, even when it carries a channel's name: here a
+    solution-partner question. One name recorded under two configurations is two questions
+    and one channel name."""
     q2 = Question("Q2", None, {"candidates": ["TIRF_488", "TIRF_640"], "previous": None, "previousOn": None},
                   ("TIRF_488", "TIRF_640"), True)
-    asked = (_q1("Zeta"), q2, _q1("Alpha", "two_trace"), _q1("Zeta", key="Zeta_2"))
+    q3 = Question("Q3", "TIRF_488", {"candidates": ["488_InSol", "488_InSol_2"], "name": "TIRF 488"},
+                  ("488_InSol", "488_InSol_2", "none"), True)
+    asked = (_q1("Zeta"), q2, _q1("Alpha", "two_trace"), q3, _q1("Zeta", key="Zeta_2"))
     st = worker.run([*(json_line("question", q.to_json()) for q in asked), NOTICE_LAYOUT_REFUSED], 3)
-    assert [q["target"] for q in st["questions"]] == ["Zeta", None, "Alpha", "Zeta_2"] and st["error"] is None
+    assert [q["target"] for q in st["questions"]] == ["Zeta", None, "Alpha", "TIRF_488", "Zeta_2"]
+    assert st["error"] is None
     assert json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())["channels"] == ["Alpha", "Zeta"]
 
 

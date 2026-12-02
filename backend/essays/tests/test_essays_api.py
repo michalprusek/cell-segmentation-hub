@@ -229,10 +229,14 @@ def test_readouts_and_question_lines_match_evaluate_output():
     assert json.loads(essays_api._READOUTS_LINE.match(line).group(1))["readouts"][0]["channel"] == "TIRF 488 µ"
     q = {"q": "Q1", "target": "New", "params": {"name": "New", "reason": "unknown"},
          "options": ["trace", "measure", "solution", "skip"], "blocking": True}
-    assert json.loads(essays_api._QUESTION_LINE.match(jl("question", q)).group(1))["target"] == "New"
-    # Anchored at the start: a line that only mentions the tag is not one.
-    assert not essays_api._READOUTS_LINE.match("[warn] " + line)
-    assert not essays_api._QUESTION_LINE.match(line)
+    question = jl("question", q)
+    assert json.loads(essays_api._QUESTION_LINE.match(question).group(1))["target"] == "New"
+    # Anchored at the start: a line that only mentions the tag is not one. search(), because
+    # match() starts at position 0 whether or not the pattern is anchored.
+    for pattern, tagged in ((essays_api._READOUTS_LINE, line), (essays_api._QUESTION_LINE, question)):
+        assert pattern.search(tagged) and not pattern.search("[warn] " + tagged)
+        # The worker echoes such a line to the output; it is neither data nor unreadable data.
+        assert essays_api._tagged("[warn] " + tagged) is None
 
 
 @pytest.mark.parametrize("line,n_fail", [
