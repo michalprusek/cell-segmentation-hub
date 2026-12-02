@@ -33,6 +33,9 @@ export interface KymographTrackListProps {
   attachDisabled: boolean;
   /** A set change of the page is on its way. */
   busy: boolean;
+  /** The delete confirm opened (true) or closed (false). The page's
+   *  shortcuts must not act on the working set behind it. */
+  onConfirmOpenChange?: (open: boolean) => void;
   onSelectTrack(trackId: string): void;
   onAttachOrphan(set: KymoSetDto): void;
   onDeleteOrphan(set: KymoSetDto): void;
@@ -95,6 +98,7 @@ export function KymographTrackList({
   orphans,
   attachDisabled,
   busy,
+  onConfirmOpenChange,
   onSelectTrack,
   onAttachOrphan,
   onDeleteOrphan,
@@ -103,6 +107,10 @@ export function KymographTrackList({
   const listId = useId();
   const orphansId = useId();
   const [confirming, setConfirming] = useState<KymoSetDto | null>(null);
+  const showConfirm = (set: KymoSetDto | null) => {
+    setConfirming(set);
+    onConfirmOpenChange?.(set !== null);
+  };
 
   const active = tracks.find(tr => tr.trackId === activeTrackId) ?? null;
   const channelLabel = (name: string): string =>
@@ -260,7 +268,7 @@ export function KymographTrackList({
                       variant="outline"
                       className="h-7 px-2 text-xs text-red-600 hover:text-red-700 dark:text-red-400"
                       disabled={busy}
-                      onClick={() => setConfirming(set)}
+                      onClick={() => showConfirm(set)}
                     >
                       {t('kymographEditor.trackList.delete')}
                     </Button>
@@ -280,7 +288,7 @@ export function KymographTrackList({
       <AlertDialog
         open={confirming !== null}
         onOpenChange={open => {
-          if (!open) setConfirming(null);
+          if (!open) showConfirm(null);
         }}
       >
         <AlertDialogContent>
@@ -298,8 +306,11 @@ export function KymographTrackList({
               disabled={busy}
               className="bg-red-600 text-white hover:bg-red-700"
               onClick={() => {
-                if (confirming) onDeleteOrphan(confirming);
-                setConfirming(null);
+                const asked = confirming;
+                // Radix closes through onOpenChange(false) after this too;
+                // closing here first tells the page before the handler runs.
+                showConfirm(null);
+                if (asked) onDeleteOrphan(asked);
               }}
             >
               {t('kymographEditor.trackList.delete')}

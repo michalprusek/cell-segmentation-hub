@@ -428,6 +428,35 @@ describe('KymographTrackList: orphaned edits', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(p.onDeleteOrphan).not.toHaveBeenCalled();
   });
+
+  it('tells the page while the delete confirm is open, so that its shortcuts can stay off', () => {
+    const onConfirmOpenChange = vi.fn();
+    const p = setup({ orphans: [ORPHAN], onConfirmOpenChange });
+    expect(onConfirmOpenChange).not.toHaveBeenCalled();
+    const deleteButton = () =>
+      within(orphanItem(ORPHAN_SUMMARY)).getByRole('button', {
+        name: 'Delete',
+      });
+
+    fireEvent.click(deleteButton());
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Cancel',
+      })
+    );
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(deleteButton());
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Delete',
+      })
+    );
+    expect(onConfirmOpenChange).toHaveBeenLastCalledWith(false);
+    expect(p.onDeleteOrphan).toHaveBeenCalledTimes(1);
+  });
 });
 
 it.each([

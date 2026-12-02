@@ -233,8 +233,9 @@ export default function KymographEditor() {
     row: number;
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  // The header's Revert / Re-detect confirm.
+  // The header's Revert / Re-detect confirm, and the list's orphan delete one.
   const [headerConfirmOpen, setHeaderConfirmOpen] = useState(false);
+  const [listConfirmOpen, setListConfirmOpen] = useState(false);
 
   // ---- What is open: the MT (or untracked polyline) and the channel ----
   const channel =
@@ -856,7 +857,11 @@ export default function KymographEditor() {
   // ---- Shortcuts ----
   const present = editor.present;
   const dialogOpen =
-    guard.dialog.open || conflict !== null || helpOpen || headerConfirmOpen;
+    guard.dialog.open ||
+    conflict !== null ||
+    helpOpen ||
+    headerConfirmOpen ||
+    listConfirmOpen;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => setTool('select'),
     toolDraw: () => setTool('draw'),
@@ -1140,6 +1145,7 @@ export default function KymographEditor() {
             orphans={tracks.data?.orphans ?? NO_ORPHANS}
             attachDisabled={hasUnsavedWork}
             busy={mutations.busy}
+            onConfirmOpenChange={setListConfirmOpen}
             onSelectTrack={id => request({ kind: 'track', trackId: id })}
             onAttachOrphan={onAttachOrphan}
             onDeleteOrphan={onDeleteOrphan}

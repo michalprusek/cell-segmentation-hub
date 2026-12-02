@@ -575,6 +575,28 @@ describe('KymographEditor: orphaned edits', () => {
     expect(row(A2.id)).toBeNull();
     expect(saveState()).toBe('Unsaved changes');
   });
+
+  it('the shortcuts are off while the orphan delete confirm is open', async () => {
+    listWith({ orphans: [ORPHAN] });
+    renderPage();
+    await loaded();
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    fireEvent.click(orphanDeleteButton());
+    const dialog = await screen.findByRole('alertdialog');
+    // The confirm has the focus: these keys must not reach the working set.
+    await user.keyboard('{Delete}');
+    await user.keyboard('{Control>}s{/Control}');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await pause(50);
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Saved');
+    expect(deleteKymographSetById).not.toHaveBeenCalled();
+    expect(saveKymographSet).not.toHaveBeenCalled();
+
+    // Closed, they work again.
+    await deleteRow(J2.id);
+  });
 });
 
 describe('KymographEditor: set changes that overlap', () => {
