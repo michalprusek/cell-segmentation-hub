@@ -695,6 +695,35 @@ def test_both_channels_of_a_two_colour_well_reach_their_own_tables(real_run, fol
     assert [n["code"] for n in _notices(lines)] == ["mainChannel", "focusUncalibrated"]
 
 
+def _one_file_per_channel_well(folder, well, seq):
+    """Both colours, every channel in a file of its own: five files, five pixel bases."""
+    spec = [("IRM", [IRM], 1000, 1), ("TIRF_488", [TIRF], 2000, 5), ("488_InSol", [SOL], 3000, 1),
+            ("TIRF_640", ["TIRF 640"], 4000, 5), ("640_InSol", ["640 InSol"], 5000, 1)]
+    return [folder.add(f"Well{well}_Channel{tag}_Seq{seq + i:04d}.nd2", FakeND2(names, base=base, frames=frames))
+            for i, (tag, names, base, frames) in enumerate(spec)]
+
+
+def _files_named(table):
+    return {(r["source_file"], r["solution_source_file"], r["segmentation_source_file"]) for r in table}
+
+
+def test_each_table_names_the_files_of_its_own_channel(real_run, folder, capsys, tmp_path):
+    """With one file per channel, the file a row names says which channel it is:
+    the 640 nm table must name the TIRF 640 and 640 InSol files, never the 488 ones."""
+    files = _one_file_per_channel_well(folder, "D04", 0)
+    irm, t488, s488, t640, s640 = (f.name for f in files)
+    rows, _ = real_run(files, capsys)
+    with open(tmp_path / "out" / "results_TIRF_640.csv", newline="") as fh:
+        other = list(csv.DictReader(fh))
+    # 4 positions x 5 frames x 1 microtubule in each table.
+    assert len(rows) == len(other) == 20
+    assert (_files_named(rows), _files_named(other)) == ({(t488, s488, irm)}, {(t640, s640, irm)})
+    for table, base in ((rows, 2000), (other, 4000)):
+        assert all(int(r["mt_mean_intensity"]) == _value(base, int(r["position"]), int(r["tirf_frame"]))
+                   and float(r["solution_intensity_median"]) == _value(base + 1000, int(r["position"]))
+                   for r in table)
+
+
 def test_a_complete_well_announces_nothing(real_run, folder, capsys):
     f = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=2))
     assert _notices(real_run([f], capsys)[1]) == []

@@ -647,19 +647,23 @@ def _row_key(r):
 
 
 def _new_layout_headers(positions, frames):
-    return [fakes.fh(IRM_FILE, ["IRM"], positions=positions),
-            fakes.fh(TIRF_FILE, ["TIRF 488", "TIRF 640"], positions=positions, frames=frames),
-            fakes.fh(SOL_FILE, ["488 InSol", "640 InSol"], positions=positions)]
+    """Each file recorded after the one before, as its sequence number says. By name
+    the solution file comes first (``Channel488`` sorts before ``ChannelIRM``)."""
+    return [fakes.fh(IRM_FILE, ["IRM"], positions=positions, acquired_at="2026-11-10T14:46:00Z"),
+            fakes.fh(TIRF_FILE, ["TIRF 488", "TIRF 640"], positions=positions, frames=frames,
+                     acquired_at="2026-11-10T14:47:10Z"),
+            fakes.fh(SOL_FILE, ["488 InSol", "640 InSol"], positions=positions, acquired_at="2026-11-10T14:48:20Z")]
 
 
 def _frames(base, position, n):
     return np.stack([np.full((8, 8), _value(base, position, t), np.uint16) for t in range(n)])
 
 
-def _single(source, position, tirf, *, irm_value=1000, channel="TIRF 488", solution=None):
+def _single(source, position, tirf, *, irm_value=1000, channel="TIRF 488", solution=None, tirf_stack=None):
     p = nd2_io.Position.from_single(
         well_id=source.well_id, position=position, irm=np.full(tirf.shape, irm_value, np.uint16), tirf=tirf,
-        solution=solution, px_um=0.0722, irm_file=source.name, tirf_file=source.name, channel=channel)
+        solution=solution, px_um=0.0722, irm_file=source.name, tirf_file=source.name, channel=channel,
+        tirf_stack=tirf_stack)
     p.recording = source.recording
     return p
 
@@ -670,23 +674,32 @@ def run_with_headers(tmp_path, monkeypatch):
 
     The writers are the real ones. The model finds ``TWO_LINES`` on every IRM
     frame except one that reads 0, and a row's ``mt_mean_intensity`` is the
-    first pixel of the frame it was measured on.
+    first pixel of the frame it was measured on; ``overlay_pixels`` holds the
+    same of the frame each overlay was drawn on.
     """
     overlays: list = []
+    overlay_pixels: dict = {}
+
+    def _overlay(frame, lines, path):
+        overlays.append(Path(path).name)
+        overlay_pixels[Path(path).name] = int(np.asarray(frame).flat[0])
+
     fakes.patch_model(monkeypatch, lambda irm: [] if int(irm.flat[0]) == 0 else list(TWO_LINES))
     monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [
         {"mt_id": i + 1, "length_px": 5.0, "length_um": 0.361, "mt_mean_intensity": int(frame.flat[0])}
         for i in range(len(centerlines))])
-    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda frame, lines, path: overlays.append(Path(path).name))
+    monkeypatch.setattr(mt_pipeline, "save_overlay", _overlay)
     out_dir = tmp_path / "out"
 
     def _run(headers, positions, *args):
         fakes.patch_layout(monkeypatch, mt_pipeline, headers)
         monkeypatch.setattr(mt_pipeline, "iter_positions", lambda source, plan: iter(positions(source, plan)))
         overlays.clear()
+        overlay_pixels.clear()
         assert _run_main(tmp_path, monkeypatch, *args) == 0
         return types.SimpleNamespace(
-            out_dir=out_dir, overlays=list(overlays), table=lambda name: _csv(out_dir / name),
+            out_dir=out_dir, overlays=list(overlays), overlay_pixels=dict(overlay_pixels),
+            table=lambda name: _csv(out_dir / name),
             annotation=lambda stem: json.loads((out_dir / "annotations" / f"{stem}.json").read_text()),
             settings=lambda: json.loads((out_dir / "run_settings.json").read_text()))
 
@@ -768,9 +781,13 @@ def test_microtubules_are_counted_once(two_readout_run, capsys):
 
 
 def test_outputs_per_readout(two_readout_run):
-    run = two_readout_run(positions=1, frames=1)
+    run = two_readout_run(positions=1, frames=2)
     ann = run.annotation("D04_pos0")
     assert sorted(run.overlays) == ["D04_pos0_irm.png", "D04_pos0_tirf.png", "D04_pos0_tirf_TIRF_640.png"]
+    # Each overlay is drawn on its own channel's first frame: the TIRF 640 image
+    # must not show TIRF 488 under its name.
+    assert run.overlay_pixels == {"D04_pos0_irm.png": _value(1000, 0), "D04_pos0_tirf.png": _value(2000, 0, 0),
+                                  "D04_pos0_tirf_TIRF_640.png": _value(12000, 0, 0)}
     assert ann["recording"] == 1 and [r["key"] for r in ann["readouts"]] == ["TIRF_488", "TIRF_640"]
     assert ann["focus"]["tirf"]["channel"] == "TIRF 488" and ann["num_microtubules"] == 2
 
@@ -829,16 +846,53 @@ def test_saturation_notice(run_with_headers, monkeypatch, capsys):
         assert not [n for n in _notices("\n".join(lines[:last_ok])) if n["code"] == "saturated"]
 
 
+def test_saturation_is_each_channels_own_over_every_frame(run_with_headers, monkeypatch, capsys):
+    """TIRF 640 reaches the ceiling in its last frame only and TIRF 488 never: one
+    notice, for TIRF 640, its share taken over all three frames (3 of 1500 band pixels)."""
+    _two_bands(monkeypatch)
+    cool = np.full((3, 30, 30), 100, np.uint16)
+    hot = cool.copy()
+    hot[2].flat[[10, 250, 450]] = 4095
+
+    def make(source, plan):
+        def readout(key, channel, frames, main):
+            return nd2_io.Readout(key=key, channel=channel, file=source.name, frames=frames, times_s=(),
+                                  solution=None, solution_channel="", solution_file="", alignment=None,
+                                  focus=None, main=main)
+        return [nd2_io.Position(well_id=source.well_id, position=0, irm=np.full((30, 30), 1000, np.uint16),
+                                px_um=0.0722, irm_file=source.name, recording=source.recording,
+                                readouts=(readout("TIRF_488", "TIRF 488", cool, True),
+                                          readout("TIRF_640", "TIRF 640", hot, False)))]
+
+    run_with_headers([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "TIRF 640"], positions=1, frames=3, bits=12)],
+                     make)
+    assert [n for n in _notices(capsys.readouterr().out) if n["code"] == "saturated"] == [
+        {"code": "saturated", "level": "warn", "params": {"channel": "TIRF 640", "p": 0.2}}]
+
+
+def test_saturation_at_exactly_the_limit_is_said(run_with_headers, monkeypatch, capsys):
+    """The notice is due from 0.1 % on: 1 of 1000 band pixels (two frames of 500) is said."""
+    _two_bands(monkeypatch)
+    frames = np.full((2, 30, 30), 100, np.uint16)
+    frames[1].flat[250] = 4095
+    run_with_headers([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=1, frames=2, bits=12)],
+                     lambda source, plan: [_single(source, 0, frames[0], tirf_stack=frames, solution=frames[0])])
+    assert [n for n in _notices(capsys.readouterr().out) if n["code"] == "saturated"] == [
+        {"code": "saturated", "level": "warn", "params": {"channel": "TIRF 488", "p": 0.1}}]
+
+
 def test_no_microtubules_notice(run_with_headers, capsys):
     headers = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=2) for w in ("D04", "E05")]
     tirf = np.full((8, 8), 2000, np.uint16)
+    # E05 finds nothing anywhere. D04 finds two in its first position and none in
+    # its last: the well has microtubules, so it is not named.
     run_with_headers(headers, lambda source, plan: [
-        _single(source, p, tirf, irm_value=0 if source.well_id == "E05" else 1000) for p in range(2)])
+        _single(source, p, tirf, irm_value=0 if source.well_id == "E05" or p == 1 else 1000) for p in range(2)])
     lines = capsys.readouterr().out.splitlines()
     last_ok = max(i for i, line in enumerate(lines) if line.startswith("[ok]"))
     assert _notices("\n".join(lines[last_ok:])) == [
         {"code": "noMicrotubules", "level": "info", "params": {"n": 1, "wells": "E05"}}]
-    assert "E05_pos1: 0 MT" in "\n".join(lines)
+    assert "E05_pos1: 0 MT" in "\n".join(lines) and "D04_pos1: 0 MT" in "\n".join(lines)
 
 
 def test_wells_csv_and_run_settings(two_readout_run):
@@ -847,7 +901,10 @@ def test_wells_csv_and_run_settings(two_readout_run):
     assert (w["well_id"], w["recording"], w["kind"], w["positions"], w["frames"], w["missing"], w["problem"]) == (
         "D04", "1", "sample", "2", "3", "", "")
     assert sorted(w["files"].split(";")) == sorted([IRM_FILE, TIRF_FILE, SOL_FILE])
+    # The segmented file's time, which the rows carry too; the solution file,
+    # first by name, was recorded two minutes later.
     assert (w["acquired_at"], w["px_um"]) == ("2026-11-10T14:46:00Z", "0.0722")
+    assert {r["acquired_at"] for r in run.table("results.csv")} == {w["acquired_at"]}
     s = run.settings()
     assert (s["version"], s["plan"]["main"], s["readouts"][1]["table"], s["readouts"][1]["focusCalibrated"],
             s["module"]["segmentationModel"]) == (1, "TIRF_488", "results_TIRF_640.csv", False, "fake")
@@ -860,6 +917,18 @@ def test_wells_csv_and_run_settings(two_readout_run):
     assert (s["files"], s["wells"], s["unused"]) == (3, 1, [])
     assert [n["code"] for n in s["notices"]] == ["mainChannel", "focusUncalibrated"]
     assert s["createdAt"].endswith("Z") and s["plan"]["signature"].startswith("v1:")
+
+
+def test_wells_csv_names_the_channel_a_measured_well_lacks(run_with_headers):
+    """No 488 nm channel is measured, so a well without 488 InSol is measured all the
+    same; its wells.csv row still says what it lacks that the other well has."""
+    headers = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"], positions=1),
+               fakes.fh("WellD05_a.nd2", ["IRM", "TIRF 640"], positions=1)]
+    run = run_with_headers(headers, lambda source, plan: [
+        _single(source, 0, np.full((8, 8), 640, np.uint16), channel="TIRF 640")])
+    assert [(w["well_id"], w["missing"], w["problem"]) for w in run.table("wells.csv")] == [
+        ("D04", "", ""), ("D05", "488 InSol", "")]
+    assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "D05"}
 
 
 def test_every_file_is_accounted_for(run_with_headers):
