@@ -70,11 +70,38 @@ describe('trajectory CSV', () => {
   });
 });
 
+/** The bytes a Blob holds. jsdom's Blob has no arrayBuffer(), and the test
+ *  setup replaces the global FileReader with a stub, so this reads through
+ *  the FileReader of the jsdom window vitest keeps on `globalThis.jsdom`. */
+const bytesOf = (blob: Blob): Promise<number[]> =>
+  new Promise((resolve, reject) => {
+    const { FileReader: RealFileReader } = (
+      globalThis as unknown as {
+        jsdom: { window: { FileReader: typeof FileReader } };
+      }
+    ).jsdom.window;
+    const reader = new RealFileReader();
+    reader.onload = () =>
+      resolve([...new Uint8Array(reader.result as ArrayBuffer)]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+
 describe('base64ToBlob', () => {
-  it('decodes the bytes and keeps the type', () => {
+  it('decodes the bytes and keeps the type', async () => {
     const blob = base64ToBlob(btoa('ab'), 'text/csv');
 
     expect(blob.size).toBe(2);
     expect(blob.type).toBe('text/csv');
+    expect(await bytesOf(blob)).toEqual([97, 98]);
+
+    // A PNG is binary: a zero byte and bytes above 127 come back as one byte
+    // each, not as text (UTF-8 would write 255 as two bytes).
+    const png = base64ToBlob(
+      btoa(String.fromCharCode(0, 137, 255)),
+      'image/png'
+    );
+    expect(png.size).toBe(3);
+    expect(await bytesOf(png)).toEqual([0, 137, 255]);
   });
 });
