@@ -629,6 +629,30 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 
 
+def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
+    """The reader, the tables, the card and run_settings.json each decide calibration
+    on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF", "InSol"], base=1000, positions=2))]
+    monkeypatch.setattr(nd2_io, "_FOCUS", _flag_everything_detector())
+    monkeypatch.setattr(nd2_io, "judge_focus_many", REAL_JUDGE_FOCUS_MANY)
+    fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    assert _run_main(tmp_path, monkeypatch, "--no-json") == 0
+    out = tmp_path / "out"
+    focus = _csv(out / "focus_qc.csv")
+    assert [(q["tirf_channel"], q["tirf_flag"], q["tirf_threshold"], q["flagged"]) for q in focus] == [
+        ("TIRF", "", "", "1")] * 2
+    assert all("uncalibrated:TIRF" in q["reason"] and "oof:TIRF" not in q["reason"] for q in focus)
+    rows = _csv(out / "results.csv")
+    assert rows and all("uncalibrated:TIRF" in r["focus_reason"] and "oof:TIRF" not in r["focus_reason"]
+                        for r in rows)
+    assert {"code": "focusUncalibrated", "level": "info", "params": {"channel": "TIRF"}} in _notices(
+        capsys.readouterr().out)
+    (s,) = json.loads((out / "run_settings.json").read_text())["readouts"]
+    assert (s["channel"], s["solutionChannel"], s["focusCalibrated"]) == ("TIRF", "InSol", False)
+
+
 # --------------------------------------------------------------------------
 # evaluate.py measures every readout: one table each, rows that line up
 # --------------------------------------------------------------------------
