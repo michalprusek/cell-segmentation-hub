@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateMetricsGuide } from '../exportDocs';
+import { VELOCITY_HEADER, SEGMENT_HEADER } from '../mtKymographColumns';
 import type { ExportOptions } from '../../exportService';
 
 const baseOptions: ExportOptions = {
@@ -182,5 +183,38 @@ describe('generateMetricsGuide — type-specific dispatch', () => {
       expect(guide).toContain('# Polygon Metrics Reference Guide');
       expect(guide).toContain('### Circularity');
     });
+  });
+});
+
+describe('generateMetricsGuide — microtubule kymographs', () => {
+  const guide = generateMetricsGuide('microtubules', baseOptions);
+
+  it('documents every workbook column', () => {
+    for (const col of new Set([...VELOCITY_HEADER, ...SEGMENT_HEADER])) {
+      expect(guide).toContain(`\`${col}\``);
+    }
+  });
+
+  it('documents source and set_status values, the frame-selection rule and the SNR definition', () => {
+    for (const v of ['`auto`', '`saved`', '`needs_review`', '`edited`', '`manual`']) {
+      expect(guide).toContain(v);
+    }
+    expect(guide).toContain('the selection only picks which videos are exported');
+    expect(guide).toContain('In profiles mode the selection still picks the frames');
+    expect(guide).toContain("at the trajectory's own sub-pixel column on every frame");
+    expect(guide).toContain('300 microtubules per video');
+  });
+
+  it('states one measurement definition and the set-only channel rule', () => {
+    expect(guide).toContain(
+      "the export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings."
+    );
+    expect(guide).toContain(
+      'a channel exported only because a set was saved on it lists only the MTs that have a set there.'
+    );
+  });
+
+  it('drops the false modal claim', () => {
+    expect(guide).not.toContain('kymograph modal');
   });
 });
