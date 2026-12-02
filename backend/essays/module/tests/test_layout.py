@@ -307,6 +307,18 @@ def test_two_solutions_without_a_wavelength_are_asked_about():
     assert [(q.q, q.params["candidates"]) for q in two.questions] == [("Q3", ["InSol", "Solution"])]
 
 
+@pytest.mark.parametrize("names,target,partner", [
+    (["IRM", "TIRF 488", "InSol"], "TIRF_488", "InSol"),
+    (["IRM", "TIRF", "488 InSol"], "TIRF", "488_InSol")])
+def test_a_wavelength_on_one_side_only_is_asked_about(names, target, partner):
+    # The lone pair is taken only when neither name has a wavelength. With one on
+    # one side only, the other may belong to another laser line; pairing them
+    # silently would fill the solution column with no notice saying so.
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", names)])
+    assert lay.partners == {target: None}
+    assert [(q.q, q.target, q.options) for q in lay.questions] == [("Q3", target, (partner, "none"))]
+
+
 def test_a_partner_is_taken_only_when_it_is_the_only_one():
     # 488 InSol recorded on two configurations: picking one would depend on key order.
     lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol", "488 InSol"],
