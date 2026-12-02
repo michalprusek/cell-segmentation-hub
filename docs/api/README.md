@@ -396,9 +396,15 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`.
   `userId`, `inputKey` and `outputKey` are never sent.
 - `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
-  from the worker's `status.json`; it is empty while a run is queued or running.
-  `keepInput` is `true` while `KEEP_INPUT.json` exists, i.e. the run left a
-  recorded channel unmeasured and its input does not expire.
+  from the worker's `status.json`, followed by an `unmeasured` notice
+  (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
+  run did not name itself (a re-run that failed before it read a well leaves
+  the earlier marker in place but reports no notices). It is empty while a run
+  is queued or running.
+- `keepInput`, for a finished run, is `true` while `KEEP_INPUT.json` exists,
+  i.e. a run left a recorded channel unmeasured and the input does not expire.
+  It is always `false` while the run is queued or running, whatever is on
+  disk, by the same rule as `notices`.
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text.

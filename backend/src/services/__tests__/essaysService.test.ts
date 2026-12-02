@@ -19,7 +19,6 @@ const fsAccess = vi.fn();
 const fsReadFile = vi.fn();
 const fsRm = vi.fn(async () => undefined);
 const fsMkdir = vi.fn(async () => undefined);
-const fsCopyFile = vi.fn(async () => undefined);
 
 vi.mock('../../db', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({
@@ -47,7 +46,7 @@ vi.mock('fs', () => ({
     stat: vi.fn().mockResolvedValue({ size: 0 }),
     readFile: (...a: unknown[]) => fsReadFile(...a),
     rename: vi.fn().mockResolvedValue(undefined),
-    copyFile: (...a: unknown[]) => fsCopyFile(...a),
+    copyFile: vi.fn().mockResolvedValue(undefined),
     unlink: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -71,6 +70,49 @@ const JOB = 'job-1';
 
 const fsError = (code: string) =>
   Object.assign(new Error(`${code}: test`), { code });
+
+// The job folder's small files by name, so a test can follow status.json and
+// KEEP_INPUT.json through a rerun. A value that is an Error is a file that
+// exists but cannot be read; input/ is always there.
+const jobFiles = (initial: Record<string, string | Error>) => {
+  const files = new Map(Object.entries(initial));
+  const read = (p: string) => {
+    const v = files.get(path.basename(p));
+    if (v === undefined) throw fsError('ENOENT');
+    if (v instanceof Error) throw v;
+    return v;
+  };
+  fsReadFile.mockImplementation(async (p: string) => read(p));
+  fsAccess.mockImplementation(async (p: string) => {
+    const name = path.basename(p);
+    if (name !== 'input' && !files.has(name)) throw fsError('ENOENT');
+  });
+  fsRm.mockImplementation(async (p: string) => {
+    files.delete(path.basename(p));
+  });
+  return files;
+};
+const TIRF_640 = {
+  code: 'unmeasured',
+  level: 'warn',
+  params: { channel: 'TIRF 640', by: 'rule' },
+};
+// A finished run that left TIRF 640 unmeasured, and the marker it wrote.
+const LAST_RUN = JSON.stringify({
+  state: 'completed',
+  mtCount: 9,
+  notices: [TIRF_640],
+  keepInput: true,
+});
+const marker = (channels: unknown, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    version: 1,
+    reason: 'unmeasured_channel',
+    channels,
+    writtenAt: '2026-12-01T11:00:00Z',
+    ...extra,
+  });
+const KEPT_640 = marker(['TIRF 640']);
 
 // A complete essay_jobs row, as Prisma returns it.
 const row = {
@@ -345,43 +387,11 @@ describe('rerunJob', () => {
     fsAccess.mockReset();
     fsRm.mockReset();
     fsMkdir.mockReset();
-    fsCopyFile.mockReset();
     fsReadFile.mockReset();
     http.post.mockReset();
     prismaMock.essayJob.findFirst.mockReset();
     prismaMock.essayJob.updateMany.mockReset();
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
-  });
-
-  // The job folder's small files by name, so a test can follow status.json
-  // through a rerun. A value that is an Error is a file that cannot be read.
-  const jobFiles = (initial: Record<string, string | Error>) => {
-    const files = new Map(Object.entries(initial));
-    const read = (p: string) => {
-      const v = files.get(path.basename(p));
-      if (v === undefined) throw fsError('ENOENT');
-      if (v instanceof Error) throw v;
-      return v;
-    };
-    fsReadFile.mockImplementation(async (p: string) => read(p));
-    fsRm.mockImplementation(async (p: string) => {
-      files.delete(path.basename(p));
-    });
-    fsCopyFile.mockImplementation(async (from: string, to: string) => {
-      files.set(path.basename(to), read(from));
-    });
-    return files;
-  };
-  const TIRF_640 = {
-    code: 'unmeasured',
-    level: 'warn',
-    params: { channel: 'TIRF 640', by: 'rule' },
-  };
-  const LAST_RUN = JSON.stringify({
-    state: 'completed',
-    mtCount: 9,
-    notices: [TIRF_640],
-    keepInput: true,
   });
 
   it('refuses a job that is not the caller\'s', async () => {
@@ -425,11 +435,9 @@ describe('rerunJob', () => {
 
   it('a tick between the re-queue and the worker changes nothing', async () => {
     // The race itself: the row is queued again, the worker has not written
-    // yet, and the timer reconciles. It must find no status, not the old one
-    // and not the copy the rerun kept for the card.
-    jobFiles({ 'status.json': LAST_RUN });
+    // yet, and the timer reconciles. It must find no status, not the old one.
+    jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
-    fsAccess.mockResolvedValue(undefined);
     let ticked = false;
     prismaMock.essayJob.updateMany.mockImplementation(async () => {
       expect(
@@ -492,12 +500,11 @@ describe('rerunJob', () => {
       'Worker stopped reporting (job timed out).',
     ],
   ])(
-    'a rerun whose dispatch was %s still shows the last run\'s notices',
+    'a rerun whose dispatch was %s still names the kept channel',
     async (_how, dispatchError, error) => {
       // The rerun removed status.json, and no worker ever wrote a new one.
       // The input is still kept for TIRF 640, so the card must still say why.
-      jobFiles({ 'status.json': LAST_RUN });
-      fsAccess.mockResolvedValue(undefined);
+      jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
       prismaMock.essayJob.findFirst.mockResolvedValueOnce(completedRow);
       http.post.mockRejectedValueOnce(dispatchError);
       await svc()
@@ -514,37 +521,19 @@ describe('rerunJob', () => {
       const dto = await svc().getJob(USER, JOB);
       expect(dto?.error).toBe(error);
       expect(dto?.notices).toEqual([TIRF_640]);
+      expect(dto?.keepInput).toBe(true);
     }
   );
 
-  it('shows the new run\'s own notices once it has written them', async () => {
-    const files = jobFiles({ 'status.json': LAST_RUN });
-    fsAccess.mockResolvedValue(undefined);
+  it('names nothing once a clean rerun has removed the marker', async () => {
+    const files = jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    // What the worker leaves after exit 0 with every channel measured.
     files.set('status.json', JSON.stringify({ state: 'completed', notices: [] }));
-    expect((await svc().getJob(USER, JOB))?.notices).toEqual([]);
-  });
-
-  it('does not show the kept notices for a status.json it cannot read', async () => {
-    // Unreadable is not absent: that run did report, and what it said is
-    // unknown. The read error is logged instead.
-    jobFiles({
-      'status.json': fsError('EACCES'),
-      'status.prev.json': LAST_RUN,
-    });
-    fsAccess.mockResolvedValue(undefined);
-    prismaMock.essayJob.findFirst.mockResolvedValue({
-      ...completedRow,
-      status: 'failed',
-      error: 'evaluate.py exited with code 1',
-    });
-    expect((await svc().getJob(USER, JOB))?.notices).toEqual([]);
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('cannot read status.json'),
-      undefined,
-      'EssaysService'
-    );
+    files.delete('KEEP_INPUT.json');
+    const dto = await svc().getJob(USER, JOB);
+    expect([dto?.notices, dto?.keepInput]).toEqual([[], false]);
   });
 
   it('refuses while the job is still in flight', async () => {
@@ -986,6 +975,111 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       completedAt: null,
     });
   });
+
+  // The marker of an earlier run stands after a run that measured nothing,
+  // and the card must keep saying what the input is kept for.
+  it.each([
+    [
+      'the worker lost the rerun it had queued',
+      { state: 'queued', notices: [], keepInput: false },
+      'Worker stopped reporting (job timed out).',
+    ],
+    [
+      'the rerun exited 2 before it read a well',
+      {
+        state: 'failed',
+        error: 'evaluate.py exited with code 2',
+        notices: [],
+        keepInput: true,
+      },
+      'evaluate.py exited with code 2',
+    ],
+  ])(
+    'names the channel the marker keeps the input for when %s',
+    async (_how, status, error) => {
+      jobFiles({
+        'status.json': JSON.stringify(status),
+        'KEEP_INPUT.json': KEPT_640,
+      });
+      prismaMock.essayJob.findMany.mockResolvedValue([
+        { ...row, status: 'failed', error, resultZipKey: null, completedAt: null },
+      ]);
+      const [dto] = await svc().listJobs(USER);
+      expect([dto.notices, dto.keepInput]).toEqual([[unmeasured], true]);
+    }
+  );
+
+  it('adds only the kept channels the run did not name itself', async () => {
+    // The run's own notice stays as it is: only it knows who decided, and a
+    // user's choice is info, not a warning. A channel named twice shows once.
+    const byUser = {
+      code: 'unmeasured',
+      level: 'info',
+      params: { channel: 'TIRF 561', by: 'user' },
+    };
+    jobFiles({
+      'status.json': JSON.stringify({ state: 'completed', notices: [byUser] }),
+      'KEEP_INPUT.json': marker(['TIRF 561', 'TIRF 640', 'TIRF 640']),
+    });
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.notices).toEqual([byUser, unmeasured]);
+  });
+
+  it('names the kept channel when status.json cannot be read', async () => {
+    jobFiles({
+      'status.json': fsError('EACCES'),
+      'KEEP_INPUT.json': KEPT_640,
+    });
+    prismaMock.essayJob.findMany.mockResolvedValue([
+      { ...row, status: 'failed', error: 'evaluate.py exited with code 1' },
+    ]);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.notices).toEqual([unmeasured]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('cannot read status.json'),
+      undefined,
+      'EssaysService'
+    );
+  });
+
+  it('a marker that names no channel adds no notice', async () => {
+    // What a run that stopped to ask how to read the folder leaves.
+    jobFiles({
+      'status.json': JSON.stringify({ state: 'failed', notices: [] }),
+      'KEEP_INPUT.json': marker([], { reason: 'layout_question' }),
+    });
+    prismaMock.essayJob.findMany.mockResolvedValue([{ ...row, status: 'failed' }]);
+    const [dto] = await svc().listJobs(USER);
+    expect([dto.notices, dto.keepInput]).toEqual([[], true]);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cannot be read', fsError('EACCES'), 'error'],
+    ['is not JSON', '{"version":1,"chan', 'warn'],
+    ['has a version this code does not know', marker(['TIRF 640'], { version: 2 }), 'warn'],
+    ['lists its channels in another shape', marker('TIRF 640'), 'warn'],
+  ] as const)(
+    'a marker that %s still keeps the input, names nothing and is logged',
+    async (_how, content, level) => {
+      jobFiles({
+        'status.json': JSON.stringify({ state: 'failed', notices: [] }),
+        'KEEP_INPUT.json': content,
+      });
+      prismaMock.essayJob.findMany.mockResolvedValue([
+        { ...row, status: 'failed' },
+      ]);
+      const [dto] = await svc().listJobs(USER);
+      expect([dto.notices, dto.keepInput]).toEqual([[], true]);
+      expect(
+        vi
+          .mocked(logger[level])
+          .mock.calls.some(([m]) => /KEEP_INPUT\.json/.test(String(m)))
+      ).toBe(true);
+    }
+  );
 });
 
 describe('parseNotices (status.json is parsed with an unchecked cast)', () => {

@@ -395,10 +395,13 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   past its limit never expiring) and re-reads the row (same status and
   `updatedAt`) and then the marker just before `rm`. Notices have no column:
   `toJobDto` (enumerative, 15 keys) reads them from `status.json` for finished
-  rows only, falling back to `status.prev.json` when a rerun never reached
-  the worker. A missing `output/results.csv` at finalize fails the row with
+  rows only, then adds an `unmeasured` notice for each channel the marker's
+  `channels` names that the run did not: a rerun that measured nothing (lost
+  by a recreated worker, exit 2 at model load) leaves the earlier marker but
+  no notices, and `keepInput` and its reason must come from one file. A
+  missing `output/results.csv` at finalize fails the row with
   `automatedEssays.error.emptyOutput` instead of zipping an empty archive over
-  the good one. **Rerun order:** copy `status.json` aside, delete it, THEN the
+  the good one. **Rerun order:** delete `status.json`, THEN the
   compare-and-set `updateMany` back to `queued`, then `POST /process`; the
   other order let a reconcile tick finalize the previous `completed` status
   into a zip of the emptied `output/`. **Watchdog:** a row idle > 1 h is

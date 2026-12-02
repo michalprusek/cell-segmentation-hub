@@ -114,10 +114,6 @@ interface WorkerStatus {
  *  While it exists the sweep never deletes the run's input. */
 export const KEEP_INPUT_FILE = 'KEEP_INPUT.json';
 
-/** A copy of the last status.json a rerun removed; see rerunJob. Only the
- *  card reads it, never the reconciler. */
-const PREVIOUS_STATUS_FILE = 'status.prev.json';
-
 const isFlatParams = (p: unknown): p is Record<string, string | number> =>
   typeof p === 'object' &&
   p !== null &&
@@ -164,6 +160,36 @@ export function parseNotices(raw: unknown, jobId: string): Notice[] {
     }
   }
   return kept;
+}
+
+/**
+ * The card's notices: the run's own, then an `unmeasured` notice for every
+ * channel KEEP_INPUT.json keeps the input for that the run did not name.
+ *
+ * The marker outlives a run that measured nothing (a rerun the worker lost, a
+ * model that would not load): the worker leaves it as it was, and that run's
+ * status.json has no notices. The input is still kept, so the card must still
+ * say for which channel. The marker does not record who left a channel
+ * unmeasured; only the channel rule does today, hence `by: 'rule'`.
+ */
+function withKeptChannels(notices: Notice[], kept: string[]): Notice[] {
+  const named = new Set(
+    notices
+      .filter((n) => n.code === 'unmeasured')
+      .map((n) => String(n.params.channel))
+  );
+  const added: Notice[] = [];
+  for (const channel of kept) {
+    if (!named.has(channel)) {
+      named.add(channel);
+      added.push({
+        code: 'unmeasured',
+        level: 'warn',
+        params: { channel, by: 'rule' },
+      });
+    }
+  }
+  return [...notices, ...added];
 }
 
 /**
@@ -486,13 +512,8 @@ export class EssaysService {
    * the finished status, so of two clicks only one dispatches. One case is
    * left: the second click's rm can remove the first click's fresh 'queued'
    * status.json; the worker's next write puts it back. KEEP_INPUT.json is not
-   * touched here; only the worker, at the end of the new run, decides it.
-   *
-   * The card reads a finished run's notices from status.json. A dispatch that
-   * fails, or times out on a worker that never got it, leaves no new one, and
-   * the card would stop naming the channel the kept input is kept for. So a
-   * copy is put aside first, and jobDto falls back to it while status.json is
-   * absent.
+   * touched here; only the worker, at the end of the new run, decides it, and
+   * the card names its channels whatever this run reports (jobDto).
    */
   async rerunJob(
     userId: string,
@@ -529,7 +550,6 @@ export class EssaysService {
       return { ok: false, reason: 'input_gone' };
     }
 
-    await this.keepPreviousStatus(dir, job.id);
     await fs.rm(path.join(dir, 'status.json'), { force: true });
     const cas = await prisma.essayJob.updateMany({
       where: {
@@ -591,25 +611,6 @@ export class EssaysService {
     return { ok: true };
   }
 
-  /** Copy status.json aside before a rerun removes it; see rerunJob. */
-  private async keepPreviousStatus(dir: string, jobId: string): Promise<void> {
-    try {
-      await fs.copyFile(
-        path.join(dir, 'status.json'),
-        path.join(dir, PREVIOUS_STATUS_FILE)
-      );
-    } catch (e) {
-      // ENOENT: an earlier rerun never reached the worker either, and the copy
-      // it put aside is still the last run's.
-      if ((e as { code?: string }).code !== 'ENOENT') {
-        logger.warn(
-          `essays rerun ${jobId}: cannot keep a copy of status.json; if this run never starts, its card shows no notices: ${String(e)}`,
-          CTX
-        );
-      }
-    }
-  }
-
   async listJobs(userId: string): Promise<EssayJobDto[]> {
     const jobs = await prisma.essayJob.findMany({
       where: { userId },
@@ -627,23 +628,66 @@ export class EssaysService {
    * derived from status alone would offer a re-run that fails the moment it is
    * clicked. Only a finished run has notices and a marker worth reading; a run
    * in flight writes status.json all the time and its notices are not final.
-   * A finished row without status.json is a rerun that never reached the
-   * worker; its card shows what the last run that did reported.
+   * keepInput and the notices that explain it both come from the marker, so
+   * the card never keeps an input without saying why.
    */
   private async jobDto(job: EssayJob): Promise<EssayJobDto> {
     if (job.status !== 'completed' && job.status !== 'failed') {
       return toJobDto(job, { canRerun: false, notices: [], keepInput: false });
     }
     const [ws, keepInput, canRerun] = await Promise.all([
-      this.readFinishedStatus(job.userId, job.id),
+      this.readWorkerStatus(job.userId, job.id),
       this.hasKeepMarker(job.userId, job.id),
       this.hasInput(job.userId, job.id),
     ]);
+    const kept = keepInput ? await this.keptChannels(job.userId, job.id) : [];
     return toJobDto(job, {
       canRerun,
-      notices: parseNotices(ws?.notices, job.id),
+      notices: withKeptChannels(parseNotices(ws?.notices, job.id), kept),
       keepInput,
     });
+  }
+
+  /**
+   * The channels KEEP_INPUT.json names. A marker that cannot be read, or is
+   * not a version this code knows, names none here and is logged; it still
+   * counts as present for keepInput and for the sweep.
+   */
+  private async keptChannels(userId: string, jobId: string): Promise<string[]> {
+    const p = path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE);
+    let text: string;
+    try {
+      text = await fs.readFile(p, 'utf8');
+    } catch (e) {
+      // ENOENT: a clean run removed it after hasKeepMarker looked.
+      if ((e as { code?: string }).code !== 'ENOENT') {
+        logger.error(
+          `essays: cannot read ${KEEP_INPUT_FILE} for ${jobId}, its channels are not shown: ${String(e)}`,
+          undefined,
+          CTX
+        );
+      }
+      return [];
+    }
+    let marker: { version?: unknown; channels?: unknown } | null = null;
+    try {
+      marker = JSON.parse(text) as typeof marker;
+    } catch {
+      // logged below with the text
+    }
+    const channels = marker?.channels;
+    if (
+      marker?.version !== 1 ||
+      !Array.isArray(channels) ||
+      !channels.every((c) => typeof c === 'string')
+    ) {
+      logger.warn(
+        `essays: ${KEEP_INPUT_FILE} for ${jobId} is not a version-1 marker, its channels are not shown: ${text.slice(0, 200)}`,
+        CTX
+      );
+      return [];
+    }
+    return channels.filter((c: string) => c !== '');
   }
 
   /**
@@ -748,42 +792,11 @@ export class EssaysService {
     };
   }
 
-  /** status.json, or while it is absent the copy a rerun put aside. */
-  private async readFinishedStatus(
-    userId: string,
-    jobId: string
-  ): Promise<WorkerStatus | null> {
-    const current = await this.readStatusFile(userId, jobId, 'status.json');
-    if (current !== 'absent') {
-      return current;
-    }
-    const previous = await this.readStatusFile(
-      userId,
-      jobId,
-      PREVIOUS_STATUS_FILE
-    );
-    return previous === 'absent' ? null : previous;
-  }
-
-  /** The live status.json only. The copy a rerun put aside holds the old
-   *  run's finished state, and the reconciler would finalize the new run
-   *  with it. */
   private async readWorkerStatus(
     userId: string,
     jobId: string
   ): Promise<WorkerStatus | null> {
-    const ws = await this.readStatusFile(userId, jobId, 'status.json');
-    return ws === 'absent' ? null : ws;
-  }
-
-  /** The parsed file; 'absent' when it does not exist, null when it cannot
-   *  be read or parsed (logged). */
-  private async readStatusFile(
-    userId: string,
-    jobId: string,
-    name: string
-  ): Promise<WorkerStatus | null | 'absent'> {
-    const p = path.join(this.jobDir(userId, jobId), name);
+    const p = path.join(this.jobDir(userId, jobId), 'status.json');
     try {
       return JSON.parse(await fs.readFile(p, 'utf8')) as WorkerStatus;
     } catch (e) {
@@ -792,14 +805,13 @@ export class EssaysService {
       // used to be swallowed identically, and the staleness watchdog would then
       // fail the job with "Worker stopped reporting" — a false diagnosis of a
       // problem that was on our side of the handoff.
-      if ((e as { code?: string }).code === 'ENOENT') {
-        return 'absent';
+      if ((e as { code?: string }).code !== 'ENOENT') {
+        logger.error(
+          `essays: cannot read status.json for ${jobId}: ${String(e)}`,
+          undefined,
+          CTX
+        );
       }
-      logger.error(
-        `essays: cannot read ${name} for ${jobId}: ${String(e)}`,
-        undefined,
-        CTX
-      );
       return null;
     }
   }

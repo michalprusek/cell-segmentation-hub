@@ -156,7 +156,12 @@ async function makeJob(
   if (marker) {
     await writeFile(
       join(dir, 'KEEP_INPUT.json'),
-      JSON.stringify({ version: 1, reason: 'unmeasured_channel' })
+      JSON.stringify({
+        version: 1,
+        reason: 'unmeasured_channel',
+        channels: ['TIRF 640'],
+        writtenAt: '2026-12-01T11:00:00Z',
+      })
     );
   }
   return dir;
@@ -405,18 +410,25 @@ describe('sweepExpiredInputs', () => {
 });
 
 describe('rerunJob and the notices on the card', () => {
-  it('reruns the worker never got leave the last run\'s notices on the card', async () => {
-    const id = 'r1';
+  const TIRF_640 = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+
+  // A finished run that left TIRF 640 unmeasured: its marker and its status.
+  async function keptRun(id: string): Promise<string> {
     const dir = await makeJob(id, { results: true, marker: true });
-    const unmeasured = {
-      code: 'unmeasured',
-      level: 'warn',
-      params: { channel: 'TIRF 640', by: 'rule' },
-    };
     await writeFile(
       join(dir, 'status.json'),
-      JSON.stringify({ state: 'completed', notices: [unmeasured] })
+      JSON.stringify({ state: 'completed', notices: [TIRF_640], keepInput: true })
     );
+    return dir;
+  }
+
+  it('a rerun the worker never got still names the kept channel', async () => {
+    const id = 'r1';
+    const dir = await keptRun(id);
     const service = mod.EssaysService.getInstance();
     const finished = { ...row(id), status: 'completed' };
     prisma.essayJob.findFirst.mockResolvedValue(finished);
@@ -426,8 +438,7 @@ describe('rerunJob and the notices on the card', () => {
     const refused = Object.assign(new Error('connect ECONNREFUSED'), {
       code: 'ECONNREFUSED',
     });
-    // Twice: the second rerun finds no status.json, and the copy the first
-    // one put aside must survive it.
+    // Twice: the second rerun finds no status.json at all.
     http.post.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
     await expect(service.rerunJob('u1', id)).rejects.toThrow();
     await expect(service.rerunJob('u1', id)).rejects.toThrow();
@@ -438,7 +449,67 @@ describe('rerunJob and the notices on the card', () => {
       error: 'worker unreachable: connect ECONNREFUSED',
     });
     const dto = await service.getJob('u1', id);
-    expect(dto?.notices).toEqual([unmeasured]);
+    expect(dto?.notices).toEqual([TIRF_640]);
     expect(dto?.keepInput).toBe(true);
+  });
+
+  it('a rerun the worker accepted and then lost still names the kept channel', async () => {
+    // The worker queues the rerun, which resets the notices in status.json,
+    // and is recreated before it starts it. An hour later the watchdog fails
+    // the row. The input is still kept for TIRF 640, so the card must say so.
+    const id = 'r2';
+    const dir = await keptRun(id);
+    const service = mod.EssaysService.getInstance();
+    const finished = { ...row(id), status: 'completed' };
+    prisma.essayJob.findFirst.mockResolvedValue(finished);
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    // What POST /process writes before it answers (essays_api.py `process`).
+    http.post.mockImplementationOnce(async () => {
+      await writeFile(
+        join(dir, 'status.json'),
+        JSON.stringify({
+          jobId: id,
+          state: 'queued',
+          progress: 0,
+          error: null,
+          failures: 0,
+          notices: [],
+          questions: [],
+          readouts: [],
+          planMismatch: [],
+          keepInput: false,
+        })
+      );
+      return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
+    });
+    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+
+    // The watchdog's tick, with the row idle for two hours and a worker that
+    // no longer knows the job.
+    const queued = {
+      ...row(id),
+      status: 'queued',
+      progress: 0,
+      updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    };
+    rows = [queued as never];
+    http.get.mockResolvedValueOnce({ data: { jobId: id, state: 'unknown' } });
+    await (service as never as { reconcile: () => Promise<void> }).reconcile();
+    expect(prisma.essayJob.updateMany).toHaveBeenLastCalledWith({
+      where: { id, status: 'queued', updatedAt: queued.updatedAt },
+      data: {
+        status: 'failed',
+        error: 'Worker stopped reporting (job timed out).',
+      },
+    });
+
+    prisma.essayJob.findFirst.mockResolvedValue({
+      ...queued,
+      status: 'failed',
+      error: 'Worker stopped reporting (job timed out).',
+    });
+    const dto = await service.getJob('u1', id);
+    expect(dto?.keepInput).toBe(true);
+    expect(dto?.notices).toEqual([TIRF_640]);
   });
 });
