@@ -1,4 +1,5 @@
 import type { ProjectImage } from '@/types';
+import type { KymoVideoSummary } from '@/types/kymograph';
 
 /**
  * True when the project contains at least one video container with ≥ 2 frames —
@@ -23,4 +24,48 @@ export function projectCanBuildKymograph(images: ProjectImage[]): boolean {
     }
   }
   return false;
+}
+
+/** Containers the exporter treats as tracked: hasTracks AND an index that is not known to be empty
+ *  (trackCount null = not indexed yet, kept; 0 = indexed, untracked, where frameFilter still applies).
+ *
+ *  `hasTracks` alone is a cheap over-approximation on the server (a polygon with
+ *  a trackId); the exporter decides by the track index, and a video whose index
+ *  holds no track is exported as untracked, with the frame selection applied. */
+export function exportTrackedContainerIds(
+  videos: readonly KymoVideoSummary[]
+): Set<string> {
+  return new Set(
+    videos
+      .filter(v => v.hasTracks && v.trackCount !== 0)
+      .map(v => v.containerId)
+  );
+}
+
+/** Tracked containers with at least one selected AND one unselected frame, in first-seen order of `images`. `undefined` selection = everything.
+ *
+ *  For a tracked video the export's selection only decides whether the video is
+ *  exported: its kymographs are built over every frame. These are the videos
+ *  where that differs from what the user picked. */
+export function partiallySelectedTrackedVideos(
+  images: readonly ProjectImage[],
+  selectedImageIds: readonly string[] | undefined,
+  trackedContainerIds: ReadonlySet<string>
+): string[] {
+  if (selectedImageIds === undefined) return [];
+  const selected = new Set(selectedImageIds);
+  // Insertion order of the Map = first-seen order of the containers.
+  const seen = new Map<string, { some: boolean; all: boolean }>();
+  for (const img of images) {
+    const containerId = img.parentVideoId;
+    if (!containerId || !trackedContainerIds.has(containerId)) continue;
+    const isSelected = selected.has(img.id);
+    const state = seen.get(containerId) ?? { some: false, all: true };
+    state.some ||= isSelected;
+    state.all &&= isSelected;
+    seen.set(containerId, state);
+  }
+  return [...seen]
+    .filter(([, state]) => state.some && !state.all)
+    .map(([containerId]) => containerId);
 }

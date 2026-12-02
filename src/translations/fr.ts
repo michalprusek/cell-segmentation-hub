@@ -1592,7 +1592,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Intensité minimale de trajectoire',
       minIntensityHelp:
-        "Écarter les trajectoires plus faibles que ce nombre d'unités d'intensité brutes au-dessus de leur propre fond. Absolu, donc indépendant de la mise à l'échelle de l'image — mais non comparable entre canaux. Vide conserve tout.",
+        "Écarter les trajectoires plus faibles que ce nombre d'unités d'intensité brutes au-dessus de leur propre fond. Absolu, donc indépendant de la mise à l'échelle de l'image — mais non comparable entre canaux. Vide conserve tout. Ne s'applique qu'aux trajectoires détectées automatiquement : les modifications de kymographe enregistrées sont exportées telles qu'enregistrées.",
+      trackedSelectionNotice:
+        'Pour les vidéos suivies, la sélection décide seulement quelles vidéos sont exportées ; leurs kymographes utilisent toujours toutes les images. Sélection partielle : {{videos}}.',
     },
     mt: {
       sectionTitle: 'Métriques des microtubules',

@@ -1599,7 +1599,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. Trajektorienintensität',
       minIntensityHelp:
-        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle.',
+        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle. Gilt nur für automatisch erkannte Trajektorien: gespeicherte Kymograph-Bearbeitungen werden so exportiert, wie sie gespeichert wurden.',
+      trackedSelectionNotice:
+        'Bei verfolgten Videos entscheidet die Auswahl nur, welche Videos exportiert werden; ihre Kymographen verwenden immer alle Frames. Teilweise ausgewählt: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Mikrotubuli-Metriken',

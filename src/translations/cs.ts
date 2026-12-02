@@ -1574,7 +1574,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. intenzita trajektorie',
       minIntensityHelp:
-        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše.',
+        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše. Platí jen pro automaticky detekované trajektorie: uložené úpravy kymografů se exportují tak, jak byly uloženy.',
+      trackedSelectionNotice:
+        'U sledovaných videí výběr určuje jen to, která videa se exportují; jejich kymografy vždy použijí všechny snímky. Částečně vybráno: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Metriky mikrotubulů',

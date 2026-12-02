@@ -28,6 +28,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
+import type { ProjectImage } from '@/types';
+import type { MicrotubuleKymographsOptions } from '../components/MicrotubuleKymographsSection';
 
 // ── top-level mocks (must precede component imports) ─────────────────────────
 
@@ -46,6 +48,11 @@ vi.mock('@/services/webSocketManager', () => ({
     off = vi.fn();
     emit = vi.fn();
   },
+}));
+
+const mockUseKymographVideos = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useKymographVideos', () => ({
+  useKymographVideos: (...a: unknown[]) => mockUseKymographVideos(...a),
 }));
 
 // ── per-test mutable hook state ───────────────────────────────────────────────
@@ -78,6 +85,7 @@ const baseExportOptions = {
   },
   selectedImageIds: undefined as string[] | undefined,
   pixelToMicrometerScale: undefined as number | undefined,
+  mtKymographs: undefined as MicrotubuleKymographsOptions | undefined,
   mtMetrics: undefined as
     | {
         enabled: boolean;
@@ -284,6 +292,11 @@ async function clickTab(
 describe('AdvancedExportDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseKymographVideos.mockReturnValue({
+      videos: [],
+      hasTrackedVideos: false,
+      isLoading: false,
+    });
     // Reset shared hook state
     _hookState = {
       exportOptions: { ...baseExportOptions },
@@ -873,6 +886,120 @@ describe('AdvancedExportDialog', () => {
   });
 
   // ── selectedImageIds sync ──────────────────────────────────────────────────
+
+  describe('tracked-video frame selection notice', () => {
+    const MT_KYMO_ON: MicrotubuleKymographsOptions = {
+      enabled: true,
+      mode: 'kymograph',
+      includeVelocityMetrics: true,
+      includeSegmentedImages: true,
+      lineWidth: 1,
+      lineReduce: 'mean',
+      minIntensityMinusBg: 0,
+    };
+    const frames = [0, 1, 2].map(
+      i =>
+        ({
+          id: `cA-f${i}`,
+          name: `A (frame ${i + 1})`,
+          parentVideoId: 'cA',
+          frameIndex: i,
+        }) as ProjectImage
+    );
+    const A = {
+      containerId: 'cA',
+      name: 'A.nd2',
+      frameCount: 3,
+      channels: [],
+      hasTracks: true,
+      trackCount: null as number | null,
+      sets: {},
+    };
+    const notice = () => screen.queryByTestId('mt-kymo-partial-tracked');
+    const renderMt = (
+      props: Partial<React.ComponentProps<typeof AdvancedExportDialog>> = {}
+    ) =>
+      render(
+        <AdvancedExportDialog
+          open
+          onClose={vi.fn()}
+          projectId="p1"
+          projectName="P"
+          projectType="microtubules"
+          images={frames}
+          {...props}
+        />
+      );
+
+    beforeEach(() =>
+      mockUseKymographVideos.mockReturnValue({
+        videos: [A],
+        hasTrackedVideos: true,
+        isLoading: false,
+      })
+    );
+
+    it('names the partly selected tracked video', () => {
+      overrideHookState({
+        exportOptions: {
+          selectedImageIds: ['cA-f0'],
+          mtKymographs: MT_KYMO_ON,
+        },
+      });
+      renderMt();
+      expect(notice()).toHaveTextContent('Partly selected: A.nd2.');
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('p1', true);
+    });
+
+    it('says nothing when every frame is selected', () => {
+      overrideHookState({
+        exportOptions: {
+          selectedImageIds: ['cA-f0', 'cA-f1', 'cA-f2'],
+          mtKymographs: MT_KYMO_ON,
+        },
+      });
+      const all = renderMt();
+      expect(notice()).toBeNull();
+      all.unmount();
+
+      overrideHookState({
+        exportOptions: {
+          selectedImageIds: undefined,
+          mtKymographs: MT_KYMO_ON,
+        },
+      });
+      renderMt();
+      expect(notice()).toBeNull();
+    });
+
+    it('says nothing for a video whose index has no tracks', () => {
+      mockUseKymographVideos.mockReturnValue({
+        videos: [{ ...A, trackCount: 0 }],
+        hasTrackedVideos: true,
+        isLoading: false,
+      });
+      overrideHookState({
+        exportOptions: {
+          selectedImageIds: ['cA-f0'],
+          mtKymographs: MT_KYMO_ON,
+        },
+      });
+      renderMt();
+      expect(notice()).toBeNull();
+    });
+
+    it('does not ask for videos outside a microtubule project', () => {
+      renderMt({ projectType: 'spheroid' });
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('p1', false);
+      expect(mockUseKymographVideos).not.toHaveBeenCalledWith('p1', true);
+    });
+
+    it('does not ask while the dialog is closed', () => {
+      renderMt({ open: false });
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('p1', false);
+      expect(mockUseKymographVideos).not.toHaveBeenCalledWith('p1', true);
+    });
+  });
 
   describe('selectedImageIds sync', () => {
     it('calls updateExportOptions with selectedImageIds on mount', () => {

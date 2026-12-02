@@ -1571,7 +1571,9 @@ export default {
       lineReduceMax: 'Max',
       minIntensityLabel: 'Min. trajectory intensity',
       minIntensityHelp:
-        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all.',
+        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all. It applies only to automatically detected trajectories: saved kymograph edits are exported as saved.',
+      trackedSelectionNotice:
+        'For tracked videos the selection only decides which videos are exported; their kymographs always use every frame. Partly selected: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Microtubule metrics',

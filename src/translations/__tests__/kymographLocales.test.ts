@@ -14,7 +14,12 @@ import zh from '../zh';
 // would reach the user as it is.
 const locales = { en, cs, es, de, fr, zh } as const;
 
-const SUBTREES = ['kymographEditor', 'kymographProject'];
+const SUBTREES = [
+  'kymographEditor',
+  'kymographProject',
+  'export.mtKymographs.trackedSelectionNotice',
+  'export.mtKymographs.minIntensityHelp',
+];
 
 const at = (tree: unknown, path: string): unknown =>
   path

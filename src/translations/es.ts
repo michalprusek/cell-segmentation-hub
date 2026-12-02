@@ -1587,7 +1587,9 @@ export default {
       lineReduceMax: 'Máximo',
       minIntensityLabel: 'Intensidad mínima de trayectoria',
       minIntensityHelp:
-        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas.',
+        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas. Solo se aplica a las trayectorias detectadas automáticamente: las ediciones guardadas del kimógrafo se exportan tal como se guardaron.',
+      trackedSelectionNotice:
+        'En los vídeos seguidos, la selección solo decide qué vídeos se exportan; sus kimógrafos siempre usan todos los fotogramas. Seleccionados en parte: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Métricas de microtúbulos',

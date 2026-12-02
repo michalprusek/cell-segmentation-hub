@@ -48,7 +48,12 @@ import {
   MicrotubuleKymographsSection,
   DEFAULT_MT_KYMOGRAPH_LINE_WIDTH,
 } from './components/MicrotubuleKymographsSection';
-import { projectCanBuildKymograph } from './utils/kymographGating';
+import {
+  exportTrackedContainerIds,
+  partiallySelectedTrackedVideos,
+  projectCanBuildKymograph,
+} from './utils/kymographGating';
+import { useKymographVideos } from '@/hooks/useKymographVideos';
 import { UniversalCancelButton } from '@/components/ui/universal-cancel-button';
 import { resolveScalePrefill } from './utils/scalePrefill';
 
@@ -144,6 +149,16 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
         () => projectCanBuildKymograph(images),
         [images]
       );
+      // Which videos are tracked, from the same query (and request) as the
+      // project page. Asked only while the dialog is open on an MT project.
+      const { videos: kymographVideos } = useKymographVideos(
+        projectId,
+        open && isMTProject
+      );
+      const trackedIds = React.useMemo(
+        () => exportTrackedContainerIds(kymographVideos),
+        [kymographVideos]
+      );
 
       // Local snapshot of MT options. We always merge into the shared
       // exportOptions state when the user toggles or edits inputs so the
@@ -163,6 +178,17 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
         wsConnected,
         currentJob,
       } = useSharedAdvancedExport(projectId);
+
+      // The selection the export will SEND, never `images`: a tracked video
+      // that it covers only partly gets kymographs over every frame anyway.
+      const partialTrackedVideoNames = React.useMemo(() => {
+        const byId = new Map(kymographVideos.map(v => [v.containerId, v.name]));
+        return partiallySelectedTrackedVideos(
+          images,
+          exportOptions.selectedImageIds,
+          trackedIds
+        ).map(id => byId.get(id) ?? id);
+      }, [images, exportOptions.selectedImageIds, trackedIds, kymographVideos]);
 
       const [activeTab, setActiveTab] = useState('general');
       // `pixelToMicrometerScale != null` was the old auto-fill guard, but
@@ -493,6 +519,7 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                         exportOptions.mtKymographs ?? MT_KYMOGRAPHS_DEFAULTS
                       }
                       canBuildKymograph={canBuildKymograph}
+                      partialTrackedVideoNames={partialTrackedVideoNames}
                       onChange={next =>
                         updateExportOptions({ mtKymographs: next })
                       }
