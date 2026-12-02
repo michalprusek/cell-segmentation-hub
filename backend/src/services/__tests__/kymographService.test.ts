@@ -3130,6 +3130,7 @@ describe('ML gate', () => {
     const first = holdGate('background');
     let second: ReturnType<typeof holdGate>;
     let outcomes: Awaited<ReturnType<typeof buildKymographBatch>>;
+    let waitingAfterAbort: number;
     try {
       const batch = buildKymographBatch(
         [
@@ -3151,6 +3152,11 @@ describe('ML gate', () => {
         expect(waitingTotal()).toBe(1);
       });
       ctl.abort();
+      // The abort listener runs synchronously: the waiter is gone at once.
+      waitingAfterAbort = waitingTotal();
+      // Released before the batch is awaited, so a request that ignored the
+      // abort would reach the ML here instead of hanging the test.
+      await second.release();
       outcomes = await batch;
     } finally {
       await first.release();
@@ -3158,6 +3164,7 @@ describe('ML gate', () => {
     }
 
     expect(mockAxios.post).toHaveBeenCalledTimes(1);
+    expect(waitingAfterAbort).toBe(0);
     expect(outcomes[0].error?.message).toContain('poly-missing');
     expect(outcomes[1].result?.pngBase64).toBe('iVBOR');
     expect(outcomes[2].result).toBeUndefined();
