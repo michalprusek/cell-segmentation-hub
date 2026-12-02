@@ -76,7 +76,7 @@ export interface EssayJob {
   keepInput: boolean;
   /**
    * The channels the run measured, main first. Absent on a card from before
-   * runs measured every channel, empty while a run is in flight.
+   * runs measured every channel, empty unless the run completed.
    */
   readouts?: EssayReadout[];
 }

@@ -70,6 +70,6 @@ export interface EssayJobDto {
   notices: Notice[];
   /** KEEP_INPUT.json exists: a recorded channel is unmeasured, so the input never expires. */
   keepInput: boolean;
-  /** The channels the run measured, main first; empty while it is in flight. */
+  /** The channels the run measured, main first; empty unless the run completed. */
   readouts: EssayReadout[];
 }
