@@ -619,12 +619,24 @@ images are not pre-scaled).
 
 ## 10. Performance
 
-The model is a ViT-L, so it is compute-heavy:
+Measured 2026-12-02 on real files on the server's A5000, at the essays
+worker's GPU cap (0.12), with V16; the model loads in 0.9–1.4 s. "Per
+position" is the time from the position's frames being read to its `[ok]`
+line: segmentation plus measuring every channel and frame.
 
-| Hardware | Per position | 180-well batch (900 positions) |
-| -------- | ------------ | ------------------------------ |
-| CUDA GPU | a few seconds | ~2 hours |
-| Mac / CPU | ~25–35 s | ~7 hours |
+| File | Per position | Whole run after the model loaded |
+| ---- | ------------ | -------------------------------- |
+| 3 positions, 2048×2048, IRM + TIRF 488 (205 microtubules) | 4.3–7.2 s | 0.3 min |
+| 1 position, 920×928, IRM + TIRF 488, 41 frames | 1.7 s | under 0.1 min |
+| 7 positions, 1024×1024, IRM + TIRF 640 + TIRF 488, 19 frames each, **both channels measured** | 0.7–1.6 s | 12.0 s |
+| the same file before 2026-12-02, **one channel measured** | 0.7–1.3 s | 16.3 s |
+
+A second measured channel costs almost nothing per position: the band and
+ring geometry is built once per position and reused for every channel and
+frame, and the GPU segmentation, which dominates, runs once. The whole run got
+faster because each file is now read once, where the reader used to load the
+whole file once per channel role. On a CPU the segmentation is far slower (not
+re-measured for V16).
 
 `results.csv` is written incrementally, so long runs are safe to interrupt and
 the partial table stays valid. Use `--device cpu` on a Mac (the default;

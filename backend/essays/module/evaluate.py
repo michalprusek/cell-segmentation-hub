@@ -604,6 +604,13 @@ def main() -> int:
             # the SAME centerlines - one frame for a plain recording, several
             # when the channel is a time series. The centerlines are the same
             # for every frame and every channel, so are their bands.
+            #
+            # What a second channel costs, measured 2026-12-02 on a real file
+            # of 7 positions holding TIRF 488 and TIRF 640 (19 frames each,
+            # 1024 x 1024) at the worker's GPU cap, two runs: 0.7-1.6 s per
+            # position measuring both, against 0.7-1.3 s measuring one before
+            # this change, and the whole run 12.0 s against 16.3 s, because
+            # each file is now read once instead of once per channel role.
             geom = _position_geometry(centerlines, pos.irm.shape,
                                       mt_width=args.mt_width,
                                       bg_margin=args.bg_margin)

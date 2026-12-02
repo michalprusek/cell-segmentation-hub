@@ -204,8 +204,11 @@ and `run_settings.json` in the download repeats every notice the card showed.
   measured V16 working set is **1.22 GiB reserved / 0.93 GiB allocated**, the same
   at 1024² and 2048² inputs. Results under the previous model were byte-identical
   across caps from 1.92 to 17.99 GiB, so the cap costs nothing.
-- **Speed:** ~43 s for 3 positions of a 2048² well containing 162 microtubules,
-  including model load — roughly 10–14 s per position on GPU.
+- **Speed:** measured 2026-12-02 on GPU at the worker's cap: 4.3–7.2 s per
+  position of a 2048² well with ~70 microtubules a position, 0.7–1.6 s per
+  position of a 1024² file with two measured channels of 19 frames each. A
+  second measured channel adds almost nothing per position: the microtubules
+  are traced once and each file is read once.
 - **Retries:** a failed position is retried at 30 s / 120 s / 300 s (4 attempts),
   bounded by a one-hour run-wide stop-loss.
 
