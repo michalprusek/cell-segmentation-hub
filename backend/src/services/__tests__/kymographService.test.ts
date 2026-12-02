@@ -54,14 +54,19 @@ vi.mock('axios');
 
 // In-memory stand-in for the Redis-backed cacheService. Values round-trip
 // through JSON exactly as Redis stores them, so a hit can never hand back the
-// very object the miss produced.
+// very object the miss produced. Keyed by namespace as well: a tracked render
+// also caches the container's track index, under its own namespace.
 const cacheMocks = vi.hoisted(() => {
   const store = new Map<string, unknown>();
+  type Options = { namespace?: string; ttl?: number };
+  const at = (key: string, opts?: Options) => `${opts?.namespace}:${key}`;
   return {
     store,
-    get: vi.fn(async (key: string) => (store.has(key) ? store.get(key) : null)),
-    set: vi.fn(async (key: string, value: unknown) => {
-      store.set(key, JSON.parse(JSON.stringify(value)));
+    get: vi.fn(async (key: string, opts?: Options) =>
+      store.has(at(key, opts)) ? store.get(at(key, opts)) : null
+    ),
+    set: vi.fn(async (key: string, value: unknown, opts?: Options) => {
+      store.set(at(key, opts), JSON.parse(JSON.stringify(value)));
       return true;
     }),
   };
@@ -75,6 +80,7 @@ vi.mock('../cacheService', () => ({
 import {
   buildKymograph,
   buildKymographBatch,
+  KymographTrackNotFoundError,
   loadKymographContainerContext,
   mlBodyOutputPixels,
 } from '../kymographService';
@@ -82,7 +88,9 @@ import {
   NOT_A_CONTAINER_ERROR,
   NO_FRAMES_ERROR,
 } from '../kymographs/kymographContext';
+import { clearTrackFramePlanCache } from '../kymographs/trackFramePlan';
 import { prisma } from '../../db/prismaClient';
+import { logger } from '../../utils/logger';
 import axios from 'axios';
 
 const mockPrisma = prisma as unknown as {
@@ -161,6 +169,9 @@ describe('buildKymograph', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     cacheMocks.store.clear();
+    // The frame-plan LRU is module state, keyed by a stamp that does not see
+    // polygon content: two tests with equal frame rows would share a plan.
+    clearTrackFramePlanCache();
     mockAxios.post = vi.fn().mockResolvedValue(ML_RESPONSE);
   });
 
@@ -621,7 +632,7 @@ describe('buildKymograph', () => {
       expect(body.channel_color).toBe('#aabbcc');
     });
 
-    it('uses static seed geometry for frames missing the trackId sibling', async () => {
+    it('samples the nearest present frame where T is absent', async () => {
       // Frame 0 has trackId, frame 1 has no matching sibling.
       const frames = [
         makeFrame(0, [POLYLINE_TRACKED]),
@@ -644,9 +655,15 @@ describe('buildKymograph', () => {
     });
 
     it('in tracked mode uses sibling polyline geometry when found', async () => {
+      // Two points and the polyline geometry: a one-point sibling is not a
+      // trackable polyline, so the row would fall back to the seed instead.
       const sibling = {
         id: 'poly-frame1',
-        points: [{ x: 5, y: 6 }],
+        geometry: 'polyline',
+        points: [
+          { x: 5, y: 6 },
+          { x: 7, y: 8 },
+        ],
         trackId: 'track-abc',
       };
       const frames = [
@@ -662,7 +679,10 @@ describe('buildKymograph', () => {
       });
 
       const body = mockAxios.post.mock.calls[0][1];
-      expect(body.frames[1].polyline_rc).toEqual([[6, 5]]);
+      expect(body.frames[1].polyline_rc).toEqual([
+        [6, 5],
+        [8, 7],
+      ]);
     });
   });
 
@@ -698,6 +718,8 @@ describe('buildKymograph', () => {
         // container that predates the intensity floor omits the fields.
         filteredDimTrackCount: 0,
         unmeasuredTrackCount: 0,
+        // A static seed: the render is of no track.
+        trackId: null,
       });
     });
 
@@ -1345,7 +1367,7 @@ describe('buildKymograph', () => {
       expect(whereOf(1).frameIndex).toEqual({ in: [1] });
     });
 
-    it('reads sibling polygons for every other frame in tracked mode', async () => {
+    it('a tracked seed reads its own frame, then loads the container once for the plan', async () => {
       mockPrisma.image.findMany.mockResolvedValue([
         makeFrame(0, [POLYLINE_TRACKED]),
         makeFrame(1, [POLYLINE_TRACKED]),
@@ -1358,26 +1380,41 @@ describe('buildKymograph', () => {
         sourceChannel: 'IRM',
       });
 
-      expect(mockPrisma.image.findMany).toHaveBeenCalledTimes(3);
+      // Metadata, the seed frame (is it tracked?), the container stamp, then
+      // the whole container once for the track's frame plan.
+      expect(mockPrisma.image.findMany).toHaveBeenCalledTimes(4);
+      expect(mockPrisma.image.findMany.mock.calls[0][0].select).toEqual({
+        id: true,
+        frameIndex: true,
+        updatedAt: true,
+        segmentation: { select: { updatedAt: true } },
+      });
       expect(whereOf(1).frameIndex).toEqual({ in: [0] });
-      // The seed frame is excluded — its polygons were parsed once already.
-      expect(whereOf(2).frameIndex).toEqual({ in: [1, 2] });
+      expect(mockPrisma.image.findMany.mock.calls[2][0].select).toEqual({
+        id: true,
+        frameIndex: true,
+        segmentation: { select: { id: true, updatedAt: true } },
+      });
+      const contextQuery = mockPrisma.image.findMany.mock.calls[3][0];
+      expect(contextQuery.where).toEqual({ parentVideoId: 'container-1' });
+      expect(contextQuery.select.segmentation.select.polygons).toBe(true);
       // Asserted structurally: a mocked Prisma cannot reproduce the duplicate
       // (parentVideoId, frameIndex) rows this ordering exists to disambiguate,
       // but dropping it would silently let one cache key back two renders.
-      expect(mockPrisma.image.findMany.mock.calls[2][0].orderBy).toEqual([
+      expect(contextQuery.orderBy).toEqual([
         { frameIndex: 'asc' },
         { id: 'asc' },
       ]);
     });
 
-    it('narrows the tracked-mode fetch to the frameFilter selection', async () => {
+    it('a tracked seed with a profiles selection samples only the selected rows', async () => {
       mockPrisma.image.findMany.mockResolvedValue([
         makeFrame(0, [POLYLINE_TRACKED]),
         makeFrame(1, [POLYLINE_TRACKED]),
         makeFrame(2, [POLYLINE_TRACKED]),
         makeFrame(3, [POLYLINE_TRACKED]),
       ]);
+      // No detectVelocity: profiles are the one track-mode use of a selection.
       await buildKymograph({
         videoContainerId: 'container-1',
         polylineId: 'poly-1',
@@ -1386,16 +1423,21 @@ describe('buildKymograph', () => {
         frameFilter: [0, 2],
       });
 
-      expect(whereOf(2).frameIndex).toEqual({ in: [2] });
       const body = mockAxios.post.mock.calls[0][1];
+      expect(body.tracked).toBe(true);
       expect(body.frames.map((f: { frame: number }) => f.frame)).toEqual([
         0, 2,
       ]);
     });
 
-    it('skips the second query entirely when the selection is the seed alone', async () => {
+    it("a tracked seed selected alone still samples T's plan row", async () => {
+      // The row comes from the track's frame plan even when the selection is
+      // the seed's own frame, so it follows the plan's rule for T's polyline
+      // in a frame: the first TRACKABLE one. The one-point stub listed first
+      // carries T too, and is skipped.
+      const stub = { id: 'stub', trackId: 'track-abc', points: [{ x: 9, y: 9 }] };
       mockPrisma.image.findMany.mockResolvedValue([
-        makeFrame(0, [POLYLINE_TRACKED]),
+        makeFrame(0, [stub, POLYLINE_TRACKED]),
         makeFrame(1, [POLYLINE_TRACKED]),
       ]);
       await buildKymograph({
@@ -1406,7 +1448,12 @@ describe('buildKymograph', () => {
         frameFilter: [0],
       });
 
-      expect(mockPrisma.image.findMany).toHaveBeenCalledTimes(2);
+      const body = mockAxios.post.mock.calls[0][1];
+      expect(body.frames.map((f: { frame: number }) => f.frame)).toEqual([0]);
+      expect(body.frames[0].polyline_rc).toEqual([
+        [20, 10],
+        [40, 30],
+      ]);
     });
 
     it('orders frame metadata by frameIndex, then id', async () => {
@@ -1779,6 +1826,295 @@ describe('buildKymograph', () => {
       }
     );
   });
+
+  // ── Track mode ─────────────────────────────────────────────────────────────
+  //
+  // The kymograph of a tracked microtubule is defined by the track, not by the
+  // frame or polyline it was opened from: a row for every frame, each sampled
+  // along T's polyline there or at its nearest present frame.
+  describe('track mode', () => {
+    type Pt = { x: number; y: number };
+    const T = 'track_a';
+    const P1: Pt[] = [
+      { x: 10, y: 20 },
+      { x: 30, y: 40 },
+    ];
+    const P3: Pt[] = [
+      { x: 12, y: 22 },
+      { x: 34, y: 44 },
+    ];
+    const BAD: Pt[] = [
+      { x: 50, y: 60 },
+      { x: 70, y: 80 },
+    ];
+    const untracked = (f: number): Pt[] => [
+      { x: f, y: 1 },
+      { x: f, y: 9 },
+    ];
+    const rc = (points: Pt[]) => points.map(p => [p.y, p.x]);
+
+    /** Frames 0..4. T is in frames 1 and 3, with different geometry; every
+     *  frame also holds an untracked polyline `u<f>`, and frame 0 one whose
+     *  trackId no route would accept. */
+    const polygonsOf = (f: number): object[] => {
+      const polygons: object[] = [
+        { id: `u${f}`, geometry: 'polyline', points: untracked(f) },
+      ];
+      if (f === 0) {
+        polygons.push({
+          id: 'bad',
+          geometry: 'polyline',
+          trackId: 'bad id',
+          points: BAD,
+        });
+      }
+      if (f === 1) {
+        polygons.push({ id: 'p1', geometry: 'polyline', trackId: T, points: P1 });
+      }
+      if (f === 3) {
+        polygons.push({ id: 'p3', geometry: 'polyline', trackId: T, points: P3 });
+      }
+      return polygons;
+    };
+    const frameRows = () => [0, 1, 2, 3, 4].map(f => makeFrame(f, polygonsOf(f)));
+    const contextOf = () => ({
+      container: {
+        id: 'container-1',
+        projectId: 'project-1',
+        channels: [],
+        pixelSizeUm: null,
+        frameIntervalMs: null,
+        updatedAt: CONTAINER_UPDATED_AT,
+      },
+      frames: frameRows().map(row => ({
+        id: row.id,
+        frameIndex: row.frameIndex,
+        updatedAt: row.updatedAt,
+        segmentationUpdatedAt: row.segmentation?.updatedAt ?? null,
+        polygonsJson: row.segmentation?.polygons ?? null,
+      })),
+    });
+
+    const base = { videoContainerId: 'container-1', sourceChannel: 'IRM' };
+    const posted = (call = 0) => mockAxios.post.mock.calls[call][1];
+    const framesOf = (body: { frames: Array<{ frame: number }> }) =>
+      body.frames.map(f => f.frame);
+    const rowsOf = (body: { frames: Array<{ polyline_rc: number[][] }> }) =>
+      body.frames.map(f => f.polyline_rc);
+
+    beforeEach(() => {
+      mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+      mockPrisma.image.findMany.mockResolvedValue(frameRows());
+    });
+
+    it('samples every frame with T at its nearest present frame (ties -> earlier)', async () => {
+      await buildKymograph({ ...base, trackId: T });
+      const body = posted();
+      expect(framesOf(body)).toEqual([0, 1, 2, 3, 4]);
+      // Frame 2 is as far from 1 as from 3 and takes the earlier one.
+      expect(rowsOf(body)).toEqual([rc(P1), rc(P1), rc(P1), rc(P3), rc(P3)]);
+      expect(body.tracked).toBe(true);
+    });
+
+    it('builds the same body whichever frame a legacy request was opened from', async () => {
+      await buildKymograph({ ...base, polylineId: 'p3', frameIndex: 3 });
+      await buildKymograph({ ...base, polylineId: 'p1', frameIndex: 1 });
+      await buildKymograph({ ...base, trackId: T });
+      const [a, b, c] = mockAxios.post.mock.calls.map(x => x[1]);
+      expect(a).toEqual(c);
+      expect(b).toEqual(c);
+    });
+
+    it('throws KymographTrackNotFoundError for a track with no trackable polyline', async () => {
+      const call = buildKymograph({ ...base, trackId: 'track_zz' });
+      await expect(call).rejects.toBeInstanceOf(KymographTrackNotFoundError);
+      await expect(call).rejects.toMatchObject({
+        name: 'KymographTrackNotFoundError',
+        message: 'Track track_zz not found in container container-1',
+      });
+      expect(mockAxios.post).not.toHaveBeenCalled();
+    });
+
+    it('keeps a profiles selection, the lowest kept row seeding the kymograph', async () => {
+      await buildKymograph({ ...base, trackId: T, frameFilter: [4, 2] });
+      const body = posted();
+      expect(framesOf(body)).toEqual([2, 4]);
+      // Row 2 falls back to frame 1 on the tie, so the seed the ML sizes the
+      // kymograph from is P1.
+      expect(rowsOf(body)).toEqual([rc(P1), rc(P3)]);
+
+      await buildKymograph({
+        ...base,
+        polylineId: 'p1',
+        frameIndex: 1,
+        frameFilter: [2, 4],
+      });
+      expect(posted(1)).toEqual(body);
+    });
+
+    it('refuses a selection with detection in track mode', async () => {
+      const refused = [
+        { ...base, trackId: T, frameFilter: [2], detectVelocity: true },
+        {
+          ...base,
+          trackId: T,
+          frameFilter: [2],
+          detectVelocity: true,
+          trajectories: [],
+        },
+        {
+          ...base,
+          polylineId: 'p1',
+          frameIndex: 1,
+          frameFilter: [2],
+          detectVelocity: true,
+        },
+      ];
+      for (const input of refused) {
+        await expect(buildKymograph(input)).rejects.toThrow(
+          'frameFilter is not supported in track mode'
+        );
+      }
+      expect(mockAxios.post).not.toHaveBeenCalled();
+
+      // A static line keeps both: the rule is about tracks only.
+      await buildKymograph({
+        ...base,
+        polylineId: 'u0',
+        frameIndex: 0,
+        frameFilter: [2],
+        detectVelocity: true,
+      });
+      expect(framesOf(posted())).toEqual([2]);
+    });
+
+    it('checks the shape of the request before touching the database', async () => {
+      await expect(
+        buildKymograph({ ...base, trackId: 'bad id' })
+      ).rejects.toThrow('Invalid trackId');
+      await expect(buildKymograph({ ...base })).rejects.toThrow(
+        'polylineId and frameIndex are required without trackId'
+      );
+      await expect(
+        buildKymograph({ ...base, polylineId: 'p1' })
+      ).rejects.toThrow('polylineId and frameIndex are required without trackId');
+      const trajectories = [
+        {
+          id: 'm_1',
+          source: 'manual' as const,
+          points: [
+            [1, 0],
+            [3, 1],
+          ] as Array<[number, number]>,
+        },
+      ];
+      for (const input of [
+        { ...base, polylineId: 'p1', frameIndex: 1, trajectories, detectVelocity: true },
+        { ...base, trackId: T, trajectories },
+        { ...base, trackId: T, trajectories, detectVelocity: false },
+      ]) {
+        await expect(buildKymograph(input)).rejects.toThrow(
+          'trajectories require trackId and detectVelocity'
+        );
+      }
+      expect(mockPrisma.image.findUnique).not.toHaveBeenCalled();
+      expect(mockPrisma.image.findMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps an untracked seed, and one with an unusable trackId, a static line', async () => {
+      await buildKymograph({ ...base, polylineId: 'u0', frameIndex: 0 });
+      await buildKymograph({ ...base, polylineId: 'bad', frameIndex: 0 });
+      const [plain, bad] = mockAxios.post.mock.calls.map(x => x[1]);
+      expect(plain.tracked).toBe(false);
+      expect(rowsOf(plain)).toEqual(Array(5).fill(rc(untracked(0))));
+      expect(bad.tracked).toBe(false);
+      expect(rowsOf(bad)).toEqual(Array(5).fill(rc(BAD)));
+    });
+
+    it('builds the same body from a prefetched context without a query', async () => {
+      await buildKymograph({ ...base, trackId: T });
+      await buildKymograph({ ...base, polylineId: 'p3', frameIndex: 3 });
+      const [fromDbTrack, fromDbLegacy] = mockAxios.post.mock.calls.map(
+        x => x[1]
+      );
+      mockPrisma.image.findMany.mockClear();
+      mockPrisma.image.findUnique.mockClear();
+      mockAxios.post.mockClear();
+
+      await buildKymograph({ ...base, trackId: T, containerContext: contextOf() });
+      await buildKymograph({
+        ...base,
+        polylineId: 'p3',
+        frameIndex: 3,
+        containerContext: contextOf(),
+      });
+
+      expect(posted(0)).toEqual(fromDbTrack);
+      expect(posted(1)).toEqual(fromDbLegacy);
+      expect(mockPrisma.image.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.image.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('sends the same track body through the batch endpoint', async () => {
+      await buildKymograph({ ...base, trackId: T });
+      const single = posted();
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValue({ data: { results: [{ kymograph: ML_RESPONSE.data }] } });
+
+      const out = await buildKymographBatch([{ ...base, trackId: T }]);
+
+      expect(mockAxios.post.mock.calls[0][0]).toBe(
+        'http://ml:8000/api/v1/kymograph/batch'
+      );
+      expect(posted()).toEqual({ items: [single] });
+      expect(out[0].result?.tracked).toBe(true);
+    });
+
+    it('logs which track reached the ML', async () => {
+      await buildKymograph({ ...base, trackId: T });
+      expect(logger.info).toHaveBeenCalledWith(
+        'Kymograph generated',
+        'KymographService',
+        expect.objectContaining({ trackId: T, tracked: true, frames: 5 })
+      );
+
+      vi.mocked(logger.info).mockClear();
+      await buildKymograph({ ...base, polylineId: 'u0', frameIndex: 0 });
+      expect(logger.info).toHaveBeenCalledWith(
+        'Kymograph generated',
+        'KymographService',
+        expect.objectContaining({ trackId: null, polylineId: 'u0' })
+      );
+    });
+
+    it('names the track the request was served for', async () => {
+      const served = async (input: object) =>
+        (await buildKymograph({ ...base, ...input })).trackId;
+
+      expect(await served({ trackId: T })).toBe(T);
+      // A transient URL whose polyline has become tracked is how the editor
+      // learns which microtubule it is showing.
+      expect(await served({ polylineId: 'p3', frameIndex: 3 })).toBe(T);
+      expect(await served({ polylineId: 'p1', frameIndex: 1 })).toBe(T);
+      expect(await served({ polylineId: 'u0', frameIndex: 0 })).toBeNull();
+      expect(await served({ polylineId: 'bad', frameIndex: 0 })).toBeNull();
+
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: {
+          results: [
+            { kymograph: ML_RESPONSE.data },
+            { kymograph: ML_RESPONSE.data },
+          ],
+        },
+      });
+      const outcomes = await buildKymographBatch([
+        { ...base, trackId: T },
+        { ...base, polylineId: 'u0', frameIndex: 0 },
+      ]);
+      expect(outcomes.map(o => o.result.trackId)).toEqual([T, null]);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1880,6 +2216,7 @@ describe('buildKymographBatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     cacheMocks.store.clear();
+    clearTrackFramePlanCache();
     mockPrisma.image.findUnique.mockResolvedValue(
       makeContainer({ projectId: 'proj-42' })
     );

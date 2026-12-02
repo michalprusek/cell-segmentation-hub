@@ -1,16 +1,18 @@
 /**
- * Backend orchestrator for the kymograph modal.
+ * Backend orchestrator for kymographs.
  *
- * Given a video container, a polyline ID and a frame index, this service:
+ * Given a video container and either a tracked microtubule (``trackId``) or a
+ * polyline ID and a frame index, this service:
  *
- * 1. Resolves the polyline from the chosen frame's Segmentation.
- * 2. If the polyline carries a ``trackId``, gathers every sibling polyline
- *    sharing that trackId across all frames (tracked geometry).  Otherwise
- *    it reuses the same polyline geometry across every frame as a static
- *    reference line — mirrors the ImageJ Multi Kymograph plugin's
- *    behaviour.
- * 3. Resolves the per-frame PNG path for the requested channel.
- * 4. POSTs the bundle to the ML service's ``/kymograph`` endpoint, which
+ * 1. Decides what is sampled. A ``trackId``, or a polyline that carries a
+ *    usable one (``isTrackablePolyline``), means TRACK MODE: one row per frame
+ *    of the video, each sampled along that track's polyline in the frame, or
+ *    along its nearest present one (``kymographs/trackFramePlan.ts``). The
+ *    frame the request came from no longer matters, so a microtubule has one
+ *    kymograph wherever it is opened. Any other polyline is a static reference
+ *    line reused on every frame — the ImageJ Multi Kymograph behaviour.
+ * 2. Resolves the per-frame PNG path for the requested channel.
+ * 3. POSTs the bundle to the ML service's ``/kymograph`` endpoint, which
  *    samples raw image intensity along each polyline and renders a
  *    viridis heatmap.
  *
@@ -48,7 +50,16 @@ import {
   type KymographFrameMeta,
   type PolylineRecord,
 } from './kymographs/kymographContext';
-import { seedColumnsFromRc } from './kymographs/trackIndex';
+import {
+  isTrackablePolyline,
+  seedColumnsFromRc,
+} from './kymographs/trackIndex';
+import {
+  buildTrackFramePlan,
+  getTrackFramePlan,
+  type TrackFramePlan,
+} from './kymographs/trackFramePlan';
+import { KYMO_LIMITS, type KymoTrajectory } from '../types/kymograph';
 
 export {
   loadKymographContainerContext,
@@ -230,8 +241,22 @@ interface MlTrack {
 
 export interface KymographServiceInput {
   videoContainerId: string;
-  polylineId: string;
-  frameIndex: number;
+  /** TRACK MODE: the kymograph of MT `trackId`; rows = every frame, geometry
+   *  from its frame plan (`kymographs/trackFramePlan.ts`). When set,
+   *  polylineId/frameIndex are not read. `frameFilter` is allowed ONLY for
+   *  profiles (`trajectories` absent AND `detectVelocity !== true`): the plan's
+   *  rows are filtered to the selection and the ML seed is the lowest kept
+   *  row's polyline, as for a static line. Any other track-mode request with a
+   *  frameFilter throws 'frameFilter is not supported in track mode'. */
+  trackId?: string;
+  /** Static/seed mode only (required when trackId is absent). A seed polyline
+   *  that is trackable is served in track mode for its trackId. */
+  polylineId?: string;
+  frameIndex?: number;
+  /** MEASURE: these trajectories (frameIndex space) are measured instead of
+   *  running KymoButler. Requires trackId and detectVelocity === true. [] = an
+   *  empty saved set (measure nothing; NOT auto). */
+  trajectories?: KymoTrajectory[];
   sourceChannel: string;
   /** Optional hex `#RRGGBB`. When supplied, the ML service renders the
    *  kymograph as a black-to-color linear gradient instead of viridis,
@@ -404,7 +429,26 @@ export interface KymographServiceResult {
   overlayPngBase64?: string;
   /** Per-frame intensity-profile plots; present only with ``renderProfiles``. */
   profiles?: KymographProfile[];
+  /** The track the request was SERVED for: `input.trackId` in track mode, the
+   *  seed polyline's trackId when a polyline request was served in track
+   *  mode, null for a static line. A cached result cannot outlive the save
+   *  that tracks or untracks its polyline: the seed frame's segmentation
+   *  `updatedAt` is part of the cache key. */
+  trackId: string | null;
 }
+
+/** No trackable polyline of the track is left in any frame of the container. */
+export class KymographTrackNotFoundError extends Error {
+  constructor(trackId: string, containerId: string) {
+    super(`Track ${trackId} not found in container ${containerId}`);
+    this.name = 'KymographTrackNotFoundError';
+  }
+}
+
+const TRACK_MODE_FRAME_FILTER_ERROR =
+  'frameFilter is not supported in track mode';
+
+const TRACK_ID_RE = new RegExp(KYMO_LIMITS.idPattern);
 
 /** Resolves the on-disk PNG path for a given frame + channel. */
 function framePngPath(
@@ -554,7 +598,7 @@ function kymographCacheKey(
 async function cacheKymographResult(
   key: string,
   result: KymographServiceResult,
-  context: { videoContainerId: string; polylineId: string }
+  context: { videoContainerId: string; polylineId?: string }
 ): Promise<void> {
   // A crashed velocity run and a render that came back without a PNG are both
   // transient ML failures. Caching either would pin the failure in front of
@@ -626,7 +670,9 @@ async function polylinesForFrames(
  *  between this step and the expensive one (see `buildKymograph`). */
 interface KymographPlan {
   container: KymographContainerContext['container'];
-  seedMeta: KymographFrameMeta;
+  /** The frame of the request's seed polyline; null in track mode, where no
+   *  frame is an input. */
+  seedMeta: KymographFrameMeta | null;
   /** Frames that will actually be sampled, in frameIndex order. */
   selectedFrames: Array<KymographFrameMeta & { frameIndex: number }>;
   /** null = "all frames" (editor modal / unfiltered export). */
@@ -638,6 +684,8 @@ async function planKymograph(
 ): Promise<KymographPlan> {
   const {
     videoContainerId,
+    trackId,
+    polylineId,
     frameIndex,
     sourceChannel,
     channelColor,
@@ -658,6 +706,32 @@ async function planKymograph(
   }
   if (channelColor !== undefined && !HEX_COLOR_RE.test(channelColor)) {
     throw new Error('Invalid channelColor (expected #RRGGBB)');
+  }
+
+  // Which kind of request this is, checked before any database read.
+  // Supplied trajectories are measured along a track's kymograph, so they
+  // need a track and the detection pass that measures them.
+  if (
+    input.trajectories !== undefined &&
+    (trackId === undefined || input.detectVelocity !== true)
+  ) {
+    throw new Error('trajectories require trackId and detectVelocity');
+  }
+  if (trackId !== undefined) {
+    if (typeof trackId !== 'string' || !TRACK_ID_RE.test(trackId)) {
+      throw new Error('Invalid trackId');
+    }
+    // A selection keeps only some rows of the track's kymograph. That is
+    // what a profiles export asks for; detected or measured trajectories
+    // would span rows the selection dropped.
+    if (
+      frameFilterSet &&
+      (input.trajectories !== undefined || input.detectVelocity === true)
+    ) {
+      throw new Error(TRACK_MODE_FRAME_FILTER_ERROR);
+    }
+  } else if (polylineId == null || frameIndex == null) {
+    throw new Error('polylineId and frameIndex are required without trackId');
   }
 
   // A mismatched context is loud, because it would otherwise be silent and
@@ -689,9 +763,12 @@ async function planKymograph(
   // which frames are rendered, without touching a single polygon.
   const allFrames: KymographFrameMeta[] =
     containerContext?.frames ?? (await loadFrameMetadata(videoContainerId));
-  const seedMeta = allFrames.find(f => f.frameIndex === frameIndex);
-  if (!seedMeta) {
-    throw new Error(`Frame ${frameIndex} not found in container`);
+  let seedMeta: KymographFrameMeta | null = null;
+  if (trackId === undefined) {
+    seedMeta = allFrames.find(f => f.frameIndex === frameIndex) ?? null;
+    if (!seedMeta) {
+      throw new Error(`Frame ${frameIndex} not found in container`);
+    }
   }
 
   // Frames that will actually be sampled, in frameIndex order. `frameIndex` is
@@ -740,13 +817,28 @@ interface MlKymographBody {
   include_csv?: false;
 }
 
+/** What `buildMlBody` built, and which geometry it was built from. */
+interface BuiltMlBody {
+  body: MlKymographBody;
+  trackedMode: boolean;
+  /** The track the body samples; null for a static line. */
+  trackId: string | null;
+  /** The frame plan of `trackId`; null for a static line. */
+  trackPlan: TrackFramePlan | null;
+}
+
+/** The stamp of a frame plan built from a caller's prefetched context. Such a
+ *  plan is used once and never enters the plan cache, so no stamp is ever
+ *  compared with it. */
+const CONTEXT_PLAN_STAMP = 'context';
+
 /** Read the geometry this kymograph samples and build the ML request body.
  *  This is the expensive half (it is what parses the container's polygon
  *  JSON), which is why `buildKymograph` checks the response cache first. */
 async function buildMlBody(
   input: KymographServiceInput,
   plan: KymographPlan
-): Promise<{ body: MlKymographBody; trackedMode: boolean }> {
+): Promise<BuiltMlBody> {
   const {
     videoContainerId,
     polylineId,
@@ -759,71 +851,74 @@ async function buildMlBody(
     renderProfiles,
     containerContext,
   } = input;
-  const { container, selectedFrames } = plan;
+  const { container, selectedFrames, frameFilterSet } = plan;
   const lineWidth = resolveLineWidth(input.lineWidth);
   const lineReduce = resolveLineReduce(input.lineReduce, lineWidth);
   const minIntensityMinusBg = resolveMinIntensity(input.minIntensityMinusBg);
 
-  // The seed frame comes first because it is what decides whether ANY other
-  // frame's polygons are needed at all.
-  const seedPolygons =
-    (
-      await polylinesForFrames(containerContext, videoContainerId, [frameIndex])
-    ).get(frameIndex) ?? [];
-  const seedPolyline = seedPolygons.find(p => p.id === polylineId);
-  if (!seedPolyline || !Array.isArray(seedPolyline.points)) {
-    throw new Error(`Polyline ${polylineId} not found in frame ${frameIndex}`);
-  }
-
-  const trackId = seedPolyline.trackId;
-  const trackedMode = typeof trackId === 'string' && trackId.length > 0;
-
-  // Sibling geometry, keyed by frame index. Static-line mode reuses the seed
-  // polyline on every frame, so it never reads another frame's polygons —
-  // which is the whole 56 MB.
-  const geometryByFrame = new Map<number, Array<{ x: number; y: number }>>();
-  if (trackedMode) {
-    const siblingPoints = (
-      polygons: PolylineRecord[]
-    ): Array<{ x: number; y: number }> | null => {
-      const sibling = polygons.find(p => p.trackId === trackId);
-      return sibling && Array.isArray(sibling.points) ? sibling.points : null;
-    };
-    // The seed frame is already parsed; re-parsing it here was 190 KB of pure
-    // waste on every tracked request.
-    const seedSibling = siblingPoints(seedPolygons);
-    if (seedSibling) {
-      geometryByFrame.set(frameIndex, seedSibling);
-    }
-    const otherFrames = selectedFrames
-      .map(f => f.frameIndex)
-      .filter(idx => idx !== frameIndex);
-    for (const [idx, polygons] of await polylinesForFrames(
-      containerContext,
-      videoContainerId,
-      otherFrames
-    )) {
-      const points = siblingPoints(polygons);
-      if (points) {
-        geometryByFrame.set(idx, points);
-      }
-    }
-  }
-
-  const framesPayload = selectedFrames.map(f => ({
-    frame: f.frameIndex,
-    // Fallback: reuse the seed-frame polyline as a static reference line.
-    polyline_rc: (
-      geometryByFrame.get(f.frameIndex) ??
-      (seedPolyline.points as Array<{ x: number; y: number }>)
-    ).map(pt => [pt.y, pt.x]),
+  const framePayload = (
+    frame: number,
+    points: Array<{ x: number; y: number }>
+  ): MlKymographBody['frames'][number] => ({
+    frame,
+    polyline_rc: points.map(pt => [pt.y, pt.x]),
     image_path: framePngPath(
       container.projectId,
       videoContainerId,
-      f.frameIndex,
+      frame,
       sourceChannel
     ),
-  }));
+  });
+
+  // A request names a track, or a polyline in one frame. Only the seed frame
+  // is read to tell which: an untracked polyline is a static line and never
+  // needs another frame's polygons, which are the whole 56 MB.
+  let trackId: string | null = input.trackId ?? null;
+  let staticPoints: Array<{ x: number; y: number }> | null = null;
+  if (trackId === null) {
+    const seedPolygons =
+      (
+        await polylinesForFrames(containerContext, videoContainerId, [
+          frameIndex,
+        ])
+      ).get(frameIndex) ?? [];
+    const seedPolyline = seedPolygons.find(p => p.id === polylineId);
+    if (!seedPolyline || !Array.isArray(seedPolyline.points)) {
+      throw new Error(`Polyline ${polylineId} not found in frame ${frameIndex}`);
+    }
+    if (isTrackablePolyline(seedPolyline)) {
+      // The kymograph of a tracked polyline is its track's, whichever frame it
+      // was opened from; so is the rule on selections.
+      if (frameFilterSet && detectVelocity === true) {
+        throw new Error(TRACK_MODE_FRAME_FILTER_ERROR);
+      }
+      trackId = seedPolyline.trackId;
+    } else {
+      staticPoints = seedPolyline.points;
+    }
+  }
+
+  let trackPlan: TrackFramePlan | null = null;
+  let framesPayload: MlKymographBody['frames'];
+  if (trackId !== null) {
+    trackPlan = containerContext
+      ? buildTrackFramePlan(containerContext, trackId, CONTEXT_PLAN_STAMP)
+      : await getTrackFramePlan(videoContainerId, trackId);
+    if (!trackPlan) {
+      throw new KymographTrackNotFoundError(trackId, videoContainerId);
+    }
+    // Rows ascend by frame, so the first kept row, the one the ML sizes the
+    // kymograph from, is the lowest selected frame, as for a static line.
+    const rows = frameFilterSet
+      ? trackPlan.rows.filter(r => frameFilterSet.has(r.frameIndex))
+      : trackPlan.rows;
+    framesPayload = rows.map(r => framePayload(r.frameIndex, r.points));
+  } else {
+    framesPayload = selectedFrames.map(f =>
+      framePayload(f.frameIndex, staticPoints)
+    );
+  }
+  const trackedMode = trackId !== null;
 
   // Calibration: null when the upload carried no pixel size / frame interval
   // (older videos, non-microscopy formats). Resolved BEFORE the ML call so the
@@ -867,7 +962,7 @@ async function buildMlBody(
       ? { min_intensity_minus_bg: minIntensityMinusBg }
       : {}),
   };
-  return { body, trackedMode };
+  return { body, trackedMode, trackId, trackPlan };
 }
 
 /** How long to wait for an ML kymograph call.
@@ -911,10 +1006,11 @@ interface MlKymographPayload {
 function mapMlPayload(
   input: KymographServiceInput,
   plan: KymographPlan,
-  trackedMode: boolean,
+  built: BuiltMlBody,
   payload: MlKymographPayload
 ): KymographServiceResult {
   const { videoContainerId, polylineId, sourceChannel, detectVelocity } = input;
+  const { trackedMode, trackId } = built;
   const pixelSizeUm = plan.container.pixelSizeUm ?? null;
   const frameIntervalMs = plan.container.frameIntervalMs ?? null;
 
@@ -957,7 +1053,7 @@ function mapMlPayload(
       `ML kymograph velocity detection failed: ${velocityError}`,
       undefined,
       'KymographService',
-      { videoContainerId, polylineId }
+      { videoContainerId, trackId, polylineId }
     );
   }
 
@@ -968,7 +1064,7 @@ function mapMlPayload(
     logger.warn(
       'ML kymograph response missing tracks[] despite detectVelocity',
       'KymographService',
-      { videoContainerId, polylineId }
+      { videoContainerId, trackId, polylineId }
     );
   }
   const tracks: KymographTrack[] | undefined = Array.isArray(payload.tracks)
@@ -1015,11 +1111,16 @@ function mapMlPayload(
         .map(p => ({ frame: Number(p.frame), pngBase64: p.png_base64 }))
     : undefined;
 
+  // `trackId` says which microtubule reached the ML, so a check can read it
+  // from the logs. `velocityTracks` stays undefined (and so absent from the
+  // record) for a render without detection: do not default it to 0, the
+  // production ledger counts renders by `"velocityTracks": [1-9]`.
   logger.info('Kymograph generated', 'KymographService', {
     videoContainerId,
-    polylineId,
+    trackId,
+    polylineId: polylineId ?? null,
     tracked: trackedMode,
-    frames: plan.selectedFrames.length,
+    frames: built.body.frames.length,
     velocityTracks: tracks?.length,
     profiles: profiles?.length,
   });
@@ -1054,6 +1155,7 @@ function mapMlPayload(
       ? { overlayPngBase64: payload.overlay_png_base64 }
       : {}),
     ...(profiles ? { profiles } : {}),
+    trackId,
   };
 }
 
@@ -1076,10 +1178,17 @@ export async function buildKymograph(
       seg: f.segmentationUpdatedAt?.getTime() ?? null,
     });
     const frameStamps = plan.selectedFrames.map(f => stamp(f, f.frameIndex));
-    // The seed polyline is the geometry every frame falls back to, and it is
-    // what decides tracked-vs-static — so its staleness token belongs in the
-    // key even when a frameFilter leaves its own frame out of the render.
-    if (plan.frameFilterSet && !plan.frameFilterSet.has(frameIndex)) {
+    // The seed polyline decides tracked-vs-static and is the static line's
+    // geometry, so its staleness token belongs in the key even when a
+    // frameFilter leaves its own frame out of the render. A track-mode
+    // request has no seed frame. These stamps are read in `planKymograph`,
+    // BEFORE the geometry: a write in between can only make the cached
+    // content newer than its key, never older.
+    if (
+      plan.seedMeta &&
+      plan.frameFilterSet &&
+      !plan.frameFilterSet.has(frameIndex)
+    ) {
       frameStamps.unshift(stamp(plan.seedMeta, frameIndex));
     }
     cacheKey = kymographCacheKey(input, plan.container, frameStamps);
@@ -1097,16 +1206,16 @@ export async function buildKymograph(
     }
   }
 
-  const { body, trackedMode } = await buildMlBody(input, plan);
+  const built = await buildMlBody(input, plan);
   const res = await axios.post(
     `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`,
-    body,
+    built.body,
     { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
   );
   const result = mapMlPayload(
     input,
     plan,
-    trackedMode,
+    built,
     res.data?.data ?? res.data ?? {}
   );
 
@@ -1206,15 +1315,15 @@ export async function buildKymographBatch(
   const sent: Array<{
     index: number;
     plan: KymographPlan;
-    trackedMode: boolean;
+    built: BuiltMlBody;
     body: MlKymographBody;
   }> = [];
 
   for (let i = 0; i < inputs.length; i++) {
     try {
       const plan = await planKymograph(inputs[i]);
-      const { body, trackedMode } = await buildMlBody(inputs[i], plan);
-      sent.push({ index: i, plan, trackedMode, body });
+      const built = await buildMlBody(inputs[i], plan);
+      sent.push({ index: i, plan, built, body: built.body });
     } catch (err) {
       outcomes[i] = { error: err as Error };
     }
@@ -1276,7 +1385,7 @@ export async function buildKymographBatch(
       }
 
       for (let k = 0; k < group.length; k++) {
-        const { index, plan, trackedMode } = group[k];
+        const { index, plan, built } = group[k];
         const entry = results[k] as {
           kymograph?: MlKymographPayload;
           error?: string;
@@ -1290,12 +1399,7 @@ export async function buildKymographBatch(
           continue;
         }
         outcomes[index] = {
-          result: mapMlPayload(
-            inputs[index],
-            plan,
-            trackedMode,
-            entry.kymograph
-          ),
+          result: mapMlPayload(inputs[index], plan, built, entry.kymograph),
         };
       }
     } catch (err) {
