@@ -3,17 +3,20 @@
  *
  * For every MT video container in the project, builds one kymograph per
  * microtubule × fluorescent channel (sampled on every fluorescent channel —
- * motility can live in any of them), runs KymoButler detection, and writes:
+ * motility can live in any of them), runs KymoButler detection on it, or
+ * measures the trajectories saved for it in the kymograph editor, and writes:
  *
  *   - ``kymographs/<video>__<label>__<trackId>__<channel>.png`` (tracked
  *     videos) or ``kymographs/<video>__<polyline>__<channel>.png`` (untracked
- *     ones) — the kymograph with the detected tracks drawn on top (when
- *     ``includeSegmentedImages``).
- *   - ``kymographs/velocity_metrics.xlsx`` — one worksheet per fluorescent
+ *     ones) — the kymograph with its trajectories, detected or saved, drawn on
+ *     top (when ``includeSegmentedImages``).
+ *   - ``kymographs/velocity_metrics.xlsx`` — one worksheet per exported
  *     channel (channel = motor/protein, e.g. one sheet for kinesin), one row
- *     per detected trajectory, plus a ``<channel> segments`` sheet with one row
- *     per motion/pause phase of each trajectory (when
- *     ``includeVelocityMetrics``).
+ *     per trajectory, detected or saved, plus a ``<channel> segments`` sheet
+ *     with one row per motion/pause phase of each trajectory (when
+ *     ``includeVelocityMetrics``). A channel outside the fluorescent ones (for
+ *     example IRM) is exported too when a set was saved on it, with only the
+ *     MTs that have a set there.
  *
  * WHICH MICROTUBULES. A TRACKED video (the tracker gave its polylines a
  * trackId) exports every microtubule of its track index, each on every frame
@@ -45,12 +48,18 @@
  * 147 s to 4.7 s, at 2.9x LOWER peak heap (748 MB -> 254 MB).
  *
  * So the jobs are dispatched grouped by container, and channel-major within
- * it, and each container's rows are read twice in total (once in Phase 1 to
- * find the seed polylines, once in Phase 2 for the builds) rather than once
- * per job. Phase 1 keeps its own read because the whole job list — and with it
- * the progress total — has to be known before the first container's rows are
- * held, and holding every container's rows at once is what the grouping exists
- * to avoid.
+ * it, and each container's polygons are read a fixed number of times rather
+ * than once per job: once in Phase 2 for the builds, and in Phase 1 to list the
+ * jobs. Phase 1 asks each video the selection picks for its track index, which
+ * Redis caches per container stamp; on a miss it is built from one read of
+ * the polygons. An untracked video then reads its frames once more to find its
+ * seed polylines, and so does a tracked one in profiles mode under a frame
+ * selection, to find the selected frames. So a video's polygons are read three
+ * times at most (cold index plus that scan) and once at least (a tracked
+ * kymograph with a warm index). Phase 1 keeps its own reads because the whole
+ * job list — and with it the progress total — has to be known before the first
+ * container's rows are held, and holding every container's rows at once is
+ * what the grouping exists to avoid.
  *
  * That fixed the Node half. The 54 000 image reads were still there, because
  * one ML request per job means one full decode of the container per job — and
