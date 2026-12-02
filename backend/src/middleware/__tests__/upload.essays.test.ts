@@ -80,4 +80,14 @@ describe('essays upload: the file limit and its error', () => {
       expect(r.body.error).not.toMatch(/100\b|souborů/);
     }
   );
+
+  it('answers every other upload error as before, naming the refused file', async () => {
+    // Only the file count has its own answer; a file that is not .nd2 still
+    // gets the shared handler's 400, not the global error handler.
+    const r = await request(routed)
+      .post('/api/essays/upload')
+      .attach('files', Buffer.from('x'), 'notes.txt');
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/Only \.nd2 .*"notes\.txt"/);
+  });
 });
