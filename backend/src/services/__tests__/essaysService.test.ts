@@ -19,6 +19,7 @@ const fsAccess = vi.fn();
 const fsReadFile = vi.fn();
 const fsRm = vi.fn(async () => undefined);
 const fsMkdir = vi.fn(async () => undefined);
+const fsCopyFile = vi.fn(async () => undefined);
 
 vi.mock('../../db', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({
@@ -46,7 +47,7 @@ vi.mock('fs', () => ({
     stat: vi.fn().mockResolvedValue({ size: 0 }),
     readFile: (...a: unknown[]) => fsReadFile(...a),
     rename: vi.fn().mockResolvedValue(undefined),
-    copyFile: vi.fn().mockResolvedValue(undefined),
+    copyFile: (...a: unknown[]) => fsCopyFile(...a),
     unlink: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -344,10 +345,43 @@ describe('rerunJob', () => {
     fsAccess.mockReset();
     fsRm.mockReset();
     fsMkdir.mockReset();
+    fsCopyFile.mockReset();
     fsReadFile.mockReset();
     http.post.mockReset();
+    prismaMock.essayJob.findFirst.mockReset();
     prismaMock.essayJob.updateMany.mockReset();
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  // The job folder's small files by name, so a test can follow status.json
+  // through a rerun. A value that is an Error is a file that cannot be read.
+  const jobFiles = (initial: Record<string, string | Error>) => {
+    const files = new Map(Object.entries(initial));
+    const read = (p: string) => {
+      const v = files.get(path.basename(p));
+      if (v === undefined) throw fsError('ENOENT');
+      if (v instanceof Error) throw v;
+      return v;
+    };
+    fsReadFile.mockImplementation(async (p: string) => read(p));
+    fsRm.mockImplementation(async (p: string) => {
+      files.delete(path.basename(p));
+    });
+    fsCopyFile.mockImplementation(async (from: string, to: string) => {
+      files.set(path.basename(to), read(from));
+    });
+    return files;
+  };
+  const TIRF_640 = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+  const LAST_RUN = JSON.stringify({
+    state: 'completed',
+    mtCount: 9,
+    notices: [TIRF_640],
+    keepInput: true,
   });
 
   it('refuses a job that is not the caller\'s', async () => {
@@ -391,15 +425,9 @@ describe('rerunJob', () => {
 
   it('a tick between the re-queue and the worker changes nothing', async () => {
     // The race itself: the row is queued again, the worker has not written
-    // yet, and the timer reconciles. It must find no status, not the old one.
-    let deleted = false;
-    fsRm.mockImplementation(async (p: string) => {
-      if (p.endsWith('status.json')) deleted = true;
-    });
-    fsReadFile.mockImplementation(async () => {
-      if (deleted) throw fsError('ENOENT');
-      return JSON.stringify({ state: 'completed', mtCount: 9 });
-    });
+    // yet, and the timer reconciles. It must find no status, not the old one
+    // and not the copy the rerun kept for the card.
+    jobFiles({ 'status.json': LAST_RUN });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
     fsAccess.mockResolvedValue(undefined);
     let ticked = false;
@@ -448,6 +476,75 @@ describe('rerunJob', () => {
         completedAt: null,
       },
     });
+  });
+
+  it.each([
+    [
+      'refused',
+      Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      'worker unreachable: connect ECONNREFUSED',
+    ],
+    [
+      'lost',
+      Object.assign(new Error('timeout of 30000ms exceeded'), {
+        code: 'ECONNABORTED',
+      }),
+      'Worker stopped reporting (job timed out).',
+    ],
+  ])(
+    'a rerun whose dispatch was %s still shows the last run\'s notices',
+    async (_how, dispatchError, error) => {
+      // The rerun removed status.json, and no worker ever wrote a new one.
+      // The input is still kept for TIRF 640, so the card must still say why.
+      jobFiles({ 'status.json': LAST_RUN });
+      fsAccess.mockResolvedValue(undefined);
+      prismaMock.essayJob.findFirst.mockResolvedValueOnce(completedRow);
+      http.post.mockRejectedValueOnce(dispatchError);
+      await svc()
+        .rerunJob(USER, JOB)
+        .catch(() => undefined);
+      // The row as the rerun itself, or later the watchdog, left it.
+      prismaMock.essayJob.findFirst.mockResolvedValueOnce({
+        ...completedRow,
+        status: 'failed',
+        error,
+        resultZipKey: null,
+        completedAt: null,
+      });
+      const dto = await svc().getJob(USER, JOB);
+      expect(dto?.error).toBe(error);
+      expect(dto?.notices).toEqual([TIRF_640]);
+    }
+  );
+
+  it('shows the new run\'s own notices once it has written them', async () => {
+    const files = jobFiles({ 'status.json': LAST_RUN });
+    fsAccess.mockResolvedValue(undefined);
+    prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    files.set('status.json', JSON.stringify({ state: 'completed', notices: [] }));
+    expect((await svc().getJob(USER, JOB))?.notices).toEqual([]);
+  });
+
+  it('does not show the kept notices for a status.json it cannot read', async () => {
+    // Unreadable is not absent: that run did report, and what it said is
+    // unknown. The read error is logged instead.
+    jobFiles({
+      'status.json': fsError('EACCES'),
+      'status.prev.json': LAST_RUN,
+    });
+    fsAccess.mockResolvedValue(undefined);
+    prismaMock.essayJob.findFirst.mockResolvedValue({
+      ...completedRow,
+      status: 'failed',
+      error: 'evaluate.py exited with code 1',
+    });
+    expect((await svc().getJob(USER, JOB))?.notices).toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('cannot read status.json'),
+      undefined,
+      'EssaysService'
+    );
   });
 
   it('refuses while the job is still in flight', async () => {

@@ -403,3 +403,42 @@ describe('sweepExpiredInputs', () => {
     expect(existsSync(join(inputOf('d2'), 'a.nd2'))).toBe(true);
   });
 });
+
+describe('rerunJob and the notices on the card', () => {
+  it('reruns the worker never got leave the last run\'s notices on the card', async () => {
+    const id = 'r1';
+    const dir = await makeJob(id, { results: true, marker: true });
+    const unmeasured = {
+      code: 'unmeasured',
+      level: 'warn',
+      params: { channel: 'TIRF 640', by: 'rule' },
+    };
+    await writeFile(
+      join(dir, 'status.json'),
+      JSON.stringify({ state: 'completed', notices: [unmeasured] })
+    );
+    const service = mod.EssaysService.getInstance();
+    const finished = { ...row(id), status: 'completed' };
+    prisma.essayJob.findFirst.mockResolvedValue(finished);
+    prisma.essayJob.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), {
+      code: 'ECONNREFUSED',
+    });
+    // Twice: the second rerun finds no status.json, and the copy the first
+    // one put aside must survive it.
+    http.post.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
+    await expect(service.rerunJob('u1', id)).rejects.toThrow();
+    await expect(service.rerunJob('u1', id)).rejects.toThrow();
+    expect(existsSync(join(dir, 'status.json'))).toBe(false);
+    prisma.essayJob.findFirst.mockResolvedValue({
+      ...finished,
+      status: 'failed',
+      error: 'worker unreachable: connect ECONNREFUSED',
+    });
+    const dto = await service.getJob('u1', id);
+    expect(dto?.notices).toEqual([unmeasured]);
+    expect(dto?.keepInput).toBe(true);
+  });
+});
