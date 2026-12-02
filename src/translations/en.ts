@@ -3228,7 +3228,7 @@ export default {
   automatedEssays: {
     rerun: 'Run again',
     rerunHint:
-      'Run this folder again using the files already on the server — no re-upload needed.',
+      'Run this folder again using the files already on the server — no re-upload needed. Uploaded files are kept for 30 days after a run, and for as long as a recorded channel has not been measured.',
     rerunStarted: 'The run has been queued again.',
     rerunFailed: 'Could not start the run again.',
     rerunConfirm:
@@ -3267,6 +3267,14 @@ export default {
     someIgnored: 'Using {{kept}} of {{total}} files (only .nd2 is processed)',
     tooManyFiles:
       '{{count}} files selected, but at most {{max}} can be uploaded at once. Upload the folder in parts.',
+    notice: {
+      unmeasured:
+        '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
+    },
+    error: {
+      emptyOutput:
+        'The run finished without producing results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
+    },
     status: {
       queued: 'Queued',
       running: 'Processing',

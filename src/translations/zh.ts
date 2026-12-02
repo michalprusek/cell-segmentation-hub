@@ -3013,7 +3013,8 @@ export default {
   },
   automatedEssays: {
     rerun: '重新运行',
-    rerunHint: '使用服务器上已有的文件重新运行该文件夹，无需重新上传。',
+    rerunHint:
+      '使用服务器上已有的文件重新运行该文件夹，无需重新上传。上传的文件在每次运行后保留 30 天；只要有已记录的通道尚未测量，就会一直保留。',
     rerunStarted: '任务已重新排队。',
     rerunFailed: '无法重新启动任务。',
     rerunConfirm: '要重新运行该文件夹吗？将使用服务器上已存储的文件。',
@@ -3050,6 +3051,14 @@ export default {
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
     tooManyFiles:
       '已选择 {{count}} 个文件，但一次最多只能上传 {{max}} 个。请分批上传该文件夹。',
+    notice: {
+      unmeasured:
+        '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
+    },
+    error: {
+      emptyOutput:
+        '任务已结束但未生成 results.csv，因此没有打包任何内容。请重新运行 — 上传的文件仍保存在服务器上。',
+    },
     status: {
       queued: '排队中',
       running: '处理中',

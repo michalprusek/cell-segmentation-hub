@@ -3174,7 +3174,7 @@ export default {
   automatedEssays: {
     rerun: 'Spustit znovu',
     rerunHint:
-      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat.',
+      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud některý nahraný kanál není změřený.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
     rerunConfirm:
@@ -3214,6 +3214,14 @@ export default {
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
     tooManyFiles:
       'Vybráno {{count}} souborů, ale najednou lze nahrát nejvýše {{max}}. Nahrajte složku po částech.',
+    notice: {
+      unmeasured:
+        'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
+    },
+    error: {
+      emptyOutput:
+        'Běh skončil, aniž vytvořil results.csv, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
+    },
     status: {
       queued: 'Ve frontě',
       running: 'Zpracovává se',

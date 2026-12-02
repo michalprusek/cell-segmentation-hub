@@ -3215,7 +3215,7 @@ export default {
   automatedEssays: {
     rerun: 'Ejecutar de nuevo',
     rerunHint:
-      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos.',
+      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado sin medir.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
     rerunConfirm:
@@ -3254,6 +3254,14 @@ export default {
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
     tooManyFiles:
       '{{count}} archivos seleccionados, pero se pueden subir como máximo {{max}} a la vez. Sube la carpeta por partes.',
+    notice: {
+      unmeasured:
+        '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+    },
+    error: {
+      emptyOutput:
+        'La ejecución terminó sin generar results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
+    },
     status: {
       queued: 'En cola',
       running: 'Procesando',

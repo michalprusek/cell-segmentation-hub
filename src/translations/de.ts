@@ -3236,7 +3236,7 @@ export default {
   automatedEssays: {
     rerun: 'Erneut ausführen',
     rerunHint:
-      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig.',
+      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal nicht gemessen wurde.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
     rerunConfirm:
@@ -3276,6 +3276,14 @@ export default {
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',
     tooManyFiles:
       '{{count}} Dateien ausgewählt, aber höchstens {{max}} können auf einmal hochgeladen werden. Laden Sie den Ordner in Teilen hoch.',
+    notice: {
+      unmeasured:
+        '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+    },
+    error: {
+      emptyOutput:
+        'Der Lauf endete, ohne results.csv zu erzeugen, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
+    },
     status: {
       queued: 'In Warteschlange',
       running: 'Verarbeitung',

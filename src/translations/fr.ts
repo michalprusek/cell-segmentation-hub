@@ -3227,7 +3227,7 @@ export default {
   automatedEssays: {
     rerun: 'Relancer',
     rerunHint:
-      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire.',
+      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré n’a pas été mesuré.',
     rerunStarted: "Le traitement a été remis en file d'attente.",
     rerunFailed: 'Impossible de relancer le traitement.',
     rerunConfirm:
@@ -3268,6 +3268,14 @@ export default {
       'Utilisation de {{kept}} fichiers sur {{total}} (seul .nd2 est traité)',
     tooManyFiles:
       '{{count}} fichiers sélectionnés, mais {{max}} au maximum peuvent être téléversés en une fois. Téléversez le dossier en plusieurs parties.',
+    notice: {
+      unmeasured:
+        '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+    },
+    error: {
+      emptyOutput:
+        'Le traitement s’est terminé sans produire results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
+    },
     status: {
       queued: 'En file d’attente',
       running: 'Traitement',

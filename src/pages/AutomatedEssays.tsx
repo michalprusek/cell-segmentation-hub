@@ -16,6 +16,8 @@ import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import EssaysDropzone from '@/components/essays/EssaysDropzone';
+import EssayNotices from '@/components/essays/EssayNotices';
+import { essayErrorText } from '@/components/essays/essayText';
 import { folderNameFromFiles } from '@/components/essays/folderName';
 import { useLanguage } from '@/contexts/useLanguage';
 import apiClient from '@/lib/api';
@@ -281,10 +283,14 @@ const AutomatedEssays: React.FC = () => {
                               tail, so it is capped by height, not by characters:
                               long errors scroll, they do not disappear. */}
                           <span className="whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
-                            {job.error}
+                            {essayErrorText(job.error, t)}
                           </span>
                         </div>
                       )}
+                    {(job.status === 'completed' ||
+                      job.status === 'failed') && (
+                      <EssayNotices notices={job.notices} />
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {job.status === 'completed' && (

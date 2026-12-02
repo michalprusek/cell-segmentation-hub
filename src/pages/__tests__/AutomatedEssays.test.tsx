@@ -68,9 +68,34 @@ vi.mock('@/components/essays/EssaysDropzone', () => ({
 vi.mock('sonner', () => ({
   toast: { error: mockToastError, info: vi.fn(), success: vi.fn() },
 }));
-vi.mock('@/contexts/useLanguage', () => ({
-  useLanguage: () => ({ t: (key: string) => key }),
+// t() looks keys up in the real English file and fills {{x}} as the app
+// does; a key that is not there comes back unchanged, as in the app.
+const { lookup } = vi.hoisted(() => ({
+  lookup: { en: {} as Record<string, unknown> },
 }));
+vi.mock('@/contexts/useLanguage', async () => {
+  lookup.en = (await import('@/translations/en')).default as Record<
+    string,
+    unknown
+  >;
+  const t = (key: string, o?: Record<string, unknown>) => {
+    const v = key
+      .split('.')
+      .reduce<unknown>(
+        (node, part) =>
+          node && typeof node === 'object'
+            ? (node as Record<string, unknown>)[part]
+            : undefined,
+        lookup.en
+      );
+    if (typeof v !== 'string') return key;
+    return Object.entries(o ?? {}).reduce(
+      (s, [name, value]) => s.split(`{{${name}}}`).join(String(value)),
+      v
+    );
+  };
+  return { useLanguage: () => ({ t }) };
+});
 
 import AutomatedEssays from '../AutomatedEssays';
 
@@ -215,10 +240,59 @@ describe('AutomatedEssays upload refused for too many files', () => {
       </QueryClientProvider>
     );
     fireEvent.click(screen.getByTestId('essays-dropzone'));
-    fireEvent.click(
-      await screen.findByText('automatedEssays.uploadAndProcess')
-    );
+    fireEvent.click(await screen.findByText('Upload & process'));
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
-    expect(mockToastError).toHaveBeenCalledWith('automatedEssays.tooManyFiles');
+    // The three staged files and the shared limit, in the page's language.
+    expect(mockToastError).toHaveBeenCalledWith(
+      '3 files selected, but at most 1152 can be uploaded at once. Upload the folder in parts.'
+    );
+  });
+});
+
+describe('AutomatedEssays run notices and stored error keys', () => {
+  it('shows the unmeasured channel of a completed run that has no error', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        notices: [
+          {
+            code: 'unmeasured',
+            level: 'warn',
+            params: { channel: 'TIRF 640', by: 'rule' },
+          },
+        ],
+      }),
+    ]);
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const li = await screen.findByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'unmeasured');
+    expect(li).toHaveTextContent(
+      'TIRF 640 was recorded but not measured. The raw files stay until you delete the run.'
+    );
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+
+  it('translates an error stored as an i18n key', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: 'automatedEssays.error.emptyOutput',
+        resultZipKey: null,
+      }),
+    ]);
+    const el = await renderPage();
+    expect(el).toHaveTextContent(
+      'The run finished without producing results.csv, so nothing was packaged.'
+    );
+    expect(el.textContent).not.toContain('automatedEssays.error');
   });
 });
