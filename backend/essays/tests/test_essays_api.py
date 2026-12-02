@@ -219,6 +219,22 @@ def test_device_line_matches_the_modules_real_output():
     assert not essays_api._DIAG_LINE.search(channels)
 
 
+def test_readouts_and_question_lines_match_evaluate_output():
+    """Both lines as the module's own encoder writes them: ASCII, one JSON object."""
+    import json
+
+    jl = essays_api._NOTICES.json_line
+    line = jl("readouts", {"readouts": [{"key": "TIRF_488", "channel": "TIRF 488 µ", "main": True}]})
+    assert line.isascii()
+    assert json.loads(essays_api._READOUTS_LINE.match(line).group(1))["readouts"][0]["channel"] == "TIRF 488 µ"
+    q = {"q": "Q1", "target": "New", "params": {"name": "New", "reason": "unknown"},
+         "options": ["trace", "measure", "solution", "skip"], "blocking": True}
+    assert json.loads(essays_api._QUESTION_LINE.match(jl("question", q)).group(1))["target"] == "New"
+    # Anchored at the start: a line that only mentions the tag is not one.
+    assert not essays_api._READOUTS_LINE.match("[warn] " + line)
+    assert not essays_api._QUESTION_LINE.match(line)
+
+
 @pytest.mark.parametrize("line,n_fail", [
     ("[done] 720 positions, 51553 microtubules, 0 failures in 12.3 min", 0),
     ("[done] 4 positions, 12 microtubules, 2 failures in 0.4 min", 2),

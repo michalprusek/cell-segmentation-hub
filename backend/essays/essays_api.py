@@ -129,6 +129,10 @@ _DIAG_LINE = re.compile(r"\[(warn|error)\]")
 # What a run tells the card besides its numbers, such as a recorded channel
 # nobody measured. One JSON object per line, ASCII-escaped by the module.
 _NOTICE_LINE = re.compile(r"^\[notice\] (\{.*\})\s*$")
+# The channels the run measures, main first, for the card; and the questions a
+# folder must have answered before it can be measured (exit 3).
+_READOUTS_LINE = re.compile(r"^\[readouts\] (\{.*\})\s*$")
+_QUESTION_LINE = re.compile(r"^\[question\] (\{.*\})\s*$")
 
 
 def _load_notices():
@@ -377,6 +381,45 @@ def _parse_notice(payload: str) -> dict | None:
         return None
 
 
+def _parse_readouts(payload: str) -> list | None:
+    """The readouts list, or None. The backend checks each item before the card sees it."""
+    try:
+        readouts = json.loads(payload).get("readouts")
+    except (ValueError, AttributeError):
+        return None
+    return readouts if isinstance(readouts, list) else None
+
+
+def _parse_question(payload: str) -> dict | None:
+    """One question as the module wrote it, or None without the two fields read here."""
+    try:
+        question = json.loads(payload)
+    except ValueError:
+        return None
+    if not (isinstance(question, dict) and isinstance(question.get("q"), str)
+            and isinstance(question.get("params"), dict)):
+        return None
+    return question
+
+
+# Lines the module writes for the worker rather than for a person: never echoed to
+# the tail when they parse, a [warn] in it when they do not, and never fatal. They
+# are taken before the progress patterns, which search anywhere in a line, so a
+# channel name inside one can never count as progress.
+_TAGGED_LINES = (("notice", _NOTICE_LINE, _parse_notice),
+                 ("readouts", _READOUTS_LINE, _parse_readouts),
+                 ("question", _QUESTION_LINE, _parse_question))
+
+
+def _tagged(line: str) -> tuple[str, object] | None:
+    """(kind, parsed value or None) for a tagged line, None for any other line."""
+    for kind, pattern, parse in _TAGGED_LINES:
+        if line.startswith(f"[{kind}]"):
+            m = pattern.match(line)
+            return kind, (parse(m.group(1)) if m else None)
+    return None
+
+
 # Beside status.json in the job folder. While it exists the backend's retention
 # sweep never deletes the job's input/, because a channel recorded there was not
 # measured (or the run stopped to ask how to read the folder), and the raw files
@@ -405,15 +448,23 @@ def _keep_exists(out_dir: str) -> bool:
         return True
 
 
+def _refused_channels(questions: Sequence[dict]) -> tuple[str, ...]:
+    """The recorded names of the channels a role question asks about, once each, sorted."""
+    names = {q["params"].get("name") for q in questions if q["q"] == "Q1"}
+    return tuple(sorted(str(n) for n in names if n not in (None, "")))
+
+
 def _keep_action(notices: Sequence[dict], code: int,
-                 n_fail: int | None = None) -> KeepAction:
+                 n_fail: int | None = None, questions: Sequence[dict] = ()) -> KeepAction:
     unmeasured = [n for n in notices if n["code"] == "unmeasured"]
     if unmeasured:
         names = (n["params"].get("channel") for n in unmeasured)
         return KeepAction("write", "unmeasured_channel",
                           tuple(dict.fromkeys(str(c) for c in names if c not in (None, ""))))
-    if code == 3:
-        return KeepAction("write", "layout_question")
+    # A printed question means a channel nobody could give a role to, whatever the
+    # exit code says: keeping the input is the side that cannot lose data.
+    if code == 3 or questions:
+        return KeepAction("write", "layout_question", _refused_channels(questions))
     if code == 0 and not n_fail:
         return KeepAction("delete")
     # A crash or an operator error proves nothing about the channels, so the
@@ -444,9 +495,16 @@ def _apply_keep(out_dir: str, action: KeepAction) -> bool:
 
 
 def _terminal_fields(job_id: str, code: int, n_fail: int | None,
-                     tail: "collections.deque[str]") -> dict:
+                     tail: "collections.deque[str]", questions: Sequence[dict] = ()) -> dict:
     """The terminal status of a finished subprocess. Notices never change it:
     an unmeasured channel is not a missing well."""
+    if code == 3:
+        # The folder needs answers before it can be measured: nothing failed and
+        # nothing was measured, and the questions say why, so the error stays
+        # empty. Without a readable question the card would say nothing at all,
+        # so the output that explains the exit takes their place.
+        return {"state": "failed", "questions": list(questions),
+                "error": None if questions else _exit_error(code, tail)}
     if code != 0:
         return {"state": "failed", "error": _exit_error(code, tail)}
     if n_fail:
@@ -502,6 +560,7 @@ def _run_job(req: ProcessRequest) -> None:
         wells_total = 0
         n_fail: int | None = None
         notices: list[dict] = []
+        questions: list[dict] = []
         tail: "collections.deque[str]" = collections.deque(
             maxlen=_OUTPUT_TAIL_LINES)
         # Undecodable bytes are replaced: one of them (a file name, a library's
@@ -514,18 +573,20 @@ def _run_job(req: ProcessRequest) -> None:
         )
         assert proc.stdout is not None
         for line in proc.stdout:
-            if line.startswith("[notice]"):
-                # Never echoed to the tail when it parses; dropped with a
-                # [warn] when it does not, and never fatal either way.
-                m = _NOTICE_LINE.match(line)
-                notice = _parse_notice(m.group(1)) if m else None
-                if notice is None:
-                    bad = f"[warn] unreadable notice: {line.rstrip()}"
+            tagged = _tagged(line)
+            if tagged is not None:
+                kind, value = tagged
+                if value is None:
+                    bad = f"[warn] unreadable {kind}: {line.rstrip()}"
                     tail.append(bad)
                     print(f"[essays] job {job_id}: {bad}", file=sys.stderr, flush=True)
-                else:
-                    notices.append(notice)
+                elif kind == "notice":
+                    notices.append(value)
                     _set_status(job_id, out_dir, notices=list(notices))
+                elif kind == "readouts":
+                    _set_status(job_id, out_dir, readouts=value)
+                else:
+                    questions.append(value)
                 continue
             m = _DEVICE_LINE.search(line)
             if m and m.group(1) != device:
@@ -575,8 +636,9 @@ def _run_job(req: ProcessRequest) -> None:
         code = proc.wait()
         # The marker first: the backend acts on a terminal state as soon as it
         # reads one, and must find the marker already there.
-        keep = _apply_keep(out_dir, _keep_action(notices, code, n_fail=n_fail))
-        _set_status(job_id, out_dir, **_terminal_fields(job_id, code, n_fail, tail), notices=list(notices), keepInput=keep)
+        keep = _apply_keep(out_dir, _keep_action(notices, code, n_fail=n_fail, questions=questions))
+        _set_status(job_id, out_dir, **_terminal_fields(job_id, code, n_fail, tail, questions),
+                    notices=list(notices), keepInput=keep)
     except Exception as e:  # noqa: BLE001 — surface any failure to the backend
         # repr, not str: str(KeyError()) and str(RuntimeError()) are empty, which
         # would put a failed job in the UI with no reason at all. The marker is

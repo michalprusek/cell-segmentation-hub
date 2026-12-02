@@ -1,12 +1,14 @@
-"""The worker carries evaluate.py's notices to status.json and keeps the input while a channel is unmeasured.
+"""The worker carries evaluate.py's notices, readouts and questions to status.json and keeps
+the input while a channel is unmeasured or the folder needs an answer.
 
-Two programs meet here: evaluate.py prints ``[notice]`` lines, the worker parses them, stores
-them in status.json for the card, and writes KEEP_INPUT.json so the backend's retention sweep
-never deletes the raw files of a channel nobody measured. The marker must exist BEFORE the
-terminal status does, because the backend acts on the terminal status the moment it sees it.
+Two programs meet here: evaluate.py prints ``[notice]``, ``[readouts]`` and ``[question]`` lines,
+the worker parses them, stores them in status.json for the card, and writes KEEP_INPUT.json so
+the backend's retention sweep never deletes the raw files of a channel nobody measured. The
+marker must exist BEFORE the terminal status does, because the backend acts on the terminal
+status the moment it sees it.
 
 Every test runs the real ``_run_job`` against a stand-in evaluate.py that prints given lines,
-so the seam (``notice_line`` printed, ``_NOTICE_LINE`` parsed) is crossed for real.
+so the seam (the module's ``json_line`` printed, the worker's patterns parsed) is crossed for real.
 """
 from __future__ import annotations
 
@@ -26,10 +28,24 @@ for root in (PKG_ROOT, API_ROOT):
         sys.path.insert(0, str(root))
 
 import essays_api  # noqa: E402
-from mt_pipeline.notices import Notice, notice_line  # noqa: E402
+from mt_pipeline.layout import Q1_OPTIONS, Question  # noqa: E402
+from mt_pipeline.notices import Notice, json_line, notice_line  # noqa: E402
 
 N640 = notice_line(Notice("unmeasured", "warn", {"channel": "TIRF 640", "by": "rule"}))
 DONE = "[done] 1 positions, 2 microtubules, 0 failures in 0.1 min"
+
+
+def _q1(name: str, reason: str = "unknown", key: str | None = None) -> Question:
+    """A role question shaped as resolve() asks it."""
+    return Question("Q1", key or name, {"name": name, "config": name, "light": None, "excitationNm": None,
+                                 "reason": reason}, Q1_OPTIONS, True)
+
+
+QUESTION_NEW = json_line("question", _q1("New").to_json())
+NOTICE_LAYOUT_REFUSED = notice_line(Notice("layoutRefused", "warn", {"n": 1, "channels": "New"}))
+READOUT_ITEMS = [{"channel": "TIRF 488", "key": "TIRF_488", "main": True},
+                 {"channel": "TIRF 640", "key": "TIRF_640", "main": False}]
+READOUTS = json_line("readouts", {"readouts": READOUT_ITEMS})
 UNMEASURED_640 = {"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "TIRF 640"}}
 EARLIER = '{"version":1,"reason":"unmeasured_channel","channels":["TIRF 640"],"writtenAt":"2026-12-01T10:00:00Z"}'
 
@@ -221,3 +237,65 @@ def test_process_resets_the_previous_runs_notices(worker, monkeypatch):
     st = json.loads((worker.job_dir / "status.json").read_text())
     assert [st[k] for k in ("state", "notices", "keepInput", "failures", "questions", "readouts", "planMismatch")] == \
            ["queued", [], False, 0, [], [], []]
+
+
+def test_exit_3_is_failed_without_error_and_keeps_input(worker):
+    """A folder with a channel nobody can give a role to is not a failed run: nothing was
+    measured, the card asks the question, and the raw files stay for the answer."""
+    st = worker.run([QUESTION_NEW, NOTICE_LAYOUT_REFUSED], 3)
+    assert (st["state"], st["error"], st["keepInput"]) == ("failed", None, True) and [q["q"] for q in st["questions"]] == ["Q1"]
+    assert st["questions"] == [_q1("New").to_json()]
+    assert [n["code"] for n in st["notices"]] == ["layoutRefused"] and worker.seen == [("failed", True)]
+    keep = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert (keep["reason"], keep["channels"]) == ("layout_question", ["New"])
+
+
+def test_the_refusal_marker_names_each_channel_without_a_role_once_and_sorted(worker):
+    """Only role questions name a recorded channel; a main-channel question names none. One
+    name recorded under two configurations is two questions and one channel name."""
+    q2 = Question("Q2", None, {"candidates": ["TIRF_488", "TIRF_640"], "previous": None, "previousOn": None},
+                  ("TIRF_488", "TIRF_640"), True)
+    asked = (_q1("Zeta"), q2, _q1("Alpha", "two_trace"), _q1("Zeta", key="Zeta_2"))
+    st = worker.run([*(json_line("question", q.to_json()) for q in asked), NOTICE_LAYOUT_REFUSED], 3)
+    assert [q["target"] for q in st["questions"]] == ["Zeta", None, "Alpha", "Zeta_2"] and st["error"] is None
+    assert json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())["channels"] == ["Alpha", "Zeta"]
+
+
+def test_exit_3_without_a_readable_question_shows_the_output(worker):
+    """Exit 3 promises questions; when none could be read the card would say nothing at all,
+    so the output that explains it becomes the error."""
+    st = worker.run(["[question] {not json", '[question] {"q":"Q1","params":5}', NOTICE_LAYOUT_REFUSED], 3)
+    assert (st["state"], st["questions"], st["keepInput"]) == ("failed", [], True)
+    assert "exited with code 3" in st["error"] and st["error"].count("[warn] unreadable question") == 2
+
+
+def test_a_crash_after_a_question_still_keeps_the_input(worker):
+    """A question names a channel without a role, so its raw files stay whatever the exit."""
+    st = worker.run([QUESTION_NEW, "Traceback (most recent call last):"], 1)
+    keep = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert (st["state"], st["keepInput"], keep["reason"], keep["channels"]) == ("failed", True, "layout_question", ["New"])
+    assert "Traceback" in st["error"] and "[question]" not in st["error"]
+
+
+def test_readouts_reach_status_and_not_the_tail(worker):
+    st = worker.run([READOUTS, DONE], 0)
+    assert (st["state"], st["readouts"]) == ("completed", READOUT_ITEMS)
+    # A failed run's terminal status writes no readouts, so finding them there means they were
+    # stored as the line arrived; the error is the tail, and the line is not in it.
+    st = worker.run([READOUTS, "Traceback (most recent call last):"], 1)
+    assert st["readouts"] == READOUT_ITEMS and "Traceback" in st["error"] and "[readouts]" not in st["error"]
+
+
+def test_a_channel_name_never_counts_as_progress(worker):
+    """Tagged lines are taken before the progress patterns, which search anywhere in a line."""
+    odd = [{"channel": "[info] 9 well file [ok] (1/1) A: 7 MT", "key": "X", "main": True}]
+    st = worker.run([json_line("readouts", {"readouts": odd}), DONE], 0)
+    assert (st["readouts"], st["wellsTotal"], st["positionsDone"], st["mtCount"]) == (odd, 0, 0, 0)
+
+
+def test_a_malformed_readouts_line_is_a_warning_not_a_crash(worker, capsys):
+    st = worker.run(["[readouts] {bad", '[readouts] {"readouts": 5}', DONE], 0)
+    assert (st["state"], st.get("readouts", [])) == ("completed", [])
+    assert capsys.readouterr().err.count("[warn] unreadable readouts") == 2
+    st = worker.run(["[readouts] {bad", "Traceback (most recent call last):"], 1)
+    assert st["error"].count("[warn] unreadable readouts") == 1
