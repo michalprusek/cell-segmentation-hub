@@ -172,6 +172,11 @@ function orphanWarnings() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // clearAllMocks keeps queued ...Once values: one a test left unconsumed
+  // would answer the next test's first call.
+  for (const mock of Object.values(db)) {
+    mock.mockReset();
+  }
   statuses = ['segmented', 'segmented'];
   db.count.mockImplementation(({ where }) =>
     Promise.resolve(
