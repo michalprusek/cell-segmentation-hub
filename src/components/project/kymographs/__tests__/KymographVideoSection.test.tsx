@@ -4,14 +4,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getKymographTracks } from '@/lib/kymographApi';
+import { trajectoryToSvgPoints } from '@/lib/kymographGeometry';
 import {
   makeAppQueryClient,
   makeQueryClient,
 } from '@/pages/kymograph/testing/kymoTestUtils';
+import type { KymoPoint } from '@/types/kymograph';
 import KymographVideoSection, {
   type KymographVideoSectionProps,
 } from '../KymographVideoSection';
-import { previewUrl, tracksResponse, video } from './fixtures';
+import { KYMO_PREVIEW_POLL_MAX } from '../kymographProjectView';
+import { FRAMES, previewUrl, set, tracksResponse, video } from './fixtures';
 
 const view = vi.hoisted(() => ({ inView: false }));
 
@@ -174,6 +177,30 @@ describe('KymographVideoSection', () => {
     expectNoRawPlaceholders();
   });
 
+  it("draws a saved trajectory on the rows of the video's frames, across a deleted frame", async () => {
+    // The fixture's frames are 0, 1, 2 and 5: frame 5 is row 3. Given row
+    // positions (0..3) as frame numbers, the point on frame 5 would vanish.
+    const points: KymoPoint[] = [
+      [0, 1.5],
+      [5, 4],
+    ];
+    const r = tracksResponse(1);
+    r.tracks[0].sets['488_nm'] = set({
+      trajectories: [{ id: 'a1', source: 'auto', points }],
+    });
+    vi.mocked(getKymographTracks).mockResolvedValue(r);
+    const { container } = renderSection();
+    await screen.findByText('Microtubules: 1');
+    const lines = container.querySelectorAll('polyline');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].getAttribute('points')).toBe(
+      trajectoryToSvgPoints(points, FRAMES)
+    );
+    expect(lines[0].getAttribute('points')).not.toBe(
+      trajectoryToSvgPoints(points, [0, 1, 2, 3])
+    );
+  });
+
   it('a refused render reads "No preview"', async () => {
     const r = tracksResponse(1);
     r.tracks[0].previews['488_nm'] = {
@@ -237,6 +264,35 @@ describe('KymographVideoSection', () => {
       await waitFor(() => expect(getKymographTracks).toHaveBeenCalledTimes(1));
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(getKymographTracks).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refused render of the channel it falls back to is not polled either', async () => {
+      // video() has no 640_nm, so the section shows 488_nm, and a refusal of
+      // that render is filed under 488_nm.
+      vi.mocked(getKymographTracks).mockResolvedValue(pendingSecond());
+      renderSection({
+        selectedChannel: '640_nm',
+        refusedPreviews: new Set(['cA:488_nm']),
+      });
+      expect(await screen.findByText('No preview')).toBeInTheDocument();
+      expect(screen.queryByText('Rendering…')).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getKymographTracks).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up after at most 30 reads when a thumbnail never arrives', async () => {
+      // No socket event and no change on the server: without the cap this
+      // section would re-read its list every 20 s for as long as the page
+      // stays open.
+      vi.mocked(getKymographTracks).mockResolvedValue(pendingSecond());
+      renderSection();
+      await screen.findByText('Rendering…');
+      for (let i = 0; i < KYMO_PREVIEW_POLL_MAX + 1; i += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+      }
+      expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
+      await act(() => vi.advanceTimersByTimeAsync(5 * 20_000));
+      expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
     });
   });
 });
