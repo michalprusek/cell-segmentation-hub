@@ -1,21 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import {
+  MemoryRouter,
+  type NavigateFunction,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { useProjectViewMode } from '@/hooks/useProjectViewMode';
 
-/** The query string of the router's current location, as the probe saw it. */
+/** The router's current location, as the probe saw it. */
 let search = '';
+let pathname = '';
+/** The router's navigate, to press the browser's Back button. */
+let navigate: NavigateFunction;
 
 function LocationProbe(): null {
-  search = useLocation().search;
+  const location = useLocation();
+  search = location.search;
+  pathname = location.pathname;
+  navigate = useNavigate();
   return null;
 }
 
-function routerAt(entry: string) {
+/** A router whose history holds `previous` and then `entry`, the current one. */
+function routerAt(entry: string, previous: string[] = []) {
   return function Wrapper({ children }: { children: React.ReactNode }) {
     return (
-      <MemoryRouter initialEntries={[entry]}>
+      <MemoryRouter initialEntries={[...previous, entry]}>
         {children}
         <LocationProbe />
       </MemoryRouter>
@@ -37,6 +49,7 @@ describe('useProjectViewMode', () => {
 
   beforeEach(() => {
     search = '';
+    pathname = '';
     store = new Map();
     vi.mocked(localStorage.getItem).mockImplementation(
       k => store.get(k) ?? null
@@ -97,6 +110,16 @@ describe('useProjectViewMode', () => {
     act(() => result.current.setView('frames'));
     expect(result.current.view).toBe('frames');
     expect(search).toBe('?foo=1');
+  });
+
+  it('switching the view adds no history entry, so Back leaves the project', () => {
+    const { result } = renderHook(() => useProjectViewMode('p1'), {
+      wrapper: routerAt('/project/p1', ['/dashboard']),
+    });
+    act(() => result.current.setView('kymographs'));
+    act(() => result.current.setView('frames'));
+    act(() => navigate(-1));
+    expect(pathname).toBe('/dashboard');
   });
 
   it('survives storage that throws', () => {
