@@ -170,6 +170,40 @@ describe('useHistoryGuard', () => {
     await screen.findByText('PREV');
   });
 
+  // The page switches microtubule and channel this way, on the same mounted
+  // editor: the guard has to be back for the next microtubule.
+  it('holds a Back again after navigateClean switched the microtubule', async () => {
+    setup();
+    await dirtyWithSentinel();
+    click('stored');
+    click('to B');
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_B));
+
+    await dirtyWithSentinel();
+    expect(probe().textContent).toBe(EDITOR_B);
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_B);
+    expect(probe().dataset.state).toBe('null');
+  });
+
+  it('holds a Back on the editor again when a Back returns to it from another page', async () => {
+    setup();
+    await dirtyWithSentinel();
+    click('stored');
+    click('to project');
+    await screen.findByText('PROJECT');
+    act(() => {
+      h.nav(-1);
+    });
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+  });
+
   it('navigateClean to another page keeps the editor entry without the sentinel', async () => {
     setup();
     await dirtyWithSentinel();
