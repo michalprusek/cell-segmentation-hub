@@ -469,7 +469,31 @@ describe('job DTO (only the listed fields reach the wire)', () => {
   });
 
   it('puts exactly the DTO fields on the wire', async () => {
-    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    // Each value differs from its column's default and from its neighbours,
+    // so a field mapped to null, to a constant or to another column shows
+    // here. The card reads error for the partial-run text and the amber
+    // colour, and resultZipKey for the "zip will be replaced" warning.
+    const partial = {
+      ...row,
+      device: 'cpu-degraded',
+      error: '2 wells failed to read',
+      updatedAt: new Date('2026-12-01T11:05:00Z'),
+    };
+    const inFlight = {
+      ...row,
+      id: 'b',
+      name: 'second run',
+      status: 'running',
+      progress: 37,
+      fileCount: 5,
+      mtCount: 2,
+      device: 'cpu-busy',
+      resultZipKey: null,
+      createdAt: new Date('2026-12-01T12:00:00Z'),
+      updatedAt: new Date('2026-12-01T12:30:00Z'),
+      completedAt: null,
+    };
+    prismaMock.essayJob.findMany.mockResolvedValue([partial, inFlight]);
     fsReadFile.mockResolvedValue(
       JSON.stringify({
         state: 'completed',
@@ -477,7 +501,41 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       })
     );
     fsAccess.mockResolvedValue(undefined);
-    const [dto] = await svc().listJobs(USER);
+    const [dto, running] = await svc().listJobs(USER);
+    expect(dto).toStrictEqual({
+      id: 'a',
+      name: 'n',
+      status: 'completed',
+      progress: 100,
+      fileCount: 3,
+      mtCount: 7,
+      device: 'cpu-degraded',
+      resultZipKey: 'essays-results/a.zip',
+      error: '2 wells failed to read',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T11:05:00.000Z',
+      completedAt: '2026-12-01T11:00:00.000Z',
+      canRerun: true,
+      notices: [unmeasured],
+      keepInput: true,
+    });
+    expect(running).toStrictEqual({
+      id: 'b',
+      name: 'second run',
+      status: 'running',
+      progress: 37,
+      fileCount: 5,
+      mtCount: 2,
+      device: 'cpu-busy',
+      resultZipKey: null,
+      error: null,
+      createdAt: '2026-12-01T12:00:00.000Z',
+      updatedAt: '2026-12-01T12:30:00.000Z',
+      completedAt: null,
+      canRerun: false,
+      notices: [],
+      keepInput: false,
+    });
     expect(Object.keys(dto).sort()).toEqual([
       'canRerun',
       'completedAt',
@@ -494,11 +552,6 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       'resultZipKey',
       'status',
       'updatedAt',
-    ]);
-    expect(dto.notices).toEqual([unmeasured]);
-    expect([dto.keepInput, dto.createdAt]).toEqual([
-      true,
-      '2026-12-01T10:00:00.000Z',
     ]);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('bogus'),
