@@ -503,8 +503,9 @@ pause phase of each trajectory.
 ### Which microtubules
 
 - **Tracked videos** (the tracker gave the polylines a \`trackId\`): every
-  tracked microtubule, up to 300 microtubules per video (any beyond are named
-  in the server log), each on every frame of the video, i.e. the kymograph the
+  tracked microtubule, up to 300 microtubules per video (for a video with
+  more, the server log gives how many it has and how many of its saved sets
+  were left out), each on every frame of the video, i.e. the kymograph the
   kymograph editor shows.
 - **Untracked videos**: the polylines of the first segmented frame, up to 60.
 
@@ -523,10 +524,11 @@ re-detected**, by the same code that measures detected trajectories. The
 trajectories: a saved one is kept however slow or faint. A saved set is never
 exported when it is orphaned (its microtubule is gone), nor when its
 microtubule is not in the current segmentation (a video that is being
-segmented or tracked again); the server log names such sets. If the video is
-re-tracked while the export runs, the microtubules that changed identity are
-missing from the export, saved sets included (named in the server log):
-export again.
+segmented or tracked again; the server log gives the number of such sets for
+each video). If the video is re-tracked while the export runs, the
+microtubules that changed identity are missing from the export, saved sets
+included (the server log names each such microtubule and gives the number of
+saved sets among them): export again.
 
 One measurement definition per workbook: the export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
 
