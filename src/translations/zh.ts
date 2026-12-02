@@ -3164,6 +3164,28 @@ export default {
       tools: '轨迹工具',
       downloadMatrix: '强度 CSV',
     },
+    page: {
+      loading: '正在加载微管…',
+      loadFailed: '无法加载此视频的微管。',
+      trackGone: '该微管已不在视频中（视频已重新跟踪）。',
+      saved: '轨迹已保存',
+      saveFailed: '保存失败。您的更改仍保留在此。',
+      transientBanner:
+        '此折线未跨帧跟踪。您可以查看其时空图，但无法保存其轨迹。',
+      pointsDropped: '已从轨迹中移除位于已删除帧上的点（帧数：{{count}}）。',
+    },
+    refusal: {
+      min_vertices: '轨迹至少需要 2 个点。',
+      not_increasing: '每个点在时间上必须晚于前一个点。',
+      duplicate_row: '此帧上已有一个点。',
+      outside_span: '请按住 Shift 在所选轨迹的两个点之间单击。',
+      too_many_points: '此轨迹的点数已达上限（{{max}}）。',
+      too_many_trajectories: '此时空图的轨迹数已达上限（{{max}}）。',
+      same_time_index: '无法连接同一帧上的两个点。',
+      endpoint: '无法在轨迹的端点处拆分。',
+      not_found: '该轨迹已不存在。',
+      piece_dropped: '已移除一段少于 2 个点的片段。',
+    },
   },
   segmenter: {
     dashboard: {

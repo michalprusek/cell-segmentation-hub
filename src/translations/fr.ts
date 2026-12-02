@@ -3392,6 +3392,34 @@ export default {
       tools: 'Outils de trajectoire',
       downloadMatrix: 'CSV des intensités',
     },
+    page: {
+      loading: 'Chargement des microtubules…',
+      loadFailed: 'Impossible de charger les microtubules de cette vidéo.',
+      trackGone:
+        'Ce microtubule n’est plus dans la vidéo (elle a été suivie à nouveau).',
+      saved: 'Trajectoires enregistrées',
+      saveFailed:
+        'L’enregistrement a échoué. Vos modifications sont toujours là.',
+      transientBanner:
+        'Cette polyligne n’est pas suivie d’une image à l’autre. Vous pouvez voir son kymographe, mais ses trajectoires ne peuvent pas être enregistrées.',
+      pointsDropped:
+        'Les points situés sur des images supprimées ont été retirés des trajectoires (nombre d’images : {{count}}).',
+    },
+    refusal: {
+      min_vertices: 'Une trajectoire doit comporter au moins 2 points.',
+      not_increasing: 'Chaque point doit être postérieur au précédent.',
+      duplicate_row: 'Il y a déjà un point sur cette image.',
+      outside_span:
+        'Cliquez avec Maj entre deux points de la trajectoire sélectionnée.',
+      too_many_points:
+        'Cette trajectoire a déjà le nombre maximal de points ({{max}}).',
+      too_many_trajectories:
+        'Ce kymographe a déjà le nombre maximal de trajectoires ({{max}}).',
+      same_time_index: 'Impossible de relier deux points de la même image.',
+      endpoint: 'Impossible de couper une trajectoire à son extrémité.',
+      not_found: 'Cette trajectoire n’existe plus.',
+      piece_dropped: 'Un morceau de moins de 2 points a été supprimé.',
+    },
   },
   segmenter: {
     dashboard: {

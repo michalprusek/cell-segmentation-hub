@@ -3335,6 +3335,32 @@ export default {
       tools: 'Nástroje trajektorií',
       downloadMatrix: 'CSV intenzit',
     },
+    page: {
+      loading: 'Načítám mikrotubuly…',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      trackGone:
+        'Tento mikrotubulus už ve videu není (video bylo znovu sledováno).',
+      saved: 'Trajektorie uloženy',
+      saveFailed: 'Uložení se nezdařilo. Vaše změny tu zůstávají.',
+      transientBanner:
+        'Tento polylajn není sledován napříč snímky. Jeho kymograf si můžete prohlédnout, ale jeho trajektorie nelze uložit.',
+      pointsDropped:
+        'Body na smazaných snímcích byly z trajektorií odstraněny (počet snímků: {{count}}).',
+    },
+    refusal: {
+      min_vertices: 'Trajektorie potřebuje alespoň 2 body.',
+      not_increasing: 'Každý bod musí být časově později než předchozí.',
+      duplicate_row: 'Na tomto snímku už bod je.',
+      outside_span: 'Klikněte se Shiftem mezi dva body vybrané trajektorie.',
+      too_many_points:
+        'Tato trajektorie už má nejvyšší povolený počet bodů ({{max}}).',
+      too_many_trajectories:
+        'Tento kymograf už má nejvyšší povolený počet trajektorií ({{max}}).',
+      same_time_index: 'Dva body na stejném snímku nelze spojit.',
+      endpoint: 'Trajektorii nelze rozdělit na jejím konci.',
+      not_found: 'Tato trajektorie už neexistuje.',
+      piece_dropped: 'Část kratší než 2 body byla odstraněna.',
+    },
   },
   segmenter: {
     dashboard: {

@@ -3375,6 +3375,33 @@ export default {
       tools: 'Herramientas de trayectoria',
       downloadMatrix: 'CSV de intensidades',
     },
+    page: {
+      loading: 'Cargando microtúbulos…',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      trackGone:
+        'Ese microtúbulo ya no está en el vídeo (se volvió a hacer su seguimiento).',
+      saved: 'Trayectorias guardadas',
+      saveFailed: 'No se pudo guardar. Sus cambios siguen aquí.',
+      transientBanner:
+        'Esta polilínea no tiene seguimiento entre fotogramas. Puede ver su kimógrafo, pero sus trayectorias no se pueden guardar.',
+      pointsDropped:
+        'Se eliminaron de las trayectorias los puntos de fotogramas borrados (fotogramas: {{count}}).',
+    },
+    refusal: {
+      min_vertices: 'Una trayectoria necesita al menos 2 puntos.',
+      not_increasing: 'Cada punto debe ser posterior en el tiempo al anterior.',
+      duplicate_row: 'Ya hay un punto en este fotograma.',
+      outside_span:
+        'Haga clic con Mayús entre dos puntos de la trayectoria seleccionada.',
+      too_many_points:
+        'Esta trayectoria ya tiene el número máximo de puntos ({{max}}).',
+      too_many_trajectories:
+        'Este kimógrafo ya tiene el número máximo de trayectorias ({{max}}).',
+      same_time_index: 'No se pueden unir dos puntos del mismo fotograma.',
+      endpoint: 'No se puede dividir una trayectoria en su extremo.',
+      not_found: 'Esa trayectoria ya no existe.',
+      piece_dropped: 'Se eliminó un fragmento de menos de 2 puntos.',
+    },
   },
   segmenter: {
     dashboard: {

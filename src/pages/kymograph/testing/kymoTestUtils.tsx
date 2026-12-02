@@ -1,3 +1,4 @@
+import { afterAll, beforeAll } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import en from '@/translations/en';
@@ -109,4 +110,29 @@ export async function withoutAct(fn: () => Promise<void>): Promise<void> {
   } finally {
     g.IS_REACT_ACT_ENVIRONMENT = true;
   }
+}
+
+/**
+ * Lets a real `BrowserRouter` see navigations, for the tests of the browser's
+ * Back button. `src/test/setup.ts` replaces `window.location` with a frozen
+ * copy, and vitest points `document.defaultView` (React Router's `window`) at
+ * the global, so without this a `BrowserRouter` never sees a navigation. Here
+ * `window.location` reads the live Location of jsdom for the tests of the
+ * calling file. Call it at the top level of that file.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function installLiveLocation(): void {
+  let saved: PropertyDescriptor | undefined;
+  beforeAll(() => {
+    saved = Object.getOwnPropertyDescriptor(window, 'location');
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      get: () =>
+        (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window
+          .location,
+    });
+  });
+  afterAll(() => {
+    if (saved) Object.defineProperty(window, 'location', saved);
+  });
 }

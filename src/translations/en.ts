@@ -3387,6 +3387,33 @@ export default {
       tools: 'Trajectory tools',
       downloadMatrix: 'Intensity CSV',
     },
+    page: {
+      loading: 'Loading microtubules…',
+      loadFailed: "Could not load this video's microtubules.",
+      trackGone:
+        'That microtubule is no longer in the video (it was re-tracked).',
+      saved: 'Trajectories saved',
+      saveFailed: 'Saving failed. Your changes are still here.',
+      transientBanner:
+        'This polyline is not tracked across frames. You can view its kymograph, but its trajectories cannot be saved.',
+      pointsDropped:
+        'Points on {{count}} deleted frame(s) were removed from the trajectories.',
+    },
+    refusal: {
+      min_vertices: 'A trajectory needs at least 2 points.',
+      not_increasing: 'Each point must be later in time than the previous one.',
+      duplicate_row: 'There is already a point on this frame.',
+      outside_span:
+        'Shift-click between two points of the selected trajectory.',
+      too_many_points:
+        'This trajectory already has the maximum number of points ({{max}}).',
+      too_many_trajectories:
+        'This kymograph already has the maximum number of trajectories ({{max}}).',
+      same_time_index: 'Cannot connect two points on the same frame.',
+      endpoint: 'Cannot split at the end of a trajectory.',
+      not_found: 'That trajectory no longer exists.',
+      piece_dropped: 'A piece shorter than 2 points was removed.',
+    },
   },
   segmenter: {
     dashboard: {

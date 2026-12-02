@@ -3401,6 +3401,34 @@ export default {
       tools: 'Trajektorien-Werkzeuge',
       downloadMatrix: 'Intensitäts-CSV',
     },
+    page: {
+      loading: 'Mikrotubuli werden geladen…',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      trackGone:
+        'Dieser Mikrotubulus ist nicht mehr im Video (es wurde neu verfolgt).',
+      saved: 'Trajektorien gespeichert',
+      saveFailed: 'Speichern fehlgeschlagen. Ihre Änderungen sind noch da.',
+      transientBanner:
+        'Diese Polylinie wird nicht über Frames hinweg verfolgt. Sie können ihren Kymograph ansehen, ihre Trajektorien aber nicht speichern.',
+      pointsDropped:
+        'Punkte auf gelöschten Frames wurden aus den Trajektorien entfernt (Anzahl Frames: {{count}}).',
+    },
+    refusal: {
+      min_vertices: 'Eine Trajektorie braucht mindestens 2 Punkte.',
+      not_increasing: 'Jeder Punkt muss zeitlich nach dem vorherigen liegen.',
+      duplicate_row: 'Auf diesem Frame gibt es bereits einen Punkt.',
+      outside_span:
+        'Klicken Sie mit gedrückter Umschalttaste zwischen zwei Punkte der ausgewählten Trajektorie.',
+      too_many_points:
+        'Diese Trajektorie hat bereits die Höchstzahl an Punkten ({{max}}).',
+      too_many_trajectories:
+        'Dieser Kymograph hat bereits die Höchstzahl an Trajektorien ({{max}}).',
+      same_time_index:
+        'Zwei Punkte auf demselben Frame lassen sich nicht verbinden.',
+      endpoint: 'Eine Trajektorie lässt sich nicht an ihrem Ende teilen.',
+      not_found: 'Diese Trajektorie existiert nicht mehr.',
+      piece_dropped: 'Ein Stück mit weniger als 2 Punkten wurde entfernt.',
+    },
   },
   segmenter: {
     dashboard: {
