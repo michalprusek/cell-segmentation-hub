@@ -10,6 +10,7 @@ from .nd2_io import (ChannelFocus, FocusQuality, Position, WellSource,
                      iter_positions, find_nd2_files, group_wells, judge_focus,
                      parse_well_id, read_acquisition_time)
 from .measure import measure_frame
+from .notices import NOTICE_CODES, Notice, json_line, notice_line
 from .report import (CsvWriter, FailureLog, FocusLog, cell, focus_result_cells,
                      save_overlay, save_annotation_json, COLUMNS,
                      FAILURE_COLUMNS, FOCUS_COLUMNS)
@@ -19,6 +20,7 @@ __all__ = [
     "find_nd2_files", "group_wells", "judge_focus", "parse_well_id",
     "read_acquisition_time",
     "measure_frame",
+    "NOTICE_CODES", "Notice", "json_line", "notice_line",
     "CsvWriter", "FailureLog", "FocusLog", "cell", "focus_result_cells",
     "save_overlay", "save_annotation_json",
     "COLUMNS", "FAILURE_COLUMNS", "FOCUS_COLUMNS",

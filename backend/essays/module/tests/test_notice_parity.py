@@ -1,0 +1,59 @@
+"""Run notices: one list of codes and one stdout line format.
+
+The worker reads evaluate.py's stdout with ``text=True`` in a container whose locale can be C,
+so a channel name like ``TIRF 488 µ`` must reach it as ASCII escapes, or the parse loop dies
+and the card never learns that a channel went unmeasured.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+
+from mt_pipeline.notices import NOTICE_CODES, Notice, json_line, notice_line  # noqa: E402
+
+UNMEASURED = Notice("unmeasured", "warn", {"channel": "TIRF 488 µ", "by": "rule"})
+
+
+def test_codes_are_n1_to_n11_in_order():
+    assert NOTICE_CODES == ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated", "saturated",
+                            "noMicrotubules", "sharpnessVaries", "layoutRefused", "mainChannel",
+                            "incompleteWell", "flatNotApplied")
+
+
+def test_the_line_is_ascii_compact_and_sorted():
+    line = notice_line(UNMEASURED)
+    assert line.isascii() and "µ" not in line
+    assert line.startswith('[notice] {"code":"unmeasured","level":"warn","params":{"by":"rule","channel":"TIRF 488 ')
+
+
+def test_the_line_round_trips():
+    assert Notice.from_json(json.loads(notice_line(UNMEASURED)[len("[notice] "):])) == UNMEASURED
+
+
+@pytest.mark.parametrize("bad", [dict(code="nope"), dict(level="error"), dict(params={"channel": {"x": 1}}),
+                                 dict(params={"n": True}), dict(params={1: "x"}),
+                                 dict(params={"ratio": float("nan")})])
+def test_a_bad_notice_is_refused(bad):
+    with pytest.raises(ValueError):
+        Notice(**(dict(code="unmeasured", level="warn", params={"channel": "TIRF 640", "by": "rule"}) | bad))
+
+
+def test_json_line_uses_the_same_encoding():
+    assert json_line("readouts", {"b": 1, "a": "x"}) == '[readouts] {"a":"x","b":1}'
+
+
+def test_the_file_loads_by_path_as_the_worker_loads_it():
+    """The worker loads notices.py by path under a name that is not in sys.modules."""
+    spec = importlib.util.spec_from_file_location("notices_by_path", PKG_ROOT / "mt_pipeline" / "notices.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.notice_line(module.Notice("unmeasured", "warn", {"channel": "TIRF 640", "by": "rule"})) == \
+        '[notice] {"code":"unmeasured","level":"warn","params":{"by":"rule","channel":"TIRF 640"}}'
