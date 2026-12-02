@@ -5,6 +5,10 @@
  * `(parentVideoId, frameIndex)` row, and then every kymograph of the video
  * fails with only a log line to show for it. So the service is NOT mocked here:
  * both sides run against one fake `images` table.
+ *
+ * The same real service also checks what a TRACKED video's export posts to the
+ * ML: the exporter's inputs only matter through the body the service builds
+ * from them.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
@@ -132,59 +136,68 @@ function mockTable(rows: Frame[]): void {
   });
 }
 
+/** Answer every item of every batch with a kymograph, an overlay and no
+ *  detected trajectory. */
+function answerEveryItem(): void {
+  mockAxios.post = vi.fn(async (_url: string, body: { items: unknown[] }) => ({
+    data: {
+      results: body.items.map(() => ({
+        kymograph: {
+          png_base64: 'cA==',
+          csv_base64: null,
+          frame_count: 2,
+          length_px: 6,
+          tracks: [],
+          overlay_png_base64: 'cA==',
+        },
+      })),
+    },
+  }));
+}
+
+/** Export the project's kymographs into `outDir`; the files it wrote. */
+async function exportInto(
+  outDir: string,
+  selected: string[] | null = null
+): Promise<string[]> {
+  await exportMicrotubuleKymographs(
+    'proj',
+    outDir,
+    {
+      enabled: true,
+      mode: 'kymograph',
+      includeVelocityMetrics: true,
+      includeSegmentedImages: true,
+    },
+    selected
+  );
+  return (await fs.readdir(path.join(outDir, 'kymographs'))).sort();
+}
+
+/** Every item the ML service was posted, in order. */
+const postedItems = <T>(): T[] =>
+  mockAxios.post.mock.calls.flatMap(c => (c[1] as { items: T[] }).items);
+
 describe('exportMicrotubuleKymographs on a duplicated frame row', () => {
   let outDir: string;
 
   beforeEach(async () => {
     vi.clearAllMocks();
     outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mtkymo-dup-'));
-    mockAxios.post = vi.fn(async (_url: string, body: { items: unknown[] }) => ({
-      data: {
-        results: body.items.map(() => ({
-          kymograph: {
-            png_base64: 'cA==',
-            csv_base64: null,
-            frame_count: 2,
-            length_px: 6,
-            tracks: [],
-            overlay_png_base64: 'cA==',
-          },
-        })),
-      },
-    }));
+    answerEveryItem();
   });
 
   afterEach(async () => {
     await fs.rm(outDir, { recursive: true, force: true });
   });
 
-  const run = async (selected: string[] | null = null) => {
-    await exportMicrotubuleKymographs(
-      'proj',
-      outDir,
-      {
-        enabled: true,
-        mode: 'kymograph',
-        includeVelocityMetrics: true,
-        includeSegmentedImages: true,
-      },
-      selected
-    );
-    const dir = path.join(outDir, 'kymographs');
-    return (await fs.readdir(dir)).sort();
-  };
+  const run = (selected: string[] | null = null) => exportInto(outDir, selected);
 
   /** What the ML service was asked to sample, as `frame -> polyline row`. */
   const sampled = () =>
-    mockAxios.post.mock.calls.flatMap(c =>
-      (
-        c[1] as {
-          items: Array<{
-            frames: Array<{ frame: number; polyline_rc: number[][] }>;
-          }>;
-        }
-      ).items.map(i => i.frames.map(f => [f.frame, f.polyline_rc]))
-    );
+    postedItems<{
+      frames: Array<{ frame: number; polyline_rc: number[][] }>;
+    }>().map(i => i.frames.map(f => [f.frame, f.polyline_rc]));
 
   it('skips a frame whose first row has no segmentation, and still exports the video', async () => {
     mockTable([
@@ -264,5 +277,67 @@ describe('exportMicrotubuleKymographs on a duplicated frame row', () => {
         [3, rcOf(3)],
       ],
     ]);
+  });
+});
+
+describe('exportMicrotubuleKymographs on a tracked video', () => {
+  let outDir: string;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mtkymo-tracked-'));
+    answerEveryItem();
+  });
+
+  afterEach(async () => {
+    await fs.rm(outDir, { recursive: true, force: true });
+  });
+
+  /** A polyline the tracker followed through the video as `trackId`. */
+  const tracked = (trackId: string, y: number) => ({
+    ...line(`p_${trackId}`, y),
+    trackId,
+  });
+
+  /** How many queries read the video's polygons, the column that is tens of
+   *  MB on a long video. */
+  const polygonReads = () =>
+    mockFindMany.mock.calls.filter(
+      c =>
+        (c[0] as { select?: { segmentation?: { select?: { polygons?: true } } } })
+          .select?.segmentation?.select?.polygons
+    ).length;
+
+  it('asks for every MT\'s overlay and no CSV, planned from rows read once', async () => {
+    mockTable([
+      frame('a', 0, [tracked('mt_a', 1), tracked('mt_b', 4)]),
+      frame('b', 1, [tracked('mt_a', 2), tracked('mt_b', 5)]),
+    ]);
+
+    expect(await exportInto(outDir)).toEqual([
+      'A__T1__mt_a__g.png',
+      'A__T2__mt_b__g.png',
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+    // Each MT on every frame, with the overlay the bundle ships and without
+    // the intensity CSV this mode never writes.
+    const items = postedItems<Record<string, unknown>>();
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toMatchObject({
+        tracked: true,
+        detect_velocity: true,
+        render_overlay: true,
+        include_csv: false,
+      });
+    }
+    expect(
+      items.map(i => (i.frames as Array<{ frame: number }>).map(f => f.frame))
+    ).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
+    // Once to build the track index, once for the builds; never per MT.
+    expect(polygonReads()).toBe(2);
   });
 });

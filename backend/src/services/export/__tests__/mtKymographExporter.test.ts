@@ -74,6 +74,7 @@ interface FakeInput {
   sourceChannel: string;
   containerContext: unknown;
   includeCsv?: boolean;
+  renderOverlay?: boolean;
   renderProfiles?: boolean;
   lineWidth?: number;
   lineReduce?: string;
@@ -927,6 +928,14 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       expect(
         mockFindMany.mock.calls.some(c => c[0].where.parentVideoId === 'vidT')
       ).toBe(false);
+      // Each MT gets its overlay, is planned from the rows loaded once for the
+      // video (without them the service reloads them for every MT), and asks
+      // for no intensity CSV, which this mode would throw away.
+      const ctx = await mockLoadContext.mock.results[0].value;
+      for (const input of dispatchedInputs()) {
+        expect(input).toMatchObject({ renderOverlay: true, includeCsv: false });
+        expect(input.containerContext).toBe(ctx);
+      }
       expect(await pngs('kymographs')).toEqual([
         'A__T1__t0__g.png',
         'A__T3__t2__g.png',
@@ -1049,7 +1058,7 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       await exportMicrotubuleKymographs(
         'proj',
         outDir,
-        { ...OPTS, mode: 'profiles' },
+        { ...OPTS, mode: 'profiles', lineWidth: 5, lineReduce: 'max' },
         ['vidT-f1']
       );
 
@@ -1059,8 +1068,16 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         renderProfiles: true,
         detectVelocity: false,
         frameFilter: [1],
+        // A profile is a row of the widened kymograph, as for an untracked
+        // video.
+        lineWidth: 5,
+        lineReduce: 'max',
       });
       expect(keysIn(dispatchedInputs()[0], ['polylineId'])).toEqual([]);
+      // Planned from the rows loaded once for the video, not reloaded per MT.
+      expect(dispatchedInputs()[0].containerContext).toBe(
+        await mockLoadContext.mock.results[0].value
+      );
       expect((await fs.readdir(path.join(outDir, 'profiles'))).sort()).toEqual([
         'A__T1__t0__g.csv',
         'A__T1__t0__g__f0001.png',
@@ -1225,6 +1242,13 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       const t0 = byTrack().get('t0')!;
       expect(t0).toMatchObject({ minIntensityMinusBg: 20, detectVelocity: true });
       expect('trajectories' in t0).toBe(false);
+      // Saved or detected, each MT gets its overlay, from the video's rows
+      // loaded once, and no CSV this mode would throw away.
+      const ctx = await mockLoadContext.mock.results[0].value;
+      for (const input of [t0, t1]) {
+        expect(input).toMatchObject({ renderOverlay: true, includeCsv: false });
+        expect(input.containerContext).toBe(ctx);
+      }
     });
 
     it('a saved set and an auto MT of one export are measured with identical lineWidth, lineReduce and intensityWidth', async () => {
@@ -1583,38 +1607,55 @@ describe('exportMicrotubuleKymographs fan-out', () => {
 
     it('identifies every row by label, trackId, source and set status', async () => {
       oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'needs_review')]);
+      // One phase per trajectory, so each trajectory row has exactly one
+      // segment row carrying the same identity.
       mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
         inputs.map(i => ({
           result:
             i.trackId === 't1'
-              ? resultWith([{ source: 'edited' }, { source: 'manual' }])
-              : resultWith([{ source: 'auto' }]),
+              ? resultWith([
+                  { source: 'edited', phases: [phase(0, 2)] },
+                  { source: 'manual', phases: [phase(0, 2)] },
+                ])
+              : resultWith([{ source: 'auto', phases: [phase(0, 2)] }]),
         }))
       );
 
       await exportMicrotubuleKymographs('proj', outDir, OPTS);
 
-      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+      const wb = await readWorkbook();
+      const expected = [
         ['A', 'T1', 't0', 1, 'auto', 'auto'],
         ['A', 'kinesin', 't1', 1, 'edited', 'needs_review'],
         ['A', 'kinesin', 't1', 2, 'manual', 'needs_review'],
-      ]);
+      ];
+      expect(identityRows(wb.getWorksheet('g'))).toEqual(expected);
+      // A saved phase must not read as a detected one in the segments sheet.
+      expect(identityRows(wb.getWorksheet('g segments'))).toEqual(expected);
     });
 
     it('marks a saved set with status ok as saved', async () => {
       oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'ok')]);
       mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
         inputs.map(i => ({
-          result: resultWith([{ source: i.trackId === 't1' ? 'manual' : 'auto' }]),
+          result: resultWith([
+            {
+              source: i.trackId === 't1' ? 'manual' : 'auto',
+              phases: [phase(0, 2)],
+            },
+          ]),
         }))
       );
 
       await exportMicrotubuleKymographs('proj', outDir, OPTS);
 
-      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+      const wb = await readWorkbook();
+      const expected = [
         ['A', 'T1', 't0', 1, 'auto', 'auto'],
         ['A', 'kinesin', 't1', 1, 'manual', 'saved'],
-      ]);
+      ];
+      expect(identityRows(wb.getWorksheet('g'))).toEqual(expected);
+      expect(identityRows(wb.getWorksheet('g segments'))).toEqual(expected);
     });
 
     it('leaves trackId empty and calls an untracked video auto', async () => {
