@@ -4,8 +4,8 @@
  *  - 'image':   the picture only;
  *  - 'auto':    KymoButler's detections, measured;
  *  - 'saved':   the saved set for (track, channel) measured as stored, or,
- *               when there is none, exactly 'auto' (the same "saved where one
- *               exists, auto elsewhere" rule the export applies);
+ *               when there is none (an orphaned set does not count), exactly
+ *               'auto';
  *  - 'measure': the trajectories in the request measured instead of
  *               detected, after the same validation a save runs.
  *
