@@ -106,7 +106,7 @@ const edits = (p: TrajectoryOverlayProps) => [
 
 describe('TrajectoryOverlay', () => {
   it('draws one line per trajectory with its points, colour and dash', () => {
-    setup();
+    const { rerender } = setup();
 
     expect(
       document.querySelectorAll('polyline[data-testid^="trajectory-"]')
@@ -130,6 +130,17 @@ describe('TrajectoryOverlay', () => {
     expect(line('m_1').getAttribute('stroke')).toBe(
       trajectoryColor(MANUAL.points, FRAMES)
     );
+
+    // Widths keep their screen size as well: a 2 px line with a 10 px band to
+    // hit it, 3.5 px when selected or hovered, each / scale. Undivided, the
+    // band would be 200 screen px wide at the viewer's largest zoom.
+    expect(line('e_1').getAttribute('stroke-width')).toBe('1');
+    expect(hit('e_1').getAttribute('stroke-width')).toBe('5');
+    rerender({ selectedId: 'm_1', hoveredId: 'e_1' });
+    expect(line('m_1').getAttribute('stroke-width')).toBe('1.75');
+    expect(line('e_1').getAttribute('stroke-width')).toBe('1.75');
+    expect(line('a1').getAttribute('stroke-width')).toBe('1');
+    expect(hit('m_1').getAttribute('stroke-width')).toBe('5');
   });
 
   it('shows vertex handles on the selected trajectory only, and only when editable', () => {
@@ -138,8 +149,9 @@ describe('TrajectoryOverlay', () => {
 
     rerender({ selectedId: 'm_1' });
     expect(handles()).toHaveLength(3);
-    // Handle radius keeps its screen size too.
+    // Handle radius and outline keep their screen size too.
     expect(Number(handles()[0].getAttribute('r'))).toBeCloseTo(4 / 2, 9);
+    expect(handles()[0].getAttribute('stroke-width')).toBe('0.75');
 
     // The 50 points of a straight detection are 2 anchors.
     rerender({ selectedId: 'a1' });
@@ -213,6 +225,23 @@ describe('TrajectoryOverlay', () => {
     });
   });
 
+  it('previews a dragged vertex between its neighbours, where the edit puts it', () => {
+    setup({ selectedId: 'm_1' });
+
+    // Vertex 1 (row 6) lies between rows 2 and 12: dragged down past row 12
+    // it stops one row short, as moveVertex will put it on release. Without
+    // that, the handle would cross its neighbour and jump back on release.
+    fireEvent.mouseDown(handles()[1], { button: 0, clientX: 20, clientY: 6 });
+    fireEvent.mouseMove(document, { clientX: 22, clientY: 20 });
+    expect(handles()[1].getAttribute('cy')).toBe('11');
+    expect(line('m_1').getAttribute('points')).toBe('10,2 22,11 25,12');
+
+    fireEvent.mouseMove(document, { clientX: 22, clientY: -5 });
+    expect(handles()[1].getAttribute('cy')).toBe('3');
+    expect(line('m_1').getAttribute('points')).toBe('10,2 22,3 25,12');
+    fireEvent.mouseUp(document);
+  });
+
   it('deletes a vertex on a right click and keeps the browser menu closed', () => {
     const { p } = setup({ selectedId: 'm_1' });
     const event = createEvent.contextMenu(handles()[2]);
@@ -269,7 +298,9 @@ describe('TrajectoryOverlay', () => {
     expect(drawn.getAttribute('points')).toBe(
       trajectoryToSvgPoints(draft, FRAMES)
     );
-    expect(drawn.getAttribute('stroke-dasharray')).toBeTruthy();
+    // Dashed, 4 px on and 3 px off, 2 px wide on screen: each / scale.
+    expect(drawn.getAttribute('stroke-dasharray')).toBe('2 1.5');
+    expect(drawn.getAttribute('stroke-width')).toBe('1');
   });
 
   it('splits with the Split tool', () => {
@@ -296,6 +327,11 @@ describe('TrajectoryOverlay', () => {
     };
     const { p, rerender } = setup({ tool: 'merge', trajectories: [A, B] });
 
+    // Empty space with no node picked does nothing, and does not deselect.
+    fireEvent.click(background(), { clientX: 60, clientY: 40 });
+    expect(p.onMergeFrom).not.toHaveBeenCalled();
+    expect(p.onSelect).not.toHaveBeenCalled();
+
     fireEvent.click(hit('A'), { clientX: 15, clientY: 5 });
     expect(p.onMergeFrom).toHaveBeenCalledWith({ id: 'A', row: 5 });
     expect(p.onCommand).not.toHaveBeenCalled();
@@ -305,7 +341,9 @@ describe('TrajectoryOverlay', () => {
       trajectories: [A, B],
       mergeFrom: { id: 'A', row: 5 },
     });
-    expect(screen.getByTestId('merge-from')).toBeInTheDocument();
+    const mark = screen.getByTestId('merge-from');
+    expect(mark.getAttribute('r')).toBe('3');
+    expect(mark.getAttribute('stroke-width')).toBe('0.75');
     fireEvent.click(hit('B'), { clientX: 31, clientY: 25 });
 
     expect(p.onCommand).toHaveBeenCalledWith({
@@ -313,6 +351,11 @@ describe('TrajectoryOverlay', () => {
       from: { id: 'A', row: 5 },
       to: { id: 'B', row: 25 },
     });
+
+    // With a node picked, a click on empty space lets go of it.
+    fireEvent.click(background(), { clientX: 60, clientY: 40 });
+    expect(p.onMergeFrom).toHaveBeenLastCalledWith(null);
+    expect(p.onMergeFrom).toHaveBeenCalledTimes(2);
   });
 
   it.each(['draw', 'split', 'merge'] as const)(
