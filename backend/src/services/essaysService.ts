@@ -20,6 +20,11 @@ const RECONCILE_INTERVAL_MS = 5000;
 // status.json unreadable) is declared dead by the watchdog. Comfortably above
 // the worker's 30-min GPU-wait ceiling so a legitimately-waiting job is safe.
 const STALE_JOB_MS = 60 * 60 * 1000;
+// Before failing an idle row the watchdog asks the worker; these states mean
+// the worker still has the job (queued behind another run, waiting for the
+// GPU, or running).
+const HELD_STATES = new Set(['queued', 'waiting_gpu', 'running']);
+const WATCHDOG_STATUS_TIMEOUT_MS = 5000;
 // Orphaned upload temp files (rejected filter, size trip, client abort) are
 // swept on this cadence once older than the max age.
 const STAGING_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
@@ -743,26 +748,72 @@ export class EssaysService {
     for (const job of active) {
       try {
         const changed = await this.reconcileJob(job);
-        // Watchdog: a job whose row has not advanced past the deadline means the
-        // worker crashed / was redeployed / its status.json is unreadable —
-        // fail it so it leaves the active set instead of spinning forever.
+        // Watchdog: a row that has not advanced past the deadline usually means
+        // the worker crashed or was redeployed, and failing it takes it out of
+        // the active set. But the worker runs one job at a time, so a job
+        // queued behind a long run also sits unchanged for hours; the worker is
+        // asked first. The cost: a subprocess that hangs while the worker still
+        // reports it running is no longer failed from here.
         if (!changed && now - job.updatedAt.getTime() > STALE_JOB_MS) {
-          await prisma.essayJob.update({
-            where: { id: job.id },
+          // Compare-and-set on the row as read, so a tick never overwrites a
+          // rerun or a finalize that happened since.
+          const unchanged = {
+            id: job.id,
+            status: job.status,
+            updatedAt: job.updatedAt,
+          };
+          if (await this.workerStillHolds(job.id)) {
+            await prisma.essayJob.updateMany({
+              where: unchanged,
+              data: { updatedAt: new Date() },
+            });
+            logger.info(
+              `essays job ${job.id} idle > ${STALE_JOB_MS}ms but the worker still holds it; kept`,
+              CTX
+            );
+            continue;
+          }
+          const failed = await prisma.essayJob.updateMany({
+            where: unchanged,
             data: {
               status: 'failed',
               error: 'Worker stopped reporting (job timed out).',
             },
           });
-          logger.error(
-            `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) — marked failed`,
-            undefined,
-            CTX
-          );
+          if (failed.count > 0) {
+            logger.error(
+              `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) and the worker does not hold it — marked failed`,
+              undefined,
+              CTX
+            );
+          }
         }
       } catch (e) {
         logger.warn(`reconcile job ${job.id}: ${String(e)}`, CTX);
       }
+    }
+  }
+
+  /**
+   * Whether the worker still has this job. Its /status answers from memory, so
+   * a restarted worker says 'unknown' about a job it lost. No answer within
+   * the timeout counts as not held: a worker that cannot answer cannot be
+   * running anything we will hear about either.
+   */
+  private async workerStillHolds(jobId: string): Promise<boolean> {
+    try {
+      const res = await this.http.get(`/status/${jobId}`, {
+        timeout: WATCHDOG_STATUS_TIMEOUT_MS,
+      });
+      const data = res?.data as { state?: unknown } | undefined;
+      const state = typeof data?.state === 'string' ? data.state : '';
+      return HELD_STATES.has(state);
+    } catch (e) {
+      logger.warn(
+        `essays watchdog: worker /status for ${jobId} did not answer: ${String(e)}`,
+        CTX
+      );
+      return false;
     }
   }
 

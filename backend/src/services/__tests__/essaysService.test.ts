@@ -509,6 +509,92 @@ describe('rerunJob', () => {
   });
 });
 
+describe('reconcile watchdog (asks the worker before failing an idle job)', () => {
+  const svc = () =>
+    EssaysService.getInstance() as never as { reconcile: () => Promise<void> };
+  const TIMED_OUT = 'Worker stopped reporting (job timed out).';
+  // Two hours without a change: past the one-hour watchdog limit.
+  const idleRow = {
+    ...row,
+    id: JOB,
+    status: 'queued',
+    progress: 0,
+    mtCount: 0,
+    device: null,
+    resultZipKey: null,
+    completedAt: null,
+    updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+  };
+  const cas = { id: JOB, status: 'queued', updatedAt: idleRow.updatedAt };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fsReadFile.mockReset();
+    http.get.mockReset();
+    prismaMock.essayJob.updateMany.mockReset();
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.essayJob.findMany.mockResolvedValue([idleRow]);
+    // status.json still says queued and nothing in it has moved, so the
+    // row's own reconcile changes nothing.
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'queued', progress: 0, mtCount: 0 })
+    );
+  });
+
+  it('touches a job the worker still holds (queued behind a long run)', async () => {
+    http.get.mockResolvedValue({ data: { state: 'queued' } });
+    await svc().reconcile();
+    const data = prismaMock.essayJob.updateMany.mock.calls[0][0].data;
+    expect(data.updatedAt).toBeInstanceOf(Date);
+    expect(data.status).toBeUndefined();
+    expect(prismaMock.essayJob.updateMany.mock.calls[0][0].where).toEqual(cas);
+    expect(http.get).toHaveBeenCalledWith(
+      `/status/${JOB}`,
+      expect.objectContaining({ timeout: 5000 })
+    );
+    expect(prismaMock.essayJob.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['waiting_gpu', 'running'])(
+    'touches a job the worker reports as %s',
+    async (state) => {
+      http.get.mockResolvedValue({ data: { state } });
+      await svc().reconcile();
+      expect(prismaMock.essayJob.updateMany).toHaveBeenCalledTimes(1);
+      expect(
+        prismaMock.essayJob.updateMany.mock.calls[0][0].data.status
+      ).toBeUndefined();
+    }
+  );
+
+  it.each([[{ data: { state: 'unknown' } }], [new Error('ECONNREFUSED')]])(
+    'fails a job the worker does not hold (%#)',
+    async (answer) => {
+      // 'unknown' is what a restarted worker says about a job it lost.
+      if (answer instanceof Error) {
+        http.get.mockRejectedValue(answer);
+      } else {
+        http.get.mockResolvedValue(answer);
+      }
+      await svc().reconcile();
+      expect(prismaMock.essayJob.updateMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith({
+        where: cas,
+        data: { status: 'failed', error: TIMED_OUT },
+      });
+    }
+  );
+
+  it('does not ask the worker about a job that moved within the hour', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([
+      { ...idleRow, updatedAt: new Date(Date.now() - 10 * 60 * 1000) },
+    ]);
+    await svc().reconcile();
+    expect(http.get).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('listJobs canRerun', () => {
   beforeEach(() => {
     vi.clearAllMocks();
