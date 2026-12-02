@@ -737,6 +737,24 @@ def test_an_unread_channel_is_announced_once_per_run(real_run, folder, capsys):
     assert _notices(lines) == [{"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "TIRF 640"}}]
 
 
+def _two_colour_well(folder, well, seq):
+    """The layout the colleague expects next: 488 and 640 both in TIRF and in InSol.
+    First match reads 488 from each file and leaves two names unread."""
+    return [folder.add(f"Well{well}_ChannelIRM_Seq{seq:04d}.nd2", FakeND2([IRM], base=1000)),
+            folder.add(f"Well{well}_ChannelTIRF_488_TIRF_640_Seq{seq + 1:04d}.nd2",
+                       FakeND2([TIRF, "TIRF 640"], base=2000, frames=5)),
+            folder.add(f"Well{well}_Channel488_InSol_640_InSol_Seq{seq + 2:04d}.nd2",
+                       FakeND2([SOL, "640 InSol"], base=3000))]
+
+
+def test_every_unread_channel_is_announced_once_in_file_order(real_run, folder, capsys):
+    _, lines = real_run(_two_colour_well(folder, "D04", 0) + _two_colour_well(folder, "D05", 3), capsys)
+    # The run lists files sorted by name, so "...Channel488_InSol_640_InSol..." is read
+    # before "...ChannelTIRF_488_TIRF_640...", whatever their Seq numbers say.
+    assert _notices(lines) == [{"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": name}}
+                               for name in ("640 InSol", "TIRF 640")]
+
+
 def test_a_complete_well_announces_nothing(real_run, folder, capsys):
     f = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=2))
     assert _notices(real_run([f], capsys)[1]) == []
