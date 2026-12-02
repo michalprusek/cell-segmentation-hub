@@ -82,6 +82,79 @@ def test_swapped_channel_order_gives_the_same_readouts(folder):
     assert int(b.readouts[0].frames[0].flat[0]) == _value(12000, 0)
 
 
+def test_a_main_channel_chosen_by_answer_comes_first(folder):
+    """The main readout leads even when its key sorts after another's: every
+    table and the old single-readout properties read ``readouts[0]``."""
+    (positions,) = _read(_new_layout_well(folder), answers=[layout.Answer("Q2", None, "TIRF_640", "user")])
+    assert len(positions) == 4
+    for p in positions:
+        assert [(r.key, r.main) for r in p.readouts] == [("TIRF_640", True), ("TIRF_488", False)]
+        # TIRF 640 is channel 1 of its file, so its pixels carry 12 000.
+        assert int(p.tirf.flat[0]) == _value(12000, p.position)
+
+
+#: Both channel orders of the two-colour file: the 640-first one is real.
+ORDERS = [("TIRF 488", "TIRF 640"), ("TIRF 640", "TIRF 488")]
+
+
+def _channel_base(order) -> dict:
+    """Pixel base of each TIRF channel of ``_new_layout_well`` in that order."""
+    return {name: 2000 + 10_000 * i for i, name in enumerate(order)}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_each_readout_is_aligned_on_its_own_first_frame(monkeypatch, folder, order):
+    """The IRM offset is measured per readout: the 640 nm table must not carry
+    the 488 nm offset, nor the other way round."""
+    monkeypatch.setattr(nd2_io, "measure_alignment",
+                        lambda reference, moving: (int(reference.flat[0]), int(moving.flat[0])))
+    (positions,) = _read(_new_layout_well(folder, order))
+    base = _channel_base(order)
+    assert len(positions) == 4 and all(len(p.readouts) == 2 for p in positions)
+    for p in positions:
+        for r in p.readouts:
+            assert r.alignment == (_value(1000, p.position), _value(base[r.channel], p.position, 0)), r.key
+
+
+def _recording_detector(seen: list):
+    """A detector that scores a frame by its first pixel, which says which file,
+    channel, position and frame it came from, and records every frame it scored."""
+    def score_frame(images, specs):
+        out = {}
+        for s in specs:
+            value = int(images[s.name].flat[0])
+            seen.append((s.name, value))
+            out[s.name] = types.SimpleNamespace(score=float(value), sharpness=None, noise_sigma=1.0,
+                                                background=1.0)
+        return out
+
+    def judge_frame(stats, specs, calibration):
+        return types.SimpleNamespace(channel_flags={s.name: False for s in specs}, unscoreable=(),
+                                     out_of_calibration=())
+
+    return nd2_io._FocusDetector(
+        channel_spec=lambda name, modality: types.SimpleNamespace(name=name, modality=modality),
+        score_frame=score_frame, judge_frame=judge_frame,
+        calibration=types.SimpleNamespace(thresholds={"irm": 7.64, "fluor": 0.184}), source=Path("fake"))
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_each_readout_is_scored_on_its_own_frame(monkeypatch, folder, order):
+    """The focus columns of a table describe that table's channel: the 640 nm
+    table must not carry a score taken on the 488 nm frame."""
+    seen: list = []
+    monkeypatch.setattr(nd2_io, "_FOCUS", _recording_detector(seen))
+    monkeypatch.setattr(nd2_io, "judge_focus_many", REAL_JUDGE_FOCUS_MANY)
+    (positions,) = _read(_new_layout_well(folder, order))
+    base = _channel_base(order)
+    assert Counter(seen) == Counter([("IRM", _value(1000, p)) for p in range(4)]
+                                    + [(name, _value(b, p)) for name, b in base.items() for p in range(4)])
+    for p in positions:
+        for r in p.readouts:
+            assert (r.focus.tirf.name, r.focus.tirf.score, r.focus.irm.score) == (
+                r.channel, float(_value(base[r.channel], p.position)), float(_value(1000, p.position)))
+
+
 def test_every_file_is_read_once(folder):
     _read(_new_layout_well(folder))
     assert [f.asarray_calls for f in folder.files.values()] == [1, 1, 1]
@@ -157,6 +230,19 @@ def test_a_well_missing_a_channel_others_have_fails_without_an_answer(folder):
     assert e05.problem is None
     (r,) = _read(files, answers=[layout.Answer("Q6", "E05", "measure", "user")])[1][0].readouts
     assert r.solution is None and int(r.frames[0].flat[0]) == _value(15000, 0)
+
+
+def test_a_well_lacking_only_a_channel_the_run_does_not_read_is_measured(folder):
+    """No 488 nm channel is measured here, so 488 InSol pairs with nothing and is
+    never read: a well without it lacks nothing the run needs."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 640", "488 InSol"], base=1000)),
+             folder.add("WellD05_a.nd2", FakeND2(["IRM", "TIRF 640"], base=5000))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [(w.well_id, w.missing) for w in lay.wells] == [("D04", ()), ("D05", ("488_InSol",))]
+    _p, wells = _plan_wells(files)
+    assert [(w.well_id, w.problem) for w in wells] == [("D04", None), ("D05", None)]
+    _d04, d05 = _read(files)
+    assert len(d05) == 4 and int(d05[0].tirf.flat[0]) == _value(15000, 0)
 
 
 # --------------------------------------------------------------------------
@@ -321,6 +407,41 @@ def test_name_flags_are_answers_and_must_be_unique(tmp_path, monkeypatch, capsys
     capsys.readouterr()
     assert _run_main(tmp_path, monkeypatch, "--irm-name", "irm", "--tirf-name", "irm") == 2
     assert "[error]" in capsys.readouterr().err and seen == []
+
+
+def test_solution_name_is_a_comma_list(tmp_path, monkeypatch, capsys):
+    """Each part is a case-insensitive substring; together they must name exactly one channel."""
+    loads = fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    # A dye channel no name rule knows: only the flag can make it the solution.
+    fakes.patch_layout(monkeypatch, mt_pipeline, [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "Dye 640"])])
+    assert _run_main(tmp_path, monkeypatch, "--solution-name", "insol, DYE") == 0
+    assert {c.key: (c.role, c.by, c.solution) for c in seen.pop().channels} == {
+        "Dye_640": ("solution", "user", None), "IRM": ("trace", "rule", None),
+        "TIRF_640": ("measure", "rule", "Dye_640")}
+
+    fakes.patch_layout(monkeypatch, mt_pipeline,
+                       [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol", "Dye 640"])])
+    capsys.readouterr()
+    loads.clear()
+    assert _run_main(tmp_path, monkeypatch, "--solution-name", "insol,dye") == 2 and loads == []
+    err = capsys.readouterr().err
+    assert "[error]" in err and "488 InSol, Dye 640" in err and seen == []
+
+
+def test_irm_name_settles_a_folder_with_two_irm_channels(tmp_path, monkeypatch, capsys):
+    """Two IRM-named channels leave both open; the flag names the one to segment
+    and leaves the other out, as the user's choice."""
+    fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline,
+                       [fakes.fh("WellD04_a.nd2", ["IRM", "IRM VS", "TIRF 488", "488 InSol"])])
+    assert _run_main(tmp_path, monkeypatch, "--irm-name", "irm vs") == 0
+    assert {c.key: (c.role, c.by) for c in seen.pop().channels} == {
+        "488_InSol": ("solution", "rule"), "IRM": ("skip", "user"), "IRM_VS": ("trace", "user"),
+        "TIRF_488": ("measure", "rule")}
+    assert _notices(capsys.readouterr().out) == [
+        {"code": "unmeasured", "level": "info", "params": {"by": "user", "channel": "IRM"}}]
 
 
 def test_nothing_to_measure_exits_2(tmp_path, monkeypatch, capsys):
