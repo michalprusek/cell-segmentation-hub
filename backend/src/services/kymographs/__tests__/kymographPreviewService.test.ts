@@ -470,6 +470,30 @@ describe('failure backoff', () => {
     expect(batchTrackIds()).toEqual(['t1', 't2', 't3']);
   });
 
+  it('at 5000 remembered failures the next one drops the expired entries and keeps the live ones', async () => {
+    const C3 = '44444444-4444-4444-8444-444444444444';
+    rows[C3] = rowOf(C3);
+    indexes[C3] = idx(C3, ['t1']);
+    indexes[C] = idx(C, Array.from({ length: 4999 }, (_, i) => `e${i}`));
+    mockBatch.mockImplementation((async (inputs: unknown[]) => inputs.map(() => ({ error: new Error('ml down') }))) as never);
+    // The bound is invisible through the public API, so the map is read directly.
+    const failures = (s as unknown as { failedUntil: Map<string, number> }).failedUntil;
+    await s.requestRender(C, 'GFP');
+    await idle(s);
+    expect(failures.size).toBe(4999);
+    t += KYMO_PREVIEW_FAILURE_BACKOFF_MS; // C's 4999 backoffs have run out
+    // Below the bound nothing is swept, although 4999 entries have expired.
+    await s.requestRender(C2, 'GFP');
+    await idle(s);
+    expect(failures.size).toBe(5000);
+    // At the bound: the 4999 expired go, C2's live backoff stays, C3's is added.
+    await s.requestRender(C3, 'GFP');
+    await idle(s);
+    expect(failures.size).toBe(2);
+    expect(await s.requestRender(C2, 'GFP')).toEqual({ queued: false, missing: 1 });
+    expect(await s.requestRender(C3, 'GFP')).toEqual({ queued: false, missing: 1 });
+  });
+
   it('a backed-off track does not hold back a renderable one', async () => {
     await failT2Once();
     await fs.rm(file('t3', version('t3')));
