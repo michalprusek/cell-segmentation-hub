@@ -117,6 +117,18 @@ describe('kymographProjectView', () => {
       edited: 2,
       needsReview: 1,
     });
+    // The summary above happens to agree on the set counts; one that does not
+    // must not leak through either.
+    const stale = video({
+      trackCount: 9,
+      sets: { '488_nm': { saved: 7, needsReview: 5, orphaned: 0 } },
+    });
+    expect(sectionCounts(stale, r, '488_nm')).toEqual({
+      frames: 4,
+      microtubules: 3,
+      edited: 2,
+      needsReview: 1,
+    });
   });
 
   it('a saved set whose microtubule is not in the current index has no card and is not counted', () => {
