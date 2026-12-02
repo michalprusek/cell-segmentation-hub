@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import React from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { useProjectViewMode } from '@/hooks/useProjectViewMode';
+
+/** The query string of the router's current location, as the probe saw it. */
+let search = '';
+
+function LocationProbe(): null {
+  search = useLocation().search;
+  return null;
+}
+
+function routerAt(entry: string) {
+  return function Wrapper({ children }: { children: React.ReactNode }) {
+    return (
+      <MemoryRouter initialEntries={[entry]}>
+        {children}
+        <LocationProbe />
+      </MemoryRouter>
+    );
+  };
+}
+
+function render(projectId: string | undefined, entry: string) {
+  return renderHook(() => useProjectViewMode(projectId), {
+    wrapper: routerAt(entry),
+  });
+}
+
+const hook = (projectId: string, entry: string) =>
+  render(projectId, entry).result.current;
+
+describe('useProjectViewMode', () => {
+  let store: Map<string, string>;
+
+  beforeEach(() => {
+    search = '';
+    store = new Map();
+    vi.mocked(localStorage.getItem).mockImplementation(
+      k => store.get(k) ?? null
+    );
+    vi.mocked(localStorage.setItem).mockImplementation(
+      (k, v) => void store.set(k, String(v))
+    );
+  });
+
+  it('reads ?view=kymographs', () => {
+    expect(hook('p1', '/project/p1?view=kymographs').view).toBe('kymographs');
+  });
+
+  it('the URL wins over the stored choice', () => {
+    store.set('project-view-mode:p1', 'kymographs');
+    expect(hook('p1', '/project/p1?view=frames').view).toBe('frames');
+  });
+
+  it('falls back to the stored choice of THIS project only', () => {
+    store.set('project-view-mode:p1', 'kymographs');
+    store.set('project-view-mode:p2', 'frames');
+    expect(hook('p1', '/project/p1').view).toBe('kymographs');
+    expect(hook('p2', '/project/p2').view).toBe('frames');
+  });
+
+  it('defaults to frames with nothing or junk stored', () => {
+    expect(hook('p1', '/project/p1').view).toBe('frames');
+    expect(hook('p1', '/project/p1?view=grid').view).toBe('frames');
+    store.set('project-view-mode:p1', 'grid');
+    expect(hook('p1', '/project/p1').view).toBe('frames');
+    // An unknown URL value falls back to what is stored.
+    store.set('project-view-mode:p1', 'kymographs');
+    expect(hook('p1', '/project/p1?view=grid').view).toBe('kymographs');
+  });
+
+  it('setView(kymographs) writes the URL and the per-project key', () => {
+    const { result } = render('p1', '/project/p1?foo=1');
+    expect(result.current.view).toBe('frames');
+    act(() => result.current.setView('kymographs'));
+    expect(result.current.view).toBe('kymographs');
+    expect(new URLSearchParams(search).get('view')).toBe('kymographs');
+    expect(new URLSearchParams(search).get('foo')).toBe('1');
+    expect(store.get('project-view-mode:p1')).toBe('kymographs');
+  });
+
+  it('setView(frames) removes the param and re-renders even when the URL does not change', () => {
+    store.set('project-view-mode:p1', 'kymographs');
+    const { result } = render('p1', '/project/p1?foo=1');
+    expect(result.current.view).toBe('kymographs');
+    act(() => result.current.setView('frames'));
+    expect(result.current.view).toBe('frames');
+    expect(search).toBe('?foo=1');
+    expect(store.get('project-view-mode:p1')).toBe('frames');
+  });
+
+  it('setView(frames) drops ?view=kymographs from the URL', () => {
+    const { result } = render('p1', '/project/p1?view=kymographs&foo=1');
+    act(() => result.current.setView('frames'));
+    expect(result.current.view).toBe('frames');
+    expect(search).toBe('?foo=1');
+  });
+
+  it('survives storage that throws', () => {
+    vi.mocked(localStorage.getItem).mockImplementation(() => {
+      throw new DOMException('denied');
+    });
+    vi.mocked(localStorage.setItem).mockImplementation(() => {
+      throw new DOMException('denied');
+    });
+    const { result } = render('p1', '/project/p1');
+    expect(result.current.view).toBe('frames');
+    act(() => result.current.setView('kymographs'));
+    expect(result.current.view).toBe('kymographs');
+    expect(new URLSearchParams(search).get('view')).toBe('kymographs');
+  });
+
+  it('a project switch re-reads the store', () => {
+    store.set('project-view-mode:p1', 'frames');
+    store.set('project-view-mode:p2', 'kymographs');
+    const { result, rerender } = renderHook(
+      ({ projectId }: { projectId: string }) => useProjectViewMode(projectId),
+      { wrapper: routerAt('/project/p1'), initialProps: { projectId: 'p1' } }
+    );
+    expect(result.current.view).toBe('frames');
+    rerender({ projectId: 'p2' });
+    expect(result.current.view).toBe('kymographs');
+    rerender({ projectId: 'p1' });
+    expect(result.current.view).toBe('frames');
+  });
+});
