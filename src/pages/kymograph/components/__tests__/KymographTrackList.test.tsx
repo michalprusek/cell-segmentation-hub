@@ -271,6 +271,55 @@ describe('KymographTrackList: orphaned edits', () => {
     expect(p.onAttachOrphan).not.toHaveBeenCalled();
   });
 
+  // An attached set keeps its own channel, so the ORPHAN's channel decides
+  // whether the open microtubule is free, not the channel on screen (GFP).
+  const IRM_ORPHAN = makeSet({
+    id: 'set_irm',
+    trackId: 'track_gone',
+    channel: 'IRM',
+    status: 'orphaned',
+  });
+  const IRM_SUMMARY = 'IRM · trajectories: 1 · from frame 1';
+
+  it('attaches an orphan of another channel beside a set on the open one', () => {
+    const p = setup({
+      orphans: [IRM_ORPHAN],
+      tracks: [
+        makeTrack('track_A', 'T1', { sets: { GFP: makeSet() } }),
+        TRACK_B,
+      ],
+    });
+    const item = orphanItem(IRM_SUMMARY);
+    const attach = within(item).getByRole('button', { name: 'Attach to T1' });
+    expect(attach).toBeEnabled();
+    expect(
+      within(item).queryByText(/already has saved trajectories/)
+    ).not.toBeInTheDocument();
+    fireEvent.click(attach);
+    expect(p.onAttachOrphan).toHaveBeenCalledTimes(1);
+    expect(p.onAttachOrphan).toHaveBeenCalledWith(IRM_ORPHAN);
+  });
+
+  it('cannot attach an orphan where the open microtubule has a set on its channel', () => {
+    const p = setup({
+      orphans: [IRM_ORPHAN],
+      tracks: [
+        makeTrack('track_A', 'T1', {
+          sets: { IRM: makeSet({ channel: 'IRM' }) },
+        }),
+        TRACK_B,
+      ],
+    });
+    const item = orphanItem(IRM_SUMMARY);
+    const attach = within(item).getByRole('button', { name: 'Attach to T1' });
+    expect(attach).toBeDisabled();
+    expect(
+      within(item).getByText('T1 already has saved trajectories on IRM')
+    ).toBeInTheDocument();
+    fireEvent.click(attach);
+    expect(p.onAttachOrphan).not.toHaveBeenCalled();
+  });
+
   it('cannot attach while the editor has unsaved work', () => {
     setup({ orphans: [ORPHAN], attachDisabled: true });
     const item = orphanItem(ORPHAN_SUMMARY);
