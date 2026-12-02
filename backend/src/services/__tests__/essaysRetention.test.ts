@@ -261,6 +261,49 @@ describe('finalize', () => {
     expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
   });
 
+  it('an output it cannot check fails as unpackaged, not as empty', async () => {
+    // EACCES on output/ says nothing about whether results.csv was written;
+    // "finished without producing results.csv, run it again" would be a false
+    // diagnosis.
+    await makeJob('j4', { results: true });
+    prisma.essayJob.findUnique.mockResolvedValue({
+      ...row('j4'),
+      status: 'running',
+      resultZipKey: null,
+    });
+    const fsp = (await import('fs')).promises;
+    const realAccess = fsp.access.bind(fsp);
+    const access = vi
+      .spyOn(fsp, 'access')
+      .mockImplementation(async (p, mode) => {
+        if (String(p).endsWith('results.csv')) {
+          throw Object.assign(new Error('EACCES: permission denied'), {
+            code: 'EACCES',
+          });
+        }
+        return realAccess(p, mode);
+      });
+    try {
+      await svc.finalize(row('j4'), { state: 'completed', mtCount: 1 });
+    } finally {
+      access.mockRestore();
+    }
+    expect(prisma.essayJob.update).toHaveBeenCalledWith({
+      where: { id: 'j4' },
+      data: {
+        status: 'failed',
+        error: 'Results could not be packaged for download.',
+      },
+    });
+    expect(prisma.essayJob.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          error: 'automatedEssays.error.emptyOutput',
+        }),
+      })
+    );
+  });
+
   it('a late finalize of a run another tick already packaged changes nothing', async () => {
     // Zipping a large output outlasts the 5 s tick, so two ticks can both hold
     // a 'running' snapshot. The first packaged the run and removed output/;
@@ -424,6 +467,20 @@ describe('sweepExpiredInputs', () => {
       expect(existsSync(inputOf(id))).toBe(false);
     }
   );
+
+  it('skips an expired row whose input is already gone, every sweep', async () => {
+    // Expired rows only accumulate; each would otherwise be read again, run a
+    // no-op rm, count as removed and log the removal on every sweep, forever.
+    await mkdir(jobDir('g1'), { recursive: true });
+    rows = [done('g1', '2026-01-01')];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-02-15T00:00:00Z'));
+    expect(await svc.sweepExpiredInputs()).toEqual({ removed: 0, kept: 0 });
+    expect(prisma.essayJob.findFirst).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(logger.info).mock.calls.filter(([m]) => /removed/.test(String(m)))
+    ).toEqual([]);
+  });
 
   it('pages past the first 200 rows', async () => {
     // 450 ids in a shuffled order, so "sorted by id" is not "as inserted".
