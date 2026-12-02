@@ -185,6 +185,17 @@ const trackButton = (label: string) =>
     'button',
     { name: new RegExp(`^${label}\\b`) }
   );
+const trackButtonOrNull = (label: string) =>
+  within(screen.getByRole('list', { name: 'Microtubules' })).queryByRole(
+    'button',
+    { name: new RegExp(`^${label}\\b`) }
+  );
+/** The list as read again once `trackId` was re-tracked away. */
+const listWithout = (trackId: string) => {
+  const again = tracksResponse();
+  again.tracks = again.tracks.filter(tr => tr.trackId !== trackId);
+  return again;
+};
 const pause = (ms: number) =>
   act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
@@ -782,6 +793,46 @@ describe('KymographEditor: saving', () => {
     expect(row(J9.id)).toBeNull();
     expect(saveState()).toBe('Unsaved changes');
   });
+
+  it('a list read again without the open MT keeps its unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    act(() => {
+      qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
+    });
+    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
+    await pause(50);
+    expect(probe()).toBe(URL_A);
+    expect(saveState()).toBe('Unsaved changes');
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeNull();
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it('the save of an MT that is gone says so, and keeps the edits', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce({
+      response: { status: 404, data: { code: 'KYMOGRAPH_TRACK_NOT_FOUND' } },
+    });
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    act(() => {
+      qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
+    });
+    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
+    await ctrlS();
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'That microtubule is no longer in the video (it was re-tracked).'
+      )
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+    expect(row(J2.id)).toBeNull();
+    expect(probe()).toBe(URL_A);
+  });
 });
 
 describe('KymographEditor: leaving', () => {
@@ -1037,21 +1088,41 @@ describe('KymographEditor: the rest of the page', () => {
     );
   });
 
-  it('downloads the image and the trajectories of what is on screen', async () => {
+  it('downloads the image, the intensity matrix and the trajectories of what is on screen', async () => {
+    const matrix = '0,1\n2,3\n';
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({
+              trackId,
+              csvBase64: req.includeCsv ? btoa(matrix) : null,
+            })
+          : savedResponse(trackId === 'track_B' ? SET_B : SET)
+    );
     renderPage();
     await loaded();
     await deleteRow(J2.id);
     fireEvent.click(screen.getByRole('button', { name: 'PNG' }));
     fireEvent.click(screen.getByRole('button', { name: 'Velocity CSV' }));
+    // The matrix is read from the server when asked for.
+    fireEvent.click(screen.getByRole('button', { name: 'Intensity CSV' }));
     const calls = vi.mocked(downloadBlob).mock.calls;
+    await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls.map(([, o]) => o.filename)).toEqual([
       'kymograph-video.nd2-T1-GFP.png',
       'kymograph-video.nd2-T1-GFP-trajectories.csv',
+      'kymograph-video.nd2-T1-GFP-intensity.csv',
     ]);
     expect(calls[0][0].type).toBe('image/png');
     const csv = await textOf(calls[1][0]);
     // The working set as edited: one row besides the header.
     expect(csv.split('\n')).toHaveLength(2);
+    expect(renders('image', 'track_A').at(-1)?.[2]).toMatchObject({
+      channel: 'GFP',
+      includeCsv: true,
+      includeImage: false,
+    });
+    expect(await textOf(calls[2][0])).toBe(matrix);
   });
 
   it('says so when the microtubules of the video cannot be loaded', async () => {
