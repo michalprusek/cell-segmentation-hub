@@ -89,6 +89,15 @@ def test_unmeasured_channel_writes_the_marker_before_the_terminal_status(worker)
     assert worker.seen == [("completed", True)]
 
 
+def test_the_marker_names_every_unmeasured_channel_in_notice_order(worker):
+    """488 and 640 in both TIRF and InSol leave two names unread in one well."""
+    n_insol = notice_line(Notice("unmeasured", "warn", {"channel": "640 InSol", "by": "rule"}))
+    st = worker.run([n_insol, N640, DONE], 0)
+    m = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert m["channels"] == ["640 InSol", "TIRF 640"]
+    assert [n["params"]["channel"] for n in st["notices"]] == ["640 InSol", "TIRF 640"]
+
+
 def test_a_clean_run_removes_an_earlier_marker(worker):
     (worker.job_dir / "KEEP_INPUT.json").write_text('{"version":1}')
     assert worker.run([DONE], 0)["keepInput"] is False and not (worker.job_dir / "KEEP_INPUT.json").exists()
