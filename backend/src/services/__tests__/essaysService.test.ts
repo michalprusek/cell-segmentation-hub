@@ -1012,18 +1012,27 @@ describe('job DTO (only the listed fields reach the wire)', () => {
   it('adds only the kept channels the run did not name itself', async () => {
     // The run's own notice stays as it is: only it knows who decided, and a
     // user's choice is info, not a warning. A channel named twice shows once.
+    // Another notice about a kept channel does not say why it is kept.
     const byUser = {
       code: 'unmeasured',
       level: 'info',
       params: { channel: 'TIRF 561', by: 'user' },
     };
+    const uncalibrated = {
+      code: 'focusUncalibrated',
+      level: 'info',
+      params: { channel: 'TIRF 640' },
+    };
     jobFiles({
-      'status.json': JSON.stringify({ state: 'completed', notices: [byUser] }),
+      'status.json': JSON.stringify({
+        state: 'completed',
+        notices: [byUser, uncalibrated],
+      }),
       'KEEP_INPUT.json': marker(['TIRF 561', 'TIRF 640', 'TIRF 640']),
     });
     prismaMock.essayJob.findMany.mockResolvedValue([row]);
     const [dto] = await svc().listJobs(USER);
-    expect(dto.notices).toEqual([byUser, unmeasured]);
+    expect(dto.notices).toEqual([byUser, uncalibrated, unmeasured]);
   });
 
   it('names the kept channel when status.json cannot be read', async () => {
@@ -1061,6 +1070,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     ['is not JSON', '{"version":1,"chan', 'warn'],
     ['has a version this code does not know', marker(['TIRF 640'], { version: 2 }), 'warn'],
     ['lists its channels in another shape', marker('TIRF 640'), 'warn'],
+    ['lists something other than names', marker([{ name: 'TIRF 640' }]), 'warn'],
   ] as const)(
     'a marker that %s still keeps the input, names nothing and is logged',
     async (_how, content, level) => {
