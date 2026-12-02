@@ -740,6 +740,9 @@ describe('buildKymograph', () => {
         unmeasuredTrackCount: 0,
         // A static seed: the render is of no track.
         trackId: null,
+        rowFrames: [0],
+        // An ml container without the field answers nothing; null, not absent.
+        kymobutlerWeights: null,
       });
     });
 
@@ -775,6 +778,183 @@ describe('buildKymograph', () => {
         sourceChannel: 'IRM',
       });
       expect(result.tracked).toBe(true);
+    });
+  });
+
+  // ── Kymograph rows to frame indices ───────────────────────────────────────
+
+  describe('row -> frame mapping', () => {
+    /** Frames with a gap: row 2 of the kymograph is frame 5, not frame 2. */
+    const GAP_FRAMES = [0, 1, 5, 6];
+    const mlPhase = (t0: number, t1: number) => ({
+      direction: 1,
+      t0,
+      t1,
+      v_pxframe: 1,
+      displacement_px: 1,
+      intensity_signal: null,
+      intensity_background: null,
+      intensity_minus_bg: null,
+    });
+    const mlTrack = (overrides: object) => ({
+      net_pxframe: 1,
+      snr: 2,
+      total_run_time_frames: 2,
+      total_run_displacement_px: 2,
+      edge: 'none',
+      intensity_signal: null,
+      intensity_background: null,
+      intensity_minus_bg: null,
+      bright: false,
+      phases: [],
+      ...overrides,
+    });
+    /** A detected track without the id and source keys at all. */
+    const DETECTED_BARE = mlTrack({
+      points: [
+        [1, 4],
+        [2, 3],
+        [3, 2],
+        [7, 1],
+        [1.5, 1],
+      ],
+      phases: [mlPhase(2, 3), mlPhase(3, 9)],
+    });
+    /** What the ML really sends for a detected track: both keys null. */
+    const DETECTED = { ...DETECTED_BARE, id: null, source: null };
+    const SUPPLIED = mlTrack({
+      id: 'm_00000001',
+      source: 'manual',
+      points: [
+        [0, 1],
+        [1, 2],
+      ],
+    });
+    const answer = (overrides: object) => ({
+      data: { ...ML_RESPONSE.data, ...overrides },
+    });
+
+    beforeEach(() => {
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({ frameIntervalMs: 500 })
+      );
+      mockPrisma.image.findMany.mockResolvedValue(
+        GAP_FRAMES.map(f => makeFrame(f, [POLYLINE_STATIC]))
+      );
+      mockAxios.post = vi.fn().mockResolvedValue(
+        answer({
+          tracks: [DETECTED, SUPPLIED],
+          kymobutler_weights: 'finetuned',
+        })
+      );
+    });
+
+    const render = () =>
+      buildKymograph({
+        videoContainerId: 'container-1',
+        polylineId: 'poly-1',
+        frameIndex: 0,
+        sourceChannel: 'GFP',
+        detectVelocity: true,
+      });
+
+    it('reports points and phases as frame indices across a gap', async () => {
+      const res = await render();
+
+      expect(res.rowFrames).toEqual([0, 1, 5, 6]);
+      // Rows 7 (past the last row) and 1.5 (not a row) are dropped.
+      expect(res.tracks[0]).toMatchObject({
+        id: 'a1',
+        source: 'auto',
+        points: [
+          [1, 4],
+          [5, 3],
+          [6, 2],
+        ],
+      });
+      // The phase ending on row 9 is dropped.
+      expect(res.tracks[0].phases).toHaveLength(1);
+      // Duration stays in ROW units: (3 - 2) rows x 0.5 s.
+      expect(res.tracks[0].phases[0]).toMatchObject({
+        startFrame: 5,
+        endFrame: 6,
+        durationS: 0.5,
+      });
+      expect(res.tracks[1]).toMatchObject({
+        id: 'm_00000001',
+        source: 'manual',
+        points: [
+          [0, 1],
+          [1, 2],
+        ],
+      });
+      expect(res.kymobutlerWeights).toBe('finetuned');
+      // A static seed: no track was served.
+      expect(res.trackId).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Kymograph rows out of range',
+        'KymographService',
+        expect.objectContaining({
+          videoContainerId: 'container-1',
+          droppedPoints: 2,
+          droppedPhases: 1,
+        })
+      );
+    });
+
+    it('names a detected track whose id and source keys are absent the same way', async () => {
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValue(answer({ tracks: [DETECTED_BARE, SUPPLIED] }));
+      const res = await render();
+
+      expect(res.tracks.map(t => [t.id, t.source])).toEqual([
+        ['a1', 'auto'],
+        ['m_00000001', 'manual'],
+      ]);
+      // No `kymobutler_weights` in the payload.
+      expect(res.kymobutlerWeights).toBeNull();
+    });
+
+    it('warns about nothing when every row is in range', async () => {
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValue(answer({ tracks: [SUPPLIED] }));
+      await render();
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        'Kymograph rows out of range',
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
+    it('counts a duplicated frame row once in track mode', async () => {
+      const tracked = {
+        id: 'p',
+        geometry: 'polyline',
+        trackId: 'track_a',
+        points: [
+          { x: 0, y: 0 },
+          { x: 4, y: 0 },
+        ],
+      };
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [tracked]),
+        makeFrame(1, [tracked]),
+        makeFrame(1, [tracked], { id: 'frame-1b' }),
+        makeFrame(2, [tracked]),
+      ]);
+      const res = await buildKymograph({
+        videoContainerId: 'container-1',
+        trackId: 'track_a',
+        sourceChannel: 'GFP',
+      });
+
+      const body = mockAxios.post.mock.calls[0][1];
+      expect(body.frames.map((f: { frame: number }) => f.frame)).toEqual([
+        0, 1, 2,
+      ]);
+      expect(res.rowFrames).toEqual([0, 1, 2]);
     });
   });
 
@@ -2331,6 +2511,38 @@ describe('buildKymographBatch', () => {
       inputFor('poly-b'),
     ]);
     expect(out.map(o => o.result?.lengthPx)).toEqual([11, 22]);
+  });
+
+  it("maps each item's rows to that item's own frames", async () => {
+    // Row 0 is frame 0 in the first item and frame 1 in the second, which
+    // renders only frame 1.
+    const track = {
+      points: [[0, 2]],
+      net_pxframe: 0,
+      snr: 1,
+      total_run_time_frames: 0,
+      total_run_displacement_px: 0,
+      edge: 'none',
+      intensity_signal: null,
+      intensity_background: null,
+      intensity_minus_bg: null,
+      bright: false,
+    };
+    mockAxios.post = vi.fn().mockResolvedValue({
+      data: {
+        results: [item({ tracks: [track] }), item({ tracks: [track] })],
+      },
+    });
+    const out = await buildKymographBatch([
+      inputFor('poly-a', { detectVelocity: true }),
+      inputFor('poly-b', { detectVelocity: true, frameFilter: [1] }),
+    ]);
+
+    expect(out.map(o => o.result?.rowFrames)).toEqual([[0, 1], [1]]);
+    expect(out.map(o => o.result?.tracks?.[0].points)).toEqual([
+      [[0, 2]],
+      [[1, 2]],
+    ]);
   });
 
   it('turns a per-item ML error into that item only', async () => {

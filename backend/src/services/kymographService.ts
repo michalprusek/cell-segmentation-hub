@@ -59,13 +59,19 @@ import {
   getTrackFramePlan,
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
-import { KYMO_LIMITS, type KymoTrajectory } from '../types/kymograph';
+import {
+  KYMO_LIMITS,
+  type KymoPoint,
+  type KymoTrajectory,
+  type KymoTrajectorySource,
+} from '../types/kymograph';
 
 export {
   loadKymographContainerContext,
   type KymographContainerContext,
   type KymographContextFrame,
 } from './kymographs/kymographContext';
+export type { KymoPoint } from '../types/kymograph';
 
 /** Net-velocity cut-off (µm/s): trajectories slower than this are dropped as
  *  non-processive (oscillatory / static blobs are not directed transport).
@@ -226,7 +232,13 @@ interface MlPhase {
 }
 
 interface MlTrack {
-  points: KymoPoint[];
+  /** The supplied trajectory's id and source, echoed. A DETECTED track carries
+   *  both keys as null (the ML does not drop None fields), so read them with
+   *  `??`, never `!== undefined`. */
+  id?: string | null;
+  source?: KymoTrajectorySource | null;
+  /** `[row, column]`: a ROW of this kymograph, not a frame index. */
+  points: Array<[number, number]>;
   net_pxframe: number;
   snr: number;
   total_run_time_frames: number;
@@ -348,14 +360,17 @@ export interface KymographProfile {
   pngBase64: string;
 }
 
-/** A sub-pixel trajectory sample: `[frame, xPosition]` along the polyline. */
-export type KymoPoint = [frame: number, x: number];
-
 /** One moving particle detected on the kymograph. `netVelocityUmPerSec`,
  *  `totalRunLengthUm` and `totalRunTimeS` are null when the container lacks the
  *  relevant calibration (pixel size and/or frame interval). */
 export interface KymographTrack {
-  points: KymoPoint[]; // time-ordered
+  /** The supplied trajectory's id, or `a<n>` (1-based, ML order) for a
+   *  detected one. */
+  id: string;
+  /** The supplied trajectory's source; 'auto' for a detected one. */
+  source: KymoTrajectorySource;
+  /** `[frameIndex, column]`, time-ordered. */
+  points: KymoPoint[];
   netVelocityPxPerFrame: number;
   netVelocityUmPerSec: number | null;
   snr: number;
@@ -435,6 +450,12 @@ export interface KymographServiceResult {
    *  that tracks or untracks its polyline: the seed frame's segmentation
    *  `updatedAt` is part of the cache key. */
   trackId: string | null;
+  /** The frame index of each kymograph row, ascending: row r is frame
+   *  `rowFrames[r]`. Points and phases above are already mapped through it. */
+  rowFrames: number[];
+  /** The KymoButler weight variant the ML detected with; null when it did not
+   *  detect (or is older than the field). */
+  kymobutlerWeights: string | null;
 }
 
 /** No trackable polyline of the track is left in any frame of the container. */
@@ -1000,6 +1021,7 @@ interface MlKymographPayload {
   overlay_png_base64?: string;
   velocity_error?: string;
   profiles?: Array<{ frame: number; png_base64: string }>;
+  kymobutler_weights?: string | null;
 }
 
 /** Turn one ML response into the service's calibrated, camelCase result. */
@@ -1067,9 +1089,48 @@ function mapMlPayload(
       { videoContainerId, trackId, polylineId }
     );
   }
+  // The ML numbers kymograph ROWS, one per frame it was sent, in frame order.
+  // The rows are the body's frames sorted, as the ML sorts them, rather than
+  // `plan.selectedFrames`: on a duplicated frame row in track mode the
+  // selection holds that frame twice but the body, built from the frame plan,
+  // holds it once, and every later row would be shifted by one.
+  const rowFrames = built.body.frames.map(f => f.frame).sort((a, b) => a - b);
+  const isRow = (row: number): boolean =>
+    Number.isInteger(row) && row >= 0 && row < rowFrames.length;
+  let droppedPoints = 0;
+  let droppedPhases = 0;
+
+  const mapPhase = (ph: MlPhase): KymographPhase => ({
+    kind: ph.direction === 0 ? 'pause' : 'run',
+    direction: ph.direction,
+    startFrame: rowFrames[ph.t0],
+    endFrame: rowFrames[ph.t1],
+    // A phase spanning rows t0..t1 lasts (t1 - t0) intervals, the same
+    // convention `total_run_time_frames` sums. Counted in rows, like every
+    // per-row velocity the ML reports, even where a gap in the frames lies
+    // between startFrame and endFrame.
+    durationS: toSeconds(ph.t1 - ph.t0),
+    velocityPxPerFrame: ph.v_pxframe,
+    velocityUmPerSec: toUms(ph.v_pxframe),
+    displacementUm: toUmLength(ph.displacement_px),
+    intensitySignal: ph.intensity_signal ?? null,
+    intensityBackground: ph.intensity_background ?? null,
+    intensityMinusBackground: ph.intensity_minus_bg ?? null,
+  });
+
   const tracks: KymographTrack[] | undefined = Array.isArray(payload.tracks)
-    ? payload.tracks.map(tr => ({
-        points: tr.points,
+    ? payload.tracks.map((tr, i) => ({
+        // `??`, not `!== undefined`: a detected track arrives with both keys
+        // null, and a null id would make every save of it a 422.
+        id: tr.id ?? `a${i + 1}`,
+        source: tr.source ?? 'auto',
+        points: (tr.points ?? []).flatMap(([row, column]): KymoPoint[] => {
+          if (!isRow(row)) {
+            droppedPoints++;
+            return [];
+          }
+          return [[rowFrames[row], column]];
+        }),
         netVelocityPxPerFrame: tr.net_pxframe,
         netVelocityUmPerSec: toUms(tr.net_pxframe),
         snr: tr.snr,
@@ -1082,23 +1143,23 @@ function mapMlPayload(
         bright: tr.bright ?? false,
         // An older ml container has no `phases`; an empty list keeps the
         // exporter's segment sheet empty rather than throwing.
-        phases: (tr.phases ?? []).map(ph => ({
-          kind: ph.direction === 0 ? ('pause' as const) : ('run' as const),
-          direction: ph.direction,
-          startFrame: ph.t0,
-          endFrame: ph.t1,
-          // A phase spanning frames t0..t1 lasts (t1 - t0) intervals, the same
-          // convention `total_run_time_frames` sums.
-          durationS: toSeconds(ph.t1 - ph.t0),
-          velocityPxPerFrame: ph.v_pxframe,
-          velocityUmPerSec: toUms(ph.v_pxframe),
-          displacementUm: toUmLength(ph.displacement_px),
-          intensitySignal: ph.intensity_signal ?? null,
-          intensityBackground: ph.intensity_background ?? null,
-          intensityMinusBackground: ph.intensity_minus_bg ?? null,
-        })),
+        phases: (tr.phases ?? []).flatMap((ph): KymographPhase[] => {
+          if (!isRow(ph.t0) || !isRow(ph.t1)) {
+            droppedPhases++;
+            return [];
+          }
+          return [mapPhase(ph)];
+        }),
       }))
     : undefined;
+  if (droppedPoints > 0 || droppedPhases > 0) {
+    logger.warn('Kymograph rows out of range', 'KymographService', {
+      videoContainerId,
+      trackId,
+      droppedPoints,
+      droppedPhases,
+    });
+  }
 
   // Map per-frame intensity profiles (present only when renderProfiles was set).
   // ML shape: [{ frame, png_base64 }]. Anything malformed degrades to undefined
@@ -1156,6 +1217,11 @@ function mapMlPayload(
       : {}),
     ...(profiles ? { profiles } : {}),
     trackId,
+    rowFrames,
+    kymobutlerWeights:
+      typeof payload.kymobutler_weights === 'string'
+        ? payload.kymobutler_weights
+        : null,
   };
 }
 
