@@ -1294,4 +1294,29 @@ describe('KymographEditor: an untracked polyline', () => {
     ).toBeNull();
     expect(toast.info).not.toHaveBeenCalled();
   });
+
+  it('a polyline tracked by now is not shown as an untracked one while the URL changes', async () => {
+    nav.hold = true;
+    vi.mocked(renderTransientKymograph).mockImplementation(async req =>
+      req.detectVelocity
+        ? autoResponse({ trackId: 'track_B', geometryHash: null })
+        : imageResponse({ trackId: 'track_B', geometryHash: null })
+    );
+    renderPage(TRANSIENT);
+    await waitFor(() =>
+      expect(nav.held).toHaveBeenCalledWith(URL_B, { replace: true })
+    );
+    // Both answers are in; the URL still names the polyline.
+    await waitFor(() =>
+      expect(renderTransientKymograph).toHaveBeenCalledTimes(2)
+    );
+    await pause(100);
+    expect(probe()).toBe(TRANSIENT);
+    expect(within(screen.getByTestId('viewer')).queryByRole('img')).toBeNull();
+    expect(
+      screen.queryByText(enT('kymographEditor.page.transientBanner'))
+    ).toBeNull();
+    expect(row(A1.id)).toBeNull();
+    expect(row(A2.id)).toBeNull();
+  });
 });
