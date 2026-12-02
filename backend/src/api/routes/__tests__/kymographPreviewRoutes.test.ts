@@ -340,6 +340,8 @@ describe('GET /api/kymographs/previews/:containerId/:trackId/:channel', () => {
     expect(res.status).toBe(404);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers.etag).toBeUndefined();
+    // Set for the file before the send failed; an empty 404 is not a PNG.
+    expect(res.headers['content-type']).toBeUndefined();
   });
 
   it.each([403, 404])(
