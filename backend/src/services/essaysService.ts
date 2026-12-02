@@ -468,6 +468,15 @@ export class EssaysService {
    * defaults and a re-run reproduces the original exactly. If an options UI is
    * ever added, it must persist them on the row and pass them here, or a re-run
    * will quietly differ from the run it repeats.
+   *
+   * Order matters. The previous run's status.json goes first: once the row is
+   * queued again, a reconcile tick that still found its 'completed' state
+   * would finalize the new run before the worker started it, zipping an
+   * emptied output/ over the good zip. The re-queue is a compare-and-set on
+   * the finished status, so of two clicks only one dispatches. One case is
+   * left: the second click's rm can remove the first click's fresh 'queued'
+   * status.json; the worker's next write puts it back. KEEP_INPUT.json is not
+   * touched here; only the worker, at the end of the new run, decides it.
    */
   async rerunJob(
     userId: string,
@@ -504,8 +513,13 @@ export class EssaysService {
       return { ok: false, reason: 'input_gone' };
     }
 
-    await prisma.essayJob.update({
-      where: { id: jobId },
+    await fs.rm(path.join(dir, 'status.json'), { force: true });
+    const cas = await prisma.essayJob.updateMany({
+      where: {
+        id: job.id,
+        userId: job.userId,
+        status: { in: ['completed', 'failed'] },
+      },
       data: {
         status: 'queued',
         progress: 0,
@@ -515,6 +529,10 @@ export class EssaysService {
         completedAt: null,
       },
     });
+    if (cas.count === 0) {
+      // Another rerun re-queued it between our read and this write.
+      return { ok: false, reason: 'in_flight' };
+    }
 
     // A previous run's raw output would otherwise be zipped together with the
     // new one's.

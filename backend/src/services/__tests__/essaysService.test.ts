@@ -334,10 +334,17 @@ describe('isRetentionExpired (the TTL that stops kept inputs growing)', () => {
 
 describe('rerunJob', () => {
   const svc = () => EssaysService.getInstance();
+  const completedRow = { ...row, id: JOB, status: 'completed', error: null };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // mockReset, not only clear: the tests below give rm, readFile and
+    // updateMany their own implementations, which must not reach later tests.
     fsAccess.mockReset();
+    fsRm.mockReset();
+    fsReadFile.mockReset();
+    prismaMock.essayJob.updateMany.mockReset();
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
   });
 
   it('refuses a job that is not the caller\'s', async () => {
@@ -346,7 +353,80 @@ describe('rerunJob', () => {
       ok: false,
       reason: 'not_found',
     });
-    expect(prismaMock.essayJob.update).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes the old status.json before re-queueing', async () => {
+    // A reconcile tick that read the previous run's 'completed' status.json
+    // after the re-queue would finalize the new run at once.
+    const order: string[] = [];
+    fsRm.mockImplementation(async (p: string) => {
+      order.push(`rm:${path.basename(p)}`);
+    });
+    prismaMock.essayJob.updateMany.mockImplementation(async () => {
+      order.push('cas');
+      return { count: 1 };
+    });
+    prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
+    fsAccess.mockResolvedValue(undefined);
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    expect(order.indexOf('rm:status.json')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('rm:status.json')).toBeLessThan(order.indexOf('cas'));
+  });
+
+  it('a tick between the re-queue and the worker changes nothing', async () => {
+    // The race itself: the row is queued again, the worker has not written
+    // yet, and the timer reconciles. It must find no status, not the old one.
+    let deleted = false;
+    fsRm.mockImplementation(async (p: string) => {
+      if (p.endsWith('status.json')) deleted = true;
+    });
+    fsReadFile.mockImplementation(async () => {
+      if (deleted) throw fsError('ENOENT');
+      return JSON.stringify({ state: 'completed', mtCount: 9 });
+    });
+    prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
+    fsAccess.mockResolvedValue(undefined);
+    let ticked = false;
+    prismaMock.essayJob.updateMany.mockImplementation(async () => {
+      expect(
+        await (svc() as never as {
+          reconcileJob: (j: unknown) => Promise<boolean>;
+        }).reconcileJob({ ...completedRow, status: 'queued' })
+      ).toBe(false);
+      ticked = true;
+      return { count: 1 };
+    });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    expect(ticked).toBe(true);
+  });
+
+  it('a second rerun of the same job is refused by compare-and-set', async () => {
+    // Two clicks both pass the status check on the row they read; only the
+    // first one may re-queue and dispatch.
+    prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
+    fsAccess.mockResolvedValue(undefined);
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 0 });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'in_flight',
+    });
+    expect(http.post).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: JOB,
+        userId: USER,
+        status: { in: ['completed', 'failed'] },
+      },
+      data: {
+        status: 'queued',
+        progress: 0,
+        mtCount: 0,
+        error: null,
+        resultZipKey: null,
+        completedAt: null,
+      },
+    });
   });
 
   it('refuses while the job is still in flight', async () => {
@@ -362,7 +442,7 @@ describe('rerunJob', () => {
       ok: false,
       reason: 'in_flight',
     });
-    expect(prismaMock.essayJob.update).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses when the input is no longer on disk', async () => {
@@ -380,7 +460,8 @@ describe('rerunJob', () => {
       ok: false,
       reason: 'input_gone',
     });
-    expect(prismaMock.essayJob.update).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+    expect(fsRm).not.toHaveBeenCalled();
   });
 
   it('re-queues a failed job and clears the previous outcome', async () => {
@@ -392,11 +473,10 @@ describe('rerunJob', () => {
       resultZipKey: null,
     });
     fsAccess.mockResolvedValue(undefined);
-    prismaMock.essayJob.update.mockResolvedValue({});
 
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
 
-    const data = prismaMock.essayJob.update.mock.calls[0][0].data;
+    const data = prismaMock.essayJob.updateMany.mock.calls[0][0].data;
     expect(data).toMatchObject({
       status: 'queued',
       progress: 0,
@@ -404,6 +484,10 @@ describe('rerunJob', () => {
       resultZipKey: null,
       completedAt: null,
     });
+    expect(http.post).toHaveBeenCalledWith(
+      '/process',
+      expect.objectContaining({ jobId: JOB, options: {} })
+    );
   });
 
   it('re-queues a partial run too — that is the reported case', async () => {
@@ -417,10 +501,9 @@ describe('rerunJob', () => {
       resultZipKey: 'essays-results/job-1.zip',
     });
     fsAccess.mockResolvedValue(undefined);
-    prismaMock.essayJob.update.mockResolvedValue({});
 
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
-    expect(prismaMock.essayJob.update.mock.calls[0][0].data.status).toBe(
+    expect(prismaMock.essayJob.updateMany.mock.calls[0][0].data.status).toBe(
       'queued'
     );
   });
@@ -746,7 +829,7 @@ describe('jobDir path safety', () => {
     await expect(
       EssaysService.getInstance().rerunJob(USER, '../../etc')
     ).rejects.toThrow();
-    expect(prismaMock.essayJob.update).not.toHaveBeenCalled();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses a userId containing a separator', async () => {
@@ -769,7 +852,7 @@ describe('jobDir path safety', () => {
       error: 'x',
     });
     fsAccess.mockResolvedValue(undefined);
-    prismaMock.essayJob.update.mockResolvedValue({});
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
     await expect(
       EssaysService.getInstance().rerunJob(USER, JOB)
     ).resolves.toEqual({ ok: true });
