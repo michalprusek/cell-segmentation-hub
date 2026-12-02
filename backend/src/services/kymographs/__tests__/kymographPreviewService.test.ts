@@ -189,6 +189,8 @@ describe('render job', () => {
     await svc.requestRender(C, 'GFP');
     expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
     await svc.requestRender(C2, 'GFP');
+    // C2:GFP waits in the queue now: a second request for it is the queued duplicate.
+    expect(await svc.requestRender(C2, 'GFP')).toEqual({ queued: true, missing: 1 });
     await svc.requestRender(C, 'IRM');
     await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
     expect(svc.status()).toEqual({ queued: 2, running: `${C}:GFP` });
