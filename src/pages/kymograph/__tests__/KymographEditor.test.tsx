@@ -1265,6 +1265,25 @@ describe('KymographEditor: an untracked polyline', () => {
     expect(saveState()).toBe('Read only: untracked polyline');
   });
 
+  it('an untracked polyline opened from the video editor, with no channel, keeps its frame', async () => {
+    // The video editor's "Show kymograph" names no channel; the page adds the
+    // default one by rewriting the URL, and frame=2 must survive that.
+    renderPage('/kymographs/p1/c1?polyline=polyline_3&frame=2');
+    await waitFor(() =>
+      expect(probe()).toBe(
+        '/kymographs/p1/c1?channel=GFP&polyline=polyline_3&frame=2'
+      )
+    );
+    await loaded(A2.id);
+    expect(renderTransientKymograph).toHaveBeenCalled();
+    for (const [req] of vi.mocked(renderTransientKymograph).mock.calls) {
+      expect(req.frameIndex).toBe(2);
+    }
+    expect(
+      screen.getByText('Untracked polyline · frame 3')
+    ).toBeInTheDocument();
+  });
+
   it('a transient entry whose polyline is tracked by now becomes a normal entry', async () => {
     vi.mocked(renderTransientKymograph).mockImplementation(async req =>
       req.detectVelocity
