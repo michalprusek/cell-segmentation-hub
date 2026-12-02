@@ -965,6 +965,39 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     expect(dto.readouts).toEqual([TIRF_488, TIRF_640_READOUT]);
   });
 
+  it('a failed run describes no tables it never wrote', async () => {
+    // Exit 2 for a missing checkpoint, or 1 for a model that did not fit on
+    // the card: the plan and its notices were printed before the model load,
+    // but no results.csv exists. What the run did not measure stays said.
+    const failed = {
+      ...row,
+      status: 'failed',
+      resultZipKey: null,
+      error: 'evaluate.py exited with code 2',
+    };
+    const said = [
+      { code: 'mainChannel', level: 'info', params: { channel: 'TIRF 488', rule: 'lowestWavelength' } },
+      { code: 'noSolution', level: 'warn', params: { channel: 'TIRF 640' } },
+      { code: 'focusUncalibrated', level: 'info', params: { channel: 'TIRF 640' } },
+      unmeasured,
+    ];
+    prismaMock.essayJob.findMany.mockResolvedValue([failed, row]);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({
+        state: 'failed',
+        notices: said,
+        readouts: [TIRF_488, TIRF_640_READOUT],
+      })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const [dto, done] = await svc().listJobs(USER);
+    expect(dto.readouts).toEqual([]);
+    expect(dto.notices).toEqual([unmeasured]);
+    // The same status.json behind a completed row describes its tables.
+    expect(done.readouts).toEqual([TIRF_488, TIRF_640_READOUT]);
+    expect(done.notices).toEqual(said);
+  });
+
   it('getJob carries the readouts too', async () => {
     prismaMock.essayJob.findFirst.mockResolvedValue(row);
     fsReadFile.mockResolvedValue(

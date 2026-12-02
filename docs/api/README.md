@@ -402,13 +402,17 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   the earlier marker in place but reports no notices). A run refused because
   a channel has no role carries a `layoutRefused` notice naming those
   channels, and no second `unmeasured` line for them. It is empty while a run
-  is queued or running.
-- `readouts` is the finished run's list of measured channels,
+  is queued or running. A `failed` run carries none of the notices that
+  describe result tables (`mainChannel`, `noSolution`, `focusUncalibrated`,
+  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`): the
+  run prints them before the model loads, and a run that fails after that has
+  no tables.
+- `readouts` is a completed run's list of measured channels,
   `{key, channel, main}`, the main one (`results.csv`) first; `key` is the
   suffix of that channel's `results_<key>.csv`. Each item is checked and an
   item that is not that shape is dropped and logged. It is empty while a run
-  is queued or running, for a run refused before it measured anything, and for
-  a run finished before readouts existed.
+  is queued or running, for every `failed` run, and for a run finished before
+  readouts existed.
 - `keepInput`, for a finished run, is `true` while `KEEP_INPUT.json` exists,
   i.e. a run left a recorded channel unmeasured and the input does not expire.
   It is always `false` while the run is queued or running, whatever is on

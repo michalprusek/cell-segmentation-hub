@@ -225,6 +225,23 @@ interface KeepMarker {
 const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
 
 /**
+ * Notices that describe the result tables. evaluate.py prints them once the
+ * plan is decided, before the model loads, so a run that fails there (a
+ * missing checkpoint, a model that did not fit on the shared card) has them
+ * too, while it has no table to describe. Only a completed row shows them,
+ * and its readouts; what a run did not measure is said on any row.
+ */
+const RESULT_NOTICES: ReadonlySet<string> = new Set([
+  'mainChannel',
+  'noSolution',
+  'focusUncalibrated',
+  'saturated',
+  'noMicrotubules',
+  'sharpnessVaries',
+  'flatNotApplied',
+]);
+
+/**
  * The card's notices: the run's own, then an `unmeasured` notice for every
  * channel KEEP_INPUT.json keeps the input for that the run did not name.
  *
@@ -727,11 +744,15 @@ export class EssaysService {
     const kept = keepInput
       ? await this.keptChannels(job.userId, job.id)
       : NO_KEPT_CHANNELS;
+    const completed = job.status === 'completed';
+    const notices = parseNotices(ws?.notices, job.id).filter(
+      (n) => completed || !RESULT_NOTICES.has(n.code)
+    );
     return toJobDto(job, {
       canRerun,
-      notices: withKeptChannels(parseNotices(ws?.notices, job.id), kept),
+      notices: withKeptChannels(notices, kept),
       keepInput,
-      readouts: parseReadouts(ws?.readouts, job.id),
+      readouts: completed ? parseReadouts(ws?.readouts, job.id) : [],
     });
   }
 
