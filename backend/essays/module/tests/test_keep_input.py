@@ -269,6 +269,22 @@ def test_exit_3_without_a_readable_question_shows_the_output(worker):
     assert (st["state"], st["questions"], st["keepInput"]) == ("failed", [], True)
 
 
+@pytest.mark.parametrize("line", [
+    '[question] {"target":"New","params":{"name":"New"}}',
+    '[question] {"q":"Q1","target":"New","params":{"name":["New"]}}',
+    '[question] {"q":"Q1","target":"New","params":{"name":{"text":"New"}}}',
+], ids=["without its kind", "a list for a name", "an object for a name"])
+def test_a_question_line_the_worker_cannot_use_still_keeps_the_input(worker, line):
+    """The worker reads a question's kind and the channel name a role question keeps the input
+    for. A line without them is a warning in the output: it must not end the job before the
+    marker is written, or the sweep would delete the raw files of a folder that needs an answer."""
+    st = worker.run([line, NOTICE_LAYOUT_REFUSED], 3)
+    assert (st["state"], st["keepInput"], worker.seen) == ("failed", True, [("failed", True)])
+    assert st["questions"] == [] and st["error"].count("[warn] unreadable question") == 1
+    keep = json.loads((worker.job_dir / "KEEP_INPUT.json").read_text())
+    assert (keep["reason"], keep["channels"]) == ("layout_question", [])
+
+
 def test_a_crash_after_a_question_still_keeps_the_input(worker):
     """A question names a channel without a role, so its raw files stay whatever the exit."""
     st = worker.run([QUESTION_NEW, "Traceback (most recent call last):"], 1)

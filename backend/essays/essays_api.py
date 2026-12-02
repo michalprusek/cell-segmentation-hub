@@ -391,13 +391,19 @@ def _parse_readouts(payload: str) -> list | None:
 
 
 def _parse_question(payload: str) -> dict | None:
-    """One question as the module wrote it, or None without the two fields read here."""
+    """One question as the module wrote it, or None unless everything the worker reads in
+    it has its shape: the kind, the params and, when present, the channel name."""
     try:
         question = json.loads(payload)
     except ValueError:
         return None
     if not (isinstance(question, dict) and isinstance(question.get("q"), str)
             and isinstance(question.get("params"), dict)):
+        return None
+    # _refused_channels keeps the input for this name before the marker is written; any
+    # other type would end the job there, and leave the raw files to the sweep.
+    name = question["params"].get("name")
+    if name is not None and not isinstance(name, str):
         return None
     return question
 
