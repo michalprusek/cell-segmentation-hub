@@ -271,6 +271,9 @@ describe('planStorageGc — derived data', () => {
     await put(`${k}/${C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`);
     await put(`${k}/${C}/GFP/.track_b.0123456789abcdef.png.ffff0000.tmp`, NOW - 5 * 60_000);
     await put(`${k}/${DEAD_C}/GFP/track_a.0123456789abcdef.png`);
+    // Goes with its directory: planned again on its own, its bytes would be
+    // counted twice.
+    await put(`${k}/${DEAD_C}/GFP/.track_a.0123456789abcdef.png.abcd1234.tmp`);
     await put(`${k}/${STILL}/GFP/track_a.0123456789abcdef.png`);
     await put(`${k}/notes/readme.txt`);
 
