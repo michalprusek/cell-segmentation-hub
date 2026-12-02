@@ -278,17 +278,30 @@ describe('loadReconciledSets', () => {
   it('orphan write once settled', async () => {
     statuses = ['segmented', 'failed', 'no_segmentation'];
     const idx = index([{ trackId: 'T2', ordinal: 1, present: hashes('z') }]);
+    const stored = row({ id: 's1', trackId: 'T_old' });
     db.findMany
-      .mockResolvedValueOnce([row({ id: 's1', trackId: 'T_old' })])
+      .mockResolvedValueOnce([stored])
       .mockResolvedValueOnce([
         row({ id: 's1', trackId: 'T_old', status: 'orphaned', version: 4 }),
       ]);
 
     await loadReconciledSets('c1', idx);
 
-    expect(writesById().get('s1')).toEqual(
-      expect.objectContaining({ status: 'orphaned' })
-    );
+    // An orphan changes its status and nothing else. Its trackId stays: the
+    // column is NOT NULL, so a null would fail the read that orphans it.
+    expect(db.updateMany).toHaveBeenCalledWith({
+      where: { id: 's1', version: 3 },
+      data: {
+        trackId: 'T_old',
+        status: 'orphaned',
+        changedFrames: Prisma.DbNull,
+        trajectories: TRAJECTORIES,
+        fingerprint: stored.fingerprint,
+        version: { increment: 1 },
+        updatedAt: expect.any(Date),
+      },
+    });
+    expect(writesById().get('s1').changedFrames).toBe(Prisma.DbNull);
     expect(logger.warn).toHaveBeenCalledWith(
       'Kymograph set orphaned',
       'KymographSets',
@@ -301,6 +314,28 @@ describe('loadReconciledSets', () => {
         segmentationStatus: { in: ['queued', 'processing'] },
       },
     });
+  });
+
+  it('an orphan keeps the frames a review listed', async () => {
+    const idx = index([{ trackId: 'T2', ordinal: 1, present: hashes('z') }]);
+    db.findMany.mockResolvedValue([
+      row({
+        id: 's1',
+        trackId: 'T_old',
+        status: 'needs_review',
+        changedFrames: [3],
+      }),
+    ]);
+
+    await loadReconciledSets('c1', idx);
+
+    expect(writesById().get('s1')).toEqual(
+      expect.objectContaining({
+        trackId: 'T_old',
+        status: 'orphaned',
+        changedFrames: [3],
+      })
+    );
   });
 
   it.each(['queued', 'processing'])(
