@@ -377,6 +377,17 @@ def test_a_stage_that_returned_within_a_micron_is_the_same_field(folder):
     assert len(list(iter_positions(well))) == 4
 
 
+def test_a_stage_loop_on_only_one_file_is_refused(folder):
+    (well,) = group_wells(_split_well(folder, tirf={"stage": None}))
+    with pytest.raises(ValueError, match="records no stage positions but .* records 4"):
+        list(iter_positions(well))
+
+
+def test_no_stage_loop_on_any_file_still_reads(folder):
+    (well,) = group_wells(_split_well(folder, irm={"stage": None}, tirf={"stage": None}, sol={"stage": None}))
+    assert len(list(iter_positions(well))) == 4
+
+
 def test_tirf_frames_of_another_size_are_refused(folder):
     (well,) = group_wells(_split_well(folder, tirf={"size": 8}))
 

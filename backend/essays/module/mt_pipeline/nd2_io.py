@@ -686,8 +686,15 @@ def _check_same_positions(reference: "tuple[str, nd2.ND2File]",
     """Refuse to pair fields of view that are not the same fields."""
     (ref_name, ref_file), (name, f) = reference, other
     ref_xy, xy = _stage_positions(ref_file), _stage_positions(f)
-    if ref_xy is None or xy is None:
+    if ref_xy is None and xy is None:
         return  # Nothing to compare; the position COUNT is checked by shape.
+    # Of 73 real files, all 3 multi-position ones carry a stage loop and none
+    # of the 70 single-position ones does. A loop on one side only leaves
+    # nothing to compare the fields against, so the pairing is refused.
+    if ref_xy is None or xy is None:
+        missing, present, n = (ref_name, name, len(xy)) if ref_xy is None else (name, ref_name, len(ref_xy))
+        raise ValueError(f"{missing} records no stage positions but {present} records {n}: "
+                         "the files cannot be shown to hold the same fields of view")
     if len(ref_xy) != len(xy):
         # `zip` below would stop at the shorter list and call the rest "the
         # same fields" without having looked at them.
