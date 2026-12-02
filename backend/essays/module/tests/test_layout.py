@@ -52,6 +52,8 @@ def test_wavelength_is_a_laser_line_never_a_magnification():
 def test_config_suffix_reads_after_the_last_colon():
     assert [layout.config_suffix(c) for c in ("Prime BSI - TIRF:488 InSol", "Prime BSI - TIRF:TIRF 488 ",
                                               "TIRF_640R", "")] == ["488 InSol", "TIRF 488", "TIRF_640R", ""]
+    # The LAST colon: every real configuration has at most one, so this pins the rule, not data.
+    assert layout.config_suffix("Prime BSI - TIRF:TIRF 488: AD") == "AD"
     # The prefix names the light path, and "TIRF" stands in front of InSol too.
     assert layout.name_role("Prime BSI - TIRF:488 InSol") is None
 
