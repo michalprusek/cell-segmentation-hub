@@ -18,6 +18,7 @@ const { prismaMock, http } = vi.hoisted(() => ({
 const fsAccess = vi.fn();
 const fsReadFile = vi.fn();
 const fsRm = vi.fn(async () => undefined);
+const fsMkdir = vi.fn(async () => undefined);
 
 vi.mock('../../db', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({
@@ -39,7 +40,7 @@ vi.mock('axios', () => ({
 vi.mock('fs', () => ({
   promises: {
     access: (...a: unknown[]) => fsAccess(...a),
-    mkdir: vi.fn().mockResolvedValue(undefined),
+    mkdir: (...a: unknown[]) => fsMkdir(...a),
     rm: (...a: unknown[]) => fsRm(...a),
     readdir: vi.fn().mockResolvedValue([]),
     stat: vi.fn().mockResolvedValue({ size: 0 }),
@@ -342,7 +343,9 @@ describe('rerunJob', () => {
     // updateMany their own implementations, which must not reach later tests.
     fsAccess.mockReset();
     fsRm.mockReset();
+    fsMkdir.mockReset();
     fsReadFile.mockReset();
+    http.post.mockReset();
     prismaMock.essayJob.updateMany.mockReset();
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
   });
@@ -358,20 +361,32 @@ describe('rerunJob', () => {
 
   it('deletes the old status.json before re-queueing', async () => {
     // A reconcile tick that read the previous run's 'completed' status.json
-    // after the re-queue would finalize the new run at once.
+    // after the re-queue would finalize the new run at once. output/ is
+    // emptied only once this click has won the re-queue.
     const order: string[] = [];
     fsRm.mockImplementation(async (p: string) => {
       order.push(`rm:${path.basename(p)}`);
+    });
+    fsMkdir.mockImplementation(async (p: string) => {
+      order.push(`mkdir:${path.basename(p)}`);
     });
     prismaMock.essayJob.updateMany.mockImplementation(async () => {
       order.push('cas');
       return { count: 1 };
     });
+    http.post.mockImplementation(async () => {
+      order.push('post');
+    });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
     fsAccess.mockResolvedValue(undefined);
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
-    expect(order.indexOf('rm:status.json')).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf('rm:status.json')).toBeLessThan(order.indexOf('cas'));
+    expect(order).toEqual([
+      'rm:status.json',
+      'cas',
+      'rm:output',
+      'mkdir:output',
+      'post',
+    ]);
   });
 
   it('a tick between the re-queue and the worker changes nothing', async () => {
@@ -412,6 +427,12 @@ describe('rerunJob', () => {
       reason: 'in_flight',
     });
     expect(http.post).not.toHaveBeenCalled();
+    // output/ now belongs to the run the other click dispatched: the losing
+    // click removes the old status.json and nothing else.
+    expect(fsRm.mock.calls.map(([p]) => path.basename(p as string))).toEqual([
+      'status.json',
+    ]);
+    expect(fsMkdir).not.toHaveBeenCalled();
     expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith({
       where: {
         id: JOB,
