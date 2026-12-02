@@ -56,6 +56,50 @@ describe('abortSignalFor', () => {
     expect(s.aborted).toBe(true);
   });
 
+  it('is already aborted when the client left before the handler asked for it', async () => {
+    let release!: () => void;
+    const authHeld = new Promise<void>(r => {
+      release = r;
+    });
+    let arrived!: () => void;
+    const arrivedP = new Promise<void>(r => {
+      arrived = r;
+    });
+    let serverSawClose!: () => void;
+    const closedP = new Promise<void>(r => {
+      serverSawClose = r;
+    });
+    let seen!: (aborted: boolean) => void;
+    const seenP = new Promise<boolean>(r => {
+      seen = r;
+    });
+    const app = express();
+    // Stands in for `authenticate`, which awaits a database read before the
+    // route's first line runs.
+    app.use(async (_req, res, next) => {
+      res.once('close', () => serverSawClose());
+      arrived();
+      await authHeld;
+      next();
+    });
+    app.get('/late', (_req, res) => {
+      seen(abortSignalFor(res).aborted);
+    });
+    const base = await listen(app);
+
+    const client = http.get(`${base}/late`);
+    client.on('error', () => undefined);
+    await arrivedP;
+    client.destroy();
+    await closedP;
+    release();
+
+    // A signal that only waits for a future 'close' would never abort here:
+    // that event has already fired. It must be aborted when it is handed out,
+    // because a free ML gate grants the permit on the spot.
+    expect(await seenP).toBe(true);
+  });
+
   it('does not abort a request that was answered', async () => {
     let signal: AbortSignal | null = null;
     let responseClosed = false;
@@ -76,6 +120,24 @@ describe('abortSignalFor', () => {
     // 'close' does fire on a finished response; the signal must ignore it.
     expect(responseClosed).toBe(true);
     expect((signal as unknown as AbortSignal).aborted).toBe(false);
+  });
+
+  it('is not aborted when asked for after the answer went out', async () => {
+    let late: boolean | null = null;
+    const app = express();
+    app.get('/answered', (_req, res) => {
+      res.once('close', () => {
+        late = abortSignalFor(res).aborted;
+      });
+      res.json({ ok: true });
+    });
+    const base = await listen(app);
+
+    await request(base).get('/answered');
+    await nextTurn();
+
+    // The response is closed by now, but it was answered.
+    expect(late).toBe(false);
   });
 
   it('does not abort once the request body has been read', async () => {
