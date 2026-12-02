@@ -541,13 +541,32 @@ describe('loadReconciledSets', () => {
 
 type Row = ReturnType<typeof row>;
 
+type Answers = { byId?: Row | null; byKey?: Row | null };
+
+function answer(where: { id?: string }, opts: Answers): Row | null {
+  return where.id !== undefined ? (opts.byId ?? null) : (opts.byKey ?? null);
+}
+
 /** `findUnique` answers by the shape of its WHERE: by id, or by the
  *  (container, track, channel) key. */
-function findUniqueAnswers(opts: { byId?: Row | null; byKey?: Row | null }) {
+function findUniqueAnswers(opts: Answers) {
   db.findUnique.mockImplementation(({ where }) =>
-    Promise.resolve(
-      where.id !== undefined ? (opts.byId ?? null) : (opts.byKey ?? null)
-    )
+    Promise.resolve(answer(where, opts))
+  );
+}
+
+/** Like `findUniqueAnswers`, but the row changes when it is written: `before`
+ *  until an `updateMany` (count 1) has resolved, `after` from then on. A
+ *  re-read made before the write, or alongside it, gets the old row. */
+function findUniqueAroundWrite(before: Answers, after: Answers) {
+  let written = false;
+  db.updateMany.mockImplementation(async () => {
+    await Promise.resolve();
+    written = true;
+    return { count: 1 };
+  });
+  db.findUnique.mockImplementation(({ where }) =>
+    Promise.resolve(answer(where, written ? after : before))
   );
 }
 
@@ -809,8 +828,12 @@ describe('saveSet', () => {
   });
 
   it('updates with a compare-and-set on the version, never an orphaned set, and answers the re-read set', async () => {
-    db.updateMany.mockResolvedValueOnce({ count: 1 });
-    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
+    // Read before the write, the answer would be version 3: the editor's next
+    // save would send it and get a conflict.
+    findUniqueAroundWrite(
+      { byKey: row({ id: 's1', trackId: 'T2', version: 3 }) },
+      { byKey: row({ id: 's1', trackId: 'T2', version: 4 }) }
+    );
 
     const saved = await saveSet(saveInput({ expectedVersion: 3 }));
 
@@ -974,11 +997,11 @@ describe('acceptSet', () => {
       changedFrames: [3],
       version: 5,
     });
-    findUniqueAnswers({
-      byKey: stored,
-      byId: row({ id: 's1', trackId: 'T3', version: 6 }),
-    });
-    db.updateMany.mockResolvedValueOnce({ count: 1 });
+    const written = row({ id: 's1', trackId: 'T3', version: 6 });
+    findUniqueAroundWrite(
+      { byKey: stored, byId: stored },
+      { byKey: written, byId: written }
+    );
 
     const accepted = await acceptSet(input);
 
@@ -1005,7 +1028,9 @@ describe('acceptSet', () => {
       })
     );
     expect(data.changedFrames).toBe(Prisma.DbNull);
-    expect(accepted).toEqual(expect.objectContaining({ id: 's1', version: 6 }));
+    expect(accepted).toEqual(
+      expect.objectContaining({ id: 's1', status: 'ok', version: 6 })
+    );
   });
 
   it('keeps the stored points when the width is the same', async () => {
@@ -1124,10 +1149,19 @@ describe('attachOrphan', () => {
   });
 
   it('attaches for review with the changed frames, keeping the baseline frames', async () => {
-    findUniqueAnswers({ byId: orphan, byKey: null });
-    db.updateMany.mockResolvedValueOnce({ count: 1 });
+    const attached = row({
+      id: 's1',
+      trackId: 'T3',
+      status: 'needs_review',
+      changedFrames: [3],
+      version: 6,
+    });
+    findUniqueAroundWrite(
+      { byId: orphan, byKey: null },
+      { byId: attached, byKey: attached }
+    );
 
-    await attachOrphan(input);
+    const result = await attachOrphan(input);
 
     expect(db.updateMany).toHaveBeenCalledTimes(1);
     const [{ where, data }] = db.updateMany.mock.calls[0];
@@ -1155,6 +1189,15 @@ describe('attachOrphan', () => {
         ],
         version: { increment: 1 },
         updatedById: 'u2',
+      })
+    );
+    // The set as written, not the orphan read before the write.
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: 's1',
+        trackId: 'T3',
+        status: 'needs_review',
+        version: 6,
       })
     );
   });
