@@ -5,18 +5,91 @@ metadata the layout reads (channel names, optical configurations, light paths,
 plane descriptions, bit depth, excitation, calibration). Every pixel value
 encodes its file, position and frame (see ``_value``), so a mix-up of files,
 positions or frames shows up as a wrong number.
+
+``fh`` and ``classic`` build headers without any file, for the layout rules,
+which read nothing else.
 """
 from __future__ import annotations
 
 import itertools
+import sys
 import types
+from pathlib import Path
 
 import numpy as np
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+
+from mt_pipeline import layout  # noqa: E402
 
 #: Stage XY of the four fields of a well, in microns. Real values, from the
 #: first folder recorded one file per channel.
 FIELDS = [(34433.8, -19540.0), (33116.6, -19752.5),
           (33798.5, -20317.1), (33810.6, -21055.5)]
+
+#: The 30 wells of the two-colour folder of 10 Nov: rows D-M, columns 04-06.
+WELLS30 = [f"{r}{c:02d}" for r in "DEFGHIJKLM" for c in (4, 5, 6)]
+
+
+_IMPLIED = "implied"
+
+
+def ch(path: str, index: int, name: str, *, config: "str | None" = None,
+       light: "str | None" = _IMPLIED, excitation_nm: "float | None" = None,
+       bits: "int | None" = 16) -> "layout.ChannelHeader":
+    """One channel as ``read_header`` reports it. The configuration defaults to
+    the name, and the light to the path the name implies (IRM, else laser);
+    ``light=None`` is a light nothing recorded."""
+    if light == _IMPLIED:
+        light = "irm" if layout.name_role(name) == "trace" else "laser"
+    return layout.ChannelHeader(path, index, name, name if config is None else config,
+                                light, excitation_nm, bits)
+
+
+def fh(path: str, names, *, positions: int = 5, frames: int = 1,
+       acquired_at: "str | None" = "2026-11-10T14:46:00Z", size: int = 1000,
+       configs=None, lights=None, error: "str | None" = None) -> "layout.FileHeader":
+    """A header as ``read_header`` returns it, without a file.
+
+    ``configs`` default to the channel names and ``lights`` to the path each name
+    implies; an entry of None in ``lights`` is a light nothing recorded.
+    ``error`` makes the header of a file that could not be read: no channels.
+    """
+    well = layout.well_id_of(Path(path).name)
+    if error is not None:
+        return layout.FileHeader(path, size, well, (), 0, 0, 0, 0, None, None, None, error=error)
+    names = list(names)
+    configs = list(configs) if configs is not None else [None] * len(names)
+    lights = list(lights) if lights is not None else [_IMPLIED] * len(names)
+    channels = tuple(ch(path, i, n, config=c, light=lt)
+                     for i, (n, c, lt) in enumerate(zip(names, configs, lights)))
+    return layout.FileHeader(path, size, well, channels, positions, frames, 6, 6, 0.0722,
+                             None, acquired_at)
+
+
+def classic(wells, *, split: bool = False, tirf=("TIRF 488",), sol=("488 InSol",),
+            frames: int = 1) -> "list[layout.FileHeader]":
+    """Headers of a plate: one file per well, or (``split``) three files per well -
+    IRM, the TIRF channels with ``frames`` frames, the solution channels."""
+    out = []
+    for w in wells:
+        if not split:
+            out.append(fh(f"Well{w}_Seq0000.nd2", ["IRM", *tirf, *sol], frames=frames))
+            continue
+        out += [fh(f"Well{w}_ChannelIRM_Seq0000.nd2", ["IRM"]),
+                fh(f"Well{w}_Channel{'_'.join(tirf).replace(' ', '_')}_Seq0001.nd2", list(tirf),
+                   frames=frames),
+                fh(f"Well{w}_Channel{'_'.join(sol).replace(' ', '_')}_Seq0002.nd2", list(sol))]
+    return out
+
+
+#: The two real files where the channel called "TIRF 488 AD" was recorded on the
+#: IRM path and "New" was the TIRF channel: the names say the opposite of the light.
+AD_NEW_FILE = fh("WellD04_AD_New_Seq0000.nd2", ["IRM", "TIRF 488 AD", "New"],
+                 configs=["Prime BSI - EPI:IRM", "Prime BSI - EPI:IRM", "Prime BSI - TIRF:TIRF 488 AD"],
+                 lights=["irm", "irm", "laser"])
 
 
 def _value(base: int, position: int, frame: int = 0) -> int:

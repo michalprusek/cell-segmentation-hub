@@ -18,12 +18,20 @@ excitation. Measured on all 73 real headers (152 channels): 123 channels get a
 role (29 trace, 94 measure), 27 are unknown and 2 are conflicts, exactly the two
 files where a channel called ``TIRF 488 AD`` was recorded on the IRM path. With
 the channel name alone, those two pass silently as TIRF.
+
+:func:`resolve` puts the headers of a whole folder together: one channel per
+(name, configuration), file kinds, wells and their recordings, and the questions
+the files cannot answer. Its result is the same for every order of the files and
+of the channels inside them; order used to decide which TIRF channel was measured.
 """
+import dataclasses
 import datetime
+import hashlib
+import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Iterator, Literal, Mapping, Sequence
 
 import nd2
 
@@ -320,3 +328,481 @@ def read_header(path: Path, root: Path) -> FileHeader:
 def read_headers(paths: "Sequence[Path]", root: Path) -> "list[FileHeader]":
     """``read_header`` of every path, in the order given."""
     return [read_header(p, root) for p in paths]
+
+
+# --------------------------------------------------------------------------
+# The folder as one layout: channels, file kinds, wells, questions
+# --------------------------------------------------------------------------
+
+QUESTION_KINDS = ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6")
+ANSWER_BY = ("user", "memory", "rule", "default")
+#: Q1's options, in the order the screen offers them.
+Q1_OPTIONS: "tuple[str, ...]" = ("trace", "measure", "solution", "skip")
+
+
+@dataclass(frozen=True)
+class LayoutChannel:
+    """One channel of the folder. Its identity across files and wells is (name, config)."""
+    key: str                        # unique in the layout
+    name: str
+    config: str                     # config_suffix of the optical configuration
+    wavelength: "int | None"
+    excitation_nm: "float | None"
+    light: "Light | None"
+    file_kinds: "tuple[str, ...]"   # FileKind ids, sorted
+    role: "Role | None"             # by rule; None = Q1 open
+    reason: str                     # a Q1Reason, or "ok"
+    frames: int
+    positions: int
+    bits: "int | None"
+
+    def to_json(self) -> dict:
+        return {"key": self.key, "name": self.name, "config": self.config, "wavelength": self.wavelength,
+                "excitationNm": self.excitation_nm, "light": self.light, "fileKinds": list(self.file_kinds),
+                "role": self.role, "reason": self.reason, "frames": self.frames,
+                "positions": self.positions, "bits": self.bits}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "LayoutChannel":
+        return cls(d["key"], d["name"], d["config"], d["wavelength"], d["excitationNm"], d["light"],
+                   tuple(d["fileKinds"]), d["role"], d["reason"], d["frames"], d["positions"], d["bits"])
+
+
+@dataclass(frozen=True)
+class FileKind:
+    """Files that carry the same channel names, e.g. every ``TIRF 488+TIRF 640`` file."""
+    id: str                         # "+".join(sorted(channel names in the file))
+    channels: "tuple[str, ...]"     # channel keys, sorted
+    files: int
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "channels": list(self.channels), "files": self.files}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "FileKind":
+        return cls(d["id"], tuple(d["channels"]), d["files"])
+
+
+@dataclass(frozen=True)
+class Recording:
+    recording: int                  # 1, 2, ... by acquisition time within the well
+    files: "tuple[str, ...]"        # FileHeader.path, sorted
+    acquired_at: "str | None"       # the earliest of its files
+    positions: int
+
+    def to_json(self) -> dict:
+        return {"recording": self.recording, "files": list(self.files), "acquiredAt": self.acquired_at,
+                "positions": self.positions}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Recording":
+        return cls(d["recording"], tuple(d["files"]), d["acquiredAt"], d["positions"])
+
+
+@dataclass(frozen=True)
+class WellLayout:
+    """The files of one well.
+
+    ``recordings`` has more than one entry only when every file kind of the well
+    occurs exactly k > 1 times. A well with a ``problem`` has one recording that
+    holds every file of the well, so the failure names all of them once.
+    """
+    well_id: str
+    recordings: "tuple[Recording, ...]"
+    missing: "tuple[str, ...]"      # channel keys other wells have and this one lacks
+    problem: "str | None"
+
+    def to_json(self) -> dict:
+        return {"wellId": self.well_id, "recordings": [r.to_json() for r in self.recordings],
+                "missing": list(self.missing), "problem": self.problem}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "WellLayout":
+        return cls(d["wellId"], tuple(Recording.from_json(r) for r in d["recordings"]),
+                   tuple(d["missing"]), d["problem"])
+
+
+@dataclass(frozen=True)
+class Question:
+    q: Literal["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]
+    target: "str | None"            # Q1/Q3 channel key, Q5/Q6 well id, Q2/Q4 None
+    params: "Mapping[str, object]"  # JSON-shaped: lists, never tuples
+    options: "tuple[str, ...]"
+    blocking: bool
+
+    def to_json(self) -> dict:
+        return {"q": self.q, "target": self.target, "params": dict(self.params),
+                "options": list(self.options), "blocking": self.blocking}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Question":
+        return cls(d["q"], d["target"], dict(d["params"]), tuple(d["options"]), bool(d["blocking"]))
+
+
+@dataclass(frozen=True)
+class Answer:
+    q: str
+    target: "str | None"            # Q5 "*" = the same for every well recorded twice
+    value: object                   # a string; Q4 (calibration) answers with a dict
+    by: Literal["user", "memory", "rule", "default"]
+    at: "str | None" = None         # ISO-8601 UTC, "Z"
+
+    def to_json(self) -> dict:
+        return {"q": self.q, "target": self.target, "value": self.value, "by": self.by, "at": self.at}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Answer":
+        """The inverse of ``to_json``; unknown keys are ignored, a wrong one is a ValueError."""
+        if not isinstance(d, Mapping):
+            raise ValueError("an answer must be a JSON object")
+        a = cls(d["q"], d.get("target"), d["value"], d["by"], d.get("at"))
+        if a.q not in QUESTION_KINDS:
+            raise ValueError(f"unknown question {a.q!r}")
+        if a.by not in ANSWER_BY:
+            raise ValueError(f"unknown answer source {a.by!r}")
+        if not (a.target is None or isinstance(a.target, str)) or not (a.at is None or isinstance(a.at, str)):
+            raise ValueError(f"answer to {a.q}: target and at must be strings")
+        return a
+
+
+@dataclass(frozen=True)
+class Layout:
+    files: "tuple[FileHeader, ...]"             # sorted by path, channels by index
+    channels: "tuple[LayoutChannel, ...]"       # sorted by key
+    file_kinds: "tuple[FileKind, ...]"          # sorted by id
+    wells: "tuple[WellLayout, ...]"             # sorted by well id
+    partners: "Mapping[str, str | None]"        # measure key -> solution key, by rule 4
+    main: "str | None"                          # the only measure channel, else None
+    questions: "tuple[Question, ...]"           # sorted by (q, target)
+    signature: str
+
+    def to_json(self) -> dict:
+        return {"files": [f.to_json() for f in self.files], "channels": [c.to_json() for c in self.channels],
+                "fileKinds": [k.to_json() for k in self.file_kinds], "wells": [w.to_json() for w in self.wells],
+                "partners": dict(self.partners), "main": self.main,
+                "questions": [q.to_json() for q in self.questions], "signature": self.signature}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Layout":
+        return cls(tuple(FileHeader.from_json(f) for f in d["files"]),
+                   tuple(LayoutChannel.from_json(c) for c in d["channels"]),
+                   tuple(FileKind.from_json(k) for k in d["fileKinds"]),
+                   tuple(WellLayout.from_json(w) for w in d["wells"]), dict(d["partners"]), d["main"],
+                   tuple(Question.from_json(q) for q in d["questions"]), d["signature"])
+
+
+class OpenQuestions(Exception):
+    """The run cannot be planned until these questions are answered."""
+
+    def __init__(self, questions: "Sequence[Question]"):
+        self.questions = tuple(questions)
+        super().__init__(f"{len(self.questions)} question(s) need an answer: "
+                         + ", ".join(f"{q.q} {q.target or ''}".strip() for q in self.questions))
+
+
+class LayoutError(ValueError):
+    """Nothing to ask that could fix it: no channel to trace or to measure, or no readable file."""
+
+
+def _identity(c: ChannelHeader) -> "tuple[str, str]":
+    return c.name, config_suffix(c.config)
+
+
+def _kind_id(h: FileHeader) -> str:
+    return "+".join(sorted(c.name for c in h.channels))
+
+
+def _occurrences(headers: "Sequence[FileHeader]") -> "Iterator[tuple[FileHeader, ChannelHeader]]":
+    for h in headers:
+        if h.error is None:
+            for c in h.channels:
+                yield h, c
+
+
+def _occurrence_order(occurrence: "tuple[FileHeader, ChannelHeader]") -> "tuple":
+    h, c = occurrence
+    return c.name, config_suffix(c.config), h.path, c.index
+
+
+def _assign_keys(identities: "Sequence[tuple[str, str]]") -> "dict[tuple[str, str], str]":
+    """``channel_key`` of the name; collisions sorted by (name, config), all but the
+    first get ``_2``, ``_3``... A suffix never takes a key another channel has."""
+    ordered = sorted(set(identities))
+    keys: "dict[tuple[str, str], str]" = {}
+    taken: "set[str]" = set()
+    for ident in ordered:                       # the first of each name keeps the plain key
+        if channel_key(ident[0]) not in taken:
+            keys[ident] = channel_key(ident[0])
+            taken.add(keys[ident])
+    for ident in ordered:
+        if ident in keys:
+            continue
+        n = 2
+        while f"{channel_key(ident[0])}_{n}" in taken:
+            n += 1
+        keys[ident] = f"{channel_key(ident[0])}_{n}"
+        taken.add(keys[ident])
+    return keys
+
+
+def _rule_channels(headers: "Sequence[FileHeader]",
+                   ) -> "tuple[list[LayoutChannel], dict[tuple[str, str], str]]":
+    """Rules 1-2 for every channel of the folder, and the key of every identity.
+
+    Occurrences are put in one canonical order first; every "first" below means
+    first in that order, which is what keeps the result free of the file order.
+    The first occurrence that is not ``ok`` speaks for the channel, light and
+    excitation included, so a Q1 shows the recording that raised it.
+    """
+    occ = sorted(_occurrences(headers), key=_occurrence_order)
+    groups: "dict[tuple[str, str], list[tuple[FileHeader, ChannelHeader]]]" = {}
+    for h, c in occ:
+        groups.setdefault(_identity(c), []).append((h, c))
+    keys = _assign_keys(list(groups))
+    channels = []
+    for ident, found in groups.items():
+        verdicts = [classify_channel(c.name, c.config, c.light, c.excitation_nm) for _h, c in found]
+        first = next((i for i, (_r, why) in enumerate(verdicts) if why != "ok"), 0)
+        role, reason = verdicts[first]
+        rep = found[first][1]
+        channels.append(LayoutChannel(
+            key=keys[ident], name=ident[0], config=ident[1], wavelength=wavelength_nm(ident[0]),
+            excitation_nm=rep.excitation_nm, light=rep.light,
+            file_kinds=tuple(sorted({_kind_id(h) for h, _c in found})), role=role, reason=reason,
+            frames=max(h.frames for h, _c in found), positions=max(h.positions for h, _c in found),
+            bits=rep.bits))
+    channels.sort(key=lambda c: c.key)
+    return channels, keys
+
+
+def _file_kinds(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
+                ) -> "tuple[FileKind, ...]":
+    kinds: "dict[str, list[FileHeader]]" = {}
+    for h in files:
+        if h.error is None:
+            kinds.setdefault(_kind_id(h), []).append(h)
+    return tuple(FileKind(kid, tuple(sorted({keys[_identity(c)] for h in hs for c in h.channels})), len(hs))
+                 for kid, hs in sorted(kinds.items()))
+
+
+def _recording(files: "Sequence[FileHeader]", number: int = 1) -> Recording:
+    readable = [h for h in files if h.error is None]
+    times = [h.acquired_at for h in readable if h.acquired_at]
+    return Recording(number, tuple(sorted(h.path for h in files)), min(times) if times else None,
+                     max((h.positions for h in readable), default=0))
+
+
+def _recordings(well_id: str, files: "Sequence[FileHeader]",
+                ) -> "tuple[tuple[Recording, ...], str | None]":
+    """The recordings of one well, or one recording of all its files and a problem."""
+    bad = [h for h in files if h.error is not None]
+    if bad:
+        return (_recording(files),), "; ".join(f"file {h.path} could not be read: {h.error}" for h in bad)
+    kinds: "dict[str, list[FileHeader]]" = {}
+    for h in files:
+        kinds.setdefault(_kind_id(h), []).append(h)
+    counts = {kid: len(hs) for kid, hs in kinds.items()}
+    if len(set(counts.values())) > 1:
+        listed = ", ".join(f"{kid} x{n}" for kid, n in sorted(counts.items()))
+        return (_recording(files),), (f"well {well_id} cannot be assembled: its kinds of file "
+                                      f"occur unevenly ({listed})")
+    ranked = {kid: sorted(hs, key=lambda h: (h.acquired_at or "", h.path)) for kid, hs in kinds.items()}
+    recordings = []
+    for i in range(next(iter(counts.values()), 0)):
+        part = [hs[i] for hs in ranked.values()]
+        holders: "dict[tuple[str, str], list[str]]" = {}
+        for h in part:
+            for c in h.channels:
+                holders.setdefault(_identity(c), []).append(h.path)
+        twice = [f"channel {name} is in {len(paths)} files ({', '.join(sorted(paths))})"
+                 for (name, _cfg), paths in sorted(holders.items()) if len(set(paths)) > 1]
+        if twice:
+            return (_recording(files),), f"well {well_id} cannot be assembled: " + "; ".join(twice)
+        recordings.append(_recording(part, i + 1))
+    return tuple(recordings), None
+
+
+def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
+           ) -> "tuple[WellLayout, ...]":
+    """Every file, unreadable ones too, in the well its name gives, else its stem."""
+    by_well: "dict[str, list[FileHeader]]" = {}
+    for h in files:
+        by_well.setdefault(h.well_id or PurePosixPath(h.path).stem, []).append(h)
+    found = {}
+    for well_id in sorted(by_well):
+        recordings, problem = _recordings(well_id, by_well[well_id])
+        present = {keys[_identity(c)] for h in by_well[well_id] if h.error is None for c in h.channels}
+        found[well_id] = (recordings, problem, present)
+    everywhere = set().union(*(present for _r, problem, present in found.values() if problem is None))
+    return tuple(WellLayout(well_id, recordings, tuple(sorted(everywhere - present)), problem)
+                 for well_id, (recordings, problem, present) in found.items())
+
+
+@dataclass
+class _Decision:
+    roles: "dict[str, str | None]"          # a Choice, None = Q1 open
+    reasons: "dict[str, str]"
+    by: "dict[str, str]"
+    partners: "dict[str, str | None]"
+    main: "str | None"
+    q1: "list[Question]"
+    rest: "list[Question]"                  # Q2, Q3, Q5, Q6
+    applied: "list[Answer]"                 # answers to questions that are asked
+    invalid: "list[str]"                    # answers no option fits
+    duplicates: "dict[str, str]"
+    missing: "dict[str, str]"
+
+
+def _rule_partner(m: LayoutChannel, measure: "Sequence[LayoutChannel]",
+                  solutions: "Sequence[LayoutChannel]") -> "tuple[str | None, bool]":
+    """Rule 4: (the solution channel of ``m``, whether Q3 must ask instead)."""
+    # With no solution channel at all there is nothing to choose: the column stays empty.
+    if not solutions:
+        return None, False
+    same = [s for s in solutions if s.wavelength is not None and s.wavelength == m.wavelength]
+    if len(same) == 1:
+        return same[0].key, False
+    if (len(measure) == 1 and len(solutions) == 1
+            and m.wavelength is None and solutions[0].wavelength is None):
+        return solutions[0].key, False
+    return None, True
+
+
+def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
+            answers: "Mapping[tuple[str, str | None], Answer]") -> _Decision:
+    """Rules 3-4, the main channel and every question, after the answers given.
+
+    ``base`` holds rules 1-2 only. A Q1 answer sets a role; any other answer
+    counts only where its question is asked, and must then be one of its options.
+    """
+    by_key = {c.key: c for c in base}
+    roles: "dict[str, str | None]" = {}
+    reasons: "dict[str, str]" = {}
+    by: "dict[str, str]" = {}
+    applied: "list[Answer]" = []
+    invalid: "list[str]" = []
+    for c in base:
+        a = answers.get(("Q1", c.key))
+        if a is not None:
+            roles[c.key], reasons[c.key], by[c.key] = a.value, "ok", a.by
+            applied.append(a)
+        else:
+            roles[c.key], reasons[c.key], by[c.key] = c.role, c.reason, "rule"
+
+    # Rule 3: exactly one trace channel. Only a role the rules gave is reopened.
+    traces = [k for k, r in roles.items() if r == "trace"]
+    if len(traces) >= 2:
+        for k in traces:
+            if ("Q1", k) not in answers:
+                roles[k], reasons[k] = None, "two_trace"
+    elif not traces:
+        for k, r in roles.items():
+            if ("Q1", k) not in answers and r is not None:
+                roles[k], reasons[k] = None, "no_trace"
+
+    q1 = [Question("Q1", k, {"name": by_key[k].name, "config": by_key[k].config, "light": by_key[k].light,
+                             "excitationNm": by_key[k].excitation_nm, "reason": reasons[k]},
+                   Q1_OPTIONS, True)
+          for k in sorted(roles) if roles[k] is None]
+    measure = [by_key[k] for k in sorted(roles) if roles[k] == "measure"]
+    solutions = [by_key[k] for k in sorted(roles) if roles[k] == "solution"]
+    rest: "list[Question]" = []
+
+    partners: "dict[str, str | None]" = {}
+    asked_partners: "set[str]" = set()
+    for m in measure:
+        a = answers.get(("Q3", m.key))
+        if a is not None:
+            if a.value != "none" and a.value not in {s.key for s in solutions}:
+                invalid.append(f"Q3 {m.key}: {a.value!r} is not a solution channel")
+            partners[m.key] = None if a.value == "none" else a.value
+            applied.append(a)
+            continue
+        partners[m.key], ask = _rule_partner(m, measure, solutions)
+        if ask:
+            candidates = [s.key for s in solutions]
+            asked_partners.update(candidates)
+            rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
+
+    main = None
+    a = answers.get(("Q2", None))
+    if len(measure) >= 2 and a is not None:
+        if a.value not in {m.key for m in measure}:
+            invalid.append(f"Q2: {a.value!r} is not a measured channel")
+        main = a.value
+        applied.append(a)
+    elif len(measure) >= 2:
+        rest.append(Question("Q2", None, {"candidates": [m.key for m in measure], "previous": None,
+                                          "previousOn": None}, tuple(m.key for m in measure), True))
+    elif measure:
+        main = measure[0].key
+
+    # A well needs only the channels the run reads; an open role may still be read.
+    used = ({k for k, r in roles.items() if r in ("trace", "measure", None)}
+            | {p for p in partners.values() if p} | asked_partners)
+    duplicates: "dict[str, str]" = {}
+    missing: "dict[str, str]" = {}
+    every = answers.get(("Q5", "*"))
+    for w in wells:
+        if w.problem is not None:
+            continue
+        if len(w.recordings) > 1:
+            options = (*(str(r.recording) for r in w.recordings), "both")
+            a = answers.get(("Q5", w.well_id)) or every
+            if a is None:
+                rest.append(Question("Q5", w.well_id, {"recordings": [r.to_json() for r in w.recordings]},
+                                     options, True))
+            else:
+                if a.value not in options:
+                    invalid.append(f"Q5 {w.well_id}: {a.value!r} is not one of {', '.join(options)}")
+                duplicates[w.well_id] = a.value
+                if not any(x is a for x in applied):
+                    applied.append(a)
+        need = [k for k in w.missing if k in used]
+        if need:
+            trace_missing = any(roles[k] == "trace" for k in need)
+            options = ("skip",) if trace_missing else ("measure", "skip")
+            a = answers.get(("Q6", w.well_id))
+            if a is None:
+                rest.append(Question("Q6", w.well_id, {"missing": need, "traceMissing": trace_missing},
+                                     options, True))
+            else:
+                if a.value not in options:
+                    invalid.append(f"Q6 {w.well_id}: {a.value!r} is not one of {', '.join(options)}")
+                missing[w.well_id] = a.value
+                applied.append(a)
+
+    def order(q):
+        return q.q, q.target or ""
+
+    return _Decision(roles, reasons, by, partners, main, sorted(q1, key=order), sorted(rest, key=order),
+                     applied, invalid, duplicates, missing)
+
+
+def resolve(headers: "Sequence[FileHeader]") -> Layout:
+    """The folder as one layout. Pure: every order of ``headers``, and of the
+    channels inside each, gives an identical result, keys included."""
+    files = tuple(sorted((dataclasses.replace(h, channels=tuple(sorted(h.channels, key=lambda c: c.index)))
+                          for h in headers), key=lambda h: h.path))
+    # Handed the headers as given: it orders the occurrences itself.
+    base, keys = _rule_channels(headers)
+    wells = _wells(files, keys)
+    d = _decide(base, wells, {})
+    channels = tuple(dataclasses.replace(c, role=d.roles[c.key], reason=d.reasons[c.key]) for c in base)
+    lay = Layout(files, channels, _file_kinds(files, keys), wells, d.partners, d.main,
+                 tuple(d.q1 + d.rest), "")
+    return dataclasses.replace(lay, signature=layout_signature(lay))
+
+
+def layout_signature(layout: Layout) -> str:
+    """What makes two folders "the same layout": configurations, wavelengths, file
+    kinds, time series and positions. Names, order and wells do not count."""
+    config_of = {c.key: c.config for c in layout.channels}
+    kinds = {k.id: k for k in layout.file_kinds}
+    items = sorted({("+".join(sorted(config_of[k] for k in kinds[kid].channels)), ch.config,
+                     ch.wavelength or 0, ch.frames > 1)
+                    for ch in layout.channels for kid in ch.file_kinds})
+    payload = {"v": 1, "items": [list(i) for i in items],
+               "multiPosition": any(f.positions > 1 for f in layout.files)}
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return "v1:" + hashlib.sha256(text.encode("ascii")).hexdigest()
