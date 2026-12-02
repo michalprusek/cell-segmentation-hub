@@ -704,14 +704,22 @@ def _check_same_positions(reference: "tuple[str, nd2.ND2File]",
 
 def _frame_times_s(f: "nd2.ND2File", n_pos: int, n_t: int,
                    ) -> "list[tuple[float | None, ...]]":
-    """Seconds from each position's first frame to each of its frames."""
+    """Seconds from each position's first frame to each of its frames.
+
+    The frame of (position, time point) is looked up through the file's own
+    loop order. Assuming position-outer read the NEXT POSITION's clock in a
+    time-outer file: a real recording with ``NETimeLoop`` outer and
+    ``XYPosLoop`` inner gave 0 / 2.376 / 4.804 s for position 0, where the
+    truth is 0 / 16.939 / 37.624 s. A file whose loops do not account for
+    every frame gets blank times rather than guessed ones.
+    """
     try:
-        if f.attributes.sequenceCount != n_pos * n_t:
+        seq = {(li.get("P", 0), li.get("T", 0)): i for i, li in enumerate(f.loop_indices)}
+        if len(seq) != n_pos * n_t:
             raise ValueError("unexpected frame count")
-        days = [f.frame_metadata(i).channels[0].time.absoluteJulianDayNumber
-                for i in range(n_pos * n_t)]
-        return [tuple(round((days[p * n_t + t] - days[p * n_t]) * 86400.0, 3)
-                      for t in range(n_t)) for p in range(n_pos)]
+        day = {i: f.frame_metadata(i).channels[0].time.absoluteJulianDayNumber for i in seq.values()}
+        return [tuple(round((day[seq[p, t]] - day[seq[p, 0]]) * 86400.0, 3) for t in range(n_t))
+                for p in range(n_pos)]
     except Exception:  # noqa: BLE001 - optional metadata
         return [tuple([None] * n_t) for _ in range(n_pos)]
 

@@ -53,12 +53,18 @@ class FakeND2:
     """Enough of ``nd2.ND2File`` for the reader, with real axis semantics."""
 
     def __init__(self, channels, *, base, positions=4, frames=1, size=6,
-                 stage=FIELDS, extra_axis=None):
+                 stage=FIELDS, extra_axis=None, time_outer=False,
+                 loop_indices=None):
         self.channel_names = list(channels)
-        self._stage = list(stage)[:positions]
+        # None: the file has no stage loop at all.
+        self._stage = None if stage is None else list(stage)[:positions]
         self._positions, self._frames = positions, frames
-        self._axes = (["P"] + (["T"] if frames > 1 else [])
-                      + (["C"] if len(channels) > 1 else [])
+        # Time-outer: every position at t, then every position at t + 1.
+        self._time_outer = time_outer and frames > 1
+        self._loop_indices = loop_indices
+        loops = (["T", "P"] if self._time_outer
+                 else ["P"] + (["T"] if frames > 1 else []))
+        self._axes = (loops + (["C"] if len(channels) > 1 else [])
                       + ([extra_axis] if extra_axis else []) + ["Y", "X"])
         shape = {"P": positions, "T": frames, "C": len(channels),
                  "Y": size, "X": size, extra_axis: 3}
@@ -93,6 +99,8 @@ class FakeND2:
 
     @property
     def experiment(self):
+        if self._stage is None:
+            return []
         points = [types.SimpleNamespace(
             stagePositionUm=types.SimpleNamespace(x=x, y=y))
             for x, y in self._stage]
@@ -105,10 +113,28 @@ class FakeND2:
         return types.SimpleNamespace(
             sequenceCount=self._positions * self._frames)
 
+    @property
+    def loop_indices(self):
+        """``(P, T)`` of each frame in sequence order, keyed as nd2 keys them."""
+        if self._loop_indices is not None:
+            return self._loop_indices
+        if self._time_outer:
+            return tuple({"T": t, "P": p} for t in range(self._frames)
+                         for p in range(self._positions))
+        if self._frames > 1:
+            return tuple({"P": p, "T": t} for p in range(self._positions)
+                         for t in range(self._frames))
+        return tuple({"P": p} for p in range(self._positions))
+
     def frame_metadata(self, index):
-        # 0.2 s between the frames of a position, 4 s between positions.
-        position, frame = divmod(index, self._frames)
-        seconds = 4.0 * position + 0.2 * frame
+        if self._time_outer:
+            # 10 s between time points, 0.5 s between the positions of one.
+            frame, position = divmod(index, self._positions)
+            seconds = 10.0 * frame + 0.5 * position
+        else:
+            # 0.2 s between the frames of a position, 4 s between positions.
+            position, frame = divmod(index, self._frames)
+            seconds = 4.0 * position + 0.2 * frame
         return types.SimpleNamespace(channels=[types.SimpleNamespace(
             time=types.SimpleNamespace(
                 absoluteJulianDayNumber=2461180.0 + seconds / 86400.0))])
@@ -282,6 +308,20 @@ def test_every_tirf_frame_of_a_position_is_handed_on_in_order(folder):
         # `tirf` - what the diagnostics see - is frame 0, not a blend.
         assert np.array_equal(p.tirf, p.tirf_frames[0])
         assert p.tirf_times_s == (0.0, 0.2, 0.4, 0.6, 0.8)
+
+
+def test_frame_times_follow_the_files_own_loop_order(folder):
+    """Time-outer: every position at t, then t+1. The old arithmetic read the NEXT POSITION's
+    clock as frame 1 (real T19 P7 file: 2.376 s instead of 16.939 s)."""
+    (well,) = group_wells(_split_well(folder, tirf={"time_outer": True}))
+    for p in iter_positions(well):
+        assert p.tirf_times_s == (0.0, 10.0, 20.0, 30.0, 40.0)
+        assert [int(f.flat[0]) for f in p.tirf_frames] == [_value(2000, p.position, t) for t in range(5)]
+
+
+def test_without_loop_indices_the_times_are_blank_not_guessed(folder):
+    (well,) = group_wells(_split_well(folder, tirf={"loop_indices": ()}))
+    assert next(iter_positions(well)).tirf_times_s == (None,) * 5
 
 
 def test_a_single_tirf_frame_is_one_frame_and_no_stack(folder):
