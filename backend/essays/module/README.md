@@ -413,6 +413,11 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     73 real headers (152 channels) this gives 29 trace and 94 measure
     channels, leaves 27 unknown and finds 2 conflicts: both a `TIRF 488 AD`
     recorded on the IRM path, which the channel name alone measured as TIRF.
+  * **A channel recorded without an optical configuration** counts as the
+    channel of the same name that has one, when the folder holds exactly one
+    such channel (1 of the 152 real channels has none: an IRM of the same
+    session as an IRM that has one). With two configured channels of that
+    name it stays a channel of its own.
   * **Exactly one channel is traced**; two, or none, leave the roles open.
   * **Every measure channel is measured**, each into its own table, with the
     solution channel of the **same wavelength** as its partner (or the only

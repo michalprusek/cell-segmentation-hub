@@ -61,6 +61,10 @@ measured and a second one was lost.
   whose name states no role, and the 2 channels called `TIRF 488 AD` that were
   recorded on the IRM light path, which the channel name alone would have
   measured as TIRF.
+- **A channel recorded without an optical configuration** counts as the
+  channel of the same name that has one, when the folder holds exactly one
+  such channel. NIS left the configuration out of 1 of the 152 real channels:
+  an IRM recorded in the same session as an IRM that carries it.
 - **Exactly one channel is traced.** Two IRM channels, or none, leave the
   roles open.
 - **A channel without a role stops the run** before anything is measured or
