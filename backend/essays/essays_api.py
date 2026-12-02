@@ -13,6 +13,7 @@ the backend reaches it over the docker network.
 from __future__ import annotations
 
 import collections
+import importlib.util
 import json
 import os
 import queue
@@ -24,7 +25,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, Sequence
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -125,6 +126,30 @@ _DEVICE_LINE = re.compile(r"\[info\]\s+device=(\S+)")
 _DONE_LINE = re.compile(
     r"\[done\]\s+(\d+)\s+positions?,\s+(\d+)\s+microtubules?,\s+(\d+)\s+failures?")
 _DIAG_LINE = re.compile(r"\[(warn|error)\]")
+# What a run tells the card besides its numbers, such as a recorded channel
+# nobody measured. One JSON object per line, ASCII-escaped by the module.
+_NOTICE_LINE = re.compile(r"^\[notice\] (\{.*\})\s*$")
+
+
+def _load_notices():
+    """The module's notices.py, loaded by path: the one copy of the codes.
+
+    This process never imports the module's package (evaluate.py runs as a
+    subprocess), and that file imports only the standard library. MODULE_DIR
+    comes first because it holds the evaluate.py whose lines are parsed here;
+    the second path is the repository layout, where the tests run.
+    """
+    for path in (MODULE_DIR / "mt_pipeline" / "notices.py",
+                 Path(__file__).resolve().parent / "module" / "mt_pipeline" / "notices.py"):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("essays_notices", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError(f"notices.py found neither under {MODULE_DIR} nor beside {__file__}")
+
+
+_NOTICES = _load_notices()
 # Unmatched output is kept in a bounded tail so a traceback can reach the user
 # instead of only `evaluate.py exited with code 1`.
 _OUTPUT_TAIL_LINES = 100
@@ -344,6 +369,101 @@ def _exit_error(code: int, tail: "collections.deque[str]") -> str:
     return f"{msg}. Last output:\n" + "\n".join(tail) if tail else msg
 
 
+def _parse_notice(payload: str) -> dict | None:
+    """The notice as status.json stores it, or None for anything that is not one."""
+    try:
+        return _NOTICES.Notice.from_json(json.loads(payload)).to_json()
+    except Exception:  # noqa: BLE001 - a bad line is reported by the caller, never fatal
+        return None
+
+
+# Beside status.json in the job folder. While it exists the backend's retention
+# sweep never deletes the job's input/, because a channel recorded there was not
+# measured (or the run stopped to ask how to read the folder), and the raw files
+# are the only way to measure it later.
+KEEP_FILE = "KEEP_INPUT.json"
+
+
+class KeepAction(NamedTuple):
+    """What the end of a run does to KEEP_FILE."""
+
+    action: Literal["write", "delete", "leave"]
+    reason: Literal["unmeasured_channel", "layout_question"] | None = None
+    channels: tuple[str, ...] = ()
+
+
+def _keep_path(out_dir: str) -> Path:
+    return Path(out_dir).parent / KEEP_FILE
+
+
+def _keep_exists(out_dir: str) -> bool:
+    """Whether the marker is there. One that cannot be checked counts as there,
+    the same rule the backend's sweep follows."""
+    try:
+        return _keep_path(out_dir).exists()
+    except OSError:
+        return True
+
+
+def _keep_action(notices: Sequence[dict], code: int) -> KeepAction:
+    unmeasured = [n for n in notices if n["code"] == "unmeasured"]
+    if unmeasured:
+        names = (n["params"].get("channel") for n in unmeasured)
+        return KeepAction("write", "unmeasured_channel",
+                          tuple(dict.fromkeys(str(c) for c in names if c not in (None, ""))))
+    if code == 3:
+        return KeepAction("write", "layout_question")
+    if code == 0:
+        return KeepAction("delete")
+    # A crash or an operator error proves nothing about the channels, so the
+    # marker of an earlier run stands. Deleting it here would let a rerun that
+    # died at model load expire the input of a channel still unmeasured.
+    return KeepAction("leave")
+
+
+def _apply_keep(out_dir: str, action: KeepAction) -> bool:
+    """Write or delete the marker atomically; True when it exists afterwards."""
+    path = _keep_path(out_dir)
+    try:
+        if action.action == "write":
+            tmp = path.with_name(KEEP_FILE + ".tmp")
+            tmp.write_text(json.dumps({
+                "version": 1, "reason": action.reason, "channels": list(action.channels),
+                "writtenAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
+            os.replace(tmp, path)
+        elif action.action == "delete":
+            path.unlink(missing_ok=True)
+    except OSError as e:
+        # The job itself is fine; what is at risk is the input's retention.
+        print(f"[essays] WARN: cannot {action.action} {path}: {e}; the retention "
+              "sweep decides by this file alone", file=sys.stderr, flush=True)
+    return _keep_exists(out_dir)
+
+
+def _terminal_fields(job_id: str, code: int, n_fail: int | None,
+                     tail: "collections.deque[str]") -> dict:
+    """The terminal status of a finished subprocess. Notices never change it:
+    an unmeasured channel is not a missing well."""
+    if code != 0:
+        return {"state": "failed", "error": _exit_error(code, tail)}
+    if n_fail:
+        # Exit 0 with failures counted is a PARTIAL result. Deliberately
+        # still `completed`: the run did finish and the zip is useful — one
+        # bad well out of 180 must not withhold the other 179. But it is not
+        # a clean success either, so the count travels in `error` and the UI
+        # renders it as a warning on a completed run. Withholding the results
+        # would be wrong in one direction; saying nothing was wrong in the
+        # other.
+        print(f"[essays] job {job_id}: module reported {n_fail} "
+              "well/position failure(s) — results are incomplete",
+              file=sys.stderr, flush=True)
+        return {"state": "completed", "progress": 100, "failures": n_fail,
+                "error": f"{n_fail} well/position failure(s) — these wells are "
+                         "missing from results.csv. failures.csv in the download "
+                         "names each one and why it failed."}
+    return {"state": "completed", "progress": 100, "failures": 0, "error": None}
+
+
 def _run_job(req: ProcessRequest) -> None:
     job_id, out_dir = req.jobId, req.outDir
     # Everything runs inside the try so ANY failure (a bad input dir, an mkdir on
@@ -353,7 +473,8 @@ def _run_job(req: ProcessRequest) -> None:
     try:
         if not Path(req.inputDir).is_dir():
             _set_status(job_id, out_dir, state="failed",
-                        error=f"input directory not found: {req.inputDir}")
+                        error=f"input directory not found: {req.inputDir}",
+                        keepInput=_keep_exists(out_dir))
             return
 
         device, cpu_reason = _await_gpu(job_id, out_dir)
@@ -364,6 +485,9 @@ def _run_job(req: ProcessRequest) -> None:
                     error=None)
 
         env = dict(os.environ)
+        # The module prints channel names as recorded (µ, ü); say how, rather
+        # than leave it to the container's locale.
+        env["PYTHONIOENCODING"] = "utf-8"
         if device == "cuda":
             env["ESSAYS_APPLY_GPU_CAP"] = "1"
             env["ESSAYS_GPU_MEM_FRACTION"] = GPU_MEM_FRACTION
@@ -374,14 +498,32 @@ def _run_job(req: ProcessRequest) -> None:
 
         wells_total = 0
         n_fail: int | None = None
+        notices: list[dict] = []
         tail: "collections.deque[str]" = collections.deque(
             maxlen=_OUTPUT_TAIL_LINES)
+        # Undecodable bytes are replaced: one of them (a file name, a library's
+        # message) must not end the loop below, which is what reads the run's
+        # notices and its failure count.
         proc = subprocess.Popen(
             _build_cmd(req, device), cwd=str(MODULE_DIR), env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", bufsize=1,
         )
         assert proc.stdout is not None
         for line in proc.stdout:
+            if line.startswith("[notice]"):
+                # Never echoed to the tail when it parses; dropped with a
+                # [warn] when it does not, and never fatal either way.
+                m = _NOTICE_LINE.match(line)
+                notice = _parse_notice(m.group(1)) if m else None
+                if notice is None:
+                    bad = f"[warn] unreadable notice: {line.rstrip()}"
+                    tail.append(bad)
+                    print(f"[essays] job {job_id}: {bad}", file=sys.stderr, flush=True)
+                else:
+                    notices.append(notice)
+                    _set_status(job_id, out_dir, notices=list(notices))
+                continue
             m = _DEVICE_LINE.search(line)
             if m and m.group(1) != device:
                 print(f"[essays] job {job_id}: module downgraded device "
@@ -428,34 +570,17 @@ def _run_job(req: ProcessRequest) -> None:
                 print(f"[essays] job {job_id}: {line.rstrip()}",
                       file=sys.stderr, flush=True)
         code = proc.wait()
-        if code != 0:
-            _set_status(job_id, out_dir, state="failed",
-                        error=_exit_error(code, tail))
-        elif n_fail:
-            # Exit 0 with failures counted is a PARTIAL result. Deliberately
-            # still `completed`: the run did finish and the zip is useful — one
-            # bad well out of 180 must not withhold the other 179. But it is not
-            # a clean success either, so the count travels in `error` and the UI
-            # renders it as a warning on a completed run. Withholding the results
-            # would be wrong in one direction; saying nothing was wrong in the
-            # other.
-            print(f"[essays] job {job_id}: module reported {n_fail} "
-                  "well/position failure(s) — results are incomplete",
-                  file=sys.stderr, flush=True)
-            _set_status(
-                job_id, out_dir, state="completed", progress=100,
-                failures=n_fail,
-                error=f"{n_fail} well/position failure(s) — these wells are "
-                      "missing from results.csv. failures.csv in the download "
-                      "names each one and why it failed.")
-        else:
-            _set_status(job_id, out_dir, state="completed", progress=100,
-                        failures=0, error=None)
+        # The marker first: the backend acts on a terminal state as soon as it
+        # reads one, and must find the marker already there.
+        keep = _apply_keep(out_dir, _keep_action(notices, code))
+        _set_status(job_id, out_dir, **_terminal_fields(job_id, code, n_fail, tail), notices=list(notices), keepInput=keep)
     except Exception as e:  # noqa: BLE001 — surface any failure to the backend
         # repr, not str: str(KeyError()) and str(RuntimeError()) are empty, which
-        # would put a failed job in the UI with no reason at all.
+        # would put a failed job in the UI with no reason at all. The marker is
+        # left as it is: a crash proves nothing about the channels.
         traceback.print_exc()
-        _set_status(job_id, out_dir, state="failed", error=repr(e))
+        _set_status(job_id, out_dir, state="failed", error=repr(e),
+                    keepInput=_keep_exists(out_dir))
 
 
 def _worker() -> None:
@@ -472,7 +597,8 @@ def _worker() -> None:
                   file=sys.stderr, flush=True)
             try:
                 _set_status(req.jobId, req.outDir, state="failed",
-                            error=f"worker error: {e}")
+                            error=f"worker error: {e}",
+                            keepInput=_keep_exists(req.outDir))
             except Exception:
                 # Best-effort: we are already inside the handler for the failure
                 # this status write was meant to record, and the original error
@@ -525,7 +651,11 @@ def process(req: ProcessRequest) -> dict:
         "inputDir": _confined(req.inputDir, "inputDir"),
         "outDir": _confined(req.outDir, "outDir"),
     })
-    _set_status(req.jobId, req.outDir, state="queued", progress=0, error=None)
+    # _set_status merges into the job's last state, so everything a run reports
+    # about itself is cleared here; otherwise a rerun shows the previous run's
+    # notices and marker until it finishes.
+    _set_status(req.jobId, req.outDir, state="queued", progress=0, error=None,
+                failures=0, notices=[], questions=[], readouts=[], planMismatch=[], keepInput=False)
     _work.put(req)
     return {"jobId": req.jobId, "state": "queued", "queuePosition": _work.qsize()}
 
