@@ -936,11 +936,18 @@ export class EssaysService {
   }
 
   /**
-   * Delete a finished job: its folder, its result zip and its row. A job the
-   * worker may still hold (queued or running) is refused. The worker has no
-   * cancel, and every status line it writes creates the folder again, so a
+   * Delete a finished job: its row, then its folder and its result zip. A job
+   * the worker may still hold (queued or running) is refused. The worker has
+   * no cancel, and every status line it writes creates the folder again, so a
    * delete then left status.json, overlays and KEEP_INPUT.json in a folder no
    * row owned, which the sweep never visits.
+   *
+   * The row goes first, by a compare-and-set on its status (CLAUDE.md failure
+   * pattern 24). Checking the status and then acting let a rerun from another
+   * tab pass its own compare-and-set in between and post /process; the delete
+   * then removed the row and the folder the worker went on to write into.
+   * Once the row is gone no rerun can claim the folder, so the disk is safe to
+   * clear.
    */
   async deleteJob(
     userId: string,
@@ -950,8 +957,19 @@ export class EssaysService {
     if (!job) {
       return { ok: false, reason: 'not_found' };
     }
-    if (job.status === 'queued' || job.status === 'running') {
-      return { ok: false, reason: 'in_flight' };
+    const cas = await prisma.essayJob.deleteMany({
+      where: {
+        id: job.id,
+        userId: job.userId,
+        status: { in: ['completed', 'failed'] },
+      },
+    });
+    if (cas.count === 0) {
+      // Queued or running now, or deleted by another request since the read.
+      const now = await prisma.essayJob.findFirst({
+        where: { id: jobId, userId },
+      });
+      return { ok: false, reason: now ? 'in_flight' : 'not_found' };
     }
     // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
     // user deleting the run is what removes them. Addressed from the row, for
@@ -970,7 +988,6 @@ export class EssaysService {
         await fs.rm(zp, { force: true }).catch(() => {});
       }
     }
-    await prisma.essayJob.delete({ where: { id: jobId } });
     return { ok: true };
   }
 

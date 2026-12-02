@@ -12,6 +12,7 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
+  afterEach,
   vi,
 } from 'vitest';
 import {
@@ -40,6 +41,7 @@ const { prisma, http } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
+      deleteMany: vi.fn(),
       delete: vi.fn(),
     },
   },
@@ -580,40 +582,136 @@ describe('sweepExpiredInputs', () => {
 });
 
 describe('deleteJob', () => {
+  type Row = Omit<ReturnType<typeof row>, 'resultZipKey'> & {
+    resultZipKey: string | null;
+  };
+  // The essay_jobs table as Postgres holds it. findFirst, updateMany and
+  // deleteMany read and write it, and their where clauses are evaluated
+  // against it rather than answered by the test, so an interleaving is a
+  // change to this array between two calls.
+  let table: Row[] = [];
+  type Where = { id: string; userId: string; status?: { in: string[] } };
+  const matches = (r: Row, w: Where) =>
+    r.id === w.id && r.userId === w.userId && (!w.status || w.status.in.includes(r.status));
+
+  // No suite before this one gives these three an implementation; the ones
+  // after it must not inherit the table's.
+  afterEach(() => {
+    prisma.essayJob.updateMany.mockReset();
+    prisma.essayJob.deleteMany.mockReset();
+    prisma.essayJob.delete.mockReset();
+  });
+
+  beforeEach(() => {
+    table = [];
+    // A delete by id alone is part of the table too, so a version that reads,
+    // checks and then deletes is judged by what it leaves on disk.
+    prisma.essayJob.delete.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      const r = table.find((x) => x.id === where.id);
+      if (!r) throw new Error('P2025: record to delete does not exist');
+      table = table.filter((x) => x !== r);
+      return r;
+    });
+    prisma.essayJob.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
+      const r = table.find((x) => matches(x, where));
+      return r ? { ...r } : null;
+    });
+    prisma.essayJob.updateMany.mockImplementation(
+      async ({ where, data }: { where: Where; data: Partial<Row> }) => {
+        const hit = table.filter((r) => matches(r, where));
+        hit.forEach((r) => Object.assign(r, data));
+        return { count: hit.length };
+      }
+    );
+    prisma.essayJob.deleteMany.mockImplementation(async ({ where }: { where: Where }) => {
+      const before = table.length;
+      table = table.filter((r) => !matches(r, where));
+      return { count: before - table.length };
+    });
+  });
+
   it.each(['queued', 'running'])(
     'refuses a %s run: the worker would write its folder back with no row to own it',
     async (status) => {
       const id = `f-${status}`;
       const dir = await makeJob(id, {});
-      prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status });
+      table = [{ ...row(id), status }];
       expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
         ok: false,
         reason: 'in_flight',
       });
       expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
-      expect(prisma.essayJob.delete).not.toHaveBeenCalled();
+      expect(table).toHaveLength(1);
     }
   );
+
+  it('a rerun re-queueing the run between the read and the delete keeps its row and its folder', async () => {
+    // Two tabs: Delete reads the finished run, then the other tab's rerun
+    // passes its own compare-and-set and posts /process before Delete acts.
+    // Deleting by the stale read removed the row and the folder the worker
+    // was about to write status.json into, and no row ever owned that folder
+    // again (CLAUDE.md failure pattern 24).
+    const id = 'cas1';
+    const dir = await makeJob(id, { results: true });
+    const zip = join(ROOT, 'essays-results', `${id}.zip`);
+    await mkdir(dirname(zip), { recursive: true });
+    await writeFile(zip, 'the earlier run');
+    table = [{ ...row(id), status: 'completed', resultZipKey: `essays-results/${id}.zip` }];
+    const service = mod.EssaysService.getInstance();
+    http.post.mockResolvedValueOnce({ data: { jobId: id, state: 'queued', queuePosition: 0 } });
+    const read = prisma.essayJob.findFirst.getMockImplementation()!;
+    prisma.essayJob.findFirst.mockImplementationOnce(async (a: { where: Where }) => {
+      const seen = await read(a);
+      await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+      return seen;
+    });
+
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: false, reason: 'in_flight' });
+    expect(table).toEqual([expect.objectContaining({ id, status: 'queued' })]);
+    expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+    expect(existsSync(join(dir, 'output'))).toBe(true);
+    expect(existsSync(zip)).toBe(true);
+  });
+
+  it('a delete that another delete beat answers not found and leaves the disk to it', async () => {
+    const id = 'cas2';
+    const dir = await makeJob(id, { results: true });
+    table = [{ ...row(id), status: 'completed' }];
+    const read = prisma.essayJob.findFirst.getMockImplementation()!;
+    prisma.essayJob.findFirst.mockImplementationOnce(async (a: { where: Where }) => {
+      const seen = await read(a);
+      table = []; // the other tab's delete lands here
+      return seen;
+    });
+    expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+  });
 
   it('removes the result zip by job id, also when a rerun detached it', async () => {
     // A rerun clears resultZipKey before it runs; one that then fails leaves
     // the earlier zip on disk with no row pointing at it, and storage GC never
     // enters essays-results.
     const id = 'z1';
-    await makeJob(id, { results: true });
+    const dir = await makeJob(id, { results: true });
     const zip = join(ROOT, 'essays-results', `${id}.zip`);
     await mkdir(dirname(zip), { recursive: true });
     await writeFile(zip, 'the earlier run');
-    prisma.essayJob.findFirst.mockResolvedValue({
-      ...row(id),
-      status: 'failed',
-      resultZipKey: null,
+    table = [{ ...row(id), status: 'failed', resultZipKey: null }];
+    // The row goes first: until it is gone a rerun can still claim the folder.
+    let onDiskWhenRowWent: boolean[] = [];
+    const del = prisma.essayJob.deleteMany.getMockImplementation()!;
+    prisma.essayJob.deleteMany.mockImplementationOnce(async (a: { where: Where }) => {
+      onDiskWhenRowWent = [existsSync(join(dir, 'input', 'a.nd2')), existsSync(zip)];
+      return del(a);
     });
-    prisma.essayJob.delete.mockResolvedValue({});
-    await mod.EssaysService.getInstance().deleteJob('u1', id);
+    expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({ ok: true });
+    expect(onDiskWhenRowWent).toEqual([true, true]);
+    expect(table).toEqual([]);
     expect(existsSync(zip)).toBe(false);
     expect(existsSync(jobDir(id))).toBe(false);
-    expect(prisma.essayJob.delete).toHaveBeenCalledWith({ where: { id } });
   });
 });
 
