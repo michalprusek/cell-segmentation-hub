@@ -570,8 +570,8 @@ core normally is free.
 
 ## 12. FAQ
 
-**Do I need a HuggingFace account or token?** No. The weights are
-self-contained; the backbone is rebuilt offline from the bundled config.
+**Do I need a HuggingFace account or token?** No. The V16 checkpoint is a
+complete state_dict; nothing is fetched.
 
 **Does it need a GPU?** No, but a GPU is ~10× faster. CPU works fine for a few
 wells or an overnight batch.
@@ -617,11 +617,11 @@ mt_pipeline/                # measurement layer
   measure.py                #   MT band / background ring masks + intensity stats
   report.py                 #   results.csv, failures.csv, focus_qc.csv, overlays,
                             #   annotation JSON
+  notices.py                #   notice codes and the `[notice]` line the worker parses
 focus_qc/                   # out-of-focus detection (pure NumPy/SciPy, no weights,
                             #   no GPU, no network). Vendored 2026-08-31; see its
                             #   own README for the method and its limits
 _mt_package.py              # locates the shared model package + the checkpoint
-config/dinov3_vitl16/       # bundled backbone config (enables offline, token-free)
 infer.py                    # single-frame segmentation CLI (diagnostic)
 tests/                      # channel-role + checkpoint-portability tests
 docs/                       # README images

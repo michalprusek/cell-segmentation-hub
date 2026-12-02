@@ -388,11 +388,12 @@ job's `input/` while it exists. At the end of every run the worker decides it
 **before** the terminal `status.json` write, so the backend never reads a
 finished state before the marker is settled:
 
-| Run ended with                                                         | Marker                                                                                                 |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| any `unmeasured` notice                                                | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename) |
-| exit 0, no failed well, no `unmeasured` notice                         | deleted                                                                                                |
-| exit 1 or 2, a partial run, a missing input folder, a worker exception | left as it was: none of these proves the channels were measured                                        |
+| Run ended with                                                                                                      | Marker                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| any `unmeasured` notice                                                                                             | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename) |
+| exit 3, no `unmeasured` notice: the run stopped to ask how to read the folder (no `evaluate.py` path exits 3 today) | written: `{"version":1,"reason":"layout_question","channels":[],"writtenAt":"…Z"}`                     |
+| exit 0, no failed well, no `unmeasured` notice                                                                      | deleted                                                                                                |
+| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception                | left as it was: none of these proves the channels were measured                                        |
 
 `status.json` carries `keepInput` (whether the marker exists afterwards) and
 `notices`. `POST /process` resets `notices`, `questions`, `readouts`,
