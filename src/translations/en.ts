@@ -3373,6 +3373,7 @@ export default {
       redetectTitle: 'Replace the trajectories with a new automatic detection?',
       redetectBody:
         'Every trajectory on this kymograph is replaced. You can undo this with Ctrl+Z.',
+      redetecting: 'Detecting…',
       detection: 'Detection',
       minIntensityRedetect: 'Applies when you Re-detect.',
       tools: 'Trajectory tools',

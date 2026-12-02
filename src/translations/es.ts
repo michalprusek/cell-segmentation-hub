@@ -3361,6 +3361,7 @@ export default {
         '¿Reemplazar las trayectorias por una nueva detección automática?',
       redetectBody:
         'Se reemplazan todas las trayectorias de este kimógrafo. Puede deshacerlo con Ctrl+Z.',
+      redetecting: 'Detectando…',
       detection: 'Detección',
       minIntensityRedetect: 'Se aplica al volver a detectar.',
       tools: 'Herramientas de trayectoria',

@@ -747,12 +747,17 @@ export default function KymographEditor() {
   // ---- Re-detect ----
   // No set mutation: nothing is stored until Save. It is the only place where
   // Min. intensity applies. Its answer belongs to the working set it was
-  // asked for, so another one, or leaving the page, aborts it.
+  // asked for, so another one, or leaving the page, aborts it. It can take
+  // seconds to minutes (one KymoButler run behind the ML's single slot), and
+  // its answer replaces every trajectory: meanwhile the header says that it
+  // is running, and the trajectories cannot be edited.
   const redetectRef = useRef<AbortController | null>(null);
+  const [redetecting, setRedetecting] = useState(false);
   useEffect(
     () => () => {
       redetectRef.current?.abort();
       redetectRef.current = null;
+      setRedetecting(false);
     },
     [token]
   );
@@ -761,10 +766,12 @@ export default function KymographEditor() {
     redetectRef.current?.abort();
     const controller = new AbortController();
     redetectRef.current = controller;
+    setRedetecting(true);
     redetect(controller.signal).then(
       res => {
         if (controller.signal.aborted) return;
         redetectRef.current = null;
+        setRedetecting(false);
         replaceAll({
           trajectories: res.trajectories.map(({ id, source, points }) => ({
             id,
@@ -778,6 +785,7 @@ export default function KymographEditor() {
       error => {
         if (controller.signal.aborted) return;
         redetectRef.current = null;
+        setRedetecting(false);
         logger.error('Kymograph re-detection failed', error);
         toast.error(String(t('editor.kymograph.velocityFailed')));
       }
@@ -862,17 +870,21 @@ export default function KymographEditor() {
     helpOpen ||
     headerConfirmOpen ||
     listConfirmOpen;
+  // A re-detection on its way replaces what would be edited.
+  const editable = !redetecting;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => setTool('select'),
     toolDraw: () => setTool('draw'),
     toolSplit: () => setTool('split'),
     toolMerge: () => setTool('merge'),
-    deleteTrajectory: () => {
-      const id = editor.state.selectedId;
-      if (id !== null) apply({ type: 'deleteTrajectory', id });
-    },
-    undo,
-    redo,
+    deleteTrajectory: editable
+      ? () => {
+          const id = editor.state.selectedId;
+          if (id !== null) apply({ type: 'deleteTrajectory', id });
+        }
+      : undefined,
+    undo: editable ? undo : undefined,
+    redo: editable ? redo : undefined,
     save: () => void mutations.requestSave(),
     prevTrack: prev
       ? () => request({ kind: 'track', trackId: prev.trackId })
@@ -880,7 +892,7 @@ export default function KymographEditor() {
     nextTrack: next
       ? () => request({ kind: 'track', trackId: next.trackId })
       : undefined,
-    finishDraft,
+    finishDraft: editable ? finishDraft : undefined,
     cancel: () => {
       cancelDraft();
       setMergeFrom(null);
@@ -1016,7 +1028,7 @@ export default function KymographEditor() {
               toKymo={api.toKymo}
               netById={netById}
               tool={editor.state.tool}
-              editable={!editor.state.readOnly}
+              editable={!editor.state.readOnly && editable}
               selectedId={editor.state.selectedId}
               hoveredId={hoveredId}
               draft={editor.state.draft}
@@ -1051,8 +1063,8 @@ export default function KymographEditor() {
         minIntensity={minIntensityField}
         tool={editor.state.tool}
         onToolChange={setTool}
-        canUndo={isLoaded && editor.canUndo}
-        canRedo={isLoaded && editor.canRedo}
+        canUndo={isLoaded && editable && editor.canUndo}
+        canRedo={isLoaded && editable && editor.canRedo}
         onUndo={undo}
         onRedo={redo}
         saveState={saveState}
@@ -1062,6 +1074,7 @@ export default function KymographEditor() {
         onRevert={onRevert}
         canRedetect={isLoaded && target?.kind === 'track'}
         onRedetect={onRedetect}
+        redetecting={redetecting}
         onConfirmOpenChange={setHeaderConfirmOpen}
         onBackToProject={() =>
           request({

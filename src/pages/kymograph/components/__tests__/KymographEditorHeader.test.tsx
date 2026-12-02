@@ -273,6 +273,21 @@ describe('KymographEditorHeader', () => {
     expect(button('Re-detect')).toBeDisabled();
   });
 
+  it('while a re-detection runs, its button says so and is disabled', () => {
+    const { rerender } = render(
+      <KymographEditorHeader {...props({ redetecting: true })} />
+    );
+    const busy = button('Detecting…');
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('button', { name: 'Re-detect' })).toBeNull();
+    noBraces();
+
+    rerender(<KymographEditorHeader {...props({ redetecting: false })} />);
+    expect(button('Re-detect')).toBeEnabled();
+    expect(button('Re-detect')).not.toHaveAttribute('aria-busy');
+  });
+
   it('says that the intensity floor applies when you Re-detect', () => {
     render(<KymographEditorHeader {...props()} />);
     const hint = screen.getByText('Applies when you Re-detect.');

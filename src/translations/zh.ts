@@ -3151,6 +3151,7 @@ export default {
       redetect: '重新检测',
       redetectTitle: '用新的自动检测替换这些轨迹？',
       redetectBody: '此时空图上的所有轨迹都将被替换。您可以按 Ctrl+Z 撤销。',
+      redetecting: '正在检测…',
       detection: '检测',
       minIntensityRedetect: '仅在重新检测时生效。',
       tools: '轨迹工具',

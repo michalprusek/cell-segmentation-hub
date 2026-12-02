@@ -201,6 +201,9 @@ const trackButton = (label: string) =>
     { name: new RegExp(`^${label}\\b`) }
   );
 const acceptButton = () => screen.getByRole('button', { name: 'Accept' });
+const redetectButton = () => screen.getByRole('button', { name: 'Re-detect' });
+const undoButton = () => screen.getByRole('button', { name: 'Undo' });
+const redoButton = () => screen.getByRole('button', { name: 'Redo' });
 const revertButton = () =>
   screen.getByRole('button', { name: 'Revert to automatic' });
 const orphans = () =>
@@ -467,6 +470,9 @@ describe('KymographEditor: review', () => {
       expect(row(J1.id)).toBeInTheDocument();
       expect(row(J2.id)).toBeInTheDocument();
       expect(saveState()).toBe('Saved');
+      // Nothing is on its way for the MT open now.
+      expect(redetectButton()).toBeEnabled();
+      await deleteRow(J2.id);
     }
   );
 
@@ -490,6 +496,74 @@ describe('KymographEditor: review', () => {
     expect(row(J2.id)).toBeInTheDocument();
     expect(row(A1.id)).toBeNull();
     expect(saveState()).toBe('Saved');
+    expect(redetectButton()).toBeEnabled();
+  });
+
+  // Its answer replaces every trajectory: an edit made meanwhile would be
+  // replaced too, and the user could not tell that a detection is coming.
+  it('while a re-detection is on its way, the header says so and the trajectories wait for it', async () => {
+    const detection = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({ trackId })
+          : req.mode === 'auto'
+            ? detection.promise
+            : savedResponse(trackId === 'track_B' ? SET_B : SET)
+    );
+    renderPage();
+    await loaded();
+    // Something to undo (J1 deleted) and something to redo (J2 deleted and
+    // undone), and a trajectory being drawn, two points so far.
+    await deleteRow(J1.id);
+    await deleteRow(J2.id);
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(row(J2.id)).toBeInTheDocument());
+    expect(undoButton()).toBeEnabled();
+    expect(redoButton()).toBeEnabled();
+    await user.keyboard('d');
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 10,
+      clientY: 0,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 12,
+      clientY: 2,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('draft')).toBeInTheDocument()
+    );
+
+    await user.click(redetectButton());
+    await confirmWith('Re-detect');
+    const busy = await screen.findByRole('button', { name: 'Detecting…' });
+    expect(busy).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Re-detect' })).toBeNull();
+    expect(undoButton()).toBeDisabled();
+    expect(redoButton()).toBeDisabled();
+
+    // Neither the keys nor the overlay change the trajectories meanwhile.
+    await user.keyboard('{Control>}z{/Control}');
+    await user.keyboard('{Control>}y{/Control}');
+    await user.keyboard('{Enter}');
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    // Compared as a count: a failure that prints the SVG handles crashes the
+    // reporter instead of saying how many there were.
+    expect(screen.queryAllByTestId('vertex-handle').length).toBe(0);
+    await user.keyboard('{Delete}');
+    await pause(50);
+    expect(row(J1.id)).toBeNull();
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(
+      document.querySelectorAll('[data-testid^="metrics-row-"]')
+    ).toHaveLength(1);
+
+    await act(async () => detection.resolve(autoResponse()));
+    await waitFor(() => expect(row(A1.id)).toBeInTheDocument());
+    expect(row(J2.id)).toBeNull();
+    expect(redetectButton()).toBeEnabled();
+    expect(undoButton()).toBeEnabled();
+    await deleteRow(A1.id);
   });
 });
 

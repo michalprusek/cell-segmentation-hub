@@ -76,6 +76,8 @@ export interface KymographEditorHeaderProps {
   onRevert(): void;
   canRedetect: boolean;
   onRedetect(): void;
+  /** A re-detection is on its way: its answer replaces every trajectory. */
+  redetecting?: boolean;
   /** The Revert or Re-detect confirm opened (true) or closed (false). The
    *  page's shortcuts must not act on the working set behind it. */
   onConfirmOpenChange?: (open: boolean) => void;
@@ -169,6 +171,7 @@ export function KymographEditorHeader({
   onRevert,
   canRedetect,
   onRedetect,
+  redetecting = false,
   onConfirmOpenChange,
   onBackToProject,
   onOpenVideoEditor,
@@ -432,11 +435,16 @@ export function KymographEditorHeader({
             variant="outline"
             size="sm"
             className="h-8"
-            disabled={readOnly || !canRedetect}
+            disabled={readOnly || !canRedetect || redetecting}
+            aria-busy={redetecting || undefined}
             onClick={() => showConfirm('redetect')}
           >
-            <Wand2 className="mr-1 h-4 w-4" aria-hidden />
-            {t(`${H}.redetect`)}
+            {redetecting ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Wand2 className="mr-1 h-4 w-4" aria-hidden />
+            )}
+            {t(redetecting ? `${H}.redetecting` : `${H}.redetect`)}
           </Button>
         </div>
 

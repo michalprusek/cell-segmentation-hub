@@ -3378,6 +3378,7 @@ export default {
         'Remplacer les trajectoires par une nouvelle détection automatique ?',
       redetectBody:
         'Toutes les trajectoires de ce kymographe sont remplacées. Vous pouvez annuler avec Ctrl+Z.',
+      redetecting: 'Détection en cours…',
       detection: 'Détection',
       minIntensityRedetect: 'S’applique lorsque vous redétectez.',
       tools: 'Outils de trajectoire',

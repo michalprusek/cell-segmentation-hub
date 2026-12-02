@@ -3321,6 +3321,7 @@ export default {
       redetectTitle: 'Nahradit trajektorie novou automatickou detekcí?',
       redetectBody:
         'Nahradí se všechny trajektorie na tomto kymografu. Vrátit to můžete pomocí Ctrl+Z.',
+      redetecting: 'Detekuji…',
       detection: 'Detekce',
       minIntensityRedetect: 'Uplatní se při „Znovu detekovat“.',
       tools: 'Nástroje trajektorií',

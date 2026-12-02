@@ -3387,6 +3387,7 @@ export default {
         'Trajektorien durch eine neue automatische Erkennung ersetzen?',
       redetectBody:
         'Jede Trajektorie auf diesem Kymograph wird ersetzt. Mit Strg+Z können Sie das rückgängig machen.',
+      redetecting: 'Erkennung läuft…',
       detection: 'Erkennung',
       minIntensityRedetect: 'Wirkt beim „Neu erkennen“.',
       tools: 'Trajektorien-Werkzeuge',
