@@ -227,6 +227,12 @@ def test_one_answer_for_every_well_recorded_twice():
     p = layout.apply_answers(lay, [Answer("Q5", "*", "1", "user"), Answer("Q5", "D06", "2", "user")])
     assert p.duplicates == {"D05": "1", "D06": "2"}
     assert [(a.q, a.target) for a in p.answers] == [("Q5", "*"), ("Q5", "D06")]
+    # One "*" used by three wells is one answer in the plan, so the plan replays.
+    lay = layout.resolve(_twice(("D05", "D06", "E07")))
+    p = layout.apply_answers(lay, [Answer("Q5", "*", "both", "user")])
+    assert p.duplicates == {"D05": "both", "D06": "both", "E07": "both"}
+    assert [(a.q, a.target) for a in p.answers] == [("Q5", "*")]
+    assert layout.apply_answers(lay, p.answers) == p
 
 
 def test_a_part_the_run_does_not_read_is_not_asked_about():
