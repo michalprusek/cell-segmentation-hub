@@ -391,7 +391,8 @@ progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
 replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
 `TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
 `noSolution`, `focusUncalibrated` and `unmeasured` before the first well,
-`saturated` and `noMicrotubules` after the last, `layoutRefused` on exit 3.
+`wellsNotMeasured`, `saturated` and `noMicrotubules` after the last,
+`layoutRefused` on exit 3.
 
 **Exit 3: the folder needs answers.** A channel without a role stops
 `evaluate.py` before it writes anything or loads the model. The worker then
@@ -404,18 +405,27 @@ card never says nothing at all.
 **`KEEP_INPUT.json`** sits beside `status.json` and the backend never deletes a
 job's `input/` while it exists. At the end of every run the worker decides it
 **before** the terminal `status.json` write, so the backend never reads a
-finished state before the marker is settled:
+finished state before the marker is settled. The first row that matches
+decides:
 
-| Run ended with                                                                                           | Marker                                                                                                                           |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| any `unmeasured` notice                                                                                  | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                           |
-| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted |
-| exit 0, no failed well, no `unmeasured` notice                                                           | deleted                                                                                                                          |
-| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception     | left as it was: none of these proves the channels were measured                                                                  |
+| Run ended with                                                                                                                      | Marker                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| any `unmeasured` notice                                                                                                             | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                              |
+| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder                            | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted    |
+| a `wellsNotMeasured` notice whose `reason` is `recordedTwice` or `missingPart` (a well left for a question), no `unmeasured` notice | written: `{"version":1,"reason":"layout_question","channels":[],"writtenAt":"…Z"}`: no question was printed, so no channel is named |
+| exit 0, no failed well, none of the above                                                                                           | deleted                                                                                                                             |
+| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception                                | left as it was: none of these proves the channels were measured                                                                     |
 
 `status.json` carries `keepInput` (whether the marker exists afterwards),
-`notices`, `readouts` and, after exit 3, `questions`. `POST /process` resets `notices`, `questions`, `readouts`,
-`planMismatch` to `[]`, `keepInput` to `false` and `failures` to `0` when it
+`notices`, `readouts` and, after exit 3, `questions`. The backend does not read
+`keepInput`: it keeps the input while the marker exists **or** while
+`status.json` records an `unmeasured` or `layoutRefused` notice, a question, or
+a `wellsNotMeasured` notice with reason `recordedTwice` or `missingPart`
+(`statusKeepsInput` in `essaysService.ts`). That second guard
+covers a marker the worker could not write, which it only logs as a `WARN`; a
+`status.json` the backend cannot read or parse also keeps the input.
+`POST /process` resets `notices`, `questions`, `readouts`, `planMismatch` to
+`[]`, `keepInput` to `false` and `failures` to `0` when it
 queues a job, because `status.json` is merged into, and a rerun would
 otherwise show the previous run's notices until it finished.
 

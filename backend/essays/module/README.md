@@ -544,9 +544,14 @@ frame, at the camera's ceiling), `noMicrotubules` (the wells where no
 position produced one) and `wellsNotMeasured`, one per reason a whole well
 was not measured, with `reason` (`recordedTwice`, `missingPart` with the
 missing `channels`, `filesDoNotFit`, `framesDiffer`, `unreadable`, `other`),
-`n` and `wells`. A run stopped for a channel without a role prints
-instead, and only, one `[question]` line per open question and a
-`layoutRefused` notice, and exits 3:
+`n` and `wells`. The app never lets a run's uploaded files expire when the run
+prints an `unmeasured` notice or a `wellsNotMeasured` notice with reason
+`recordedTwice` or `missingPart` (a well left for a question), or stops for a
+channel without a role (exit 3, below): the worker records it in
+`KEEP_INPUT.json`, and the backend reads the same from `status.json` as a
+second guard, for a marker the worker could not write. A run stopped for a
+channel without a role prints instead, and only, one `[question]` line per
+open question and a `layoutRefused` notice, and exits 3:
 
 ```
 [question] {"blocking":true,"options":["trace","measure","solution","skip"],"params":{"config":"TIRF 488 AD","excitationNm":488.0,"light":"laser","name":"New","reason":"unknown"},"q":"Q1","target":"New"}

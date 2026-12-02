@@ -2310,7 +2310,7 @@ export default {
         'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál s nejnižší vlnovou délkou (TIRF 488 před TIRF 640) a karta běhu uvádí, který to je. Kanál bez kanálu roztoku své vlnové délky má sloupec roztoku prázdný, nikdy hodnotu jiné vlnové délky, a karta to také uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
-        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh, ve kterém zůstal nahraný kanál nezměřený, je drží, dokud běh nesmažete. Výsledek zůstává, dokud úlohu nesmažete.',
+        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil jamku nahranou dvakrát či bez části, kterou mají ostatní jamky. Výsledek zůstává, dokud úlohu nesmažete.',
     },
 
     // Segmenter
@@ -3184,7 +3184,7 @@ export default {
   automatedEssays: {
     rerun: 'Spustit znovu',
     rerunHint:
-      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud některý nahraný kanál není změřený.',
+      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud některý nahraný kanál není změřený, některý kanál nemá roli nebo není změřená jamka nahraná dvakrát či bez některé části.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
     rerunConfirm:

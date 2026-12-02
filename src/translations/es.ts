@@ -2344,7 +2344,7 @@ export default {
         'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el de longitud de onda más baja (TIRF 488 antes que TIRF 640), y la tarjeta de la ejecución indica cuál es. Un canal sin canal de solución de su longitud de onda deja vacía la columna de solución en lugar de tomar el valor de otra longitud de onda, y la tarjeta también lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
-        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución que dejó sin medir un canal grabado los conserva hasta que borre la ejecución. El resultado permanece hasta que borre el trabajo.',
+        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo grabado dos veces o al que le falta una parte que tienen los demás pocillos. El resultado permanece hasta que borre el trabajo.',
     },
 
     // Segmenter
@@ -3225,7 +3225,7 @@ export default {
   automatedEssays: {
     rerun: 'Ejecutar de nuevo',
     rerunHint:
-      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado sin medir.',
+      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado sin medir, un canal sin rol o un pocillo grabado dos veces o incompleto sin medir.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
     rerunConfirm:

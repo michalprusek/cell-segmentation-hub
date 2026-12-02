@@ -428,8 +428,11 @@ def _tagged(line: str) -> tuple[str, object] | None:
 
 # Beside status.json in the job folder. While it exists the backend's retention
 # sweep never deletes the job's input/, because a channel recorded there was not
-# measured (or the run stopped to ask how to read the folder), and the raw files
-# are the only way to measure it later.
+# measured, the run stopped to ask how to read the folder (a channel without a
+# role), or a well was left unmeasured for a question (recorded twice, or
+# without a part), and the raw files are the only way to measure them later.
+# The backend also keeps the input while status.json records any of these: its
+# second guard, for a marker this worker could not write.
 KEEP_FILE = "KEEP_INPUT.json"
 
 
@@ -499,8 +502,9 @@ def _apply_keep(out_dir: str, action: KeepAction) -> bool:
             path.unlink(missing_ok=True)
     except OSError as e:
         # The job itself is fine; what is at risk is the input's retention.
-        print(f"[essays] WARN: cannot {action.action} {path}: {e}; the retention "
-              "sweep decides by this file alone", file=sys.stderr, flush=True)
+        print(f"[essays] WARN: cannot {action.action} {path}: {e}; the backend's "
+              "retention sweep still keeps the input while status.json records why "
+              "(its second guard)", file=sys.stderr, flush=True)
     return _keep_exists(out_dir)
 
 

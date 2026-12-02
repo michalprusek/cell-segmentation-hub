@@ -80,7 +80,13 @@ export interface EssayJobDto {
   canRerun: boolean;
   /** The run's notices from status.json; empty while the run is in flight. */
   notices: Notice[];
-  /** KEEP_INPUT.json exists: a recorded channel is unmeasured, so the input never expires. */
+  /**
+   * The input does not expire: the run left a recorded channel unmeasured,
+   * was refused for a channel without a role, or left a well unmeasured for a
+   * question (recorded twice, or without a part). True while KEEP_INPUT.json
+   * exists or status.json records any of these, the second guard for a marker
+   * the worker could not write; always false while the run is in flight.
+   */
   keepInput: boolean;
   /** The channels the run measured, main first; empty unless the run completed. */
   readouts: EssayReadout[];

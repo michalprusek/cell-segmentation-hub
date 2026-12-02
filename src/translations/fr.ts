@@ -2352,7 +2352,7 @@ export default {
         'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient celui de plus courte longueur d’onde (TIRF 488 avant TIRF 640), et la carte de l’exécution indique lequel. Un canal sans canal de solution de sa longueur d’onde a une colonne de solution vide plutôt que la valeur d’une autre longueur d’onde, et la carte le signale aussi.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
-        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution qui a laissé un canal enregistré sans mesure les conserve jusqu’à ce que vous supprimiez l’exécution. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
+        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits enregistré deux fois ou auquel il manque une partie que les autres puits ont. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
     },
 
     // Segmenter
@@ -3237,7 +3237,7 @@ export default {
   automatedEssays: {
     rerun: 'Relancer',
     rerunHint:
-      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré n’a pas été mesuré.',
+      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré n’a pas été mesuré, qu’un canal n’a pas de rôle ou qu’un puits enregistré deux fois ou incomplet n’a pas été mesuré.',
     rerunStarted: "Le traitement a été remis en file d'attente.",
     rerunFailed: 'Impossible de relancer le traitement.',
     rerunConfirm:

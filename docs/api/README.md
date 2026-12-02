@@ -404,9 +404,11 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   channels, and no second `unmeasured` line for them. It is empty while a run
   is queued or running. A `failed` run carries none of the notices that
   describe result tables (`mainChannel`, `noSolution`, `focusUncalibrated`,
-  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`): the
-  run prints them before the model loads, and a run that fails after that has
-  no tables.
+  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`), since
+  only a completed run has tables. A failed run may still have printed some:
+  `mainChannel`, `noSolution` and `focusUncalibrated` come before the model
+  loads, `saturated` and `noMicrotubules` after the last well, so a run whose
+  output could not be packaged has those too.
 - `readouts` is a completed run's list of measured channels,
   `{key, channel, main}`, the main one (`results.csv`) first; `key` is the
   suffix of that channel's `results_<key>.csv`. Each item is checked and an

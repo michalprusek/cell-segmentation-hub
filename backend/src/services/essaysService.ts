@@ -115,7 +115,8 @@ interface WorkerStatus {
   /** The run's notices in print order; checked by parseNotices. */
   notices?: unknown;
   /** KEEP_INPUT.json existed when the run ended. The card asks the disk
-   *  instead (hasKeepMarker), since the marker is what the sweep obeys. */
+   *  instead (keepsInput: the marker, or this file recording what the marker
+   *  is for), since that is what the sweep obeys. */
   keepInput?: boolean;
   /** The channels the run measured; checked by parseReadouts. */
   readouts?: unknown;
@@ -256,11 +257,13 @@ interface KeepMarker {
 const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
 
 /**
- * Notices that describe the result tables. evaluate.py prints them once the
- * plan is decided, before the model loads, so a run that fails there (a
- * missing checkpoint, a model that did not fit on the shared card) has them
- * too, while it has no table to describe. Only a completed row shows them,
- * and its readouts; what a run did not measure is said on any row.
+ * Notices that describe the result tables, which only a completed run has.
+ * A failed run can still carry some: evaluate.py prints mainChannel,
+ * noSolution and focusUncalibrated before the model loads, so a run that
+ * fails there (a missing checkpoint, a model that did not fit on the shared
+ * card) has them, and saturated and noMicrotubules after the last well, so a
+ * run whose output could not be packaged has those too. Only a completed row
+ * shows them, and its readouts; what a run did not measure is said on any row.
  */
 const RESULT_NOTICES: ReadonlySet<string> = new Set([
   'mainChannel',
@@ -413,9 +416,10 @@ export function sanitizeNd2Name(original: string): string {
 /**
  * Days a run's input is kept after it finishes, whatever its outcome, so it can
  * be re-run without another upload. A clean run used to lose its input at once,
- * and with it every recorded channel the run did not measure. KEEP_INPUT.json
- * keeps an input past this window; 0 or negative keeps every input until the
- * job is deleted.
+ * and with it every recorded channel the run did not measure. keepsInput (the
+ * worker's KEEP_INPUT.json, or status.json recording what it is for) keeps an
+ * input past this window; 0 or negative keeps every input until the job is
+ * deleted.
  */
 export const ESSAYS_INPUT_RETENTION_DAYS = Number.parseInt(
   process.env.ESSAYS_INPUT_RETENTION_DAYS ?? '30',
@@ -617,8 +621,8 @@ export class EssaysService {
    * The point of the feature: a run that did not finish cleanly used to leave
    * nothing to repeat, so the same 9.9 GB folder was uploaded again. The input
    * now survives every run (ESSAYS_INPUT_RETENTION_DAYS, or while
-   * KEEP_INPUT.json exists), and this hands it back to the worker under the
-   * SAME job id.
+   * keepsInput holds), and this hands it back to the worker under the SAME
+   * job id.
    *
    * Reusing the row rather than creating a new one is deliberate. A new row
    * would have to point at another row's input directory, and then neither of
@@ -755,8 +759,10 @@ export class EssaysService {
    * derived from status alone would offer a re-run that fails the moment it is
    * clicked. Only a finished run has notices and a marker worth reading; a run
    * in flight writes status.json all the time and its notices are not final.
-   * keepInput and the notices that explain it both come from the marker, so
-   * the card never keeps an input without saying why.
+   * keepInput is keepsInput: the marker, or status.json recording what the
+   * marker is for. The notices that explain it are the run's own, plus an
+   * `unmeasured` line for each channel the marker names that the run did not
+   * (withKeptChannels).
    */
   private async jobDto(job: EssayJob): Promise<EssayJobDto> {
     if (job.status !== 'completed' && job.status !== 'failed') {
@@ -864,7 +870,9 @@ export class EssaysService {
 
   /**
    * Whether the sweep must keep this run's input: KEEP_INPUT.json exists, or
-   * status.json records what the marker is for. Two guards, because the
+   * status.json records what the marker is for (statusKeepsInput: a channel
+   * left unmeasured, a refusal for a channel without a role or open
+   * questions, a well left for a question). Two guards, because the
    * worker writes the marker at the end of a run and only warns when that
    * write fails, which a full disk makes likely just when it matters. The
    * card reports this, so it never promises to keep what the sweep removes.
@@ -1249,7 +1257,7 @@ export class EssaysService {
 
       // The zip on the uploads volume is now the only copy of the output.
       // The input is never removed here: sweepExpiredInputs drops it after the
-      // retention window, and never while KEEP_INPUT.json exists.
+      // retention window, and never while keepsInput holds.
       const removeAfterZip = outputDir;
       await fs
         .rm(removeAfterZip, { recursive: true, force: true })
@@ -1261,7 +1269,7 @@ export class EssaysService {
         );
       logger.info(
         ESSAYS_INPUT_RETENTION_DAYS > 0
-          ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} exists`
+          ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} or status.json says why it must stay`
           : `essays job ${job.id}: input kept until the job is deleted`,
         CTX
       );
@@ -1308,11 +1316,13 @@ export class EssaysService {
    *
    * Only touches `input/`: the result zip lives outside the job dir and stays
    * until the user dismisses the job, so expiry costs the re-run, not the
-   * record. Never while keepsInput holds: that run left a recorded channel or
-   * a well unmeasured, and the raw files are its only copy.
+   * record. Never while keepsInput holds: that run left a recorded channel
+   * unmeasured, was refused for a channel without a role, or left a well
+   * unmeasured for a question (recorded twice, or without a part), and the raw
+   * files are its only copy.
    *
    * The listing is a snapshot, so right before deleting, the row is read again
-   * as it was listed (same status, same updatedAt), then the marker. A rerun
+   * as it was listed (same status, same updatedAt), then keepsInput. A rerun
    * started since the listing has changed the row and is left alone. A rerun
    * that lands in the milliseconds between that re-read and the rm still
    * loses its input: its worker fails visibly with "input directory not

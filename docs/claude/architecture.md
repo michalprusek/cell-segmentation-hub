@@ -388,20 +388,26 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
 - **Nothing is lost silently (2026-12-02).** `finalize` removes `output/` only;
   `input/` stays `ESSAYS_INPUT_RETENTION_DAYS` (30, also in the production
   compose file) from `completedAt ?? updatedAt` for EVERY run, and never while
-  `KEEP_INPUT.json` exists. The worker writes that marker on an `unmeasured`
-  notice (a recorded channel the run does not read; `evaluate.py` prints
-  `[notice] {json}`, `essays_api.py` stores the list in `status.json`) and on
-  exit 3 (a channel without a role, reason `layout_question`), deletes
-  it only after exit 0 with no failed well and no such notice, and leaves it on
-  anything else; always BEFORE the terminal `status.json` write. The sweep
-  pages every finished row by id (`take: 200`; one bounded query left rows
-  past its limit never expiring) and re-reads the row (same status and
-  `updatedAt`) and then the marker just before `rm`. Notices have no column:
+  `keepsInput` holds: `KEEP_INPUT.json` exists, or `status.json` records what
+  it is for (`statusKeepsInput`; one that cannot be read or parsed counts as
+  yes). The worker writes that marker on an `unmeasured` notice (a recorded
+  channel the run does not read; `evaluate.py` prints `[notice] {json}`,
+  `essays_api.py` stores the list in `status.json`), on exit 3 or any
+  question (a channel without a role, reason `layout_question`) and on a
+  `wellsNotMeasured` notice whose reason is in `WELL_REASONS_ASKED`
+  (`recordedTwice`, `missingPart`: a well left for a question, also
+  `layout_question`), deletes it only after exit 0 with no failed well and
+  none of these, and leaves it on anything else; always BEFORE the terminal
+  `status.json` write. The worker only WARNs when that write fails, which a
+  full disk makes likely just when it matters, hence the second guard. The
+  sweep pages every finished row by id (`take: 200`; one bounded query left
+  rows past its limit never expiring) and re-reads the row (same status and
+  `updatedAt`) and then `keepsInput` just before `rm`. Notices have no column:
   `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost
   by a recreated worker, exit 2 at model load) leaves the earlier marker but
-  no notices, and `keepInput` and its reason must come from one file. A
+  no notices, so the marker is what still names the kept channels. A
   missing `output/results.csv` at finalize fails the row with
   `automatedEssays.error.emptyOutput` instead of zipping an empty archive over
   the good one. **Rerun order:** delete `status.json`, THEN the

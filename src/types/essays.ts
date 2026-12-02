@@ -82,7 +82,13 @@ export interface EssayJob {
   canRerun?: boolean;
   /** The run's notices; empty while the run is in flight. */
   notices: Notice[];
-  /** A recorded channel is unmeasured, so the input is kept until deleted. */
+  /**
+   * The input does not expire: the run left a recorded channel unmeasured,
+   * was refused for a channel without a role, or left a well unmeasured for a
+   * question (recorded twice, or without a part). The backend reads it from
+   * KEEP_INPUT.json, or from status.json when that records any of these, in
+   * case the marker could not be written.
+   */
   keepInput: boolean;
   /**
    * The channels the run measured, main first. Absent on a card from before

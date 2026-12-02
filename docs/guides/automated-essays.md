@@ -252,11 +252,11 @@ was restarted, or the model did not load).
 
 ### Retention
 
-| Artifact               | Kept until                                                                                                                                                                                                                                                                                |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Uploaded `.nd2` inputs | **30 days** after **every** run, clean, partial or failed (`ESSAYS_INPUT_RETENTION_DAYS`). **Never** while the run left a recorded channel or a well recorded twice or incomplete unmeasured, or stopped for a channel without a role (`KEEP_INPUT.json`). Deleting the job removes them. |
-| Result ZIP             | Until you delete the job.                                                                                                                                                                                                                                                                 |
-| Job row                | Until you delete it. The list shows the newest 100.                                                                                                                                                                                                                                       |
+| Artifact               | Kept until                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Uploaded `.nd2` inputs | **30 days** after **every** run, clean, partial or failed (`ESSAYS_INPUT_RETENTION_DAYS`). **Never** while the run left a recorded channel or a well recorded twice or incomplete unmeasured, or stopped for a channel without a role (`KEEP_INPUT.json`, or the run's `status.json` when that file could not be written). Deleting the job removes them. |
+| Result ZIP             | Until you delete the job.                                                                                                                                                                                                                                                                                                                                 |
+| Job row                | Until you delete it. The list shows the newest 100.                                                                                                                                                                                                                                                                                                       |
 
 Every run's inputs are kept, so any run can be repeated without uploading
 again. The 30 days count from when the run finished (`completedAt`; a run that
@@ -277,17 +277,18 @@ the sweep never deletes an input while that file exists: the raw files are the
 only copy of that channel. The run's `status.json` is a second guard: when it
 records an unmeasured channel, a channel without a role, open questions or a
 well left for a question, the input is kept too, so a marker the disk refused
-to write (a full disk) loses nothing. A later run of the same job that ends cleanly (no
-failed well, no unmeasured channel) removes the marker, and the 30 days apply
-again. A rerun that
-crashes, or ends with failed wells, leaves the marker where it is, because it
-proves nothing about the channels.
+to write (a full disk) loses nothing. A later run of the same job that ends
+cleanly (no failed well, no unmeasured channel, no well left for a question)
+removes the marker and replaces that `status.json`, and the 30 days apply
+again. A rerun that crashes, or ends with failed wells and none of the above,
+leaves the marker where it is, because it proves nothing about the channels.
 
 The sweep runs every 30 minutes over **every** finished run, a page of 200 at
-a time. Just before deleting it reads the run again, then the marker, so a
-rerun started in the meantime keeps its input. When the uploads volume has
-less than 200 GB free, the backend logs once a day how many inputs the marker
-holds and how much space they take; nothing is deleted because of it.
+a time. Just before deleting it reads the run again, then the marker and
+`status.json`, so a rerun started in the meantime keeps its input. When the
+uploads volume has less than 200 GB free, the backend logs once a day how many
+inputs are kept this way and how much space they take; nothing is deleted
+because of it.
 
 ---
 
