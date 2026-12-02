@@ -5,11 +5,17 @@ import type { KymoTrajectory, KymoTrajectoryMetrics } from '@/types/kymograph';
 
 /**
  * The per-trajectory columns of the export's velocity workbook
- * (`VELOCITY_HEADER` of the backend's kymograph export), without the
- * columns that name the video, the microtubule and its set (one kymograph is
- * open here) and without the calibration, which is the same on every row.
- * A file from the editor and a workbook from the export then agree on every
- * column they share.
+ * (`VELOCITY_HEADER` of the backend's kymograph export), with the same names
+ * and definitions, without the columns that name the video, the microtubule
+ * and its set (one kymograph is open here) and without the calibration,
+ * which is the same on every row.
+ *
+ * The VALUES can differ from a workbook of the same trajectories: this file
+ * holds what the editor measured with its current settings, while the export
+ * measures every trajectory at the ML's default intensity width (5) with the
+ * export dialog's line settings. `snr`, the intensity columns and `bright`
+ * depend on those. `bright` is written as true/false; the workbook has an
+ * Excel boolean.
  */
 export const TRAJECTORY_CSV_HEADER: readonly string[] = [
   'track',
