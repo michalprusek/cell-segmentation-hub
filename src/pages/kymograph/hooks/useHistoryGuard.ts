@@ -137,7 +137,10 @@ export function useHistoryGuard(o: {
    *  editor entry stays in the history. */
   const navigateClean = useCallback(
     (to: string, opts?: { replace?: boolean }) => {
-      if (phase.current === 'arming') {
+      // The sentinel is on its way in or out: the newest target waits for
+      // it. While popping, `onTop` still reads true until the pop commits,
+      // and a second pop would leave the editor.
+      if (phase.current === 'arming' || phase.current === 'popping') {
         pending.current = { to, opts };
       } else if (latest.current.onTop) {
         pending.current = { to, opts };

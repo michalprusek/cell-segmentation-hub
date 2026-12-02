@@ -28,6 +28,7 @@ import { KYMO_HISTORY_SENTINEL, useHistoryGuard } from '../useHistoryGuard';
 
 const EDITOR_A = '/kymographs/p1/c1?track=A';
 const EDITOR_B = '/kymographs/p1/c1?track=B';
+const EDITOR_C = '/kymographs/p1/c1?track=C';
 const PROJECT = '/project/p1?view=kymographs';
 
 const onBlockedBack = vi.fn();
@@ -248,6 +249,26 @@ describe('useHistoryGuard', () => {
       h.guard.navigateClean(EDITOR_B, { replace: true });
       await waitFor(() => expect(probe().textContent).toBe(EDITOR_B));
     });
+    act(() => {
+      h.nav(-1);
+    });
+    await screen.findByText('PREV');
+  });
+
+  // A second click on a track row, or a second arrow key, before the first
+  // switch has committed: the sentinel is still on top in that render.
+  it('a second navigateClean while the sentinel is popped goes to the newer target only', async () => {
+    setup();
+    await dirtyWithSentinel();
+    click('stored');
+    await withoutAct(async () => {
+      h.guard.navigateClean(EDITOR_B, { replace: true });
+      h.guard.navigateClean(EDITOR_C, { replace: true });
+      await waitFor(() => expect(probe().textContent).toBe(EDITOR_C));
+    });
+    expect(screen.queryByText('PREV')).not.toBeInTheDocument();
+    expect(probe().dataset.state).toBe('null');
+
     act(() => {
       h.nav(-1);
     });
