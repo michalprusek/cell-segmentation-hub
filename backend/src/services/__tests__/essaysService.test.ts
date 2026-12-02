@@ -2,17 +2,22 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import path from 'path';
 
 // vi.hoisted so the mock factories below can reference the prisma mock.
-const { prismaMock } = vi.hoisted(() => ({
+const { prismaMock, http } = vi.hoisted(() => ({
   prismaMock: {
     essayJob: {
       findFirst: vi.fn() as any,
+      findMany: vi.fn() as any,
+      findUnique: vi.fn() as any,
       update: vi.fn() as any,
+      updateMany: vi.fn() as any,
     },
   },
+  http: { post: vi.fn(), get: vi.fn() },
 }));
 
 const fsAccess = vi.fn();
 const fsReadFile = vi.fn();
+const fsRm = vi.fn(async () => undefined);
 
 vi.mock('../../db', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({
@@ -27,7 +32,7 @@ vi.mock('../../utils/config', () => ({
 // The service constructs an axios client + timers in its constructor; stub them
 // so getInstance() is side-effect-free under test.
 vi.mock('axios', () => ({
-  default: { create: vi.fn(() => ({ post: vi.fn() })) },
+  default: { create: vi.fn(() => http) },
 }));
 // fs.promises returns PROMISES; a bare vi.fn() returns undefined, and any
 // production `await fs.rm(...).catch(...)` then dies on undefined.catch.
@@ -35,7 +40,7 @@ vi.mock('fs', () => ({
   promises: {
     access: (...a: unknown[]) => fsAccess(...a),
     mkdir: vi.fn().mockResolvedValue(undefined),
-    rm: vi.fn().mockResolvedValue(undefined),
+    rm: (...a: unknown[]) => fsRm(...a),
     readdir: vi.fn().mockResolvedValue([]),
     stat: vi.fn().mockResolvedValue({ size: 0 }),
     readFile: (...a: unknown[]) => fsReadFile(...a),
@@ -56,10 +61,34 @@ import {
   coerceDevice,
   shouldKeepInput,
   isRetentionExpired,
+  parseNotices,
 } from '../essaysService';
+import { logger } from '../../utils/logger';
 
 const USER = 'user-1';
 const JOB = 'job-1';
+
+const fsError = (code: string) =>
+  Object.assign(new Error(`${code}: test`), { code });
+
+// A complete essay_jobs row, as Prisma returns it.
+const row = {
+  id: 'a',
+  userId: USER,
+  name: 'n',
+  status: 'completed',
+  progress: 100,
+  fileCount: 3,
+  mtCount: 7,
+  device: 'cuda',
+  inputKey: 'essays/u/a/input',
+  outputKey: 'essays/u/a/output',
+  resultZipKey: 'essays-results/a.zip',
+  error: null,
+  createdAt: new Date('2026-12-01T10:00:00Z'),
+  updatedAt: new Date('2026-12-01T11:00:00Z'),
+  completedAt: new Date('2026-12-01T11:00:00Z'),
+};
 
 describe('sanitizeNd2Name (staged-filename sanitization)', () => {
   it('strips a parent-traversal path to a bare basename', () => {
@@ -434,14 +463,14 @@ describe('listJobs canRerun', () => {
   it('offers a re-run only when the input is really on disk', async () => {
     // Deriving this from status would light the button up for every finished
     // job, including the clean ones whose input was deleted on purpose.
-    prismaMock.essayJob.findMany = vi.fn().mockResolvedValue([
-      { id: 'a', userId: USER, status: 'failed', error: 'timed out' },
-      { id: 'b', userId: USER, status: 'completed', error: null },
-      { id: 'c', userId: USER, status: 'running', error: null },
+    prismaMock.essayJob.findMany.mockResolvedValue([
+      { ...row, id: 'a', status: 'failed', error: 'timed out' },
+      { ...row, id: 'b', status: 'completed', error: null },
+      { ...row, id: 'c', status: 'running', error: null, completedAt: null },
     ]);
     // 'a' has input, 'b' does not; 'c' is never stat'd because it is in flight.
     fsAccess.mockImplementation((p: string) =>
-      p.includes('/a/') ? Promise.resolve() : Promise.reject(new Error('ENOENT'))
+      p.includes('/a/') ? Promise.resolve() : Promise.reject(fsError('ENOENT'))
     );
 
     const jobs = await EssaysService.getInstance().listJobs(USER);
@@ -450,6 +479,178 @@ describe('listJobs canRerun', () => {
       ['b', false],
       ['c', false],
     ]);
+  });
+});
+
+describe('job DTO (only the listed fields reach the wire)', () => {
+  const svc = () => EssaysService.getInstance();
+  const unmeasured = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fsAccess.mockReset();
+    fsReadFile.mockReset();
+  });
+
+  it('puts exactly the DTO fields on the wire', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({
+        state: 'completed',
+        notices: [unmeasured, { code: 'bogus', level: 'warn', params: {} }],
+      })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const [dto] = await svc().listJobs(USER);
+    expect(Object.keys(dto).sort()).toEqual([
+      'canRerun',
+      'completedAt',
+      'createdAt',
+      'device',
+      'error',
+      'fileCount',
+      'id',
+      'keepInput',
+      'mtCount',
+      'name',
+      'notices',
+      'progress',
+      'resultZipKey',
+      'status',
+      'updatedAt',
+    ]);
+    expect(dto.notices).toEqual([unmeasured]);
+    expect([dto.keepInput, dto.createdAt]).toEqual([
+      true,
+      '2026-12-01T10:00:00.000Z',
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('bogus'),
+      expect.anything()
+    );
+  });
+
+  it('getJob sends the same fields as the list', async () => {
+    // The second way a job reaches the wire; a raw row there would leak
+    // userId and the storage keys just the same.
+    prismaMock.essayJob.findFirst.mockResolvedValue(row);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'completed', notices: [unmeasured] })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const dto = await svc().getJob(USER, 'a');
+    expect(dto).not.toHaveProperty('userId');
+    expect(dto).not.toHaveProperty('inputKey');
+    expect(dto).toMatchObject({
+      id: 'a',
+      notices: [unmeasured],
+      keepInput: true,
+      canRerun: true,
+      completedAt: '2026-12-01T11:00:00.000Z',
+    });
+  });
+
+  it('logs a status.json it cannot read instead of silently showing no notices', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    fsReadFile.mockRejectedValue(fsError('EACCES'));
+    fsAccess.mockResolvedValue(undefined);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.notices).toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/cannot read status.json/),
+      undefined,
+      'EssaysService'
+    );
+  });
+
+  it('counts an unverifiable marker as present', async () => {
+    // Keeping a folder by mistake costs disk; deleting one by mistake costs a
+    // channel nobody measured.
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'completed', notices: [] })
+    );
+    fsAccess.mockImplementation((p: string) =>
+      p.endsWith('KEEP_INPUT.json')
+        ? Promise.reject(fsError('EACCES'))
+        : Promise.resolve()
+    );
+    const [dto] = await svc().listJobs(USER);
+    expect([dto.keepInput, dto.canRerun]).toEqual([true, true]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/KEEP_INPUT\.json/),
+      undefined,
+      'EssaysService'
+    );
+  });
+
+  it('reports no marker when the file does not exist', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([row]);
+    fsReadFile.mockResolvedValue(JSON.stringify({ state: 'completed' }));
+    fsAccess.mockImplementation((p: string) =>
+      p.endsWith('KEEP_INPUT.json')
+        ? Promise.reject(fsError('ENOENT'))
+        : Promise.resolve()
+    );
+    const [dto] = await svc().listJobs(USER);
+    expect([dto.keepInput, dto.canRerun, dto.notices]).toEqual([
+      false,
+      true,
+      [],
+    ]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('reads no status.json for a job still in flight', async () => {
+    prismaMock.essayJob.findMany.mockResolvedValue([
+      { ...row, status: 'running', completedAt: null, resultZipKey: null },
+    ]);
+    const [dto] = await svc().listJobs(USER);
+    expect(fsReadFile).not.toHaveBeenCalled();
+    expect(fsAccess).not.toHaveBeenCalled();
+    expect(dto).toMatchObject({
+      notices: [],
+      keepInput: false,
+      canRerun: false,
+      completedAt: null,
+    });
+  });
+});
+
+describe('parseNotices (status.json is parsed with an unchecked cast)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('drops every notice the card cannot show, and says so for each', () => {
+    const bad = [
+      { code: 'unmeasured', level: 'error', params: {} },
+      { code: 'unmeasured', level: 'warn', params: { channel: { x: 1 } } },
+      { code: 'unmeasured', level: 'warn', params: { n: true } },
+      { code: 'unmeasured', level: 'warn', params: ['TIRF 640'] },
+      { code: 'unmeasured', level: 'warn' },
+      null,
+      'unmeasured',
+    ];
+    expect(parseNotices(bad, 'j')).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(bad.length);
+  });
+
+  it('keeps only the three known keys of a good notice', () => {
+    const n = { code: 'mainChannel', level: 'info', params: { channel: 'TIRF 488', rule: 'lowestWavelength' } };
+    expect(parseNotices([{ ...n, extra: 'x' }], 'j')).toEqual([n]);
+  });
+
+  it('reads a status.json from before notices existed as none, quietly', () => {
+    expect(parseNotices(undefined, 'j')).toEqual([]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a notices field that is not a list', () => {
+    expect(parseNotices({ code: 'unmeasured' }, 'j')).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });
 

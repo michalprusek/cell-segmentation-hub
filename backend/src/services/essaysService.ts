@@ -8,6 +8,7 @@ import { prisma } from '../db';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { assertSafeStorageSegment } from '../utils/storagePath';
+import { type EssayJobDto, type Notice, isNoticeCode } from '../types/essays';
 import {
   createZipArchive,
   sanitizeFilename,
@@ -61,6 +62,91 @@ interface WorkerStatus {
   deviceReason?: string;
   failures?: number;
   error?: string | null;
+  /** The run's notices in print order; checked by parseNotices. */
+  notices?: unknown;
+  /** KEEP_INPUT.json existed when the run ended. The card asks the disk
+   *  instead (hasKeepMarker), since the marker is what the sweep obeys. */
+  keepInput?: boolean;
+}
+
+/** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
+ *  While it exists the sweep never deletes the run's input. */
+export const KEEP_INPUT_FILE = 'KEEP_INPUT.json';
+
+const isFlatParams = (p: unknown): p is Record<string, string | number> =>
+  typeof p === 'object' &&
+  p !== null &&
+  !Array.isArray(p) &&
+  Object.values(p).every(
+    (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+  );
+
+/**
+ * The run's notices, as far as the card can show them.
+ *
+ * status.json is parsed with an unchecked cast, so this is the only check
+ * between the worker and the card. Each notice it drops is logged with its
+ * code: a code added to notices.py but not to types/essays.ts would otherwise
+ * vanish on its way to the user without a trace.
+ */
+export function parseNotices(raw: unknown, jobId: string): Notice[] {
+  if (raw === undefined) {
+    return []; // a status.json written before runs had notices
+  }
+  if (!Array.isArray(raw)) {
+    logger.warn(`essays job ${jobId}: notices is not a list, none shown`, CTX);
+    return [];
+  }
+  const kept: Notice[] = [];
+  for (const item of raw) {
+    const n = (typeof item === 'object' && item !== null ? item : {}) as {
+      code?: unknown;
+      level?: unknown;
+      params?: unknown;
+    };
+    if (
+      isNoticeCode(n.code) &&
+      (n.level === 'warn' || n.level === 'info') &&
+      isFlatParams(n.params)
+    ) {
+      kept.push({ code: n.code, level: n.level, params: { ...n.params } });
+    } else {
+      logger.warn(
+        `essays job ${jobId}: dropped notice ${String(n.code)}, the card cannot show ` +
+          `${String(JSON.stringify(item)).slice(0, 200)}`,
+        CTX
+      );
+    }
+  }
+  return kept;
+}
+
+/**
+ * The wire form of one job, field by field. Spreading the row would also send
+ * userId and the storage keys, and every column added later.
+ */
+export function toJobDto(
+  row: EssayJob,
+  extras: { canRerun: boolean; notices: Notice[]; keepInput: boolean }
+): EssayJobDto {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status as EssayJobDto['status'],
+    progress: row.progress,
+    fileCount: row.fileCount,
+    mtCount: row.mtCount,
+    // The column is only ever written from coerceDevice's output.
+    device: (row.device ?? null) as EssayJobDto['device'],
+    resultZipKey: row.resultZipKey ?? null,
+    error: row.error ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+    canRerun: extras.canRerun,
+    notices: extras.notices,
+    keepInput: extras.keepInput,
+  };
 }
 
 const exportDir = (): string => path.resolve(process.env.EXPORT_DIR || './exports');
@@ -448,24 +534,61 @@ export class EssaysService {
     return { ok: true };
   }
 
-  async listJobs(userId: string): Promise<(EssayJob & { canRerun: boolean })[]> {
+  async listJobs(userId: string): Promise<EssayJobDto[]> {
     const jobs = await prisma.essayJob.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    // Answer from the DISK, not from the status. Retention has a TTL and an
-    // operator can delete a directory, so a button derived from status alone
-    // would offer a re-run that fails the moment it is clicked. Only terminal
-    // jobs are stat'd, which is a handful per page.
-    return Promise.all(
-      jobs.map(async (job) => ({
-        ...job,
-        canRerun:
-          (job.status === 'completed' || job.status === 'failed') &&
-          (await this.hasInput(job.userId, job.id)),
-      }))
-    );
+    return Promise.all(jobs.map((job) => this.jobDto(job)));
+  }
+
+  /**
+   * One row as the API sends it.
+   *
+   * canRerun and keepInput are answered from the DISK, not from the status.
+   * Retention has a TTL and an operator can delete a directory, so a button
+   * derived from status alone would offer a re-run that fails the moment it is
+   * clicked. Only a finished run has notices and a marker worth reading; a run
+   * in flight writes status.json all the time and its notices are not final.
+   */
+  private async jobDto(job: EssayJob): Promise<EssayJobDto> {
+    if (job.status !== 'completed' && job.status !== 'failed') {
+      return toJobDto(job, { canRerun: false, notices: [], keepInput: false });
+    }
+    const [ws, keepInput, canRerun] = await Promise.all([
+      this.readWorkerStatus(job.userId, job.id),
+      this.hasKeepMarker(job.userId, job.id),
+      this.hasInput(job.userId, job.id),
+    ]);
+    return toJobDto(job, {
+      canRerun,
+      notices: parseNotices(ws?.notices, job.id),
+      keepInput,
+    });
+  }
+
+  /**
+   * Whether the worker left KEEP_INPUT.json. Only "no such file" counts as no
+   * marker. One that cannot be checked counts as present: the mistake on that
+   * side is a folder kept too long, on the other a channel nobody measured
+   * deleted for good.
+   */
+  private async hasKeepMarker(userId: string, jobId: string): Promise<boolean> {
+    try {
+      await fs.access(path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE));
+      return true;
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      logger.error(
+        `essays: cannot check ${KEEP_INPUT_FILE} for ${jobId}, counting it as present: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      return true;
+    }
   }
 
   private async hasInput(userId: string, jobId: string): Promise<boolean> {
@@ -477,8 +600,8 @@ export class EssaysService {
     }
   }
 
-  async getJob(userId: string, jobId: string): Promise<EssayJob | null> {
-    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+  async getJob(userId: string, jobId: string): Promise<EssayJobDto | null> {
+    let job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
     if (!job) {
       return null;
     }
@@ -488,9 +611,12 @@ export class EssaysService {
       await this.reconcileJob(job).catch((e) =>
         logger.warn(`getJob reconcile ${jobId}: ${String(e)}`, CTX)
       );
-      return prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+      job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+      if (!job) {
+        return null;
+      }
     }
-    return job;
+    return this.jobDto(job);
   }
 
   async deleteJob(userId: string, jobId: string): Promise<boolean> {
