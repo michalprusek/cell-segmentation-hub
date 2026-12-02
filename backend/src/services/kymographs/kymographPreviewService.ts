@@ -43,6 +43,7 @@ import {
 import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex';
 import { toChannelDtos } from './kymographCatalog';
 import {
+  KYMO_PREVIEW_VERSION_PATTERN,
   kymographPreviewAbsPath,
   kymographPreviewChannelDirKey,
   kymographPreviewDirKey,
@@ -167,6 +168,61 @@ export class KymographPreviewService {
     return { queued: true, missing: missing.length };
   }
 
+  /**
+   * The thumbnail file to serve for a track.
+   *
+   * `current` = the file served is exactly `requestedVersion`
+   * (content-addressed, so the route may send it `immutable`); `false` when
+   * another or no version was requested and the CURRENT version was served
+   * instead (the route then sends `private, no-cache`). On the
+   * content-addressed fast path the track index is not read.
+   *
+   * null when the track is not in the index or its current version has not
+   * been rendered yet.
+   */
+  async resolvePreviewFile(
+    containerId: string,
+    trackId: string,
+    channel: string,
+    requestedVersion: string | null
+  ): Promise<{ filePath: string; version: string; current: boolean } | null> {
+    const row = await loadKymographContainerRow(containerId);
+    // Only a value that passes the pattern ever becomes part of a path.
+    if (
+      requestedVersion !== null &&
+      KYMO_PREVIEW_VERSION_PATTERN.test(requestedVersion)
+    ) {
+      const filePath = kymographPreviewAbsPath(
+        kymographPreviewFileKey(
+          row.projectId,
+          row.id,
+          channel,
+          trackId,
+          requestedVersion
+        )
+      );
+      if (await fileExists(filePath)) {
+        return { filePath, version: requestedVersion, current: true };
+      }
+    }
+
+    const index = await getTrackIndex(containerId);
+    if (!index.tracks.some(t => t.trackId === trackId)) {
+      return null;
+    }
+    const preview = this.previewOf(
+      row,
+      index,
+      channel,
+      resolvePreviewColour(row.channels, channel),
+      trackId
+    );
+    if (!(await fileExists(preview.filePath))) {
+      return null;
+    }
+    return { filePath: preview.filePath, version: preview.version, current: false };
+  }
+
   /** Every track's thumbnail under its current version. */
   private currentPreviews(
     row: ContainerRow,
@@ -174,18 +230,29 @@ export class KymographPreviewService {
     channel: string
   ): CurrentPreview[] {
     const colour = resolvePreviewColour(row.channels, channel);
-    return index.tracks.map(({ trackId }) => {
-      const version = kymographPreviewVersion({
-        geometryHash: trackGeometryHash(index, trackId),
-        channel,
-        colour,
-        containerUpdatedAt: row.updatedAt,
-      });
-      const filePath = kymographPreviewAbsPath(
-        kymographPreviewFileKey(row.projectId, row.id, channel, trackId, version)
-      );
-      return { trackId, version, filePath };
+    return index.tracks.map(({ trackId }) =>
+      this.previewOf(row, index, channel, colour, trackId)
+    );
+  }
+
+  /** One track's thumbnail under its current version. */
+  private previewOf(
+    row: ContainerRow,
+    index: TrackIndex,
+    channel: string,
+    colour: string | null,
+    trackId: string
+  ): CurrentPreview {
+    const version = kymographPreviewVersion({
+      geometryHash: trackGeometryHash(index, trackId),
+      channel,
+      colour,
+      containerUpdatedAt: row.updatedAt,
     });
+    const filePath = kymographPreviewAbsPath(
+      kymographPreviewFileKey(row.projectId, row.id, channel, trackId, version)
+    );
+    return { trackId, version, filePath };
   }
 
   private async missingOf(list: CurrentPreview[]): Promise<CurrentPreview[]> {

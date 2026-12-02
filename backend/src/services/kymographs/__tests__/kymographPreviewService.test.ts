@@ -369,3 +369,58 @@ describe('failure backoff', () => {
     expect(batchTrackIds()).toEqual(['t3']);
   });
 });
+
+describe('resolvePreviewFile', () => {
+  const V = 'aaaaaaaaaaaaaaaa';
+
+  it('serves the requested version straight from disk, without the track index', async () => {
+    await put(file('t1', V));
+    expect(await svc.resolvePreviewFile(C, 't1', 'GFP', V)).toEqual({ filePath: file('t1', V), version: V, current: true });
+    expect(mockIndex).not.toHaveBeenCalled();
+  });
+
+  it('a requested version whose file is gone falls back to the current one, uncached', async () => {
+    await put(file('t1', version('t1')));
+    expect(await svc.resolvePreviewFile(C, 't1', 'GFP', '0000000000000000')).toEqual({ filePath: file('t1', version('t1')), version: version('t1'), current: false });
+  });
+
+  it('no requested version -> the current one, uncached', async () => {
+    await put(file('t1', version('t1')));
+    expect(await svc.resolvePreviewFile(C, 't1', 'GFP', null)).toEqual({ filePath: file('t1', version('t1')), version: version('t1'), current: false });
+  });
+
+  it('a malformed version is treated as none', async () => {
+    await put(file('t1', version('t1')));
+    expect(await svc.resolvePreviewFile(C, 't1', 'GFP', '../../etc')).toEqual({ filePath: file('t1', version('t1')), version: version('t1'), current: false });
+    // The content-addressed fast path never builds a path from a value that
+    // fails the version pattern.
+    expect(mockIndex).toHaveBeenCalled();
+  });
+
+  it('null when the current file does not exist yet', async () => {
+    expect(await svc.resolvePreviewFile(C, 't1', 'GFP', null)).toBeNull();
+  });
+
+  it('null for a track that is not in the index', async () => {
+    expect(await svc.resolvePreviewFile(C, 'zz', 'GFP', null)).toBeNull();
+  });
+
+  it('returns an absolute path even with a relative UPLOAD_DIR', async () => {
+    const absolute = h.uploadDir;
+    h.uploadDir = path.relative(process.cwd(), absolute); // same directory, relative spelling
+    try {
+      expect(path.isAbsolute(h.uploadDir)).toBe(false);
+      await put(file('t1', version('t1')));
+      const exact = await svc.resolvePreviewFile(C, 't1', 'GFP', version('t1'));
+      expect(exact?.current).toBe(true);
+      expect(path.isAbsolute(exact!.filePath)).toBe(true);
+      expect(await exists(exact!.filePath)).toBe(true);
+      const fallback = await svc.resolvePreviewFile(C, 't1', 'GFP', null);
+      expect(fallback?.current).toBe(false);
+      expect(path.isAbsolute(fallback!.filePath)).toBe(true);
+      expect(await exists(fallback!.filePath)).toBe(true);
+    } finally {
+      h.uploadDir = absolute; // afterEach removes the tree by its absolute name
+    }
+  });
+});
