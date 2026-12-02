@@ -276,7 +276,11 @@ describe('listProjectVideos', () => {
       { id: 'c_cold' },
     ]);
     peek.mockImplementation(async containerId => {
-      if (containerId === 'c_cached0') return indexWithTracks(containerId, 0);
+      // c_untracked's tracks were listed too, so its empty index is cached;
+      // the EXISTS query did not match it, so it is never read.
+      if (containerId === 'c_cached0' || containerId === 'c_untracked') {
+        return indexWithTracks(containerId, 0);
+      }
       if (containerId === 'c_cached148') {
         return indexWithTracks(containerId, 148);
       }
@@ -370,6 +374,8 @@ describe('listProjectVideos', () => {
           { name: 'GFP', type: 'fluorescent', isSegmentationSource: false },
         ],
         hasTracks: false,
+        // null although an index is cached: an unmatched container is not
+        // peeked, and every reader looks at trackCount only with hasTracks.
         trackCount: null,
         sets: {},
       },

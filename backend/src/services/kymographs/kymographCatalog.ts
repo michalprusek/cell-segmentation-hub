@@ -94,8 +94,14 @@ async function containersWithTrackIds(projectId: string): Promise<Set<string>> {
  * The project's video containers, in name order. `trackCount` is exact only
  * where a current index is cached; a container with trackIds but no cached
  * index says `hasTracks: true, trackCount: null` until its tracks are listed.
- * The index is peeked only for the containers the EXISTS query matched: an
- * unmatched one has no trackId anywhere, so its index could only be empty.
+ *
+ * The index is peeked only for the containers the EXISTS query matched, which
+ * spares every other container a frame-row query and a cache read. An
+ * unmatched container has no trackId anywhere, so its index could only be
+ * empty, but it is also never read: such a container answers
+ * `trackCount: null` even after its tracks were listed, where the cached
+ * index would say 0. No reader can tell: the kymograph view and the export
+ * notice look at `trackCount` only when `hasTracks` is true.
  */
 export async function listProjectVideos(
   projectId: string
