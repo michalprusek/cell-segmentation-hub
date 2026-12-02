@@ -167,6 +167,18 @@ describe('POST /api/kymographs/videos/:containerId/previews', () => {
     });
   });
 
+  // Thumbnails backed off after a failed render are still missing, but no
+  // job will render them: the status follows `queued`, not `missing`.
+  it('200 when every missing thumbnail is backed off', async () => {
+    s.requestRender.mockResolvedValue({ queued: false, missing: 3 });
+    const res = await request(app).post(previewsUrl()).send({ channel: 'GFP' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: true,
+      data: { queued: false, missing: 3 },
+    });
+  });
+
   it.each(['a/b', '..', 'toString', ''])(
     '400 VALIDATION_ERROR for channel %j',
     async channel => {
@@ -363,6 +375,26 @@ describe('GET /api/kymographs/previews/:containerId/:trackId/:channel', () => {
     expect(s.access).toHaveBeenCalledWith('test-user-id', C);
     expect(s.resolvePreviewFile).not.toHaveBeenCalled();
   });
+
+  // A video that declares no channels accepts any channel, so only the
+  // format check stands between an unsafe name and the file lookup.
+  it.each(['toString', '__proto__', 'a%20b'])(
+    '400 VALIDATION_ERROR for channel %j on a video that declares none',
+    async channel => {
+      s.access.mockResolvedValue({
+        status: 200,
+        container: { ...ROW, channels: null },
+      });
+      s.resolvePreviewFile.mockResolvedValue(null);
+      const res = await request(app).get(
+        fileUrl('track_a', channel, `?v=${V}`)
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+      expect(res.body.details.channel).toBeDefined();
+      expect(s.resolvePreviewFile).not.toHaveBeenCalled();
+    }
+  );
 });
 
 // Both routers share /api/kymographs and the editor's is mounted first: a
