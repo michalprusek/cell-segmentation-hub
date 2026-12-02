@@ -115,6 +115,17 @@ def test_default_q3_leaves_the_solution_empty_and_the_channel_unused():
     assert [(a.q, a.target, a.value, a.by) for a in p.answers] == [("Q3", "TIRF_640", "none", "default")]
 
 
+def test_a_solution_channel_a_person_declined_is_left_out_by_the_user():
+    # "None, leave the solution column empty" is a choice: the card shows it in grey, not amber.
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "TIRF 561", "488 InSol"])])
+    both = [Answer("Q3", "TIRF_640", "none", "user"), Answer("Q3", "TIRF_561", "none", "user")]
+    p = layout.apply_answers(lay, both + [Answer("Q2", None, "TIRF_561", "user")])
+    assert plan.unused_channels(p) == [{"channel": "488 InSol", "by": "user"}]
+    # One of the two left to the default: nobody chose to leave it out.
+    mixed = layout.headless_plan(lay, on_question="default", answers=both[:1])
+    assert plan.unused_channels(mixed) == [{"channel": "488 InSol", "by": "rule"}]
+
+
 def test_q1_is_never_defaulted():
     with pytest.raises(layout.OpenQuestions) as e:
         layout.headless_plan(layout.resolve([fakes.AD_NEW_FILE]), on_question="default")
@@ -220,7 +231,7 @@ def test_a_part_the_run_does_not_read_is_not_asked_about():
     lay = layout.resolve(hs)
     assert [(q.q, q.target) for q in lay.questions] == [("Q3", "TIRF_640"), ("Q6", "E05")]
     p = layout.apply_answers(lay, [Answer("Q3", "TIRF_640", "none", "user")])
-    assert p.missing == {} and plan.unused_channels(p) == [{"channel": "488 InSol", "by": "rule"}]
+    assert p.missing == {} and plan.unused_channels(p) == [{"channel": "488 InSol", "by": "user"}]
 
 
 def test_expected_lists_every_readable_file():

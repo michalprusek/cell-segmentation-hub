@@ -197,7 +197,15 @@ def readout_order(plan: Plan) -> "list[PlanChannel]":
 
 def unused_channels(plan: Plan) -> "list[dict]":
     """Recorded channels the run does not measure: left out by an answer, or a
-    solution channel no measured channel pairs with. ``by`` says who decided."""
+    solution channel no measured channel pairs with. ``by`` says who decided.
+
+    Every partner question (Q3) offers every solution channel, so one that no
+    measured channel took was declined by whoever answered them. When a person
+    answered all of them it was a choice; otherwise the rules or a default left
+    it out, and nobody chose to lose it.
+    """
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
-    return [{"channel": c.name, "by": c.by} for c in plan.channels
+    q3 = [a.by for a in plan.answers if a.q == "Q3"]
+    declined = "user" if q3 and all(by == "user" for by in q3) else None
+    return [{"channel": c.name, "by": c.by if c.role == "skip" else declined or c.by} for c in plan.channels
             if c.role == "skip" or (c.role == "solution" and c.key not in partners)]
