@@ -1,0 +1,322 @@
+"""Every measured channel of a well, read once, each with its own partner and focus.
+
+Until 2026-12 the reader took the first channel whose name contained "tirf": a well
+recorded with TIRF 488 and TIRF 640 measured whichever came first in the file and
+dropped the other. Now the layout decides what every channel is, and the reader
+hands on one readout per measured channel, the main one first, whatever order the
+files and channels arrive in.
+
+Every fake pixel encodes its file, channel, position and frame (``layout_fakes``),
+so a readout that took the wrong channel, file or partner shows up as a wrong number.
+
+Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import types
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+
+import mt_pipeline  # noqa: E402
+from mt_pipeline import layout, nd2_io  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
+from layout_fakes import AD_NEW_FILE, FakeND2, _value  # noqa: E402
+
+#: The real one, kept before ``install_folder`` switches the diagnostics off.
+REAL_JUDGE_FOCUS_MANY = nd2_io.judge_focus_many
+
+
+@pytest.fixture
+def folder(monkeypatch):
+    return fakes.install_folder(monkeypatch)
+
+
+def _new_layout_well(folder, order=("TIRF 488", "TIRF 640")):
+    """The colleague's next layout: IRM | TIRF 488 + TIRF 640 | 488 InSol + 640 InSol."""
+    return [folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
+            folder.add("WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2", FakeND2(list(order), base=2000, frames=5)),
+            folder.add("WellD04_Channel488_InSol_640_InSol_Seq0002.nd2",
+                       FakeND2(["488 InSol", "640 InSol"], base=3000))]
+
+
+def _plan_wells(files, root=Path("/data"), answers=()):
+    lay = layout.resolve(layout.read_headers(files, root))
+    p = layout.headless_plan(lay, on_question="default", answers=answers)
+    return p, nd2_io.build_wells(lay, p, root)
+
+
+def _read(files, root=Path("/data"), answers=()):
+    p, wells = _plan_wells(files, root, answers)
+    return [list(nd2_io.iter_positions(s, p)) for s in wells]
+
+
+# --------------------------------------------------------------------------
+# The reader: one readout per measured channel
+# --------------------------------------------------------------------------
+
+def test_two_readouts_each_with_its_own_partner(folder):
+    r488, r640 = _read(_new_layout_well(folder))[0][0].readouts
+    assert (r488.key, r488.main, r640.key, r640.main) == ("TIRF_488", True, "TIRF_640", False)
+    assert int(r640.frames[2].flat[0]) == _value(12000, 0, 2) and int(r640.solution.flat[0]) == _value(13000, 0)
+    assert (r640.solution_channel, r640.solution_file) == ("640 InSol", "WellD04_Channel488_InSol_640_InSol_Seq0002.nd2")
+    assert int(r488.frames[2].flat[0]) == _value(2000, 0, 2) and int(r488.solution.flat[0]) == _value(3000, 0)
+    assert (r488.channel, r488.file, r488.solution_channel) == (
+        "TIRF 488", "WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2", "488 InSol")
+
+
+def test_swapped_channel_order_gives_the_same_readouts(folder):
+    """The 640-first file of the real folder: the order inside a file decides nothing."""
+    a = _read(_new_layout_well(folder))[0][0]
+    folder.files.clear()
+    b = _read(_new_layout_well(folder, ("TIRF 640", "TIRF 488")))[0][0]
+    assert [(r.key, r.channel) for r in a.readouts] == [(r.key, r.channel) for r in b.readouts]
+    assert int(b.readouts[0].frames[0].flat[0]) == _value(12000, 0)
+
+
+def test_every_file_is_read_once(folder):
+    _read(_new_layout_well(folder))
+    assert [f.asarray_calls for f in folder.files.values()] == [1, 1, 1]
+
+
+def test_a_readout_without_a_partner_has_no_solution(folder):
+    """The real WellD03: IRM and TIRF 488 only. Measured, with the solution column empty."""
+    path = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2(["IRM", "TIRF 488"], base=1000, positions=3))
+    (positions,) = _read([path])
+    assert len(positions) == 3
+    for p in positions:
+        (r,) = p.readouts
+        assert r.solution is None and p.solution is None
+        assert (r.solution_channel, r.solution_file) == ("", "")
+        assert int(r.frames[0].flat[0]) == _value(11000, p.position)
+
+
+def test_a_problem_well_is_carried_and_named(folder):
+    files = [folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
+             folder.add("WellD04_ChannelIRM_Seq0007.nd2", FakeND2(["IRM"], base=9000)),
+             folder.add("WellD04_ChannelTIRF_488_Seq0001.nd2", FakeND2(["TIRF 488"], base=2000)),
+             folder.add("WellD04_Channel488_InSol_Seq0002.nd2", FakeND2(["488 InSol"], base=3000))]
+    p, (src,) = _plan_wells(files)
+    assert src.problem_stage == "layout" and "IRM" in src.problem and "2" in src.problem
+    assert sorted(f.name for f in src.files) == sorted(f.name for f in files)
+    with pytest.raises(ValueError) as exc:
+        list(nd2_io.iter_positions(src, p))
+    assert str(exc.value) == src.problem
+
+
+def test_an_unreadable_file_fails_its_well_at_the_read_stage(folder):
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+             folder.add("WellE05_a.nd2", OSError("boom"))]
+    p, (d04, e05) = _plan_wells(files)
+    assert d04.problem is None
+    assert (e05.well_id, e05.problem_stage) == ("E05", "read") and "could not be read" in e05.problem
+
+
+def test_recorded_twice_needs_an_answer(folder):
+    files = [folder.add(f"WellD05_Seq000{i}.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000 + 4000 * i))
+             for i in (0, 1)]
+    _p, wells = _plan_wells(files)
+    assert [(w.well_id, w.recording, w.problem_stage) for w in wells] == [("D05", 1, "layout"), ("D05", 2, "layout")]
+    assert all("recorded 2 times" in w.problem and "nobody chose" in w.problem for w in wells)
+    both = _read(files, answers=[layout.Answer("Q5", "D05", "both", "user")])
+    assert [[p.recording for p in ps] for ps in both] == [[1] * 4, [2] * 4]
+    assert [int(ps[0].irm.flat[0]) for ps in both] == [_value(1000, 0), _value(5000, 0)]
+    (second,) = _read(files, answers=[layout.Answer("Q5", "D05", "2", "user")])
+    assert {p.recording for p in second} == {2} and int(second[0].irm.flat[0]) == _value(5000, 0)
+
+
+def test_measure_channels_with_different_frame_counts_fail(folder):
+    """Every table of a run must have the same rows, so a well whose measured
+    channels hold different numbers of frames is refused, not truncated."""
+    files = [folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
+             folder.add("WellD04_ChannelTIRF_488_Seq0001.nd2", FakeND2(["TIRF 488"], base=2000, frames=5)),
+             folder.add("WellD04_ChannelTIRF_640_Seq0002.nd2", FakeND2(["TIRF 640"], base=4000, frames=3)),
+             folder.add("WellD04_Channel488_InSol_640_InSol_Seq0003.nd2",
+                        FakeND2(["488 InSol", "640 InSol"], base=3000))]
+    _p, (src,) = _plan_wells(files)
+    assert src.problem_stage == "layout"
+    assert "TIRF 488" in src.problem and "TIRF 640" in src.problem and "5" in src.problem and "3" in src.problem
+
+
+def test_a_well_missing_a_channel_others_have_fails_without_an_answer(folder):
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 488"], base=5000))]
+    _p, (d04, e05) = _plan_wells(files)
+    assert d04.problem is None and "488 InSol" in e05.problem and e05.problem_stage == "layout"
+    _p, wells = _plan_wells(files, answers=[layout.Answer("Q6", "E05", "skip", "user")])
+    assert [w.well_id for w in wells] == ["D04"]
+    _p, (d04, e05) = _plan_wells(files, answers=[layout.Answer("Q6", "E05", "measure", "user")])
+    assert e05.problem is None
+    (r,) = _read(files, answers=[layout.Answer("Q6", "E05", "measure", "user")])[1][0].readouts
+    assert r.solution is None and int(r.frames[0].flat[0]) == _value(15000, 0)
+
+
+# --------------------------------------------------------------------------
+# Focus: IRM scored once, an uncalibrated channel never flags
+# --------------------------------------------------------------------------
+
+def _flag_everything_detector(calls=None):
+    """A detector that flags every channel and finds every channel out of its domain."""
+    def score_frame(images, specs):
+        if calls is not None:
+            calls.extend(s.modality for s in specs)
+        return {s.name: types.SimpleNamespace(score=0.0, sharpness=None, noise_sigma=1.0, background=1.0)
+                for s in specs}
+
+    def judge_frame(stats, specs, calibration):
+        names = [s.name for s in specs]
+        return types.SimpleNamespace(channel_flags={n: True for n in names}, unscoreable=(),
+                                     out_of_calibration=tuple(names))
+
+    return nd2_io._FocusDetector(
+        channel_spec=lambda name, modality: types.SimpleNamespace(name=name, modality=modality),
+        score_frame=score_frame, judge_frame=judge_frame,
+        calibration=types.SimpleNamespace(thresholds={"irm": 7.64, "fluor": 0.184}), source=Path("fake"))
+
+
+IRM_FRAME = np.full((8, 8), 11, np.uint16)
+F = np.full((8, 8), 22, np.uint16)
+
+
+def test_uncalibrated_readout_never_flags(monkeypatch):
+    monkeypatch.setattr(nd2_io, "_FOCUS", _flag_everything_detector())
+    f488, f640 = nd2_io.judge_focus_many(IRM_FRAME, [("TIRF 488", F, True), ("TIRF 640", F, False)], irm_name="IRM")
+    assert f640.tirf.flagged is None and f640.tirf.threshold is None and "uncalibrated:TIRF 640" in f640.reason
+    assert "oof:TIRF 640" not in f640.reason and "out_of_calibration:TIRF 640" not in f640.reason
+    assert f640.flagged == f640.irm.flagged and f488.tirf.flagged is True
+    assert f640.tirf.score == 0.0 and f640.tirf.name == "TIRF 640"
+    assert "oof:IRM" in f640.reason and f488.reason.startswith("oof:IRM;oof:TIRF 488")
+
+
+def test_irm_is_scored_once_per_position(monkeypatch, folder):
+    calls: list[str] = []
+    monkeypatch.setattr(nd2_io, "_FOCUS", _flag_everything_detector(calls))
+    monkeypatch.setattr(nd2_io, "judge_focus_many", REAL_JUDGE_FOCUS_MANY)
+    (positions,) = _read(_new_layout_well(folder))
+    assert len(positions) == 4 and Counter(calls) == {"irm": 4, "fluor": 8}
+    for p in positions:
+        r488, r640 = p.readouts
+        assert r488.focus.tirf.flagged is True and r640.focus.tirf.flagged is None
+        assert p.focus_flagged is True and p.focus is r488.focus
+
+
+def test_judge_focus_is_one_readout_of_judge_focus_many(monkeypatch):
+    monkeypatch.setattr(nd2_io, "_FOCUS", _flag_everything_detector())
+    assert nd2_io.judge_focus(IRM_FRAME, F, irm_name="IRM", tirf_name="TIRF 640", calibrated=False) == \
+        nd2_io.judge_focus_many(IRM_FRAME, [("TIRF 640", F, False)], irm_name="IRM")[0]
+    assert nd2_io.judge_focus(IRM_FRAME, F, irm_name="IRM", tirf_name="TIRF 488").tirf.flagged is True
+
+
+# --------------------------------------------------------------------------
+# Position: the old single-readout properties
+# --------------------------------------------------------------------------
+
+def test_from_single_keeps_the_old_properties():
+    irm, tirf, sol = (np.full((4, 4), v, np.uint16) for v in (1, 2, 3))
+    stack = np.stack([tirf, tirf + 1])
+    focus = nd2_io.FocusQuality(nd2_io._unmeasured("IRM"), nd2_io._unmeasured("TIRF 488"), "x")
+    p = nd2_io.Position.from_single(well_id="D04", position=2, irm=irm, tirf=tirf, solution=sol, px_um=0.07,
+                                    acquired_at="t", focus=focus, tirf_stack=stack, tirf_times_s=(0.0, 0.2),
+                                    irm_file="a.nd2", tirf_file="b.nd2", solution_file="c.nd2")
+    (r,) = p.readouts
+    assert (r.key, r.channel, r.main, r.solution_channel, r.solution_file) == (
+        "TIRF_488", "TIRF 488", True, "488 InSol", "c.nd2")
+    assert p.tirf is not None and np.array_equal(p.tirf, tirf) and p.tirf_stack is stack
+    assert np.array_equal(p.tirf_frames, stack) and p.tirf_times_s == (0.0, 0.2) and p.solution is sol
+    assert (p.tirf_file, p.solution_file, p.irm_file, p.recording, p.focus, p.alignment) == (
+        "b.nd2", "c.nd2", "a.nd2", 1, focus, None)
+    assert p.focus_flagged is None
+    one = nd2_io.Position.from_single(well_id="D04", position=0, irm=irm, tirf=tirf, solution=None, px_um=None)
+    assert one.tirf_stack is None and one.tirf_frames.shape == (1, 4, 4) and one.readouts[0].solution_channel == ""
+
+
+def test_a_position_needs_a_main_readout_first():
+    r = nd2_io.Position.from_single(well_id="D04", position=0, irm=F, tirf=F, solution=None, px_um=None).readouts[0]
+    with pytest.raises(ValueError):
+        nd2_io.Position(well_id="D04", position=0, irm=F, px_um=None)
+    other = nd2_io.Readout(**{**{f: getattr(r, f) for f in r.__dataclass_fields__}, "key": "TIRF_640", "main": False})
+    with pytest.raises(ValueError):
+        nd2_io.Position(well_id="D04", position=0, irm=F, px_um=None, readouts=(other, r))
+
+
+# --------------------------------------------------------------------------
+# evaluate.py's front door: questions stop the run before anything is written
+# --------------------------------------------------------------------------
+
+def _run_main(tmp_path, monkeypatch, *args):
+    import evaluate
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--data", str(tmp_path / "data"), "--out", str(tmp_path / "out"),
+                                      "--weights", str(tmp_path / "fake.pt"), "--device", "cpu", *args])
+    return evaluate.main()
+
+
+def _plan_seen(monkeypatch):
+    """Records the plan the run hands to the reader; the reader yields nothing."""
+    seen: list = []
+
+    def _iter(source, plan):
+        seen.append(plan)
+        return iter(())
+
+    monkeypatch.setattr(mt_pipeline, "iter_positions", _iter)
+    return seen
+
+
+def test_open_question_exits_3_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    loads = fakes.patch_model(monkeypatch)
+    assert _run_main(tmp_path, monkeypatch) == 3 and loads == []
+    out = tmp_path / "out"
+    assert not out.exists() or list(out.iterdir()) == []
+    lines = capsys.readouterr().out.splitlines()
+    assert {(json.loads(line[11:])["q"], json.loads(line[11:])["target"])
+            for line in lines if line.startswith("[question] ")} == {("Q1", "New"), ("Q1", "TIRF_488_AD")}
+    assert [json.loads(line[9:]) for line in lines if line.startswith("[notice] ")] == [
+        {"code": "layoutRefused", "level": "warn", "params": {"n": 2, "channels": "New, TIRF 488 AD"}}]
+
+
+#: TIRF 488 and TIRF 640 with one solution channel, so "640" names one channel only.
+TIRF_488_640 = fakes.classic(["D04"], split=True, tirf=("TIRF 488", "TIRF 640"))
+
+
+def test_name_flags_are_answers_and_must_be_unique(tmp_path, monkeypatch, capsys):
+    loads = fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, TIRF_488_640)
+    assert _run_main(tmp_path, monkeypatch, "--tirf-name", "tirf") == 2 and loads == []
+    err = capsys.readouterr().err
+    assert "[error]" in err and "TIRF 488" in err and "TIRF 640" in err
+
+    assert _run_main(tmp_path, monkeypatch, "--tirf-name", "640") == 0
+    plan = seen.pop()
+    assert plan.main == "TIRF_640"
+    # The flag's two answers; TIRF 640 has no solution channel of its wavelength, by default.
+    assert [(a.q, a.target, a.value, a.by) for a in plan.answers] == [
+        ("Q1", "TIRF_640", "measure", "user"), ("Q2", None, "TIRF_640", "user"),
+        ("Q3", "TIRF_640", "none", "default")]
+
+    fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    assert _run_main(tmp_path, monkeypatch, "--irm-name", "488 ad", "--tirf-name", "new") == 0
+    roles = {c.key: (c.role, c.by) for c in seen.pop().channels}
+    assert roles == {"IRM": ("skip", "user"), "New": ("measure", "user"), "TIRF_488_AD": ("trace", "user")}
+
+    fakes.patch_layout(monkeypatch, mt_pipeline, fakes.classic(["D04"]))
+    capsys.readouterr()
+    assert _run_main(tmp_path, monkeypatch, "--irm-name", "irm", "--tirf-name", "irm") == 2
+    assert "[error]" in capsys.readouterr().err and seen == []
+
+
+def test_nothing_to_measure_exits_2(tmp_path, monkeypatch, capsys):
+    fakes.patch_layout(monkeypatch, mt_pipeline, [fakes.fh("WellD04_a.nd2", ["IRM"])])
+    loads = fakes.patch_model(monkeypatch)
+    assert _run_main(tmp_path, monkeypatch) == 2 and loads == []
+    assert "[error]" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

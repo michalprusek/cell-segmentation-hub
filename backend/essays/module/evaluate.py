@@ -233,21 +233,68 @@ def build_args() -> argparse.Namespace:
                     help="Background ring reach as a multiple of --mt-width "
                          "(2.0 = out to 10 px for a 5 px band). The ring "
                          "excludes every microtubule's band.")
-    # Channel name matching. The two roles are deliberately separate flags: the
-    # model segments IRM (that is what it was trained on) and the intensities
-    # are read off TIRF.
-    ap.add_argument("--irm-name", default="irm",
-                    help="Substring identifying the IRM channel (segmented).")
-    ap.add_argument("--tirf-name", default="tirf",
-                    help="Substring identifying the TIRF channel (measured).")
-    ap.add_argument("--solution-name", default="insol,in sol,solution",
-                    help="Comma-separated substrings identifying the solution channel.")
+    # Channel roles come from the recorded names, configurations and light paths
+    # (mt_pipeline/layout.py). These flags are answers for a folder the rules
+    # cannot settle: each must name exactly one channel, else the run stops.
+    ap.add_argument("--irm-name", default=None,
+                    help="Substring naming the one channel to segment (IRM); any other "
+                         "channel named like IRM is then not used.")
+    ap.add_argument("--tirf-name", default=None,
+                    help="Substring naming a channel to measure; it also becomes the main "
+                         "channel, the one in results.csv.")
+    ap.add_argument("--solution-name", default=None,
+                    help="Comma-separated substrings naming the one solution channel.")
     # Output toggles / subsetting.
     ap.add_argument("--no-overlays", action="store_true", help="Skip overlay PNGs.")
     ap.add_argument("--no-json", action="store_true", help="Skip annotation JSON.")
     ap.add_argument("--limit-wells", type=int, default=0,
                     help="Process at most N wells (0 = all). Useful for a test run.")
     return ap.parse_args()
+
+
+class _FlagError(ValueError):
+    """A name flag that does not name exactly one channel, or names one already named."""
+
+
+def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
+                  solution_name: str | None) -> list:
+    """The name flags as answers given by the user.
+
+    Each flag is a case-insensitive substring that must match exactly one channel
+    of the folder, and no channel may be named by two flags. ``--tirf-name`` also
+    makes its channel the main one. ``--irm-name`` names THE channel to segment,
+    so every other channel the names make a trace is left out; otherwise a folder
+    with an IRM channel could not be segmented on another one at all.
+    """
+    from mt_pipeline.layout import Answer
+
+    claimed: dict[str, str] = {}
+
+    def one(flag: str, value: str, parts: list[str]):
+        hits = [c for c in layout.channels if any(p in c.name.lower() for p in parts)]
+        if len(hits) != 1:
+            found = ", ".join(c.name for c in hits) or "none of " + ", ".join(c.name for c in layout.channels)
+            raise _FlagError(f"{flag} {value!r} must name exactly one channel; it names {found}")
+        c = hits[0]
+        if c.key in claimed:
+            raise _FlagError(f"{claimed[c.key]} and {flag} both name channel {c.name}: "
+                             "one channel cannot take two roles")
+        claimed[c.key] = flag
+        return c
+
+    answers = []
+    if irm_name is not None:
+        answers.append(Answer("Q1", one("--irm-name", irm_name, [irm_name.lower()]).key, "trace", "user"))
+    if tirf_name is not None:
+        key = one("--tirf-name", tirf_name, [tirf_name.lower()]).key
+        answers += [Answer("Q1", key, "measure", "user"), Answer("Q2", None, key, "user")]
+    if solution_name is not None:
+        parts = [s.strip().lower() for s in solution_name.split(",") if s.strip()]
+        answers.append(Answer("Q1", one("--solution-name", solution_name, parts).key, "solution", "user"))
+    if irm_name is not None:
+        answers += [Answer("Q1", c.key, "skip", "user") for c in layout.channels
+                    if c.key not in claimed and (c.role == "trace" or c.reason == "two_trace")]
+    return answers
 
 
 def main() -> int:
@@ -257,21 +304,45 @@ def main() -> int:
     # there is nothing to fetch and no token to supply. The --online-backbone
     # flag and the bundled DINOv3 config it guarded went with the v7 model.
 
-    from mt_pipeline import (iter_positions, find_nd2_files, group_wells,
+    from mt_pipeline import (iter_positions, find_nd2_files, read_headers,
+                             resolve, headless_plan, build_wells,
                              measure_frame, CsvWriter, FailureLog, FocusLog,
                              cell, focus_result_cells, save_overlay,
                              save_annotation_json)
-    from mt_pipeline.notices import Notice, notice_line
+    from mt_pipeline.layout import LayoutError, OpenQuestions
+    from mt_pipeline.notices import Notice, json_line, notice_line
+    from mt_pipeline.plan import PlanError, readout_order, unused_channels
 
     nd2_files = find_nd2_files(args.data)
     if not nd2_files:
         print(f"[error] no .nd2 files found under {args.data}", file=sys.stderr)
         return 2
-    sol_match = tuple(s.strip() for s in args.solution_name.split(",") if s.strip())
-    # One entry per WELL. A well is usually one file; a well recorded as one
-    # file per channel is put back together here, by name.
-    files = group_wells(nd2_files, irm_match=(args.irm_name,),
-                        tirf_match=(args.tirf_name,), solution_match=sol_match)
+    # Every header first, metadata only: which channel does what is decided for
+    # the whole folder at once, so neither the file order nor the channel order
+    # inside a file can decide it.
+    root = args.data.parent if args.data.is_file() else args.data
+    layout = resolve(read_headers(nd2_files, root))
+    try:
+        answers = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
+                                solution_name=args.solution_name)
+        plan = headless_plan(layout, on_question="default", answers=answers)
+    except OpenQuestions as exc:
+        # Nothing is written and the model is never loaded: a channel without a
+        # role is a question for a person, and the files stay where they are.
+        for q in exc.questions:
+            print(json_line("question", q.to_json()))
+        roles = [q for q in exc.questions if q.q == "Q1"]
+        print(notice_line(Notice("layoutRefused", "warn", {
+            "n": len(roles), "channels": ", ".join(sorted(str(q.params["name"]) for q in roles))})),
+            flush=True)
+        return 3
+    except (LayoutError, PlanError, _FlagError) as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
+
+    # One entry per recording of a well. A well is usually one file; a well
+    # recorded as one file per channel is put back together by the layout.
+    files = build_wells(layout, plan, root)
     if args.limit_wells:
         files = files[:args.limit_wells]
     # The job runner reads the total off this line ("N well file").
@@ -280,6 +351,13 @@ def main() -> int:
     if n_split:
         print(f"[info] {n_split} of them are recorded as one file per channel "
               f"({len(nd2_files)} .nd2 files in the folder)")
+    # The job runner reads these lines and carries them to the card.
+    for item in unused_channels(plan):
+        print(notice_line(Notice("unmeasured", "warn", item)), flush=True)
+    # Only the main readout is measured so far; every other measured channel is
+    # named, so none is lost without a word.
+    for ch in readout_order(plan)[1:]:
+        print(notice_line(Notice("unmeasured", "warn", {"channel": ch.name, "by": "rule"})), flush=True)
 
     try:
         weights = ensure_weights(args.weights)
@@ -296,9 +374,11 @@ def main() -> int:
     # Say out loud which channel plays which role. A run that segments the wrong
     # channel produces plausible-looking numbers, so the log has to be the place
     # you can check it afterwards without re-deriving it from the code.
-    print(f"[info] segmenting channel ~{args.irm_name!r}, "
-          f"measuring intensity on channel ~{args.tirf_name!r}, "
-          f"solution channel ~{args.solution_name!r}")
+    names = {c.key: c.name for c in plan.channels}
+    trace = next(c.name for c in plan.channels if c.role == "trace")
+    main = readout_order(plan)[0]
+    print(f"[info] segmenting channel {trace!r}, measuring intensity on channel "
+          f"{main.name!r}, solution channel {names.get(main.solution, 'none')!r}")
 
     # The model code is shared with the interactive segmentation service rather
     # than copied here; say which copy ran, so a surprising result can be traced
@@ -323,15 +403,19 @@ def main() -> int:
 
     n_pos = n_mt = n_fail = 0
     decoders: Counter[str] = Counter()
-    # Recorded channels no role read, each named once per run. A TIRF file
-    # holding TIRF 488 and TIRF 640 used to lose 640 without a word.
-    announced: set[str] = set()
     t_start = time.time()
     for fi, f in enumerate(files, start=1):
+        if f.problem:
+            # A well the layout could not put together, or could not read: every
+            # file of it is named, so none goes missing without a row.
+            n_fail += 1
+            failures.record(well_id=f.well_id, position="", source_file=f.name,
+                            stage=f.problem_stage, attempts=1,
+                            error_type="LayoutError", error_message=f.problem)
+            print(f"[warn] ({fi}/{len(files)}) not measured {f.name}: {f.problem}")
+            continue
         try:
-            positions = list(iter_positions(f, irm_match=(args.irm_name,),
-                                            tirf_match=(args.tirf_name,),
-                                            solution_match=sol_match))
+            positions = list(iter_positions(f, plan))
         except Exception as e:
             n_fail += 1
             # No position list, so no per-position identity to record — the
@@ -342,16 +426,14 @@ def main() -> int:
             print(f"[warn] ({fi}/{len(files)}) failed to read {f.name}: {e}")
             continue
 
-        # The job runner reads these lines and carries them to the card.
-        for name in dict.fromkeys(n for p in positions for n in p.unread_channels):
-            if name not in announced:
-                announced.add(name)
-                print(notice_line(Notice("unmeasured", "warn", {"channel": name, "by": "rule"})), flush=True)
-
         well = positions[0].well_id if positions else "?"
         for pos in positions:
             ti = time.time()
-            solution_median = float(np.median(pos.solution))
+            ro = pos.readouts[0]
+            # Blank without a solution channel: an absent concentration must
+            # not read as a measured one.
+            solution_median = (None if ro.solution is None
+                               else float(np.median(ro.solution)))
             # BEFORE the segmentation attempt, deliberately. The focus verdict
             # was measured when the frames were read, and the positions it most
             # needs to describe are the ones that never reach `write_rows`: a
@@ -408,12 +490,13 @@ def main() -> int:
                 for r in frame_rows:
                     r["well_id"] = pos.well_id
                     r["position"] = pos.position
-                    r["solution_intensity_median"] = round(solution_median, 3)
+                    r["solution_intensity_median"] = cell(
+                        None if solution_median is None else round(solution_median, 3))
                     r["source_file"] = tirf_file
                     r["segmentation_source_file"] = irm_file
-                    r["readout_channel"] = pos.tirf_channel
-                    r["solution_channel"] = pos.solution_channel
-                    r["solution_source_file"] = pos.solution_file
+                    r["readout_channel"] = ro.channel
+                    r["solution_channel"] = ro.solution_channel
+                    r["solution_source_file"] = ro.solution_file
                     r["segmentation_model"] = weights.stem
                     r["decoder"] = decoder
                     r["acquired_at"] = pos.acquired_at
@@ -463,7 +546,8 @@ def main() -> int:
             # count of microtubules found.
             n_mt += len(centerlines)
             print(f"[ok] ({fi}/{len(files)}) {stem}: {len(centerlines)} MT  "
-                  f"solution_median={solution_median:.1f}  ({time.time()-ti:.1f}s)")
+                  f"solution_median={'none' if solution_median is None else f'{solution_median:.1f}'}  "
+                  f"({time.time()-ti:.1f}s)")
 
     csvw.close()
     failures.close()

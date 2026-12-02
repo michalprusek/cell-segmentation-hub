@@ -58,6 +58,7 @@ if str(PKG_ROOT) not in sys.path:
 import mt_pipeline  # noqa: E402
 from mt_pipeline.nd2_io import ChannelFocus, FocusQuality, Position  # noqa: E402
 from mt_pipeline.report import COLUMNS, FOCUS_COLUMNS  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
 
 #: Appended 2026-08-31, and the LAST four of results.csv until something else is
 #: appended after them. Named here so the wiring tests and the position test
@@ -104,7 +105,7 @@ def _out_of_focus() -> FocusQuality:
 
 
 def _position(focus, index: int = 0) -> Position:
-    return Position(
+    return Position.from_single(
         well_id="D04", position=index,
         irm=np.full((8, 8), 11, np.uint16), tirf=np.full((8, 8), 22, np.uint16),
         solution=np.full((8, 8), 33, np.uint16),
@@ -148,10 +149,8 @@ def run_evaluate(tmp_path, monkeypatch):
     monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
 
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    fake_nd2 = data_dir / "WellD04_ChannelIRM_488_InSol_TIRF_488_Seq0000.nd2"
-    fake_nd2.touch()
-    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: [fake_nd2])
+    fakes.patch_layout(monkeypatch, mt_pipeline, [
+        fakes.fh("WellD04_ChannelIRM_488_InSol_TIRF_488_Seq0000.nd2", ["IRM", "488 InSol", "TIRF 488"])])
     out_dir = tmp_path / "out"
 
     def _run(*focuses, n_mt: int = 1, explode: bool = False, no_json: bool = True):
@@ -159,7 +158,7 @@ def run_evaluate(tmp_path, monkeypatch):
         state["explode"] = explode
         positions = [_position(f, i) for i, f in enumerate(focuses)]
         monkeypatch.setattr(mt_pipeline, "iter_positions",
-                            lambda path, **kw: iter(positions))
+                            lambda source, plan: iter(positions))
         argv = ["evaluate.py", "--data", str(data_dir), "--out", str(out_dir),
                 "--weights", str(tmp_path / "fake.pt"), "--device", "cpu"]
         if no_json:
@@ -555,7 +554,8 @@ class _FakeND2:
 def _read_one(monkeypatch, tmp_path, irm, tirf, solution):
     holder = _FakeND2(irm, tirf, solution)
     monkeypatch.setattr(mt_pipeline.nd2_io.nd2, "ND2File", lambda _p: holder)
-    positions = list(mt_pipeline.iter_positions(tmp_path / "WellD04_x.nd2"))
+    (tmp_path / "WellD04_x.nd2").touch()
+    positions = fakes.read_positions([tmp_path / "WellD04_x.nd2"], tmp_path)
     assert len(positions) == 1
     return positions[0], holder
 

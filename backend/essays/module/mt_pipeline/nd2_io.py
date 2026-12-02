@@ -1,52 +1,57 @@
 """Reading Nikon ND2 well recordings.
 
-A well is several positions (fields of view) recorded in three channels (IRM,
-the 488-in-solution channel, and the TIRF 488 channel). It arrives in one of
-two layouts, and :func:`group_wells` tells them apart:
+A well is several positions (fields of view) recorded in an IRM channel, one or
+more measured fluorescence channels (TIRF 488, TIRF 640, ...) and, usually, a
+solution channel for each of them. It arrives as one file per well
+(``WellD03_ChannelIRM_TIRF_488_Seq0000.nd2``, every run until 2026-10) or as one
+file per channel or group of channels (``WellD04_ChannelIRM_Seq0000.nd2``,
+``WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2``, ...), where the TIRF file may
+also carry a short time series per position.
 
-* **one file per well** holding all three channels
-  (``WellD03_ChannelIRM_TIRF_488_Seq0000.nd2``) - every run until 2026-10;
-* **one file per channel** (``WellD04_ChannelIRM_Seq0000.nd2``,
-  ``WellD04_ChannelTIRF_488_Seq0001.nd2``,
-  ``WellD04_Channel488_InSol_Seq0002.nd2``), where the TIRF file may also carry
-  a short time series per position. First seen 2026-10-06, when a 330-file
-  folder produced 330 failures and no rows: each file was read as a whole well
-  and none of them had "the other" channels.
+Which channel does what is NOT decided here. ``layout.resolve`` reads every
+header and the plan gives each channel its role; :func:`build_wells` turns that
+into one :class:`WellSource` per recording of a well, and :func:`iter_positions`
+reads each file once and yields one :class:`Position` per field of view with one
+:class:`Readout` per measured channel, the main one first. Until 2026-12 the
+reader took the first channel whose name contained "tirf", so the order of the
+channels inside a file decided which one was measured, and the other was lost.
 
-Either way this module locates channels **by name** (robust to channel-order
-changes between acquisitions), reads the pixel calibration and the acquisition
-timestamp, and yields one :class:`Position` per field of view.
-
-The three channels have three distinct jobs, and conflating them was a real
-defect: **IRM is what the v7 model segments**, TIRF carries the intensity that
-gets measured along the resulting centerlines, and the in-solution channel gives
-the well's concentration. Until 2026-08 this module never read IRM at all and
-the pipeline segmented TIRF, which the model was never trained on.
+The channels have distinct jobs, and conflating them was a real defect: **IRM
+is what the model segments**, each TIRF channel carries the intensity measured
+along the resulting centerlines, and the solution channel of the same
+wavelength gives that channel's concentration. Until 2026-08 this module never
+read IRM at all and the pipeline segmented TIRF, which the model was never
+trained on.
 
 Two per-position DIAGNOSTICS are measured here and nowhere else, because this is
 the only place that holds the raw 16-bit frames with their channel roles already
 resolved: the IRM<->TIRF offset (:func:`measure_alignment`) and the
-out-of-focus verdict (:func:`judge_focus`). Neither changes a pixel, a row, or
-an exit code.
+out-of-focus verdict (:func:`judge_focus_many`), both per readout. Neither
+changes a pixel, a row, or an exit code.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
 import sys
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Iterator, Literal, NamedTuple, Sequence
 
 import numpy as np
 import nd2
 
 # Moved to the layout, which reads headers without this module; imported back for the reader.
-from .layout import read_acquisition_time, stage_positions
+from .layout import (FOCUS_CALIBRATED_NM, calibrated_px_um, channel_key, config_suffix,
+                     read_acquisition_time, stage_positions)
+
+if TYPE_CHECKING:
+    from .layout import Layout
+    from .plan import Plan
 
 _MODULE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -181,6 +186,9 @@ REASON_FOCUS_UNAVAILABLE = "detector_unavailable"
 #: acquisition domain. Spelled out rather than left empty so a blank cell can
 #: only ever mean "this run predates the column".
 REASON_FOCUS_OK = "ok"
+#: The token prefix of a measured channel whose wavelength the fluorescence
+#: threshold was not fitted on: it is scored, never flagged.
+REASON_FOCUS_UNCALIBRATED = "uncalibrated"
 
 #: Where the thresholds come from. Overridable because recalibration is the
 #: documented remedy when ``out_of_calibration`` fires (focus_qc/README.md), and
@@ -328,8 +336,8 @@ def _load_focus_detector() -> "_FocusDetector | None":
     return _FOCUS
 
 
-def _focus_reason(per_channel) -> str:
-    """Why the verdict came out the way it did, as ``;``-joined tokens.
+def _focus_tokens(per_channel) -> "list[str]":
+    """Why the verdict came out the way it did, one token per finding.
 
     ``per_channel`` is a list of ``(channel name, FrameVerdict)`` pairs, one per
     role, each judged under its own modality's threshold.
@@ -341,18 +349,36 @@ def _focus_reason(per_channel) -> str:
     groups = (("oof", lambda v, n: v.channel_flags[n]),
               ("unscoreable", lambda v, n: n in v.unscoreable),
               ("out_of_calibration", lambda v, n: n in v.out_of_calibration))
-    tokens = [f"{label}:{name}"
-              for label, holds in groups
-              for name, verdict in per_channel if holds(verdict, name)]
-    # Deduplicated, order preserved: --irm-name and --tirf-name can resolve to
-    # ONE channel (already warned about in `iter_positions`), and naming it
-    # twice would read as two separate findings.
-    return ";".join(dict.fromkeys(tokens)) or REASON_FOCUS_OK
+    return [f"{label}:{name}"
+            for label, holds in groups
+            for name, verdict in per_channel if holds(verdict, name)]
 
 
-def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
-                irm_name: str, tirf_name: str) -> FocusQuality:
-    """Score the segmented and measured channels for defocus. Reports; never gates.
+def _focus_reason(per_channel) -> str:
+    """The tokens as one ``;``-joined cell, ``ok`` when there are none.
+
+    Deduplicated, order preserved, so a name that turns up twice is one finding.
+    """
+    return ";".join(dict.fromkeys(_focus_tokens(per_channel))) or REASON_FOCUS_OK
+
+
+def judge_focus_many(irm: np.ndarray,
+                     readouts: "Sequence[tuple[str, np.ndarray, bool]]", *,
+                     irm_name: str) -> "tuple[FocusQuality, ...]":
+    """Score the segmented channel once and every measured channel beside it.
+
+    ``readouts`` holds ``(channel name, frame, calibrated)`` per measured
+    channel; the result holds one :class:`FocusQuality` per readout, in the same
+    order, each pairing the SAME IRM measurement with that channel. Reports;
+    never gates.
+
+    WHY AN UNCALIBRATED CHANNEL NEVER FLAGS. The fluorescence threshold (0.184)
+    was fitted on TIRF 488 only. Another line has another dye, another
+    brightness and another background, so a score below that threshold says
+    nothing about focus there. Such a channel keeps its score, gets no flag and
+    no threshold, and its reason says ``uncalibrated:<channel>``; its verdict is
+    the IRM one alone. ``oof:`` and ``out_of_calibration:`` are never written
+    for it, because both would compare it against the 488 nm numbers.
 
     WHY THE SOLUTION CHANNEL IS NOT SCORED. It is uniform dye with no structure
     to resolve, and it measured 0.01 and 0.00 on two real positions of
@@ -384,7 +410,7 @@ def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
     and 5.6 % / 2.1 % after. The rewrite of ``focus_qc.metrics`` accounts for
     7-10 % and shows the same figure in CPU time; the rest is the pairing below.
     numpy releases the GIL for the selection and filtering that dominate the
-    descriptor, and the two calls share nothing, so with a free core the pair
+    descriptor, and the calls share nothing, so with a free core the pair
     costs about what one channel costs — on identical numbers.
 
     That second saving is wall clock and needs a core to be idle. Re-measured on
@@ -393,14 +419,20 @@ def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
     worse for trying. It is still the right default: the batch loop is strictly
     sequential and spends its time on the GPU, so a second core normally is
     free, and the fallback is losing a saving rather than losing correctness.
+    Those figures are for IRM plus ONE measured channel; IRM is scored once
+    per position however many channels are measured, and each further channel
+    adds one fluorescence score.
     """
+    readouts = list(readouts)
     detector = _load_focus_detector()
     if detector is None:
-        return FocusQuality(_unmeasured(irm_name), _unmeasured(tirf_name),
-                            REASON_FOCUS_UNAVAILABLE)
+        return tuple(FocusQuality(_unmeasured(irm_name), _unmeasured(name),
+                                  REASON_FOCUS_UNAVAILABLE)
+                     for name, _frame, _calibrated in readouts)
     try:
-        specs = (detector.channel_spec(irm_name, "irm"),
-                 detector.channel_spec(tirf_name, "fluor"))
+        jobs = [(detector.channel_spec(irm_name, "irm"), irm)] + [
+            (detector.channel_spec(name, "fluor"), frame)
+            for name, frame, _calibrated in readouts]
 
         def judge_one(job):
             """Score and judge ONE channel, under its own modality's threshold."""
@@ -409,18 +441,17 @@ def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
             verdict = detector.judge_frame(stats, (spec,), detector.calibration)
             return spec, stats[spec.name], verdict
 
-        # Per channel rather than one two-channel call, for two reasons. It lets
-        # the two run side by side (numpy releases the GIL for the work that
-        # dominates the descriptor) -- and `score_frame`/`judge_frame` key their
-        # dicts by channel NAME, so when --irm-name and --tirf-name resolve to
-        # the SAME channel (warned about in `iter_positions`, not refused) a
-        # single call collapses them: whichever modality was scored last would
+        # Per channel rather than one multi-channel call, for two reasons. It
+        # lets the channels run side by side (numpy releases the GIL for the
+        # work that dominates the descriptor) -- and `score_frame`/`judge_frame`
+        # key their dicts by channel NAME, so a single call would collapse two
+        # channels that share a name: whichever modality was scored last would
         # win, and its fluorescence-polarity count would be published in the IRM
         # column and compared against the IRM threshold. Measured on a real
         # frame: 142.67 (positive tail) reported where the negative tail belongs.
         with ThreadPoolExecutor(max_workers=2,
                                 thread_name_prefix="focus-qc") as pool:
-            judged = list(pool.map(judge_one, zip(specs, (irm, tirf))))
+            judged = list(pool.map(judge_one, jobs))
 
         def channel(spec, stats, verdict) -> ChannelFocus:
             return ChannelFocus(
@@ -448,8 +479,22 @@ def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
         # does not cover a channel's modality -- so this is deliberately
         # unfalsifiable insurance, kept because "never raises" is the contract
         # `iter_positions` relies on and should not depend on that staying true.
-        return FocusQuality(channel(*judged[0]), channel(*judged[1]),
-                            _focus_reason([(s.name, v) for s, _st, v in judged]))
+        irm_spec, _irm_stats, irm_verdict = judged[0]
+        irm_focus = channel(*judged[0])
+        out = []
+        for (_name, _frame, calibrated), (spec, stats, verdict) in zip(readouts, judged[1:]):
+            measured = channel(spec, stats, verdict)
+            if not calibrated:
+                measured = dataclasses.replace(measured, flagged=None, threshold=None)
+                tokens = _focus_tokens([(irm_spec.name, irm_verdict)])
+                if spec.name in verdict.unscoreable:
+                    tokens.append(f"unscoreable:{spec.name}")
+                tokens.append(f"{REASON_FOCUS_UNCALIBRATED}:{spec.name}")
+                reason = ";".join(dict.fromkeys(tokens))
+            else:
+                reason = _focus_reason([(irm_spec.name, irm_verdict), (spec.name, verdict)])
+            out.append(FocusQuality(irm_focus, measured, reason))
+        return tuple(out)
     except Exception as exc:  # noqa: BLE001 - a diagnostic must not fail a well
         # Said ONCE per exception type, for the same reason `measure_alignment`
         # does it: a systematic failure would otherwise leave a 180-well batch
@@ -459,89 +504,149 @@ def judge_focus(irm: np.ndarray, tirf: np.ndarray, *,
             _REPORTED_FOCUS_ERRORS.add(kind)
             print(f"[warn] out-of-focus check failed ({kind}: {exc}); reported "
                   f"as error:{kind} for every affected position", file=sys.stderr)
-        return FocusQuality(_unmeasured(irm_name), _unmeasured(tirf_name),
-                            f"error:{kind}")
+        return tuple(FocusQuality(_unmeasured(irm_name), _unmeasured(name), f"error:{kind}")
+                     for name, _frame, _calibrated in readouts)
+
+
+def judge_focus(irm: np.ndarray, tirf: np.ndarray, *, irm_name: str,
+                tirf_name: str, calibrated: bool = True) -> FocusQuality:
+    """The verdict for one measured channel: :func:`judge_focus_many` of one readout."""
+    return judge_focus_many(irm, [(tirf_name, tirf, calibrated)], irm_name=irm_name)[0]
+
+
+@dataclass(frozen=True)
+class Readout:
+    """One measured channel of one position, with its own partner and diagnostics.
+
+    Every measured channel gets its own table, so everything a row of that table
+    says about its channel lives here: the frames, the solution channel of the
+    same wavelength, and the alignment and focus measured against THIS channel.
+    """
+
+    key: str                                # the layout's channel key, e.g. TIRF_640
+    channel: str                            # the recorded name
+    file: str                               # the file the frames came from
+    #: Every frame of this position, ``(T, Y, X)``, raw.
+    frames: np.ndarray
+    #: Seconds from the first frame to each frame, or None where the file does not say.
+    times_s: "tuple[float | None, ...]"
+    #: Frame 0 of the solution channel of the same wavelength, or None without one.
+    solution: "np.ndarray | None"
+    solution_channel: str                   # "" without a partner
+    solution_file: str                      # "" without a partner
+    #: MEASURED IRM -> this channel offset. Never applied - see :func:`measure_alignment`.
+    alignment: "ChannelAlignment | None"
+    #: IRM plus THIS channel. An uncalibrated channel has no flag of its own.
+    focus: "FocusQuality | None"
+    label: str = ""
+    main: bool = False
 
 
 @dataclass
 class Position:
+    """One field of view: the IRM frame that is segmented and every readout measured along it."""
+
     well_id: str
     position: int           # 0-based field-of-view index
     irm: np.ndarray         # (Y, X) raw intensities — SEGMENTATION input
-    tirf: np.ndarray        # (Y, X) raw intensities — intensity READOUT
-    solution: np.ndarray    # (Y, X) raw intensities — 488 in-solution channel
     px_um: float | None     # micron / pixel (None if unavailable)
     acquired_at: str | None = None  # ISO-8601 UTC, or the raw ND2 date string
-    #: MEASURED IRM->TIRF offset, for the report. Never applied to the arrays
-    #: above — see :func:`measure_alignment`.
-    alignment: "ChannelAlignment | None" = None
-    #: MEASURED out-of-focus verdict for the IRM and TIRF frames above. Never
-    #: gates anything — see :func:`judge_focus`.
-    focus: "FocusQuality | None" = None
-    #: Every TIRF frame of this position, ``(T, Y, X)``. ``tirf`` above is its
-    #: frame 0, which is what the two diagnostics are measured on. None means
-    #: "exactly the one frame in ``tirf``" - the only case until the
-    #: per-channel layout brought a time series with it.
-    tirf_stack: "np.ndarray | None" = None
-    #: Seconds from this position's first TIRF frame to each frame, or None
-    #: where the file does not say.
-    tirf_times_s: "tuple[float | None, ...]" = ()
-    #: Which file each role was read from. Three different names in the
-    #: per-channel layout, one name three times in the single-file one.
+    #: The main readout first, the rest sorted by key.
+    readouts: "tuple[Readout, ...]" = ()
     irm_file: str = ""
-    tirf_file: str = ""
-    solution_file: str = ""
-    #: Recorded names of the channels read as TIRF and as solution, so a row
-    #: says which channel it measured. Replaced by per-readout records when
-    #: every measure channel gets its own readout.
-    tirf_channel: str = ""
-    solution_channel: str = ""
-    #: Channels the well's files recorded that no role read, in file order.
-    #: Without this a second fluorescence channel in the TIRF file vanished
-    #: without a trace. Goes away with the two fields above.
-    unread_channels: "tuple[str, ...]" = ()
+    #: 1, or 2 for the second recording of a well recorded twice.
+    recording: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.readouts or not self.readouts[0].main or any(r.main for r in self.readouts[1:]):
+            raise ValueError(f"well {self.well_id} position {self.position}: a position needs its main "
+                             "readout first and only once")
+
+    # The main readout, under the names every caller used before there were several.
+    @property
+    def tirf(self) -> np.ndarray:
+        """Frame 0 of the main readout, the one the diagnostics are measured on."""
+        return self.readouts[0].frames[0]
+
+    @property
+    def tirf_stack(self) -> "np.ndarray | None":
+        """Every frame of the main readout, or None when it has exactly one."""
+        frames = self.readouts[0].frames
+        return frames if len(frames) > 1 else None
 
     @property
     def tirf_frames(self) -> np.ndarray:
-        """Every TIRF frame as ``(T, Y, X)`` - one frame when there is no stack."""
-        return self.tirf[None] if self.tirf_stack is None else self.tirf_stack
+        """Every frame of the main readout as ``(T, Y, X)``."""
+        return self.readouts[0].frames
 
+    @property
+    def tirf_times_s(self) -> "tuple[float | None, ...]":
+        return self.readouts[0].times_s
 
-def parse_well_id(path: Path) -> str:
-    """Extract e.g. ``WellD04`` -> ``D04`` from the file name.
+    @property
+    def solution(self) -> "np.ndarray | None":
+        return self.readouts[0].solution
 
-    Falls back to the bare stem if the name does not match the expected
-    ``Well<letter><number>`` pattern.
-    """
-    m = re.search(r"Well\s*([A-Za-z]\d+)", path.name)
-    return m.group(1) if m else path.stem
+    @property
+    def alignment(self) -> "ChannelAlignment | None":
+        return self.readouts[0].alignment
 
+    @property
+    def focus(self) -> "FocusQuality | None":
+        return self.readouts[0].focus
 
-def _find_channel(names: list[str], *substrings: str) -> int:
-    """Index of the first channel whose name contains any of ``substrings``
-    (case-insensitive)."""
-    low = [n.lower() for n in names]
-    for sub in substrings:
-        s = sub.lower()
-        for i, n in enumerate(low):
-            if s in n:
-                return i
-    raise KeyError(f"no channel matching {substrings!r} in {names!r}")
+    @property
+    def tirf_file(self) -> str:
+        return self.readouts[0].file
+
+    @property
+    def solution_file(self) -> str:
+        return self.readouts[0].solution_file
+
+    @property
+    def focus_flagged(self) -> "bool | None":
+        """The position's verdict: IRM and the main channel. Every table of a run carries this one."""
+        focus = self.readouts[0].focus
+        return None if focus is None else focus.flagged
+
+    @classmethod
+    def from_single(cls, *, well_id, position, irm, tirf, solution, px_um, acquired_at=None,
+                    alignment=None, focus=None, tirf_stack=None, tirf_times_s=(), irm_file="",
+                    tirf_file="", solution_file="", channel="TIRF 488",
+                    solution_channel="488 InSol") -> "Position":
+        """A position with one readout, built from the keywords a position took before
+        it had several. ``tirf_stack``, when given, holds every frame and ``tirf`` is its first."""
+        frames = tirf[None] if tirf_stack is None else tirf_stack
+        readout = Readout(key=channel_key(channel), channel=channel, file=tirf_file, frames=frames,
+                          times_s=tuple(tirf_times_s), solution=solution,
+                          solution_channel=solution_channel if solution is not None else "",
+                          solution_file=solution_file, alignment=alignment, focus=focus, main=True)
+        return cls(well_id=well_id, position=position, irm=irm, px_um=px_um, acquired_at=acquired_at,
+                   readouts=(readout,), irm_file=irm_file)
 
 
 @dataclass(frozen=True)
 class WellSource:
-    """The file, or files, that make up ONE well.
+    """The file, or files, that make up ONE recording of one well.
 
-    ``problem`` is set when the files of a well cannot be put together
-    unambiguously. It is carried rather than raised so the well reaches
-    :func:`iter_positions` like any other and fails THERE, where the caller
-    already records a failed well - grouping never loses a file silently.
+    ``problem`` is set when the well cannot be measured as it stands: its files do
+    not fit together, one could not be read, it was recorded twice and nobody
+    chose a recording, it lacks a channel other wells have, or its measured
+    channels hold different numbers of frames. It is carried rather than raised so
+    the well reaches the run like any other and is recorded THERE as a failed
+    well, naming all its files - nothing is lost silently.
+    ``problem_stage`` is ``read`` when a file could not be read, else ``layout``.
+    ``channels`` lists ``(key, path, index)`` for every channel the run reads:
+    the trace, each measured channel and each solution partner present, in file
+    order; ``path`` is the file as the layout names it.
     """
 
     well_id: str
     files: "tuple[Path, ...]"
     problem: "str | None" = None
+    recording: int = 1
+    channels: "tuple[tuple[str, str, int], ...]" = ()
+    problem_stage: "Literal['read', 'layout']" = "layout"
 
     @property
     def name(self) -> str:
@@ -557,88 +662,88 @@ class WellSource:
         return str(self.files[0])
 
 
-def _channel_names(path: Path) -> "list[str]":
-    with nd2.ND2File(str(path)) as f:
-        return [c.channel.name for c in f.metadata.channels]
+def _clock(acquired_at: "str | None") -> str:
+    """``14:46`` from ``2026-11-10T14:46:00Z``; a raw date string as it is."""
+    if not acquired_at:
+        return "time unknown"
+    m = re.match(r"\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})", acquired_at)
+    return m.group(1) if m else acquired_at
 
 
-def _has_channel(names: "list[str]", substrings: "Sequence[str]") -> bool:
-    try:
-        _find_channel(names, *substrings)
-    except KeyError:
-        return False
-    return True
+def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]":
+    """One :class:`WellSource` per recording of every well, sorted by (well, recording).
 
-
-def group_wells(files: "Sequence[Path]", *, irm_match=("irm",),
-                tirf_match=("tirf",),
-                solution_match=("insol", "in sol", "solution"),
-                ) -> "list[WellSource]":
-    """Turn a list of ND2 files into a list of wells.
-
-    A well whose name appears on ONE file is that file, and is not even
-    opened here - which keeps every folder recorded before 2026-10 on exactly
-    the path it always took.
-
-    Only when several files name the same well are they opened, to read their
-    channel names:
-
-    * a file that carries all three roles by itself is a well by itself (the
-      same well recorded twice is two wells, as it always was);
-    * the rest are the per-channel layout and are assembled into one well,
-      PROVIDED each role is carried by exactly one of them. Two IRM files for
-      one well, or none, is not something to guess about: the well is handed
-      on with ``problem`` set and fails with that message.
-
-    Output order follows the first file of each well, so the run's progress
-    still walks the folder in name order.
+    A recording left out on purpose (``duplicates`` naming the other one, or
+    ``missing`` saying ``skip``) is not listed. Everything that cannot be
+    measured as it stands is listed WITH its problem, so the run records it.
     """
-    roles = (("IRM", tuple(irm_match)), ("TIRF", tuple(tirf_match)),
-             ("solution", tuple(solution_match)))
-
-    by_well: "dict[str, list[Path]]" = defaultdict(list)
-    for path in files:
-        by_well[parse_well_id(Path(path))].append(Path(path))
-
-    wells: "list[tuple[Path, WellSource]]" = []
-    for well_id, paths in by_well.items():
-        if len(paths) == 1:
-            wells.append((paths[0], WellSource(well_id, (paths[0],))))
+    root = Path(root)
+    by_path = {h.path: h for h in layout.files}
+    roles = {c.key: c for c in plan.channels}
+    key_of = {(c.name, c.config): c.key for c in plan.channels}
+    partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
+    used = {k for k, c in roles.items() if c.role in ("trace", "measure")} | partners
+    out: "list[WellSource]" = []
+    for w in layout.wells:
+        if w.problem is not None:
+            files = [f for r in w.recordings for f in r.files]
+            unreadable = any(by_path[f].error is not None for f in files)
+            out.append(WellSource(w.well_id, tuple(root / f for f in files), problem=w.problem,
+                                  problem_stage="read" if unreadable else "layout"))
             continue
-
-        names: "dict[Path, list[str]]" = {}
-        partial: "list[Path]" = []
-        for path in paths:
-            try:
-                names[path] = _channel_names(path)
-            except Exception:  # noqa: BLE001 - reported where wells are read
-                # Unreadable: let it fail on its own, by name, in the read
-                # stage, rather than take its siblings down with it here.
-                wells.append((path, WellSource(well_id, (path,))))
+        recordings, problem = list(w.recordings), None
+        if len(recordings) > 1:
+            choice = plan.duplicates.get(w.well_id)
+            if choice is None:
+                problem = (f"well {w.well_id} was recorded {len(recordings)} times "
+                           f"({', '.join(_clock(r.acquired_at) for r in recordings)}) and nobody chose "
+                           "which recording counts; nothing of it was measured")
+            elif choice != "both":
+                chosen = [r for r in recordings if str(r.recording) == choice]
+                if chosen:
+                    recordings = chosen
+                else:
+                    problem = f"well {w.well_id}: the answer {choice!r} names none of its recordings"
+        need = [k for k in w.missing if k in used]
+        if problem is None and need:
+            answer = plan.missing.get(w.well_id)
+            if answer == "skip":
                 continue
-            if all(_has_channel(names[path], subs) for _role, subs in roles):
-                wells.append((path, WellSource(well_id, (path,))))
-            else:
-                partial.append(path)
+            if answer is None:
+                problem = (f"well {w.well_id} lacks {', '.join(roles[k].name for k in need)}, which other "
+                           "wells have, and nobody chose whether to measure it without; nothing of it was measured")
+        for r in recordings:
+            channels, unknown = [], []
+            for path in r.files:
+                for c in by_path[path].channels:
+                    key = key_of.get((c.name, config_suffix(c.config)))
+                    if key is None:
+                        unknown.append(f"{c.name} in {path}")
+                    elif key in used:
+                        channels.append((key, path, c.index))
+            out.append(WellSource(w.well_id, tuple(root / f for f in r.files),
+                                  problem=problem or _recording_problem(w.well_id, plan, channels, unknown, by_path),
+                                  recording=r.recording, channels=tuple(channels)))
+    return out
 
-        if not partial:
-            continue
-        problems = []
-        for role, subs in roles:
-            carriers = [p.name for p in partial if _has_channel(names[p], subs)]
-            if not carriers:
-                problems.append(f"no file with a {role} channel")
-            elif len(carriers) > 1:
-                problems.append(f"{len(carriers)} files with a {role} channel "
-                                f"({', '.join(carriers)})")
-        wells.append((partial[0], WellSource(
-            well_id, tuple(partial),
-            problem=(f"well {well_id}: cannot assemble its per-channel files - "
-                     + "; ".join(problems)) if problems else None)))
 
-    order = {Path(p): i for i, p in enumerate(files)}
-    wells.sort(key=lambda item: order[item[0]])
-    return [source for _first, source in wells]
+def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path) -> "str | None":
+    """Why one recording cannot be read as the plan says, or None."""
+    if unknown:
+        return f"well {well_id}: the plan does not know channel {', '.join(unknown)}"
+    roles = {c.key: c for c in plan.channels}
+    present = {key for key, _path, _index in channels}
+    trace = next(k for k, c in roles.items() if c.role == "trace")
+    if trace not in present:
+        return f"well {well_id} has no {roles[trace].name} channel to find microtubules on"
+    if plan.main not in present:
+        return f"well {well_id} lacks the main channel {roles[plan.main].name}"
+    frames = {key: by_path[path].frames for key, path, _index in channels if roles[key].role == "measure"}
+    if len(set(frames.values())) > 1:
+        listed = ", ".join(f"{roles[k].name}: {n}" for k, n in sorted(frames.items()))
+        return (f"well {well_id}: its measured channels hold different numbers of frames ({listed}); "
+                "every table needs the same rows, so nothing of it was measured")
+    return None
 
 
 #: Axes a well recording may have. Anything else of size > 1 (a z-stack, say)
@@ -647,8 +752,12 @@ def group_wells(files: "Sequence[Path]", *, irm_match=("irm",),
 _KNOWN_AXES = ("P", "T", "C", "Y", "X")
 
 
-def _channel_frames(f: "nd2.ND2File", channel_index: int) -> np.ndarray:
-    """One channel of ``f`` as ``(P, T, Y, X)``, whatever axes the file has."""
+def _file_frames(f: "nd2.ND2File") -> np.ndarray:
+    """Every channel of ``f`` as ``(P, T, C, Y, X)``, whatever axes the file has.
+
+    One ``asarray`` per file, so a file holding several of the well's channels
+    is read once, not once per channel.
+    """
     axes = list(f.sizes.keys())
     extra = [a for a in axes if a not in _KNOWN_AXES and f.sizes[a] > 1]
     if extra:
@@ -659,14 +768,11 @@ def _channel_frames(f: "nd2.ND2File", channel_index: int) -> np.ndarray:
     for axis in [a for a in axes if a not in _KNOWN_AXES]:
         arr = np.take(arr, 0, axis=axes.index(axis))
         axes.remove(axis)
-    if "C" in axes:
-        arr = np.take(arr, channel_index, axis=axes.index("C"))
-        axes.remove("C")
-    for axis in ("T", "P"):
+    for axis in ("C", "T", "P"):
         if axis not in axes:
             arr = arr[None]
             axes.insert(0, axis)
-    return np.transpose(arr, [axes.index(a) for a in ("P", "T", "Y", "X")])
+    return np.transpose(arr, [axes.index(a) for a in ("P", "T", "C", "Y", "X")])
 
 
 #: How far apart two files may place "the same" position. The stage reports
@@ -725,143 +831,130 @@ def _frame_times_s(f: "nd2.ND2File", n_pos: int, n_t: int,
         return [tuple([None] * n_t) for _ in range(n_pos)]
 
 
-def iter_positions(source: "Path | WellSource", *, irm_match=("irm",),
-                   tirf_match=("tirf",),
-                   solution_match=("insol", "in sol", "solution"),
-                   ) -> Iterator[Position]:
-    """Yield one :class:`Position` per field of view of one well.
+def _paths_by_name(source: WellSource) -> "dict[str, Path]":
+    """The file behind each path ``channels`` names. ``files`` are the input folder
+    joined with those paths, so the shortest file that ends with a path is its own."""
+    out: "dict[str, Path]" = {}
+    for name in dict.fromkeys(path for _key, path, _index in source.channels):
+        found = [f for f in source.files if Path(f).as_posix() == name or Path(f).as_posix().endswith("/" + name)]
+        if not found:
+            raise ValueError(f"well {source.well_id}: {name} is not one of its files")
+        out[name] = min(found, key=lambda f: len(Path(f).as_posix()))
+    return out
 
-    ``source`` is a :class:`WellSource` from :func:`group_wells`, or a bare
-    path (one file, one well).
 
-    Channels are resolved by name so the pipeline does not depend on the
-    physical channel order inside the ND2 - nor, now, on which FILE a channel
-    is in. A well with no IRM channel raises :class:`KeyError` rather than
-    quietly segmenting something else - the caller counts that as a failed
-    well and says so.
+def iter_positions(source: WellSource, plan: "Plan") -> Iterator[Position]:
+    """Yield one :class:`Position` per field of view of one recording of a well.
+
+    ``source`` comes from :func:`build_wells`, which took every channel's role
+    from the plan, so nothing here chooses a channel by name or by order. Each
+    file is read ONCE, whatever number of the well's channels it holds, and every
+    channel is taken from that one array. A well with a ``problem`` raises
+    :class:`ValueError` with that message.
     """
-    if not isinstance(source, WellSource):
-        path = Path(source)
-        source = WellSource(parse_well_id(path), (path,))
     if source.problem:
         raise ValueError(source.problem)
+    roles = {c.key: c for c in plan.channels}
+    located = {key: (path, index) for key, path, index in source.channels}
+    trace = next((k for k in located if roles[k].role == "trace"), None)
+    measured = [k for k, _path, _index in source.channels if roles[k].role == "measure"]
+    if trace is None or not measured:
+        raise ValueError(f"well {source.well_id}: nothing to trace or nothing to measure")
+    files = _paths_by_name(source)
 
     with ExitStack() as stack:
-        opened = [(path.name, stack.enter_context(nd2.ND2File(str(path))))
-                  for path in source.files]
-        channel_names = [[c.channel.name for c in f.metadata.channels]
-                         for _name, f in opened]
+        opened: "dict[str, nd2.ND2File]" = {}
+        frames: "dict[str, np.ndarray]" = {}
+        for path, file in files.items():
+            opened[path] = stack.enter_context(nd2.ND2File(str(file)))
+            frames[path] = _file_frames(opened[path])
+        taken: "dict[str, np.ndarray]" = {}
+        for key, path, index in source.channels:
+            names = [c.channel.name for c in opened[path].metadata.channels]
+            if index >= len(names) or names[index] != roles[key].name:
+                raise ValueError(f"{path}: channel {index} is not {roles[key].name!r} any more "
+                                 "(the file changed after its header was read)")
+            arr = frames[path][:, :, index]
+            taken[key] = arr
 
-        def locate(substrings):
-            """(file name, file, channel index, channel name) for one role."""
-            for (name, f), names in zip(opened, channel_names):
-                try:
-                    index = _find_channel(names, *substrings)
-                except KeyError:
-                    continue
-                return name, f, index, names[index]
-            # Every name the well has, so the message says what WAS there.
-            raise KeyError(f"no channel matching {tuple(substrings)!r} in "
-                           f"{[n for names in channel_names for n in names]!r}")
-
-        irm_name, irm_f, ci_irm, irm_channel = locate(irm_match)
-        tirf_name, tirf_f, ci_tirf, tirf_channel = locate(tirf_match)
-        sol_name, sol_f, ci_sol, sol_channel = locate(solution_match)
-        # Every recorded channel no role took. Keyed by (file, index), not by
-        # name, so a channel counts as read only in the file it was read from;
-        # each name is listed once.
-        read = {(irm_name, ci_irm), (tirf_name, ci_tirf), (sol_name, ci_sol)}
-        unread = tuple(dict.fromkeys(n for (name, _f), names in zip(opened, channel_names)
-                                     for i, n in enumerate(names) if (name, i) not in read))
-        if irm_f is tirf_f and ci_irm == ci_tirf:
-            # Segmenting and measuring the same channel is exactly the defect
-            # this signature exists to prevent. It stays legal (someone may
-            # genuinely have one channel and know it), but never silent.
-            print(f"[warn] {irm_name}: --irm-name and --tirf-name both resolve "
-                  f"to channel {irm_channel!r}; segmentation and readout will "
-                  "use the same image", file=sys.stderr)
-
-        try:
-            vox = irm_f.voxel_size()
-            px_um = float(vox.x)
-        except Exception:
-            px_um = None
-        # Per well, not per position: positions within one well are seconds
-        # apart, and what identifies a run is when the well was recorded. Read
-        # off the IRM file - the one that is segmented, and in the per-channel
-        # layout the one recorded first.
-        acquired_at = read_acquisition_time(irm_f)
-
-        irm_all = _channel_frames(irm_f, ci_irm)          # (P, T, Y, X)
-        tirf_all = (irm_all if (tirf_f is irm_f and ci_tirf == ci_irm)
-                    else _channel_frames(tirf_f, ci_tirf))
-        sol_all = _channel_frames(sol_f, ci_sol)
-
+        trace_path = located[trace][0]
+        partners = [roles[k].solution for k in measured if roles[k].solution in located]
         # Files of one well must show the same fields, in the same order and
         # at the same size - or centerlines found in one would be laid over
-        # pixels of another.
-        for label, name, f, frames in (("TIRF", tirf_name, tirf_f, tirf_all),
-                                       ("solution", sol_name, sol_f, sol_all)):
-            if f is irm_f:
+        # pixels of another. The measured channels' files first: theirs are the
+        # pixels the centerlines are laid on. For a solution file only a median
+        # is taken, but a frame of another size is another acquisition all the
+        # same - and its median would be written into the row as this well's.
+        ref = frames[trace_path]
+        for path in dict.fromkeys(located[k][0] for k in measured + partners):
+            if path == trace_path:
                 continue
-            if frames.shape[0] != irm_all.shape[0]:
-                raise ValueError(
-                    f"{name} has {frames.shape[0]} position(s) but {irm_name} "
-                    f"has {irm_all.shape[0]}")
-            # For TIRF this is what makes the centerlines land on the right
-            # pixels. For the solution channel only a median is taken, but a
-            # frame of another size is another acquisition all the same - and
-            # its median would be written into the row as this well's.
-            if frames.shape[2:] != irm_all.shape[2:]:
-                raise ValueError(
-                    f"{name} frames are {frames.shape[3]}x{frames.shape[2]} px "
-                    f"but {irm_name} frames are "
-                    f"{irm_all.shape[3]}x{irm_all.shape[2]} px")
-            _check_same_positions((irm_name, irm_f), (name, f))
+            arr = frames[path]
+            if arr.shape[0] != ref.shape[0]:
+                raise ValueError(f"{path} has {arr.shape[0]} position(s) but {trace_path} "
+                                 f"has {ref.shape[0]}")
+            if arr.shape[3:] != ref.shape[3:]:
+                raise ValueError(f"{path} frames are {arr.shape[4]}x{arr.shape[3]} px but {trace_path} "
+                                 f"frames are {ref.shape[4]}x{ref.shape[3]} px")
+            _check_same_positions((trace_path, opened[trace_path]), (path, opened[path]))
 
         # The model segments ONE IRM frame per position. A time series there
-        # (or in the solution channel) has no defined meaning yet, so the
-        # first frame is used and the run says so rather than averaging or
-        # picking silently.
-        for label, name, frames in (("IRM", irm_name, irm_all),
-                                    ("solution", sol_name, sol_all)):
-            if frames.shape[1] > 1:
-                print(f"[warn] {name}: the {label} channel has "
-                      f"{frames.shape[1]} frames per position; only the first "
-                      "is used", file=sys.stderr)
+        # (or in a solution channel) has no defined meaning yet, so the first
+        # frame is used and the run says so rather than averaging or picking
+        # silently.
+        for path, label, n_t in dict.fromkeys(
+                [(trace_path, "IRM", taken[trace].shape[1])]
+                + [(located[k][0], "solution", taken[k].shape[1]) for k in partners]):
+            if n_t > 1:
+                print(f"[warn] {path}: the {label} channel has {n_t} frames per "
+                      "position; only the first is used", file=sys.stderr)
 
-        n_pos, n_t = tirf_all.shape[0], tirf_all.shape[1]
-        times = _frame_times_s(tirf_f, n_pos, n_t)
-        for p in range(n_pos):
-            irm = np.asarray(irm_all[p, 0])
-            tirf = np.asarray(tirf_all[p, 0])
-            yield Position(
-                well_id=source.well_id,
-                position=p,
-                irm=irm,
-                tirf=tirf,
-                solution=np.asarray(sol_all[p, 0]),
-                px_um=px_um,
-                acquired_at=acquired_at,
-                # Measured here, where the channel roles are resolved, so the
-                # diagnostic cannot describe a different pair than the one the
-                # run segments and measures. The arrays are handed on unchanged.
-                alignment=measure_alignment(irm, tirf),
-                # Same place, same reason, plus one of its own: these are the
-                # RAW 16-bit frames. The focus descriptor thresholds at 5 sigma
-                # of the frame's own noise, which the 8-bit display PNGs do not
-                # preserve, so there is no later stage where this could be done.
-                focus=judge_focus(irm, tirf, irm_name=irm_channel,
-                                  tirf_name=tirf_channel),
-                tirf_stack=(np.asarray(tirf_all[p]) if n_t > 1 else None),
-                tirf_times_s=times[p],
-                irm_file=irm_name,
-                tirf_file=tirf_name,
-                solution_file=sol_name,
-                tirf_channel=tirf_channel,
-                solution_channel=sol_channel,
-                unread_channels=unread,
-            )
+        trace_file = opened[trace_path]
+        px_um = calibrated_px_um(trace_file)
+        # Per well, not per position: positions within one well are seconds
+        # apart, and what identifies a run is when the well was recorded. Read
+        # off the trace file - the one that is segmented, and in the per-channel
+        # layout the one recorded first.
+        acquired_at = read_acquisition_time(trace_file)
+        times = {}
+        for key in measured:
+            path = located[key][0]
+            if path not in times:
+                times[path] = _frame_times_s(opened[path], taken[key].shape[0], taken[key].shape[1])
+
+        for p in range(ref.shape[0]):
+            irm = np.asarray(taken[trace][p, 0])
+            readouts = []
+            for key in measured:
+                ch, path = roles[key], located[key][0]
+                stack_p = np.asarray(taken[key][p])
+                partner = ch.solution if ch.solution in located else None
+                readouts.append(Readout(
+                    key=key, channel=ch.name, file=path, frames=stack_p, times_s=times[path][p],
+                    solution=np.asarray(taken[partner][p, 0]) if partner else None,
+                    solution_channel=roles[partner].name if partner else "",
+                    solution_file=located[partner][0] if partner else "",
+                    # Measured here, where every channel's role is known, so the
+                    # diagnostic cannot describe a different pair than the one
+                    # the run segments and measures. The arrays are handed on
+                    # unchanged.
+                    alignment=measure_alignment(irm, stack_p[0]),
+                    focus=None, label=ch.label, main=key == plan.main))
+            # Same place, same reason, plus one of its own: these are the RAW
+            # 16-bit frames. The focus descriptor thresholds at 5 sigma of the
+            # frame's own noise, which the 8-bit display PNGs do not preserve, so
+            # there is no later stage where this could be done. IRM is scored
+            # once for all readouts.
+            focus = judge_focus_many(
+                irm, [(r.channel, r.frames[0], roles[r.key].wavelength in FOCUS_CALIBRATED_NM)
+                      for r in readouts], irm_name=roles[trace].name)
+            readouts = [dataclasses.replace(r, focus=f) for r, f in zip(readouts, focus)]
+            # The order inside a file decides nothing: the main readout first,
+            # then by key.
+            readouts.sort(key=lambda r: (not r.main, r.key))
+            yield Position(well_id=source.well_id, position=p, irm=irm, px_um=px_um,
+                           acquired_at=acquired_at, readouts=tuple(readouts),
+                           irm_file=trace_path, recording=source.recording)
 
 
 def find_nd2_files(data_path: Path) -> list[Path]:

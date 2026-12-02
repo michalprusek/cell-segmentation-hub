@@ -325,16 +325,18 @@ keeps its partial results.
   channel** (`WellD04_ChannelIRM_Seq0000.nd2`,
   `WellD04_ChannelTIRF_488_Seq0001.nd2`,
   `WellD04_Channel488_InSol_Seq0002.nd2`); a folder may mix the two. Files
-  that share a `Well<id>` and none of which is a complete well by itself are
-  put together (`mt_pipeline.nd2_io.group_wells`), provided each role is
-  carried by exactly one of them — two IRM files for one well is reported as
-  a failed well, not guessed at. They must show the same positions: the same
+  that share a `Well<id>` are put together (`mt_pipeline.layout.resolve`, then
+  `mt_pipeline.nd2_io.build_wells`), provided each kind of file occurs equally
+  often in the well — two IRM files beside one TIRF file is reported as a
+  failed well, not guessed at. They must show the same positions: the same
   count, the same frame size as IRM for TIRF, and stage coordinates within
   5 µm (a field here is ~110 µm wide). A well where one file has a stage loop
   and another has none is refused as well: nothing then shows the fields are
   the same (of 73 real files, all 3 multi-position ones carry a stage loop and
   none of the 70 single-position ones does). Two **complete** files with the
-  same well id are two wells, as before.
+  same well id are two recordings of that well: until someone chooses which
+  one counts, neither is measured and both are listed in `failures.csv`
+  (stage `layout`).
 * The TIRF channel may carry a **time axis**. Each position is segmented once
   (IRM) and measured on every TIRF frame, one row per microtubule per frame
   (`tirf_frame`, `tirf_frames`, `tirf_frame_time_s`). A time axis in IRM or in

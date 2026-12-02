@@ -353,11 +353,13 @@ Bearer sseg_…` only. A key in the query string is refused with 400 rather
 Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runner that shells out to `module/evaluate.py`; the `essays` image is built `FROM` the ml image so it inherits the exact validated stack (torch 2.6.0+cu124, transformers 5.5.4 — see the pin warning in [Deploy Gotchas](../../CLAUDE.md#deploy-gotchas)).
 
 - **A well is one ND2 file OR one file per channel** (since 2026-10-07).
-  `mt_pipeline.nd2_io.group_wells` pairs files by the `Well<id>` in their
-  names: a well id on ONE file is that file and is not even opened (every
-  older folder takes its old path — proven byte-identical on a real well),
-  several files none of which is complete are assembled, and two files for
-  one role are a FAILED well, never a guess. The first per-channel folder
+  `mt_pipeline.layout.resolve` reads every header (metadata only) and groups
+  files by the `Well<id>` in their names (`WellD4`, `Well_D04` → `D04`; no
+  well id → the file stem); `nd2_io.build_wells` makes one well per recording.
+  A kind of file that occurs unevenly in a well (two IRM files beside one TIRF
+  file) is a FAILED well, never a guess, and a well recorded twice is measured
+  only once someone chose the recording. `iter_positions` reads each file once,
+  however many of the well's channels it holds. The first per-channel folder
   (330 files) had produced 330 failures and an empty table: each file was read
   as a whole well lacking "the other" channels. Three things about it are easy
   to get wrong:

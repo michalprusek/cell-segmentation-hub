@@ -22,12 +22,13 @@ if str(PKG_ROOT) not in sys.path:
 import mt_pipeline  # noqa: E402
 from mt_pipeline.nd2_io import Position  # noqa: E402
 from mt_pipeline.report import COLUMNS  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
 
 
 def _position(index: int) -> Position:
     frame = np.full((8, 8), 11, dtype=np.uint16)
-    return Position(well_id="D03", position=index, irm=frame, tirf=frame, solution=frame,
-                    px_um=0.0722, acquired_at="2026-05-19T21:48:02Z", alignment=None)
+    return Position.from_single(well_id="D03", position=index, irm=frame, tirf=frame, solution=frame,
+                                px_um=0.0722, acquired_at="2026-05-19T21:48:02Z", alignment=None)
 
 
 @pytest.fixture
@@ -54,12 +55,10 @@ def run_evaluate(tmp_path, monkeypatch):
                             lambda frame, centerlines, **kw: [{"mt_id": 1, "length_px": 5.0}])
         monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
         data_dir = tmp_path / "data"
-        data_dir.mkdir(exist_ok=True)
-        fake_nd2 = data_dir / "WellD03_ChannelIRM_TIRF_488_Seq0000.nd2"
-        fake_nd2.touch()
-        monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: [fake_nd2])
+        fakes.patch_layout(monkeypatch, mt_pipeline, [
+            fakes.fh("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"])])
         monkeypatch.setattr(mt_pipeline, "iter_positions",
-                            lambda path, **kw: iter(_position(i) for i in range(len(decoders))))
+                            lambda source, plan: iter(_position(i) for i in range(len(decoders))))
         out_dir = tmp_path / "out"
         monkeypatch.setattr(sys, "argv", [
             "evaluate.py", "--data", str(data_dir), "--out", str(out_dir),

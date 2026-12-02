@@ -8,10 +8,16 @@ positions or frames shows up as a wrong number.
 
 ``fh`` and ``classic`` build headers without any file, for the layout rules,
 which read nothing else.
+
+``install_folder`` puts fakes behind real paths, so headers and pixels go through
+the real reader; ``patch_layout`` and ``patch_model`` let an ``evaluate.main()``
+harness skip the files and the model.
 """
 from __future__ import annotations
 
 import itertools
+import os
+import stat
 import sys
 import types
 from pathlib import Path
@@ -22,7 +28,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
-from mt_pipeline import layout  # noqa: E402
+from mt_pipeline import layout, nd2_io  # noqa: E402
 
 #: Stage XY of the four fields of a well, in microns. Real values, from the
 #: first folder recorded one file per channel.
@@ -241,3 +247,89 @@ class FakeND2:
     def asarray(self):
         self.asarray_calls += 1
         return self.data
+
+
+def install_folder(monkeypatch, root: Path = Path("/data")):
+    """A fake folder at ``root``: ``add(name, fake)`` returns the path a run lists.
+
+    ``nd2.ND2File`` opens the fake by file name and ``Path.stat`` reports its size,
+    so ``read_header`` and ``iter_positions`` run unchanged. An exception given in
+    place of a fake is raised when the file is opened: an unreadable file.
+    ``opened`` lists every open, in order. The two diagnostics are switched off:
+    they have their own suites, and here they would only add a phase correlation
+    over constant 6x6 frames.
+    """
+    files: dict = {}
+    opened: list[str] = []
+    real_stat = Path.stat
+
+    def _open(path):
+        name = Path(path).name
+        opened.append(name)
+        fake = files[name]
+        if isinstance(fake, Exception):
+            raise fake
+        return fake
+
+    def _stat(self, *args, **kwargs):
+        if self.parent == root and self.name in files:
+            fake = files[self.name]
+            size = 0 if isinstance(fake, Exception) else fake.data.nbytes
+            return os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, 0, 0, size, 0, 0, 0))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(layout.nd2, "ND2File", _open)
+    monkeypatch.setattr(Path, "stat", _stat)
+    monkeypatch.setattr(nd2_io, "measure_alignment", lambda a, b: None)
+    monkeypatch.setattr(nd2_io, "judge_focus_many", lambda irm, readouts, **k: tuple(None for _ in readouts))
+
+    def add(name, fake):
+        files[name] = fake
+        return root / name
+
+    return types.SimpleNamespace(add=add, opened=opened, files=files, root=root)
+
+
+def patch_layout(monkeypatch, package, headers, root: Path = Path("/data")) -> None:
+    """``evaluate.main()`` sees a folder holding exactly these headers; no file is opened."""
+    headers = list(headers)
+    paths = [root / h.path for h in headers]
+    monkeypatch.setattr(package, "find_nd2_files", lambda data: list(paths))
+    monkeypatch.setattr(package, "read_headers", lambda files, root: list(headers))
+
+
+def patch_model(monkeypatch, centerlines=None) -> list:
+    """A model that needs no torch and no checkpoint.
+
+    Returns the list of ``("weights", path)`` and ``("load", path)`` calls, so a
+    test can show the run never got as far as the model.
+    """
+    import evaluate
+
+    calls: list = []
+    lines = centerlines if centerlines is not None else [np.array([[1.0, 1.0], [1.0, 4.0]])]
+
+    class _FakeModel:
+        def load_weights(self, weights, device):
+            calls.append(("load", weights))
+            return self
+
+        def predict(self, frame, seed_threshold=None):
+            return {"centerlines_rc": list(lines), "decoder": "lh"}
+
+    def _ensure(weights):
+        calls.append(("weights", weights))
+        return Path(weights)
+
+    monkeypatch.setitem(sys.modules, "microtubule", types.SimpleNamespace(MicrotubuleModel=_FakeModel))
+    monkeypatch.setattr(evaluate, "resolve_device", lambda requested: "cpu")
+    monkeypatch.setattr(evaluate, "ensure_weights", _ensure)
+    return calls
+
+
+def read_positions(paths, root: Path, answers=()) -> list:
+    """Every position of the folder, the way a run reads it: headers, layout,
+    plan by default, wells, reader."""
+    lay = layout.resolve(layout.read_headers(paths, root))
+    plan = layout.headless_plan(lay, on_question="default", answers=answers)
+    return [p for w in nd2_io.build_wells(lay, plan, root) for p in nd2_io.iter_positions(w, plan)]

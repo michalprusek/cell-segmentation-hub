@@ -210,9 +210,9 @@ def test_device_line_matches_the_modules_real_output():
     # ...nor the channel-roles line added alongside the IRM segmentation fix.
     # Three [info] lines now share this stream; only one carries the device, and
     # a device parsed out of the wrong one would put a false value in the UI.
-    # Literal copied from a real run.
-    channels = ("[info] segmenting channel ~'irm', measuring intensity on "
-                "channel ~'tirf', solution channel ~'insol,in sol,solution'")
+    # The line as evaluate.py prints it since the roles come from the layout.
+    channels = ("[info] segmenting channel 'IRM', measuring intensity on "
+                "channel 'TIRF 488', solution channel '488 InSol'")
     assert not essays_api._DEVICE_LINE.search(channels)
     assert not essays_api._INFO_TOTAL.search(channels)
     assert not essays_api._OK_LINE.search(channels)
