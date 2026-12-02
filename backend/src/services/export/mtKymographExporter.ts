@@ -2,21 +2,34 @@
  * Microtubule kymograph export (microtubules projects only).
  *
  * For every MT video container in the project, builds one kymograph per
- * microtubule × fluorescent channel (each polyline in the container's first
- * segmented frame, sampled on every fluorescent channel — motility can live in
- * any of them), runs blob-motion detection, and writes:
+ * microtubule × fluorescent channel (sampled on every fluorescent channel —
+ * motility can live in any of them), runs KymoButler detection, and writes:
  *
- *   - ``kymographs/<video>__<polyline>__<channel>.png`` — the kymograph with the
- *     detected tracks drawn on top (when ``includeSegmentedImages``).
+ *   - ``kymographs/<video>__<label>__<trackId>__<channel>.png`` (tracked
+ *     videos) or ``kymographs/<video>__<polyline>__<channel>.png`` (untracked
+ *     ones) — the kymograph with the detected tracks drawn on top (when
+ *     ``includeSegmentedImages``).
  *   - ``kymographs/velocity_metrics.xlsx`` — one worksheet per fluorescent
  *     channel (channel = motor/protein, e.g. one sheet for kinesin), one row
  *     per detected trajectory, plus a ``<channel> segments`` sheet with one row
  *     per motion/pause phase of each trajectory (when
  *     ``includeVelocityMetrics``).
  *
+ * WHICH MICROTUBULES. A TRACKED video (the tracker gave its polylines a
+ * trackId) exports every microtubule of its track index, each on every frame
+ * of the video: the kymograph the kymograph editor shows, built from the one
+ * definition of it (``kymographs/trackFramePlan.ts``, reached through
+ * ``kymographService``'s track mode). An UNTRACKED video keeps the polylines of
+ * its first segmented frame, each sampled as a static line.
+ *
+ * FRAME SELECTION. In kymograph mode the gallery selection only picks which
+ * tracked videos are exported; their kymographs always span every frame, as in
+ * the editor. Untracked videos keep only the selected frames. In profiles mode
+ * the selection picks the frames for every video, tracked or not.
+ *
  * Reuses the same ``kymographService`` sampling, detection and calibration path
- * as the editor modal — no drift between what the user sees and what ships in
- * the bundle.
+ * as the kymograph editor, through the same frame plan — no drift between what
+ * the user sees and what ships in the bundle.
  *
  * SHAPE OF THE WORK. This stage is quadratic in a way that is easy to miss:
  * every one of the (microtubule × channel) kymographs of a container reads the
@@ -68,22 +81,40 @@ import {
   type KymographLineReduce,
   type KymographServiceInput,
 } from '../kymographService';
+import { getTrackIndex, type TrackIndex } from '../kymographs/trackIndex';
 import { resolveSegmentationSource } from '../video/types';
 
 const CTX = 'MTKymographExporter';
 
-/** Per-container cap so a 200-MT field can't make one export run for hours.
- *  Anything dropped is logged (never silently truncated). */
+/** Per-container cap for an UNTRACKED video (the seed frame's polylines), so
+ *  a 200-MT field can't make one export run for hours. Anything dropped is
+ *  logged (never silently truncated). */
 const MAX_MT_PER_CONTAINER = 60;
+
+/** Per-container cap for a TRACKED video. The kymograph editor spec (§7.8)
+ *  raised it from 60 to 300 for tracked videos: §2 there measured up to 146
+ *  tracked MTs per production video (the `denisa_test` clone has 148), and the
+ *  export should carry all of them. At the 13.2 s per 60 MTs per channel
+ *  measured for `KYMOGRAPH_BATCH_MAX_ITEMS`, 146 MTs × 3 channels is about
+ *  100 s. Each frame is decoded at least ceil(N/60) times per (video, channel),
+ *  the same chunking as the thumbnails (`KYMO_PREVIEW_BATCH_ITEMS`). Anything
+ *  dropped is logged.
+ *  Measured <MEASURED-PE>. */
+const MAX_TRACKED_MT_PER_CONTAINER = 300;
 
 /** How many (microtubule × channel) kymographs this file hands to ONE
  *  `buildKymographBatch` call.
  *
  *  The batch is what makes the ML service decode each frame once for all of
  *  them instead of once per job, so the useful value is "the whole channel in
- *  one request" — hence the per-container microtubule cap. Batches never span
- *  channels: two channels share no frame images, so a chunk that straddled the
- *  boundary would decode one channel's frames in two requests.
+ *  one request". Batches never span channels: two channels share no frame
+ *  images, so a chunk that straddled the boundary would decode one channel's
+ *  frames in two requests.
+ *
+ *  An explicit 60, no longer derived from a cap: a tracked video exports up to
+ *  `MAX_TRACKED_MT_PER_CONTAINER` (300) MTs, and the ML refuses more than 64
+ *  items per request (`ML_BATCH_MAX_ITEMS` in `kymographService.ts`). So a
+ *  tracked channel goes in ceil(N/60) chunks, each decoding every frame once.
  *
  *  This is an ITEM count and no longer bounds the response, because a kymograph
  *  is now as wide as its microtubule is long (up to 2077 columns) rather than a
@@ -96,7 +127,7 @@ const MAX_MT_PER_CONTAINER = 60;
  *  channel, velocity detection + overlay): 60 separate requests took 186.2 s
  *  and decoded 18 000 frames; one batch of 60 took 13.2 s and decoded 300. The
  *  request is the same 29.2 MB either way (it is the same bodies). */
-const KYMOGRAPH_BATCH_MAX_ITEMS = MAX_MT_PER_CONTAINER;
+const KYMOGRAPH_BATCH_MAX_ITEMS = 60;
 
 /** profiles mode only: also bound how many matplotlib PNGs one response
  *  carries, because there the response is O(items × frames) rather than
@@ -120,11 +151,12 @@ const PROFILE_BATCH_MAX_IMAGES = 300;
  *  logged, never silent. */
 const MAX_PROFILE_FRAMES_PER_MT = 300;
 
-/** Sanitise an untrusted path segment (polyline id, channel name) before it goes
- *  into an export filename — strips anything outside ``[A-Za-z0-9_-]`` so a
- *  crafted polyline id (e.g. ``../../evil``) can't inject a path separator or
- *  ``..`` traversal into the write target. ``safeVideo`` is already sanitised at
- *  the call site with the same character class. */
+/** Sanitise an untrusted path segment (polyline id, track label, trackId,
+ *  channel name) before it goes into an export filename — strips anything
+ *  outside ``[A-Za-z0-9_-]`` so a crafted polyline id or label (e.g.
+ *  ``../../evil``) can't inject a path separator or ``..`` traversal into the
+ *  write target. ``safeVideo`` is already sanitised at the call site with the
+ *  same character class. */
 const safeSegment = (s: string): string => s.replace(/[^A-Za-z0-9_-]+/g, '_');
 
 /** Which artefact the MT kymograph export produces. ``kymograph`` = the stacked
@@ -189,13 +221,26 @@ interface ChannelMeta {
 interface KymographJob {
   containerId: string;
   videoName: string;
-  safeVideo: string;
-  polylineId: string;
-  frameIndex: number;
   sourceChannel: string;
-  /** Selected frame indices for this container (export image selection), or
-   *  undefined when the whole video is in scope. */
+  /** The `microtubule` column and the name in log lines: the track label
+   *  (tracked) or the seed polyline id (untracked). */
+  microtubule: string;
+  /** null = an untracked container (the seed-frame path). */
+  trackId: string | null;
+  /** Untracked only. A polyline id is a per-frame ordinal, so it is used
+   *  READ-ONLY and within ONE container: it names a polyline of `frameIndex` in
+   *  the rows Phase 2 loads, and is never written back and never compared
+   *  across frames or containers. A tracker pass between the two phases can
+   *  change what it names (see the note at Phase 1). */
+  polylineId?: string;
+  frameIndex?: number;
+  /** Selected frame indices (the export image selection). Untracked: the
+   *  frames rendered. Tracked: profiles mode only; a tracked kymograph always
+   *  spans every frame. Undefined = every frame. */
   frameFilter?: number[];
+  /** Output file stem, `<video>__<label>__<trackId>__<channel>` (tracked) or
+   *  `<video>__<polyline>__<channel>` (untracked), every part sanitised. */
+  stem: string;
 }
 
 /** All jobs of one video container, in the order they are dispatched. Grouping
@@ -365,6 +410,40 @@ async function writeVelocityWorkbook(
 }
 
 /**
+ * The video containers an image selection touches: a selected frame picks its
+ * video, a selected container picks itself. ONE query for the whole export,
+ * exact for duplicated frame rows, and no track index is built for a video the
+ * user did not select (a cold build reads the video's whole polygon JSON,
+ * about 56 MB for a 300-frame video).
+ */
+async function containersOfSelection(
+  projectId: string,
+  selectedImageIds: string[]
+): Promise<Set<string>> {
+  const rows = await prisma.image.findMany({
+    where: { projectId, id: { in: selectedImageIds } },
+    select: { id: true, parentVideoId: true, isVideoContainer: true },
+  });
+  const picked = new Set<string>();
+  for (const row of rows) {
+    if (row.isVideoContainer) {
+      picked.add(row.id);
+    } else if (row.parentVideoId) {
+      picked.add(row.parentVideoId);
+    }
+  }
+  return picked;
+}
+
+/** The frame indices of `segmentedFramesOf` rows: the frames an untracked
+ *  kymograph, or a profiles export of any video, renders under a selection. */
+function frameIndicesOf(frames: Array<{ frameIndex: number | null }>): number[] {
+  return frames
+    .map(f => f.frameIndex)
+    .filter((i): i is number => i != null);
+}
+
+/**
  * A container's segmented frames, one row per frame index, in frame order.
  * With an image selection: only the frame indices it names.
  *
@@ -451,12 +530,14 @@ export async function exportMicrotubuleKymographs(
   const mode: MTKymographMode =
     options.mode === 'profiles' ? 'profiles' : 'kymograph';
 
-  // Honour the export image selection: kymographs/profiles are built only from
-  // the selected frames (mirrors the other MT exporters, which already scope via
-  // the filtered project.images). null = whole video (no selection). When active
-  // it scopes the seed enumeration, the rendered frames AND the ML render cost.
+  // Honour the export image selection (mirrors the other MT exporters, which
+  // already scope via the filtered project.images). It always picks which
+  // videos are exported. Within a video it also picks the rendered frames,
+  // except for a tracked video's kymographs, which span every frame as in the
+  // editor. null = every video, every frame (no selection).
   const hasSelection =
     Array.isArray(selectedImageIds) && selectedImageIds.length > 0;
+  const selection: string[] | null = hasSelection ? selectedImageIds : null;
 
   // Nothing to produce → skip the (expensive) builds entirely. In kymograph
   // mode, both sub-options off = no output. Profiles mode always writes plots +
@@ -473,6 +554,7 @@ export async function exportMicrotubuleKymographs(
   }
 
   try {
+    const started = Date.now();
     const containers = await prisma.image.findMany({
       where: { projectId, isVideoContainer: true },
       select: { id: true, name: true, channels: true },
@@ -487,12 +569,28 @@ export async function exportMicrotubuleKymographs(
     );
     await fs.mkdir(outDir, { recursive: true });
 
+    // The videos the selection touches, or null = every video.
+    const selected = selection
+      ? await containersOfSelection(projectId, selection)
+      : null;
+
     // --- Phase 1: resolve the (microtubule × channel) job list. ----------
     // `jobs` is the flat dispatch order (its length is the progress total and
     // its indices key the velocity rows); `groups` is the same jobs partitioned
     // per container, which is the unit Phase 2 loads database rows for.
+    //
+    // Phase 2 re-reads a container's rows only when its turn comes, which in a
+    // long export is minutes later, and the tracker can write in between with
+    // no user action (its re-runs and back-offs, `trackerService.ts`). A pass
+    // that writes re-mints every trackId of the video, so a tracked job
+    // resolved here then fails with `KymographTrackNotFoundError` and is
+    // logged per MT; an untracked job whose seed polyline has become tracked
+    // is served in track mode by the service (with a frame selection it fails,
+    // and is logged). Closing the window would mean resolving the MTs again
+    // inside Phase 2 for every export; the next export is right.
     const jobs: KymographJob[] = [];
     const groups: ContainerJobGroup[] = [];
+    let trackedContainers = 0;
     for (const container of containers) {
       const channels = Array.isArray(container.channels)
         ? (container.channels as unknown as ChannelMeta[])
@@ -505,76 +603,133 @@ export async function exportMicrotubuleKymographs(
         );
         continue;
       }
-
-      // Seed = the EARLIEST frame whose segmentation actually carries a usable
-      // polyline. Frame 0 is frequently an empty / unsegmented record while the
-      // tracked polylines only appear from frame 1 on, so picking merely "the
-      // first frame that has a segmentation record" would skip the whole
-      // container. Scan in frameIndex order and take the first non-empty one.
-      const segmentedFrames = await segmentedFramesOf(
-        container.id,
-        hasSelection ? selectedImageIds! : null
-      );
-
-      // Frames to render: the selected (+segmented) frames when a selection is
-      // active, else undefined = every frame (buildKymograph's full-video path).
-      const frameFilter = hasSelection
-        ? segmentedFrames
-            .map(f => f.frameIndex)
-            .filter((i): i is number => i != null)
-        : undefined;
-      // A selection that excludes every segmented frame of this container ⇒
-      // nothing to export for it.
-      if (hasSelection && (!frameFilter || frameFilter.length === 0)) {
+      if (selected && !selected.has(container.id)) {
         continue;
       }
 
-      let seedFrameIndex: number | null = null;
-      let polylines: PolylineRecord[] = [];
-      for (const f of segmentedFrames) {
-        if (f.frameIndex == null) {
-          continue;
-        }
-        const usable = parsePolylines(
-          f.segmentation?.polygons ?? null,
-          container.id
-        ).filter(p => Array.isArray(p.points) && p.points.length >= 2);
-        if (usable.length > 0) {
-          seedFrameIndex = f.frameIndex;
-          polylines = usable;
-          break;
-        }
-      }
-      if (seedFrameIndex == null || polylines.length === 0) {
+      let index: TrackIndex;
+      try {
+        index = await getTrackIndex(container.id);
+      } catch (err) {
+        logger.warn(
+          `Container ${container.name}: kymograph inputs could not be read ` +
+            `(${(err as Error).message}); skipping kymographs`,
+          CTX
+        );
         continue;
       }
 
       const safeVideo = container.name.replace(/[^A-Za-z0-9_-]+/g, '_');
-      const selected = polylines.slice(0, MAX_MT_PER_CONTAINER);
-      if (polylines.length > selected.length) {
-        logger.warn(
-          `Container ${container.name}: ${polylines.length} microtubules, ` +
-            `capping kymograph export at ${MAX_MT_PER_CONTAINER}`,
-          CTX
-        );
+      // CHANNEL-major, not microtubule-major (see the header note). It does NOT
+      // change the output: files are named per (video, microtubule, channel)
+      // and the velocity sheets are assembled by job index below, so within
+      // each channel the rows stay in microtubule order either way.
+      const channelRuns: KymographJob[][] = [];
+
+      if (index.tracks.length > 0) {
+        // TRACKED: every MT of the index, in index order. In kymograph mode
+        // each kymograph spans every frame; profiles keep the selected frames.
+        let frameFilter: number[] | undefined;
+        if (mode === 'profiles' && selection) {
+          frameFilter = frameIndicesOf(
+            await segmentedFramesOf(container.id, selection)
+          );
+          if (frameFilter.length === 0) {
+            continue;
+          }
+        }
+        const capped = index.tracks.slice(0, MAX_TRACKED_MT_PER_CONTAINER);
+        if (index.tracks.length > capped.length) {
+          logger.warn(
+            `Container ${container.name}: ${index.tracks.length} tracked ` +
+              `microtubules, capping kymograph export at ${MAX_TRACKED_MT_PER_CONTAINER}`,
+            CTX
+          );
+        }
+        trackedContainers++;
+        for (const sourceChannel of sourceChannels) {
+          channelRuns.push(
+            capped.map(track => ({
+              containerId: container.id,
+              videoName: container.name,
+              sourceChannel,
+              microtubule: track.label,
+              trackId: track.trackId,
+              ...(frameFilter ? { frameFilter } : {}),
+              stem:
+                `${safeVideo}__${safeSegment(track.label)}__` +
+                `${safeSegment(track.trackId)}__${safeSegment(sourceChannel)}`,
+            }))
+          );
+        }
+      } else {
+        // UNTRACKED: the seed frame's polylines, as static lines.
+        // Seed = the EARLIEST frame whose segmentation actually carries a
+        // usable polyline. Frame 0 is frequently an empty / unsegmented record
+        // while the polylines only appear from frame 1 on, so picking merely
+        // "the first frame that has a segmentation record" would skip the
+        // whole container. Scan in frameIndex order and take the first
+        // non-empty one.
+        const segmentedFrames = await segmentedFramesOf(container.id, selection);
+
+        // Frames to render: the selected (+segmented) frames when a selection
+        // is active, else undefined = every frame (buildKymograph's full-video
+        // path).
+        const frameFilter = hasSelection
+          ? frameIndicesOf(segmentedFrames)
+          : undefined;
+        // A selection that excludes every segmented frame of this container ⇒
+        // nothing to export for it.
+        if (hasSelection && (!frameFilter || frameFilter.length === 0)) {
+          continue;
+        }
+
+        let seedFrameIndex: number | null = null;
+        let polylines: PolylineRecord[] = [];
+        for (const f of segmentedFrames) {
+          if (f.frameIndex == null) {
+            continue;
+          }
+          const usable = parsePolylines(
+            f.segmentation?.polygons ?? null,
+            container.id
+          ).filter(p => Array.isArray(p.points) && p.points.length >= 2);
+          if (usable.length > 0) {
+            seedFrameIndex = f.frameIndex;
+            polylines = usable;
+            break;
+          }
+        }
+        if (seedFrameIndex == null || polylines.length === 0) {
+          continue;
+        }
+
+        const capped = polylines.slice(0, MAX_MT_PER_CONTAINER);
+        if (polylines.length > capped.length) {
+          logger.warn(
+            `Container ${container.name}: ${polylines.length} microtubules, ` +
+              `capping kymograph export at ${MAX_MT_PER_CONTAINER}`,
+            CTX
+          );
+        }
+        for (const sourceChannel of sourceChannels) {
+          channelRuns.push(
+            capped.map(poly => ({
+              containerId: container.id,
+              videoName: container.name,
+              sourceChannel,
+              microtubule: poly.id,
+              trackId: null,
+              polylineId: poly.id,
+              frameIndex: seedFrameIndex,
+              frameFilter,
+              stem: `${safeVideo}__${safeSegment(poly.id)}__${safeSegment(sourceChannel)}`,
+            }))
+          );
+        }
       }
 
-      // CHANNEL-major, not microtubule-major (see the header note). It does NOT
-      // change the output: files are named per (video, polyline, channel) and
-      // the velocity sheets are assembled by job index below, so within each
-      // channel the rows stay in polyline order either way.
-      const channelRuns: KymographJob[][] = [];
-      for (const sourceChannel of sourceChannels) {
-        const run = selected.map(poly => ({
-          containerId: container.id,
-          videoName: container.name,
-          safeVideo,
-          polylineId: poly.id,
-          frameIndex: seedFrameIndex,
-          sourceChannel,
-          frameFilter,
-        }));
-        channelRuns.push(run);
+      for (const run of channelRuns) {
         jobs.push(...run);
       }
       groups.push({
@@ -693,7 +848,7 @@ export async function exportMicrotubuleKymographs(
                 // later container AND the velocity workbook.
                 logger.warn(
                   `Kymograph export failed for ${chunk[i].videoName}/` +
-                    `${chunk[i].polylineId}/${chunk[i].sourceChannel}: ` +
+                    `${chunk[i].microtubule}/${chunk[i].sourceChannel}: ` +
                     `${(err as Error).message}`,
                   CTX
                 );
@@ -716,28 +871,44 @@ export async function exportMicrotubuleKymographs(
     if (mode === 'profiles') {
       let profileCount = 0;
       await forEachJobOutcome(
-        (job, containerContext) => ({
-          videoContainerId: job.containerId,
-          polylineId: job.polylineId,
-          frameIndex: job.frameIndex,
-          sourceChannel: job.sourceChannel,
-          detectVelocity: false,
-          renderProfiles: true,
-          frameFilter: job.frameFilter,
-          containerContext,
-          // A profile IS a row of the kymograph this widens (the ML service
-          // renders both from the same sampled matrix), so the band applies
-          // here too. Undefined at the default, which posts the body this
-          // exporter posted before the option existed.
-          lineWidth: options.lineWidth,
-          lineReduce: options.lineReduce,
-          // NOT the intensity floor: this branch sets `detectVelocity: false`,
-          // so there are no trajectories to filter and the ML service ignores
-          // the field — while sending it still changes the request body and
-          // the cache key, and 422s an un-recreated ml container. The line
-          // width above DOES belong here (a profile is one row of the
-          // kymograph it widens); that reasoning does not carry over.
-        }),
+        (job, containerContext) =>
+          job.trackId
+            ? {
+                // Track mode with a frame subset: the service allows it for
+                // profiles only (no detection, no trajectories).
+                videoContainerId: job.containerId,
+                trackId: job.trackId,
+                sourceChannel: job.sourceChannel,
+                detectVelocity: false,
+                renderProfiles: true,
+                containerContext,
+                lineWidth: options.lineWidth,
+                lineReduce: options.lineReduce,
+                ...(job.frameFilter ? { frameFilter: job.frameFilter } : {}),
+              }
+            : {
+                videoContainerId: job.containerId,
+                polylineId: job.polylineId,
+                frameIndex: job.frameIndex,
+                sourceChannel: job.sourceChannel,
+                detectVelocity: false,
+                renderProfiles: true,
+                frameFilter: job.frameFilter,
+                containerContext,
+                // A profile IS a row of the kymograph this widens (the ML
+                // service renders both from the same sampled matrix), so the
+                // band applies here too. Undefined at the default, which posts
+                // the body this exporter posted before the option existed.
+                lineWidth: options.lineWidth,
+                lineReduce: options.lineReduce,
+                // NOT the intensity floor: this branch sets
+                // `detectVelocity: false`, so there are no trajectories to
+                // filter and the ML service ignores the field — while sending
+                // it still changes the request body and the cache key, and
+                // 422s an un-recreated ml container. The line width above DOES
+                // belong here (a profile is one row of the kymograph it
+                // widens); that reasoning does not carry over.
+              },
         // One matplotlib PNG per rendered frame per item, so the batch is
         // bounded by images rather than by items. See PROFILE_BATCH_MAX_IMAGES.
         framesPerJob =>
@@ -754,7 +925,7 @@ export async function exportMicrotubuleKymographs(
             }
             const result = outcome.result;
 
-            const stem = `${job.safeVideo}__${safeSegment(job.polylineId)}__${safeSegment(job.sourceChannel)}`;
+            const stem = job.stem;
 
             // Intensity matrix CSV (rows = frames, cols = position) — the raw
             // numbers behind the plots. ML returns it on every kymograph build
@@ -770,7 +941,7 @@ export async function exportMicrotubuleKymographs(
             const toWrite = Math.min(profiles.length, MAX_PROFILE_FRAMES_PER_MT);
             if (profiles.length > toWrite) {
               logger.warn(
-                `${job.videoName}/${job.polylineId}/${job.sourceChannel}: ` +
+                `${job.videoName}/${job.microtubule}/${job.sourceChannel}: ` +
                   `${profiles.length} frame profiles, capping at ${MAX_PROFILE_FRAMES_PER_MT}`,
                 CTX
               );
@@ -789,7 +960,7 @@ export async function exportMicrotubuleKymographs(
           } catch (err) {
             // One bad microtubule/channel must not abort the whole export.
             logger.warn(
-              `Profile export failed for ${job.videoName}/${job.polylineId}/${job.sourceChannel}: ${(err as Error).message}`,
+              `Profile export failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${(err as Error).message}`,
               CTX
             );
           }
@@ -825,25 +996,43 @@ export async function exportMicrotubuleKymographs(
     let imageCount = 0;
 
     await forEachJobOutcome(
-      (job, containerContext) => ({
-        videoContainerId: job.containerId,
-        polylineId: job.polylineId,
-        frameIndex: job.frameIndex,
-        sourceChannel: job.sourceChannel,
-        detectVelocity: true,
-        renderOverlay: options.includeSegmentedImages,
-        frameFilter: job.frameFilter,
-        containerContext,
-        // Undefined at the default, so an export that does not ask for a band
-        // posts the body it posted before this option existed.
-        lineWidth: options.lineWidth,
-        lineReduce: options.lineReduce,
-        minIntensityMinusBg: options.minIntensityMinusBg,
-        // This mode writes the overlay PNG and the velocity workbook and never
-        // reads the intensity matrix, so asking for it would be 483 KB of
-        // base64 per microtubule built, shipped and thrown away.
-        includeCsv: false,
-      }),
+      (job, containerContext) =>
+        job.trackId
+          ? {
+              // Track mode: every frame. No polylineId / frameIndex (not read
+              // in track mode) and never a frameFilter (the service refuses
+              // one with detection).
+              videoContainerId: job.containerId,
+              trackId: job.trackId,
+              sourceChannel: job.sourceChannel,
+              detectVelocity: true,
+              renderOverlay: options.includeSegmentedImages,
+              containerContext,
+              lineWidth: options.lineWidth,
+              lineReduce: options.lineReduce,
+              minIntensityMinusBg: options.minIntensityMinusBg,
+              includeCsv: false,
+            }
+          : {
+              videoContainerId: job.containerId,
+              polylineId: job.polylineId,
+              frameIndex: job.frameIndex,
+              sourceChannel: job.sourceChannel,
+              detectVelocity: true,
+              renderOverlay: options.includeSegmentedImages,
+              frameFilter: job.frameFilter,
+              containerContext,
+              // Undefined at the default, so an export that does not ask for a
+              // band posts the body it posted before this option existed.
+              lineWidth: options.lineWidth,
+              lineReduce: options.lineReduce,
+              minIntensityMinusBg: options.minIntensityMinusBg,
+              // This mode writes the overlay PNG and the velocity workbook and
+              // never reads the intensity matrix, so asking for it would be
+              // 483 KB of base64 per microtubule built, shipped and thrown
+              // away.
+              includeCsv: false,
+            },
       () => KYMOGRAPH_BATCH_MAX_ITEMS,
       async (job, jobIndex, outcome) => {
         try {
@@ -860,7 +1049,7 @@ export async function exportMicrotubuleKymographs(
           // velocity_metrics.xlsx isn't mistaken for "no motility".
           if (result.velocityError) {
             logger.warn(
-              `Velocity detection failed for ${job.videoName}/${job.polylineId}/${job.sourceChannel}: ${result.velocityError}`,
+              `Velocity detection failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${result.velocityError}`,
               CTX
             );
           }
@@ -868,10 +1057,7 @@ export async function exportMicrotubuleKymographs(
           if (options.includeSegmentedImages && result.overlayPngBase64) {
             imageCount++;
             await fs.writeFile(
-              path.join(
-                outDir,
-                `${job.safeVideo}__${safeSegment(job.polylineId)}__${safeSegment(job.sourceChannel)}.png`
-              ),
+              path.join(outDir, `${job.stem}.png`),
               Buffer.from(result.overlayPngBase64, 'base64')
             );
           }
@@ -884,7 +1070,7 @@ export async function exportMicrotubuleKymographs(
             segmentSlots[jobIndex] = result.tracks.flatMap((tr, ti) =>
               (tr.phases ?? []).map((ph, pi) => [
                 job.videoName,
-                job.polylineId,
+                job.microtubule,
                 ti + 1,
                 pi + 1,
                 ph.kind,
@@ -904,7 +1090,7 @@ export async function exportMicrotubuleKymographs(
             );
             rowSlots[jobIndex] = result.tracks.map((tr, ti) => [
               job.videoName,
-              job.polylineId,
+              job.microtubule,
               ti + 1,
               tr.netVelocityUmPerSec,
               tr.netVelocityPxPerFrame,
@@ -923,7 +1109,7 @@ export async function exportMicrotubuleKymographs(
         } catch (err) {
           // One bad microtubule/channel must not abort the whole export.
           logger.warn(
-            `Kymograph failed for ${job.videoName}/${job.polylineId}/${job.sourceChannel}: ${(err as Error).message}`,
+            `Kymograph failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${(err as Error).message}`,
             CTX
           );
         }
@@ -991,6 +1177,8 @@ export async function exportMicrotubuleKymographs(
       workbook: wroteWorkbook,
       velocityRows: velocityRowCount,
       channels: rowsByChannel.size,
+      trackedContainers,
+      elapsedMs: Date.now() - started,
     };
     if (wroteNothing && jobs.length > 0) {
       logger.warn(

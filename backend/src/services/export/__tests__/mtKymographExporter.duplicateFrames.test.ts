@@ -74,6 +74,10 @@ const rcOf = (y: number) => [
 const frame = (id: string, frameIndex: number, polygons: object[] | null) => ({
   id,
   frameIndex,
+  // A frame row names its video: the exporter resolves an image selection to
+  // videos through it.
+  parentVideoId: CONTAINER.id,
+  isVideoContainer: false,
   updatedAt: new Date('2026-08-30T10:00:00.000Z'),
   segmentation:
     polygons === null
