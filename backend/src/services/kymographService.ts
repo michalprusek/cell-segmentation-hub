@@ -59,6 +59,7 @@ import {
   getTrackFramePlan,
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
+import { runOnKymographMl } from './kymographs/kymographMlGate';
 import {
   KYMO_LIMITS,
   type KymoPoint,
@@ -1287,8 +1288,19 @@ function mapMlPayload(
   };
 }
 
+/** How a caller's ML kymograph call waits for the one ML permit
+ *  (`kymographs/kymographMlGate.ts`). `signal` drops the call while it is
+ *  still waiting, and only then: an aborted waiter rejects with
+ *  `KymographRequestAbortedError` without reaching the ML. Interactive
+ *  waiters go before background ones. */
+export interface KymographCallOptions {
+  signal?: AbortSignal;
+  priority?: 'interactive' | 'background';
+}
+
 export async function buildKymograph(
-  input: KymographServiceInput
+  input: KymographServiceInput,
+  options?: KymographCallOptions
 ): Promise<KymographServiceResult> {
   const { videoContainerId, polylineId, frameIndex } = input;
   const plan = await planKymograph(input);
@@ -1346,10 +1358,18 @@ export async function buildKymograph(
   if (cacheKey && built.trackedMode && plan.frameFilterSet) {
     cacheKey = null;
   }
-  const res = await axios.post(
-    `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`,
-    built.body,
-    { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
+  // Only the HTTP call waits for the permit; the database work above does
+  // not. The signal is not handed to axios: see the gate's docstring for why
+  // an in-flight call keeps the permit until the ML answers.
+  const res = await runOnKymographMl(
+    options?.priority ?? 'interactive',
+    options?.signal,
+    () =>
+      axios.post(
+        `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`,
+        built.body,
+        { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
+      )
   );
   const result = mapMlPayload(
     input,
@@ -1446,7 +1466,8 @@ export function mlBodyOutputPixels(body: MlKymographBody): number {
  * A caller that wants caching should use `buildKymograph` per item.
  */
 export async function buildKymographBatch(
-  inputs: KymographServiceInput[]
+  inputs: KymographServiceInput[],
+  options?: KymographCallOptions
 ): Promise<KymographBatchOutcome[]> {
   const outcomes: KymographBatchOutcome[] = new Array(inputs.length);
   // Index into `inputs` for each item we actually send, so a body that failed
@@ -1506,10 +1527,19 @@ export async function buildKymographBatch(
 
   for (const group of chunks) {
     try {
-      const res = await axios.post(
-        `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph/batch`,
-        { items: group.map(s => s.body) },
-        { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
+      // Each request waits for the permit on its own, as background work by
+      // default, so an editor request waits for at most one of them. Once
+      // the signal has aborted, every request still to come is dropped
+      // without reaching the ML; one already answered keeps its results.
+      const res = await runOnKymographMl(
+        options?.priority ?? 'background',
+        options?.signal,
+        () =>
+          axios.post(
+            `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph/batch`,
+            { items: group.map(s => s.body) },
+            { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
+          )
       );
       const payload = res.data?.data ?? res.data ?? {};
       const results = Array.isArray(payload.results) ? payload.results : [];

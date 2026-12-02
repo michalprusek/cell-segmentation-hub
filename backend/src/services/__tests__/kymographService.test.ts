@@ -21,7 +21,7 @@
  * costs one item.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Hoist mocks before all imports so the factory runs first.
 vi.mock('../../db/prismaClient', () => ({
@@ -89,6 +89,11 @@ import {
   NO_FRAMES_ERROR,
 } from '../kymographs/kymographContext';
 import { clearTrackFramePlanCache } from '../kymographs/trackFramePlan';
+import {
+  KymographRequestAbortedError,
+  kymographMlGateStatus,
+  runOnKymographMl,
+} from '../kymographs/kymographMlGate';
 import { prisma } from '../../db/prismaClient';
 import { logger } from '../../utils/logger';
 import axios from 'axios';
@@ -2944,5 +2949,238 @@ describe('buildKymographBatch', () => {
     await buildKymographBatch([inputFor('poly-a', { useCache: true })]);
     expect(cacheMocks.get).not.toHaveBeenCalled();
     expect(cacheMocks.set).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The ML gate (the real one: the permit is module state of kymographMlGate)
+// ---------------------------------------------------------------------------
+
+describe('ML gate', () => {
+  const POLY = {
+    id: 'poly-a',
+    points: [
+      { x: 1, y: 2 },
+      { x: 3, y: 4 },
+    ],
+    geometry: 'polyline',
+  };
+  const input = (overrides?: object) => ({
+    videoContainerId: 'container-1',
+    polylineId: 'poly-a',
+    frameIndex: 0,
+    sourceChannel: 'IRM',
+    ...overrides,
+  });
+  const SINGLE_URL = 'http://ml:8000/api/v1/kymograph';
+  const BATCH_URL = 'http://ml:8000/api/v1/kymograph/batch';
+  const batchAnswer = { data: { results: [{ kymograph: ML_RESPONSE.data }] } };
+
+  function deferred<T = void>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(res => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  /** Takes a place in the gate the way a render does, with a task the test
+   *  ends. `running` turns true once it holds the permit. */
+  function holdGate(priority: 'interactive' | 'background') {
+    const task = deferred();
+    const state = { running: false };
+    const done = runOnKymographMl(priority, undefined, () => {
+      state.running = true;
+      return task.promise;
+    });
+    return {
+      state,
+      release: async () => {
+        task.resolve();
+        await done;
+      },
+    };
+  }
+
+  /** A promise's outcome, so a rejection is observed without an unhandled
+   *  rejection while the test is still arranging. */
+  const outcomeOf = <T>(p: Promise<T>) =>
+    p.then(
+      value => ({ value, error: undefined as unknown }),
+      (error: unknown) => ({ value: undefined as T, error })
+    );
+
+  const waitingTotal = () => {
+    const s = kymographMlGateStatus();
+    return s.waitingInteractive + s.waitingBackground;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    cacheMocks.store.clear();
+    clearTrackFramePlanCache();
+    mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+    mockPrisma.image.findMany.mockResolvedValue([
+      makeFrame(0, [POLY]),
+      makeFrame(1, [POLY]),
+    ]);
+    mockAxios.post = vi.fn(async (url: string) =>
+      url === BATCH_URL ? batchAnswer : ML_RESPONSE
+    );
+  });
+
+  afterEach(() => {
+    // Every test hands the permit back; one left taken would stall the rest.
+    expect(kymographMlGateStatus()).toEqual({
+      active: 0,
+      waitingInteractive: 0,
+      waitingBackground: 0,
+    });
+  });
+
+  it('a request whose client left while queued never reaches the ML', async () => {
+    const hold = holdGate('background');
+    const ctl = new AbortController();
+    let outcome: { value: unknown; error: unknown };
+    try {
+      const render = outcomeOf(
+        buildKymograph(input(), { signal: ctl.signal })
+      );
+      await vi.waitFor(() => {
+        expect(mockAxios.post).not.toHaveBeenCalled();
+        expect(kymographMlGateStatus()).toMatchObject({
+          waitingInteractive: 1,
+        });
+      });
+      ctl.abort();
+      outcome = await render;
+    } finally {
+      await hold.release();
+    }
+
+    expect(outcome.error).toBeInstanceOf(KymographRequestAbortedError);
+    expect(
+      mockAxios.post.mock.calls.filter(c => c[0] === SINGLE_URL)
+    ).toEqual([]);
+  });
+
+  it('interactive single overtakes a queued background batch', async () => {
+    const hold = holdGate('background');
+    let batch: Promise<unknown>;
+    let single: Promise<unknown>;
+    let queuedAs: ReturnType<typeof kymographMlGateStatus>;
+    try {
+      // The batch queues first, so arrival order alone would serve it first.
+      batch = buildKymographBatch([input()]);
+      await vi.waitFor(() => expect(waitingTotal()).toBe(1));
+      single = buildKymograph(input());
+      await vi.waitFor(() => expect(waitingTotal()).toBe(2));
+      queuedAs = kymographMlGateStatus();
+    } finally {
+      await hold.release();
+    }
+    await Promise.all([batch, single]);
+
+    expect(mockAxios.post.mock.calls.map(c => c[0])).toEqual([
+      SINGLE_URL,
+      BATCH_URL,
+    ]);
+    expect(queuedAs).toMatchObject({
+      waitingInteractive: 1,
+      waitingBackground: 1,
+    });
+  });
+
+  it('an in-flight render finishes for a client that left', async () => {
+    const answer = deferred<typeof ML_RESPONSE>();
+    mockAxios.post = vi.fn(() => answer.promise);
+    const ctl = new AbortController();
+
+    const render = buildKymograph(input(), { signal: ctl.signal });
+    await vi.waitFor(() => expect(mockAxios.post).toHaveBeenCalledTimes(1));
+    ctl.abort();
+    // The ML finishes an abandoned request anyway, so the permit stays taken
+    // until it answers.
+    expect(kymographMlGateStatus().active).toBe(1);
+    answer.resolve(ML_RESPONSE);
+
+    await expect(render).resolves.toMatchObject({ pngBase64: 'iVBOR' });
+    // The signal never reaches the HTTP call.
+    expect(mockAxios.post.mock.calls[0][2]).toStrictEqual({ timeout: 600000 });
+  });
+
+  it('a batch chunk aborted while queued fails its own items only', async () => {
+    // Each item is over the output budget, so the two travel as two requests.
+    const longPoly = (id: string) => ({
+      id,
+      geometry: 'polyline',
+      points: [
+        { x: 0, y: 0 },
+        { x: 0, y: 2_000_000 },
+      ],
+    });
+    mockPrisma.image.findMany.mockResolvedValue([
+      makeFrame(0, [longPoly('poly-a'), longPoly('poly-b')]),
+      makeFrame(1, [longPoly('poly-a'), longPoly('poly-b')]),
+    ]);
+    const firstAnswer = deferred<typeof batchAnswer>();
+    mockAxios.post = vi.fn(() => firstAnswer.promise);
+    const ctl = new AbortController();
+
+    const first = holdGate('background');
+    let second: ReturnType<typeof holdGate>;
+    let outcomes: Awaited<ReturnType<typeof buildKymographBatch>>;
+    try {
+      const batch = buildKymographBatch(
+        [
+          input({ polylineId: 'poly-missing' }),
+          input({ polylineId: 'poly-a' }),
+          input({ polylineId: 'poly-b' }),
+        ],
+        { signal: ctl.signal }
+      );
+      // The first request waits behind `first`; `second` queues behind it.
+      await vi.waitFor(() => expect(waitingTotal()).toBe(1));
+      second = holdGate('background');
+      await first.release();
+      await vi.waitFor(() => expect(mockAxios.post).toHaveBeenCalledTimes(1));
+      firstAnswer.resolve(batchAnswer);
+      // `second` now holds the permit and the batch's second request waits.
+      await vi.waitFor(() => {
+        expect(second.state.running).toBe(true);
+        expect(waitingTotal()).toBe(1);
+      });
+      ctl.abort();
+      outcomes = await batch;
+    } finally {
+      await first.release();
+      await second?.release();
+    }
+
+    expect(mockAxios.post).toHaveBeenCalledTimes(1);
+    expect(outcomes[0].error?.message).toContain('poly-missing');
+    expect(outcomes[1].result?.pngBase64).toBe('iVBOR');
+    expect(outcomes[2].result).toBeUndefined();
+    expect(outcomes[2].error).toBeInstanceOf(KymographRequestAbortedError);
+  });
+
+  it('serves a cache hit without waiting for the gate', async () => {
+    const cached = input({ useCache: true });
+    const cold = await buildKymograph(cached);
+    const hold = holdGate('interactive');
+    let warm: Promise<unknown>;
+    let served: unknown;
+    try {
+      warm = buildKymograph(cached).then(result => {
+        served = result;
+      });
+      await vi.waitFor(() => expect(served).toBeDefined());
+    } finally {
+      await hold.release();
+    }
+    await warm;
+
+    expect(served).toEqual(cold);
+    expect(mockAxios.post).toHaveBeenCalledTimes(1);
   });
 });
