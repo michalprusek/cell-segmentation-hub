@@ -195,6 +195,42 @@ describe('generateMetricsGuide — microtubule kymographs', () => {
     }
   });
 
+  /** The text of the guide from `from` to the next `to` after it. */
+  const between = (text: string, from: string, to: string): string => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(to, start + from.length);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return text.slice(start, end);
+  };
+  /** The columns a stretch of the guide DEFINES: every name in a
+   *  "`a` / `b` — meaning" head. A name that is only mentioned (in a sentence,
+   *  or in a value list such as `auto` / `saved`) is not defined by it. */
+  const definedIn = (text: string): string[] => {
+    const flat = text.replace(/\s+/g, ' ');
+    const heads = flat.match(/(?:`[A-Za-z_]+` \/ )*`[A-Za-z_]+` —/g) ?? [];
+    return heads.flatMap(head =>
+      [...head.matchAll(/`([A-Za-z_]+)`/g)].map(m => m[1])
+    );
+  };
+
+  it("defines every workbook column in its own sheet's section", () => {
+    // Each sheet's section must define its own columns: a "— as above" in the
+    // segments sheet is only true while the trajectory sheet defines them.
+    const kymo = between(guide, '## Kymograph velocity metrics', '## Visualisation');
+    const identity = VELOCITY_HEADER.slice(0, 6);
+    expect(SEGMENT_HEADER.slice(0, 6)).toEqual(identity);
+    expect(
+      definedIn(between(kymo, '### Columns', 'The trajectory sheet then has'))
+    ).toEqual(expect.arrayContaining(identity));
+    expect(
+      definedIn(between(kymo, 'The trajectory sheet then has', '### Segments sheet'))
+    ).toEqual(expect.arrayContaining(VELOCITY_HEADER.slice(6)));
+    expect(
+      definedIn(between(guide, '### Segments sheet', '## Visualisation'))
+    ).toEqual(expect.arrayContaining(SEGMENT_HEADER.slice(6)));
+  });
+
   it('documents source and set_status values, the frame-selection rule and the SNR definition', () => {
     for (const v of ['`auto`', '`saved`', '`needs_review`', '`edited`', '`manual`']) {
       expect(guide).toContain(v);
