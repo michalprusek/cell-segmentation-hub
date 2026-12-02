@@ -245,3 +245,43 @@ describe('essayErrorText', () => {
     expect(lookups).toEqual([]);
   });
 });
+
+describe('EssayNotices: wells a run could not measure', () => {
+  it.each([
+    [
+      { reason: 'recordedTwice', n: 2, wells: 'D05, D06' },
+      'Not measured, recorded twice and nobody chose which recording counts: D05, D06.',
+    ],
+    [
+      { reason: 'missingPart', n: 1, wells: 'E05', channels: '488 InSol' },
+      'Not measured, without 488 InSol, which the other wells have: E05.',
+    ],
+    [
+      { reason: 'filesDoNotFit', n: 1, wells: 'F07' },
+      'Not measured, the files do not fit together into one recording: F07.',
+    ],
+    [
+      { reason: 'framesDiffer', n: 1, wells: 'G08' },
+      'Not measured, the measured channels hold different numbers of frames: G08.',
+    ],
+    [
+      { reason: 'unreadable', n: 1, wells: 'E06' },
+      'Not measured, a file could not be read, or the files do not show the same fields: E06.',
+    ],
+    // A reason this build has no text for still names the wells.
+    [
+      { reason: 'somethingNew', n: 1, wells: 'H09' },
+      'Not measured, see failures.csv in the download: H09.',
+    ],
+  ])('names the wells and why: %o', (params, text) => {
+    render(
+      <EssayNotices
+        notices={[{ code: 'wellsNotMeasured', level: 'warn', params }]}
+      />
+    );
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveTextContent(text);
+    expect(li).toHaveAttribute('data-level', 'warn');
+    expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+  });
+});

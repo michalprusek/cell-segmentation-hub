@@ -398,7 +398,7 @@ def main() -> int:
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
     from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions
-    from mt_pipeline.notices import SATURATED_MIN_PCT, Notice, json_line, notice_line
+    from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
     nd2_files = find_nd2_files(args.data)
@@ -532,6 +532,9 @@ def main() -> int:
     # Microtubules per well (per recording after the first), over the positions
     # that were segmented.
     found: dict[str, int] = {}
+    # Wells lost whole, by (reason, channels they lack), for the card. failures.csv
+    # names every file and the full message; the card names the wells and why.
+    lost: dict[tuple[str, str], set[str]] = {}
     n_pos = n_mt = n_fail = 0
     decoders: Counter[str] = Counter()
     t_start = time.time()
@@ -544,6 +547,7 @@ def main() -> int:
                             stage=f.problem_stage, attempts=1,
                             error_type="LayoutError", error_message=f.problem)
             print(f"[warn] ({fi}/{len(files)}) not measured {f.name}: {f.problem}")
+            lost.setdefault((f.problem_reason or "other", ", ".join(f.problem_channels)), set()).add(f.well_id)
             continue
         try:
             positions = list(iter_positions(f, plan))
@@ -555,6 +559,7 @@ def main() -> int:
                             source_file=f.name, stage="read", attempts=1,
                             error_type=type(e).__name__, error_message=str(e))
             print(f"[warn] ({fi}/{len(files)}) failed to read {f.name}: {e}")
+            lost.setdefault(("unreadable", ""), set()).add(f.well_id)
             continue
 
         well = positions[0].well_id if positions else "?"
@@ -713,7 +718,13 @@ def main() -> int:
         results_table.close()
         focus_table.close()
     failures.close()
-    # After the last well: both need every position.
+    # After the last well: these need every well, and the next two every position.
+    for (reason, lacking), wells in sorted(lost.items(), key=lambda item: (WELL_REASONS.index(item[0][0]),
+                                                                            item[0][1])):
+        params = {"reason": reason, "n": len(wells), "wells": ", ".join(sorted(wells))}
+        if lacking:
+            params["channels"] = lacking
+        say(Notice("wellsNotMeasured", "warn", params))
     for c in readouts:
         hot, n_band = saturation[c.key]
         if n_band and 100.0 * hot / n_band >= SATURATED_MIN_PCT:

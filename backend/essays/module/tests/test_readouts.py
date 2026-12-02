@@ -643,7 +643,11 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
     assert rows[3]["error_message"] == ("WellG07_ChannelTIRF_488_Seq0001.nd2 frames are 8x8 px but "
                                         "WellG07_ChannelIRM_Seq0000.nd2 frames are 6x6 px")
     # Every lost well is counted, whether the layout refused it or its files could not be read together.
-    assert _done_failures(capsys.readouterr().out) == len(rows) == 4
+    out = capsys.readouterr().out
+    assert _done_failures(out) == len(rows) == 4
+    # A well whose files turn out not to fit only when read is named on the card with the unreadable one.
+    assert [n["params"] for n in _notices(out) if n["code"] == "wellsNotMeasured"] == [
+        {"reason": "recordedTwice", "n": 1, "wells": "F06"}, {"reason": "unreadable", "n": 2, "wells": "E05, G07"}]
     with open(tmp_path / "out" / "results.csv", newline="") as fh:
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 
@@ -997,6 +1001,28 @@ def test_every_file_is_accounted_for(run_with_headers, capsys):
     assert _done_failures(capsys.readouterr().out) == len(run.table("failures.csv")) == 3
     # Wells, not recordings: D05 recorded twice is one well.
     assert (run.settings()["files"], run.settings()["wells"]) == (5, 4)
+
+
+def test_the_card_names_every_well_lost_whole_and_why(run_with_headers, capsys):
+    """failures.csv names each file; the card must name the wells and the reason,
+    or a run where whole wells fail reads as a count and nothing else."""
+    channels = ["IRM", "TIRF 488", "488 InSol"]
+    headers = [fakes.fh("WellD04_a.nd2", channels, positions=1),
+               *[fakes.fh(f"Well{w}_Seq000{i}.nd2", channels, acquired_at=f"2026-11-10T1{4 + i}:{m}:00Z")
+                 for w, m in (("D05", "46"), ("D06", "50")) for i in (0, 1)],
+               fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488"]),
+               fakes.fh("WellE06_a.nd2", [], error="OSError: boom"),
+               fakes.fh("WellF07_ChannelIRM_Seq0000.nd2", ["IRM"]), fakes.fh("WellF07_ChannelIRM_Seq0003.nd2", ["IRM"]),
+               fakes.fh("WellF07_ChannelTIRF_488_488_InSol_Seq0001.nd2", ["TIRF 488", "488 InSol"])]
+    run_with_headers(headers, lambda source, plan: [_single(source, 0, np.full((8, 8), 2000, np.uint16))])
+    lines = capsys.readouterr().out.splitlines()
+    last_ok = max(i for i, line in enumerate(lines) if line.startswith("[ok]"))
+    assert [n for n in _notices("\n".join(lines[last_ok:])) if n["code"] == "wellsNotMeasured"] == [
+        {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "recordedTwice", "n": 2, "wells": "D05, D06"}},
+        {"code": "wellsNotMeasured", "level": "warn",
+         "params": {"reason": "missingPart", "n": 1, "wells": "E05", "channels": "488 InSol"}},
+        {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "filesDoNotFit", "n": 1, "wells": "F07"}},
+        {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "unreadable", "n": 1, "wells": "E06"}}]
 
 
 def test_every_output_names_a_file_by_its_path_under_the_folder(run_with_headers):

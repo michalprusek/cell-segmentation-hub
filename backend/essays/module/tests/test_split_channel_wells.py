@@ -324,6 +324,22 @@ def test_a_complete_one_file_well_leaves_no_channel_unused(folder):
     assert unused_channels(plan) == [] and {len(p.readouts) for p in _one([path])} == {1}
 
 
+@pytest.mark.parametrize("make,reason,channels", [
+    (lambda folder: _split_well(folder) + _split_well(folder, "D05", 3, sol={"positions": 4})[:2], "missingPart",
+     ("488 InSol",)),
+    (lambda folder: [folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2([IRM], base=1000)),
+                     folder.add("WellD04_ChannelTIRF_488_Seq0001.nd2", FakeND2([TIRF], base=2000, frames=5)),
+                     folder.add("WellD04_ChannelTIRF_640_Seq0002.nd2", FakeND2(["TIRF 640"], base=4000, frames=3))],
+     "framesDiffer", ()),
+    (lambda folder: _split_well(folder) + [folder.add("WellD04_ChannelIRM_Seq0005.nd2", FakeND2([IRM], base=1000))],
+     "filesDoNotFit", ())])
+def test_a_well_that_cannot_be_measured_says_why_in_a_word(folder, make, reason, channels):
+    """The card groups lost wells by this reason; the message stays for failures.csv."""
+    _plan, wells = _wells(make(folder))
+    (lost,) = [w for w in wells if w.problem]
+    assert (lost.problem_reason, lost.problem_channels) == (reason, channels)
+
+
 def test_files_with_different_position_counts_are_refused(folder):
     with pytest.raises(ValueError, match="has 3 position.*has 4"):
         _one(_split_well(folder, tirf={"positions": 3}))

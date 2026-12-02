@@ -11,7 +11,9 @@ import { NOTICE_CODES, type Notice } from '@/types/essays';
  *
  * The texts count with `count`, the worker's `n`. The main channel's rule is a
  * word of its own: one without a text here is shown as the worker wrote it,
- * because the sentence still says which channel results.csv holds.
+ * because the sentence still says which channel results.csv holds. So is the
+ * reason wells were not measured; one without a text points to failures.csv,
+ * because the sentence still names the wells.
  */
 export default function EssayNotices({
   notices,
@@ -26,6 +28,16 @@ export default function EssayNotices({
       const ruleKey = `automatedEssays.noticeRule.${n.params.rule}`;
       const rule = String(t(ruleKey));
       o.rule = rule === ruleKey ? n.params.rule : rule;
+    }
+    if (n.code === 'wellsNotMeasured') {
+      const reasonKey = `automatedEssays.wellReason.${n.params.reason}`;
+      const reason = String(
+        t(reasonKey, { channels: n.params.channels ?? '' })
+      );
+      o.reason =
+        reason === reasonKey
+          ? String(t('automatedEssays.wellReason.other'))
+          : reason;
     }
     return o;
   };

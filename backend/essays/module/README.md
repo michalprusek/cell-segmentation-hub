@@ -537,8 +537,11 @@ notices before the first well are `mainChannel` (only with two or more
 measured channels), `noSolution` and `focusUncalibrated` per channel, and
 `unmeasured` per recorded channel the run does not read; after the last well
 come `saturated` (at least 0.1 % of the band pixels of a channel, over every
-frame, at the camera's ceiling) and `noMicrotubules` (the wells where no
-position produced one). A run stopped for a channel without a role prints
+frame, at the camera's ceiling), `noMicrotubules` (the wells where no
+position produced one) and `wellsNotMeasured`, one per reason a whole well
+was not measured, with `reason` (`recordedTwice`, `missingPart` with the
+missing `channels`, `filesDoNotFit`, `framesDiffer`, `unreadable`, `other`),
+`n` and `wells`. A run stopped for a channel without a role prints
 instead, and only, one `[question]` line per open question and a
 `layoutRefused` notice, and exits 3:
 

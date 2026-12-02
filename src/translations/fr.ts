@@ -3292,11 +3292,22 @@ export default {
         '{{count}} canal(aux) doivent recevoir un rôle avant que ce dossier puisse être mesuré : {{channels}}. Rien n’a été mesuré ; les fichiers bruts sont conservés.',
       mainChannel:
         'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
+      wellsNotMeasured: 'Non mesuré, {{reason}} : {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
       answer: 'votre choix',
       memory: 'repris d’un dossier précédent',
+    },
+    wellReason: {
+      recordedTwice:
+        'enregistré deux fois et personne n’a choisi quel enregistrement compte',
+      missingPart: 'sans {{channels}}, que les autres puits ont',
+      filesDoNotFit: 'les fichiers ne forment pas un seul enregistrement',
+      framesDiffer: 'les canaux mesurés n’ont pas le même nombre d’images',
+      unreadable:
+        'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',
+      other: 'voir failures.csv dans le téléchargement',
     },
     error: {
       emptyOutput:

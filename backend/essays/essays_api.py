@@ -468,16 +468,20 @@ def _keep_action(notices: Sequence[dict], code: int,
         return KeepAction("write", "unmeasured_channel",
                           tuple(dict.fromkeys(str(c) for c in names if c not in (None, ""))))
     # A printed question means a channel nobody could give a role to, whatever the
-    # exit code says: keeping the input is the side that cannot lose data.
-    if code == 3 or questions:
+    # exit code says: keeping the input is the side that cannot lose data. A well
+    # left unmeasured for a question (recorded twice, or without a part other
+    # wells have) is the same: only its raw files can measure it once answered.
+    asked = any(n["code"] == "wellsNotMeasured" and n["params"].get("reason") in _NOTICES.WELL_REASONS_ASKED
+                for n in notices)
+    if code == 3 or questions or asked:
         return KeepAction("write", "layout_question", _refused_channels(questions))
     if code == 0 and not n_fail:
         return KeepAction("delete")
     # A crash or an operator error proves nothing about the channels, so the
     # marker of an earlier run stands. Deleting it here would let a rerun that
     # died at model load expire the input of a channel still unmeasured. A
-    # partial run is no better: a well that fails to read prints no notice, so
-    # its channels are unknown, not measured.
+    # partial run is no better: a well whose files could not be read is named,
+    # but which channels it held is unknown, not measured.
     return KeepAction("leave")
 
 

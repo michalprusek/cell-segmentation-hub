@@ -3237,11 +3237,20 @@ export default {
         '{{count}} kanálů potřebuje určit roli, než se složka dá změřit: {{channels}}. Nic se neměřilo, surová data zůstávají.',
       mainChannel:
         'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
+      wellsNotMeasured: 'Neměřeno, {{reason}}: {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
       answer: 'vaše volba',
       memory: 'zapamatováno z dřívější složky',
+    },
+    wellReason: {
+      recordedTwice: 'nahráno dvakrát a nikdo nevybral, který záznam platí',
+      missingPart: 'chybí {{channels}}, které ostatní jamky mají',
+      filesDoNotFit: 'soubory nejdou složit do jednoho záznamu',
+      framesDiffer: 'měřené kanály mají různý počet snímků',
+      unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
+      other: 'viz failures.csv ve staženém archivu',
     },
     error: {
       emptyOutput:

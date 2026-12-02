@@ -3300,11 +3300,23 @@ export default {
         '{{count}} Kanal/Kanäle brauchen eine Rolle, bevor dieser Ordner gemessen werden kann: {{channels}}. Es wurde nichts gemessen; die Rohdaten bleiben erhalten.',
       mainChannel:
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
+      wellsNotMeasured: 'Nicht gemessen, {{reason}}: {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
       answer: 'Ihre Wahl',
       memory: 'aus einem früheren Ordner übernommen',
+    },
+    wellReason: {
+      recordedTwice:
+        'zweimal aufgenommen, und niemand hat gewählt, welche Aufnahme zählt',
+      missingPart: 'ohne {{channels}}, das die anderen Wells haben',
+      filesDoNotFit:
+        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen',
+      framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
+      unreadable:
+        'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',
+      other: 'siehe failures.csv im Download',
     },
     error: {
       emptyOutput:

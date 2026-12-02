@@ -126,6 +126,20 @@ def test_a_channel_the_user_left_out_keeps_the_input_too(worker):
     assert (st["state"], st["error"], st["keepInput"]) == ("completed", None, True)
 
 
+@pytest.mark.parametrize("reason,kept", [("recordedTwice", True), ("missingPart", True),
+                                         ("unreadable", False), ("filesDoNotFit", False)])
+def test_a_well_left_for_a_question_keeps_the_input(worker, reason, kept):
+    """A well recorded twice, or without a part other wells have, waits for an answer
+    nobody can give before the screen exists: its raw files are all it has. A file
+    that cannot be read proves nothing about the channels, as a crash proves nothing."""
+    line = notice_line(Notice("wellsNotMeasured", "warn", {"reason": reason, "n": 1, "wells": "D05"}))
+    st = worker.run([line, "[done] 1 positions, 2 microtubules, 2 failures in 0.1 min"], 0)
+    marker = worker.job_dir / "KEEP_INPUT.json"
+    assert (st["state"], st["keepInput"], marker.exists()) == ("completed", kept, kept)
+    if kept:
+        assert json.loads(marker.read_text())["reason"] == "layout_question"
+
+
 def test_a_clean_run_removes_an_earlier_marker(worker):
     (worker.job_dir / "KEEP_INPUT.json").write_text('{"version":1}')
     assert worker.run([DONE], 0)["keepInput"] is False and not (worker.job_dir / "KEEP_INPUT.json").exists()

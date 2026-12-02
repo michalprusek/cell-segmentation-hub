@@ -3278,11 +3278,21 @@ export default {
         '{{count}} canal(es) necesitan un rol antes de poder medir esta carpeta: {{channels}}. No se midió nada; los archivos sin procesar se conservan.',
       mainChannel:
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
+      wellsNotMeasured: 'No medido, {{reason}}: {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
       answer: 'tu elección',
       memory: 'recordado de una carpeta anterior',
+    },
+    wellReason: {
+      recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
+      missingPart: 'sin {{channels}}, que tienen los demás pocillos',
+      filesDoNotFit: 'los archivos no forman una sola grabación',
+      framesDiffer: 'los canales medidos tienen distinto número de fotogramas',
+      unreadable:
+        'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
+      other: 'consulta failures.csv en la descarga',
     },
     error: {
       emptyOutput:

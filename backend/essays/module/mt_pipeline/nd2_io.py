@@ -640,6 +640,9 @@ class WellSource:
     the trace, each measured channel and each solution partner present, in file
     order; ``path`` is the file as the layout names it.
     ``root`` is the input folder the files lie under, when known.
+    ``problem_reason`` says in one word why the well cannot be measured (one of
+    ``notices.WELL_REASONS``), and ``problem_channels`` names the channels a
+    ``missingPart`` well lacks; the card lists lost wells by these.
     """
 
     well_id: str
@@ -649,6 +652,8 @@ class WellSource:
     channels: "tuple[tuple[str, str, int], ...]" = ()
     problem_stage: "Literal['read', 'layout']" = "layout"
     root: "Path | None" = None
+    problem_reason: str = ""
+    problem_channels: "tuple[str, ...]" = ()
 
     @property
     def name(self) -> str:
@@ -704,21 +709,25 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
             files = [f for r in w.recordings for f in r.files]
             unreadable = any(by_path[f].error is not None for f in files)
             out.append(WellSource(w.well_id, tuple(root / f for f in files), problem=w.problem,
-                                  problem_stage="read" if unreadable else "layout", root=root))
+                                  problem_stage="read" if unreadable else "layout", root=root,
+                                  problem_reason="unreadable" if unreadable else "filesDoNotFit"))
             continue
         recordings, problem = list(w.recordings), None
+        reason, lacking = "", ()
         if len(recordings) > 1:
             choice = plan.duplicates.get(w.well_id)
             if choice is None:
                 problem = (f"well {w.well_id} was recorded {len(recordings)} times "
                            f"({', '.join(_clock(r.acquired_at) for r in recordings)}) and nobody chose "
                            "which recording counts; nothing of it was measured")
+                reason = "recordedTwice"
             elif choice != "both":
                 chosen = [r for r in recordings if str(r.recording) == choice]
                 if chosen:
                     recordings = chosen
                 else:
                     problem = f"well {w.well_id}: the answer {choice!r} names none of its recordings"
+                    reason = "other"
         need = [k for k in w.missing if k in used]
         if problem is None and need:
             answer = plan.missing.get(w.well_id)
@@ -727,6 +736,7 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
             if answer is None:
                 problem = (f"well {w.well_id} lacks {', '.join(roles[k].name for k in need)}, which other "
                            "wells have, and nobody chose whether to measure it without; nothing of it was measured")
+                reason, lacking = "missingPart", tuple(roles[k].name for k in need)
         for r in recordings:
             channels, unknown = [], []
             for path in r.files:
@@ -736,28 +746,36 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
                         unknown.append(f"{c.name} in {path}")
                     elif key in used:
                         channels.append((key, path, c.index))
+            found = ((problem, reason, lacking) if problem
+                     else _recording_problem(w.well_id, plan, channels, unknown, by_path))
             out.append(WellSource(w.well_id, tuple(root / f for f in r.files),
-                                  problem=problem or _recording_problem(w.well_id, plan, channels, unknown, by_path),
-                                  recording=r.recording, channels=tuple(channels), root=root))
+                                  problem=found[0] if found else None,
+                                  recording=r.recording, channels=tuple(channels), root=root,
+                                  problem_reason=found[1] if found else "",
+                                  problem_channels=found[2] if found else ()))
     return out
 
 
-def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path) -> "str | None":
-    """Why one recording cannot be read as the plan says, or None."""
+def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path,
+                       ) -> "tuple[str, str, tuple[str, ...]] | None":
+    """Why one recording cannot be read as the plan says, as (message, reason,
+    channels it lacks), or None."""
     if unknown:
-        return f"well {well_id}: the plan does not know channel {', '.join(unknown)}"
+        return f"well {well_id}: the plan does not know channel {', '.join(unknown)}", "other", ()
     roles = {c.key: c for c in plan.channels}
     present = {key for key, _path, _index in channels}
     trace = next(k for k, c in roles.items() if c.role == "trace")
     if trace not in present:
-        return f"well {well_id} has no {roles[trace].name} channel to find microtubules on"
+        return (f"well {well_id} has no {roles[trace].name} channel to find microtubules on", "missingPart",
+                (roles[trace].name,))
     if plan.main not in present:
-        return f"well {well_id} lacks the main channel {roles[plan.main].name}"
+        return (f"well {well_id} lacks the main channel {roles[plan.main].name}", "missingPart",
+                (roles[plan.main].name,))
     frames = {key: by_path[path].frames for key, path, _index in channels if roles[key].role == "measure"}
     if len(set(frames.values())) > 1:
         listed = ", ".join(f"{roles[k].name}: {n}" for k, n in sorted(frames.items()))
         return (f"well {well_id}: its measured channels hold different numbers of frames ({listed}); "
-                "every table needs the same rows, so nothing of it was measured")
+                "every table needs the same rows, so nothing of it was measured", "framesDiffer", ())
     return None
 
 

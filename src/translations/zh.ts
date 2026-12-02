@@ -3071,11 +3071,20 @@ export default {
         '{{count}} 个通道需要先指定角色，才能测量此文件夹：{{channels}}。未进行任何测量；原始文件已保留。',
       mainChannel:
         'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
+      wellsNotMeasured: '未测量（{{reason}}）：{{wells}}。',
     },
     noticeRule: {
       lowestWavelength: '最低波长，未经询问自动选择',
       answer: '您的选择',
       memory: '沿用之前文件夹的设置',
+    },
+    wellReason: {
+      recordedTwice: '录制了两次，且无人选择以哪次录制为准',
+      missingPart: '缺少其他孔位都有的 {{channels}}',
+      filesDoNotFit: '这些文件无法组成一次录制',
+      framesDiffer: '所测通道的帧数不同',
+      unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
+      other: '请查看下载内容中的 failures.csv',
     },
     error: {
       emptyOutput:

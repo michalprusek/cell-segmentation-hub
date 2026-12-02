@@ -3291,11 +3291,21 @@ export default {
         '{{count}} channel(s) need a role before this folder can be measured: {{channels}}. Nothing was measured; the raw files are kept.',
       mainChannel:
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
+      wellsNotMeasured: 'Not measured, {{reason}}: {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',
       answer: 'your choice',
       memory: 'remembered from an earlier folder',
+    },
+    wellReason: {
+      recordedTwice: 'recorded twice and nobody chose which recording counts',
+      missingPart: 'without {{channels}}, which the other wells have',
+      filesDoNotFit: 'the files do not fit together into one recording',
+      framesDiffer: 'the measured channels hold different numbers of frames',
+      unreadable:
+        'a file could not be read, or the files do not show the same fields',
+      other: 'see failures.csv in the download',
     },
     error: {
       emptyOutput:
