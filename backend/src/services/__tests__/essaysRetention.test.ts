@@ -14,10 +14,16 @@ import {
   beforeEach,
   vi,
 } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  rm,
+  truncate,
+} from 'fs/promises';
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { logger } from '../../utils/logger';
 
 // The global test setup replaces `fs/promises` with a mock; this suite is
@@ -153,6 +159,14 @@ async function makeJob(
     );
   }
   return dir;
+}
+
+// A file of `bytes` that occupies no disk: truncate leaves it sparse, and
+// stat still reports the full size, which is what the low-disk line sums.
+async function sized(p: string, bytes: number): Promise<void> {
+  await mkdir(dirname(p), { recursive: true });
+  await writeFile(p, '');
+  await truncate(p, bytes);
 }
 
 beforeAll(async () => {
@@ -337,8 +351,13 @@ describe('sweepExpiredInputs', () => {
 
   it('logs the low-disk line once a day', async () => {
     await makeJob('d1', { marker: true });
-    // A recent run without a marker: its input exists but is not "kept".
+    // 1.5 GB kept, most of it one folder down, so the sum has to recurse.
+    await sized(join(inputOf('d1'), 'b.nd2'), 3e8);
+    await sized(join(inputOf('d1'), 'sub', 'c.nd2'), 1.2e9);
+    // A recent run without a marker: its input exists but is not "kept",
+    // and its 2 GB must not be counted.
     await makeJob('d2', {});
+    await sized(join(inputOf('d2'), 'd.nd2'), 2e9);
     rows = [done('d1', '2026-11-30'), done('d2', '2026-11-30')];
     vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
     const t0 = new Date('2026-12-02T00:00:00Z');
@@ -346,7 +365,7 @@ describe('sweepExpiredInputs', () => {
       vi
         .mocked(logger.warn)
         .mock.calls.filter(([m]) =>
-          /150 GB free.*; 1 kept input\(s\) hold/.test(m)
+          /150 GB free.*; 1 kept input\(s\) hold 1\.5 GB;/.test(m)
         );
     await svc.sweepExpiredInputs(t0);
     await svc.sweepExpiredInputs(new Date(t0.getTime() + 60 * 60 * 1000));
