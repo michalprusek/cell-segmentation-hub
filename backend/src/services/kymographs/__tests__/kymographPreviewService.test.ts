@@ -386,6 +386,10 @@ describe('prune', () => {
     await idle(svc);
     expect(h.emitToProject).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('Kymograph preview prune failed', 'KymographPreviews', expect.objectContaining({ error: 'EBUSY' }));
+    // It goes on past the refused entry: of the four stale ones, only that one is left.
+    const stale = [file('t1', OLD), file('t9', OTHER), path.join(chDir(), 'notes.txt'), chDir('OLDCH')];
+    expect((await Promise.all(stale.map(exists))).filter(Boolean)).toHaveLength(1);
+    expect(logger.info).toHaveBeenCalledWith('Kymograph previews rendered', 'KymographPreviews', expect.objectContaining({ pruned: 3 }));
   });
 
   it('reports how much it pruned', async () => {
