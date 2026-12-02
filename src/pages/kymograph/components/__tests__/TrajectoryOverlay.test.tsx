@@ -376,16 +376,19 @@ describe('TrajectoryOverlay', () => {
   it('marks the rows where the microtubule changed, merged into runs', () => {
     const { rerender } = setup({ changedFrames: [5, 6, 7, 20, 999] });
 
+    // Row r is centred on r, so its band spans r - 0.5 .. r + 0.5 across
+    // every column (-0.5 .. nColumns - 0.5).
     const runs = screen.getAllByTestId('changed-frames');
     expect(
       runs.map(r => [
+        r.getAttribute('x'),
         r.getAttribute('y'),
         r.getAttribute('height'),
         r.getAttribute('width'),
       ])
     ).toEqual([
-      ['5', '3', '100'],
-      ['20', '1', '100'],
+      ['-0.5', '4.5', '3', '100'],
+      ['-0.5', '19.5', '1', '100'],
     ]);
     for (const r of runs) {
       expect(r.querySelector('title')?.textContent).toBe(
@@ -403,7 +406,17 @@ describe('TrajectoryOverlay', () => {
       screen
         .getAllByTestId('changed-frames')
         .map(r => [r.getAttribute('y'), r.getAttribute('height')])
-    ).toEqual([['2', '2']]);
+    ).toEqual([['1.5', '2']]);
+  });
+
+  it('takes clicks on the whole image: its background spans every pixel', () => {
+    setup();
+    // Pixel (c, r) spans c - 0.5 .. c + 0.5: the image is -0.5 .. 99.5 by
+    // -0.5 .. 59.5 in overlay coordinates.
+    const rect = background();
+    expect(
+      ['x', 'y', 'width', 'height'].map(a => rect.getAttribute(a))
+    ).toEqual(['-0.5', '-0.5', '100', '60']);
   });
 
   it('reports the row under the pointer', () => {

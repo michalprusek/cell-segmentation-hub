@@ -55,7 +55,8 @@ export default function KymographCard({
       {/* Columns x rows of the kymograph, never frame numbers: once a frame
           was deleted the rows are fewer than the last frameIndex. The image
           and the overlay both fill this box, so they line up at any preview
-          size. */}
+          size. A point at (column, row) is the centre of that pixel, as in
+          the editor: the viewBox starts half a pixel before the image. */}
       <div
         data-testid="kymo-thumb"
         className="relative mx-auto overflow-hidden rounded bg-black"
@@ -81,7 +82,7 @@ export default function KymographCard({
         )}
         <svg
           className="absolute inset-0 h-full w-full"
-          viewBox={`0 0 ${track.nColumns} ${rows}`}
+          viewBox={`-0.5 -0.5 ${track.nColumns} ${rows}`}
           preserveAspectRatio="none"
           aria-hidden
         >

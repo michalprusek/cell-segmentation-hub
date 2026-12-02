@@ -88,9 +88,10 @@ interface Drag {
 
 /**
  * The trajectories of one kymograph as SVG, inside the viewer's
- * `viewBox="0 0 nColumns nRows"`: a point is drawn at (column, row). The
- * overlay only reports what the user did; the editor decides what it means
- * (`onCommand` is one undo step each).
+ * `viewBox="-0.5 -0.5 nColumns nRows"`: a point is drawn at (column, row),
+ * the centre of that image pixel, which spans column - 0.5 .. column + 0.5.
+ * The overlay only reports what the user did; the editor decides what it
+ * means (`onCommand` is one undo step each).
  */
 export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
   const {
@@ -111,7 +112,8 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
   // A view that cannot be edited still selects, whatever tool is set.
   const tool: KymoTool = editable ? props.tool : 'select';
 
-  /** The pointer on the kymograph: a whole row, a column on the image. */
+  /** The pointer on the kymograph: the row whose pixels it is on (the
+   *  nearest centre), a column on the image. */
   const pointer = (e: { clientX: number; clientY: number }) => {
     const p = props.toKymo(e.clientX, e.clientY);
     return {
@@ -313,10 +315,12 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         }}
         style={{ cursor: tool === 'draw' ? 'crosshair' : undefined }}
       >
+        {/* Pixel edges are half a pixel around their centres: the whole
+            image is -0.5 .. nColumns - 0.5 by -0.5 .. nRows - 0.5. */}
         <rect
           data-testid="overlay-background"
-          x={0}
-          y={0}
+          x={-0.5}
+          y={-0.5}
           width={nColumns}
           height={nRows}
           fill="transparent"
@@ -325,8 +329,8 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
           <rect
             key={run.start}
             data-testid="changed-frames"
-            x={0}
-            y={run.start}
+            x={-0.5}
+            y={run.start - 0.5}
             width={nColumns}
             height={run.length}
             fill={CHANGED_FILL}

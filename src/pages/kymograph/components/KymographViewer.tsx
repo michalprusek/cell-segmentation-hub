@@ -17,7 +17,9 @@ export interface KymographViewerApi {
   /** Screen pixels per kymograph unit: an overlay divides its stroke widths
    *  by it to keep them the same size on screen at any zoom. */
   scale: number;
-  /** A client (page) position in kymograph units: column across, row down. */
+  /** A client (page) position in the overlay's kymograph coordinates:
+   *  column across, row down, where integer (column, row) is the CENTRE of
+   *  that image pixel. */
   toKymo(clientX: number, clientY: number): { column: number; row: number };
 }
 
@@ -32,8 +34,9 @@ export interface KymographViewerProps {
    *  overlay stops `mousedown` on its own elements, so a left drag on a
    *  vertex never does. A middle-button drag pans anywhere. */
   panOnLeftDrag: boolean;
-  /** Rendered inside <svg viewBox="0 0 nColumns nRows"
-   *  preserveAspectRatio="none">: a point at (column, row). */
+  /** Rendered inside <svg viewBox="-0.5 -0.5 nColumns nRows"
+   *  preserveAspectRatio="none">: a point at (column, row) is drawn at the
+   *  centre of that image pixel. */
   children?: (api: KymographViewerApi) => ReactNode;
 }
 
@@ -48,6 +51,16 @@ const clampScale = (s: number) => Math.min(Math.max(s, 0.05), 20);
 const WHEEL_STEP = 1.1;
 const BUTTON_STEP = 1.3;
 const MIDDLE_BUTTON = 1;
+/**
+ * Integer kymograph coordinates are pixel CENTRES: a point at column c, row r
+ * (a stored [frameIndex, column], a sample of the ML's profile) lies in the
+ * middle of image pixel (c, r), which spans c - 0.5 .. c + 0.5. That is the
+ * convention of matplotlib's imshow (default extent -0.5 .. n - 0.5) and of
+ * pylake's kymograph plot. The image fills the content box from 0 to n, so
+ * the overlay's viewBox starts half a pixel earlier and a pointer position
+ * on the box is half a pixel more than its overlay coordinate.
+ */
+const PIXEL_CENTRE = 0.5;
 
 /**
  * The kymograph at its native size (one pixel per column and row) inside an
@@ -194,12 +207,14 @@ export function KymographViewer({
     };
   }, [panning]);
 
+  // The content box measures the image from its edge (pixel c spans c..c+1);
+  // the overlay's coordinates put pixel c's centre on c, so half a pixel less.
   const toKymo = useCallback(
     (clientX: number, clientY: number) => {
       const o = origin();
       return {
-        column: (clientX - o.left - tx) / scale,
-        row: (clientY - o.top - ty) / scale,
+        column: (clientX - o.left - tx) / scale - PIXEL_CENTRE,
+        row: (clientY - o.top - ty) / scale - PIXEL_CENTRE,
       };
     },
     [origin, scale, tx, ty]
@@ -280,7 +295,7 @@ export function KymographViewer({
                 <svg
                   data-testid="kymograph-overlay"
                   className="absolute inset-0 h-full w-full overflow-visible"
-                  viewBox={`0 0 ${nColumns} ${nRows}`}
+                  viewBox={`${-PIXEL_CENTRE} ${-PIXEL_CENTRE} ${nColumns} ${nRows}`}
                   preserveAspectRatio="none"
                 >
                   {children?.(api)}

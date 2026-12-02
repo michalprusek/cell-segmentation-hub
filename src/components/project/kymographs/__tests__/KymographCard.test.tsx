@@ -101,7 +101,10 @@ describe('KymographCard', () => {
     const { container } = renderCard();
     expect(screen.getByTestId('kymo-thumb').style.aspectRatio).toBe('12 / 4');
     const svg = container.querySelector('svg[viewBox]')!;
-    expect(svg.getAttribute('viewBox')).toBe('0 0 12 4');
+    // Integer kymograph coordinates are pixel centres, as in the editor: the
+    // box starts half a pixel before column 0 and row 0, where the image
+    // starts.
+    expect(svg.getAttribute('viewBox')).toBe('-0.5 -0.5 12 4');
     expect(svg.getAttribute('preserveAspectRatio')).toBe('none');
     expectNoRawPlaceholders();
   });

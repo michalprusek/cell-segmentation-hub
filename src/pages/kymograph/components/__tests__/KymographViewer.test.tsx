@@ -5,6 +5,7 @@ import {
   type KymographViewerApi,
   type KymographViewerProps,
 } from '../KymographViewer';
+import { TrajectoryOverlay } from '../TrajectoryOverlay';
 
 vi.mock(
   '@/contexts/useLanguage',
@@ -72,7 +73,9 @@ describe('KymographViewer', () => {
 
     expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
     const svg = screen.getByTestId('kymograph-overlay');
-    expect(svg.getAttribute('viewBox')).toBe('0 0 200 100');
+    // Integer kymograph coordinates are pixel centres: the box starts half a
+    // pixel before column 0 and row 0, where the image starts.
+    expect(svg.getAttribute('viewBox')).toBe('-0.5 -0.5 200 100');
     expect(svg.getAttribute('preserveAspectRatio')).toBe('none');
     expect(screen.getByAltText('Kymograph: T1')).toHaveAttribute(
       'src',
@@ -85,8 +88,10 @@ describe('KymographViewer', () => {
     render(<KymographViewer {...props()} />);
 
     expect(api.scale).toBe(2);
-    // (110 - 10 - 0) / 2 = 50; (110 - 20 - 50) / 2 = 20
-    expect(api.toKymo(110, 110)).toEqual({ column: 50, row: 20 });
+    // (110 - 10 - 0) / 2 = 50 and (110 - 20 - 50) / 2 = 20 on the image, the
+    // left edge of column 50 and the top edge of row 20: half a pixel before
+    // their centres.
+    expect(api.toKymo(110, 110)).toEqual({ column: 49.5, row: 19.5 });
   });
 
   it('zooms with the wheel and keeps that point fixed', () => {
@@ -118,8 +123,9 @@ describe('KymographViewer', () => {
     vi.spyOn(HTMLElement.prototype, 'clientTop', 'get').mockReturnValue(1);
     render(<KymographViewer {...props()} />);
 
-    // (110 - 10 - 1 - 0) / 2 = 49.5; (110 - 20 - 1 - 50) / 2 = 19.5
-    expect(api.toKymo(110, 110)).toEqual({ column: 49.5, row: 19.5 });
+    // (110 - 10 - 1 - 0) / 2 = 49.5 and (110 - 20 - 1 - 50) / 2 = 19.5 on
+    // the image, the centres of column 49 and row 19.
+    expect(api.toKymo(110, 110)).toEqual({ column: 49, row: 19 });
 
     // The wheel zooms about the kymograph point under the pointer, measured
     // the same way.
@@ -268,5 +274,137 @@ describe('KymographViewer', () => {
       screen.getByText('Kymograph could not be computed.')
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+  });
+});
+
+// Integer (column, row) is the CENTRE of that image pixel, as in matplotlib's
+// imshow and pylake: pixel c spans c - 0.5 .. c + 0.5. A 100 x 100 kymograph
+// in a 2000 x 2000 viewport at (0, 0) fits at scale 20 with no offset, so
+// image pixel (column c, row r) covers the screen from (20c, 20r) to
+// (20c + 20, 20r + 20), and its centre is (20c + 10, 20r + 10).
+describe('KymographViewer with the trajectory overlay: pixel centres', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(
+      2000
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 2000,
+      bottom: 2000,
+      width: 2000,
+      height: 2000,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+  });
+
+  const FRAMES_100 = Array.from({ length: 100 }, (_, i) => i);
+
+  function renderDrawing(onDraftPoint: (row: number, column: number) => void) {
+    render(
+      <KymographViewer
+        nColumns={100}
+        nRows={100}
+        imageSrc="data:image/png;base64,AAAA"
+        imageAlt="Kymograph: T1"
+        status="ready"
+        panOnLeftDrag={false}
+      >
+        {a => (
+          <TrajectoryOverlay
+            trajectories={[
+              {
+                id: 'm_1',
+                source: 'manual',
+                points: [
+                  [7, 50],
+                  [9, 50],
+                ],
+              },
+            ]}
+            geometry={{ frames: FRAMES_100, nColumns: 100 }}
+            scale={a.scale}
+            toKymo={a.toKymo}
+            netById={null}
+            tool="draw"
+            editable
+            selectedId={null}
+            hoveredId={null}
+            draft={[]}
+            mergeFrom={null}
+            changedFrames={null}
+            onSelect={vi.fn()}
+            onHover={vi.fn()}
+            onCommand={vi.fn()}
+            onDraftPoint={onDraftPoint}
+            onFinishDraft={vi.fn()}
+            onMergeFrom={vi.fn()}
+            onRowFocus={vi.fn()}
+          />
+        )}
+      </KymographViewer>
+    );
+  }
+
+  /** Where the browser draws the overlay point (x, y): the svg fills the
+   *  content box (nColumns x nRows CSS px, like the image), its viewBox is
+   *  stretched onto that box (preserveAspectRatio none), and the box is
+   *  moved by the content's translate() scale(). */
+  function onScreen(x: number, y: number): { x: number; y: number } {
+    const svg = screen.getByTestId('kymograph-overlay');
+    const [minX, minY, vbWidth, vbHeight] = svg
+      .getAttribute('viewBox')!
+      .split(/\s+/)
+      .map(Number);
+    const box = content();
+    const m =
+      /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)$/.exec(
+        box.style.transform
+      );
+    if (!m) throw new Error(`unexpected transform ${box.style.transform}`);
+    const [tx, ty, s] = m.slice(1).map(Number);
+    const width = parseFloat(box.style.width);
+    const height = parseFloat(box.style.height);
+    return {
+      x: tx + s * (x - minX) * (width / vbWidth),
+      y: ty + s * (y - minY) * (height / vbHeight),
+    };
+  }
+
+  it('a click anywhere in image pixel (column 50, row 7) draws at that pixel, and a point there is drawn at its centre', () => {
+    const onDraftPoint = vi.fn();
+    renderDrawing(onDraftPoint);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(20)');
+    expect(content().style.width).toBe('100px');
+    expect(content().style.height).toBe('100px');
+
+    // Both inside the pixel that spans x 1000..1020 and y 140..160: its
+    // centre, and a point in its lower half.
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 1010,
+      clientY: 150,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 1010,
+      clientY: 155,
+    });
+    // (row, column), the order of a stored point [frameIndex, column].
+    expect(onDraftPoint.mock.calls).toEqual([
+      [7, 50],
+      [7, 50],
+    ]);
+
+    // The stored point [7, 50] is drawn at the centre of that same pixel.
+    const first = screen
+      .getByTestId('trajectory-m_1')
+      .getAttribute('points')!
+      .split(' ')[0]
+      .split(',')
+      .map(Number);
+    expect(first).toEqual([50, 7]);
+    expect(onScreen(first[0], first[1])).toEqual({ x: 1010, y: 150 });
   });
 });
