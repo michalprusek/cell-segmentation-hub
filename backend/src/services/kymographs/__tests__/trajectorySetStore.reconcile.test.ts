@@ -514,6 +514,47 @@ describe('planReconcile', () => {
       ]);
     });
 
+    it('counts matching rows, not their share of the baseline', () => {
+      // s2 was saved on 20 frames, before frames 18 and 19 were deleted; s1
+      // was saved later on the 18 that remain and differs on frame 3. s2
+      // reproduces 18 rows (share 0.9), s1 only 17 (share 17/18). The newer
+      // save and the smaller id both favour s1, so only the count picks s2.
+      const twenty = Array.from({ length: 20 }, (_, f) => f);
+      const eighteen = twenty.slice(0, 18);
+      const older = set({
+        id: 's2',
+        trackId: 'T_x',
+        frames: baseline(twenty),
+        updatedAt: new Date('2026-11-04T00:00:00.000Z'),
+      });
+      const newer = set({
+        id: 's1',
+        trackId: 'T_y',
+        frames: { ...baseline(eighteen), 3: 'other' },
+        updatedAt: new Date('2026-11-05T00:00:00.000Z'),
+      });
+      const idx = index(eighteen, [
+        { trackId: 'T2', ordinal: 2, nColumns: 101, present: baseline(eighteen) },
+      ]);
+      expect(planReconcile(idx, [older, newer])).toEqual([
+        expect.objectContaining({
+          setId: 's2',
+          kind: 'reattach',
+          toTrackId: 'T2',
+          status: 'needs_review',
+          changedFrames: [18, 19],
+          matchRatio: 0.9,
+        }),
+        expect.objectContaining({
+          setId: 's1',
+          kind: 'orphan',
+          status: 'orphaned',
+          toTrackId: null,
+          matchRatio: 17 / 18,
+        }),
+      ]);
+    });
+
     it('on equal matches gives it to the newer save', () => {
       const newer = set({
         id: 's9',
@@ -584,6 +625,24 @@ describe('planReconcile', () => {
         set({ id: 's1', trackId: 'T_old', frames: {} }),
       ])
     ).toEqual([expect.objectContaining({ kind: 'orphan', status: 'orphaned' })]);
+  });
+
+  it('scores against the saved baseline, so a deleted frame counts as a miss', () => {
+    // Frames 8 and 9 were deleted after the save and the other 8 rows match:
+    // 8 of the 10 saved rows, not 8 of the 8 current frames.
+    const eight = TEN.slice(0, 8);
+    const idx = index(eight, [
+      { trackId: 'T2', ordinal: 2, nColumns: 101, present: baseline(eight) },
+    ]);
+    expect(planReconcile(idx, [set({ id: 's1', trackId: 'T_old' })])).toEqual([
+      expect.objectContaining({
+        setId: 's1',
+        kind: 'orphan',
+        status: 'orphaned',
+        toTrackId: null,
+        matchRatio: 0.8,
+      }),
+    ]);
   });
 
   it('rescales a set re-attached to a track of another width', () => {
