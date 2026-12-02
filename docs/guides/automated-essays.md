@@ -81,7 +81,10 @@ measured and a second one was lost.
 - **Each measured channel takes the solution channel of its own wavelength.**
   One of another wavelength is never taken: the solution column then stays
   blank and the card says so. With one measured and one solution channel and
-  no wavelength in either name, the two are paired.
+  no wavelength in either name, the two are paired, unless the microscope
+  stored an excitation for one of them, in any file, more than 15 nm from one
+  it stored for the other: those are two laser lines, so the column stays
+  blank as above.
 - **The main channel** — the one in `results.csv`, the table existing scripts
   read — is the measured channel with the **lowest wavelength** (`TIRF 488`
   before `TIRF 640`) whenever there are several. The card says which. Every

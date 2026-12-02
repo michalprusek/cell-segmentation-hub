@@ -427,8 +427,9 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     the two would be read in place of both.
   * **Every measure channel is measured**, each into its own table, with the
     solution channel of the **same wavelength** as its partner (or the only
-    one, when there is one of each, neither name carries a wavelength and
-    their stored excitations are not more than 15 nm apart). A
+    one, when there is one of each, neither name carries a wavelength and no
+    excitation stored for either, in any of its recordings, is more than
+    15 nm from one stored for the other). A
     partner of another wavelength is never taken: the column stays blank and
     the run says so (`noSolution`).
   * **The main channel** — the one in `results.csv` — is the measured channel

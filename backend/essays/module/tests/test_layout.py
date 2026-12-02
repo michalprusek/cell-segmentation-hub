@@ -328,6 +328,38 @@ def test_a_lone_pair_of_two_recorded_laser_lines_is_asked_about(tirf_nm, insol_n
         [] if partner else [("Q3", "TIRF", ("InSol", "none"))])
 
 
+@pytest.mark.parametrize("line,partner", [(640.0, None), (491.0, "InSol")])
+@pytest.mark.parametrize("quiet_nm", [None, 488.0])
+@pytest.mark.parametrize("loud_well", ["D04", "D05"])
+@pytest.mark.parametrize("quiet_config", ["", None])
+@pytest.mark.parametrize("side", ["TIRF", "InSol"])
+def test_every_stored_excitation_of_a_lone_pair_counts(side, quiet_config, loud_well, quiet_nm, line, partner):
+    # One side of the lone pair is recorded in two wells: the loud recording
+    # stores ``line`` against the other side's 488 nm, the quiet one stores
+    # ``quiet_nm``, with its configuration left out ("", counted as the
+    # configured channel) or not (None). Whichever recording speaks for the
+    # channel, a second laser line anywhere in the pair is asked about, never paired.
+    def well(well_id, stored, config):
+        h = fakes.fh(f"Well{well_id}_a.nd2", ["IRM", "TIRF", "InSol"],
+                     configs=[None, *(config if n == side else None for n in ("TIRF", "InSol"))])
+        return dataclasses.replace(h, channels=tuple(dataclasses.replace(c, excitation_nm=stored.get(c.name))
+                                                     for c in h.channels))
+    loud = well(loud_well, {"TIRF": 488.0, "InSol": 488.0, side: line}, None)
+    quiet = well({"D04": "D05", "D05": "D04"}[loud_well], {"TIRF": 488.0, "InSol": 488.0, side: quiet_nm},
+                 quiet_config)
+    for hs in ([loud, quiet], [quiet, loud]):
+        lay = layout.resolve(hs)
+        assert [c.key for c in lay.channels] == ["IRM", "InSol", "TIRF"]
+        assert lay.partners == {"TIRF": partner}
+        assert [(q.q, q.target, q.options) for q in lay.questions] == (
+            [] if partner else [("Q3", "TIRF", ("InSol", "none"))])
+        # The plan decides it again from the files, and says when it took no partner.
+        p = layout.headless_plan(lay, on_question="default")
+        assert [(c.key, c.solution) for c in p.channels if c.role == "measure"] == [("TIRF", partner)]
+        assert [(a.q, a.target, a.value, a.by) for a in p.answers] == (
+            [] if partner else [("Q3", "TIRF", "none", "default")])
+
+
 @pytest.mark.parametrize("names,target,partner", [
     (["IRM", "TIRF 488", "InSol"], "TIRF_488", "InSol"),
     (["IRM", "TIRF", "488 InSol"], "TIRF", "488_InSol")])

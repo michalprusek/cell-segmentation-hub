@@ -708,8 +708,25 @@ class _Decision:
     missing: "dict[str, str]"
 
 
+def _stored_excitations(headers: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
+                        ) -> "dict[str, frozenset[float]]":
+    """Every excitation stored for each channel key, over all its recordings.
+
+    A channel's ``excitation_nm`` is that of the one recording that speaks for
+    it, which may store none: a recording without its configuration sorts
+    first and counts as the configured channel (``_counted_as``), and among
+    recordings of one identity the first path speaks. Rule 4 reads them all.
+    """
+    found: "dict[str, set[float]]" = {}
+    for _h, c in _occurrences(headers):
+        if c.excitation_nm is not None:
+            found.setdefault(keys[_identity(c)], set()).add(float(c.excitation_nm))
+    return {k: frozenset(v) for k, v in found.items()}
+
+
 def _rule_partner(m: LayoutChannel, measure: "Sequence[LayoutChannel]",
-                  solutions: "Sequence[LayoutChannel]") -> "tuple[str | None, bool]":
+                  solutions: "Sequence[LayoutChannel]", excitations: "Mapping[str, frozenset[float]]",
+                  ) -> "tuple[str | None, bool]":
     """Rule 4: (the solution channel of ``m``, whether Q3 must ask instead)."""
     # With no solution channel at all there is nothing to choose: the column stays empty.
     if not solutions:
@@ -718,26 +735,30 @@ def _rule_partner(m: LayoutChannel, measure: "Sequence[LayoutChannel]",
     if len(same) == 1:
         return same[0].key, False
     # The lone pair, when neither name carries a wavelength. Their stored
-    # excitations may still show two laser lines, and a partner of another
-    # wavelength is never taken by itself.
+    # excitations may still show two laser lines, in any recording of either,
+    # and a partner of another wavelength is never taken by itself.
     if (len(measure) == 1 and len(solutions) == 1
             and m.wavelength is None and solutions[0].wavelength is None
-            and not _different_lines(m.excitation_nm, solutions[0].excitation_nm)):
+            and not _different_lines(excitations.get(m.key, frozenset()),
+                                     excitations.get(solutions[0].key, frozenset()))):
         return solutions[0].key, False
     return None, True
 
 
-def _different_lines(a: "float | None", b: "float | None") -> bool:
-    """Two stored excitations farther apart than EXCITATION_TOLERANCE_NM; False when one is unknown."""
-    return a is not None and b is not None and abs(float(a) - float(b)) > EXCITATION_TOLERANCE_NM
+def _different_lines(a: "frozenset[float]", b: "frozenset[float]") -> bool:
+    """A stored excitation of one farther than EXCITATION_TOLERANCE_NM from one of
+    the other; False when either stores none."""
+    return any(abs(x - y) > EXCITATION_TOLERANCE_NM for x in a for y in b)
 
 
 def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
-            answers: "Mapping[tuple[str, str | None], Answer]") -> _Decision:
+            answers: "Mapping[tuple[str, str | None], Answer]",
+            excitations: "Mapping[str, frozenset[float]]") -> _Decision:
     """Rules 3-4, the main channel and every question, after the answers given.
 
-    ``base`` holds rules 1-2 only. A Q1 answer sets a role; any other answer
-    counts only where its question is asked, and must then be one of its options.
+    ``base`` holds rules 1-2 only, ``excitations`` every stored excitation of
+    each channel (``_stored_excitations``). A Q1 answer sets a role; any other
+    answer counts only where its question is asked, and must then be one of its options.
     """
     by_key = {c.key: c for c in base}
     roles: "dict[str, str | None]" = {}
@@ -777,7 +798,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     partners: "dict[str, str | None]" = {}
     asked_partners: "set[str]" = set()
     for m in measure:
-        partners[m.key], ask = _rule_partner(m, measure, solutions)
+        partners[m.key], ask = _rule_partner(m, measure, solutions, excitations)
         if not ask:
             # The rule decided: an answer may neither empty its partner nor swap in another wavelength.
             continue
@@ -855,7 +876,7 @@ def resolve(headers: "Sequence[FileHeader]") -> Layout:
     # Handed the headers as given: it orders the occurrences itself.
     base, keys = _rule_channels(headers)
     wells = _wells(files, keys)
-    d = _decide(base, wells, {})
+    d = _decide(base, wells, {}, _stored_excitations(files, keys))
     channels = tuple(dataclasses.replace(c, role=d.roles[c.key], reason=d.reasons[c.key]) for c in base)
     lay = Layout(files, channels, _file_kinds(files, keys), wells, d.partners, d.main,
                  tuple(d.q1 + d.rest), "")
@@ -922,7 +943,7 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")
-    d = _decide(base, layout.wells, given)
+    d = _decide(base, layout.wells, given, _stored_excitations(layout.files, keys))
     if d.q1:
         raise OpenQuestions(d.q1)
     traces = sorted(k for k, r in d.roles.items() if r == "trace")
