@@ -31,9 +31,12 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Iterator, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Iterator, Literal, Mapping, Sequence
 
 import nd2
+
+if TYPE_CHECKING:  # plan imports this module; at run time it is imported where it is used
+    from .plan import Plan
 
 Role = Literal["trace", "measure", "solution"]
 # "skip" is the answer "Do not use".
@@ -806,3 +809,113 @@ def layout_signature(layout: Layout) -> str:
                "multiPosition": any(f.positions > 1 for f in layout.files)}
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return "v1:" + hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+# --------------------------------------------------------------------------
+# From a layout and answers to a plan
+# --------------------------------------------------------------------------
+
+def _index_answers(answers: "Sequence[Answer]") -> "dict[tuple[str, str | None], Answer]":
+    from .plan import PlanError
+
+    out: "dict[tuple[str, str | None], Answer]" = {}
+    for a in answers:
+        where = f"{a.q} {a.target or ''}".strip()
+        if a.q not in QUESTION_KINDS or a.by not in ANSWER_BY:
+            raise PlanError(f"{where}: unknown question or answer source {a.by!r}")
+        if a.q == "Q4":
+            raise PlanError("calibration answers (Q4) are not supported yet")
+        if (a.target is None) != (a.q == "Q2") or not isinstance(a.value, str):
+            raise PlanError(f"{where}: Q2 alone takes no target, and every answer is a string")
+        if (a.q, a.target) in out:
+            raise PlanError(f"two answers to {where}")
+        out[(a.q, a.target)] = a
+    return out
+
+
+def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[str, str]",
+                allow_open: "frozenset[str]") -> "Plan":
+    """The plan, or ``OpenQuestions`` for what is still open outside ``allow_open``.
+
+    Q1 comes first and alone: until every role is known, the other questions may
+    still change. ``LayoutError`` when no answer could help.
+    """
+    from .plan import PLAN_VERSION, ExpectedFile, Plan, PlanChannel, PlanError
+
+    given = _index_answers(answers)
+    if not any(h.error is None for h in layout.files):
+        raise LayoutError("no file could be read: "
+                          + ("; ".join(f"{h.path}: {h.error}" for h in layout.files) or "the folder is empty"))
+    base, keys = _rule_channels(layout.files)
+    known = {c.key for c in base}
+    for (q, target), a in given.items():
+        if q == "Q1" and (target not in known or a.value not in Q1_OPTIONS):
+            raise PlanError(f"Q1 {target}: {a.value!r} is not a role of a channel of this folder")
+    for key, label in labels.items():
+        if key not in known or not isinstance(label, str):
+            raise PlanError(f"a label for {key!r}, which is no channel of this folder")
+    d = _decide(base, layout.wells, given)
+    if d.q1:
+        raise OpenQuestions(d.q1)
+    traces = sorted(k for k, r in d.roles.items() if r == "trace")
+    if len(traces) != 1:
+        raise LayoutError(f"exactly one channel must trace microtubules (IRM), the answers give {len(traces)}"
+                          + (f": {', '.join(traces)}" if traces else ""))
+    if not any(r == "measure" for r in d.roles.values()):
+        raise LayoutError("nothing to measure: no channel is a measure channel")
+    if d.invalid:
+        raise PlanError("; ".join(d.invalid))
+    blocking = [q for q in d.rest if q.q not in allow_open]
+    if blocking:
+        raise OpenQuestions(blocking)
+    channels = tuple(PlanChannel(c.key, c.name, c.config, c.wavelength, c.file_kinds, d.roles[c.key],
+                                 d.partners.get(c.key) if d.roles[c.key] == "measure" else None,
+                                 labels.get(c.key, ""), d.by[c.key])
+                     for c in base)
+    expected = tuple(ExpectedFile(h.path, h.size, tuple(sorted({keys[_identity(c)] for c in h.channels})),
+                                  h.positions, h.frames)
+                     for h in layout.files if h.error is None)
+    return Plan(PLAN_VERSION, "experiment", d.main, channels, {}, d.duplicates, d.missing, expected,
+                tuple(sorted(d.applied, key=lambda a: (a.q, a.target or ""))), layout.signature)
+
+
+def apply_answers(layout: Layout, answers: "Sequence[Answer]",
+                  labels: "Mapping[str, str] | None" = None) -> "Plan":
+    """The plan these answers give. Every blocking question must be answered,
+    else ``OpenQuestions``; an answer no option fits is a ``PlanError``."""
+    return _build_plan(layout, answers, labels or {}, frozenset())
+
+
+def headless_plan(layout: Layout, *, on_question: Literal["default", "stop"],
+                  answers: "Sequence[Answer]" = ()) -> "Plan":
+    """A plan without a person at the screen.
+
+    ``"stop"`` refuses every open question. ``"default"`` decides what has a safe
+    default and says so in the plan's answers (``by="default"``): the main channel
+    is the measured channel with the lowest wavelength, and a measured channel
+    whose solution partner is unclear gets none. A role (Q1) is never defaulted.
+    A well recorded twice or missing a part (Q5, Q6) stays open; the reader fails
+    that well loudly instead of guessing.
+    """
+    if on_question == "stop":
+        return apply_answers(layout, answers)
+    if on_question != "default":
+        raise ValueError(f"on_question must be 'default' or 'stop', not {on_question!r}")
+    by_key = {c.key: c for c in layout.channels}
+    given = list(answers)
+    allow_open = frozenset({"Q5", "Q6"})
+    # Q2 and Q3 open together, so one round of defaults settles them; the cap only bounds the loop.
+    for _round in range(2):
+        try:
+            return _build_plan(layout, given, {}, allow_open)
+        except OpenQuestions as exc:
+            if any(q.q not in ("Q2", "Q3") for q in exc.questions):
+                raise
+            for q in exc.questions:
+                if q.q == "Q2":
+                    measure = [by_key[k] for k in q.params["candidates"]]
+                    main = sorted(measure, key=lambda c: (c.wavelength is None, c.wavelength or 0, c.key))[0]
+                    given.append(Answer("Q2", None, main.key, "default"))
+                else:
+                    given.append(Answer("Q3", q.target, "none", "default"))
+    return _build_plan(layout, given, {}, allow_open)
