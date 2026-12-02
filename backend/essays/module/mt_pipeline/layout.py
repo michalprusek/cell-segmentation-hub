@@ -694,7 +694,9 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         else:
             roles[c.key], reasons[c.key], by[c.key] = c.role, c.reason, "rule"
 
-    # Rule 3: exactly one trace channel. Only a role the rules gave is reopened.
+    # Rule 3: exactly one trace channel. Only a role the rules gave is reopened, but
+    # answered traces count: beside a trace given by answer, a trace by name is asked
+    # about again, which one more answer fixes, instead of refusing two traces outright.
     traces = [k for k, r in roles.items() if r == "trace"]
     if len(traces) >= 2:
         for k in traces:

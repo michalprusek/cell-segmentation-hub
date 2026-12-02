@@ -6,9 +6,9 @@ carries it, so a run says which channel went into which table and why. Every
 recorded channel is in it: traced, measured, a solution partner, or left out on
 purpose, never dropped by order.
 
-The JSON uses camelCase keys. A reader accepts only the version it knows and
-refuses anything it cannot honour: a plan it does not understand is an operator
-error (evaluate exits 2), never a run that quietly measures something else.
+The JSON uses camelCase keys. ``plan_from_json`` accepts only the version it knows
+and refuses with ``PlanError`` any plan it cannot honour, so a plan it does not
+understand never becomes a run that quietly measures something else.
 """
 from dataclasses import dataclass
 from typing import Literal, Mapping
