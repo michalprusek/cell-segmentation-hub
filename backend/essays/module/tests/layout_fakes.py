@@ -56,12 +56,14 @@ def ch(path: str, index: int, name: str, *, config: "str | None" = None,
 
 def fh(path: str, names, *, positions: int = 5, frames: int = 1,
        acquired_at: "str | None" = "2026-11-10T14:46:00Z", size: int = 1000,
-       configs=None, lights=None, error: "str | None" = None) -> "layout.FileHeader":
+       configs=None, lights=None, error: "str | None" = None,
+       bits: "int | None" = 16) -> "layout.FileHeader":
     """A header as ``read_header`` returns it, without a file.
 
     ``configs`` default to the channel names and ``lights`` to the path each name
     implies; an entry of None in ``lights`` is a light nothing recorded.
     ``error`` makes the header of a file that could not be read: no channels.
+    ``bits`` is every channel's significant bit depth.
     """
     well = layout.well_id_of(Path(path).name)
     if error is not None:
@@ -69,7 +71,7 @@ def fh(path: str, names, *, positions: int = 5, frames: int = 1,
     names = list(names)
     configs = list(configs) if configs is not None else [None] * len(names)
     lights = list(lights) if lights is not None else [_IMPLIED] * len(names)
-    channels = tuple(ch(path, i, n, config=c, light=lt)
+    channels = tuple(ch(path, i, n, config=c, light=lt, bits=bits)
                      for i, (n, c, lt) in enumerate(zip(names, configs, lights)))
     return layout.FileHeader(path, size, well, channels, positions, frames, 6, 6, 0.0722,
                              None, acquired_at)
@@ -301,8 +303,9 @@ def patch_layout(monkeypatch, package, headers, root: Path = Path("/data")) -> N
 def patch_model(monkeypatch, centerlines=None) -> list:
     """A model that needs no torch and no checkpoint.
 
-    Returns the list of ``("weights", path)`` and ``("load", path)`` calls, so a
-    test can show the run never got as far as the model.
+    ``centerlines`` is a list found on every frame, or a function of the frame
+    returning one. Returns the list of ``("weights", path)`` and ``("load", path)``
+    calls, so a test can show the run never got as far as the model.
     """
     import evaluate
 
@@ -315,7 +318,7 @@ def patch_model(monkeypatch, centerlines=None) -> list:
             return self
 
         def predict(self, frame, seed_threshold=None):
-            return {"centerlines_rc": list(lines), "decoder": "lh"}
+            return {"centerlines_rc": list(lines(frame) if callable(lines) else lines), "decoder": "lh"}
 
     def _ensure(weights):
         calls.append(("weights", weights))

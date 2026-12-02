@@ -525,9 +525,12 @@ def test_name_flags_are_answers_and_must_be_unique(tmp_path, monkeypatch, capsys
     roles = {c.key: (c.role, c.by) for c in seen.pop().channels}
     assert roles == {"IRM": ("skip", "user"), "New": ("measure", "user"), "TIRF_488_AD": ("trace", "user")}
     # Left out by the user's own flag: said, but as information, so the card does
-    # not turn amber over a choice somebody made on purpose.
+    # not turn amber over a choice somebody made on purpose. "New" has no solution
+    # channel and no wavelength the focus check was fitted on; both are said too.
     assert _notices(capsys.readouterr().out) == [
-        {"code": "unmeasured", "level": "info", "params": {"by": "user", "channel": "IRM"}}]
+        {"code": "noSolution", "level": "warn", "params": {"channel": "New"}},
+        {"code": "unmeasured", "level": "info", "params": {"by": "user", "channel": "IRM"}},
+        {"code": "focusUncalibrated", "level": "info", "params": {"channel": "New"}}]
 
     fakes.patch_layout(monkeypatch, mt_pipeline, fakes.classic(["D04"]))
     capsys.readouterr()
@@ -621,3 +624,257 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
                     ("F06", "layout", "WellF06_Seq0001.nd2")]
     with open(tmp_path / "out" / "results.csv", newline="") as fh:
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
+
+
+# --------------------------------------------------------------------------
+# evaluate.py measures every readout: one table each, rows that line up
+# --------------------------------------------------------------------------
+
+IRM_FILE = "WellD04_ChannelIRM_Seq0000.nd2"
+TIRF_FILE = "WellD04_ChannelTIRF_488_TIRF_640_Seq0001.nd2"
+SOL_FILE = "WellD04_Channel488_InSol_640_InSol_Seq0002.nd2"
+
+#: Two centerlines inside an 8x8 frame.
+TWO_LINES = [np.array([[1.0, 1.0], [1.0, 6.0]]), np.array([[5.0, 1.0], [5.0, 6.0]])]
+IN_FOCUS_488 = _focus("TIRF 488", 5.0, False, 0.184, "ok")
+
+
+def _row_key(r):
+    return r["well_id"], r["recording"], r["position"], r["mt_id"], r["tirf_frame"]
+
+
+def _new_layout_headers(positions, frames):
+    return [fakes.fh(IRM_FILE, ["IRM"], positions=positions),
+            fakes.fh(TIRF_FILE, ["TIRF 488", "TIRF 640"], positions=positions, frames=frames),
+            fakes.fh(SOL_FILE, ["488 InSol", "640 InSol"], positions=positions)]
+
+
+def _frames(base, position, n):
+    return np.stack([np.full((8, 8), _value(base, position, t), np.uint16) for t in range(n)])
+
+
+def _single(source, position, tirf, *, irm_value=1000, channel="TIRF 488", solution=None):
+    p = nd2_io.Position.from_single(
+        well_id=source.well_id, position=position, irm=np.full(tirf.shape, irm_value, np.uint16), tirf=tirf,
+        solution=solution, px_um=0.0722, irm_file=source.name, tirf_file=source.name, channel=channel)
+    p.recording = source.recording
+    return p
+
+
+@pytest.fixture
+def run_with_headers(tmp_path, monkeypatch):
+    """``evaluate.main()`` over a folder of these headers, whose reader yields ``positions(source, plan)``.
+
+    The writers are the real ones. The model finds ``TWO_LINES`` on every IRM
+    frame except one that reads 0, and a row's ``mt_mean_intensity`` is the
+    first pixel of the frame it was measured on.
+    """
+    overlays: list = []
+    fakes.patch_model(monkeypatch, lambda irm: [] if int(irm.flat[0]) == 0 else list(TWO_LINES))
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [
+        {"mt_id": i + 1, "length_px": 5.0, "length_um": 0.361, "mt_mean_intensity": int(frame.flat[0])}
+        for i in range(len(centerlines))])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda frame, lines, path: overlays.append(Path(path).name))
+    out_dir = tmp_path / "out"
+
+    def _run(headers, positions, *args):
+        fakes.patch_layout(monkeypatch, mt_pipeline, headers)
+        monkeypatch.setattr(mt_pipeline, "iter_positions", lambda source, plan: iter(positions(source, plan)))
+        overlays.clear()
+        assert _run_main(tmp_path, monkeypatch, *args) == 0
+        return types.SimpleNamespace(
+            out_dir=out_dir, overlays=list(overlays), table=lambda name: _csv(out_dir / name),
+            annotation=lambda stem: json.loads((out_dir / "annotations" / f"{stem}.json").read_text()),
+            settings=lambda: json.loads((out_dir / "run_settings.json").read_text()))
+
+    return _run
+
+
+@pytest.fixture
+def two_readout_run(run_with_headers):
+    """The new layout read as the reader reads it: TIRF 488 (main) and TIRF 640, each with
+    its own partner, alignment and focus; every pixel says channel, position and frame."""
+    def _run(positions, frames, main_flagged=False, other_focus=None):
+        main_focus = FLAGGED_488 if main_flagged else IN_FOCUS_488
+        other_focus = UNFLAGGED_640 if other_focus is None else other_focus
+
+        def make(source, plan):
+            def readout(key, channel, base, partner, dy, focus, main, label=""):
+                return nd2_io.Readout(
+                    key=key, channel=channel, file=TIRF_FILE, frames=_frames(base, p, frames),
+                    times_s=tuple(round(0.2 * t, 3) for t in range(frames)),
+                    solution=np.full((8, 8), base + 1000, np.uint16), solution_channel=partner,
+                    solution_file=SOL_FILE, alignment=nd2_io.ChannelAlignment(dy, -dy, 2.5, "ok"),
+                    focus=focus, label=label, main=main)
+            out = []
+            for p in range(positions):
+                out.append(nd2_io.Position(
+                    well_id=source.well_id, position=p, irm=np.full((8, 8), _value(1000, p), np.uint16),
+                    px_um=0.0722, acquired_at="2026-11-10T14:46:00Z", irm_file=IRM_FILE, recording=source.recording,
+                    readouts=(readout("TIRF_488", "TIRF 488", 2000, "488 InSol", 1, main_focus, True),
+                              readout("TIRF_640", "TIRF 640", 12000, "640 InSol", 2, other_focus, False,
+                                      "tubulin 640"))))
+            return out
+
+        return run_with_headers(_new_layout_headers(positions, frames), make)
+
+    return _run
+
+
+def test_tables_line_up(two_readout_run):
+    run = two_readout_run(positions=2, frames=3)
+    a, b = run.table("results.csv"), run.table("results_TIRF_640.csv")
+    assert len(a) == len(b) == 12 and [_row_key(r) for r in a] == [_row_key(r) for r in b]
+    assert ({r["readout_channel"] for r in a}, {r["readout_channel"] for r in b}) == ({"TIRF 488"}, {"TIRF 640"})
+    assert all(int(r["mt_mean_intensity"]) == 12000 + 100 * int(r["position"]) + int(r["tirf_frame"]) for r in b)
+    assert all(int(r["mt_mean_intensity"]) == 2000 + 100 * int(r["position"]) + int(r["tirf_frame"]) for r in a)
+    assert {(r["recording"], r["readout_label"]) for r in a} == {("1", "")}
+    assert {(r["recording"], r["readout_label"]) for r in b} == {("1", "tubulin 640")}
+    assert {(r["source_file"], r["segmentation_source_file"], r["tirf_frames"]) for r in a + b} == {
+        (TIRF_FILE, IRM_FILE, "3")}
+    assert [r["tirf_frame_time_s"] for r in b if r["mt_id"] == "1" and r["position"] == "0"] == ["0.0", "0.2", "0.4"]
+
+
+def test_each_table_carries_its_own_partner(two_readout_run):
+    run = two_readout_run(positions=1, frames=1)
+    assert {(r["solution_channel"], float(r["solution_intensity_median"])) for r in run.table("results_TIRF_640.csv")} == {
+        ("640 InSol", 13000.0)}
+    assert {(r["solution_channel"], float(r["solution_intensity_median"])) for r in run.table("results.csv")} == {
+        ("488 InSol", 3000.0)}
+    # The offset each table carries was measured against its own channel.
+    assert {(r["irm_tirf_dy"], r["irm_tirf_dx"]) for r in run.table("results_TIRF_640.csv")} == {("2", "-2")}
+    assert {(r["irm_tirf_dy"], r["irm_tirf_dx"]) for r in run.table("results.csv")} == {("1", "-1")}
+
+
+def test_focus_flagged_is_the_position_verdict_in_every_table(two_readout_run):
+    run = two_readout_run(positions=1, frames=2, main_flagged=True, other_focus=UNFLAGGED_640)
+    assert {r["focus_flagged"] for r in run.table("results.csv") + run.table("results_TIRF_640.csv")} == {"1"}
+    (q,) = run.table("focus_qc_TIRF_640.csv")
+    assert (q["flagged"], q["tirf_flag"]) == ("1", "") and "uncalibrated:TIRF 640" in q["reason"]
+    # The scores and the reason stay the table's own.
+    assert {(r["focus_tirf_score"], r["focus_reason"]) for r in run.table("results_TIRF_640.csv")} == {
+        ("0.5", "uncalibrated:TIRF 640")}
+    (m,) = run.table("focus_qc.csv")
+    assert (m["flagged"], m["tirf_channel"], m["reason"]) == ("1", "TIRF 488", "oof:TIRF 488")
+
+
+def test_microtubules_are_counted_once(two_readout_run, capsys):
+    two_readout_run(positions=2, frames=3)
+    out = capsys.readouterr().out
+    assert out.count("[ok] ") == 2 and "D04_pos0: 2 MT" in out and "2 positions, 4 microtubules, 0 failures" in out
+
+
+def test_outputs_per_readout(two_readout_run):
+    run = two_readout_run(positions=1, frames=1)
+    ann = run.annotation("D04_pos0")
+    assert sorted(run.overlays) == ["D04_pos0_irm.png", "D04_pos0_tirf.png", "D04_pos0_tirf_TIRF_640.png"]
+    assert ann["recording"] == 1 and [r["key"] for r in ann["readouts"]] == ["TIRF_488", "TIRF_640"]
+    assert ann["focus"]["tirf"]["channel"] == "TIRF 488" and ann["num_microtubules"] == 2
+
+
+def test_readouts_line_and_notices_come_before_the_first_well(two_readout_run, capsys):
+    two_readout_run(positions=1, frames=1)
+    lines = capsys.readouterr().out.splitlines()
+    first_ok = next(i for i, line in enumerate(lines) if line.startswith("[ok]"))
+    head = [line for line in lines[:first_ok] if line.startswith(("[readouts]", "[notice]"))]
+    assert json.loads(head[0][11:]) == {"readouts": [{"key": "TIRF_488", "channel": "TIRF 488", "main": True},
+                                                     {"key": "TIRF_640", "channel": "TIRF 640", "main": False}]}
+    assert [json.loads(line[9:])["code"] for line in head[1:]] == ["mainChannel", "focusUncalibrated"]
+    assert json.loads(head[1][9:])["params"] == {"channel": "TIRF 488", "rule": "lowestWavelength"}
+    assert json.loads(head[2][9:]) == {"code": "focusUncalibrated", "level": "info", "params": {"channel": "TIRF 640"}}
+    assert not [line for line in lines[first_ok:] if line.startswith(("[readouts]", "[notice]"))]
+
+
+def test_an_unpartnered_solution_is_unmeasured_and_said(run_with_headers, capsys):
+    """IRM, TIRF 640 and 488 InSol: the 488 nm solution is not the 640 nm partner."""
+    headers = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"], positions=1)]
+    run = run_with_headers(headers, lambda source, plan: [
+        _single(source, 0, np.full((8, 8), 640, np.uint16), channel="TIRF 640")])
+    said = [{"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 640"}},
+            {"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "488 InSol"}},
+            {"code": "focusUncalibrated", "level": "info", "params": {"channel": "TIRF 640"}}]
+    assert _notices(capsys.readouterr().out) == said
+    s = run.settings()
+    assert s["unused"] == [{"channel": "488 InSol", "by": "rule"}] and s["notices"] == said
+    assert s["readouts"][0]["solutionChannel"] is None
+    assert {(r["solution_channel"], r["solution_intensity_median"]) for r in run.table("results.csv")} == {("", "")}
+
+
+def _two_bands(monkeypatch):
+    """Two bands of 300 px overlapping by 100: 500 band pixels, not 600."""
+    import evaluate
+    a, b = np.zeros((30, 30), np.uint8), np.zeros((30, 30), np.uint8)
+    a.flat[0:300], b.flat[200:500] = 1, 1
+    monkeypatch.setattr(evaluate, "_position_geometry", lambda centerlines, shape, **kw: types.SimpleNamespace(
+        bands=[a, b], vicinities=[a, b], lengths=[1.0, 1.0]))
+
+
+def test_saturation_notice(run_with_headers, monkeypatch, capsys):
+    _two_bands(monkeypatch)
+    hot = np.full((30, 30), 100, np.uint16)
+    hot.flat[250] = 4095                    # in both bands: one pixel of 500
+    hot.flat[[600, 700]] = 4095             # outside every band: not counted
+    cool = np.full((30, 30), 100, np.uint16)
+    for bits, frame, expected in ((12, hot, [{"code": "saturated", "level": "warn",
+                                              "params": {"channel": "TIRF 488", "p": 0.2}}]),
+                                  (12, cool, []), (16, hot, []), (None, hot, [])):
+        run_with_headers([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=1, bits=bits)],
+                         lambda source, plan: [_single(source, 0, frame, solution=frame)])
+        lines = capsys.readouterr().out.splitlines()
+        last_ok = max(i for i, line in enumerate(lines) if line.startswith("[ok]"))
+        assert [n for n in _notices("\n".join(lines[last_ok:])) if n["code"] == "saturated"] == expected, bits
+        assert not [n for n in _notices("\n".join(lines[:last_ok])) if n["code"] == "saturated"]
+
+
+def test_no_microtubules_notice(run_with_headers, capsys):
+    headers = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 488", "488 InSol"], positions=2) for w in ("D04", "E05")]
+    tirf = np.full((8, 8), 2000, np.uint16)
+    run_with_headers(headers, lambda source, plan: [
+        _single(source, p, tirf, irm_value=0 if source.well_id == "E05" else 1000) for p in range(2)])
+    lines = capsys.readouterr().out.splitlines()
+    last_ok = max(i for i, line in enumerate(lines) if line.startswith("[ok]"))
+    assert _notices("\n".join(lines[last_ok:])) == [
+        {"code": "noMicrotubules", "level": "info", "params": {"n": 1, "wells": "E05"}}]
+    assert "E05_pos1: 0 MT" in "\n".join(lines)
+
+
+def test_wells_csv_and_run_settings(two_readout_run):
+    run = two_readout_run(positions=2, frames=3)
+    (w,) = run.table("wells.csv")
+    assert (w["well_id"], w["recording"], w["kind"], w["positions"], w["frames"], w["missing"], w["problem"]) == (
+        "D04", "1", "sample", "2", "3", "", "")
+    assert sorted(w["files"].split(";")) == sorted([IRM_FILE, TIRF_FILE, SOL_FILE])
+    assert (w["acquired_at"], w["px_um"]) == ("2026-11-10T14:46:00Z", "0.0722")
+    s = run.settings()
+    assert (s["version"], s["plan"]["main"], s["readouts"][1]["table"], s["readouts"][1]["focusCalibrated"],
+            s["module"]["segmentationModel"]) == (1, "TIRF_488", "results_TIRF_640.csv", False, "fake")
+    assert s["readouts"] == [
+        {"key": "TIRF_488", "channel": "TIRF 488", "label": "", "main": True, "table": "results.csv",
+         "focusTable": "focus_qc.csv", "solutionChannel": "488 InSol", "focusCalibrated": True},
+        {"key": "TIRF_640", "channel": "TIRF 640", "label": "", "main": False, "table": "results_TIRF_640.csv",
+         "focusTable": "focus_qc_TIRF_640.csv", "solutionChannel": "640 InSol", "focusCalibrated": False}]
+    assert s["module"] == {"segmentationModel": "fake", "mtWidth": 5, "bgMargin": 2.0, "threshold": None}
+    assert (s["files"], s["wells"], s["unused"]) == (3, 1, [])
+    assert [n["code"] for n in s["notices"]] == ["mainChannel", "focusUncalibrated"]
+    assert s["createdAt"].endswith("Z") and s["plan"]["signature"].startswith("v1:")
+
+
+def test_every_file_is_accounted_for(run_with_headers):
+    channels = ["IRM", "TIRF 488", "488 InSol"]
+    headers = [fakes.fh("WellD04_a.nd2", channels, positions=2),
+               fakes.fh("WellD05_Seq0000.nd2", channels, acquired_at="2026-11-10T14:46:00Z"),
+               fakes.fh("WellD05_Seq0001.nd2", channels, acquired_at="2026-11-10T15:31:00Z"),
+               fakes.fh("WellE06_a.nd2", [], error="OSError: boom"),
+               fakes.fh("20260521_x.nd2", channels, positions=2)]
+    tirf = np.full((8, 8), 2000, np.uint16)
+    run = run_with_headers(headers, lambda source, plan: [_single(source, p, tirf) for p in range(2)])
+    assert [(r["well_id"], r["stage"], r["source_file"]) for r in run.table("failures.csv")] == [
+        ("D05", "layout", "WellD05_Seq0000.nd2"), ("D05", "layout", "WellD05_Seq0001.nd2"),
+        ("E06", "read", "WellE06_a.nd2")]
+    wells = [(w["well_id"], w["recording"], w["files"], w["positions"], bool(w["problem"]))
+             for w in run.table("wells.csv")]
+    assert wells == [("20260521_x", "1", "20260521_x.nd2", "2", False), ("D04", "1", "WellD04_a.nd2", "2", False),
+                     ("D05", "1", "WellD05_Seq0000.nd2", "5", True), ("D05", "2", "WellD05_Seq0001.nd2", "5", True),
+                     ("E06", "1", "WellE06_a.nd2", "", True)]
+    assert "recorded 2 times" in run.table("wells.csv")[2]["problem"]
+    assert {r["well_id"] for r in run.table("results.csv")} == {"D04", "20260521_x"}

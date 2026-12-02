@@ -17,6 +17,11 @@ NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "
                                  "mainChannel", "incompleteWell", "flatNotApplied")
 NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
+# The share of band pixels at the camera's ceiling (2**bits - 1), in percent, from which a run
+# says a channel is saturated. Chosen, not measured: provisional until real runs show what is
+# usual.
+SATURATED_MIN_PCT = 0.1
+
 
 @dataclass(frozen=True)
 class Notice:

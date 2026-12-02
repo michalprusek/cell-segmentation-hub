@@ -5,12 +5,18 @@ Point this at a folder of ``.nd2`` well recordings: several positions per
 well, channels IRM / 488-in-solution / TIRF 488, either as one file per well
 or as one file per channel (``WellD04_ChannelIRM_...``,
 ``WellD04_ChannelTIRF_488_...``, ``WellD04_Channel488_InSol_...``), which the
-run pairs up by well name. Microtubules are
+run pairs up by well name. What every channel is for is decided from the
+recorded names, configurations and light paths of the whole folder, never by
+the order of the files or channels. Microtubules are
 **segmented on the IRM channel** — the one the checkpoint was trained on —
-and the intensities are then **read off the TIRF channel** along the resulting
-centerlines. Per microtubule it produces a row in ``results.csv`` with:
+and the intensities are then **read off every measured channel** (TIRF 488,
+TIRF 640, ...) along the resulting centerlines. Per microtubule it produces a
+row in ``results.csv`` for the main channel (the lowest wavelength unless
+someone chose another) and in ``results_<KEY>.csv`` for each further one,
+with the same rows in the same order, each with:
 
-  * the well's solution concentration (median of the 488-in-solution channel),
+  * the solution concentration (median of the solution channel of the same
+    wavelength; blank when there is none),
   * the microtubule's length,
   * the mean / std / sum TIRF intensity along the microtubule (a 5-px band),
   * the mean / median / sum TIRF intensity of the surrounding background ring,
@@ -21,10 +27,17 @@ centerlines. Per microtubule it produces a row in ``results.csv`` with:
 and, when the TIRF channel is a time series, one such row per TIRF frame
 (``tirf_frame``) - the microtubule is segmented once and measured on each;
 
-plus QC overlay PNGs (one per channel), polyline annotation JSON, and
-``focus_qc.csv`` — one row per position rather than per microtubule, because a
-defocused field often produces no microtubules to hang the verdict on. The
-verdict is ADVISORY: nothing is excluded and the exit code is unaffected.
+plus QC overlay PNGs (one per channel), polyline annotation JSON,
+``wells.csv`` (one row per recording of a well), ``run_settings.json`` (the
+plan, who decided each channel's role, and the notices), and ``focus_qc.csv``
+per measured channel — one row per position rather than per microtubule,
+because a defocused field often produces no microtubules to hang the verdict
+on. The verdict is ADVISORY: nothing is excluded and the exit code is
+unaffected.
+
+A channel whose role the rules cannot settle stops the run before anything is
+written (exit 3, one ``[question]`` line each); ``--irm-name``, ``--tirf-name``
+and ``--solution-name`` answer such questions.
 
 Quick start
 -----------
@@ -47,6 +60,7 @@ import os
 import sys
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -266,6 +280,65 @@ def _position_geometry(centerlines_rc, shape, *, mt_width: int, bg_margin: float
     return mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
 
 
+def _band_union(geometry, shape) -> np.ndarray:
+    """Every pixel under any microtubule's band, each counted once."""
+    union = np.zeros(shape, dtype=bool)
+    for band in geometry.bands:
+        union |= band.astype(bool)
+    return union
+
+
+def _saturated(frames: np.ndarray, band: np.ndarray, bits: int) -> "tuple[int, int]":
+    """(band pixels at the camera's ceiling, band pixels), over every frame of one readout.
+
+    The ceiling is ``2**bits - 1`` of the channel's recorded bit depth. A pixel
+    there may have been brighter than it reads, so the intensities measured
+    over it are too low.
+    """
+    under = frames[:, band]
+    return int(np.count_nonzero(under >= 2 ** bits - 1)), int(under.size)
+
+
+def _layout_path(path, root: Path) -> str:
+    """The name the layout gives a file: its path under the input folder."""
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+def _well_row(source, layout, plan, root: Path) -> dict:
+    """What wells.csv says about one recording of a well, from the headers alone.
+
+    Positions, acquisition time and pixel size come from the file that is
+    segmented, frames from the main channel's file. A well whose channels could
+    not be placed falls back to its first readable file, and to blanks when no
+    file of it could be read.
+    """
+    by_path = {h.path: h for h in layout.files}
+    paths = [_layout_path(p, root) for p in source.files]
+    readable = [by_path[p] for p in paths if p in by_path and by_path[p].error is None]
+    first = readable[0] if readable else None
+    roles = {c.key: c.role for c in plan.channels}
+    located = {key: path for key, path, _index in source.channels}
+    trace = next((by_path[p] for k, p in located.items() if roles.get(k) == "trace"), first)
+    main = by_path.get(located.get(plan.main), first)
+    well = next((w for w in layout.wells if w.well_id == source.well_id), None)
+    names = {c.key: c.name for c in layout.channels}
+    return {"well_id": source.well_id, "recording": source.recording, "kind": "sample",
+            "files": paths, "positions": trace.positions if trace else None,
+            "frames": main.frames if main else None,
+            "missing": [names.get(k, k) for k in (well.missing if well else ())],
+            "problem": source.problem,
+            "acquired_at": trace.acquired_at if trace else None,
+            "px_um": trace.px_um if trace else None}
+
+
+#: How the card says who chose the main channel (notice mainChannel). Without an
+#: answer from a person it is the measured channel with the lowest wavelength.
+_MAIN_RULE = {"user": "answer", "memory": "memory"}
+
+
 class _FlagError(ValueError):
     """A name flag that does not name exactly one channel, or names one already named."""
 
@@ -321,11 +394,12 @@ def main() -> int:
     from mt_pipeline import (iter_positions, find_nd2_files, read_headers,
                              resolve, headless_plan, build_wells,
                              measure_frame, CsvWriter, FailureLog, FocusLog,
-                             cell, focus_result_cells, save_overlay,
-                             save_annotation_json)
-    from mt_pipeline.layout import LayoutError, OpenQuestions
-    from mt_pipeline.notices import Notice, json_line, notice_line
-    from mt_pipeline.plan import PlanError, readout_order, unused_channels
+                             WellsLog, cell, focus_result_cells, position_stem,
+                             readout_tables, save_overlay, save_annotation_json,
+                             write_run_settings)
+    from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions
+    from mt_pipeline.notices import SATURATED_MIN_PCT, Notice, json_line, notice_line
+    from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
     nd2_files = find_nd2_files(args.data)
     if not nd2_files:
@@ -354,6 +428,37 @@ def main() -> int:
         print(f"[error] {exc}", file=sys.stderr)
         return 2
 
+    # Every measured channel gets its own table, the main one first. The job
+    # runner carries this line to the card.
+    readouts = readout_order(plan)
+    names = {c.key: c.name for c in plan.channels}
+    print(json_line("readouts", {"readouts": [
+        {"key": c.key, "channel": c.name, "main": c.key == plan.main} for c in readouts]}), flush=True)
+    # What the run tells the card besides its numbers, kept in print order so
+    # run_settings.json says what the card said.
+    notices: list = []
+
+    def say(notice) -> None:
+        notices.append(notice)
+        print(notice_line(notice), flush=True)
+
+    if len(readouts) > 1:
+        q2 = next((a for a in plan.answers if a.q == "Q2"), None)
+        say(Notice("mainChannel", "info", {"channel": readouts[0].name,
+                                           "rule": _MAIN_RULE.get(q2.by if q2 else "", "lowestWavelength")}))
+    for c in readouts:
+        if c.solution is None:
+            say(Notice("noSolution", "warn", {"channel": c.name}))
+    # A channel the user left out is information; one the rules left out is a
+    # warning, because nobody chose to lose it.
+    for item in unused_channels(plan):
+        say(Notice("unmeasured", "info" if item["by"] == "user" else "warn", item))
+    # The fluorescence threshold was fitted on one line: other channels are
+    # scored and never flagged, and the card says so.
+    for c in readouts:
+        if c.wavelength not in FOCUS_CALIBRATED_NM:
+            say(Notice("focusUncalibrated", "info", {"channel": c.name}))
+
     # One entry per recording of a well. A well is usually one file; a well
     # recorded as one file per channel is put back together by the layout.
     files = build_wells(layout, plan, root)
@@ -365,16 +470,6 @@ def main() -> int:
     if n_split:
         print(f"[info] {n_split} of them are recorded as one file per channel "
               f"({len(nd2_files)} .nd2 files in the folder)")
-    # The job runner reads these lines and carries them to the card. A channel
-    # the user left out is information; one the rules left out is a warning,
-    # because nobody chose to lose it.
-    for item in unused_channels(plan):
-        level = "info" if item["by"] == "user" else "warn"
-        print(notice_line(Notice("unmeasured", level, item)), flush=True)
-    # Only the main readout is measured so far; every other measured channel is
-    # named, so none is lost without a word.
-    for ch in readout_order(plan)[1:]:
-        print(notice_line(Notice("unmeasured", "warn", {"channel": ch.name, "by": "rule"})), flush=True)
 
     try:
         weights = ensure_weights(args.weights)
@@ -391,11 +486,13 @@ def main() -> int:
     # Say out loud which channel plays which role. A run that segments the wrong
     # channel produces plausible-looking numbers, so the log has to be the place
     # you can check it afterwards without re-deriving it from the code.
-    names = {c.key: c.name for c in plan.channels}
     trace = next(c.name for c in plan.channels if c.role == "trace")
-    main = readout_order(plan)[0]
+    main = readouts[0]
     print(f"[info] segmenting channel {trace!r}, measuring intensity on channel "
           f"{main.name!r}, solution channel {names.get(main.solution, 'none')!r}")
+    for c in readouts[1:]:
+        print(f"[info] also measuring channel {c.name!r}, solution channel "
+              f"{names.get(c.solution, 'none')!r}, into {readout_tables(c.key, False)[0]}")
 
     # The model code is shared with the interactive segmentation service rather
     # than copied here; say which copy ran, so a surprising result can be traced
@@ -408,16 +505,33 @@ def main() -> int:
     print(f"[info] model loaded in {time.time() - t0:.1f}s")
 
     out = Path(args.out)
-    csvw = CsvWriter(out / "results.csv")
+    # One results table and one focus table per measured channel; the main one
+    # keeps the names every earlier run used. The focus tables have one row per
+    # POSITION rather than per microtubule: a defocused field often yields no
+    # centerlines at all, so a results table would have nowhere to carry its
+    # verdict.
+    tables = {}
+    for c in readouts:
+        table, focus_table = readout_tables(c.key, c.key == plan.main)
+        tables[c.key] = (CsvWriter(out / table), FocusLog(out / focus_table))
+    csvw, focus_log = tables[plan.main]
     # Opened unconditionally: a header-only failures.csv is the run stating that
     # nothing was lost, which a missing file cannot do.
     failures = FailureLog(out / "failures.csv")
-    # Same rule, and one row per POSITION rather than per microtubule: a
-    # defocused field often yields no centerlines at all, so results.csv would
-    # have nowhere to carry its verdict.
-    focus_log = FocusLog(out / "focus_qc.csv")
+    # Every recording of every well the run was given, before the first is
+    # measured, so a run that dies half way still says what it had.
+    wells_log = WellsLog(out / "wells.csv")
+    for src in files:
+        wells_log.record(**_well_row(src, layout, plan, root))
+    wells_log.close()
     budget = _RetryBudget(RETRY_WAIT_BUDGET_S)
 
+    bits = {c.key: c.bits for c in layout.channels}
+    # Band pixels at the camera's ceiling, and all band pixels, per measured channel.
+    saturation = {c.key: [0, 0] for c in readouts}
+    # Microtubules per well (per recording after the first), over the positions
+    # that were segmented.
+    found: dict[str, int] = {}
     n_pos = n_mt = n_fail = 0
     decoders: Counter[str] = Counter()
     t_start = time.time()
@@ -446,25 +560,23 @@ def main() -> int:
         well = positions[0].well_id if positions else "?"
         for pos in positions:
             ti = time.time()
-            ro = pos.readouts[0]
-            # Blank without a solution channel: an absent concentration must
-            # not read as a measured one.
-            solution_median = (None if ro.solution is None
-                               else float(np.median(ro.solution)))
+            stem = position_stem(pos.well_id, pos.recording, pos.position)
+            # The names a row carries: the file that was segmented and the file
+            # whose pixels were measured. One name twice for a well that is a
+            # single file.
+            irm_file = pos.irm_file or f.name
             # BEFORE the segmentation attempt, deliberately. The focus verdict
             # was measured when the frames were read, and the positions it most
             # needs to describe are the ones that never reach `write_rows`: a
             # field with no microtubules, and a position whose segmentation
             # failed (failures.csv says the well was lost, this says the frame
-            # was out of focus, which is often why).
-            # The names a row carries: the file that was segmented and the
-            # file whose pixels were measured. One name twice for a well that
-            # is a single file.
-            irm_file = pos.irm_file or f.name
-            tirf_file = pos.tirf_file or f.name
-            focus_log.record(well_id=pos.well_id, position=pos.position,
-                             source_file=irm_file, acquired_at=pos.acquired_at,
-                             focus=pos.focus, flagged=pos.focus_flagged)
+            # was out of focus, which is often why). One row per measured
+            # channel, each carrying the position's verdict.
+            verdict = pos.focus_flagged
+            for ro in pos.readouts:
+                tables[ro.key][1].record(well_id=pos.well_id, position=pos.position,
+                                         source_file=irm_file, acquired_at=pos.acquired_at,
+                                         focus=ro.focus, flagged=verdict)
             # IRM, not TIRF: the checkpoint was trained and validated on IRM
             # frames (TIRF is architecturally supported but unvalidated).
             # Feeding it TIRF produced confident, wrong centerlines for every
@@ -486,97 +598,146 @@ def main() -> int:
             decoder = attempt.result.get("decoder", "")
             decoders[decoder] += 1
 
-            # ...and TIRF for the readout: the centerlines come from IRM, the
-            # intensities integrated along them are the TIRF signal. Every
-            # TIRF frame the position has is measured against the SAME
-            # centerlines - one frame for a plain recording, several when the
-            # TIRF channel is a time series.
-            # Per-POSITION, repeated on each of that position's MT rows:
-            # results.csv is one row per microtubule (per frame) and the
-            # alignment belongs to the frame pair they were measured on.
-            align = pos.alignment
-            focus_cells = focus_result_cells(pos.focus, flagged=pos.focus_flagged)
-            tirf_frames = pos.tirf_frames
-            times = pos.tirf_times_s
-            # The centerlines are the same for every frame, so are their bands.
+            # ...and every measured channel for the readout: the centerlines
+            # come from IRM, the intensities integrated along them are each
+            # channel's signal. Every frame a channel has is measured against
+            # the SAME centerlines - one frame for a plain recording, several
+            # when the channel is a time series. The centerlines are the same
+            # for every frame and every channel, so are their bands.
             geom = _position_geometry(centerlines, pos.irm.shape,
                                       mt_width=args.mt_width,
                                       bg_margin=args.bg_margin)
-            rows: list[dict] = []
-            for t, tirf in enumerate(tirf_frames):
-                frame_rows = measure_frame(tirf, centerlines,
-                                           mt_width=args.mt_width,
-                                           bg_margin=args.bg_margin,
-                                           px_um=pos.px_um, geometry=geom)
-                for r in frame_rows:
-                    r["well_id"] = pos.well_id
-                    r["position"] = pos.position
-                    r["solution_intensity_median"] = cell(
-                        None if solution_median is None else round(solution_median, 3))
-                    r["source_file"] = tirf_file
-                    r["segmentation_source_file"] = irm_file
-                    r["readout_channel"] = ro.channel
-                    r["solution_channel"] = ro.solution_channel
-                    r["solution_source_file"] = ro.solution_file
-                    r["segmentation_model"] = weights.stem
-                    r["decoder"] = decoder
-                    r["acquired_at"] = pos.acquired_at
-                    # None renders as a blank cell: an unmeasured offset must
-                    # not read as a measured zero.
-                    r["irm_tirf_dy"] = cell(align and align.dy)
-                    r["irm_tirf_dx"] = cell(align and align.dx)
-                    r["irm_tirf_quality"] = cell(
-                        None if not align or align.quality is None
-                        else round(align.quality, 3)
-                    )
-                    r["irm_tirf_reason"] = align.reason if align else ""
-                    # Same per-position-repeated-per-row rule as the alignment
-                    # above; the cells are built once outside this loop.
-                    r.update(focus_cells)
-                    r["tirf_frame"] = t
-                    r["tirf_frames"] = len(tirf_frames)
-                    r["tirf_frame_time_s"] = cell(
-                        times[t] if t < len(times) else None)
-                rows.extend(frame_rows)
-            csvw.write_rows(rows)
+            band = _band_union(geom, pos.irm.shape)
+            main_rows: list[dict] = []
+            main_median = None
+            for ro in pos.readouts:
+                # Blank without a solution channel: an absent concentration
+                # must not read as a measured one. Each channel has its own.
+                solution_median = (None if ro.solution is None
+                                   else float(np.median(ro.solution)))
+                # Per-POSITION, repeated on each of that position's MT rows:
+                # a results table is one row per microtubule (per frame) and
+                # the alignment belongs to the frame pair they were measured
+                # on. The verdict is the position's, the same in every table;
+                # the scores and the reason are this channel's own.
+                align = ro.alignment
+                focus_cells = focus_result_cells(ro.focus, flagged=pos.focus_flagged)
+                times = ro.times_s
+                rows: list[dict] = []
+                for t, frame in enumerate(ro.frames):
+                    frame_rows = measure_frame(frame, centerlines,
+                                               mt_width=args.mt_width,
+                                               bg_margin=args.bg_margin,
+                                               px_um=pos.px_um, geometry=geom)
+                    for r in frame_rows:
+                        r["well_id"] = pos.well_id
+                        r["position"] = pos.position
+                        r["solution_intensity_median"] = cell(
+                            None if solution_median is None else round(solution_median, 3))
+                        r["source_file"] = ro.file or f.name
+                        r["segmentation_source_file"] = irm_file
+                        r["readout_channel"] = ro.channel
+                        r["solution_channel"] = ro.solution_channel
+                        r["solution_source_file"] = ro.solution_file
+                        r["readout_label"] = ro.label
+                        r["recording"] = pos.recording
+                        r["segmentation_model"] = weights.stem
+                        r["decoder"] = decoder
+                        r["acquired_at"] = pos.acquired_at
+                        # None renders as a blank cell: an unmeasured offset
+                        # must not read as a measured zero.
+                        r["irm_tirf_dy"] = cell(align and align.dy)
+                        r["irm_tirf_dx"] = cell(align and align.dx)
+                        r["irm_tirf_quality"] = cell(
+                            None if not align or align.quality is None
+                            else round(align.quality, 3)
+                        )
+                        r["irm_tirf_reason"] = align.reason if align else ""
+                        r.update(focus_cells)
+                        r["tirf_frame"] = t
+                        r["tirf_frames"] = len(ro.frames)
+                        r["tirf_frame_time_s"] = cell(
+                            times[t] if t < len(times) else None)
+                    rows.extend(frame_rows)
+                tables[ro.key][0].write_rows(rows)
+                if ro.main:
+                    main_rows, main_median = rows, solution_median
+                if bits.get(ro.key) is not None:
+                    hot, n_band = _saturated(ro.frames, band, bits[ro.key])
+                    saturation[ro.key][0] += hot
+                    saturation[ro.key][1] += n_band
 
-            stem = f"{pos.well_id}_pos{pos.position}"
             if not args.no_overlays:
                 # One overlay per role: `_irm` checks the segmentation against
-                # its own input, `_tirf` checks the measured band against the
+                # its own input, `_tirf` (the main channel) and `_tirf_<KEY>`
+                # (each further one) check the measured band against the
                 # signal it integrates.
                 save_overlay(pos.irm, centerlines,
                              out / "overlays" / f"{stem}_irm.png")
-                save_overlay(pos.tirf, centerlines,
-                             out / "overlays" / f"{stem}_tirf.png")
+                for ro in pos.readouts:
+                    suffix = "_tirf" if ro.main else f"_tirf_{ro.key}"
+                    save_overlay(ro.frames[0], centerlines,
+                                 out / "overlays" / f"{stem}{suffix}.png")
             if not args.no_json:
                 # Each polyline once. The writer pairs centerline i with
                 # row i and stops at the last centerline, so of a time
-                # series it reads exactly frame 0's rows - which come first -
-                # for the ids and lengths, and those do not depend on the
-                # frame anyway.
+                # series it reads exactly frame 0's rows of the main channel
+                # - which come first - for the ids and lengths, and those do
+                # not depend on the frame or the channel anyway.
                 save_annotation_json(pos.well_id, pos.position, irm_file,
-                                     pos.irm.shape, centerlines, rows,
+                                     pos.irm.shape, centerlines, main_rows,
                                      out / "annotations" / f"{stem}.json",
                                      acquired_at=pos.acquired_at,
-                                     focus=pos.focus)
+                                     focus=pos.focus, recording=pos.recording,
+                                     readouts=pos.readouts)
 
             n_pos += 1
-            # Microtubules, not rows: with a TIRF time series each one has
-            # several rows, and the job runner adds this number up as the
-            # count of microtubules found.
+            # Microtubules, not rows: with a time series each one has several
+            # rows, and with several channels several tables. The job runner
+            # adds this number up as the count of microtubules found.
             n_mt += len(centerlines)
+            label = pos.well_id if pos.recording == 1 else f"{pos.well_id}_r{pos.recording}"
+            found[label] = found.get(label, 0) + len(centerlines)
             print(f"[ok] ({fi}/{len(files)}) {stem}: {len(centerlines)} MT  "
-                  f"solution_median={'none' if solution_median is None else f'{solution_median:.1f}'}  "
+                  f"solution_median={'none' if main_median is None else f'{main_median:.1f}'}  "
                   f"({time.time()-ti:.1f}s)")
 
-    csvw.close()
+    for results_table, focus_table in tables.values():
+        results_table.close()
+        focus_table.close()
     failures.close()
-    focus_log.close()
+    # After the last well: both need every position.
+    for c in readouts:
+        hot, n_band = saturation[c.key]
+        if n_band and 100.0 * hot / n_band >= SATURATED_MIN_PCT:
+            say(Notice("saturated", "warn", {"channel": c.name, "p": round(100.0 * hot / n_band, 1)}))
+    empty = sorted(label for label, n in found.items() if n == 0)
+    if empty:
+        say(Notice("noMicrotubules", "info", {"n": len(empty), "wells": ", ".join(empty)}))
+    # What decided this run, inside the zip: the plan with every answer and who
+    # gave it, which table holds which channel, and what the card was told.
+    write_run_settings(out / "run_settings.json", {
+        "version": 1,
+        "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "module": {"segmentationModel": weights.stem, "mtWidth": args.mt_width,
+                   "bgMargin": args.bg_margin, "threshold": args.threshold},
+        "plan": plan_to_json(plan),
+        "readouts": [{"key": c.key, "channel": c.name, "label": c.label, "main": c.key == plan.main,
+                      "table": tables[c.key][0].path.name, "focusTable": tables[c.key][1].path.name,
+                      "solutionChannel": names.get(c.solution),
+                      "focusCalibrated": c.wavelength in FOCUS_CALIBRATED_NM}
+                     for c in readouts],
+        "unused": unused_channels(plan),
+        "notices": [n.to_json() for n in notices],
+        "files": len(nd2_files),
+        "wells": len(layout.wells),
+    })
     dt = time.time() - t_start
     print(f"\n[done] {n_pos} positions, {n_mt} microtubules, {n_fail} failures "
           f"in {dt/60:.1f} min")
     print(f"[done] results -> {csvw.path}")
+    for c in readouts[1:]:
+        print(f"[done] {c.name} results -> {tables[c.key][0].path}")
     if n_fail:
         print(f"[done] failures -> {failures.path} (one row per lost well, "
               f"with the reason)")

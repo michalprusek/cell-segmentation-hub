@@ -655,7 +655,11 @@ def _unpartnered_well(folder, well, seq):
 
 def test_an_unpartnered_solution_is_announced_once(real_run, folder, capsys):
     rows, lines = real_run(_unpartnered_well(folder, "D04", 0) + _unpartnered_well(folder, "D05", 3), capsys)
-    assert _notices(lines) == [{"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "488 InSol"}}]
+    # Once per run, not once per well: the 640 nm channel has no partner, the
+    # 488 nm solution is not measured, and the focus check has no 640 nm threshold.
+    assert _notices(lines) == [{"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 640"}},
+                               {"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "488 InSol"}},
+                               {"code": "focusUncalibrated", "level": "info", "params": {"channel": "TIRF 640"}}]
     first_ok = next(i for i, line in enumerate(lines) if line.startswith("[ok]"))
     assert all(not line.startswith("[notice] ") for line in lines[first_ok:])
     # Never the 488 nm median in the 640 nm table.
@@ -671,10 +675,24 @@ def _two_colour_well(folder, well, seq):
                        FakeND2([SOL, "640 InSol"], base=3000))]
 
 
-def test_a_measured_channel_beyond_the_main_one_is_named_once(real_run, folder, capsys):
-    """Only the main readout reaches a table yet, so the other one is named, once per run."""
-    _, lines = real_run(_two_colour_well(folder, "D04", 0) + _two_colour_well(folder, "D05", 3), capsys)
-    assert _notices(lines) == [{"code": "unmeasured", "level": "warn", "params": {"by": "rule", "channel": "TIRF 640"}}]
+def _row_key(r):
+    return r["well_id"], r["recording"], r["position"], r["mt_id"], r["tirf_frame"]
+
+
+def test_both_channels_of_a_two_colour_well_reach_their_own_tables(real_run, folder, capsys, tmp_path):
+    """Through the real reader: each table holds its own channel's pixels and its own partner's median."""
+    rows, lines = real_run(_two_colour_well(folder, "D04", 0) + _two_colour_well(folder, "D05", 3), capsys)
+    with open(tmp_path / "out" / "results_TIRF_640.csv", newline="") as fh:
+        other = list(csv.DictReader(fh))
+    # 2 wells x 4 positions x 5 frames x 1 microtubule, the same keys in the same order.
+    assert len(rows) == len(other) == 40 and [_row_key(r) for r in rows] == [_row_key(r) for r in other]
+    assert {(r["readout_channel"], r["solution_channel"]) for r in rows} == {(TIRF, SOL)}
+    assert {(r["readout_channel"], r["solution_channel"]) for r in other} == {("TIRF 640", "640 InSol")}
+    for table, base in ((rows, 2000), (other, 12000)):
+        assert all(int(r["mt_mean_intensity"]) == _value(base, int(r["position"]), int(r["tirf_frame"]))
+                   and float(r["solution_intensity_median"]) == _value(base + 1000, int(r["position"]))
+                   for r in table)
+    assert [n["code"] for n in _notices(lines)] == ["mainChannel", "focusUncalibrated"]
 
 
 def test_a_complete_well_announces_nothing(real_run, folder, capsys):
