@@ -15,7 +15,7 @@ export const KYMO_ERROR_CODES = {
   trackNotFound: 'KYMOGRAPH_TRACK_NOT_FOUND',
   trajectoryInvalid: 'KYMOGRAPH_TRAJECTORY_INVALID',
 } as const;
-/** Socket event names used by backend/src/types/websocket.ts and src/services/webSocketManager.ts (§13, §12.4). */
+/** Socket event names used by backend/src/types/websocket.ts and src/services/webSocketManager.ts. */
 export const KYMO_SOCKET_EVENTS = {
   previewsUpdated: 'kymographPreviewsUpdated',
 } as const;
@@ -35,17 +35,20 @@ export interface KymoTrajectory {
    *  the first part of a split keep the id; a merge keeps the first trajectory's id.
    *  An `a<n>` id is PER RESPONSE: it names the n-th detection (ML |net| order) of THAT render and is
    *  not stable across renders with other settings. Never join metrics by an `a<n>` id across
-   *  responses rendered with a different lineWidth/lineReduce (fe-editor Tasks 8/16) [I10]. */
+   *  responses rendered with a different lineWidth/lineReduce (the editor's rule: `isAsLoaded` in
+   *  src/pages/kymograph/hooks/useKymographRender.ts). */
   id: string;
   source: KymoTrajectorySource;
   /** >= 2 points, frameIndex strictly increasing. On WRITE (PUT, render 'measure') every frameIndex is
    *  a row of the kymograph. A STORED set may still hold points on frames deleted since it was saved:
-   *  render 'saved' returns them verbatim, the ML body drops them (§4), and the editor drops them on
-   *  load (Assigned gap U4) [I11]. */
+   *  render 'saved' returns them verbatim, the ML body drops them (`suppliedTracksFor` in
+   *  backend/src/services/kymographService.ts), and the editor drops them on load
+   *  (src/pages/kymograph/KymographEditor.tsx). */
   points: KymoPoint[];
 }
 
-/** Provenance of the auto part of a set (spec §7.3 `detection`). */
+/** Provenance of the auto part of a set: the `detection` column of the storage table (7.3) in
+ *  docs/superpowers/specs/2026-11-30-kymograph-editor-design.md. */
 export interface KymoDetectionProvenance {
   kymobutlerWeights: string | null;
   intensityWidth: number;
@@ -129,10 +132,12 @@ export interface KymoVideoSummary {
   /** number of frame rows (children with a frameIndex) */
   frameCount: number;
   channels: KymoChannelDto[];
-  /** true iff some frame stores a polygon with a non-empty trackId (cheap over-approximation; see §11). */
+  /** true iff some frame stores a polygon with a non-empty trackId (cheap over-approximation; see
+   *  `listProjectVideos` in backend/src/services/kymographs/kymographCatalog.ts). */
   hasTracks: boolean;
   /** exact count from the cached track index; null until GET .../tracks has built it; 0 = indexed,
-   *  no trackable MT (the export notice treats such a video as untracked, §12.6). */
+   *  no trackable MT (the export dialog treats such a video as untracked:
+   *  src/pages/export/utils/kymographGating.ts). */
   trackCount: number | null;
   /** keyed by channel name; channels without any set are absent. Reflects the last reconcile. */
   sets: Record<string, KymoSetCounts>;
@@ -176,7 +181,8 @@ export interface KymoTracksResponse {
   frameIntervalMs: number | null;
   tracks: KymoTrackSummary[];
   /** orphaned sets of this container (all channels), plus any non-orphan set whose trackId is not
-   *  current (the video is still being segmented or tracked, §7). Attaching one of the latter answers
+   *  current (the video is still being segmented or tracked; see `getContainerTracks` in
+   *  backend/src/services/kymographs/kymographCatalog.ts). Attaching one of the latter answers
    *  422 KYMOGRAPH_SET_NOT_ORPHANED until a later read really orphans it. */
   orphans: KymoSetDto[];
 }
@@ -201,7 +207,8 @@ export interface KymoRenderRequest {
 export interface KymoRenderResponse {
   containerId: string;
   /** null only when the polyline is untracked. A transient render of a polyline that has become
-   *  tracked meanwhile carries its trackId, and the page redirects to `?track=` (§12.1). */
+   *  tracked meanwhile carries its trackId, and the page redirects to `?track=`
+   *  (src/pages/kymograph/KymographEditor.tsx). */
   trackId: string | null;
   channel: string;
   mode: KymoRenderMode;
@@ -223,9 +230,9 @@ export interface KymoRenderResponse {
   velocityError: string | null;
   /** non-null iff trajectoriesOrigin === 'auto' */
   detection: KymoDetectionProvenance | null;
-  /** trackGeometryHash(index, trackId) (§2, 40 hex) of the track index read BEFORE the kymograph was
-   *  built; null only for a transient render. The editor sends it back as
-   *  KymoSaveSetRequest.expectedGeometryHash [F8, U1]. */
+  /** trackGeometryHash(index, trackId) (backend/src/services/kymographs/trackIndex.ts, 40 hex) of the
+   *  track index read BEFORE the kymograph was built; null only for a transient render. The editor
+   *  sends it back as KymoSaveSetRequest.expectedGeometryHash. */
   geometryHash: string | null;
 }
 
@@ -237,7 +244,7 @@ export interface KymoSaveSetRequest {
   /** REQUIRED key: the `geometryHash` of the render the edits were made on (null or 40 lowercase hex).
    *  On a create (expectedVersion null) a mismatch with the current trackGeometryHash, null included,
    *  answers 409 KYMOGRAPH_SET_VERSION_CONFLICT and creates nothing; on an update it is not compared
-   *  (§7 saveSet) [F8, U1]. */
+   *  (`saveSet` in backend/src/services/kymographs/trajectorySetStore.ts). */
   expectedGeometryHash: string | null;
 }
 
