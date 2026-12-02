@@ -1118,7 +1118,8 @@ describe('job DTO (only the listed fields reach the wire)', () => {
   });
 
   it('a marker that names no channel adds no notice', async () => {
-    // What a run that stopped to ask how to read the folder leaves.
+    // What a run refused for open questions leaves when none of its question
+    // lines could be read: its error carries the output instead.
     jobFiles({
       'status.json': JSON.stringify({ state: 'failed', notices: [] }),
       'KEEP_INPUT.json': marker([], { reason: 'layout_question' }),
@@ -1128,6 +1129,72 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     expect([dto.notices, dto.keepInput]).toEqual([[], true]);
     expect(logger.warn).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  // A run refused for open questions leaves both of these: its own refusal,
+  // and a marker that keeps the input for the same channels.
+  const REFUSED = {
+    code: 'layoutRefused',
+    level: 'warn',
+    params: { n: 1, channels: 'New' },
+  };
+  const REFUSED_RUN = JSON.stringify({
+    state: 'failed',
+    error: null,
+    questions: [{ q: 'Q1', target: 'New', params: { name: 'New' } }],
+    notices: [REFUSED],
+    keepInput: true,
+  });
+  const KEPT_NEW = marker(['New'], { reason: 'layout_question' });
+  const refusedRow = {
+    ...row,
+    status: 'failed',
+    error: null,
+    resultZipKey: null,
+    mtCount: 0,
+  };
+
+  it('names the channels of a refused run once, in its own refusal', async () => {
+    // A second line saying the channel was recorded but not measured would
+    // imply the others were measured, and blame a rule for a missing answer.
+    jobFiles({ 'status.json': REFUSED_RUN, 'KEEP_INPUT.json': KEPT_NEW });
+    prismaMock.essayJob.findMany.mockResolvedValue([refusedRow]);
+    const [dto] = await svc().listJobs(USER);
+    expect([dto.notices, dto.keepInput, dto.error]).toEqual([
+      [REFUSED],
+      true,
+      null,
+    ]);
+  });
+
+  it('names a refused channel when the run that kept it printed no refusal', async () => {
+    // A crash after the question line, or a rerun the worker lost: the marker
+    // stands, and nothing else on the card says what the input is kept for.
+    jobFiles({
+      'status.json': JSON.stringify({
+        state: 'failed',
+        error: 'evaluate.py exited with code 1',
+        notices: [],
+        keepInput: true,
+      }),
+      'KEEP_INPUT.json': KEPT_NEW,
+    });
+    prismaMock.essayJob.findMany.mockResolvedValue([
+      { ...refusedRow, error: 'evaluate.py exited with code 1' },
+    ]);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.notices).toEqual([
+      { code: 'unmeasured', level: 'warn', params: { channel: 'New', by: 'rule' } },
+    ]);
+  });
+
+  it('a refusal does not explain a marker kept for an unmeasured channel', async () => {
+    // The refused run could not replace the marker an earlier run left for
+    // TIRF 640, so the input is still kept for that channel.
+    jobFiles({ 'status.json': REFUSED_RUN, 'KEEP_INPUT.json': KEPT_640 });
+    prismaMock.essayJob.findMany.mockResolvedValue([refusedRow]);
+    const [dto] = await svc().listJobs(USER);
+    expect(dto.notices).toEqual([REFUSED, unmeasured]);
   });
 
   it.each([

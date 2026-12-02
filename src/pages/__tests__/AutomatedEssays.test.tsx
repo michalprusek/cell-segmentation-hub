@@ -372,14 +372,18 @@ describe('AutomatedEssays measured channels on the card', () => {
 
   it('shows why a run refused for open questions measured nothing, without an error', async () => {
     // The worker stops before the model loads; the backend keeps error null,
-    // so the notice is the whole explanation on the card.
+    // so the notice is the whole explanation on the card. This is the whole
+    // job as the backend sends it for such a run: one notice, the refusal,
+    // although the run's keep marker names the same channel.
     mockListEssayJobs.mockResolvedValue([
       job({
         status: 'failed',
         error: null,
         resultZipKey: null,
         mtCount: 0,
+        canRerun: true,
         keepInput: true,
+        readouts: [],
         notices: [
           {
             code: 'layoutRefused',

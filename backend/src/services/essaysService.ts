@@ -216,6 +216,14 @@ export function parseReadouts(raw: unknown, jobId: string): EssayReadout[] {
   return [...kept.filter((r) => r.main), ...kept.filter((r) => !r.main)];
 }
 
+/** What KEEP_INPUT.json says: why the input is kept, and for which channels. */
+interface KeepMarker {
+  reason: unknown;
+  channels: string[];
+}
+
+const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
+
 /**
  * The card's notices: the run's own, then an `unmeasured` notice for every
  * channel KEEP_INPUT.json keeps the input for that the run did not name.
@@ -225,15 +233,26 @@ export function parseReadouts(raw: unknown, jobId: string): EssayReadout[] {
  * status.json has no notices. The input is still kept, so the card must still
  * say for which channel. The marker does not record who left a channel
  * unmeasured; only the channel rule does today, hence `by: 'rule'`.
+ *
+ * A run refused for open questions names its channels in its own
+ * `layoutRefused` notice, and the marker it wrote keeps the input for the
+ * same ones. A second line per channel would repeat the refusal, and imply
+ * the other channels were measured.
  */
-function withKeptChannels(notices: Notice[], kept: string[]): Notice[] {
+function withKeptChannels(notices: Notice[], kept: KeepMarker): Notice[] {
+  if (
+    kept.reason === 'layout_question' &&
+    notices.some((n) => n.code === 'layoutRefused')
+  ) {
+    return notices;
+  }
   const named = new Set(
     notices
       .filter((n) => n.code === 'unmeasured')
       .map((n) => String(n.params.channel))
   );
   const added: Notice[] = [];
-  for (const channel of kept) {
+  for (const channel of kept.channels) {
     if (!named.has(channel)) {
       named.add(channel);
       added.push({
@@ -705,7 +724,9 @@ export class EssaysService {
       this.hasKeepMarker(job.userId, job.id),
       this.hasInput(job.userId, job.id),
     ]);
-    const kept = keepInput ? await this.keptChannels(job.userId, job.id) : [];
+    const kept = keepInput
+      ? await this.keptChannels(job.userId, job.id)
+      : NO_KEPT_CHANNELS;
     return toJobDto(job, {
       canRerun,
       notices: withKeptChannels(parseNotices(ws?.notices, job.id), kept),
@@ -715,11 +736,14 @@ export class EssaysService {
   }
 
   /**
-   * The channels KEEP_INPUT.json names. A marker that cannot be read, or is
-   * not a version this code knows, names none here and is logged; it still
-   * counts as present for keepInput and for the sweep.
+   * Why KEEP_INPUT.json keeps the input, and the channels it names. A marker
+   * that cannot be read, or is not a version this code knows, names none here
+   * and is logged; it still counts as present for keepInput and for the sweep.
    */
-  private async keptChannels(userId: string, jobId: string): Promise<string[]> {
+  private async keptChannels(
+    userId: string,
+    jobId: string
+  ): Promise<KeepMarker> {
     const p = path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE);
     let text: string;
     try {
@@ -733,9 +757,13 @@ export class EssaysService {
           CTX
         );
       }
-      return [];
+      return NO_KEPT_CHANNELS;
     }
-    let marker: { version?: unknown; channels?: unknown } | null = null;
+    let marker: {
+      version?: unknown;
+      reason?: unknown;
+      channels?: unknown;
+    } | null = null;
     try {
       marker = JSON.parse(text) as typeof marker;
     } catch {
@@ -751,9 +779,12 @@ export class EssaysService {
         `essays: ${KEEP_INPUT_FILE} for ${jobId} is not a version-1 marker, its channels are not shown: ${text.slice(0, 200)}`,
         CTX
       );
-      return [];
+      return NO_KEPT_CHANNELS;
     }
-    return channels.filter((c: string) => c !== '');
+    return {
+      reason: marker.reason,
+      channels: channels.filter((c: string) => c !== ''),
+    };
   }
 
   /**
