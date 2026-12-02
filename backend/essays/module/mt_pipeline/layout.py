@@ -707,10 +707,19 @@ def _rule_partner(m: LayoutChannel, measure: "Sequence[LayoutChannel]",
     same = [s for s in solutions if s.wavelength is not None and s.wavelength == m.wavelength]
     if len(same) == 1:
         return same[0].key, False
+    # The lone pair, when neither name carries a wavelength. Their stored
+    # excitations may still show two laser lines, and a partner of another
+    # wavelength is never taken by itself.
     if (len(measure) == 1 and len(solutions) == 1
-            and m.wavelength is None and solutions[0].wavelength is None):
+            and m.wavelength is None and solutions[0].wavelength is None
+            and not _different_lines(m.excitation_nm, solutions[0].excitation_nm)):
         return solutions[0].key, False
     return None, True
+
+
+def _different_lines(a: "float | None", b: "float | None") -> bool:
+    """Two stored excitations farther apart than EXCITATION_TOLERANCE_NM; False when one is unknown."""
+    return a is not None and b is not None and abs(float(a) - float(b)) > EXCITATION_TOLERANCE_NM
 
 
 def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",

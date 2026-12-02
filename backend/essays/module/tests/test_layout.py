@@ -307,6 +307,21 @@ def test_two_solutions_without_a_wavelength_are_asked_about():
     assert [(q.q, q.params["candidates"]) for q in two.questions] == [("Q3", ["InSol", "Solution"])]
 
 
+@pytest.mark.parametrize("tirf_nm,insol_nm,partner", [
+    (640.0, 488.0, None), (488.0, 491.0, "InSol"), (640.0, None, "InSol"), (None, 488.0, "InSol")])
+def test_a_lone_pair_of_two_recorded_laser_lines_is_asked_about(tirf_nm, insol_nm, partner):
+    # Neither name carries a wavelength, but the stored excitations may: a
+    # partner of another laser line is never taken by itself.
+    h = fakes.fh("WellD04_a.nd2", ["IRM", "TIRF", "InSol"])
+    excitation = {"TIRF": tirf_nm, "InSol": insol_nm}
+    h = dataclasses.replace(h, channels=tuple(dataclasses.replace(c, excitation_nm=excitation.get(c.name))
+                                              for c in h.channels))
+    lay = layout.resolve([h])
+    assert lay.partners == {"TIRF": partner}
+    assert [(q.q, q.target, q.options) for q in lay.questions] == (
+        [] if partner else [("Q3", "TIRF", ("InSol", "none"))])
+
+
 @pytest.mark.parametrize("names,target,partner", [
     (["IRM", "TIRF 488", "InSol"], "TIRF_488", "InSol"),
     (["IRM", "TIRF", "488 InSol"], "TIRF", "488_InSol")])
