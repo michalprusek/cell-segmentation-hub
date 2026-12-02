@@ -579,6 +579,53 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     });
   });
 
+  it('getJob on a run in flight answers with the DTO of the row it re-read', async () => {
+    // The in-flight branch reconciles first and then reads the row again.
+    // That second read is a raw row too, with userId and the storage keys.
+    const running = {
+      ...row,
+      status: 'running',
+      progress: 60,
+      resultZipKey: null,
+      completedAt: null,
+    };
+    // The worker has finished: reconcile packages the run, and the re-read
+    // finds it completed. One Once only: the first read always takes it, so
+    // nothing queued here can reach a later test.
+    prismaMock.essayJob.findFirst
+      .mockResolvedValueOnce(running)
+      .mockResolvedValue(row);
+    prismaMock.essayJob.findUnique.mockResolvedValue(running);
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'completed', mtCount: 7, notices: [unmeasured] })
+    );
+    fsAccess.mockResolvedValue(undefined);
+    const dto = await svc().getJob(USER, 'a');
+    expect(prismaMock.essayJob.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'completed' }),
+      })
+    );
+    expect(prismaMock.essayJob.findFirst).toHaveBeenCalledTimes(2);
+    expect(dto).toStrictEqual({
+      id: 'a',
+      name: 'n',
+      status: 'completed',
+      progress: 100,
+      fileCount: 3,
+      mtCount: 7,
+      device: 'cuda',
+      resultZipKey: 'essays-results/a.zip',
+      error: null,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T11:00:00.000Z',
+      completedAt: '2026-12-01T11:00:00.000Z',
+      canRerun: true,
+      notices: [unmeasured],
+      keepInput: true,
+    });
+  });
+
   it('logs a status.json it cannot read instead of silently showing no notices', async () => {
     prismaMock.essayJob.findMany.mockResolvedValue([row]);
     fsReadFile.mockRejectedValue(fsError('EACCES'));
