@@ -3232,9 +3232,9 @@ export default {
       focusUncalibrated:
         '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
       saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
-      noMicrotubules: 'V {{count}} jamkách nejsou mikrotubuly: {{wells}}.',
+      noMicrotubules: 'Jamky bez mikrotubulů ({{count}}): {{wells}}.',
       layoutRefused:
-        '{{count}} kanálů potřebuje určit roli, než se složka dá změřit: {{channels}}. Nic se neměřilo, surová data zůstávají.',
+        'Kanály bez role ({{count}}): {{channels}}. Než se složka dá změřit, musí roli dostat. Nic se neměřilo, surová data zůstávají.',
       mainChannel:
         'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
       wellsNotMeasured: 'Neměřeno, {{reason}}: {{wells}}.',

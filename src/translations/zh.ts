@@ -3066,9 +3066,9 @@ export default {
       noSolution: '{{channel}} 没有溶液通道：溶液列为空。',
       focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
       saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
-      noMicrotubules: '{{count}} 个孔位中没有微管：{{wells}}。',
+      noMicrotubules: '没有微管的孔位（{{count}}）：{{wells}}。',
       layoutRefused:
-        '{{count}} 个通道需要先指定角色，才能测量此文件夹：{{channels}}。未进行任何测量；原始文件已保留。',
+        '没有角色的通道（{{count}}）：{{channels}}。必须先指定角色，才能测量此文件夹。未进行任何测量；原始文件已保留。',
       mainChannel:
         'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
       wellsNotMeasured: '未测量（{{reason}}）：{{wells}}。',

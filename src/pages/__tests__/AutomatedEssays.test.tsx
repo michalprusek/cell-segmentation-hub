@@ -397,7 +397,7 @@ describe('AutomatedEssays measured channels on the card', () => {
     const li = await screen.findByTestId('essay-job-notice');
     expect(li).toHaveAttribute('data-code', 'layoutRefused');
     expect(li).toHaveTextContent(
-      '1 channel(s) need a role before this folder can be measured: New. Nothing was measured; the raw files are kept.'
+      'Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept.'
     );
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
   });

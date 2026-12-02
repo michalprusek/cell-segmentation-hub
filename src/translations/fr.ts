@@ -3287,9 +3287,9 @@ export default {
         '{{channel}} : le contrôle de la mise au point n’est pas calibré pour ce canal, scores uniquement.',
       saturated:
         '{{channel}} : {{p}} % des pixels sous les microtubules sont saturés.',
-      noMicrotubules: 'Aucun microtubule dans {{count}} puits : {{wells}}.',
+      noMicrotubules: 'Puits sans microtubules ({{count}}) : {{wells}}.',
       layoutRefused:
-        '{{count}} canal(aux) doivent recevoir un rôle avant que ce dossier puisse être mesuré : {{channels}}. Rien n’a été mesuré ; les fichiers bruts sont conservés.',
+        'Canaux sans rôle ({{count}}) : {{channels}}. Il leur en faut un avant que ce dossier puisse être mesuré. Rien n’a été mesuré ; les fichiers bruts sont conservés.',
       mainChannel:
         'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
       wellsNotMeasured: 'Non mesuré, {{reason}} : {{wells}}.',

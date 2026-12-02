@@ -156,13 +156,13 @@ describe('EssayNotices: the notices of a run that measures every channel', () =>
       'noMicrotubules',
       'info',
       { n: 2, wells: 'D04, E05' },
-      'No microtubules in 2 wells: D04, E05.',
+      'Wells without microtubules (2): D04, E05.',
     ],
     [
       'layoutRefused',
       'warn',
       { n: 2, channels: 'New, TIRF 488 AD' },
-      '2 channel(s) need a role before this folder can be measured: New, TIRF 488 AD. Nothing was measured; the raw files are kept.',
+      'Channels without a role (2): New, TIRF 488 AD. They need one before this folder can be measured. Nothing was measured; the raw files are kept.',
     ],
     [
       'mainChannel',
@@ -283,5 +283,39 @@ describe('EssayNotices: wells a run could not measure', () => {
     expect(li).toHaveTextContent(text);
     expect(li).toHaveAttribute('data-level', 'warn');
     expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+  });
+});
+
+describe('EssayNotices: a count of one reads right in every language', () => {
+  // t() has no plural forms, so a counted text must not agree with its number:
+  // "1 wells", "1 kanálů" and "1 pocillos" were what a single well or channel gave.
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])('%s', async lang => {
+    const texts = (await import(`@/translations/${lang}.ts`)).default
+      .automatedEssays.notice as Record<string, string>;
+    for (const code of ['noMicrotubules', 'layoutRefused'] as const) {
+      overrides.set(`automatedEssays.notice.${code}`, texts[code]);
+    }
+    render(
+      <EssayNotices
+        notices={[
+          {
+            code: 'noMicrotubules',
+            level: 'info',
+            params: { n: 1, wells: 'D05' },
+          },
+          {
+            code: 'layoutRefused',
+            level: 'warn',
+            params: { n: 1, channels: 'New' },
+          },
+        ]}
+      />
+    );
+    const [wells, channels] = screen
+      .getAllByTestId('essay-job-notice')
+      .map(li => li.textContent ?? '');
+    // The count stands apart from the noun, in brackets, and the list follows.
+    expect(wells).toMatch(/[(（]1[)）]\s?[:：]\s?D05/);
+    expect(channels).toMatch(/[(（]1[)）]\s?[:：]\s?New/);
   });
 });

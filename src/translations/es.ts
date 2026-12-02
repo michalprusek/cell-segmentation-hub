@@ -3273,9 +3273,9 @@ export default {
         '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
       saturated:
         '{{channel}}: el {{p}} % de los píxeles bajo los microtúbulos está saturado.',
-      noMicrotubules: 'No hay microtúbulos en {{count}} pocillos: {{wells}}.',
+      noMicrotubules: 'Pocillos sin microtúbulos ({{count}}): {{wells}}.',
       layoutRefused:
-        '{{count}} canal(es) necesitan un rol antes de poder medir esta carpeta: {{channels}}. No se midió nada; los archivos sin procesar se conservan.',
+        'Canales sin rol ({{count}}): {{channels}}. Necesitan uno antes de poder medir esta carpeta. No se midió nada; los archivos sin procesar se conservan.',
       mainChannel:
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
       wellsNotMeasured: 'No medido, {{reason}}: {{wells}}.',

@@ -3286,9 +3286,9 @@ export default {
         '{{channel}}: the focus check is not calibrated for this channel, scores only.',
       saturated:
         '{{channel}}: {{p}} % of pixels under microtubules are saturated.',
-      noMicrotubules: 'No microtubules in {{count}} wells: {{wells}}.',
+      noMicrotubules: 'Wells without microtubules ({{count}}): {{wells}}.',
       layoutRefused:
-        '{{count}} channel(s) need a role before this folder can be measured: {{channels}}. Nothing was measured; the raw files are kept.',
+        'Channels without a role ({{count}}): {{channels}}. They need one before this folder can be measured. Nothing was measured; the raw files are kept.',
       mainChannel:
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
       wellsNotMeasured: 'Not measured, {{reason}}: {{wells}}.',
