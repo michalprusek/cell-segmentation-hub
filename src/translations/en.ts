@@ -3530,6 +3530,31 @@ export default {
       delete: 'Delete polygon',
     },
   },
+  kymographProject: {
+    view: { label: 'Show', frames: 'Frames', kymographs: 'Kymographs' },
+    channel: 'Channel',
+    loading: 'Loading kymographs…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Microtubules: {{count}}',
+      microtubulesUnknown: 'Microtubules: –',
+      edited: 'Edited: {{count}}',
+      needsReview: 'Needs review: {{count}}',
+      channelMissing:
+        'This video has no {{channel}} channel; showing {{fallback}}.',
+      empty: 'No tracked microtubules in this video.',
+      loadFailed: 'Could not load the microtubules of this video.',
+      retry: 'Retry',
+      showMore: 'Show more ({{count}})',
+    },
+    card: {
+      open: 'Open {{label}} in the kymograph editor',
+      pending: 'Rendering…',
+      unavailable: 'No preview',
+      edited: 'Edited',
+      needsReview: 'Needs review',
+    },
+  },
   admin: {
     navLabel: 'Administration',
     usersTitle: 'Registered users',

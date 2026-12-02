@@ -3541,6 +3541,31 @@ export default {
       delete: 'Supprimer le polygone',
     },
   },
+  kymographProject: {
+    view: { label: 'Afficher', frames: 'Images', kymographs: 'Kymographes' },
+    channel: 'Canal',
+    loading: 'Chargement des kymographes…',
+    section: {
+      frames: 'Images : {{count}}',
+      microtubules: 'Microtubules : {{count}}',
+      microtubulesUnknown: 'Microtubules : –',
+      edited: 'Modifiés : {{count}}',
+      needsReview: 'À vérifier : {{count}}',
+      channelMissing:
+        'Cette vidéo n’a pas de canal {{channel}} ; affichage de {{fallback}}.',
+      empty: 'Cette vidéo n’a aucun microtubule suivi.',
+      loadFailed: 'Impossible de charger les microtubules de cette vidéo.',
+      retry: 'Réessayer',
+      showMore: 'Afficher plus ({{count}})',
+    },
+    card: {
+      open: 'Ouvrir {{label}} dans l’éditeur de kymographes',
+      pending: 'Génération…',
+      unavailable: 'Aucun aperçu',
+      edited: 'Modifié',
+      needsReview: 'À vérifier',
+    },
+  },
   admin: {
     navLabel: 'Administration',
     usersTitle: 'Utilisateurs inscrits',

@@ -3548,6 +3548,31 @@ export default {
       delete: 'Polygon löschen',
     },
   },
+  kymographProject: {
+    view: { label: 'Anzeigen', frames: 'Frames', kymographs: 'Kymographen' },
+    channel: 'Kanal',
+    loading: 'Kymographen werden geladen…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Mikrotubuli: {{count}}',
+      microtubulesUnknown: 'Mikrotubuli: –',
+      edited: 'Bearbeitet: {{count}}',
+      needsReview: 'Zu prüfen: {{count}}',
+      channelMissing:
+        'Dieses Video hat keinen Kanal {{channel}}; angezeigt wird {{fallback}}.',
+      empty: 'Dieses Video hat keine verfolgten Mikrotubuli.',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      retry: 'Erneut versuchen',
+      showMore: 'Mehr anzeigen ({{count}})',
+    },
+    card: {
+      open: '{{label}} im Kymograph-Editor öffnen',
+      pending: 'Wird erstellt…',
+      unavailable: 'Keine Vorschau',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
+    },
+  },
   admin: {
     navLabel: 'Administration',
     usersTitle: 'Registrierte Benutzer',

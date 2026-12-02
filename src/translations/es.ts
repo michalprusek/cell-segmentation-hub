@@ -3520,6 +3520,31 @@ export default {
       delete: 'Eliminar polígono',
     },
   },
+  kymographProject: {
+    view: { label: 'Mostrar', frames: 'Fotogramas', kymographs: 'Kimógrafos' },
+    channel: 'Canal',
+    loading: 'Cargando kimógrafos…',
+    section: {
+      frames: 'Fotogramas: {{count}}',
+      microtubules: 'Microtúbulos: {{count}}',
+      microtubulesUnknown: 'Microtúbulos: –',
+      edited: 'Editados: {{count}}',
+      needsReview: 'Por revisar: {{count}}',
+      channelMissing:
+        'Este vídeo no tiene el canal {{channel}}; se muestra {{fallback}}.',
+      empty: 'Este vídeo no tiene microtúbulos seguidos.',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      retry: 'Reintentar',
+      showMore: 'Mostrar más ({{count}})',
+    },
+    card: {
+      open: 'Abrir {{label}} en el editor de kimógrafos',
+      pending: 'Generando…',
+      unavailable: 'Sin vista previa',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
+    },
+  },
   admin: {
     navLabel: 'Administración',
     usersTitle: 'Usuarios registrados',

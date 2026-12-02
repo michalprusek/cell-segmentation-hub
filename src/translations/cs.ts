@@ -3479,6 +3479,31 @@ export default {
       delete: 'Smazat polygon',
     },
   },
+  kymographProject: {
+    view: { label: 'Zobrazit', frames: 'Snímky', kymographs: 'Kymografy' },
+    channel: 'Kanál',
+    loading: 'Načítání kymografů…',
+    section: {
+      frames: 'Snímky: {{count}}',
+      microtubules: 'Mikrotubuly: {{count}}',
+      microtubulesUnknown: 'Mikrotubuly: –',
+      edited: 'Upraveno: {{count}}',
+      needsReview: 'Ke kontrole: {{count}}',
+      channelMissing:
+        'Toto video nemá kanál {{channel}}; zobrazuje se {{fallback}}.',
+      empty: 'Toto video nemá žádné sledované mikrotubuly.',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      retry: 'Zkusit znovu',
+      showMore: 'Zobrazit další ({{count}})',
+    },
+    card: {
+      open: 'Otevřít {{label}} v editoru kymografu',
+      pending: 'Vykresluje se…',
+      unavailable: 'Bez náhledu',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
+    },
+  },
   admin: {
     navLabel: 'Administrace',
     usersTitle: 'Registrovaní uživatelé',
