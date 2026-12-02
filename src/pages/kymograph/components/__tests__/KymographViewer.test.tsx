@@ -101,6 +101,14 @@ describe('KymographViewer', () => {
     expect(after.row).toBeCloseTo(before.row, 9);
     // Another point did move: the zoom is not a no-op.
     expect(api.toKymo(10, 20).column).not.toBeCloseTo((10 - 10 - 0) / 2, 3);
+
+    // (210, 170) is the viewport's centre, where a zoom about the centre would
+    // keep it fixed as well. A point off the centre tells the two apart.
+    const corner = api.toKymo(60, 70);
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 60, clientY: 70 });
+    expect(api.scale).toBeCloseTo(2, 9);
+    expect(api.toKymo(60, 70).column).toBeCloseTo(corner.column, 9);
+    expect(api.toKymo(60, 70).row).toBeCloseTo(corner.row, 9);
   });
 
   it('keeps the zoom when only the image changes and fits again for a new size', () => {
