@@ -13,7 +13,7 @@ understand never becomes a run that quietly measures something else.
 from dataclasses import dataclass
 from typing import Literal, Mapping
 
-from .layout import ANSWER_BY, Q1_OPTIONS, Answer, Choice, WellKind
+from .answers import ANSWER_BY, Q1_OPTIONS, Answer, Choice, WellKind
 
 PLAN_VERSION = 1
 PLAN_KINDS = ("experiment", "calibration", "both")

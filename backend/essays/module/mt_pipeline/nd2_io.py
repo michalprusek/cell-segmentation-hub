@@ -668,7 +668,7 @@ class WellSource:
                 if rel != ".":
                     return rel
             except ValueError:
-                pass
+                pass  # a file outside the input folder: name it by its file name
         return Path(path).name
 
     def __fspath__(self) -> str:

@@ -33,20 +33,18 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Iterator, Literal, Mapping, Sequence
+from typing import Iterator, Literal, Mapping, Sequence
 
 import nd2
 
-if TYPE_CHECKING:  # plan imports this module; at run time it is imported where it is used
-    from .plan import Plan
+from .answers import (  # noqa: F401  re-exported: callers and tests name them as layout.*
+    ANSWER_BY, Q1_OPTIONS, QUESTION_KINDS, Answer, Choice, WellKind)
+from .plan import PLAN_VERSION, ExpectedFile, Plan, PlanChannel, PlanError
 
 Role = Literal["trace", "measure", "solution"]
-# "skip" is the answer "Do not use".
-Choice = Literal["trace", "measure", "solution", "skip"]
 Light = Literal["irm", "laser"]
 Q1Reason = Literal["unknown", "two_roles", "conflict_config", "conflict_light",
                    "conflict_wavelength", "two_trace", "no_trace", "twice_in_file"]
-WellKind = Literal["sample", "dye_high", "dye_low", "blank", "dark", "skip"]
 
 #: Laser lines a channel name may carry. A three-digit number that is not one of
 #: them is not a wavelength: "R100 10X BR" is an objective, not 100 nm.
@@ -341,10 +339,6 @@ def read_headers(paths: "Sequence[Path]", root: Path) -> "list[FileHeader]":
 # The folder as one layout: channels, file kinds, wells, questions
 # --------------------------------------------------------------------------
 
-QUESTION_KINDS = ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6")
-ANSWER_BY = ("user", "memory", "rule", "default")
-#: Q1's options, in the order the screen offers them.
-Q1_OPTIONS: "tuple[str, ...]" = ("trace", "measure", "solution", "skip")
 #: The Q1 reason of a channel one file records twice under the same name and
 #: configuration. Its pixels are found by name, so whatever role it took, one
 #: of the two would be read for both; leaving it out is the only answer.
@@ -449,32 +443,6 @@ class Question:
     @classmethod
     def from_json(cls, d: dict) -> "Question":
         return cls(d["q"], d["target"], dict(d["params"]), tuple(d["options"]), bool(d["blocking"]))
-
-
-@dataclass(frozen=True)
-class Answer:
-    q: str
-    target: "str | None"            # Q5 "*" = the same for every well recorded twice
-    value: object                   # a string; Q4 (calibration) answers with a dict
-    by: Literal["user", "memory", "rule", "default"]
-    at: "str | None" = None         # ISO-8601 UTC, "Z"
-
-    def to_json(self) -> dict:
-        return {"q": self.q, "target": self.target, "value": self.value, "by": self.by, "at": self.at}
-
-    @classmethod
-    def from_json(cls, d: dict) -> "Answer":
-        """The inverse of ``to_json``; unknown keys are ignored, a wrong one is a ValueError."""
-        if not isinstance(d, Mapping):
-            raise ValueError("an answer must be a JSON object")
-        a = cls(d["q"], d.get("target"), d["value"], d["by"], d.get("at"))
-        if a.q not in QUESTION_KINDS:
-            raise ValueError(f"unknown question {a.q!r}")
-        if a.by not in ANSWER_BY:
-            raise ValueError(f"unknown answer source {a.by!r}")
-        if not (a.target is None or isinstance(a.target, str)) or not (a.at is None or isinstance(a.at, str)):
-            raise ValueError(f"answer to {a.q}: target and at must be strings")
-        return a
 
 
 @dataclass(frozen=True)
@@ -902,7 +870,6 @@ def layout_signature(layout: Layout) -> str:
 # --------------------------------------------------------------------------
 
 def _index_answers(answers: "Sequence[Answer]") -> "dict[tuple[str, str | None], Answer]":
-    from .plan import PlanError
 
     out: "dict[tuple[str, str | None], Answer]" = {}
     for a in answers:
@@ -926,7 +893,6 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
     Q1 comes first and alone: until every role is known, the other questions may
     still change. ``LayoutError`` when no answer could help.
     """
-    from .plan import PLAN_VERSION, ExpectedFile, Plan, PlanChannel, PlanError
 
     given = _index_answers(answers)
     if not any(h.error is None for h in layout.files):

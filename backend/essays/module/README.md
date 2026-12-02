@@ -767,6 +767,8 @@ mt_pipeline/                # measurement layer
                             #   as one order-free layout and its questions — the
                             #   only copy of the rules
   plan.py                   #   what every channel is used for and who decided it
+  answers.py                #   the answers to the layout's questions (Answer,
+                            #   who gave it); shared by layout.py and plan.py
   nd2_io.py                 #   read each ND2 once, iterate positions with one
                             #   readout per measured channel, and measure the two
                             #   per-position diagnostics (IRM↔channel offset,
