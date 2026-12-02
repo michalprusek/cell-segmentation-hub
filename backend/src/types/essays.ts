@@ -1,10 +1,12 @@
 /**
  * Automated Essays wire types, shared with the frontend.
  *
- * NOTICE_CODES and ESSAYS_MAX_FILES are written out again in src/types/essays.ts;
- * scripts/verify-shared-types.cjs fails when the two copies differ, and
- * backend/essays/module/tests/test_notice_parity.py compares both with the
- * worker's own list (backend/essays/module/mt_pipeline/notices.py).
+ * NOTICE_CODES, WELL_REASONS_ASKED and ESSAYS_MAX_FILES are written out again
+ * in src/types/essays.ts, and scripts/verify-shared-types.cjs fails when the
+ * two copies differ. backend/essays/module/tests/test_notice_parity.py
+ * compares the notice codes of both files, and this file's
+ * WELL_REASONS_ASKED, with the worker's own lists
+ * (backend/essays/module/mt_pipeline/notices.py).
  */
 
 export const NOTICE_CODES = [
@@ -28,7 +30,9 @@ export type NoticeCode = (typeof NOTICE_CODES)[number];
  * Why a whole well was not measured (`wellsNotMeasured` param `reason`) when
  * it was a question nobody could answer yet. Such a well keeps the run's
  * input; WELL_REASONS_ASKED in notices.py is the worker's copy, and
- * test_notice_parity.py compares the two.
+ * test_notice_parity.py compares the two. src/types/essays.ts is the card's
+ * copy, which says the raw files stay on these wells' line;
+ * scripts/verify-shared-types.cjs compares it with this one.
  */
 export const WELL_REASONS_ASKED = ['recordedTwice', 'missingPart'] as const;
 

@@ -3299,6 +3299,8 @@ export default {
       mainChannel:
         'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
       wellsNotMeasured: 'Non mesuré, {{reason}} : {{wells}}.',
+      wellsNotMeasuredKept:
+        'Non mesuré, {{reason}} : {{wells}}. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',

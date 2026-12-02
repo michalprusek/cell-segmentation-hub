@@ -247,14 +247,17 @@ describe('essayErrorText', () => {
 });
 
 describe('EssayNotices: wells a run could not measure', () => {
+  // A well left for a question (recorded twice, without a part) keeps the
+  // run's raw files, as an unmeasured channel does, so its line says so; a
+  // well whose files could not be used keeps nothing and says nothing of it.
   it.each([
     [
       { reason: 'recordedTwice', n: 2, wells: 'D05, D06' },
-      'Not measured, recorded twice and nobody chose which recording counts: D05, D06.',
+      'Not measured, recorded twice and nobody chose which recording counts: D05, D06. The raw files stay until you delete the run.',
     ],
     [
       { reason: 'missingPart', n: 1, wells: 'E05', channels: '488 InSol' },
-      'Not measured, without 488 InSol, which the other wells have: E05.',
+      'Not measured, without 488 InSol, which the other wells have: E05. The raw files stay until you delete the run.',
     ],
     [
       { reason: 'filesDoNotFit', n: 1, wells: 'F07' },
@@ -280,10 +283,24 @@ describe('EssayNotices: wells a run could not measure', () => {
       />
     );
     const li = screen.getByTestId('essay-job-notice');
-    expect(li).toHaveTextContent(text);
+    expect(li.textContent).toBe(text);
     expect(li).toHaveAttribute('data-level', 'warn');
     expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
   });
+
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
+    '%s: the line of a well left for a question ends as the unmeasured line does',
+    async lang => {
+      const n = (await import(`@/translations/${lang}.ts`)).default
+        .automatedEssays.notice as Record<string, string>;
+      const stop = lang === 'zh' ? '。' : '. ';
+      const kept = n.unmeasured.slice(n.unmeasured.indexOf(stop) + stop.length);
+      expect(kept).not.toBe('');
+      expect(n.wellsNotMeasuredKept).toBe(
+        n.wellsNotMeasured + (lang === 'zh' ? '' : ' ') + kept
+      );
+    }
+  );
 });
 
 describe('EssayNotices: a count of one reads right in every language', () => {

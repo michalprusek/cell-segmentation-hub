@@ -1,8 +1,9 @@
 /**
- * Run notice codes and the upload file limit. Written out again in
- * backend/src/types/essays.ts; scripts/verify-shared-types.cjs fails when the
- * two copies differ, and backend/essays/module/tests/test_notice_parity.py
- * compares both with the worker's list in mt_pipeline/notices.py.
+ * Run notice codes, the reasons a well left unmeasured keeps the input, and
+ * the upload file limit. Written out again in backend/src/types/essays.ts;
+ * scripts/verify-shared-types.cjs fails when the two copies differ, and
+ * backend/essays/module/tests/test_notice_parity.py compares the notice codes
+ * of both with the worker's list in mt_pipeline/notices.py.
  */
 export const NOTICE_CODES = [
   'unmeasured',
@@ -20,6 +21,15 @@ export const NOTICE_CODES = [
 ] as const;
 
 export type NoticeCode = (typeof NOTICE_CODES)[number];
+
+/**
+ * The `wellsNotMeasured` reasons that keep the run's input: a question nobody
+ * could answer yet, which only the raw files can measure once it is. The card
+ * says so on their line. Written out again in backend/src/types/essays.ts,
+ * where the sweep's second guard reads it; scripts/verify-shared-types.cjs
+ * compares the two copies.
+ */
+export const WELL_REASONS_ASKED = ['recordedTwice', 'missingPart'] as const;
 
 /** One thing a run wants the user to know, as the worker printed it. */
 export interface Notice {

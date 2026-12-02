@@ -3307,6 +3307,8 @@ export default {
       mainChannel:
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
       wellsNotMeasured: 'Nicht gemessen, {{reason}}: {{wells}}.',
+      wellsNotMeasuredKept:
+        'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',

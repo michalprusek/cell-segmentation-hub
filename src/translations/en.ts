@@ -3298,6 +3298,8 @@ export default {
       mainChannel:
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
       wellsNotMeasured: 'Not measured, {{reason}}: {{wells}}.',
+      wellsNotMeasuredKept:
+        'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',

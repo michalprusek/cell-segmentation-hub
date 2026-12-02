@@ -3243,6 +3243,8 @@ export default {
       mainChannel:
         'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
       wellsNotMeasured: 'Neměřeno, {{reason}}: {{wells}}.',
+      wellsNotMeasuredKept:
+        'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
     },
     noticeRule: {
       lowestWavelength: 'nejnižší vlnová délka, bez dotazu',

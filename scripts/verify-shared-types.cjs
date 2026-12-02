@@ -89,6 +89,17 @@ const SHARED_CONSTS = [
     backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
   },
   {
+    // The reasons a well left unmeasured keeps the run's input. The backend
+    // keeps the input by this list (its second guard, beside KEEP_INPUT.json)
+    // and the card says the raw files stay by the same one, so a reason on one
+    // side only is an input kept without a word, or a promise the sweep
+    // breaks. The Python copy (notices.py) is compared with the backend file
+    // by backend/essays/module/tests/test_notice_parity.py.
+    name: 'WELL_REASONS_ASKED',
+    frontend: path.join(ROOT, 'src', 'types', 'essays.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
+  },
+  {
     // The upload refuses more files than this, and the page checks the same
     // number before it starts sending, so the user is told before the upload
     // rather than after it.

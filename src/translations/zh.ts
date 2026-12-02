@@ -3076,6 +3076,8 @@ export default {
       mainChannel:
         'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
       wellsNotMeasured: '未测量（{{reason}}）：{{wells}}。',
+      wellsNotMeasuredKept:
+        '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
     },
     noticeRule: {
       lowestWavelength: '最低波长，未经询问自动选择',
