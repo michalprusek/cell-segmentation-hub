@@ -245,12 +245,12 @@ const flushImmediate = () => new Promise(resolve => setImmediate(resolve));
 async function rawRequest(
   method: string,
   path: string,
-  payload: unknown
+  payload?: unknown
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
-  const data = JSON.stringify(payload);
+  const data = payload === undefined ? '' : JSON.stringify(payload);
   try {
     return await new Promise((resolve, reject) => {
       const req = http.request(
@@ -367,8 +367,11 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     );
   });
 
+  // Every route with a channel in its path checks it before anything else:
+  // the declared-channel check later on lets any name through on a video
+  // that declares no channels.
   it.each(['..', 'toString'])(
-    'channel %s in a render body and in a set path',
+    'channel %s in a render body and in each set path',
     async channel => {
       await expect400(
         await request(app).post(renderUrl()).send({ channel, mode: 'image' }),
@@ -376,6 +379,16 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
       );
       await expect400(
         await rawRequest('PUT', setUrl(channel), saveBody()),
+        'channel'
+      );
+      await expect400(
+        await rawRequest('DELETE', `${setUrl(channel)}?expectedVersion=1`),
+        'channel'
+      );
+      await expect400(
+        await rawRequest('POST', `${setUrl(channel)}/accept`, {
+          expectedVersion: 1,
+        }),
         'channel'
       );
     }
