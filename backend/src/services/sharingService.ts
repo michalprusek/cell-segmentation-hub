@@ -555,126 +555,140 @@ export async function revokeShare(
 }
 
 /**
- * Check if user has access to a project (owner or shared with)
+ * Whether the user may use the project: its owner, or a user it is shared
+ * with by an accepted share (by user id or by e-mail). A database failure is
+ * thrown, so a caller can answer it as the server error it is; use this one
+ * where telling the owner "access denied" during an outage would mislead.
  */
-export async function hasProjectAccess(
+export async function getProjectAccess(
   projectId: string,
   userId: string
 ): Promise<{ hasAccess: boolean; isOwner: boolean; shareId?: string }> {
-  try {
-    logger.debug('hasProjectAccess called', 'SharingService', {
-      projectId,
+  logger.debug('Project access check', 'SharingService', {
+    projectId,
+    userId,
+  });
+
+  // Check if user is the owner. `select` matters here: this runs on
+  // effectively every authorized request and the row is only used as a
+  // boolean, so there is no reason to pull title, description and the rest
+  // of the metadata across the wire.
+  const project = await prisma.project.findFirst({
+    where: {
+      id: projectId,
       userId,
-    });
+    },
+    select: { id: true },
+  });
 
-    // Check if user is the owner. `select` matters here: this runs on
-    // effectively every authorized request and the row is only used as a
-    // boolean, so there is no reason to pull title, description and the rest
-    // of the metadata across the wire.
-    const project = await prisma.project.findFirst({
-      where: {
-        id: projectId,
-        userId,
-      },
-      select: { id: true },
-    });
+  logger.debug('Owner check result', 'SharingService', {
+    projectId,
+    userId,
+    isOwner: !!project,
+  });
 
-    logger.debug('Owner check result', 'SharingService', {
-      projectId,
-      userId,
-      isOwner: !!project,
-    });
-
-    if (project) {
-      logger.debug(
-        'User is project owner - granting access',
-        'SharingService',
-        {
-          projectId,
-          userId,
-        }
-      );
-      return { hasAccess: true, isOwner: true };
-    }
-
-    // Check if project is shared with user. `select` matters: only `email` is
-    // read below, and this runs on effectively every authorized request, so
-    // the default would ship the whole User row -- passwordHash included --
-    // across the wire each time.
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true },
-    });
-    logger.debug('User lookup result', 'SharingService', {
-      projectId,
-      userId,
-      foundUser: !!user,
-    });
-
-    if (!user) {
-      logger.debug('User not found in database', 'SharingService', {
-        projectId,
-        userId,
-      });
-      return { hasAccess: false, isOwner: false };
-    }
-
-    // Check direct shares first
-    logger.debug('Checking for project shares', 'SharingService', {
-      projectId,
-      userId,
-      userEmail: user.email,
-    });
-
-    const share = await prisma.projectShare.findFirst({
-      where: {
-        projectId,
-        status: 'accepted',
-        OR: [{ sharedWithId: userId }, { email: user.email }],
-      },
-    });
-
-    logger.debug('Share lookup result', 'SharingService', {
-      projectId,
-      userId,
-      foundShare: !!share,
-      shareId: share?.id,
-    });
-
-    if (share) {
-      logger.debug('Found accepted share - granting access', 'SharingService', {
-        projectId,
-        userId,
-        shareId: share.id,
-      });
-      return { hasAccess: true, isOwner: false, shareId: share.id };
-    }
-
-    // Diagnostic only: the sole consumer is `totalShares` in the debug line
-    // below, and this runs on the access-denied path of every request. `count`
-    // gives the identical number without materialising every share row.
-    const totalShares = await prisma.projectShare.count({
-      where: {
-        projectId,
-      },
-    });
-
-    logger.debug('All shares for this project', 'SharingService', {
-      projectId,
-      totalShares,
-    });
-
-    // No need for separate ShareLink check - all accepted shares are already checked above
+  if (project) {
     logger.debug(
-      'No access granted - no ownership or accepted shares found',
+      'User is project owner - granting access',
       'SharingService',
       {
         projectId,
         userId,
       }
     );
+    return { hasAccess: true, isOwner: true };
+  }
 
+  // Check if project is shared with user. `select` matters: only `email` is
+  // read below, and this runs on effectively every authorized request, so
+  // the default would ship the whole User row -- passwordHash included --
+  // across the wire each time.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true },
+  });
+  logger.debug('User lookup result', 'SharingService', {
+    projectId,
+    userId,
+    foundUser: !!user,
+  });
+
+  if (!user) {
+    logger.debug('User not found in database', 'SharingService', {
+      projectId,
+      userId,
+    });
     return { hasAccess: false, isOwner: false };
+  }
+
+  // Check direct shares first
+  logger.debug('Checking for project shares', 'SharingService', {
+    projectId,
+    userId,
+    userEmail: user.email,
+  });
+
+  const share = await prisma.projectShare.findFirst({
+    where: {
+      projectId,
+      status: 'accepted',
+      OR: [{ sharedWithId: userId }, { email: user.email }],
+    },
+  });
+
+  logger.debug('Share lookup result', 'SharingService', {
+    projectId,
+    userId,
+    foundShare: !!share,
+    shareId: share?.id,
+  });
+
+  if (share) {
+    logger.debug('Found accepted share - granting access', 'SharingService', {
+      projectId,
+      userId,
+      shareId: share.id,
+    });
+    return { hasAccess: true, isOwner: false, shareId: share.id };
+  }
+
+  // Diagnostic only: the sole consumer is `totalShares` in the debug line
+  // below, and this runs on the access-denied path of every request. `count`
+  // gives the identical number without materialising every share row.
+  const totalShares = await prisma.projectShare.count({
+    where: {
+      projectId,
+    },
+  });
+
+  logger.debug('All shares for this project', 'SharingService', {
+    projectId,
+    totalShares,
+  });
+
+  // No need for separate ShareLink check - all accepted shares are already checked above
+  logger.debug(
+    'No access granted - no ownership or accepted shares found',
+    'SharingService',
+    {
+      projectId,
+      userId,
+    }
+  );
+
+  return { hasAccess: false, isOwner: false };
+}
+
+/**
+ * Check if user has access to a project (owner or shared with). A database
+ * failure is logged and answered as no access; see getProjectAccess.
+ */
+export async function hasProjectAccess(
+  projectId: string,
+  userId: string
+): Promise<{ hasAccess: boolean; isOwner: boolean; shareId?: string }> {
+  try {
+    return await getProjectAccess(projectId, userId);
   } catch (error) {
     logger.error(
       'Exception in hasProjectAccess:',

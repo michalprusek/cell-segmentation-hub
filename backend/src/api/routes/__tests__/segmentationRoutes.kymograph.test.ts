@@ -183,6 +183,17 @@ describe('POST /api/segmentation/kymograph', () => {
     }
   );
 
+  it('an access check that fails is a 500 with its message, not a 403', async () => {
+    access.mockRejectedValue(new Error('connection lost'));
+    const res = await request(app).post(URL).send(BODY).expect(500);
+    expect(res.body).toMatchObject({
+      success: false,
+      code: 'GENERIC_ERROR',
+      error: 'connection lost',
+    });
+    expect(build).not.toHaveBeenCalled();
+  });
+
   it.each(['track_a', null])(
     'builds with the request and the abort signal, and answers the whole result (trackId %s)',
     async trackId => {

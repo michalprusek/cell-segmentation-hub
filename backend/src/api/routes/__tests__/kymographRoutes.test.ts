@@ -550,6 +550,27 @@ describe('access', () => {
     }
   );
 
+  it('an access check that fails is a 500 with its message, not a 403', async () => {
+    const failure = new Error('connection lost');
+    projectAccess.mockRejectedValue(failure);
+    containerAccess.mockRejectedValue(failure);
+    setAccess.mockRejectedValue(failure);
+    for (const res of [
+      await request(app).get(`${base}/projects/${P}/videos`),
+      await request(app).get(tracksUrl()),
+      await request(app).delete(`${setByIdUrl()}?expectedVersion=2`),
+    ]) {
+      expect(res.status).toBe(500);
+      expect(res.body).toMatchObject({
+        success: false,
+        error: 'connection lost',
+      });
+    }
+    for (const fn of [videos, tracks, removeById]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+
   const underContainer: Array<[string, () => request.Test]> = [
     ['GET tracks', () => request(app).get(tracksUrl())],
     [

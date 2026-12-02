@@ -13,10 +13,10 @@ vi.mock('../../../db/prismaClient', () => ({
 vi.mock('../../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('../../sharingService', () => ({ hasProjectAccess: vi.fn() }));
+vi.mock('../../sharingService', () => ({ getProjectAccess: vi.fn() }));
 vi.mock('../trajectorySetStore', () => ({ getSetById: vi.fn() }));
 
-import { hasProjectAccess } from '../../sharingService';
+import { getProjectAccess } from '../../sharingService';
 import { getSetById, type KymoSetRecord } from '../trajectorySetStore';
 import {
   checkContainerAccess,
@@ -42,7 +42,7 @@ function containerRow(overrides: Record<string, unknown> = {}) {
 
 const SET = { id: 's1', projectId: 'p9', containerId: 'c1' } as KymoSetRecord;
 
-const access = vi.mocked(hasProjectAccess);
+const access = vi.mocked(getProjectAccess);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -139,7 +139,7 @@ describe('checkProjectAccess', () => {
     expect(access).not.toHaveBeenCalled();
   });
 
-  it('missing project -> 404 BEFORE hasProjectAccess is asked (it cannot tell missing from forbidden)', async () => {
+  it('missing project -> 404 BEFORE the access predicate is asked (it cannot tell missing from forbidden)', async () => {
     db.projectFindUnique.mockResolvedValueOnce(null);
     access.mockResolvedValue({ hasAccess: false, isOwner: false });
 

@@ -1,13 +1,15 @@
 /**
  * Who may read and write a project's kymographs: its owner and every user it
- * is shared with by an accepted share. That is `hasProjectAccess`, the same
- * predicate the `/segmentation/kymograph` route checks inline. There is no
- * project-type gate here, as there is none on that route: the frontend offers
- * kymographs on microtubule projects only.
+ * is shared with by an accepted share, the predicate of `hasProjectAccess`.
+ * There is no project-type gate here: the frontend offers kymographs on
+ * microtubule projects only.
  *
  * Every check answers a status for the route to send: 401 without a user,
  * 404 when the thing is missing, 403 when the user has no access to its
- * project. The row comes back only with a 200.
+ * project. The row comes back only with a 200. A database failure is thrown
+ * (the routes answer 500), which is why the predicate is asked through
+ * `getProjectAccess`: `hasProjectAccess` answers a failure as no access, and
+ * the owner would be told 403.
  */
 import { prisma } from '../../db/prismaClient';
 import * as SharingService from '../sharingService';
@@ -49,7 +51,7 @@ export async function checkContainerAccess(
   if (!row || !row.isVideoContainer) {
     return { status: 404, container: null };
   }
-  const { hasAccess } = await SharingService.hasProjectAccess(
+  const { hasAccess } = await SharingService.getProjectAccess(
     row.projectId,
     userId
   );
@@ -77,7 +79,7 @@ export async function checkProjectAccess(
   if (!userId) {
     return 401;
   }
-  // hasProjectAccess answers "no" for a project that does not exist as well,
+  // The predicate answers "no" for a project that does not exist as well,
   // so existence is asked first: a missing project is 404, not 403.
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -86,7 +88,7 @@ export async function checkProjectAccess(
   if (!project) {
     return 404;
   }
-  const { hasAccess } = await SharingService.hasProjectAccess(
+  const { hasAccess } = await SharingService.getProjectAccess(
     projectId,
     userId
   );
