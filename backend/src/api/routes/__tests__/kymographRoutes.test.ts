@@ -389,6 +389,9 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     [{ lineReduce: 'median' }, 'lineReduce'],
     [{ minIntensityMinusBg: -1 }, 'minIntensityMinusBg'],
     [{ includeImage: 'false' }, 'includeImage'],
+    // The render reads `includeCsv === true`: a string would silently mean
+    // no CSV.
+    [{ includeCsv: 'true' }, 'includeCsv'],
     [{ mode: 'image', trajectories: TRAJECTORIES }, 'trajectories'],
     [{ mode: 'measure' }, 'trajectories'],
   ])('render %j', async (over, field) => {
@@ -415,6 +418,17 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
   it('DELETE without ?expectedVersion', async () => {
     await expect400(await request(app).delete(setUrl()), 'expectedVersion');
     await expect400(await request(app).delete(setByIdUrl()), 'expectedVersion');
+  });
+
+  it.each(['0', '-1'])('DELETE with ?expectedVersion=%s', async version => {
+    await expect400(
+      await request(app).delete(`${setUrl()}?expectedVersion=${version}`),
+      'expectedVersion'
+    );
+    await expect400(
+      await request(app).delete(`${setByIdUrl()}?expectedVersion=${version}`),
+      'expectedVersion'
+    );
   });
 
   it('accept and attach without a positive integer expectedVersion', async () => {
@@ -446,7 +460,15 @@ describe('expectedGeometryHash on PUT', () => {
   });
 
   it('refuses anything but 40 lowercase hex', async () => {
-    for (const value of ['G'.repeat(40), 'A'.repeat(40), 'a'.repeat(39), 7]) {
+    // An update does not compare the hash, so an over-long one would pass
+    // without any other error.
+    for (const value of [
+      'G'.repeat(40),
+      'A'.repeat(40),
+      'a'.repeat(39),
+      'a'.repeat(41),
+      7,
+    ]) {
       const res = await request(app)
         .put(setUrl())
         .send(saveBody({ expectedGeometryHash: value }))
