@@ -494,6 +494,15 @@ class Position:
     irm_file: str = ""
     tirf_file: str = ""
     solution_file: str = ""
+    #: Recorded names of the channels read as TIRF and as solution, so a row
+    #: says which channel it measured. Replaced by per-readout records when
+    #: every measure channel gets its own readout.
+    tirf_channel: str = ""
+    solution_channel: str = ""
+    #: Channels the well's files recorded that no role read, in file order.
+    #: Without this a second fluorescence channel in the TIRF file vanished
+    #: without a trace. Goes away with the two fields above.
+    unread_channels: "tuple[str, ...]" = ()
 
     @property
     def tirf_frames(self) -> np.ndarray:
@@ -816,7 +825,13 @@ def iter_positions(source: "Path | WellSource", *, irm_match=("irm",),
 
         irm_name, irm_f, ci_irm, irm_channel = locate(irm_match)
         tirf_name, tirf_f, ci_tirf, tirf_channel = locate(tirf_match)
-        sol_name, sol_f, ci_sol, _sol_channel = locate(solution_match)
+        sol_name, sol_f, ci_sol, sol_channel = locate(solution_match)
+        # Every recorded channel no role took. Keyed by (file, index), not by
+        # name, so a channel counts as read only in the file it was read from;
+        # each name is listed once.
+        read = {(irm_name, ci_irm), (tirf_name, ci_tirf), (sol_name, ci_sol)}
+        unread = tuple(dict.fromkeys(n for (name, _f), names in zip(opened, channel_names)
+                                     for i, n in enumerate(names) if (name, i) not in read))
         if irm_f is tirf_f and ci_irm == ci_tirf:
             # Segmenting and measuring the same channel is exactly the defect
             # this signature exists to prevent. It stays legal (someone may
@@ -902,6 +917,9 @@ def iter_positions(source: "Path | WellSource", *, irm_match=("irm",),
                 irm_file=irm_name,
                 tirf_file=tirf_name,
                 solution_file=sol_name,
+                tirf_channel=tirf_channel,
+                solution_channel=sol_channel,
+                unread_channels=unread,
             )
 
 

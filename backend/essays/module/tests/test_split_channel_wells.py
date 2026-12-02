@@ -354,6 +354,27 @@ def test_a_bare_path_still_reads_a_single_file_well(folder):
     assert positions[0].irm_file == positions[0].tirf_file == path.name
 
 
+def _incident_well(folder, well="D04", seq=0, tirf_order=("TIRF 488", "TIRF 640")):
+    """The lost run's layout: IRM | TIRF 488 + TIRF 640 in ONE file | 488 InSol."""
+    return [folder.add(f"Well{well}_ChannelIRM_Seq{seq:04d}.nd2", FakeND2([IRM], base=1000)),
+            folder.add(f"Well{well}_ChannelTIRF_488_TIRF_640_Seq{seq + 1:04d}.nd2",
+                       FakeND2(list(tirf_order), base=2000, frames=5)),
+            folder.add(f"Well{well}_Channel488_InSol_Seq{seq + 2:04d}.nd2", FakeND2([SOL], base=3000))]
+
+
+def test_a_channel_no_role_reads_is_named_not_dropped(folder):
+    (well,) = group_wells(_incident_well(folder))
+    positions = list(iter_positions(well))
+    assert [p.unread_channels for p in positions] == [("TIRF 640",)] * 4
+    assert {(p.tirf_channel, p.solution_channel) for p in positions} == {("TIRF 488", "488 InSol")}
+    assert int(positions[1].tirf.flat[0]) == _value(2000, 1)      # channel 0 of the file, not 640 (12 000 + …)
+
+
+def test_a_complete_one_file_well_has_nothing_unread(folder):
+    path = folder.add("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", FakeND2([IRM, SOL, TIRF], base=1000, positions=3))
+    assert {p.unread_channels for p in iter_positions(path)} == {()}
+
+
 def test_files_with_different_position_counts_are_refused(folder):
     (well,) = group_wells(_split_well(folder, tirf={"positions": 3}))
 
