@@ -265,8 +265,8 @@ def test_exit_3_without_a_readable_question_shows_the_output(worker):
     """Exit 3 promises questions; when none could be read the card would say nothing at all,
     so the output that explains it becomes the error."""
     st = worker.run(["[question] {not json", '[question] {"q":"Q1","params":5}', NOTICE_LAYOUT_REFUSED], 3)
-    assert (st["state"], st["questions"], st["keepInput"]) == ("failed", [], True)
     assert "exited with code 3" in st["error"] and st["error"].count("[warn] unreadable question") == 2
+    assert (st["state"], st["questions"], st["keepInput"]) == ("failed", [], True)
 
 
 def test_a_crash_after_a_question_still_keeps_the_input(worker):
@@ -290,7 +290,7 @@ def test_a_channel_name_never_counts_as_progress(worker):
     """Tagged lines are taken before the progress patterns, which search anywhere in a line."""
     odd = [{"channel": "[info] 9 well file [ok] (1/1) A: 7 MT", "key": "X", "main": True}]
     st = worker.run([json_line("readouts", {"readouts": odd}), DONE], 0)
-    assert (st["readouts"], st["wellsTotal"], st["positionsDone"], st["mtCount"]) == (odd, 0, 0, 0)
+    assert (st["wellsTotal"], st["positionsDone"], st["mtCount"]) == (0, 0, 0) and st["readouts"] == odd
 
 
 def test_a_malformed_readouts_line_is_a_warning_not_a_crash(worker, capsys):
