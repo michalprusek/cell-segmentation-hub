@@ -11,17 +11,25 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/exports';
 import { useLanguage } from '@/contexts/useLanguage';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useKymographPreviewUpdates } from '@/hooks/useKymographPreviewUpdates';
 import { downloadBlob } from '@/lib/downloadUtils';
 import {
+  acceptKymographSet,
+  applyKymographPreviewUpdate,
+  attachKymographSet,
   DEFAULT_INTENSITY_WIDTH,
+  deleteKymographSet,
+  deleteKymographSetById,
   getKymographTracks,
   invalidateKymographSet,
   kymographEditorUrl,
   kymographKeys,
   KymographSetConflictError,
+  requestKymographPreviews,
   saveKymographSet,
 } from '@/lib/kymographApi';
 import { defaultKymographChannel } from '@/lib/kymographGeometry';
@@ -35,6 +43,7 @@ import {
   KYMO_ERROR_CODES,
   KYMO_LIMITS,
   type KymoChannelDto,
+  type KymoRenderResponse,
   type KymoSetDto,
   type KymoTrackSummary,
   type KymoTrajectory,
@@ -102,6 +111,16 @@ interface Conflict {
 
 const fileSafe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_');
 
+/** What the metrics table says about how a set of trajectories was found. */
+const noticesOf = (r: KymoRenderResponse): KymoResultNotices => ({
+  origin: r.trajectoriesOrigin,
+  filteredTrackCount: r.filteredTrackCount,
+  filteredDimTrackCount: r.filteredDimTrackCount,
+  unmeasuredTrackCount: r.unmeasuredTrackCount,
+  velocityError: r.velocityError,
+  minIntensity: r.detection?.minIntensityMinusBg ?? 0,
+});
+
 /**
  * The kymograph editor: one microtubule (MT) of a video at a time, its
  * trajectories editable and saved per (MT, channel).
@@ -135,6 +154,7 @@ export default function KymographEditor() {
     finishDraft,
     cancelDraft,
     setMergeFrom,
+    replaceAll,
   } = editor;
 
   const trackParam = params.get('track');
@@ -299,6 +319,12 @@ export default function KymographEditor() {
   const isDirty = editor.isDirty && isLoaded;
   // Unsaved edits OR a trajectory being drawn.
   const hasUnsavedWork = isDirty || editor.state.draft.length > 0;
+  // For the checks after an await: what was begun while a request was on its
+  // way is never reloaded away.
+  const hasUnsavedWorkRef = useRef(hasUnsavedWork);
+  useLayoutEffect(() => {
+    hasUnsavedWorkRef.current = hasUnsavedWork;
+  });
 
   // ---- Leaving: in-app ways out and the browser's Back ----
   const guardRef = useRef<ReturnType<typeof useUnsavedGuard> | null>(null);
@@ -559,14 +585,7 @@ export default function KymographEditor() {
       geometryHash: loadable.geometryHash,
     });
     setCurrentSet(loadable.set);
-    setNotices({
-      origin: loadable.trajectoriesOrigin,
-      filteredTrackCount: loadable.filteredTrackCount,
-      filteredDimTrackCount: loadable.filteredDimTrackCount,
-      unmeasuredTrackCount: loadable.unmeasuredTrackCount,
-      velocityError: loadable.velocityError,
-      minIntensity: loadable.detection?.minIntensityMinusBg ?? 0,
-    });
+    setNotices(noticesOf(loadable));
     // A reload the conflict dialog asked for has landed.
     setIsConflictReloading(false);
     setConflict(null);
@@ -609,6 +628,13 @@ export default function KymographEditor() {
 
   const onConflictReload = () => {
     if (!conflict) return;
+    // The dialog of an attach that found a set does not say that edits are
+    // discarded: with unsaved work it only reads the list again.
+    if (conflict.kind === 'exists' && hasUnsavedWork) {
+      void qc.invalidateQueries({ queryKey: kymographKeys.tracks(videoId) });
+      setConflict(null);
+      return;
+    }
     setConflict({
       ...conflict,
       previousNonce: conflict.previousNonce ?? reloadNonce,
@@ -625,6 +651,156 @@ export default function KymographEditor() {
     if (conflict.previousNonce !== null) setReloadNonce(conflict.previousNonce);
     setConflict(null);
   };
+
+  // ---- Review: Accept, Revert, orphaned edits ----
+  // Each is one of the page's set mutations: one at a time with the saves,
+  // and its answer reaches only the working set it was asked from. What it
+  // needs is captured before the await.
+  const setKeys = (trackId: string): SetKeys => ({
+    projectId,
+    containerId: videoId,
+    trackId,
+  });
+
+  const onAccept = () => {
+    if (!isLoaded || target?.kind !== 'track' || !channel || !currentSet) {
+      return;
+    }
+    const { trackId: acceptedTrack } = target;
+    const keys = setKeys(acceptedTrack);
+    const { version } = currentSet;
+    void mutations.run(async stillHere => {
+      try {
+        const dto = await acceptKymographSet(
+          videoId,
+          acceptedTrack,
+          channel,
+          version
+        );
+        invalidateKymographSet(qc, keys);
+        if (stillHere()) {
+          setCurrentSet(dto);
+          toast.success(String(t('kymographEditor.review.accepted')));
+        }
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  /** Back to the automatic detection. The confirm said that unsaved changes
+   *  here are discarded. */
+  const onRevert = () => {
+    if (!isLoaded || target?.kind !== 'track' || !channel || !currentSet) {
+      return;
+    }
+    const { trackId: revertedTrack } = target;
+    const keys = setKeys(revertedTrack);
+    const { version } = currentSet;
+    void mutations.run(async stillHere => {
+      try {
+        await deleteKymographSet(videoId, revertedTrack, channel, version);
+        invalidateKymographSet(qc, keys);
+        if (stillHere()) {
+          setCurrentSet(null);
+          reloadAgain();
+        }
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  /** An orphan goes to the microtubule that is open. */
+  const onAttachOrphan = (orphan: KymoSetDto) => {
+    if (target?.kind !== 'track') return;
+    const { trackId: attachedTo } = target;
+    const keys = setKeys(attachedTo);
+    void mutations.run(async stillHere => {
+      try {
+        await attachKymographSet(orphan.id, attachedTo, orphan.version);
+        invalidateKymographSet(qc, keys);
+        // The attached set is loaded by reading the working set again, unless
+        // work was begun while the attach was on its way: that is never
+        // reloaded away. Its save is then a create, which the server refuses
+        // now that a set exists, and the reload dialog asks.
+        if (stillHere() && !hasUnsavedWorkRef.current) reloadAgain();
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  const onDeleteOrphan = (orphan: KymoSetDto) => {
+    const keys = setKeys(orphan.trackId);
+    void mutations.run(async stillHere => {
+      try {
+        await deleteKymographSetById(orphan.id, orphan.version);
+        invalidateKymographSet(qc, keys);
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  // ---- Re-detect ----
+  // No set mutation: nothing is stored until Save. It is the only place where
+  // Min. intensity applies. Its answer belongs to the working set it was
+  // asked for, so another one, or leaving the page, aborts it.
+  const redetectRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      redetectRef.current?.abort();
+      redetectRef.current = null;
+    },
+    [token]
+  );
+  const { redetect } = render;
+  const onRedetect = () => {
+    redetectRef.current?.abort();
+    const controller = new AbortController();
+    redetectRef.current = controller;
+    redetect(controller.signal).then(
+      res => {
+        if (controller.signal.aborted) return;
+        redetectRef.current = null;
+        replaceAll({
+          trajectories: res.trajectories.map(({ id, source, points }) => ({
+            id,
+            source,
+            points,
+          })),
+          detection: res.detection,
+        });
+        setNotices(noticesOf(res));
+      },
+      error => {
+        if (controller.signal.aborted) return;
+        redetectRef.current = null;
+        logger.error('Kymograph re-detection failed', error);
+        toast.error(String(t('editor.kymograph.velocityFailed')));
+      }
+    );
+  };
+
+  // ---- Previews ----
+  useKymographPreviewUpdates(projectId, update =>
+    applyKymographPreviewUpdate(qc, update)
+  );
+  // Asked for once per video and channel per visit: the server renders what
+  // is missing in the background, and the socket brings each one as it is
+  // done.
+  const previewsAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (channel === null) return;
+    if (!list.some(tr => !tr.previews[channel]?.ready)) return;
+    const key = `${videoId}:${channel}`;
+    if (previewsAsked.current.has(key)) return;
+    previewsAsked.current.add(key);
+    requestKymographPreviews(videoId, channel).catch(error => {
+      logger.debug('Kymograph previews could not be requested', error);
+    });
+  }, [list, channel, videoId]);
 
   // ---- Refusals of an edit ----
   const refusal = editor.state.lastRefusal;
@@ -778,6 +954,8 @@ export default function KymographEditor() {
         ? 'dirty'
         : 'saved';
   const readOnly = isTransient;
+  // The microtubule changed in the video since its set was saved.
+  const needsReview = isLoaded && currentSet?.status === 'needs_review';
 
   const imageError = render.image.error;
   const viewerStatus: 'loading' | 'error' | 'ready' = imageError
@@ -875,12 +1053,10 @@ export default function KymographEditor() {
         saveState={saveState}
         canSave={!readOnly && isDirty}
         onSave={() => void mutations.requestSave()}
-        // Reverting and re-detecting are offered once the page can carry them
-        // out; until then neither is shown as possible.
-        canRevert={false}
-        onRevert={() => undefined}
-        canRedetect={false}
-        onRedetect={() => undefined}
+        canRevert={isLoaded && !readOnly && currentSet !== null}
+        onRevert={onRevert}
+        canRedetect={isLoaded && target?.kind === 'track'}
+        onRedetect={onRedetect}
         onConfirmOpenChange={setHeaderConfirmOpen}
         onBackToProject={() =>
           request({
@@ -923,6 +1099,32 @@ export default function KymographEditor() {
           {t('kymographEditor.page.transientBanner')}
         </div>
       )}
+      {needsReview && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <span className="min-w-0 flex-1">
+            {t('kymographEditor.review.banner', {
+              count: currentSet?.changedFrames?.length ?? 0,
+            })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7"
+            // Accepting stores no trajectories: it would mark the saved ones
+            // as checked while different ones are on screen.
+            disabled={isDirty || mutations.busy}
+            title={
+              isDirty
+                ? String(t('kymographEditor.review.acceptDisabled'))
+                : undefined
+            }
+            onClick={onAccept}
+          >
+            {t('kymographEditor.review.accept')}
+          </Button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 lg:flex-row lg:overflow-hidden">
         <aside className="w-full shrink-0 overflow-y-auto lg:w-64">
           <KymographTrackList
@@ -935,13 +1137,12 @@ export default function KymographEditor() {
                 ? { frameIndex: transientFrame }
                 : null
             }
-            // Orphaned sets are listed once they can be attached and deleted here.
-            orphans={NO_ORPHANS}
+            orphans={tracks.data?.orphans ?? NO_ORPHANS}
             attachDisabled={hasUnsavedWork}
             busy={mutations.busy}
             onSelectTrack={id => request({ kind: 'track', trackId: id })}
-            onAttachOrphan={() => undefined}
-            onDeleteOrphan={() => undefined}
+            onAttachOrphan={onAttachOrphan}
+            onDeleteOrphan={onDeleteOrphan}
           />
         </aside>
         <main className="flex min-h-[300px] min-w-0 flex-1 flex-col">
@@ -980,12 +1181,20 @@ export default function KymographEditor() {
         onOpenChange={onConflictOpenChange}
         onReload={onConflictReload}
         isReloading={isConflictReloading}
-        title={String(t('kymographEditor.conflict.title'))}
+        title={String(
+          t(
+            conflict?.kind === 'exists'
+              ? 'kymographEditor.conflict.existsTitle'
+              : 'kymographEditor.conflict.title'
+          )
+        )}
         body={String(
           t(
-            conflict?.kind === 'geometry'
-              ? 'kymographEditor.conflict.geometryBody'
-              : 'kymographEditor.conflict.body'
+            conflict?.kind === 'exists'
+              ? 'kymographEditor.conflict.existsBody'
+              : conflict?.kind === 'geometry'
+                ? 'kymographEditor.conflict.geometryBody'
+                : 'kymographEditor.conflict.body'
           )
         )}
         reloadLabel={String(t('kymographEditor.conflict.reload'))}

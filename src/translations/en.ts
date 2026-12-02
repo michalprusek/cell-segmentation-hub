@@ -3399,6 +3399,13 @@ export default {
       pointsDropped:
         'Points on {{count}} deleted frame(s) were removed from the trajectories.',
     },
+    review: {
+      banner:
+        'Frames changed since these trajectories were saved: {{count}}. Check them, then Accept. Saving also marks them as checked.',
+      accept: 'Accept',
+      acceptDisabled: 'Save or undo your changes first',
+      accepted: 'Marked as checked',
+    },
     refusal: {
       min_vertices: 'A trajectory needs at least 2 points.',
       not_increasing: 'Each point must be later in time than the previous one.',

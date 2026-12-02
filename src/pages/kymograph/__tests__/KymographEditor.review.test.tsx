@@ -1,0 +1,797 @@
+import type { ReactNode } from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useKymographPreviewUpdates } from '@/hooks/useKymographPreviewUpdates';
+import {
+  acceptKymographSet,
+  attachKymographSet,
+  deleteKymographSet,
+  deleteKymographSetById,
+  getKymographTracks,
+  KymographSetConflictError,
+  kymographKeys,
+  renderKymographTrack,
+  requestKymographPreviews,
+  saveKymographSet,
+} from '@/lib/kymographApi';
+import type {
+  KymoRenderRequest,
+  KymoRenderResponse,
+  KymoSaveSetRequest,
+  KymoSetDto,
+  KymoTracksResponse,
+} from '@/types/kymograph';
+import KymographEditor from '../KymographEditor';
+import { KYMO_SETTINGS_DEBOUNCE_MS } from '../hooks/useNumericField';
+import {
+  A1,
+  A2,
+  autoResponse,
+  imageResponse,
+  J1,
+  J2,
+  SET,
+  SET_B,
+  savedResponse,
+  tracksResponse,
+} from '../testing/editorFixtures';
+import {
+  asksBeforeClosing,
+  enT,
+  held,
+  LocationProbe,
+  makeAppQueryClient,
+} from '../testing/kymoTestUtils';
+
+vi.mock(
+  '@/contexts/useLanguage',
+  async () =>
+    (await import('@/pages/kymograph/testing/kymoTestUtils'))
+      .useLanguageEnModule
+);
+vi.mock('@/contexts/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'u1' } }),
+}));
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock('@/lib/downloadUtils', () => ({ downloadBlob: vi.fn() }));
+vi.mock('@/lib/kymographApi', async o => ({
+  ...(await o<typeof import('@/lib/kymographApi')>()),
+  listKymographVideos: vi.fn(),
+  getKymographTracks: vi.fn(),
+  renderKymographTrack: vi.fn(),
+  renderTransientKymograph: vi.fn(),
+  saveKymographSet: vi.fn(),
+  deleteKymographSet: vi.fn(),
+  acceptKymographSet: vi.fn(),
+  attachKymographSet: vi.fn(),
+  deleteKymographSetById: vi.fn(),
+  requestKymographPreviews: vi
+    .fn()
+    .mockResolvedValue({ queued: false, missing: 0 }),
+}));
+vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
+  useKymographPreviewUpdates: vi.fn(),
+}));
+vi.mock('../components/KymographViewer', () => ({
+  KymographViewer: ({
+    children,
+    imageSrc,
+    imageAlt,
+    status,
+  }: {
+    children?: (api: {
+      scale: number;
+      toKymo(x: number, y: number): { column: number; row: number };
+    }) => ReactNode;
+    imageSrc: string | null;
+    imageAlt: string;
+    status: string;
+  }) => (
+    <div data-testid="viewer" data-status={status}>
+      {imageSrc ? <img alt={imageAlt} src={imageSrc} /> : null}
+      <svg>
+        {children?.({
+          scale: 1,
+          toKymo: (x, y) => ({ column: x, row: y }),
+        })}
+      </svg>
+    </div>
+  ),
+}));
+
+const URL_A = '/kymographs/p1/c1?track=track_A&channel=GFP';
+const URL_B = '/kymographs/p1/c1?track=track_B&channel=GFP';
+const CONFLICT_TITLE = 'Someone else changed these trajectories';
+const EXISTS_TITLE = 'This microtubule already has saved trajectories';
+const BANNER =
+  'Frames changed since these trajectories were saved: 2. Check them, then Accept. Saving also marks them as checked.';
+const PENDING =
+  'The video is still being segmented or tracked. These trajectories may return to their microtubule by themselves. They can be attached once that has finished; reload this page then.';
+const LEFT_BEHIND =
+  'The last trajectory change you made before leaving that kymograph could not be stored.';
+
+/** A's set, whose microtubule changed on frames 1 and 2 since it was saved. */
+const REVIEW: KymoSetDto = {
+  ...SET,
+  status: 'needs_review',
+  changedFrames: [1, 2],
+};
+/** What Accept answers. */
+const ACCEPTED: KymoSetDto = {
+  ...REVIEW,
+  status: 'ok',
+  changedFrames: null,
+  version: 5,
+};
+/** Saved trajectories whose microtubule the video no longer has. */
+const ORPHAN: KymoSetDto = {
+  ...SET,
+  id: 's9',
+  channel: 'GFP',
+  trackId: 'track_old',
+  status: 'orphaned',
+  version: 2,
+  trajectories: [J1],
+  seedFrameIndex: 1,
+};
+/** What attaching ORPHAN to track_A answers. */
+const ATTACHED: KymoSetDto = {
+  ...ORPHAN,
+  trackId: 'track_A',
+  status: 'needs_review',
+  changedFrames: [],
+  version: 3,
+};
+
+let qc: QueryClient;
+let user: UserEvent;
+
+function renderPage(url = URL_A) {
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="/kymographs/:projectId/:videoId"
+            element={<KymographEditor />}
+          />
+          <Route
+            path="/segmentation/:projectId/:imageId"
+            element={<div>SEG</div>}
+          />
+          <Route path="/project/:id" element={<div>PROJECT</div>} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const probe = () => screen.getByTestId('location').textContent;
+const row = (id: string) => screen.queryByTestId(`metrics-row-${id}`);
+const saveState = () => screen.getByTestId('kymo-save-state').textContent;
+const saves = () => vi.mocked(saveKymographSet).mock.calls;
+const body = (i: number): KymoSaveSetRequest => saves()[i][3];
+const renders = (mode: KymoRenderRequest['mode'], trackId?: string) =>
+  vi
+    .mocked(renderKymographTrack)
+    .mock.calls.filter(
+      c => c[2].mode === mode && (trackId === undefined || c[1] === trackId)
+    );
+const lists = () => vi.mocked(getKymographTracks).mock.calls.length;
+const trackButton = (label: string) =>
+  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
+    'button',
+    { name: new RegExp(`^${label}\\b`) }
+  );
+const acceptButton = () => screen.getByRole('button', { name: 'Accept' });
+const revertButton = () =>
+  screen.getByRole('button', { name: 'Revert to automatic' });
+const orphans = () =>
+  within(screen.getByRole('region', { name: 'Orphaned edits' }));
+const attachButton = () =>
+  orphans().getByRole('button', { name: 'Attach to T1' });
+const orphanDeleteButton = () =>
+  orphans().getByRole('button', { name: 'Delete' });
+/** Answer the open confirm with its `action` button. */
+const confirmWith = async (action: string) =>
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: action,
+    })
+  );
+const pause = (ms: number) =>
+  act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+
+/** The answers of the server unless a test says otherwise. */
+const serve = (
+  saved: (trackId: string) => KymoRenderResponse = trackId =>
+    savedResponse(trackId === 'track_B' ? SET_B : SET)
+) =>
+  vi
+    .mocked(renderKymographTrack)
+    .mockImplementation(async (_c, trackId, req) =>
+      req.mode === 'image'
+        ? imageResponse({ trackId })
+        : req.mode === 'auto'
+          ? autoResponse({ trackId })
+          : saved(trackId)
+    );
+/** track_A has no set: its kymograph shows a detection. */
+const serveAutoForA = () =>
+  serve(trackId =>
+    trackId === 'track_B' ? savedResponse(SET_B) : autoResponse()
+  );
+const serveReviewForA = () =>
+  serve(trackId => savedResponse(trackId === 'track_B' ? SET_B : REVIEW));
+const listWith = (over: Partial<KymoTracksResponse>) =>
+  vi.mocked(getKymographTracks).mockResolvedValue(tracksResponse(over));
+
+const loaded = (id = J2.id) =>
+  waitFor(() => expect(row(id)).toBeInTheDocument());
+const deleteRow = async (id: string) => {
+  fireEvent.click(screen.getByTestId(`metrics-row-${id}`));
+  await user.keyboard('{Delete}');
+  await waitFor(() => expect(row(id)).toBeNull());
+};
+const ctrlS = () => user.keyboard('{Control>}s{/Control}');
+const startDraft = async () => {
+  await user.keyboard('d');
+  fireEvent.click(screen.getByTestId('overlay-background'), {
+    clientX: 10,
+    clientY: 2,
+  });
+  await waitFor(() => expect(screen.getByTestId('draft')).toBeInTheDocument());
+};
+
+beforeEach(() => {
+  qc = makeAppQueryClient();
+  user = userEvent.setup();
+  vi.mocked(getKymographTracks).mockReset();
+  vi.mocked(getKymographTracks).mockResolvedValue(tracksResponse());
+  vi.mocked(renderKymographTrack).mockReset();
+  serve();
+  vi.mocked(saveKymographSet).mockReset();
+  vi.mocked(saveKymographSet).mockImplementation(
+    async (_c, trackId, _channel, req) => ({
+      ...(trackId === 'track_B' ? SET_B : SET),
+      version: (req.expectedVersion ?? 0) + 1,
+      trajectories: req.trajectories,
+    })
+  );
+  vi.mocked(acceptKymographSet).mockReset();
+  vi.mocked(acceptKymographSet).mockResolvedValue(ACCEPTED);
+  vi.mocked(deleteKymographSet).mockReset();
+  vi.mocked(deleteKymographSet).mockResolvedValue(undefined);
+  vi.mocked(attachKymographSet).mockReset();
+  vi.mocked(attachKymographSet).mockResolvedValue(ATTACHED);
+  vi.mocked(deleteKymographSetById).mockReset();
+  vi.mocked(deleteKymographSetById).mockResolvedValue(undefined);
+  vi.mocked(requestKymographPreviews).mockReset();
+  vi.mocked(requestKymographPreviews).mockResolvedValue({
+    queued: false,
+    missing: 0,
+  });
+});
+
+afterEach(() => {
+  qc.clear();
+});
+
+describe('KymographEditor: review', () => {
+  it('a set whose microtubule changed asks for a review, and Accept marks it as checked', async () => {
+    serveReviewForA();
+    renderPage();
+    await loaded();
+    expect(await screen.findByText(BANNER)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+    // Frames 1 and 2 are rows 1 and 2.
+    const highlighted = screen
+      .getAllByTestId('changed-frames')
+      .reduce((n, r) => n + Number(r.getAttribute('height')), 0);
+    expect(highlighted).toBe(2);
+    expect(acceptButton()).toBeEnabled();
+
+    // Not over unsaved changes.
+    await deleteRow(J2.id);
+    expect(acceptButton()).toBeDisabled();
+    expect(acceptButton()).toHaveAttribute(
+      'title',
+      'Save or undo your changes first'
+    );
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(acceptButton()).toBeEnabled());
+
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
+    expect(acceptKymographSet).toHaveBeenCalledTimes(1);
+    expect(acceptKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', 4);
+    expect(toast.success).toHaveBeenCalledWith('Marked as checked');
+    expect(screen.queryAllByTestId('changed-frames')).toHaveLength(0);
+  });
+
+  it('Revert to automatic deletes the saved set and loads the detection', async () => {
+    renderPage();
+    await loaded();
+    serveAutoForA();
+    const before = renders('saved', 'track_A').length;
+
+    fireEvent.click(revertButton());
+    expect(
+      await screen.findByText('Revert to automatic detection?')
+    ).toBeInTheDocument();
+    await confirmWith('Revert to automatic');
+    await waitFor(() =>
+      expect(deleteKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', 4)
+    );
+    await waitFor(() =>
+      expect(renders('saved', 'track_A')).toHaveLength(before + 1)
+    );
+    await loaded(A2.id);
+    expect(row(J1.id)).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Revert to automatic' })
+    ).toBeNull();
+    expect(saveState()).toBe('Saved');
+  });
+
+  it('Re-detect replaces the trajectories with a new detection, one undo away', async () => {
+    renderPage();
+    await loaded();
+    const floor = screen.getByLabelText('Min. intensity');
+    await user.clear(floor);
+    await user.type(floor, '7');
+    await pause(KYMO_SETTINGS_DEBOUNCE_MS + 100);
+
+    // A click moves the focus out of the field, so that Ctrl+Z below is a
+    // shortcut and not an edit of the field.
+    await user.click(screen.getByRole('button', { name: 'Re-detect' }));
+    await confirmWith('Re-detect');
+    await waitFor(() => expect(row(A1.id)).toBeInTheDocument());
+    expect(row(A2.id)).toBeInTheDocument();
+    expect(row(J1.id)).toBeNull();
+    expect(row(J2.id)).toBeNull();
+    expect(renders('auto', 'track_A')).toHaveLength(1);
+    expect(renders('auto', 'track_A')[0][2]).toMatchObject({
+      channel: 'GFP',
+      mode: 'auto',
+      minIntensityMinusBg: 7,
+    });
+    expect(saveState()).toBe('Unsaved changes');
+
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(row(J1.id)).toBeInTheDocument());
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(row(A1.id)).toBeNull();
+    expect(saveState()).toBe('Saved');
+  });
+
+  it('right-clicking a vertex of a 2-point trajectory says why it stays', async () => {
+    renderPage();
+    await loaded();
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    const handles = await screen.findAllByTestId('vertex-handle');
+    expect(handles).toHaveLength(2);
+    fireEvent.contextMenu(handles[0]);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'A trajectory needs at least 2 points.'
+      )
+    );
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Saved');
+  });
+});
+
+describe('KymographEditor: orphaned edits', () => {
+  it('an orphan is attached to the open MT, and deleted only after a confirm', async () => {
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    renderPage();
+    await loaded(A2.id);
+    expect(
+      screen.getByText('GFP 488 · trajectories: 1 · from frame 1')
+    ).toBeInTheDocument();
+
+    // Not over unsaved changes.
+    await deleteRow(A2.id);
+    expect(attachButton()).toBeDisabled();
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(attachButton()).toBeEnabled());
+
+    const before = lists();
+    fireEvent.click(attachButton());
+    await waitFor(() =>
+      expect(attachKymographSet).toHaveBeenCalledWith('s9', 'track_A', 2)
+    );
+    // The list is read again: the orphan is gone from it, and A has a set.
+    await waitFor(() => expect(lists()).toBe(before + 1));
+
+    const again = lists();
+    fireEvent.click(orphanDeleteButton());
+    expect(deleteKymographSetById).not.toHaveBeenCalled();
+    await confirmWith('Delete');
+    await waitFor(() =>
+      expect(deleteKymographSetById).toHaveBeenCalledWith('s9', 2)
+    );
+    await waitFor(() => expect(lists()).toBe(again + 1));
+  });
+
+  it('a trajectory being drawn counts as unsaved work', async () => {
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    renderPage();
+    await loaded(A2.id);
+    await startDraft();
+    expect(saveState()).toBe('Saved');
+    expect(attachButton()).toBeDisabled();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('draft')).toBeNull());
+    expect(attachButton()).toBeEnabled();
+  });
+
+  it('an attach does not reload away what was begun meanwhile', async () => {
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    const attach = held<KymoSetDto>();
+    vi.mocked(attachKymographSet).mockImplementationOnce(() => attach.promise);
+    renderPage();
+    await loaded(A2.id);
+    const savedBefore = renders('saved', 'track_A').length;
+    const listsBefore = lists();
+
+    fireEvent.click(attachButton());
+    await waitFor(() => expect(attachKymographSet).toHaveBeenCalledTimes(1));
+    await startDraft();
+    await act(async () => attach.resolve(ATTACHED));
+    await waitFor(() => expect(lists()).toBe(listsBefore + 1));
+    await pause(50);
+    expect(renders('saved', 'track_A')).toHaveLength(savedBefore);
+    expect(screen.getByTestId('draft')).toBeInTheDocument();
+
+    // Without the draft the same attach loads the set it attached, once.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(attachButton()).toBeEnabled());
+    fireEvent.click(attachButton());
+    await waitFor(() =>
+      expect(renders('saved', 'track_A')).toHaveLength(savedBefore + 1)
+    );
+    await pause(50);
+    expect(renders('saved', 'track_A')).toHaveLength(savedBefore + 1);
+  });
+
+  it('a set the server has not orphaned yet can wait', async () => {
+    listWith({ orphans: [{ ...ORPHAN, status: 'ok' }] });
+    serveAutoForA();
+    const view = renderPage();
+    await loaded(A2.id);
+    expect(screen.getByText(PENDING)).toBeInTheDocument();
+    // track_A has no GFP set: only the server's answer keeps it disabled.
+    expect(attachButton()).toBeDisabled();
+    view.unmount();
+
+    // The list on screen is older than the server's state.
+    listWith({ orphans: [ORPHAN] });
+    vi.mocked(attachKymographSet).mockRejectedValueOnce({
+      response: { status: 422, data: { code: 'KYMOGRAPH_SET_NOT_ORPHANED' } },
+    });
+    renderPage();
+    await loaded(A2.id);
+    expect(screen.queryByText(PENDING)).toBeNull();
+    const savedBefore = renders('saved', 'track_A').length;
+    const listsBefore = lists();
+    fireEvent.click(attachButton());
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(PENDING));
+    await waitFor(() => expect(lists()).toBe(listsBefore + 1));
+    await pause(50);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(screen.queryByText(EXISTS_TITLE)).toBeNull();
+    expect(renders('saved', 'track_A')).toHaveLength(savedBefore);
+  });
+
+  it('an attach that finds a set asks to reload, and the dialog stays until the reload has landed', async () => {
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    vi.mocked(attachKymographSet).mockRejectedValueOnce(
+      new KymographSetConflictError('KYMOGRAPH_SET_EXISTS', {
+        currentVersion: 1,
+        set: null,
+      })
+    );
+    renderPage();
+    await loaded(A2.id);
+    fireEvent.click(attachButton());
+    expect(await screen.findByText(EXISTS_TITLE)).toBeInTheDocument();
+    expect(
+      screen.getByText(enT('kymographEditor.conflict.existsBody'))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+
+    const reload = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'saved'
+          ? reload.promise
+          : req.mode === 'image'
+            ? imageResponse({ trackId })
+            : autoResponse()
+    );
+    const before = renders('saved', 'track_A').length;
+    const listsBefore = lists();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() =>
+      expect(renders('saved', 'track_A')).toHaveLength(before + 1)
+    );
+    await waitFor(() => expect(lists()).toBe(listsBefore + 1));
+    expect(screen.getByText(EXISTS_TITLE)).toBeInTheDocument();
+
+    await act(async () => reload.resolve(autoResponse()));
+    await waitFor(() => expect(screen.queryByText(EXISTS_TITLE)).toBeNull());
+    await loaded(A2.id);
+  });
+
+  it('the reload of an attach that found a set keeps an edit made meanwhile', async () => {
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    const attach = held<KymoSetDto>();
+    vi.mocked(attachKymographSet).mockImplementationOnce(() => attach.promise);
+    renderPage();
+    await loaded(A2.id);
+    fireEvent.click(attachButton());
+    await waitFor(() => expect(attachKymographSet).toHaveBeenCalledTimes(1));
+    await deleteRow(A2.id);
+    await act(async () =>
+      attach.reject(
+        new KymographSetConflictError('KYMOGRAPH_SET_EXISTS', {
+          currentVersion: 1,
+          set: null,
+        })
+      )
+    );
+    expect(await screen.findByText(EXISTS_TITLE)).toBeInTheDocument();
+
+    const savedBefore = renders('saved', 'track_A').length;
+    const listsBefore = lists();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.queryByText(EXISTS_TITLE)).toBeNull());
+    await waitFor(() => expect(lists()).toBe(listsBefore + 1));
+    await pause(50);
+    expect(renders('saved', 'track_A')).toHaveLength(savedBefore);
+    expect(row(A1.id)).toBeInTheDocument();
+    expect(row(A2.id)).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+  });
+});
+
+describe('KymographEditor: set changes that overlap', () => {
+  type Kind = 'Accept' | 'Revert' | 'Attach';
+  const start: Record<Kind, () => Promise<void>> = {
+    Accept: async () => {
+      fireEvent.click(acceptButton());
+    },
+    Revert: async () => {
+      fireEvent.click(revertButton());
+      await confirmWith('Revert to automatic');
+    },
+    Attach: async () => {
+      fireEvent.click(attachButton());
+    },
+  };
+  const request: Record<Kind, () => unknown[][]> = {
+    Accept: () => vi.mocked(acceptKymographSet).mock.calls,
+    Revert: () => vi.mocked(deleteKymographSet).mock.calls,
+    Attach: () => vi.mocked(attachKymographSet).mock.calls,
+  };
+  /** Hold every review request until the test answers it. */
+  const holdAll = () => {
+    const h = held<unknown>();
+    vi.mocked(acceptKymographSet).mockImplementation(
+      () => h.promise as Promise<KymoSetDto>
+    );
+    vi.mocked(deleteKymographSet).mockImplementation(
+      () => h.promise as Promise<void>
+    );
+    vi.mocked(attachKymographSet).mockImplementation(
+      () => h.promise as Promise<KymoSetDto>
+    );
+    return h;
+  };
+
+  it.each<Kind>(['Accept', 'Revert', 'Attach'])(
+    'an answer that comes after the MT changed is not shown on the new one: %s',
+    async kind => {
+      listWith({ orphans: [ORPHAN] });
+      serveReviewForA();
+      const answer = holdAll();
+      renderPage();
+      await loaded();
+      await start[kind]();
+      await waitFor(() => expect(request[kind]()).toHaveLength(1));
+
+      fireEvent.click(trackButton('T2')); // clean: no prompt
+      await waitFor(() => expect(probe()).toBe(URL_B));
+      await loaded(); // B's table
+      const bSaved = renders('saved', 'track_B').length;
+
+      await act(async () =>
+        answer.resolve(
+          kind === 'Revert'
+            ? undefined
+            : kind === 'Attach'
+              ? ATTACHED
+              : ACCEPTED
+        )
+      );
+      await pause(50);
+      expect(renders('saved', 'track_B')).toHaveLength(bSaved);
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(screen.queryByText(BANNER)).toBeNull();
+
+      await deleteRow(J2.id);
+      await ctrlS();
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      expect(saves()[0]).toEqual([
+        'c1',
+        'track_B',
+        'GFP',
+        expect.objectContaining({ expectedVersion: 9 }),
+      ]);
+    }
+  );
+
+  it('an accept refused after the user left is told, not asked', async () => {
+    serveReviewForA();
+    const answer = holdAll();
+    renderPage();
+    await loaded();
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
+    fireEvent.click(trackButton('T2'));
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+
+    await act(async () =>
+      answer.reject(
+        new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
+          currentVersion: 6,
+          set: null,
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(LEFT_BEHIND, expect.anything())
+    );
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+  });
+
+  it('one mutation at a time', async () => {
+    // An orphan on IRM, where track_A has no set: only `busy` can disable its
+    // Attach.
+    const list = tracksResponse({
+      orphans: [{ ...ORPHAN, id: 's8', channel: 'IRM' }],
+    });
+    list.tracks[0] = { ...list.tracks[0], sets: { GFP: REVIEW } };
+    vi.mocked(getKymographTracks).mockResolvedValue(list);
+    serveReviewForA();
+    const accept = held<KymoSetDto>();
+    vi.mocked(acceptKymographSet).mockImplementationOnce(() => accept.promise);
+    renderPage();
+    await loaded();
+    expect(acceptButton()).toBeEnabled();
+    expect(revertButton()).toBeEnabled();
+    expect(attachButton()).toBeEnabled();
+    expect(orphanDeleteButton()).toBeEnabled();
+
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptButton()).toBeDisabled());
+    expect(revertButton()).toBeDisabled();
+    expect(attachButton()).toBeDisabled();
+    expect(orphanDeleteButton()).toBeDisabled();
+
+    await deleteRow(J2.id);
+    await ctrlS(); // waits for the accept
+    await pause(50);
+    expect(saveKymographSet).not.toHaveBeenCalled();
+
+    await act(async () => accept.resolve(ACCEPTED));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(body(0)).toMatchObject({ trajectories: [J1], expectedVersion: 5 });
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(saves()).toHaveLength(1);
+    expect(acceptKymographSet).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+  });
+
+  it('closing the tab asks while a review action is on its way', async () => {
+    serveReviewForA();
+    const accept = held<KymoSetDto>();
+    vi.mocked(acceptKymographSet).mockImplementationOnce(() => accept.promise);
+    const view = renderPage();
+    await loaded();
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
+    view.unmount();
+    expect(asksBeforeClosing()).toBe(true);
+    await act(async () => accept.resolve(ACCEPTED));
+    await waitFor(() => expect(asksBeforeClosing()).toBe(false));
+  });
+});
+
+describe('KymographEditor: previews', () => {
+  it('asks once for the previews the channel is missing, and shows them as they arrive', async () => {
+    const list = tracksResponse();
+    list.tracks[1] = {
+      ...list.tracks[1],
+      previews: {
+        ...list.tracks[1].previews,
+        GFP: { url: '/previews/track_B/GFP-old.png', ready: false },
+      },
+    };
+    vi.mocked(getKymographTracks).mockResolvedValue(list);
+    renderPage();
+    await loaded();
+    await waitFor(() =>
+      expect(requestKymographPreviews).toHaveBeenCalledTimes(1)
+    );
+    expect(requestKymographPreviews).toHaveBeenCalledWith('c1', 'GFP');
+
+    // A list that changed, and still misses the preview, asks nothing more.
+    act(() => {
+      const again: KymoTracksResponse = JSON.parse(JSON.stringify(list));
+      again.tracks.push({
+        ...again.tracks[0],
+        trackId: 'track_C',
+        label: 'T3',
+        ordinal: 3,
+      });
+      qc.setQueryData(kymographKeys.tracks('c1'), again);
+    });
+    await waitFor(() => expect(trackButton('T3')).toBeInTheDocument());
+    await pause(50);
+    expect(requestKymographPreviews).toHaveBeenCalledTimes(1);
+
+    expect(useKymographPreviewUpdates).toHaveBeenCalledWith(
+      'p1',
+      expect.any(Function)
+    );
+    expect(trackButton('T2').querySelector('img')).toBeNull();
+    const onUpdate = vi
+      .mocked(useKymographPreviewUpdates)
+      .mock.calls.at(-1)![1];
+    act(() =>
+      onUpdate({
+        projectId: 'p1',
+        containerId: 'c1',
+        channel: 'GFP',
+        previews: [{ trackId: 'track_B', previewUrl: '/previews/new.png' }],
+      })
+    );
+    await waitFor(() =>
+      expect(trackButton('T2').querySelector('img')).toHaveAttribute(
+        'src',
+        '/previews/new.png'
+      )
+    );
+  });
+
+  it('asks for no previews when the channel has them all', async () => {
+    renderPage();
+    await loaded();
+    await pause(50);
+    expect(requestKymographPreviews).not.toHaveBeenCalled();
+  });
+});

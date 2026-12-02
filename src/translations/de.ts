@@ -3413,6 +3413,14 @@ export default {
       pointsDropped:
         'Punkte auf gelöschten Frames wurden aus den Trajektorien entfernt (Anzahl Frames: {{count}}).',
     },
+    review: {
+      banner:
+        'Seit dem Speichern dieser Trajektorien geänderte Frames: {{count}}. Prüfen Sie sie und klicken Sie dann auf Übernehmen. Speichern markiert sie ebenfalls als geprüft.',
+      accept: 'Übernehmen',
+      acceptDisabled:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      accepted: 'Als geprüft markiert',
+    },
     refusal: {
       min_vertices: 'Eine Trajektorie braucht mindestens 2 Punkte.',
       not_increasing: 'Jeder Punkt muss zeitlich nach dem vorherigen liegen.',

@@ -3347,6 +3347,13 @@ export default {
       pointsDropped:
         'Body na smazaných snímcích byly z trajektorií odstraněny (počet snímků: {{count}}).',
     },
+    review: {
+      banner:
+        'Snímky změněné od uložení těchto trajektorií: {{count}}. Zkontrolujte je a pak zvolte Přijmout. Uložením se také označí jako zkontrolované.',
+      accept: 'Přijmout',
+      acceptDisabled: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      accepted: 'Označeno jako zkontrolované',
+    },
     refusal: {
       min_vertices: 'Trajektorie potřebuje alespoň 2 body.',
       not_increasing: 'Každý bod musí být časově později než předchozí.',

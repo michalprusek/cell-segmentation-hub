@@ -3387,6 +3387,13 @@ export default {
       pointsDropped:
         'Se eliminaron de las trayectorias los puntos de fotogramas borrados (fotogramas: {{count}}).',
     },
+    review: {
+      banner:
+        'Fotogramas cambiados desde que se guardaron estas trayectorias: {{count}}. Revíselos y luego pulse Aceptar. Guardar también los marca como revisados.',
+      accept: 'Aceptar',
+      acceptDisabled: 'Primero guarde o deshaga sus cambios',
+      accepted: 'Marcado como revisado',
+    },
     refusal: {
       min_vertices: 'Una trayectoria necesita al menos 2 puntos.',
       not_increasing: 'Cada punto debe ser posterior en el tiempo al anterior.',

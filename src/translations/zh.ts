@@ -3174,6 +3174,13 @@ export default {
         '此折线未跨帧跟踪。您可以查看其时空图，但无法保存其轨迹。',
       pointsDropped: '已从轨迹中移除位于已删除帧上的点（帧数：{{count}}）。',
     },
+    review: {
+      banner:
+        '自保存这些轨迹以来发生变化的帧：{{count}}。请检查它们，然后点击“接受”。保存也会将其标记为已检查。',
+      accept: '接受',
+      acceptDisabled: '请先保存或撤销您的更改',
+      accepted: '已标记为已检查',
+    },
     refusal: {
       min_vertices: '轨迹至少需要 2 个点。',
       not_increasing: '每个点在时间上必须晚于前一个点。',

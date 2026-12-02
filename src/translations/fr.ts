@@ -3405,6 +3405,13 @@ export default {
       pointsDropped:
         'Les points situés sur des images supprimées ont été retirés des trajectoires (nombre d’images : {{count}}).',
     },
+    review: {
+      banner:
+        'Images modifiées depuis l’enregistrement de ces trajectoires : {{count}}. Vérifiez-les, puis cliquez sur Accepter. L’enregistrement les marque aussi comme vérifiées.',
+      accept: 'Accepter',
+      acceptDisabled: 'Enregistrez ou annulez d’abord vos modifications',
+      accepted: 'Marqué comme vérifié',
+    },
     refusal: {
       min_vertices: 'Une trajectoire doit comporter au moins 2 points.',
       not_increasing: 'Chaque point doit être postérieur au précédent.',
