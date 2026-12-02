@@ -26,6 +26,7 @@ import { getUploadLimitsForEnvironment } from '../config/uploadLimits';
 import { VIDEO_UPLOAD_TMP_DIR } from '../config/videoUploadTmpDir';
 import { ResponseHelper } from '../utils/response';
 import { logger } from '../utils/logger';
+import { ESSAYS_MAX_FILES } from '../types/essays';
 
 // Get environment-specific upload limits
 const uploadLimits = getUploadLimitsForEnvironment();
@@ -248,9 +249,10 @@ export const uploadFeedbackAttachment = feedbackUpload.single('attachment');
 // files stream to disk (never buffered — a folder can reach tens of GB), staged
 // on the uploads volume so the essaysService's move into
 // essays/<userId>/<jobId>/input/ is a same-filesystem rename. Only .nd2 is
-// accepted; the module's evaluate.py reads nothing else.
+// accepted; the module's evaluate.py reads nothing else. The file limit
+// (ESSAYS_MAX_FILES, 3 x 384) is shared with the page, which checks it before
+// uploading; handleEssaysUploadError answers it with a code.
 const ESSAYS_UPLOAD_MAX_BYTES = 100 * 1024 * 1024 * 1024;
-const ESSAYS_MAX_FILES = 512; // a full plate is <= 384 wells; 512 is headroom
 
 const ESSAYS_UPLOAD_TMP_DIR =
   process.env.ESSAYS_TMP_DIR ??
@@ -370,6 +372,40 @@ export const handleUploadError = (
   }
 
   next(error);
+};
+
+/**
+ * Error handler for the Automated Essays upload. A folder over the file limit
+ * is answered with a machine code and the real limit, so the page can say it in
+ * the user's language; the shared handler above would name the image route's
+ * limit, in Czech. Every other error goes to the shared handler.
+ */
+export const handleEssaysUploadError = (
+  error: unknown,
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void => {
+  if (
+    error instanceof multer.MulterError &&
+    error.code === 'LIMIT_FILE_COUNT'
+  ) {
+    logger.warn('Essays upload over the file limit', 'UploadMiddleware', {
+      userId: req.user?.id,
+      max: ESSAYS_MAX_FILES,
+    });
+    ResponseHelper.error(
+      res,
+      {
+        code: 'ESSAYS_TOO_MANY_FILES',
+        message: `Too many files: at most ${ESSAYS_MAX_FILES} .nd2 files per upload`,
+        details: { max: ESSAYS_MAX_FILES },
+      },
+      400
+    );
+    return;
+  }
+  handleUploadError(error, req, res, next);
 };
 
 /**

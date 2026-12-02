@@ -19,7 +19,8 @@ import EssaysDropzone from '@/components/essays/EssaysDropzone';
 import { folderNameFromFiles } from '@/components/essays/folderName';
 import { useLanguage } from '@/contexts/useLanguage';
 import apiClient from '@/lib/api';
-import type { EssayJob } from '@/types/essays';
+import { isEssaysTooManyFilesError } from '@/lib/errorUtils';
+import { ESSAYS_MAX_FILES, type EssayJob } from '@/types/essays';
 
 const humanSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -87,6 +88,17 @@ const AutomatedEssays: React.FC = () => {
     },
     onError: (e: unknown) => {
       setUploadPct(null);
+      // The dropzone checks the count first; this is the server saying the
+      // same, for a selection that got past it.
+      if (isEssaysTooManyFilesError(e)) {
+        toast.error(
+          t('automatedEssays.tooManyFiles', {
+            count: staged.length,
+            max: ESSAYS_MAX_FILES,
+          })
+        );
+        return;
+      }
       toast.error(
         e instanceof Error ? e.message : t('automatedEssays.uploadFailed')
       );

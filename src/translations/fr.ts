@@ -3266,6 +3266,8 @@ export default {
     noNd2Found: 'Aucun enregistrement .nd2 trouvé dans ce dossier',
     someIgnored:
       'Utilisation de {{kept}} fichiers sur {{total}} (seul .nd2 est traité)',
+    tooManyFiles:
+      '{{count}} fichiers sélectionnés, mais {{max}} au maximum peuvent être téléversés en une fois. Téléversez le dossier en plusieurs parties.',
     status: {
       queued: 'En file d’attente',
       running: 'Traitement',

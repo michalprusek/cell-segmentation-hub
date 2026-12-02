@@ -3252,6 +3252,8 @@ export default {
     deleteFailed: 'No se pudo eliminar la ejecución',
     noNd2Found: 'No se encontraron grabaciones .nd2 en esa carpeta',
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
+    tooManyFiles:
+      '{{count}} archivos seleccionados, pero se pueden subir como máximo {{max}} a la vez. Sube la carpeta por partes.',
     status: {
       queued: 'En cola',
       running: 'Procesando',

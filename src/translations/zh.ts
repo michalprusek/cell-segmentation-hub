@@ -3048,6 +3048,8 @@ export default {
     deleteFailed: '无法删除该任务',
     noNd2Found: '该文件夹中未找到 .nd2 记录',
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
+    tooManyFiles:
+      '已选择 {{count}} 个文件，但一次最多只能上传 {{max}} 个。请分批上传该文件夹。',
     status: {
       queued: '排队中',
       running: '处理中',

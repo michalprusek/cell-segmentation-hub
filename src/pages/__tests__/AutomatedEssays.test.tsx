@@ -21,20 +21,30 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
 import type { EssayJob } from '@/types/essays';
 
-const { mockListEssayJobs } = vi.hoisted(() => ({
-  mockListEssayJobs: vi.fn(),
-}));
+const { mockListEssayJobs, mockUploadEssays, mockToastError } = vi.hoisted(
+  () => ({
+    mockListEssayJobs: vi.fn(),
+    mockUploadEssays: vi.fn(),
+    mockToastError: vi.fn(),
+  })
+);
 
 vi.mock('@/lib/api', () => ({
   default: {
     listEssayJobs: mockListEssayJobs,
-    uploadEssays: vi.fn(),
+    uploadEssays: mockUploadEssays,
     deleteEssayJob: vi.fn(),
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
@@ -44,8 +54,19 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/components/DashboardHeader', () => ({
   default: () => <div data-testid="dashboard-header" />,
 }));
+// A button that stages three files, so the upload path can be driven.
 vi.mock('@/components/essays/EssaysDropzone', () => ({
-  default: () => <div data-testid="essays-dropzone" />,
+  default: ({ onFiles }: { onFiles: (files: File[]) => void }) => (
+    <button
+      data-testid="essays-dropzone"
+      onClick={() =>
+        onFiles([1, 2, 3].map(i => new File(['x'], `WellA0${i}.nd2`)))
+      }
+    />
+  ),
+}));
+vi.mock('sonner', () => ({
+  toast: { error: mockToastError, info: vi.fn(), success: vi.fn() },
 }));
 vi.mock('@/contexts/useLanguage', () => ({
   useLanguage: () => ({ t: (key: string) => key }),
@@ -163,5 +184,41 @@ describe('AutomatedEssays run error', () => {
 
     expect(await screen.findByText('20260601_201313_389')).toBeInTheDocument();
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('AutomatedEssays upload refused for too many files', () => {
+  it('says so in the user language, not with the HTTP message', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: {
+            success: false,
+            code: 'ESSAYS_TOO_MANY_FILES',
+            details: { max: 1152 },
+          },
+        },
+      })
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(
+      await screen.findByText('automatedEssays.uploadAndProcess')
+    );
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    expect(mockToastError).toHaveBeenCalledWith('automatedEssays.tooManyFiles');
   });
 });

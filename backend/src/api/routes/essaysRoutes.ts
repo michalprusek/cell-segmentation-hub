@@ -3,7 +3,10 @@ import { authenticate } from '../../middleware/auth';
 import { downloadTokenAuth } from '../../middleware/downloadAuth';
 import { validationResult, param } from 'express-validator';
 import { EssaysController } from '../controllers/essaysController';
-import { uploadEssaysFiles, handleUploadError } from '../../middleware/upload';
+import {
+  uploadEssaysFiles,
+  handleEssaysUploadError,
+} from '../../middleware/upload';
 
 const validateRequest = (
   req: Request,
@@ -26,7 +29,7 @@ router.post(
   '/essays/upload',
   authenticate,
   uploadEssaysFiles,
-  handleUploadError,
+  handleEssaysUploadError,
   essaysController.uploadEssays
 );
 

@@ -3212,6 +3212,8 @@ export default {
     noNd2Found: 'V dané složce nebyly nalezeny žádné záznamy .nd2',
     someIgnored:
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
+    tooManyFiles:
+      'Vybráno {{count}} souborů, ale najednou lze nahrát nejvýše {{max}}. Nahrajte složku po částech.',
     status: {
       queued: 'Ve frontě',
       running: 'Zpracovává se',

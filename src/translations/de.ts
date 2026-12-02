@@ -3274,6 +3274,8 @@ export default {
     noNd2Found: 'In diesem Ordner wurden keine .nd2-Aufnahmen gefunden',
     someIgnored:
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',
+    tooManyFiles:
+      '{{count}} Dateien ausgewählt, aber höchstens {{max}} können auf einmal hochgeladen werden. Laden Sie den Ordner in Teilen hoch.',
     status: {
       queued: 'In Warteschlange',
       running: 'Verarbeitung',
