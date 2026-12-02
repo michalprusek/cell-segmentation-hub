@@ -289,7 +289,6 @@ describe('planReconcile', () => {
 
   it('marks an anchored set for review when a frame changed, once', () => {
     const s = set({ id: 's1', trackId: 'T' });
-    const before = baselineOf(s);
     const changes = planReconcile(tIdx([3]), [s]);
     expect(changes).toEqual([
       {
@@ -305,7 +304,6 @@ describe('planReconcile', () => {
         matchRatio: null,
       },
     ]);
-    expectBaselineKept(s, before);
 
     const after = applied(s, changes[0]);
     expect(planReconcile(tIdx([3]), [after])).toEqual([]);
@@ -346,7 +344,6 @@ describe('planReconcile', () => {
 
   it(`re-attaches at exactly the ${KYMO_REATTACH_MIN_MATCH} match ratio`, () => {
     const s = set({ id: 's1', trackId: 'T_old' });
-    const before = baselineOf(s);
     expect(planReconcile(index(TEN, [t2([6])]), [s])).toEqual([
       {
         setId: 's1',
@@ -361,7 +358,6 @@ describe('planReconcile', () => {
         matchRatio: 0.9,
       },
     ]);
-    expectBaselineKept(s, before);
   });
 
   it('re-attaches a full match without asking for a review', () => {
@@ -529,7 +525,6 @@ describe('planReconcile', () => {
 
   it('rescales a set re-attached to a track of another width', () => {
     const s = set({ id: 's1', trackId: 'T_old' });
-    const before = baselineOf(s);
     const [change] = planReconcile(index(TEN, [t2([], 201)]), [s]);
     expect(change).toMatchObject({
       kind: 'reattach',
@@ -542,7 +537,6 @@ describe('planReconcile', () => {
       [0, 100],
       [9, 200],
     ]);
-    expectBaselineKept(s, before);
   });
 
   it('returns the changes in input order', () => {
@@ -582,7 +576,6 @@ describe('planReconcile', () => {
       [0, 51],
       [9, 102],
     ]);
-    expectBaselineKept(s, before);
 
     const reviewed = applied(s, first[0]);
     expect(planReconcile(mixed, [reviewed])).toEqual([]);
@@ -605,10 +598,37 @@ describe('planReconcile', () => {
     expect([f0, f9]).toEqual([0, 9]);
     expect(Math.abs(c0 - 50)).toBeLessThan(1e-9);
     expect(Math.abs(c9 - 100)).toBeLessThan(1e-9);
-    expectBaselineKept(reviewed, before);
-    expect(applied(reviewed, second[0]).fingerprint.frames).toEqual(
-      before.frames
-    );
+    expect(applied(reviewed, second[0]).fingerprint).toMatchObject({
+      frames: before.frames,
+      seedFrameIndex: before.seedFrameIndex,
+    });
+  });
+
+  it('never touches the baseline: review, re-attach, rescaled re-attach, mixed ids', () => {
+    const scenarios: Array<[TrackIndex, KymoSetRecord]> = [
+      [tIdx([3]), set({ id: 's1', trackId: 'T' })],
+      [index(TEN, [t2([6])]), set({ id: 's1', trackId: 'T_old' })],
+      [index(TEN, [t2([], 201)]), set({ id: 's1', trackId: 'T_old' })],
+      [
+        index(TEN, [
+          { trackId: 'T_old', ordinal: 1, nColumns: 103, present: { 5: 'h5' } },
+          {
+            trackId: 'T2',
+            ordinal: 2,
+            nColumns: 101,
+            present: baseline(TEN.filter(f => f !== 5)),
+          },
+        ]),
+        set({ id: 's1', trackId: 'T_old' }),
+      ],
+    ];
+    for (const [idx, s] of scenarios) {
+      const before = baselineOf(s);
+      const changes = planReconcile(idx, [s]);
+      expect(changes).toHaveLength(1);
+      expectBaselineKept(s, before);
+      expectBaselineKept(applied(s, changes[0]), before);
+    }
   });
 
   it('stays pure on an index without tracks: deferring the orphan write is the store\'s job', () => {
