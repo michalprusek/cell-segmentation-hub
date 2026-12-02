@@ -243,10 +243,24 @@ describe('ProjectKymographView', () => {
       queued: false,
       missing: 0,
     });
+    // A re-read of cA has a third track, so its arrival shows on screen.
+    vi.mocked(getKymographTracks).mockImplementation(async id => {
+      const r = tracksOf(id);
+      if (id === 'cA') {
+        if (callsFor('cA') > 1) r.tracks.push(track(3, {}, 'cA'));
+        r.tracks[0].previews['488_nm'] = {
+          url: previewUrl('cA', 'track_1', '488_nm'),
+          ready: false,
+        };
+      }
+      return r;
+    });
     renderView();
-    await waitFor(() => expect(callsFor('cA')).toBe(2));
-    // The re-read list still lacks the preview: asked once all the same.
-    await act(async () => {});
+    await screen.findByText('Microtubules: 3');
+    expect(callsFor('cA')).toBe(2);
+    // The re-read list still lacks the preview, and its effects have run by
+    // now: asked once all the same. Without the guard every re-read would
+    // ask again, and every answer would re-read.
     expect(requestsFor('cA', '488_nm')).toBe(1);
   });
 
