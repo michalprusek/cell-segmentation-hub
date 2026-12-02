@@ -3014,6 +3014,50 @@ describe('kymograph seed frame', () => {
       '/kymographs/proj-1/vid-1?polyline=poly-1&frame=3'
     );
   });
+
+  it('the ids a save gave one frame do not name the polylines of another', async () => {
+    mockProjectData.images = [frameRow('f1', 1), frameRow('f3', 3)] as any;
+    mockApiClient.getSegmentationResults.mockResolvedValue({
+      polygons: [POLY1, POLY2],
+      imageWidth: 10,
+      imageHeight: 10,
+      updatedAt: 'A1',
+    });
+    const queryClient = makeQueryClient();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <SegmentationEditorDefault />
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await loaded();
+
+    // A save on f3 gives its poly-1 a track.
+    mockApiClient.updateSegmentationResults.mockResolvedValueOnce({
+      polygons: [{ ...POLY1, trackId: 'mt_0123abcd' }, POLY2],
+      updatedAt: 'A2',
+    });
+    await act(async () => {
+      await capturedEditorProps.current.onSave(
+        mockEditor.polygons,
+        'f3',
+        { width: 10, height: 10 },
+        undefined
+      );
+    });
+    expect(mockEditor.adoptTrackIds).toHaveBeenCalled();
+
+    // On f1, poly-1 is another polyline, and an untracked one.
+    mockParams.imageId = 'f1';
+    view.rerender(tree());
+    await loaded();
+    showKymograph('poly-1');
+    expect(destination()).toBe(
+      '/kymographs/proj-1/vid-1?polyline=poly-1&frame=1'
+    );
+  });
 });
 
 // ─── the header's Kymographs button ──────────────────────────────────────────
