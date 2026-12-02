@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadBlob } from '@/lib/downloadUtils';
 import {
+  DEFAULT_INTENSITY_WIDTH,
   getKymographTracks,
   KymographSetConflictError,
   kymographKeys,
@@ -1135,6 +1136,47 @@ describe('KymographEditor: the rest of the page', () => {
     await waitFor(() => expect(screen.queryByText(UNSAVED_TITLE)).toBeNull());
     expect(row(J2.id)).toBeNull();
     expect(saveState()).toBe('Unsaved changes');
+  });
+
+  it('the settings of the header reach the image and the measurement, not the loaded trajectories', async () => {
+    renderPage();
+    await loaded();
+    const lineWidthBox = screen.getByLabelText('Line width');
+    await user.clear(lineWidthBox);
+    await user.type(lineWidthBox, '3');
+    // Offered once the line is wider than 1.
+    await choose('Across width', 'Max');
+    const widthBox = screen.getByLabelText('Intensity width');
+    await user.clear(widthBox);
+    await user.type(widthBox, '9');
+
+    await waitFor(() =>
+      expect(renders('image', 'track_A').at(-1)?.[2]).toMatchObject({
+        channel: 'GFP',
+        lineWidth: 3,
+        lineReduce: 'max',
+      })
+    );
+    // The trajectories on screen are measured under the new settings...
+    await waitFor(() =>
+      expect(renders('measure', 'track_A').at(-1)?.[2]).toMatchObject({
+        lineWidth: 3,
+        lineReduce: 'max',
+        intensityWidth: 9,
+        trajectories: [J1, J2],
+      })
+    );
+    // ...and not detected again: the working set keeps the settings it was
+    // loaded with.
+    expect(
+      renders('saved', 'track_A').map(([, , req]) => [
+        req.lineWidth,
+        req.lineReduce,
+        req.intensityWidth,
+      ])
+    ).toEqual([[1, 'mean', DEFAULT_INTENSITY_WIDTH]]);
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeInTheDocument();
   });
 
   it('tells why an edit was refused', async () => {
