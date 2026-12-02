@@ -102,6 +102,24 @@ describe('render job', () => {
     expect((await fs.readdir(chDir())).filter(n => n.endsWith('.tmp'))).toEqual([]);
   });
 
+  it('writes each thumbnail to a dot tmp file beside it, then renames it into place', async () => {
+    const writeFile = vi.spyOn(fs, 'writeFile');
+    const rename = vi.spyOn(fs, 'rename');
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    const tracks = ['t1', 't2', 't3'];
+    const written = writeFile.mock.calls.map(c => String(c[0]));
+    // Never the final name: a reader could see half a file, and the GET serves it immutable for a year.
+    expect(written.map(w => [path.dirname(w), path.basename(w)])).toEqual(
+      tracks.map(T => [chDir(), expect.stringMatching(new RegExp(`^\\.${T}\\.${version(T)}\\.png\\.[0-9a-f]{8}\\.tmp$`))])
+    );
+    expect(rename.mock.calls).toEqual(written.map((tmp, i) => [tmp, file(tracks[i], version(tracks[i]))]));
+    for (let i = 0; i < tracks.length; i++) {
+      expect(writeFile.mock.invocationCallOrder[i]).toBeLessThan(rename.mock.invocationCallOrder[i]);
+      expect(await sharp(writeFile.mock.calls[i][1] as Buffer).metadata()).toMatchObject({ format: 'png', width: 256, height: 128 });
+    }
+  });
+
   it('never enlarges a small kymograph', async () => {
     mockBatch.mockImplementation(answerAll(PNG100) as never);
     await svc.requestRender(C, 'GFP');
