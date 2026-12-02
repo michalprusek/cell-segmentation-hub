@@ -192,9 +192,12 @@ const CACHE_NAMESPACE = 'kymograph';
  *  instead of kymograph rows, every trajectory carries an id and a source, and
  *  the result names the track it was served for (`trackId`). A tracked
  *  polyline is rendered from its track's frame plan, whichever frame it was
- *  opened from. The key also gained `trackId` (two tracks of one container
- *  shared a key before), and `includeCsv` (a result cached without its CSV was
- *  served to a caller that wanted it). */
+ *  opened from. The key also gained `trackId`, because a track-mode request
+ *  (new in this schema) carries no polylineId or frameIndex, so two tracks of
+ *  one container would otherwise share a key; and `includeCsv`, so a result
+ *  cached without its CSV cannot answer a caller that wants it. Schema 3 keys
+ *  never mixed up two microtubules: every schema 3 request named its polyline
+ *  and frame, and no schema 3 caller asked for the cache without the CSV. */
 const CACHE_SCHEMA_VERSION = 4;
 
 /** 30 minutes.
