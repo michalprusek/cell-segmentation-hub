@@ -747,9 +747,7 @@ export default function KymographEditor() {
           downloadBlob(
             new Blob(
               [trajectoriesToCsv(trajectories, metrics?.byId ?? new Map())],
-              {
-                type: 'text/csv',
-              }
+              { type: 'text/csv' }
             ),
             { filename: `${fileBase}-trajectories.csv` }
           )

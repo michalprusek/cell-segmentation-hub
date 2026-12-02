@@ -18,6 +18,7 @@ import {
 } from 'react-router-dom';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { downloadBlob } from '@/lib/downloadUtils';
 import {
   getKymographTracks,
   KymographSetConflictError,
@@ -218,6 +219,20 @@ const deleteRow = async (id: string) => {
   await waitFor(() => expect(row(id)).toBeNull());
 };
 const ctrlS = () => user.keyboard('{Control>}s{/Control}');
+/** The text a Blob holds, through the FileReader of the jsdom window (the
+ *  test setup stubs the global one, and jsdom's Blob has no text()). */
+const textOf = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const { FileReader: RealFileReader } = (
+      globalThis as unknown as {
+        jsdom: { window: { FileReader: typeof FileReader } };
+      }
+    ).jsdom.window;
+    const reader = new RealFileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
 
 beforeEach(() => {
   nav.hold = false;
@@ -986,6 +1001,23 @@ describe('KymographEditor: the rest of the page', () => {
         'Each point must be later in time than the previous one.'
       )
     );
+  });
+
+  it('downloads the image and the trajectories of what is on screen', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(screen.getByRole('button', { name: 'PNG' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Velocity CSV' }));
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    expect(calls.map(([, o]) => o.filename)).toEqual([
+      'kymograph-video.nd2-T1-GFP.png',
+      'kymograph-video.nd2-T1-GFP-trajectories.csv',
+    ]);
+    expect(calls[0][0].type).toBe('image/png');
+    const csv = await textOf(calls[1][0]);
+    // The working set as edited: one row besides the header.
+    expect(csv.split('\n')).toHaveLength(2);
   });
 
   it('says so when the microtubules of the video cannot be loaded', async () => {
