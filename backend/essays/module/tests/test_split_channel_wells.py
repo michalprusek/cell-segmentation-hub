@@ -383,6 +383,13 @@ def test_a_stage_loop_on_only_one_file_is_refused(folder):
         list(iter_positions(well))
 
 
+def test_the_refusal_names_the_file_without_the_stage_loop(folder):
+    (well,) = group_wells(_split_well(folder, irm={"stage": None}))
+    with pytest.raises(ValueError, match=r"^WellD04_ChannelIRM_Seq0000\.nd2 records no stage positions "
+                                         r"but WellD04_ChannelTIRF_488_Seq0001\.nd2 records 4"):
+        list(iter_positions(well))
+
+
 def test_no_stage_loop_on_any_file_still_reads(folder):
     (well,) = group_wells(_split_well(folder, irm={"stage": None}, tirf={"stage": None}, sol={"stage": None}))
     assert len(list(iter_positions(well))) == 4
