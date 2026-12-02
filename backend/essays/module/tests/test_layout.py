@@ -510,6 +510,14 @@ def test_a_split_well_recorded_twice_pairs_its_files_by_time():
     (w,) = layout.resolve(hs).wells
     assert [r.files for r in w.recordings] == [("WellD05_ChannelIRM_14:46.nd2", "WellD05_ChannelTIRF_488_14:46.nd2"),
                                               ("WellD05_ChannelIRM_15:31.nd2", "WellD05_ChannelTIRF_488_15:31.nd2")]
+    # A recording is as old as its earliest file and has as many positions as its
+    # largest one: Q5 and the failure text name the IRM file's time, recorded first.
+    hs = [fakes.fh(f"WellD05_Channel{c}_{t}.nd2", [n], acquired_at=f"2026-11-10T{t[:3]}{int(t[3:]) + d:02d}:00Z",
+                   positions=p)
+          for c, n, d, p in (("IRM", "IRM", 0, 4), ("TIRF_488", "TIRF 488", 1, 5)) for t in ("15:31", "14:46")]
+    (w,) = layout.resolve(hs).wells
+    assert [(r.acquired_at, r.positions) for r in w.recordings] == [
+        ("2026-11-10T14:46:00Z", 5), ("2026-11-10T15:31:00Z", 5)]
 
 
 def test_spellings_of_one_well_meet():
