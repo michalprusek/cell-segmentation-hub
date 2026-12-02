@@ -459,8 +459,8 @@ function toRecord(row: KymographTrajectorySet): KymoSetRecord {
   };
 }
 
-/** A value for a JSON column. A nullable one takes `value ?? Prisma.DbNull`
- *  instead: Prisma 5 refuses a bare null for a `Json?` column. */
+/** A value for a JSON column. A null for a nullable one is written as
+ *  `Prisma.DbNull`: Prisma 5 refuses a bare null for a `Json?` column. */
 function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
