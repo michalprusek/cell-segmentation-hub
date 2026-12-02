@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -68,3 +69,17 @@ def test_the_file_loads_by_path_as_the_worker_loads_it():
     spec.loader.exec_module(module)
     assert module.notice_line(module.Notice("unmeasured", "warn", {"channel": "TIRF 640", "by": "rule"})) == \
         '[notice] {"code":"unmeasured","level":"warn","params":{"by":"rule","channel":"TIRF 640"}}'
+
+
+def _repo_root() -> Path | None:
+    return next((d for d in Path(__file__).resolve().parents if (d / ".git").exists()), None)
+
+
+@pytest.mark.parametrize("rel", ["backend/src/types/essays.ts", "src/types/essays.ts"])
+def test_python_and_typescript_list_the_same_codes_in_the_same_order(rel):
+    root = _repo_root()
+    if root is None:
+        pytest.skip("not a repository checkout (the essays image has no TypeScript)")
+    block = re.search(r"export const NOTICE_CODES = \[(.*?)\] as const;", (root / rel).read_text(), re.S)  # missing file FAILS
+    assert block, rel
+    assert re.findall(r"['\"]([^'\"]+)['\"]", block.group(1)) == list(NOTICE_CODES)

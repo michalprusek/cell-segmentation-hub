@@ -72,6 +72,8 @@ const job = (over: Partial<EssayJob> = {}): EssayJob => ({
   createdAt: '2026-08-10T13:49:31.176Z',
   updatedAt: '2026-08-11T10:15:32.089Z',
   completedAt: '2026-08-11T10:15:32.089Z',
+  notices: [],
+  keepInput: false,
   ...over,
 });
 
