@@ -13,6 +13,18 @@ const hasSentinel = (state: unknown): boolean =>
   ] === true;
 
 /**
+ * Whether the current entry is the one this document was loaded at (a new
+ * tab, a link, a bookmark): the app's BrowserRouter numbers its entries in
+ * `history.state.idx`, from 0 there. No entry of this document lies behind
+ * it, so a Back there either does nothing or leaves the document, which the
+ * page's `beforeunload` guards. A sentinel would make that Back ask, and in
+ * a new tab the held Back would then have nowhere to go. A MemoryRouter (the
+ * tests) writes no index there.
+ */
+const isFirstEntry = (): boolean =>
+  (window.history.state as { idx?: unknown } | null)?.idx === 0;
+
+/**
  * Holds a browser Back on the kymograph editor while its trajectories have
  * unsaved changes, so that the page can ask Save / Discard / Cancel.
  *
@@ -124,7 +136,9 @@ export function useHistoryGuard(o: {
   }, [backPressed]);
 
   useEffect(() => {
-    if (phase.current === 'idle' && o.isDirty && !onTop) arm();
+    if (phase.current === 'idle' && o.isDirty && !onTop && !isFirstEntry()) {
+      arm();
+    }
   }, [o.isDirty, onTop, location, arm]);
 
   /** Complete a held Back (Discard, or Save succeeded). */

@@ -6,6 +6,8 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
+  BrowserRouter,
+  Link,
   MemoryRouter,
   Route,
   Routes,
@@ -19,7 +21,16 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   LocationProbe,
   withoutAct,
@@ -287,5 +298,89 @@ describe('useHistoryGuard', () => {
     expect(probe().dataset.state).toBe('null');
     act(() => h.guard.continueBack());
     await screen.findByText('PREV');
+  });
+});
+
+// The app's own router. It keeps each entry's index in history.state, which
+// a MemoryRouter does not, and that index is what tells the first entry of a
+// tab from the others.
+describe('useHistoryGuard under a BrowserRouter', () => {
+  // src/test/setup.ts freezes window.location, and vitest points React
+  // Router's window at the global: without the live jsdom location the
+  // router would never see its own navigations.
+  let frozen: PropertyDescriptor | undefined;
+  beforeAll(() => {
+    frozen = Object.getOwnPropertyDescriptor(window, 'location');
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      get: () =>
+        (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window
+          .location,
+    });
+  });
+  afterAll(() => {
+    if (frozen) Object.defineProperty(window, 'location', frozen);
+  });
+  afterEach(() => {
+    // The MemoryRouter cases must not find an index left behind here.
+    window.history.replaceState(null, '', '/');
+  });
+
+  function setupBrowser(entry: string) {
+    // A document loaded at `entry`: history.state is null, so the router
+    // numbers this entry 0. A push, not a replace: it drops the forward
+    // entries an earlier case left, so one more entry is one more in length.
+    window.history.pushState(null, '', entry);
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="/prev"
+            element={
+              <div>
+                PREV <Link to={EDITOR_A}>open</Link>
+              </div>
+            }
+          />
+          <Route path="/kymographs/:p/:c" element={<Harness />} />
+        </Routes>
+      </BrowserRouter>
+    );
+  }
+
+  it('holds a Back on an editor the app navigated to', async () => {
+    setupBrowser('/prev');
+    fireEvent.click(screen.getByRole('link', { name: 'open' }));
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+    expect(probe().dataset.state).toBe('null');
+
+    act(() => h.guard.continueBack());
+    await screen.findByText('PREV');
+  });
+
+  // A new tab, a link or a bookmark: no page of the app lies behind the
+  // editor. A Back there leaves the document, which beforeunload guards, or
+  // does nothing; a sentinel would only make it ask and then go nowhere.
+  it('pushes nothing on the first entry of the tab', async () => {
+    setupBrowser(EDITOR_A);
+    const entries = window.history.length;
+
+    click('edit');
+    await act(async () => {});
+    expect(window.history.length).toBe(entries);
+    expect(probe().dataset.state).toBe('null');
+
+    // A switch replaces the entry, which stays the first one.
+    click('to B');
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_B));
+    await act(async () => {});
+    expect(window.history.length).toBe(entries);
+    expect(probe().dataset.state).toBe('null');
+    expect(onBlockedBack).not.toHaveBeenCalled();
   });
 });
