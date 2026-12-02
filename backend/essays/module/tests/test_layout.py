@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -162,3 +163,51 @@ def test_file_header_json_round_trip(monkeypatch, tmp_path):
     assert layout.FileHeader.from_json(json.loads(json.dumps(d))) == h
     broken = layout.FileHeader("WellE05_x.nd2", 3, "E05", (), 0, 0, 0, 0, None, None, None, error="OSError: boom")
     assert layout.FileHeader.from_json(json.loads(json.dumps(broken.to_json()))) == broken
+
+
+# --------------------------------------------------------------------------
+# The frozen table: every channel of the 73 real files on the server
+# --------------------------------------------------------------------------
+
+REAL = json.loads((Path(__file__).parent / "fixtures" / "real_channels.json").read_text())["files"]
+# Typed from the research logs (oc.log, recognise.log), never generated: key = (name, config suffix).
+EXPECTED = {
+    ("TIRF 488", "TIRF 488"): ("measure", "ok"), ("TIRF 640", "TIRF 640"): ("measure", "ok"),
+    ("IRM", "IRM"): ("trace", "ok"), ("TIRF 561", "TIRF 561"): ("measure", "ok"),
+    ("R100 10X BR", "R100 10X BR"): (None, "unknown"), ("488 nm", "488+640 TRIG aq"): (None, "unknown"),
+    ("640 nm", "488+640 TRIG aq"): (None, "unknown"), ("TIRF 488 AD", "IRM"): (None, "conflict_config"),
+    ("New", "TIRF 488 AD"): (None, "unknown"), ("IRM", ""): ("trace", "ok"), ("IRM VS", "IRM VS"): ("trace", "ok"),
+    ("TIRF 488 Q VS", "TIRF 488 Q VS"): ("measure", "ok"), ("TIRF 561 Q VS", "TIRF 561 Q VS"): ("measure", "ok"),
+    ("TIRF 488 new", "TIRF 488"): ("measure", "ok"), ("TIRF 561", "TIRF 561 AD"): ("measure", "ok"),
+    ("TIRF_640", "TIRF_640R"): ("measure", "ok"), ("TIRF_488", "TIRF_488R"): ("measure", "ok")}
+ALL = [(c, layout.classify_channel(c["name"], c["config"], c["light"], c["excitationNm"]))
+       for f in REAL for c in f["channels"]]
+
+
+def test_real_channels_frozen_table():
+    assert len(REAL) == 73 and len(ALL) == 152
+    assert [(c["name"], c["config"], got) for c, got in ALL if got != EXPECTED[(c["name"], c["config"])]] == []
+    assert Counter(r or why for _c, (r, why) in ALL) == {"trace": 29, "measure": 94, "unknown": 27,
+                                                         "conflict_config": 2}
+
+
+def test_real_light_paths_match_the_research():
+    # read_header made the fixture: a reader that lost the light path would still pass the role counts.
+    assert Counter((r or why, c["light"]) for c, (r, why) in ALL) == {
+        ("trace", "irm"): 29, ("measure", "laser"): 94, ("unknown", "laser"): 18, ("unknown", None): 9,
+        ("conflict_config", "irm"): 2}
+
+
+def test_real_wavelengths_agree_with_excitation():
+    pairs = [(layout.wavelength_nm(c["name"]), c["excitationNm"]) for c, (r, _w) in ALL
+             if r != "trace" and layout.wavelength_nm(c["name"]) and c["excitationNm"]]
+    assert len(pairs) == 92 and all(abs(w - e) <= 15 for w, e in pairs)
+
+
+def test_the_fixture_names_no_file_and_no_person():
+    text = (Path(__file__).parent / "fixtures" / "real_channels.json").read_text()
+    assert [f["file"] for f in REAL] == [f"file_{i:02d}" for i in range(1, 74)]
+    assert not any(marker in text for marker in ("@", "/", "\\", "Plane #", "Camera Name", ".nd2"))
+    assert {k for f in REAL for k in f} == {"file", "wellId", "positions", "frames", "height", "width", "channels"}
+    assert {k for f in REAL for c in f["channels"] for k in c} == {"index", "name", "config", "light",
+                                                                    "excitationNm", "bits"}
