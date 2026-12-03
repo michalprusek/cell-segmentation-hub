@@ -127,7 +127,7 @@ interface ImageDisplayState {
   /** Window/level PER CHANNEL, keyed by channel name; {@link FALLBACK_CHANNEL}
    *  ('') holds the window for images that have no channel set at all.
    *
-   *  One shared window was the bug Marika reported on 2026-08-24 as "model
+   *  One shared window was the bug a user reported on 2026-08-24 as "model
    *  segments MTs where there is nothing": it auto-fitted to the UNION of every
    *  visible channel's range, so an IRM channel spanning 2941..4145 was drawn
    *  through the 489..53927 window its TIRF siblings opened — 2 % of the range,

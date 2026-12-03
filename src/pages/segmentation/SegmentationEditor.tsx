@@ -919,7 +919,7 @@ const SegmentationEditor = () => {
         const cacheMoved = cacheEpochRef.current !== cacheEpochAtStart;
         savesLandedRef.current += 1;
         // A frame whose segmentation channel is ONE picture stamped onto the
-        // whole container (`ChannelMeta.staticSource` — Denisa's single IRM
+        // whole container (`ChannelMeta.staticSource` — a user's single IRM
         // frame glued onto 300 fluorescence timepoints) has no per-frame
         // annotation to speak of: the server copies this save onto every
         // sibling frame, so their cached segmentations are now stale. Evict

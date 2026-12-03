@@ -939,12 +939,12 @@ def track_kinematics(
     minimum size), which is why the SNR is read along the densified path.
 
     Measured shift, new minus old SNR per trajectory, on the trajectories the
-    0.05 column/frame cut-off kept, on 30 kymographs of the denisa_test clone
-    (source container 0361453f, 10 MTs x 3 channels, 300 rows, 2026-12-03) and
-    the two TIRF dumps of 2026-06-13 (621 rows); n trajectories, then the
-    median, p5 and p95 of the shift. A trajectory whose sub-pixel peak sits
-    exactly on its integer column and whose detector skipped no row is
-    unchanged; 70 of the 200 were, exactly.
+    0.05 column/frame cut-off kept, on 30 kymographs of the E2E clone of a
+    300-frame, 3-channel production video (10 MTs x 3 channels, 300 rows,
+    2026-12-03) and the two TIRF dumps of 2026-06-13 (621 rows); n
+    trajectories, then the median, p5 and p95 of the shift. A trajectory whose
+    sub-pixel peak sits exactly on its integer column and whose detector
+    skipped no row is unchanged; 70 of the 200 were, exactly.
 
     ==========  =========  ===  ======  =======  ======
     channel     weights      n  median  p5       p95

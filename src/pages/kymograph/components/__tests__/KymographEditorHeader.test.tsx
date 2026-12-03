@@ -38,7 +38,7 @@ const field = (value: number, text = String(value)): NumericField => ({
 const props = (
   over: Partial<KymographEditorHeaderProps> = {}
 ): KymographEditorHeaderProps => ({
-  videoName: 'denisa_test.nd2',
+  videoName: 'sample_video.nd2',
   trackLabel: 'T1',
   channels: [IRM, GFP],
   channel: 'GFP',
@@ -150,7 +150,7 @@ describe('KymographEditorHeader', () => {
 
   it('shows the video, the microtubule and the shortcut help', () => {
     render(<KymographEditorHeader {...props()} />);
-    expect(screen.getByText('denisa_test.nd2')).toBeInTheDocument();
+    expect(screen.getByText('sample_video.nd2')).toBeInTheDocument();
     expect(screen.getByText('T1')).toBeInTheDocument();
     expect(screen.getByText('help')).toBeInTheDocument();
   });

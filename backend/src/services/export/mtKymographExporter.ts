@@ -111,8 +111,8 @@ const MAX_MT_PER_CONTAINER = 60;
 
 /** Per-container cap for a TRACKED video. The kymograph editor spec (§7.8)
  *  raised it from 60 to 300 for tracked videos: §2 there measured up to 146
- *  tracked MTs per production video (the `denisa_test` clone has 148), and the
- *  export should carry all of them. At the 13.2 s per 60 MTs per channel
+ *  tracked MTs per production video (the E2E clone of a 300-frame production
+ *  video has 148), and the export should carry all of them. At the 13.2 s per 60 MTs per channel
  *  measured for `KYMOGRAPH_BATCH_MAX_ITEMS`, 146 MTs × 3 channels is about
  *  100 s. Each frame is decoded at least ceil(N/60) times per (video, channel),
  *  the same chunking as the thumbnails (`KYMO_PREVIEW_BATCH_ITEMS`). Anything

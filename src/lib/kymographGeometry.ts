@@ -128,8 +128,9 @@ export function defaultKymographChannel(
  * be as deep as that.
  *
  * Effect on the metrics of a real kymograph, measured 2026-12-03 on
- * `track_mt_4725d29e.IRM.npy` (the denisa_test clone, IRM channel, 838 columns
- * x 300 rows; the clone kymograph with the most `finetuned` trajectories).
+ * the IRM kymograph of one MT of the E2E clone of a 300-frame, 3-channel
+ * production video (838 columns x 300 rows; the clone kymograph with the most
+ * `finetuned` trajectories).
  * KymoButler with the `finetuned` weights, no cut-off, detected N = 175
  * trajectories, spanning a median 291 rows; this function at 0.5 columns kept
  * a median 3 anchors of their 291 points. Each trajectory measured by the ML's

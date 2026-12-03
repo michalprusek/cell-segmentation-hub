@@ -1,11 +1,11 @@
 # Kymograph editor: editable, saved trajectories (design)
 
 Date: 2026-11-30. Status: draft for approval.
-Requested by Michal Průšek for Denisa Ondrušková (IBT) and Alice Dodoková (IBT).
+Requested for two users at a partner institute (user A and user B in §2).
 
 ## 1. Intent
 
-Denisa and Alice measure motor / MAP motility on in-vitro microtubules (MTs)
+Both users measure motor / MAP motility on in-vitro microtubules (MTs)
 with kymographs. KymoButler finds the trajectories automatically, but it misses
 some, invents some, and breaks or glues others. Today they can only look: the
 kymograph is a modal that forgets everything when it closes, and the export
@@ -31,10 +31,10 @@ one kymograph per tracked MT (`trackId`).
 
 ## 2. Who and how much (measured on production, read-only, 2026-11-30)
 
-| user                         | videos | frames per video | tracked MTs per video | channels |
-| ---------------------------- | ------ | ---------------- | --------------------- | -------- |
-| Alice (`dodokova`)           | 6      | 61-188           | 5-106                 | 2-3      |
-| Denisa (`Denisa.Ondruskova`) | 4      | 300              | 68-146                | 3        |
+| user   | videos | frames per video | tracked MTs per video | channels |
+| ------ | ------ | ---------------- | --------------------- | -------- |
+| user A | 6      | 61-188           | 5-106                 | 2-3      |
+| user B | 4      | 300              | 68-146                | 3        |
 
 - Every tracked MT sampled (252 across two videos) spans ≥ 100 frames, because
   the tracker fills gaps. A kymograph is therefore full height, not a stub.
@@ -386,7 +386,7 @@ background.
 
 - Tracked containers: the MT list is the track index, with the cap raised from
   60 to 300 per container. Dropped MTs are logged, as today. At the measured
-  13.2 s per 60 MTs per channel, Denisa's largest video (146 MTs × 3 channels)
+  13.2 s per 60 MTs per channel, user B's largest video (146 MTs × 3 channels)
   takes ~100 s. Untracked containers keep today's behaviour.
 - Per (MT, channel): a saved set is measured with `tracks`; otherwise
   KymoButler detects as today.
@@ -416,9 +416,8 @@ background.
 - The single ML kymograph executor slot is shared by the modal/editor, export
   and previews.
 - Verification uses the E2E account only. **Test data (decided 2026-11-30):**
-  - Clone the `denisa_test` project (container `0361453f`, 300 frames, 3
-    channels, calibrated, 148 tracked MTs) from Michal's account into
-    `claude.e2e.test`.
+  - Clone a 300-frame, 3-channel production video (calibrated, 148 tracked
+    MTs) from the maintainer's account into `claude.e2e.test`.
   - The clone copies DB rows and files under new ids. It runs no new
     inference on production ML.
   - The source project is only read.
@@ -446,7 +445,7 @@ background.
 
 ## 10. Decisions log
 
-**Decided by Michal on 2026-11-30:**
+**Decided by the maintainer on 2026-11-30:**
 
 - Phases of edited and hand-drawn trajectories use the same smoothed
   `segment_phases` as automatic ones (not one phase per vertex segment).
@@ -455,7 +454,8 @@ background.
   status and region re-detection were declined.
 - Edits are anchored by **approach A**: geometry fingerprint plus automatic
   re-attachment.
-- Browser verification uses a **clone of `denisa_test`** in the E2E account.
+- Browser verification uses a **clone of that production video** in the E2E
+  account.
 - The stated defaults were not objected to:
   - its own route;
   - per (MT × channel) sets, shared within the project, with 409 on conflict;

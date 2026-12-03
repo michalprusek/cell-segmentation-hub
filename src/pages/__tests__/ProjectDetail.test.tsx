@@ -229,7 +229,7 @@ vi.mock('react-router-dom', async () => {
 });
 
 vi.mock('@/contexts/exports', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'alice@example.com' } }),
+  useAuth: () => ({ user: { id: 'user-1', email: 'owner@example.com' } }),
   useLanguage: () => ({
     t: (key: string, _params?: Record<string, unknown>) => key,
   }),
