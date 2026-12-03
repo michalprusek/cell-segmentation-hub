@@ -3258,6 +3258,7 @@ export default {
         'nahráno vícekrát a soubory nejdou spárovat podle času pořízení (použitelný čas chybí v {{files}})',
       framesDiffer: 'měřené kanály mají různý počet snímků',
       unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
+      segmentationFailed: 'segmentace selhala na všech pozicích',
       other: 'viz failures.csv ve staženém archivu',
     },
     error: {

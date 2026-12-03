@@ -536,6 +536,12 @@ def main() -> int:
     # an untimed well has no usable time in. failures.csv names every file and the
     # full message; the card names the wells and why.
     lost: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
+    # Wells with a measured position, and wells with a position whose segmentation
+    # failed for good. A well only in the second set measured nothing, and is lost
+    # whole as surely as one the layout refused. Per well, not per recording: a well
+    # with rows in results.csv is not named as one that has none.
+    measured_wells: set[str] = set()
+    unsegmented_wells: set[str] = set()
     n_pos = n_mt = n_fail = 0
     decoders: Counter[str] = Counter()
     t_start = time.time()
@@ -602,6 +608,7 @@ def main() -> int:
                 print(f"[warn] segmentation failed {well} pos{pos.position} "
                       f"after {attempt.attempts} attempt(s): "
                       f"{attempt.error.type_name}: {attempt.error.message}")
+                unsegmented_wells.add(pos.well_id)
                 continue
             centerlines = attempt.result["centerlines_rc"]
             decoder = attempt.result.get("decoder", "")
@@ -708,6 +715,7 @@ def main() -> int:
                                      readouts=pos.readouts)
 
             n_pos += 1
+            measured_wells.add(pos.well_id)
             # Microtubules, not rows: with a time series each one has several
             # rows, and with several channels several tables. The job runner
             # adds this number up as the count of microtubules found.
@@ -722,6 +730,8 @@ def main() -> int:
         results_table.close()
         focus_table.close()
     failures.close()
+    for well_id in unsegmented_wells - measured_wells:
+        lost.setdefault(("segmentationFailed", ""), (set(), set()))[0].add(well_id)
     # After the last well: these need every well, and the next two every position.
     for (reason, lacking), (wells, named) in sorted(
             lost.items(), key=lambda item: (WELL_REASONS.index(item[0][0]), item[0][1])):

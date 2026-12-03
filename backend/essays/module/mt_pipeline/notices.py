@@ -21,7 +21,7 @@ NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 # the card lists them. failures.csv keeps the full message of every file. A well left
 # unmeasured keeps the run's input whatever the reason (essays_api._keep_action).
 WELL_REASONS: tuple[str, ...] = ("recordedTwice", "missingPart", "filesDoNotFit", "untimed", "framesDiffer",
-                                 "unreadable", "other")
+                                 "unreadable", "segmentationFailed", "other")
 
 # The share of band pixels at the camera's ceiling (2**bits - 1), in percent, from which a run
 # says a channel is saturated. Chosen, not measured: provisional until real runs show what is

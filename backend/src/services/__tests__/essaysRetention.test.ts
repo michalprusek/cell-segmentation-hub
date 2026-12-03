@@ -397,6 +397,7 @@ describe('sweepExpiredInputs', () => {
     'untimed',
     'framesDiffer',
     'unreadable',
+    'segmentationFailed',
     'other',
     'aReasonAddedLater',
   ].map((reason): [string, Record<string, unknown>] => [

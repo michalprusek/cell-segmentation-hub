@@ -3091,6 +3091,7 @@ export default {
         '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
       framesDiffer: '所测通道的帧数不同',
       unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
+      segmentationFailed: '所有位置的分割均失败',
       other: '请查看下载内容中的 failures.csv',
     },
     error: {

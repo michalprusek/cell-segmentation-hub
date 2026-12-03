@@ -282,6 +282,10 @@ describe('EssayNotices: wells a run could not measure', () => {
       { n: 1, reason: 'unreadable', wells: 'E06' },
       'Not measured, a file could not be read, or the files do not show the same fields: E06. The raw files stay until you delete the run.',
     ],
+    [
+      { n: 1, reason: 'segmentationFailed', wells: 'D04' },
+      'Not measured, segmentation failed at every position: D04. The raw files stay until you delete the run.',
+    ],
     // A reason this build has no text for still names the wells.
     [
       { n: 1, reason: 'somethingNew', wells: 'H09' },

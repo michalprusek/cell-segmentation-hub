@@ -1032,6 +1032,39 @@ def test_the_card_names_every_well_lost_whole_and_why(run_with_headers, capsys):
         {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "unreadable", "n": 1, "wells": "E06"}}]
 
 
+def test_a_well_whose_every_position_failed_segmentation_is_named(run_with_headers, monkeypatch, capsys):
+    """Retries exhausted at every position of D04: nothing of it was measured, and
+    the card must say so, as it does for a well lost before segmentation. D05 lost
+    one of its two positions and E06 none; each has rows, so neither is named."""
+    import evaluate
+
+    monkeypatch.setattr(evaluate.time, "sleep", lambda s: None)
+    channels = ["IRM", "TIRF 488", "488 InSol"]
+    headers = [fakes.fh(f"Well{w}_a.nd2", channels, positions=n) for w, n in (("D04", 2), ("D05", 2), ("E06", 1))]
+    failing = {("D04", 0), ("D04", 1), ("D05", 0)}
+
+    def lines(irm):
+        if int(irm.flat[0]) == 7:
+            raise RuntimeError("CUDA out of memory")
+        return list(TWO_LINES)
+
+    fakes.patch_model(monkeypatch, lines)
+
+    def make(source, plan):
+        n = {"D04": 2, "D05": 2, "E06": 1}[source.well_id]
+        return [_single(source, p, np.full((8, 8), 2000, np.uint16),
+                        irm_value=7 if (source.well_id, p) in failing else 1000) for p in range(n)]
+
+    run = run_with_headers(headers, make)
+    assert [(r["well_id"], r["position"], r["stage"]) for r in run.table("failures.csv")] == [
+        ("D04", "0", "segment"), ("D04", "1", "segment"), ("D05", "0", "segment")]
+    assert {(r["well_id"], r["position"]) for r in run.table("results.csv")} == {("D05", "1"), ("E06", "0")}
+    out = capsys.readouterr().out
+    assert [n for n in _notices(out) if n["code"] == "wellsNotMeasured"] == [
+        {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "segmentationFailed", "n": 1, "wells": "D04"}}]
+    assert [n["code"] for n in run.settings()["notices"]].count("wellsNotMeasured") == 1
+
+
 def test_every_output_names_a_file_by_its_path_under_the_folder(run_with_headers):
     """Plates in subfolders reuse file names; results, wells.csv and failures.csv
     must name each file the same way, by its path under --data."""

@@ -3316,6 +3316,7 @@ export default {
       framesDiffer: 'les canaux mesurés n’ont pas le même nombre d’images',
       unreadable:
         'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',
+      segmentationFailed: 'la segmentation a échoué à chaque position',
       other: 'voir failures.csv dans le téléchargement',
     },
     error: {

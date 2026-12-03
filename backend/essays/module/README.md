@@ -544,7 +544,8 @@ frame, at the camera's ceiling), `noMicrotubules` (the wells where no
 position produced one) and `wellsNotMeasured`, one per reason a whole well
 was not measured, with `reason` (`recordedTwice`, `missingPart` with the
 missing `channels`, `filesDoNotFit`, `untimed` with the `files` that hold no
-usable acquisition time, `framesDiffer`, `unreadable`, `other`),
+usable acquisition time, `framesDiffer`, `unreadable`, `segmentationFailed`
+(no position of the well segmented, every retry spent), `other`),
 `n` and `wells`. The app never lets a run's uploaded files expire when the run
 prints an `unmeasured` notice or a `wellsNotMeasured` notice, whatever its
 reason, or stops for a

@@ -3314,6 +3314,7 @@ export default {
       framesDiffer: 'the measured channels hold different numbers of frames',
       unreadable:
         'a file could not be read, or the files do not show the same fields',
+      segmentationFailed: 'segmentation failed at every position',
       other: 'see failures.csv in the download',
     },
     error: {

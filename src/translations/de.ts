@@ -3325,6 +3325,8 @@ export default {
       framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
       unreadable:
         'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',
+      segmentationFailed:
+        'die Segmentierung ist an jeder Position fehlgeschlagen',
       other: 'siehe failures.csv im Download',
     },
     error: {
