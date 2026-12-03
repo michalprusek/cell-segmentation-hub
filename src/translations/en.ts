@@ -267,8 +267,8 @@ export default {
       uploadedTodayDesc: 'Microscopy images',
       storageUsed: 'Storage Used',
       totalSpaceUsed: 'Total space used',
-      incompleteWarning:
-        "Stats may be incomplete — couldn't load {{count}} project(s)",
+      loadFailed:
+        'Statistics could not be loaded. Reload the page to try again.',
     },
     completed: 'Completed',
     processing: 'Processing',

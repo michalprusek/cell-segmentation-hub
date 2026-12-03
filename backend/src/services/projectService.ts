@@ -25,6 +25,7 @@ import {
 } from '../constants/modelRegistry';
 import { ApiError } from '../middleware/error';
 import * as SharingService from './sharingService';
+import { userProjectListWhere } from './projectListAccess';
 import type { Project, Prisma, User } from '@prisma/client';
 
 // Extended project type with metadata
@@ -116,21 +117,9 @@ export async function getUserProjects(
       throw new Error('User not found');
     }
 
-    // Build where clause for owned projects AND shared projects
-    const where: Prisma.ProjectWhereInput = {
-      OR: [
-        { userId: userId }, // Owned projects
-        {
-          shares: {
-            // Shared projects
-            some: {
-              sharedWithId: userId,
-              status: 'accepted',
-            },
-          },
-        },
-      ],
-    };
+    // Owned projects AND accepted shares. The dashboard's totals count the
+    // same set (`getDashboardStats`), so both read the one definition.
+    const where: Prisma.ProjectWhereInput = userProjectListWhere(userId);
 
     if (search) {
       const searchCondition = {

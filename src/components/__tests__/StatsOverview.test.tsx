@@ -15,6 +15,7 @@ vi.mock('@/lib/api', () => ({
     deleteAccount: vi.fn(),
     getProjects: vi.fn(),
     getProjectImages: vi.fn(),
+    getDashboardStats: vi.fn(),
     getUserStorageStats: vi.fn(),
   },
 }));
@@ -89,35 +90,16 @@ describe('StatsOverview', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
 
-    // Import the mocked API client
     const apiModule = await import('@/lib/api');
     mockApiClient = apiModule.default;
 
-    // Default API responses
-    mockApiClient.getProjects.mockResolvedValue({
-      total: 3,
-      projects: [
-        { id: 'project-1', name: 'Test Project 1' },
-        { id: 'project-2', name: 'Test Project 2' },
-        { id: 'project-3', name: 'Test Project 3' },
-      ],
+    // Distinct numbers per tile, so a tile wired to the wrong field fails.
+    mockApiClient.getDashboardStats.mockResolvedValue({
+      projectCount: 361,
+      imageCount: 1000,
+      processedImageCount: 700,
+      uploadedSinceCount: 12,
     });
-
-    mockApiClient.getProjectImages.mockResolvedValue({
-      images: [
-        {
-          id: 'img-1',
-          segmentation_status: 'completed',
-          created_at: new Date().toISOString(),
-        },
-        {
-          id: 'img-2',
-          segmentation_status: 'pending',
-          created_at: new Date(Date.now() - 86400000).toISOString(), // Yesterday
-        },
-      ],
-    });
-
     mockApiClient.getUserStorageStats.mockResolvedValue({
       totalStorageGB: 0.5,
       totalStorageMB: 512,
@@ -129,7 +111,6 @@ describe('StatsOverview', () => {
   it('renders all stat cards with translated labels', () => {
     render(<StatsOverview />);
 
-    // Check for translated labels from dashboard.stats keys
     expect(screen.getByText('Total Projects')).toBeInTheDocument();
     expect(screen.getByText('Processed Images')).toBeInTheDocument();
     expect(screen.getByText('Uploaded Today')).toBeInTheDocument();
@@ -147,42 +128,64 @@ describe('StatsOverview', () => {
     expect(screen.queryByText('...')).not.toBeInTheDocument();
   });
 
-  it('displays correct stats after loading', async () => {
+  it('shows each tile from its own field of the one stats answer', async () => {
     render(<StatsOverview />);
 
-    // All four stat cards update to '3' (3 projects, 3 completed, 3 today)
-    await waitFor(() => {
-      const threeElements = screen.getAllByText('3');
-      expect(threeElements.length).toBeGreaterThanOrEqual(1); // At least projects count
-    });
-
+    await waitFor(() => expect(screen.getByText('361')).toBeInTheDocument());
+    expect(screen.getByText('700')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    // imageCount is not a tile: it must not leak into one.
+    expect(screen.queryByText('1000')).not.toBeInTheDocument();
     expect(screen.getByText('Active studies')).toBeInTheDocument();
     expect(screen.getByText('Successfully segmented')).toBeInTheDocument();
-    expect(screen.getByText('Microscopy images')).toBeInTheDocument();
   });
 
-  it('calculates completed images correctly', async () => {
+  // The regression this component had: one request per project, all at once
+  // (361 for a user with 361 projects), which nginx answered with 503 bursts.
+  it('asks for the totals in ONE request and never walks the projects', async () => {
     render(<StatsOverview />);
 
-    await waitFor(() => {
-      // Mock returns 1 completed image per project × 3 projects = 3 completed.
-      // Multiple '3's appear (projects + completed + today); use getAllByText.
-      const threes = screen.getAllByText('3');
-      expect(threes.length).toBeGreaterThanOrEqual(1);
-    });
-
-    // Verify the processed images stat is displayed
-    expect(screen.getByText('Processed Images')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('361')).toBeInTheDocument());
+    expect(mockApiClient.getDashboardStats).toHaveBeenCalledTimes(1);
+    expect(mockApiClient.getProjectImages).not.toHaveBeenCalled();
+    expect(mockApiClient.getProjects).not.toHaveBeenCalled();
   });
 
-  it('calculates today uploads correctly', async () => {
+  it("counts today's uploads from the browser's local midnight", async () => {
     render(<StatsOverview />);
 
-    await waitFor(() => {
-      // Mock returns 1 upload today per project × 3 projects = 3 today uploads.
-      const threes = screen.getAllByText('3');
-      expect(threes.length).toBeGreaterThanOrEqual(1);
-    });
+    await waitFor(() =>
+      expect(mockApiClient.getDashboardStats).toHaveBeenCalled()
+    );
+    const since: Date = mockApiClient.getDashboardStats.mock.calls[0][0];
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    expect(since).toBeInstanceOf(Date);
+    expect(since.getTime()).toBe(midnight.getTime());
+  });
+
+  it('cancels both requests when the dashboard unmounts', async () => {
+    let release: () => void = () => {};
+    mockApiClient.getDashboardStats.mockImplementation(
+      () => new Promise<never>(r => (release = r as () => void))
+    );
+
+    const { unmount } = render(<StatsOverview />);
+    await waitFor(() =>
+      expect(mockApiClient.getUserStorageStats).toHaveBeenCalled()
+    );
+
+    const statsSignal: AbortSignal =
+      mockApiClient.getDashboardStats.mock.calls[0][1].signal;
+    const storageSignal: AbortSignal =
+      mockApiClient.getUserStorageStats.mock.calls[0][0].signal;
+    expect(statsSignal).toBeInstanceOf(AbortSignal);
+    expect(storageSignal).toBe(statsSignal);
+    expect(statsSignal.aborted).toBe(false);
+
+    unmount();
+    expect(statsSignal.aborted).toBe(true);
+    release();
   });
 
   it('displays storage stats in correct format', async () => {
@@ -191,7 +194,6 @@ describe('StatsOverview', () => {
     await waitFor(() => {
       expect(screen.getByText('512 MB')).toBeInTheDocument();
     });
-
     expect(screen.getByText('~2.5 MB per image')).toBeInTheDocument();
   });
 
@@ -210,59 +212,57 @@ describe('StatsOverview', () => {
     });
   });
 
-  it('handles API errors gracefully', async () => {
-    mockApiClient.getProjects.mockRejectedValue(new Error('API Error'));
-    mockApiClient.getUserStorageStats.mockRejectedValue(
-      new Error('Storage API Error')
+  it('shows dashes and says so when the totals cannot be loaded', async () => {
+    mockApiClient.getDashboardStats.mockRejectedValue(new Error('503'));
+
+    render(<StatsOverview />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Statistics could not be loaded. Reload the page to try again.'
+        )
+      ).toBeInTheDocument()
     );
-
-    render(<StatsOverview />);
-
-    await waitFor(() => {
-      // Multiple stat cards show '0' when API fails
-      const zeros = screen.getAllByText('0');
-      expect(zeros.length).toBeGreaterThanOrEqual(1);
-    });
-
-    expect(screen.getByText('0 MB')).toBeInTheDocument(); // Default storage value
+    // Three count tiles show a dash, never a 0 that reads as "nothing here".
+    expect(screen.getAllByText('—')).toHaveLength(3);
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+    // Storage came from its own request and still shows.
+    expect(screen.getByText('512 MB')).toBeInTheDocument();
   });
 
-  it('handles empty projects response', async () => {
-    mockApiClient.getProjects.mockResolvedValue({
-      total: 0,
-      projects: [],
-    });
+  it('keeps the counts when only the storage request fails', async () => {
+    mockApiClient.getUserStorageStats.mockRejectedValue(new Error('down'));
 
     render(<StatsOverview />);
 
-    await waitFor(() => {
-      // Multiple stat cards may show '0'
-      const zeros = screen.getAllByText('0');
-      expect(zeros.length).toBeGreaterThanOrEqual(1);
-    });
+    await waitFor(() => expect(screen.getByText('361')).toBeInTheDocument());
+    expect(screen.getAllByText('—')).toHaveLength(1);
+    expect(screen.getByText('Total space used')).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Statistics could not be loaded. Reload the page to try again.'
+      )
+    ).not.toBeInTheDocument();
   });
 
-  it('handles missing images in project response', async () => {
-    mockApiClient.getProjectImages.mockResolvedValue({
-      images: [], // Empty images array instead of null
-      total: 0,
+  it('shows real zeros for a new account', async () => {
+    mockApiClient.getDashboardStats.mockResolvedValue({
+      projectCount: 0,
+      imageCount: 0,
+      processedImageCount: 0,
+      uploadedSinceCount: 0,
     });
 
     render(<StatsOverview />);
 
-    await waitFor(() => {
-      expect(screen.queryByText('...')).not.toBeInTheDocument();
-    });
-
-    // Should handle gracefully without crashing — project count shows 3
-    const threes = screen.getAllByText('3');
-    expect(threes.length).toBeGreaterThanOrEqual(1);
+    await waitFor(() => expect(screen.getAllByText('0')).toHaveLength(3));
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
   });
 
   it('renders correct icons for each stat', () => {
     render(<StatsOverview />);
 
-    // Check that all stat cards have the icon wrapper
     const iconWrappers = document.querySelectorAll('.bg-blue-100');
     expect(iconWrappers).toHaveLength(4);
   });
@@ -282,7 +282,6 @@ describe('StatsOverview', () => {
   });
 
   it('does not fetch stats when user is not available', async () => {
-    // Override the useAuth mock to return no user for this specific test
     const { useAuth } = await import('@/contexts/useAuth');
     vi.mocked(useAuth).mockReturnValueOnce({
       user: null,
@@ -296,50 +295,9 @@ describe('StatsOverview', () => {
 
     render(<StatsOverview />);
 
-    // Since no user is available, API calls should not be made
     await new Promise(resolve => setTimeout(resolve, 100));
 
-    expect(mockApiClient.getProjects).not.toHaveBeenCalled();
+    expect(mockApiClient.getDashboardStats).not.toHaveBeenCalled();
     expect(mockApiClient.getUserStorageStats).not.toHaveBeenCalled();
-  });
-
-  it('handles individual project image fetch failures', async () => {
-    mockApiClient.getProjectImages
-      .mockResolvedValueOnce({
-        images: [
-          {
-            id: 'img-1',
-            segmentation_status: 'completed',
-            created_at: new Date().toISOString(),
-          },
-        ],
-      })
-      .mockRejectedValueOnce(new Error('Project 2 failed'))
-      .mockResolvedValueOnce({
-        images: [
-          {
-            id: 'img-3',
-            segmentation_status: 'pending',
-            created_at: new Date().toISOString(),
-          },
-        ],
-      });
-
-    render(<StatsOverview />);
-
-    // Wait until loading completes: projects (3), completed images (1), today (2).
-    // All state updates are batched so when loading=false all values appear together.
-    await waitFor(
-      () => {
-        // Project count: 3 projects loaded
-        const threes = screen.getAllByText('3');
-        expect(threes.length).toBeGreaterThanOrEqual(1);
-        // Completed images: 1 (only project-1 succeeded with a completed image)
-        // This appears only after setLoading(false) which requires getUserStorageStats to resolve.
-        const ones = screen.queryAllByText('1');
-        expect(ones.length).toBeGreaterThanOrEqual(1);
-      },
-      { timeout: 3000 }
-    );
   });
 });

@@ -254,7 +254,7 @@ export default {
       uploadedTodayDesc: '显微图像',
       storageUsed: '已用存储',
       totalSpaceUsed: '总使用空间',
-      incompleteWarning: '统计数据可能不完整 — 无法加载 {{count}} 个项目',
+      loadFailed: '无法加载统计数据。请刷新页面重试。',
     },
     completed: '已完成',
     processing: '处理中',

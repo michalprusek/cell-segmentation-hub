@@ -35,7 +35,12 @@ vi.mock('../../../middleware/rateLimiter', () => ({
   apiLimiter: (_req: any, _res: any, next: any) => next(),
   authLimiter: (_req: any, _res: any, next: any) => next(),
 }));
-vi.mock('../../../middleware/validation', () => ({
+// validateQuery stays REAL: the dashboard-stats tests below prove the route
+// refuses a missing or malformed `since`, which a pass-through would hide.
+vi.mock('../../../middleware/validation', async importOriginal => ({
+  ...(await importOriginal<
+    typeof import('../../../middleware/validation')
+  >()),
   validateBody: () => (_req: any, _res: any, next: any) => next(),
   validateParams: () => (_req: any, _res: any, next: any) => next(),
 }));
@@ -301,6 +306,94 @@ describe('User Routes', () => {
         .expect(404);
 
       expect(response.body.success).toBe(false);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('GET /api/users/dashboard-stats', () => {
+    const SINCE = '2026-12-02T23:00:00.000Z';
+    const stats = {
+      projectCount: 361,
+      imageCount: 1000,
+      processedImageCount: 700,
+      uploadedSinceCount: 12,
+    };
+
+    it('answers the four totals for the caller and the given instant', async () => {
+      (mockedUserService.getDashboardStats as any) = vi
+        .fn()
+        .mockResolvedValue(stats);
+
+      const response = await request(app)
+        .get('/api/users/dashboard-stats')
+        .query({ since: SINCE })
+        .expect(200);
+
+      expect(response.body).toMatchObject({ success: true, data: stats });
+      expect(mockedUserService.getDashboardStats).toHaveBeenCalledTimes(1);
+      const [userId, since] = (mockedUserService.getDashboardStats as any).mock
+        .calls[0];
+      expect(userId).toBe(mockUser.id);
+      expect(since).toBeInstanceOf(Date);
+      expect((since as Date).toISOString()).toBe(SINCE);
+    });
+
+    it('accepts an instant with a UTC offset (a browser local midnight)', async () => {
+      (mockedUserService.getDashboardStats as any) = vi
+        .fn()
+        .mockResolvedValue(stats);
+
+      await request(app)
+        .get('/api/users/dashboard-stats')
+        .query({ since: '2026-12-03T00:00:00+01:00' })
+        .expect(200);
+
+      const [, since] = (mockedUserService.getDashboardStats as any).mock
+        .calls[0];
+      expect((since as Date).toISOString()).toBe('2026-12-02T23:00:00.000Z');
+    });
+
+    it.each([
+      ['missing', {}],
+      ['not a date', { since: 'today' }],
+      ['a date without a time', { since: '2026-12-03' }],
+    ])('refuses a %s `since` with 400 and never counts', async (_n, query) => {
+      (mockedUserService.getDashboardStats as any) = vi.fn();
+
+      const response = await request(app)
+        .get('/api/users/dashboard-stats')
+        .query(query)
+        .expect(400);
+
+      expect(response.body.success).toBe(false);
+      expect(mockedUserService.getDashboardStats).not.toHaveBeenCalled();
+    });
+
+    it('should return 401 when not authenticated', async () => {
+      mockedAuthenticate.mockImplementation(((_req: any, res: any) => {
+        res.status(401).json({ success: false });
+      }) as any);
+
+      await request(app)
+        .get('/api/users/dashboard-stats')
+        .query({ since: SINCE })
+        .expect(401);
+    });
+
+    it('passes a counting failure to the error handler', async () => {
+      (mockedUserService.getDashboardStats as any) = vi
+        .fn()
+        .mockRejectedValue(new Error('db down'));
+
+      await request(app)
+        .get('/api/users/dashboard-stats')
+        .query({ since: SINCE })
+        .expect(500);
+
+      expect(mockedLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Error fetching dashboard stats'),
+        expect.anything()
+      );
     });
   });
 

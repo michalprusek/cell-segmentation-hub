@@ -41,12 +41,14 @@ const {
   mockNavigate,
   mockGetProjects,
   mockGetProjectImages,
+  mockGetDashboardStats,
   mockUploadAvatar,
   mockRefreshProfile,
 } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
   mockGetProjects: vi.fn(),
   mockGetProjectImages: vi.fn(),
+  mockGetDashboardStats: vi.fn(),
   mockUploadAvatar: vi.fn(),
   mockRefreshProfile: vi.fn().mockResolvedValue(undefined),
 }));
@@ -176,6 +178,7 @@ vi.mock('@/lib/api', () => ({
   apiClient: {
     getProjects: mockGetProjects,
     getProjectImages: mockGetProjectImages,
+    getDashboardStats: mockGetDashboardStats,
     uploadAvatar: mockUploadAvatar,
   },
   dtoToProjectImage: (dto: Record<string, unknown>) => ({
@@ -300,10 +303,19 @@ function makeFile(name: string, type: string, reportedSize: number): File {
   return f;
 }
 
+const ZERO_STATS = {
+  projectCount: 0,
+  imageCount: 0,
+  processedImageCount: 0,
+  uploadedSinceCount: 0,
+};
+mockGetDashboardStats.mockResolvedValue(ZERO_STATS);
+
 function resetMocks() {
   mockNavigate.mockReset();
   mockGetProjects.mockReset();
   mockGetProjectImages.mockReset();
+  mockGetDashboardStats.mockReset().mockResolvedValue(ZERO_STATS);
   mockUploadAvatar.mockReset();
   mockRefreshProfile.mockReset().mockResolvedValue(undefined);
 }
@@ -667,5 +679,75 @@ describe('Profile — activity day labels', () => {
       () => expect(screen.queryAllByText('today').length).toBeGreaterThan(0),
       { timeout: 5000 }
     );
+  });
+});
+
+// ===========================================================================
+// Render N — the image totals come from ONE request, not a walk per project
+// ===========================================================================
+describe('Profile — image totals in one request', () => {
+  const projects = Array.from({ length: 25 }, (_, i) => ({
+    id: `p${i}`,
+    title: `Project ${i}`,
+    created_at: '2026-11-01T00:00:00Z',
+  }));
+
+  beforeAll(async () => {
+    currentAuth = Object.freeze({
+      user: {
+        id: 'u9',
+        email: 'carol@example.com',
+        created_at: '2025-02-01T00:00:00Z',
+      },
+      profile: {
+        username: 'Carol Stats',
+        title: 'Researcher',
+        organization: 'Lab',
+        bio: 'bio',
+        location: 'Brno',
+        avatarUrl: null,
+      },
+      refreshProfile: mockRefreshProfile,
+    });
+    mockGetProjects.mockImplementation((params: { limit?: number }) =>
+      Promise.resolve({
+        projects: projects.slice(0, params?.limit ?? 10),
+        total: projects.length,
+      })
+    );
+    mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
+    mockGetDashboardStats.mockResolvedValue({
+      projectCount: 25,
+      imageCount: 1234,
+      processedImageCount: 987,
+      uploadedSinceCount: 5,
+    });
+
+    renderProfile();
+    await waitFor(
+      () => expect(screen.queryByText('Carol Stats')).toBeInTheDocument(),
+      { timeout: 15000 }
+    );
+  });
+
+  afterAll(() => {
+    cleanup();
+    resetMocks();
+  });
+
+  it('asks the server once and shows its exact numbers', () => {
+    expect(mockGetDashboardStats).toHaveBeenCalledTimes(1);
+    expect(mockGetDashboardStats.mock.calls[0][0]).toBeInstanceOf(Date);
+    expect(screen.getByText('1234')).toBeInTheDocument();
+    expect(screen.getByText('987')).toBeInTheDocument();
+  });
+
+  it('no longer asks each project for its images to count them', () => {
+    // Only the recent-activity feed reads images: at most its 3 projects,
+    // 5 images each. The old count walk asked all 25 (limit 1, then a sample).
+    expect(mockGetProjectImages.mock.calls.length).toBeLessThanOrEqual(3);
+    for (const [, params] of mockGetProjectImages.mock.calls) {
+      expect(params).toEqual({ limit: 5 });
+    }
   });
 });

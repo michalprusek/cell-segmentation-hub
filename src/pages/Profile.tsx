@@ -101,79 +101,23 @@ const Profile = () => {
           setRecentActivityError(recentProjectsError);
         }
 
-        // Get image counts by aggregating from all projects
+        // Image totals in ONE request. This used to ask every project for its
+        // image count and then for a 50-image sample, two requests per
+        // project one after another, and it ESTIMATED the completed count
+        // from that sample. The server counts both exactly, over the same
+        // projects the project list shows.
         let imageCount = 0;
         let completedCount = 0;
-        let imageError = null;
-        let completedError = null;
         try {
-          // Fetch projects with pagination to avoid memory issues
-          const pageSize = 20; // Reasonable page size
-          let currentPage = 1;
-          let hasMoreProjects = true;
-
-          while (hasMoreProjects) {
-            const allProjectsResponse = await apiClient.getProjects({
-              limit: pageSize,
-              page: currentPage,
-            });
-            const projects = allProjectsResponse.projects || [];
-
-            if (projects.length === 0) {
-              break;
-            }
-
-            // For each project, just get the image count from pagination metadata
-            for (const project of projects) {
-              try {
-                // Fetch with limit: 1 to get just the count from pagination
-                const imagesResponse = await apiClient.getProjectImages(
-                  project.id,
-                  { limit: 1 }
-                );
-                // Use total from pagination instead of fetching all images
-                const totalImages = imagesResponse.total || 0;
-                imageCount += totalImages;
-
-                // For completed count, we need to fetch with a filter if API supports it
-                // Otherwise fetch a small batch to estimate
-                if (totalImages > 0) {
-                  const sampleResponse = await apiClient.getProjectImages(
-                    project.id,
-                    { limit: Math.min(50, totalImages) }
-                  );
-                  const sampleImages = sampleResponse.images || [];
-                  const completedInSample = sampleImages.filter(
-                    img => img.segmentation_status === 'completed'
-                  ).length;
-                  // Estimate based on sample
-                  const completionRate =
-                    sampleImages.length > 0
-                      ? completedInSample / sampleImages.length
-                      : 0;
-                  completedCount += Math.round(totalImages * completionRate);
-                }
-              } catch (error) {
-                logger.warn(
-                  `Error fetching images for project ${project.id}:`,
-                  error
-                );
-              }
-            }
-
-            // Check if there are more pages
-            if (projects.length < pageSize) {
-              hasMoreProjects = false;
-            } else {
-              currentPage++;
-            }
-          }
+          const startOfToday = new Date();
+          startOfToday.setHours(0, 0, 0, 0);
+          const stats = await apiClient.getDashboardStats(startOfToday);
+          imageCount = stats.imageCount;
+          completedCount = stats.processedImageCount;
         } catch (error) {
           logger.error('Error fetching image counts:', error);
-          imageError = 'Failed to load image count';
-          completedError = 'Failed to load completed count';
-          setImageCountError(imageError);
-          setCompletedCountError(completedError);
+          setImageCountError('Failed to load image count');
+          setCompletedCountError('Failed to load completed count');
         }
 
         // Get recent images for activity (from recent projects).

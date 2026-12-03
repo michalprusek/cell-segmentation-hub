@@ -260,8 +260,8 @@ export default {
       uploadedTodayDesc: 'Mikroskopiebilder',
       storageUsed: 'Genutzter Speicher',
       totalSpaceUsed: 'Gesamt genutzter Speicher',
-      incompleteWarning:
-        'Statistiken möglicherweise unvollständig — {{count}} Projekt(e) konnten nicht geladen werden',
+      loadFailed:
+        'Die Statistiken konnten nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.',
     },
     completed: 'Abgeschlossen',
     processing: 'Verarbeitung',

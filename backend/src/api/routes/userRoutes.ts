@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { logger } from '../../utils/logger';
 import { authenticate } from '../../middleware/auth';
 import { apiLimiter } from '../../middleware/rateLimiter';
-import { validateBody } from '../../middleware/validation';
+import { validateBody, validateQuery } from '../../middleware/validation';
 import { z } from 'zod';
 import * as UserService from '../../services/userService';
 
@@ -136,6 +136,43 @@ router.get(
       });
     } catch (error) {
       logger.error('❌ User: Error fetching settings:', error);
+      next(error);
+    }
+  }
+);
+
+// `since` is the caller's local midnight as an ISO 8601 instant with its UTC
+// offset (`Date.toISOString()` in the browser). The server cannot know the
+// browser's time zone, so the "uploaded today" tile counts from this instant.
+const dashboardStatsQuerySchema = z.object({
+  since: z.string().datetime({ offset: true }),
+});
+
+/**
+ * The dashboard's statistics strip in ONE request (`getDashboardStats`). It
+ * replaces a walk over every project's images that nginx rate-limited into
+ * 503 bursts for users with many projects.
+ */
+router.get(
+  '/dashboard-stats',
+  apiLimiter,
+  validateQuery(dashboardStatsQuerySchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = (req as Request & { user: { id: string } }).user.id;
+      const { since } = req.query as unknown as z.infer<
+        typeof dashboardStatsQuerySchema
+      >;
+
+      const stats = await UserService.getDashboardStats(userId, new Date(since));
+
+      res.json({
+        success: true,
+        data: stats,
+        message: 'Dashboard statistics retrieved successfully',
+      });
+    } catch (error) {
+      logger.error('❌ User: Error fetching dashboard stats:', error);
       next(error);
     }
   }

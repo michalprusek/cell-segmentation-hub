@@ -259,8 +259,8 @@ export default {
       uploadedTodayDesc: 'Mikroskopické snímky',
       storageUsed: 'Využité úložiště',
       totalSpaceUsed: 'Celkem využitého místa',
-      incompleteWarning:
-        'Statistiky mohou být neúplné — nepodařilo se načíst {{count}} projekt(y)',
+      loadFailed:
+        'Statistiky se nepodařilo načíst. Zkuste stránku načíst znovu.',
     },
     completed: 'Dokončeno',
     processing: 'Zpracování',
