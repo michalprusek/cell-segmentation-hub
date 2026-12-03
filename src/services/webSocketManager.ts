@@ -10,6 +10,7 @@ import type {
   SegmentationCompletedMessage,
   SegmentationFailedMessage,
 } from '@/types/websocket';
+import { KYMO_SOCKET_EVENTS } from '@/types/kymograph';
 
 // Define internal message types for backward compatibility
 interface Notification {
@@ -388,6 +389,28 @@ class WebSocketManager {
         return;
       }
       this.emitToListeners('image-previews-updated', d);
+    });
+
+    // Kymograph previews of one (video, channel) finished rendering. Dropped
+    // when malformed, for the same reason.
+    this.socket.on(KYMO_SOCKET_EVENTS.previewsUpdated, (data: unknown) => {
+      const d = data as {
+        projectId?: unknown;
+        containerId?: unknown;
+        channel?: unknown;
+        previews?: unknown;
+      } | null;
+      if (
+        !d ||
+        typeof d.projectId !== 'string' ||
+        typeof d.containerId !== 'string' ||
+        typeof d.channel !== 'string' ||
+        !Array.isArray(d.previews)
+      ) {
+        logger.debug('Dropping malformed kymographPreviewsUpdated', data);
+        return;
+      }
+      this.emitToListeners('kymograph-previews-updated', d);
     });
 
     // The server has emitted these all along, and `useSegmentationQueue`

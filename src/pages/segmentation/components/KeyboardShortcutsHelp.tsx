@@ -5,6 +5,12 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/exports';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
 
+/** One heading of the sheet and its rows. */
+export interface ShortcutCategory {
+  title: string;
+  shortcuts: Array<{ key: string; description: string; condition?: string }>;
+}
+
 interface KeyboardShortcutsHelpProps {
   className?: string;
   isOpen?: boolean;
@@ -14,6 +20,10 @@ interface KeyboardShortcutsHelpProps {
    *  the reader blames themselves for the missing polygon. Undefined lists
    *  both, matching the toolbar's fail-open. */
   projectType?: string | null;
+  /** Another editor's shortcuts: replace the segmentation editor's list. */
+  categories?: ShortcutCategory[];
+  /** Replaces the footer, which names the segmentation editor. */
+  footerNote?: string;
 }
 
 const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
@@ -21,6 +31,8 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
   isOpen: externalIsOpen,
   onToggle,
   projectType,
+  categories,
+  footerNote,
 }) => {
   const geometry = annotationGeometryForProjectType(projectType);
   const [internalIsOpen, setInternalIsOpen] = useState(false);
@@ -63,7 +75,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
   }, [isOpen]);
 
   // Organized shortcuts by category
-  const shortcutCategories = [
+  const ownCategories = [
     {
       title: t('segmentation.shortcuts.categories.modes'),
       shortcuts: [
@@ -132,6 +144,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
       ],
     },
   ];
+  const shortcutCategories = categories ?? ownCategories;
 
   return (
     <div className={`${className}`}>
@@ -220,7 +233,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
               </div>
 
               <div className="mt-5 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 pt-3">
-                {t('segmentation.shortcuts.footerNote')}
+                {footerNote ?? t('segmentation.shortcuts.footerNote')}
               </div>
             </motion.div>
           </motion.div>

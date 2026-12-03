@@ -2,7 +2,7 @@ import { pickDefaultSegmentationChannel } from '@/lib/segmentationChannelDefault
 import React from 'react';
 import { generateSafePolygonKey } from '@/lib/polygonIdUtils';
 import { ensureBrowserCompatibleUrl } from '@/lib/tiffUtils';
-import { isMicrotubuleProject } from '@/types';
+import { isMicrotubuleProject, type ProjectType } from '@/types';
 import { isUnassignedNeurite } from '../utils/somaAssignmentColor';
 import { resolveMtColor } from '../utils/instanceColors';
 
@@ -39,7 +39,7 @@ import ModeInstructions from './canvas/ModeInstructions';
 import CanvasTemporaryGeometryLayer from './canvas/CanvasTemporaryGeometryLayer';
 import { FpsMeter } from '@/lib/rendering/FpsMeter';
 
-import EditorHeader from './EditorHeader';
+import EditorHeader, { type EditorHeaderHandle } from './EditorHeader';
 import StatusBar from './StatusBar';
 import EditorLayout from './layout/EditorLayout';
 
@@ -81,11 +81,16 @@ export interface SegmentationEditorLayoutProps {
   editor: EditorApi;
   video: VideoApi;
 
+  /** The header's handle, for the orchestrator's own ways out. */
+  headerRef?: React.Ref<EditorHeaderHandle>;
+  /** Where the header's Kymographs button goes; no button without it. */
+  kymographsUrl?: string;
+
   // Route / context-derived scalars
   user: { id?: string } | null | undefined;
   projectId: string | undefined;
   imageId: string | undefined;
-  projectType: React.ComponentProps<typeof VideoModeOverlay>['projectType'];
+  projectType: ProjectType | undefined;
   project: { name?: string } | null | undefined;
   selectedImage: {
     id: string;
@@ -154,6 +159,9 @@ export interface SegmentationEditorLayoutProps {
   /** Canvas right-click: propagate this MT into all following frames.
    *  Undefined where no frame can follow. */
   handlePropagateTrack?: (polygonId: string) => void;
+  /** Canvas right-click: open the kymograph editor for this polyline.
+   *  Undefined where there is no kymograph (not a microtubule video). */
+  handleShowKymograph?: (polygonId: string) => void;
   /** Canvas right-click: propagate this MT, or the multi-selection, to other
    *  images of the project. Undefined when there are none. */
   handlePropagateToImages?: (polygonId: string) => void;
@@ -243,6 +251,8 @@ export interface SegmentationEditorLayoutProps {
 const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   editor,
   video,
+  headerRef,
+  kymographsUrl,
   user,
   projectId,
   imageId,
@@ -282,6 +292,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handleSelectPolygon,
   handleDeletePolygonOrTrack,
   handlePropagateTrack,
+  handleShowKymograph,
   handlePropagateToImages,
   propagateToImagesDialog,
   handleCanvasSelect,
@@ -365,6 +376,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
       <EditorLayout>
         {/* Header */}
         <EditorHeader
+          ref={headerRef}
+          kymographsUrl={kymographsUrl}
           projectId={projectId || ''}
           projectTitle={project?.name || t('projects.noProjects')}
           imageName={
@@ -392,15 +405,11 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
 
         {videoContainerId && (
           <VideoModeOverlay
-            videoContainerId={videoContainerId}
-            projectType={projectType}
             // The editor's single useVideoFrames instance, so the keyboard
             // controls drive the same (buffer-gated) playback the header does.
             frameIndex={video.frameIndex}
-            kymographFrameIndex={video.currentFrame?.frameIndex}
             step={video.step}
             toggle={video.toggle}
-            channels={video.container?.channels ?? null}
           />
         )}
 
@@ -561,6 +570,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                               : undefined
                           }
                           onPropagateTrack={handlePropagateTrack}
+                          onShowKymograph={handleShowKymograph}
                           videoFrameCount={video.container?.frameCount}
                           onSlicePolygon={handleSlicePolygonFromContextMenu}
                           onEditPolygon={handleEditPolygonFromContextMenu}
@@ -664,8 +674,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           onHighlightSoma={setHighlightedSomaId}
                           // Drives sperm-vs-microtubule context-menu
                           // gating inside PolygonContextMenu — sperm
-                          // items appear only on sperm projects, the
-                          // kymograph item only on microtubule projects.
+                          // items appear only on sperm projects. The
+                          // kymograph item needs `onShowKymograph` as well,
+                          // which only a microtubule video hands over.
                           projectType={projectType}
                         />
                       ))}

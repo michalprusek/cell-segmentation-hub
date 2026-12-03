@@ -69,6 +69,9 @@ interface PolygonContextMenuProps {
   selectedHasTrack?: boolean;
   onSlice: () => void;
   onEdit: () => void;
+  /** The polygon the menu is for. The menu reads nothing from it since "Show
+   *  kymograph" has a handler of its own; the canvas passes it, and the menu
+   *  stubs of the canvas tests tell polygons apart by it. */
   polygonId: string;
   isPolyline?: boolean;
   /** Drives which polyline-specific items render. ``'sperm'`` shows the
@@ -91,6 +94,9 @@ interface PolygonContextMenuProps {
   availableInstanceIds?: string[];
   /** Propagate this microtubule into all following frames (MT only). */
   onPropagate?: () => void;
+  /** Open the kymograph editor for this microtubule (MT polylines only). No
+   *  item without it: only a video can show a kymograph. */
+  onShowKymograph?: () => void;
   /** Cross-frame track id — when set on a microtubule, delete removes the whole
    *  track (all frames) rather than just this polyline. Matches the source
    *  `polygon.trackId` (string | undefined). */
@@ -127,7 +133,6 @@ const PolygonContextMenu = ({
   selectedHasTrack = false,
   onSlice,
   onEdit,
-  polygonId,
   isPolyline = false,
   projectType,
   assignedSomas,
@@ -138,6 +143,7 @@ const PolygonContextMenu = ({
   currentInstanceId,
   availableInstanceIds,
   onPropagate,
+  onShowKymograph,
   trackId,
   videoFrameCount,
   onPropagateSelected,
@@ -166,17 +172,6 @@ const PolygonContextMenu = ({
   const canChooseBulkDeleteScope =
     selectedHasTrack && !!onDeleteSelectedFromFrame;
 
-  // Fire the global "open kymograph" event that VideoModeOverlay
-  // already listens for — no new prop plumbing needed. The overlay
-  // mounts the KymographModal for the selected polylineId.
-  const handleShowKymograph = React.useCallback(() => {
-    if (typeof document === 'undefined') return;
-    document.dispatchEvent(
-      new CustomEvent('segmentation:open-kymograph', {
-        detail: { polylineId: polygonId },
-      })
-    );
-  }, [polygonId]);
   const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
   const [showBulkDeleteDialog, setShowBulkDeleteDialog] = React.useState(false);
   const [showPropagateDialog, setShowPropagateDialog] = React.useState(false);
@@ -295,17 +290,19 @@ const PolygonContextMenu = ({
           {isPolyline && isMicrotubules && (
             <>
               <ContextMenuSeparator />
-              <ContextMenuItem
-                onClick={handleShowKymograph}
-                className="cursor-pointer"
-              >
-                <BarChart3 className="mr-2 h-4 w-4" />
-                <span>
-                  {t('editor.kymograph.showKymograph', {
-                    defaultValue: 'Show kymograph',
-                  })}
-                </span>
-              </ContextMenuItem>
+              {onShowKymograph && (
+                <ContextMenuItem
+                  onClick={() => onShowKymograph()}
+                  className="cursor-pointer"
+                >
+                  <BarChart3 className="mr-2 h-4 w-4" />
+                  <span>
+                    {t('editor.kymograph.showKymograph', {
+                      defaultValue: 'Show kymograph',
+                    })}
+                  </span>
+                </ContextMenuItem>
+              )}
               {onPropagate && (
                 <ContextMenuItem
                   onClick={() => setShowPropagateDialog(true)}

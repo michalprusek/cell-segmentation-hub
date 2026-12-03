@@ -57,6 +57,12 @@ import SegmentationErrorBoundary from './components/SegmentationErrorBoundary';
 // Presentational render tree — pure component, all values threaded via props.
 import SegmentationEditorLayout from './components/SegmentationEditorLayout';
 import StaleSaveDialog from './components/StaleSaveDialog';
+import type { EditorHeaderHandle } from './components/EditorHeader';
+import { kymographEditorUrl } from '@/lib/kymographApi';
+import {
+  isKymographTrackedPolyline,
+  kymographUrlForPolyline,
+} from './utils/kymographEntry';
 import type { NeuriteColorMode } from './components/NeuriteAssignmentToggle';
 import { useMtTypeLabels } from './hooks/useMtTypeLabels';
 
@@ -272,6 +278,14 @@ const SegmentationEditor = () => {
   useLayoutEffect(() => {
     frameVisitRef.current += 1;
   }, [imageId]);
+
+  /** The trackIds the last save of a visit gave the canvas. A ref of its own:
+   *  `adoptTrackIds` only sets state, and "Save and leave" asks where to go
+   *  before that has rendered (`getPolygons` still has the untracked copy). */
+  const adoptedTrackIdsRef = useRef<{
+    visit: number;
+    ids: ReadonlyMap<string, string>;
+  } | null>(null);
 
   // The server refused (409 SEGMENTATION_STALE) a write made on `forImageId`
   // during visit `visit`. On that frame and visit the reload dialog answers
@@ -1015,6 +1029,10 @@ const SegmentationEditor = () => {
           // count changed; ids the server minted for this save must reach it
           // either way (see `adoptTrackIds`).
           renameHiddenKeysRef.current(trackIds);
+          adoptedTrackIdsRef.current = {
+            visit: frameVisitRef.current,
+            ids: trackIds,
+          };
           editorRef.current.adoptTrackIds(trackIds);
           // Say so when the save went further than this frame — the whole
           // point of the feature is that no action was needed, which without
@@ -1533,7 +1551,7 @@ const SegmentationEditor = () => {
 
   // Lift video-frames state to editor scope so the header (Play
   // button + scrubber) and the still-mounted VideoModeOverlay
-  // (kymograph modal + key bindings) read from the same source.
+  // (key bindings) read from the same source.
   // useVideoFrames(null) short-circuits internally via `enabled: !!id`.
   const video = useVideoFrames(videoContainerId);
   // A container is in video / multi-channel mode when it has more than one
@@ -1949,6 +1967,71 @@ const SegmentationEditor = () => {
       checkFrameOnScreen,
       t,
     ]
+  );
+
+  // The header's handle: a way out of the editor through its unsaved-changes
+  // prompt.
+  const headerRef = useRef<EditorHeaderHandle>(null);
+
+  // The header's Kymographs button: the selected microtubule when it is
+  // tracked, otherwise the first one. A render-time value, so `editor.polygons`
+  // is the list on screen here (handlers read `getPolygons()`).
+  const kymographsUrl = useMemo(() => {
+    if (!isVideoMode || !isMicrotubuleProject) return undefined;
+    if (!projectId || !videoContainerId) return undefined;
+    const selected = editor.polygons.find(
+      p => p.id === editor.selectedPolygonId
+    );
+    return kymographEditorUrl(
+      projectId,
+      videoContainerId,
+      isKymographTrackedPolyline(selected)
+        ? { track: selected.trackId }
+        : undefined
+    );
+  }, [
+    isVideoMode,
+    isMicrotubuleProject,
+    projectId,
+    videoContainerId,
+    editor.polygons,
+    editor.selectedPolygonId,
+  ]);
+
+  // Canvas right-click "Show kymograph": the kymograph editor for that
+  // polyline, through the header's unsaved-changes prompt.
+  const handleShowKymograph = useCallback(
+    (polygonId: string) => {
+      if (!projectId || !videoContainerId) return;
+      // A polygon id is a per-frame ordinal: it names this microtubule only in the
+      // visit it was clicked in (failure pattern 26), and the arrow keys still step
+      // frames behind the leave dialog.
+      const visit = frameVisitRef.current;
+      const find = () =>
+        editorRef.current.getPolygons().find(x => x.id === polygonId);
+      type Shown = Parameters<typeof kymographUrlForPolyline>[2];
+      const clicked: Shown = find() ?? { id: polygonId };
+      const urlOf = (p: Shown) =>
+        kymographUrlForPolyline(
+          projectId,
+          videoContainerId,
+          p,
+          currentFrameIndex
+        );
+      const urlAtClick = urlOf(clicked);
+      headerRef.current?.requestLeave(() => {
+        if (frameVisitRef.current !== visit) return urlAtClick;
+        const now: Shown = find() ?? clicked;
+        const adopted = adoptedTrackIdsRef.current;
+        return urlOf({
+          ...now,
+          trackId:
+            now.trackId ??
+            (adopted?.visit === visit ? adopted.ids.get(polygonId) : undefined),
+        });
+      });
+    },
+    [projectId, videoContainerId, currentFrameIndex]
   );
 
   // Reads the CURRENT polygons for the delete-scope hook — `editorRef` rather
@@ -2806,6 +2889,8 @@ const SegmentationEditor = () => {
       <SegmentationEditorLayout
         editor={editor}
         video={video}
+        headerRef={headerRef}
+        kymographsUrl={kymographsUrl}
         user={user}
         projectId={projectId}
         imageId={imageId}
@@ -2845,6 +2930,11 @@ const SegmentationEditor = () => {
         handleDeletePolygonFromFrame={handleDeletePolygonFromFrame}
         deleteScopeDialog={deleteScope.scopeDialog}
         handlePropagateTrack={isOnlyFrame ? undefined : handlePropagateTrack}
+        handleShowKymograph={
+          isMicrotubuleProject && videoContainerId
+            ? handleShowKymograph
+            : undefined
+        }
         handlePropagateToImages={
           propagateToImages.hasTargets ? propagateToImages.request : undefined
         }

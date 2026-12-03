@@ -1,0 +1,1422 @@
+import type { ReactNode } from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useNavigate,
+  type NavigateFunction,
+} from 'react-router-dom';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { downloadBlob } from '@/lib/downloadUtils';
+import {
+  DEFAULT_INTENSITY_WIDTH,
+  getKymographTracks,
+  KymographSetConflictError,
+  kymographKeys,
+  renderKymographTrack,
+  renderTransientKymograph,
+  saveKymographSet,
+} from '@/lib/kymographApi';
+import type {
+  KymoRenderRequest,
+  KymoRenderResponse,
+  KymoSaveSetRequest,
+  KymoSetDto,
+  KymoTrajectory,
+} from '@/types/kymograph';
+import KymographEditor from '../KymographEditor';
+import {
+  A1,
+  A2,
+  autoResponse,
+  DET,
+  DET_AUTO,
+  FRAMES,
+  H1,
+  H2,
+  imageResponse,
+  J1,
+  J2,
+  SET,
+  SET_B,
+  savedResponse,
+  tracksResponse,
+} from '../testing/editorFixtures';
+import {
+  asksBeforeClosing,
+  chooseOption,
+  enT,
+  held,
+  LocationProbe,
+  makeAppQueryClient,
+} from '../testing/kymoTestUtils';
+
+const nav = vi.hoisted(() => ({ hold: false, held: vi.fn() }));
+
+vi.mock('react-router-dom', async o => {
+  const m = await o<typeof import('react-router-dom')>();
+  return {
+    ...m,
+    useNavigate: () => {
+      const real = m.useNavigate();
+      return nav.hold ? nav.held : real;
+    },
+  };
+});
+vi.mock(
+  '@/contexts/useLanguage',
+  async () =>
+    (await import('@/pages/kymograph/testing/kymoTestUtils'))
+      .useLanguageEnModule
+);
+vi.mock('@/contexts/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'u1' } }),
+}));
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock('@/lib/downloadUtils', () => ({ downloadBlob: vi.fn() }));
+vi.mock('@/lib/kymographApi', async o => ({
+  ...(await o<typeof import('@/lib/kymographApi')>()),
+  listKymographVideos: vi.fn(),
+  getKymographTracks: vi.fn(),
+  renderKymographTrack: vi.fn(),
+  renderTransientKymograph: vi.fn(),
+  saveKymographSet: vi.fn(),
+  deleteKymographSet: vi.fn(),
+  acceptKymographSet: vi.fn(),
+  attachKymographSet: vi.fn(),
+  deleteKymographSetById: vi.fn(),
+  requestKymographPreviews: vi
+    .fn()
+    .mockResolvedValue({ queued: false, missing: 0 }),
+}));
+vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
+  useKymographPreviewUpdates: vi.fn(),
+}));
+vi.mock('../components/KymographViewer', () => ({
+  KymographViewer: ({
+    children,
+    imageSrc,
+    imageAlt,
+    status,
+  }: {
+    children?: (api: {
+      scale: number;
+      toKymo(x: number, y: number): { column: number; row: number };
+    }) => ReactNode;
+    imageSrc: string | null;
+    imageAlt: string;
+    status: string;
+  }) => (
+    <div data-testid="viewer" data-status={status}>
+      {imageSrc ? <img alt={imageAlt} src={imageSrc} /> : null}
+      <svg>
+        {children?.({
+          scale: 1,
+          toKymo: (x, y) => ({ column: x, row: y }),
+        })}
+      </svg>
+    </div>
+  ),
+}));
+
+const URL_A = '/kymographs/p1/c1?track=track_A&channel=GFP';
+const URL_B = '/kymographs/p1/c1?track=track_B&channel=GFP';
+const TRANSIENT = '/kymographs/p1/c1?polyline=polyline_3&frame=2&channel=GFP';
+const CONFLICT_TITLE = 'Someone else changed these trajectories';
+const UNSAVED_TITLE = 'Save trajectory changes?';
+
+let qc: QueryClient;
+let user: UserEvent;
+let go: NavigateFunction;
+// The test setup's own answers, restored after a test that changes them.
+const storageGetItem = vi.mocked(localStorage.getItem).getMockImplementation();
+
+function NavHandle() {
+  go = useNavigate();
+  return null;
+}
+
+function renderPage(url = URL_A, client = qc) {
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="/kymographs/:projectId/:videoId"
+            element={<KymographEditor />}
+          />
+          <Route
+            path="/segmentation/:projectId/:imageId"
+            element={<div>SEG</div>}
+          />
+          <Route path="/project/:id" element={<div>PROJECT</div>} />
+        </Routes>
+        <LocationProbe />
+        <NavHandle />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const probe = () => screen.getByTestId('location').textContent;
+const row = (id: string) => screen.queryByTestId(`metrics-row-${id}`);
+const saveState = () => screen.getByTestId('kymo-save-state').textContent;
+const saves = () => vi.mocked(saveKymographSet).mock.calls;
+const body = (i: number): KymoSaveSetRequest => saves()[i][3];
+const renders = (mode: KymoRenderRequest['mode'], trackId?: string) =>
+  vi
+    .mocked(renderKymographTrack)
+    .mock.calls.filter(
+      c => c[2].mode === mode && (trackId === undefined || c[1] === trackId)
+    );
+const trackButton = (label: string) =>
+  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
+    'button',
+    { name: new RegExp(`^${label}\\b`) }
+  );
+const trackButtonOrNull = (label: string) =>
+  within(screen.getByRole('list', { name: 'Microtubules' })).queryByRole(
+    'button',
+    { name: new RegExp(`^${label}\\b`) }
+  );
+/** The list as read again once `trackId` was re-tracked away. */
+const listWithout = (trackId: string) => {
+  const again = tracksResponse();
+  again.tracks = again.tracks.filter(tr => tr.trackId !== trackId);
+  return again;
+};
+const pause = (ms: number) =>
+  act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+
+const choose = (combobox: string, option: string) =>
+  chooseOption(user, combobox, option);
+
+/** The answers of the server unless a test says otherwise. */
+const serve = (
+  saved: (trackId: string) => KymoRenderResponse = trackId =>
+    savedResponse(trackId === 'track_B' ? SET_B : SET)
+) =>
+  vi
+    .mocked(renderKymographTrack)
+    .mockImplementation(async (_c, trackId, req) =>
+      req.mode === 'image' ? imageResponse({ trackId }) : saved(trackId)
+    );
+
+/** The next PUT, answered by the test. */
+const holdPut = () => {
+  const h = held<KymoSetDto>();
+  vi.mocked(saveKymographSet).mockImplementationOnce(() => h.promise);
+  return h;
+};
+const conflict = (currentVersion: number | null) =>
+  new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
+    currentVersion,
+    set: null,
+  });
+
+const loaded = (id = J2.id) =>
+  waitFor(() => expect(row(id)).toBeInTheDocument());
+const deleteRow = async (id: string) => {
+  fireEvent.click(screen.getByTestId(`metrics-row-${id}`));
+  await user.keyboard('{Delete}');
+  await waitFor(() => expect(row(id)).toBeNull());
+};
+const ctrlS = () => user.keyboard('{Control>}s{/Control}');
+/** The text a Blob holds, through the FileReader of the jsdom window (the
+ *  test setup stubs the global one, and jsdom's Blob has no text()). */
+const textOf = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const { FileReader: RealFileReader } = (
+      globalThis as unknown as {
+        jsdom: { window: { FileReader: typeof FileReader } };
+      }
+    ).jsdom.window;
+    const reader = new RealFileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+
+beforeEach(() => {
+  nav.hold = false;
+  nav.held.mockClear();
+  qc = makeAppQueryClient();
+  user = userEvent.setup();
+  vi.mocked(getKymographTracks).mockReset();
+  vi.mocked(getKymographTracks).mockResolvedValue(tracksResponse());
+  vi.mocked(renderKymographTrack).mockReset();
+  serve();
+  vi.mocked(renderTransientKymograph).mockReset();
+  vi.mocked(renderTransientKymograph).mockImplementation(async req =>
+    req.detectVelocity
+      ? autoResponse({ trackId: null, geometryHash: null })
+      : imageResponse({ trackId: null, geometryHash: null })
+  );
+  vi.mocked(saveKymographSet).mockReset();
+  vi.mocked(saveKymographSet).mockImplementation(
+    async (_c, trackId, _channel, req) => ({
+      ...(trackId === 'track_B' ? SET_B : SET),
+      version: (req.expectedVersion ?? 0) + 1,
+      trajectories: req.trajectories,
+    })
+  );
+});
+
+afterEach(() => {
+  qc.clear();
+  if (storageGetItem) {
+    vi.mocked(localStorage.getItem).mockImplementation(storageGetItem);
+  }
+});
+
+describe('KymographEditor: opening', () => {
+  it('opens the first MT on the default channel when the URL names none', async () => {
+    renderPage('/kymographs/p1/c1');
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    const image = await screen.findByRole('img', { name: /^Kymograph/ });
+    expect(image).toHaveAttribute('alt', 'Kymograph: T1');
+    await loaded();
+    expect(renders('saved', 'track_A')[0][2]).toMatchObject({
+      channel: 'GFP',
+    });
+  });
+
+  it('falls back to the first MT, with a notice, when the URL names one that is gone', async () => {
+    renderPage('/kymographs/p1/c1?track=track_gone&channel=GFP');
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    expect(toast.info).toHaveBeenCalledWith(
+      'That microtubule is no longer in the video (it was re-tracked).',
+      expect.objectContaining({ id: 'kymo-track-gone' })
+    );
+  });
+
+  it('reports a gone track once, whatever renders before the URL changes', async () => {
+    nav.hold = true;
+    renderPage('/kymographs/p1/c1?track=track_gone&channel=GFP');
+    await waitFor(() => expect(toast.info).toHaveBeenCalled());
+    // The list is read again, and has changed, before the URL write has
+    // landed: a render that still sees the old URL, with a new list. (A list
+    // equal to the cached one keeps its reference, and would re-run nothing.)
+    act(() => {
+      const again = tracksResponse({ videoName: 'renamed' });
+      again.tracks = [
+        ...again.tracks,
+        { ...again.tracks[0], trackId: 'track_C', label: 'T3', ordinal: 3 },
+      ];
+      qc.setQueryData(kymographKeys.tracks('c1'), again);
+    });
+    await screen.findByText('renamed');
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(nav.held).toHaveBeenCalledTimes(1);
+    expect(nav.held).toHaveBeenCalledWith(URL_A, { replace: true });
+  });
+
+  it('a cached list is no proof that a track is gone', async () => {
+    qc.setQueryData(kymographKeys.tracks('c1'), tracksResponse());
+    const list = held<ReturnType<typeof tracksResponse>>();
+    vi.mocked(getKymographTracks).mockImplementation(() => list.promise);
+    renderPage('/kymographs/p1/c1?track=track_C&channel=GFP');
+    await pause(300);
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(probe()).toBe('/kymographs/p1/c1?track=track_C&channel=GFP');
+    expect(renderKymographTrack).not.toHaveBeenCalled();
+
+    const withC = tracksResponse();
+    withC.tracks = [
+      ...withC.tracks,
+      { ...withC.tracks[0], trackId: 'track_C', label: 'T3', ordinal: 3 },
+    ];
+    await act(async () => list.resolve(withC));
+    await waitFor(() =>
+      expect(renders('saved', 'track_C')).not.toHaveLength(0)
+    );
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(probe()).toBe('/kymographs/p1/c1?track=track_C&channel=GFP');
+  });
+
+  it('each visit refetches', async () => {
+    const view = renderPage();
+    await loaded();
+    const first = vi.mocked(renderKymographTrack).mock.calls.length;
+    expect(getKymographTracks).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    renderPage();
+    await waitFor(() =>
+      expect(vi.mocked(renderKymographTrack).mock.calls.length).toBeGreaterThan(
+        first
+      )
+    );
+    await loaded();
+    expect(getKymographTracks).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the user's channel tint from the video editor", async () => {
+    vi.mocked(localStorage.getItem).mockImplementation(key =>
+      key === 'spheroseg.channelColors.u1' ? '{"GFP":"#FF0000"}' : null
+    );
+    renderPage();
+    await waitFor(() => expect(renders('image')).not.toHaveLength(0));
+    expect(renders('image')[0][2]).toMatchObject({ channelColor: '#FF0000' });
+  });
+});
+
+describe('KymographEditor: saving', () => {
+  it("saves the working set with the set's version and the loaded geometry hash", async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(saveKymographSet).toHaveBeenCalledTimes(1);
+    expect(saveKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', {
+      trajectories: [J1],
+      expectedVersion: 4,
+      detection: DET,
+      expectedGeometryHash: H1,
+    });
+    // Nothing was loaded again.
+    expect(row(J2.id)).toBeNull();
+  });
+
+  it('creates (expectedVersion null) when the MT has no saved set', async () => {
+    serve(() => autoResponse());
+    renderPage();
+    await loaded(A2.id);
+    await deleteRow(A2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(body(0)).toEqual({
+      trajectories: [A1],
+      expectedVersion: null,
+      detection: DET_AUTO,
+      expectedGeometryHash: H1,
+    });
+  });
+
+  it('the geometry hash travels with the load', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(5));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await screen.findByText(CONFLICT_TITLE);
+
+    serve(() => savedResponse({ ...SET, version: 5 }, { geometryHash: H2 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.queryByText(CONFLICT_TITLE)).toBeNull());
+    await loaded();
+
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toMatchObject({
+      expectedVersion: 5,
+      expectedGeometryHash: H2,
+    });
+  });
+
+  it('answers a 409 with the reload dialog and never retries', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(5));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await screen.findByText(CONFLICT_TITLE);
+    await pause(600);
+    expect(saveKymographSet).toHaveBeenCalledTimes(1);
+
+    const before = renders('saved').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(renders('saved')).toHaveLength(before + 1));
+    await loaded();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+  });
+
+  it('a create refused for changed geometry says so', async () => {
+    serve(() => autoResponse());
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(null));
+    renderPage();
+    await loaded(A2.id);
+    await deleteRow(A2.id);
+    await ctrlS();
+    expect(
+      await screen.findByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeInTheDocument();
+    expect(enT('kymographEditor.conflict.geometryBody')).toMatch(
+      /^The microtubule changed in the video/
+    );
+  });
+
+  it('one save at a time; the second carries the version the first returned', async () => {
+    const [a, b] = [holdPut(), holdPut()];
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await deleteRow(J1.id);
+    await ctrlS();
+    await pause(50);
+    expect(saves()).toHaveLength(1);
+    expect(saveState()).toBe('Saving…');
+    expect(asksBeforeClosing()).toBe(true);
+
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toEqual({
+      trajectories: [],
+      expectedVersion: 5,
+      detection: DET,
+      expectedGeometryHash: H1,
+    });
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    await act(async () => b.resolve({ ...SET, version: 6, trajectories: [] }));
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+  });
+
+  it('a second Ctrl+S with nothing changed sends nothing', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await ctrlS();
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    await pause(50);
+    expect(saveKymographSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('an edit made during the save stays unsaved', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await deleteRow(J1.id);
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saveState()).toBe('Unsaved changes'));
+    // What was stored is the snapshot that was sent.
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(row(J1.id)).toBeInTheDocument();
+  });
+
+  it('a save that answers after the switch leaves the new MT alone', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded(); // B's table
+
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(toast.success).not.toHaveBeenCalled();
+
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1]).toEqual([
+      'c1',
+      'track_B',
+      'GFP',
+      expect.objectContaining({ expectedVersion: 9 }),
+    ]);
+  });
+
+  it('a save refused after the user left is told, not asked', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+
+    await act(async () => a.reject(conflict(5)));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'The last trajectory change you made before leaving that kymograph could not be stored.',
+        expect.anything()
+      )
+    );
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1]).toEqual([
+      'c1',
+      'track_B',
+      'GFP',
+      expect.objectContaining({ expectedVersion: 9 }),
+    ]);
+  });
+
+  it('a save that answers after the user came back to the MT leaves the fresh load alone', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    // Back before B has loaded. A is loaded afresh, under the same MT,
+    // channel and nonce, from the answer cached before the save: J2 is back.
+    fireEvent.click(trackButton('T1'));
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    await loaded();
+    expect(saveState()).toBe('Saving…');
+
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await pause(50);
+    expect(saveState()).toBe('Saved');
+    expect(toast.success).not.toHaveBeenCalled();
+
+    // Saved with the version this load came with, so the server can tell
+    // that it is out of date, instead of storing J2 again over the save.
+    await deleteRow(J1.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toMatchObject({ trajectories: [J2], expectedVersion: 4 });
+  });
+
+  it('closing the tab asks while a save is on its way, also after leaving the editor', async () => {
+    const a = holdPut();
+    const view = renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    view.unmount();
+    expect(asksBeforeClosing()).toBe(true);
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(asksBeforeClosing()).toBe(false));
+  });
+
+  it('the reload dialog stays until the reload has landed', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(5));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await screen.findByText(CONFLICT_TITLE);
+
+    const reload = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'saved'
+          ? reload.promise
+          : req.mode === 'image'
+            ? imageResponse({ trackId })
+            : savedResponse(SET)
+    );
+    const before = renders('saved').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(renders('saved')).toHaveLength(before + 1));
+    expect(screen.getByText(CONFLICT_TITLE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
+
+    await act(async () => reload.resolve(savedResponse(SET)));
+    await waitFor(() => expect(screen.queryByText(CONFLICT_TITLE)).toBeNull());
+    expect(row(J2.id)).toBeInTheDocument();
+  });
+
+  it('a failed reload keeps the dialog, and Keep editing brings the edits back', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(5));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await screen.findByText(CONFLICT_TITLE);
+
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) => {
+        if (req.mode === 'saved') throw new Error('reload failed');
+        return req.mode === 'image'
+          ? imageResponse({ trackId })
+          : savedResponse(SET);
+      }
+    );
+    const before = renders('saved').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
+    await waitFor(() => expect(renders('saved')).toHaveLength(before + 1));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Reload' })).toBeEnabled()
+    );
+    expect(screen.getByText(CONFLICT_TITLE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep editing' })).toBeEnabled();
+
+    serve();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(saveState()).toBe('Unsaved changes'));
+    await loaded(J1.id);
+    expect(row(J2.id)).toBeNull();
+
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toEqual(body(0));
+    expect(body(1)).toMatchObject({
+      expectedVersion: 4,
+      expectedGeometryHash: H1,
+    });
+  });
+
+  it('drops stored points on deleted frames on load and says so', async () => {
+    const J3: KymoTrajectory = {
+      id: 'm_00000003',
+      source: 'manual',
+      points: [
+        [2, 4],
+        [3, 5],
+      ],
+    };
+    serve(() =>
+      savedResponse(
+        { ...SET, trajectories: [J1, J2, J3] },
+        { frames: [0, 1, 3] }
+      )
+    );
+    renderPage();
+    await loaded();
+    expect(toast.info).toHaveBeenCalledWith(
+      'Points on 1 deleted frame(s) were removed from the trajectories.'
+    );
+    expect(row(J3.id)).toBeNull();
+
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(body(0).trajectories).toEqual([
+      {
+        id: J1.id,
+        source: J1.source,
+        points: [
+          [0, 1],
+          [3, 9],
+        ],
+      },
+    ]);
+  });
+
+  it('returning to an MT after saving it loads the saved state, not the cached response', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+
+    fireEvent.click(trackButton('T2'));
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+
+    serve(trackId =>
+      trackId === 'track_A'
+        ? savedResponse({ ...SET, version: 5, trajectories: [J1] })
+        : savedResponse(SET_B)
+    );
+    fireEvent.click(trackButton('T1'));
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    await waitFor(() => {
+      expect(row(J1.id)).toBeInTheDocument();
+      expect(row(J2.id)).toBeNull();
+    });
+    await pause(300);
+    expect(row(J2.id)).toBeNull();
+
+    await deleteRow(J1.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toMatchObject({ expectedVersion: 5 });
+  });
+
+  it('a refetch for the same MT never replaces unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    const J9: KymoTrajectory = {
+      id: 'm_00000009',
+      source: 'manual',
+      points: [
+        [0, 20],
+        [3, 22],
+      ],
+    };
+    serve(() => savedResponse({ ...SET, trajectories: [J1, J2, J9] }));
+    const before = renders('saved').length;
+    await act(() =>
+      qc.invalidateQueries({ queryKey: kymographKeys.renders('c1', 'track_A') })
+    );
+    await waitFor(() => expect(renders('saved')).toHaveLength(before + 1));
+    await pause(50);
+    expect(row(J2.id)).toBeNull();
+    expect(row(J9.id)).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+  });
+
+  it('a list read again without the open MT keeps its unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    act(() => {
+      qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
+    });
+    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
+    await pause(50);
+    expect(probe()).toBe(URL_A);
+    expect(saveState()).toBe('Unsaved changes');
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeNull();
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it('the save of an MT that is gone says so, and keeps the edits', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce({
+      response: { status: 404, data: { code: 'KYMOGRAPH_TRACK_NOT_FOUND' } },
+    });
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    act(() => {
+      qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
+    });
+    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
+    await ctrlS();
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'That microtubule is no longer in the video (it was re-tracked).'
+      )
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+    expect(row(J2.id)).toBeNull();
+    expect(probe()).toBe(URL_A);
+  });
+});
+
+describe('KymographEditor: leaving', () => {
+  it('a save that waits keeps the leave question', async () => {
+    const [a, b] = [holdPut(), holdPut()];
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await deleteRow(J1.id);
+    await ctrlS(); // waits for the first
+
+    fireEvent.click(trackButton('T2'));
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe()).toBe(URL_A);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toEqual({
+      trajectories: [],
+      expectedVersion: 5,
+      detection: DET,
+      expectedGeometryHash: H1,
+    });
+    await pause(50);
+    expect(probe()).toBe(URL_A);
+
+    await act(async () => b.resolve({ ...SET, version: 6, trajectories: [] }));
+    await waitFor(() => expect(probe()).toBe(URL_B));
+  });
+
+  it('asks before switching MT with unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+
+    fireEvent.click(trackButton('T2'));
+    await screen.findByText(UNSAVED_TITLE);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(UNSAVED_TITLE)).toBeNull());
+    expect(probe()).toBe(URL_A);
+    expect(row(J2.id)).toBeNull();
+
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+  });
+
+  it('asks before switching channel with unsaved edits', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+
+    await choose('Source channel', 'IRM');
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe()).toBe(URL_A);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() =>
+      expect(probe()).toBe('/kymographs/p1/c1?track=track_A&channel=IRM')
+    );
+  });
+
+  it('an untracked polyline keeps its polyline and frame on another channel', async () => {
+    renderPage(TRANSIENT);
+    await loaded(A2.id);
+    await choose('Source channel', 'IRM');
+    await waitFor(() =>
+      expect(probe()).toBe(
+        '/kymographs/p1/c1?channel=IRM&polyline=polyline_3&frame=2'
+      )
+    );
+    expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
+  });
+
+  it('Back to project asks with unsaved edits, then opens the kymograph view', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to project' }));
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe()).toBe(URL_A);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await screen.findByText('PROJECT');
+    expect(probe()).toBe('/project/p1?view=kymographs');
+  });
+
+  it('Save and continue saves, then switches', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and continue' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    expect(saveKymographSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('Save and continue answered with a conflict shows the reload dialog and stays', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(5));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and continue' })
+    );
+    await screen.findByText(CONFLICT_TITLE);
+    expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
+    expect(probe()).toBe(URL_A);
+  });
+
+  it('Save and continue stores an edit made while it was saving', async () => {
+    const [a, b] = [holdPut(), holdPut()];
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and continue' })
+    );
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    // An edit can get in behind the dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Undo', hidden: true }));
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toEqual({
+      trajectories: [J1, J2],
+      expectedVersion: 5,
+      detection: DET,
+      expectedGeometryHash: H1,
+    });
+    expect(probe()).toBe(URL_A);
+    await act(async () => b.resolve({ ...SET, version: 6 }));
+    await waitFor(() => expect(probe()).toBe(URL_B));
+  });
+
+  it('Save and continue gives up after three saves that were each overtaken', async () => {
+    const puts = [holdPut(), holdPut(), holdPut()];
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and continue' })
+    );
+    const behind = ['Undo', 'Redo', 'Undo'];
+    for (const [i, h] of puts.entries()) {
+      await waitFor(() => expect(saves()).toHaveLength(i + 1));
+      fireEvent.click(
+        screen.getByRole('button', { name: behind[i], hidden: true })
+      );
+      await act(async () => h.resolve({ ...SET, version: 5 + i }));
+    }
+    expect(
+      await screen.findByTestId('unsaved-changes-save-failed')
+    ).toBeInTheDocument();
+    expect(saves()).toHaveLength(3);
+    expect(probe()).toBe(URL_A);
+  });
+
+  it('Save and continue does not pull the user back', async () => {
+    const a = holdPut();
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and continue' })
+    );
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    act(() => go('/project/p1')); // left by other means
+    await screen.findByText('PROJECT');
+    await act(async () =>
+      a.resolve({ ...SET, version: 5, trajectories: [J1] })
+    );
+    await pause(50);
+    expect(probe()).toBe('/project/p1');
+  });
+
+  it('guards a tab close', async () => {
+    renderPage();
+    await loaded();
+    expect(asksBeforeClosing()).toBe(false);
+    await deleteRow(J2.id);
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(asksBeforeClosing()).toBe(false);
+  });
+
+  it('Video editor opens the frame of the row last pointed at', async () => {
+    renderPage();
+    await loaded();
+    fireEvent.mouseMove(screen.getByTestId('overlay-background'), {
+      clientX: 10,
+      clientY: 2,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Video editor' }));
+    await waitFor(() => expect(probe()).toBe('/segmentation/p1/img-2'));
+  });
+
+  it("Video editor without a pointer opens the MT's first frame", async () => {
+    renderPage();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Video editor' }));
+    await waitFor(() => expect(probe()).toBe('/segmentation/p1/img-1'));
+  });
+
+  it('Video editor maps the row to its frame across a deleted frame', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+    );
+    serve(() => savedResponse(SET, { frames: [0, 1, 3] }));
+    renderPage();
+    await loaded();
+    fireEvent.mouseMove(screen.getByTestId('overlay-background'), {
+      clientX: 10,
+      clientY: 2,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Video editor' }));
+    await waitFor(() => expect(probe()).toBe('/segmentation/p1/img-3'));
+  });
+
+  it("the list numbers frames as the video editor's counter does across a deleted frame", async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+    );
+    serve(() => savedResponse(SET, { frames: [0, 1, 3] }));
+    renderPage();
+    await loaded();
+    // T1 is on frameIndex 1..3, which are the second and third of the frames
+    // left: the video editor's counter reads 2 and 3 there.
+    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+  });
+
+  // The numbers come from the video's frame list, not from a loaded render:
+  // a render can take minutes on an uncached microtubule, and a video whose
+  // microtubules were all re-tracked away loads none.
+  it('the list numbers frames while the kymograph is still loading', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+    );
+    const image = held<KymoRenderResponse>();
+    const saved = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation((_c, _trackId, req) =>
+      req.mode === 'image' ? image.promise : saved.promise
+    );
+    renderPage();
+    await waitFor(() => expect(renders('saved', 'track_A')).toHaveLength(1));
+    expect(row(J2.id)).toBeNull();
+    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+
+    await act(async () => {
+      image.resolve(imageResponse({ frames: [0, 1, 3] }));
+      saved.resolve(savedResponse(SET, { frames: [0, 1, 3] }));
+    });
+    await loaded();
+  });
+
+  it('the list follows the video when a frame is deleted after the kymograph has loaded', async () => {
+    renderPage();
+    await loaded();
+    expect(trackButton('T1').textContent).toContain('Frames 2–4');
+    // The list is read again without frame 2; the loaded kymograph still has
+    // a row for it.
+    act(() => {
+      qc.setQueryData(
+        kymographKeys.tracks('c1'),
+        tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
+      );
+    });
+    await waitFor(() =>
+      expect(trackButton('T1').textContent).toContain('Frames 2–3')
+    );
+    expect(row(J2.id)).toBeInTheDocument();
+  });
+
+  it('an orphan of a video without microtubules is numbered as the video editor counts', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({
+        frames: FRAMES.filter(f => f.frameIndex !== 2),
+        tracks: [],
+        orphans: [
+          {
+            ...SET,
+            id: 's9',
+            trackId: 'track_old',
+            status: 'orphaned',
+            trajectories: [J1],
+            seedFrameIndex: 3,
+          },
+          {
+            ...SET,
+            id: 's10',
+            trackId: 'track_older',
+            status: 'orphaned',
+            seedFrameIndex: 2,
+          },
+        ],
+      })
+    );
+    renderPage('/kymographs/p1/c1');
+    const orphans = within(
+      await screen.findByRole('region', { name: 'Orphaned edits' })
+    );
+    // frameIndex 3 is the third frame left; frameIndex 2 was deleted.
+    expect(
+      orphans.getByText('GFP 488 · trajectories: 1 · from frame 3')
+    ).toBeInTheDocument();
+    expect(
+      orphans.getByText('GFP 488 · trajectories: 2 · from a deleted frame')
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+    expect(renderKymographTrack).not.toHaveBeenCalled();
+  });
+});
+
+describe('KymographEditor: the rest of the page', () => {
+  it('a discarded working set does not come back when the user returns before the next MT has loaded', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    // Back before B has settled and loaded.
+    fireEvent.click(trackButton('T1'));
+    await waitFor(() => expect(probe()).toBe(URL_A));
+    await loaded();
+    expect(saveState()).toBe('Saved');
+    expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
+  });
+
+  it('the arrow keys step through the microtubules without wrapping', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+    await user.keyboard('{ArrowRight}');
+    await pause(50);
+    expect(probe()).toBe(URL_B);
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(probe()).toBe(URL_A));
+  });
+
+  it('the shortcuts are off while a dialog of the page is open', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(trackButton('T2'));
+    await screen.findByText(UNSAVED_TITLE);
+    await user.keyboard('{Control>}z{/Control}');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(UNSAVED_TITLE)).toBeNull());
+    expect(row(J2.id)).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+  });
+
+  it('the settings of the header reach the image and the measurement, not the loaded trajectories', async () => {
+    renderPage();
+    await loaded();
+    const lineWidthBox = screen.getByLabelText('Line width');
+    await user.clear(lineWidthBox);
+    await user.type(lineWidthBox, '3');
+    // Offered once the line is wider than 1.
+    await choose('Across width', 'Max');
+    const widthBox = screen.getByLabelText('Intensity width');
+    await user.clear(widthBox);
+    await user.type(widthBox, '9');
+
+    await waitFor(() =>
+      expect(renders('image', 'track_A').at(-1)?.[2]).toMatchObject({
+        channel: 'GFP',
+        lineWidth: 3,
+        lineReduce: 'max',
+      })
+    );
+    // The trajectories on screen are measured under the new settings...
+    await waitFor(() =>
+      expect(renders('measure', 'track_A').at(-1)?.[2]).toMatchObject({
+        lineWidth: 3,
+        lineReduce: 'max',
+        intensityWidth: 9,
+        trajectories: [J1, J2],
+      })
+    );
+    // ...and not detected again: the working set keeps the settings it was
+    // loaded with.
+    expect(
+      renders('saved', 'track_A').map(([, , req]) => [
+        req.lineWidth,
+        req.lineReduce,
+        req.intensityWidth,
+      ])
+    ).toEqual([[1, 'mean', DEFAULT_INTENSITY_WIDTH]]);
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeInTheDocument();
+  });
+
+  it('tells why an edit was refused', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('d');
+    const background = screen.getByTestId('overlay-background');
+    fireEvent.click(background, { clientX: 10, clientY: 2 });
+    fireEvent.click(background, { clientX: 12, clientY: 2 });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Each point must be later in time than the previous one.'
+      )
+    );
+  });
+
+  it('downloads the image, the intensity matrix and the trajectories of what is on screen', async () => {
+    const matrix = '0,1\n2,3\n';
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({
+              trackId,
+              csvBase64: req.includeCsv ? btoa(matrix) : null,
+            })
+          : savedResponse(trackId === 'track_B' ? SET_B : SET)
+    );
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    fireEvent.click(screen.getByRole('button', { name: 'PNG' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Velocity CSV' }));
+    // The matrix is read from the server when asked for.
+    fireEvent.click(screen.getByRole('button', { name: 'Intensity CSV' }));
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.map(([, o]) => o.filename)).toEqual([
+      'kymograph-video.nd2-T1-GFP.png',
+      'kymograph-video.nd2-T1-GFP-trajectories.csv',
+      'kymograph-video.nd2-T1-GFP-intensity.csv',
+    ]);
+    expect(calls[0][0].type).toBe('image/png');
+    const csv = await textOf(calls[1][0]);
+    // The working set as edited: one row besides the header.
+    expect(csv.split('\n')).toHaveLength(2);
+    expect(renders('image', 'track_A').at(-1)?.[2]).toMatchObject({
+      channel: 'GFP',
+      includeCsv: true,
+      includeImage: false,
+    });
+    expect(await textOf(calls[2][0])).toBe(matrix);
+  });
+
+  it('says so when the microtubules of the video cannot be loaded', async () => {
+    vi.mocked(getKymographTracks).mockRejectedValue(new Error('500'));
+    renderPage();
+    expect(
+      await screen.findByText("Could not load this video's microtubules.")
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('viewer')).toBeNull();
+  });
+
+  it('a video without tracked microtubules shows the list text and no kymograph', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(
+      tracksResponse({ tracks: [] })
+    );
+    renderPage('/kymographs/p1/c1');
+    expect(
+      await screen.findByText(enT('kymographEditor.trackList.empty'))
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    expect(renderKymographTrack).not.toHaveBeenCalled();
+  });
+});
+
+describe('KymographEditor: an untracked polyline', () => {
+  it('the transient entry is read-only and never saved', async () => {
+    renderPage(TRANSIENT);
+    await loaded(A2.id);
+    expect(renderTransientKymograph).toHaveBeenCalled();
+    expect(renderKymographTrack).not.toHaveBeenCalled();
+    // The URL's frame=2 is the frameIndex the server reads; the list shows
+    // it counted from 1, like the video editor.
+    for (const [req] of vi.mocked(renderTransientKymograph).mock.calls) {
+      expect(req.frameIndex).toBe(2);
+    }
+    expect(
+      screen.getByText('Untracked polyline · frame 3')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(enT('kymographEditor.page.transientBanner'))
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    for (const tool of within(
+      screen.getByRole('group', { name: 'Trajectory tools' })
+    ).getAllByRole('button')) {
+      expect(tool).toBeDisabled();
+    }
+    fireEvent.click(screen.getByTestId(`metrics-row-${A2.id}`));
+    await user.keyboard('{Delete}');
+    await ctrlS();
+    await pause(50);
+    expect(row(A2.id)).toBeInTheDocument();
+    expect(saveKymographSet).not.toHaveBeenCalled();
+    expect(probe()).toBe(TRANSIENT);
+    expect(saveState()).toBe('Read only: untracked polyline');
+  });
+
+  it('an untracked polyline opened from the video editor, with no channel, keeps its frame', async () => {
+    // The video editor's "Show kymograph" names no channel; the page adds the
+    // default one by rewriting the URL, and frame=2 must survive that.
+    renderPage('/kymographs/p1/c1?polyline=polyline_3&frame=2');
+    await waitFor(() =>
+      expect(probe()).toBe(
+        '/kymographs/p1/c1?channel=GFP&polyline=polyline_3&frame=2'
+      )
+    );
+    await loaded(A2.id);
+    expect(renderTransientKymograph).toHaveBeenCalled();
+    for (const [req] of vi.mocked(renderTransientKymograph).mock.calls) {
+      expect(req.frameIndex).toBe(2);
+    }
+    expect(
+      screen.getByText('Untracked polyline · frame 3')
+    ).toBeInTheDocument();
+  });
+
+  it('a transient entry whose polyline is tracked by now becomes a normal entry', async () => {
+    vi.mocked(renderTransientKymograph).mockImplementation(async req =>
+      req.detectVelocity
+        ? autoResponse({ trackId: 'track_B', geometryHash: null })
+        : imageResponse({ trackId: 'track_B', geometryHash: null })
+    );
+    renderPage(TRANSIENT);
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await waitFor(() =>
+      expect(renders('saved', 'track_B')).not.toHaveLength(0)
+    );
+    await loaded();
+    expect(
+      screen.queryByText(enT('kymographEditor.page.transientBanner'))
+    ).toBeNull();
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it('a polyline tracked by now is not shown as an untracked one while the URL changes', async () => {
+    nav.hold = true;
+    vi.mocked(renderTransientKymograph).mockImplementation(async req =>
+      req.detectVelocity
+        ? autoResponse({ trackId: 'track_B', geometryHash: null })
+        : imageResponse({ trackId: 'track_B', geometryHash: null })
+    );
+    renderPage(TRANSIENT);
+    await waitFor(() =>
+      expect(nav.held).toHaveBeenCalledWith(URL_B, { replace: true })
+    );
+    // Both answers are in; the URL still names the polyline.
+    await waitFor(() =>
+      expect(renderTransientKymograph).toHaveBeenCalledTimes(2)
+    );
+    await pause(100);
+    expect(probe()).toBe(TRANSIENT);
+    expect(within(screen.getByTestId('viewer')).queryByRole('img')).toBeNull();
+    expect(
+      screen.queryByText(enT('kymographEditor.page.transientBanner'))
+    ).toBeNull();
+    expect(row(A1.id)).toBeNull();
+    expect(row(A2.id)).toBeNull();
+  });
+});

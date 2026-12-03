@@ -1,0 +1,1242 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/contexts/exports';
+import { useLanguage } from '@/contexts/useLanguage';
+import { useDebounce } from '@/hooks/useDebounce';
+import { useKymographPreviewUpdates } from '@/hooks/useKymographPreviewUpdates';
+import { downloadBlob } from '@/lib/downloadUtils';
+import {
+  acceptKymographSet,
+  applyKymographPreviewUpdate,
+  attachKymographSet,
+  DEFAULT_INTENSITY_WIDTH,
+  deleteKymographSet,
+  deleteKymographSetById,
+  getKymographTracks,
+  invalidateKymographSet,
+  kymographEditorUrl,
+  kymographKeys,
+  KymographSetConflictError,
+  requestKymographPreviews,
+  saveKymographSet,
+} from '@/lib/kymographApi';
+import { defaultKymographChannel } from '@/lib/kymographGeometry';
+import { logger } from '@/lib/logger';
+import { DEFAULT_MT_KYMOGRAPH_LINE_WIDTH } from '@/pages/export/components/MicrotubuleKymographsSection';
+import KeyboardShortcutsHelp from '@/pages/segmentation/components/KeyboardShortcutsHelp';
+import StaleSaveDialog from '@/pages/segmentation/components/StaleSaveDialog';
+import UnsavedChangesDialog from '@/pages/segmentation/components/UnsavedChangesDialog';
+import { loadColorPrefs } from '@/pages/segmentation/contexts/ImageDisplayContext';
+import {
+  KYMO_ERROR_CODES,
+  KYMO_LIMITS,
+  type KymoChannelDto,
+  type KymoRenderResponse,
+  type KymoSetDto,
+  type KymoTrackSummary,
+  type KymoTrajectory,
+} from '@/types/kymograph';
+import {
+  KymographEditorHeader,
+  type KymoSaveState,
+} from './components/KymographEditorHeader';
+import {
+  KymographMetricsTable,
+  type KymoResultNotices,
+} from './components/KymographMetricsTable';
+import { KymographTrackList } from './components/KymographTrackList';
+import { KymographViewer } from './components/KymographViewer';
+import { TrajectoryOverlay } from './components/TrajectoryOverlay';
+import { useHistoryGuard } from './hooks/useHistoryGuard';
+import {
+  kymographChannelColour,
+  kymoSettingsKey,
+  useKymographRender,
+  type KymoMeasureSettings,
+  type KymoRenderTarget,
+} from './hooks/useKymographRender';
+import {
+  kymographShortcutCategories,
+  useKymographShortcuts,
+} from './hooks/useKymographShortcuts';
+import {
+  clampIntensityWidth,
+  clampLineWidth,
+  clampMinIntensity,
+  KYMO_SETTINGS_DEBOUNCE_MS,
+  useNumericField,
+} from './hooks/useNumericField';
+import { useSetMutations, type SaveNow } from './hooks/useSetMutations';
+import { useTrajectoryEditor } from './hooks/useTrajectoryEditor';
+import { useUnsavedGuard, type GuardTarget } from './hooks/useUnsavedGuard';
+import { base64ToBlob, trajectoriesToCsv } from './lib/kymographDownloads';
+
+/** Visits of the page. A visit's renders are cached under its own number: the
+ *  geometry can change in the video editor between two visits. */
+let visits = 0;
+
+const NO_TRACKS: readonly KymoTrackSummary[] = [];
+const NO_CHANNELS: readonly KymoChannelDto[] = [];
+const NO_ORPHANS: readonly KymoSetDto[] = [];
+const NO_TRAJECTORIES: readonly KymoTrajectory[] = [];
+
+type SetKeys = { projectId: string; containerId: string; trackId: string };
+
+interface Loaded {
+  token: string;
+  /** The settings the working set was loaded with. */
+  settings: KymoMeasureSettings;
+  /** Sent back with every save of this working set: a create is refused when
+   *  the microtubule changed in the video since. */
+  geometryHash: string | null;
+}
+
+interface Conflict {
+  /** `'orphan'`: the delete of an orphan met a newer version of it. It is
+   *  about the list, not about the working set on screen. */
+  kind: 'version' | 'geometry' | 'exists' | 'orphan';
+  /** The nonce before Reload was pressed; Keep editing goes back to it. */
+  previousNonce: number | null;
+}
+
+const fileSafe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_');
+
+/** What the metrics table says about how a set of trajectories was found. */
+const noticesOf = (r: KymoRenderResponse): KymoResultNotices => ({
+  origin: r.trajectoriesOrigin,
+  filteredTrackCount: r.filteredTrackCount,
+  filteredDimTrackCount: r.filteredDimTrackCount,
+  unmeasuredTrackCount: r.unmeasuredTrackCount,
+  velocityError: r.velocityError,
+  minIntensity: r.detection?.minIntensityMinusBg ?? 0,
+});
+
+/**
+ * The kymograph editor: one microtubule (MT) of a video at a time, its
+ * trajectories editable and saved per (MT, channel).
+ *
+ * What is on screen is the working set of the LOAD TOKEN (`track|channel|nonce`;
+ * an untracked polyline also keys its settings, it is read again when they
+ * change). It is loaded once per token, and nothing that arrives later for the
+ * same token replaces it: a refetch never throws edits away.
+ */
+export default function KymographEditor() {
+  const { projectId = '', videoId = '' } = useParams<{
+    projectId: string;
+    videoId: string;
+  }>();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const here = location.pathname + location.search;
+  const { t } = useLanguage();
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const editor = useTrajectoryEditor();
+  const {
+    load,
+    markSaved,
+    select,
+    setTool,
+    apply,
+    undo,
+    redo,
+    addDraftPoint,
+    finishDraft,
+    cancelDraft,
+    setMergeFrom,
+    replaceAll,
+  } = editor;
+
+  const trackParam = params.get('track');
+  const channelParam = params.get('channel');
+  const polylineParam = params.get('polyline');
+  const frameParam = params.get('frame');
+  const transientFrame =
+    frameParam !== null && /^\d+$/.test(frameParam) ? Number(frameParam) : null;
+
+  // Read on every visit: the server reconciles the saved sets with the tracks,
+  // and re-attaches them, when the list is read. The app's default staleTime
+  // (a minute) would serve the list of an earlier visit instead. Either option
+  // alone refetches on mount (the page test 'each visit refetches' stays green
+  // without one of them, and fails without both); both are set so that neither
+  // rests on the other.
+  const tracks = useQuery({
+    queryKey: kymographKeys.tracks(videoId),
+    queryFn: ({ signal }) => getKymographTracks(videoId, signal),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+  });
+  // A list cached by an earlier visit may predate a re-track: nothing is
+  // concluded from what is MISSING in it.
+  const tracksReady = tracks.isFetchedAfterMount && !tracks.isFetching;
+  const list = tracks.data?.tracks ?? NO_TRACKS;
+  const channels = tracks.data?.channels ?? NO_CHANNELS;
+
+  const [epoch] = useState(() => ++visits);
+  // A new value reads the trajectories again. Taken from a counter, so that no
+  // value is used for two reloads.
+  const nonces = useRef(0);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const reloadAgain = useCallback(() => {
+    nonces.current += 1;
+    setReloadNonce(nonces.current);
+  }, []);
+
+  const lineWidthField = useNumericField(
+    DEFAULT_MT_KYMOGRAPH_LINE_WIDTH,
+    clampLineWidth
+  );
+  const intensityWidthField = useNumericField(
+    DEFAULT_INTENSITY_WIDTH,
+    clampIntensityWidth
+  );
+  const minIntensityField = useNumericField(0, clampMinIntensity, 0);
+  const [lineReduceChoice, setLineReduce] = useState<'mean' | 'max'>('mean');
+  const lineWidth = useDebounce(
+    lineWidthField.value,
+    KYMO_SETTINGS_DEBOUNCE_MS
+  );
+  const intensityWidth = useDebounce(
+    intensityWidthField.value,
+    KYMO_SETTINGS_DEBOUNCE_MS
+  );
+  const minIntensity = useDebounce(
+    minIntensityField.value,
+    KYMO_SETTINGS_DEBOUNCE_MS
+  );
+  const lineReduce = useDebounce(lineReduceChoice, KYMO_SETTINGS_DEBOUNCE_MS);
+  const current = useMemo(
+    (): KymoMeasureSettings => ({ lineWidth, lineReduce, intensityWidth }),
+    [lineWidth, lineReduce, intensityWidth]
+  );
+
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const loadedTokenRef = useRef<string | null>(null);
+  const [currentSet, setCurrentSet] = useState<KymoSetDto | null>(null);
+  const [notices, setNotices] = useState<KymoResultNotices | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [isConflictReloading, setIsConflictReloading] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [rowFocus, setRowFocus] = useState<{
+    token: string | null;
+    row: number;
+  } | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  // The header's Revert / Re-detect confirm, and the list's orphan delete one.
+  const [headerConfirmOpen, setHeaderConfirmOpen] = useState(false);
+  const [listConfirmOpen, setListConfirmOpen] = useState(false);
+
+  // ---- What is open: the MT (or untracked polyline) and the channel ----
+  const channel =
+    channelParam !== null && channels.some(c => c.name === channelParam)
+      ? channelParam
+      : defaultKymographChannel(channels);
+  const tokenOfTrack = (trackId: string) =>
+    `track|${trackId}|${channel}|${reloadNonce}`;
+
+  let target: KymoRenderTarget | null = null;
+  /** A ?track that is not in the list read in this visit. */
+  let gone: string | null = null;
+  if (polylineParam !== null && transientFrame !== null) {
+    target = {
+      kind: 'transient',
+      polylineId: polylineParam,
+      frameIndex: transientFrame,
+    };
+  } else {
+    const first: KymoRenderTarget | null = list[0]
+      ? { kind: 'track', trackId: list[0].trackId }
+      : null;
+    const inList =
+      trackParam !== null && list.some(tr => tr.trackId === trackParam);
+    // A dirty working set is never thrown away by a refetch: its save then
+    // answers that the MT is gone.
+    const keepsEdits =
+      trackParam !== null &&
+      editor.isDirty &&
+      loaded?.token === tokenOfTrack(trackParam);
+    if (trackParam === null) {
+      target = first;
+    } else if (inList || keepsEdits) {
+      target = { kind: 'track', trackId: trackParam };
+    } else if (tracksReady) {
+      gone = trackParam;
+      target = first;
+    }
+  }
+  const trackId = target?.kind === 'track' ? target.trackId : null;
+  const isTransient = target?.kind === 'transient';
+  const track = list.find(tr => tr.trackId === trackId) ?? null;
+
+  const token =
+    target === null || channel === null
+      ? null
+      : target.kind === 'track'
+        ? tokenOfTrack(target.trackId)
+        : `transient|${target.polylineId}|${target.frameIndex}|${channel}|${kymoSettingsKey(current)}|${reloadNonce}`;
+  const isLoaded = token !== null && loaded?.token === token;
+
+  const colourPrefs = useMemo(() => loadColorPrefs(user?.id), [user?.id]);
+  const channelColor = kymographChannelColour(
+    channels.find(c => c.name === channel),
+    colourPrefs
+  );
+
+  const render = useKymographRender({
+    containerId: videoId,
+    epoch,
+    reloadNonce,
+    target,
+    channel,
+    channelColor,
+    lineWidth,
+    lineReduce,
+    intensityWidth,
+    minIntensityMinusBg: minIntensity,
+    snapshot: editor.present,
+    loadedSeq: isLoaded ? editor.state.loadedSeq : null,
+    loadedSettings: isLoaded && loaded ? loaded.settings : null,
+  });
+
+  // An untracked polyline that is tracked by now (a save on a static-source
+  // video minted its id, or a re-segmentation renumbered the polylines: a
+  // polygon id is a per-frame ordinal). It is opened as that MT; nothing of
+  // the answer about it as an untracked polyline is shown or loaded.
+  const trackedNow = isTransient
+    ? (render.image.data?.trackId ?? render.trajectories.data?.trackId ?? null)
+    : null;
+
+  const isDirty = editor.isDirty && isLoaded;
+  // Unsaved edits OR a trajectory being drawn.
+  const hasUnsavedWork = isDirty || editor.state.draft.length > 0;
+  // For the checks after an await: what was begun while a request was on its
+  // way is never reloaded away.
+  const hasUnsavedWorkRef = useRef(hasUnsavedWork);
+  useLayoutEffect(() => {
+    hasUnsavedWorkRef.current = hasUnsavedWork;
+  });
+
+  // ---- Leaving: in-app ways out and the browser's Back ----
+  const guardRef = useRef<ReturnType<typeof useUnsavedGuard> | null>(null);
+  const history = useHistoryGuard({
+    isDirty,
+    onBlockedBack: () => guardRef.current?.request({ kind: 'history' }),
+  });
+  const { navigateClean, continueBack, rearm } = history;
+
+  // ---- Saving ----
+  /** How a set mutation that failed is reported. Never a retry. */
+  const reportMutationError = (
+    error: unknown,
+    stillHere: () => boolean,
+    keys: SetKeys,
+    { isCreate = false, orphan = false } = {}
+  ) => {
+    invalidateKymographSet(qc, keys);
+    const code = (error as { response?: { data?: { code?: string } } } | null)
+      ?.response?.data?.code;
+    if (!stillHere()) {
+      // No dialog could answer it any more, and a generic "your changes are
+      // still here" would be untrue.
+      toast.error(String(t('kymographEditor.conflict.leftBehind')), {
+        id: 'kymo-left-behind',
+      });
+    } else if (error instanceof KymographSetConflictError) {
+      guardRef.current?.dismiss(); // the reload dialog takes over from the leave prompt
+      setConflict({
+        kind: orphan
+          ? 'orphan'
+          : error.code === KYMO_ERROR_CODES.setExists
+            ? 'exists'
+            : isCreate && error.details.currentVersion === null
+              ? 'geometry'
+              : 'version',
+        previousNonce: null,
+      });
+    } else if (code === KYMO_ERROR_CODES.trackNotFound) {
+      toast.error(String(t('kymographEditor.page.trackGone')));
+    } else if (code === KYMO_ERROR_CODES.setNotOrphaned) {
+      toast.info(String(t('kymographEditor.trackList.attachPending')));
+    } else {
+      logger.error('Kymograph set mutation failed', error);
+      toast.error(String(t('kymographEditor.page.saveFailed')));
+    }
+  };
+
+  const saveNow: SaveNow = async stillHere => {
+    // The snapshot that is SENT is the one that is saved. An edit or an undo
+    // made while the PUT is on its way is not part of it and stays unsaved.
+    const sent = editor.present;
+    if (target?.kind !== 'track' || !channel || !sent || !loaded || !isDirty) {
+      return sent?.seq ?? null;
+    }
+    const keys: SetKeys = {
+      projectId,
+      containerId: videoId,
+      trackId: target.trackId,
+    };
+    const isCreate = currentSet === null;
+    try {
+      const dto = await saveKymographSet(videoId, target.trackId, channel, {
+        trajectories: [...sent.trajectories],
+        expectedVersion: currentSet?.version ?? null,
+        detection: sent.detection,
+        expectedGeometryHash: loaded.geometryHash,
+      });
+      invalidateKymographSet(qc, keys);
+      // The user has moved on: the version and the saved point belong to what
+      // is open now.
+      if (stillHere()) {
+        setCurrentSet(dto);
+        markSaved(sent.seq);
+        toast.success(String(t('kymographEditor.page.saved')));
+      }
+      return sent.seq;
+    } catch (error) {
+      reportMutationError(error, stillHere, keys, { isCreate });
+      return null;
+    }
+  };
+
+  // A mutation's answer belongs to the load of the working set it was asked
+  // from. Coming back to an MT loads it afresh under the same load token, so
+  // the token alone would hand an answer of the earlier visit to this one;
+  // `loadedSeq` is never used twice.
+  const mutations = useSetMutations({
+    token: isLoaded ? `${token}|${editor.state.loadedSeq}` : token,
+    presentSeq: editor.present?.seq ?? null,
+    saveNow,
+  });
+
+  const urlOf = useCallback(
+    (p: { track?: string; channel?: string }) =>
+      kymographEditorUrl(projectId, videoId, p),
+    [projectId, videoId]
+  );
+
+  /** The working set on screen was left behind (saved or discarded): coming
+   *  back to it, even before the next one has loaded, loads it afresh. */
+  const forgetWorkingSet = () => {
+    loadedTokenRef.current = null;
+    setLoaded(null);
+  };
+
+  const proceed = (to: GuardTarget) => {
+    switch (to.kind) {
+      // Replaced, not pushed: browser Back then leaves the editor instead of
+      // silently switching the MT.
+      case 'track':
+        forgetWorkingSet();
+        navigateClean(
+          urlOf({ track: to.trackId, channel: channel ?? undefined }),
+          { replace: true }
+        );
+        return;
+      case 'channel':
+        forgetWorkingSet();
+        navigateClean(
+          target?.kind === 'transient'
+            ? kymographEditorUrl(projectId, videoId, {
+                polyline: target.polylineId,
+                frame: target.frameIndex,
+                channel: to.channel,
+              })
+            : urlOf({ track: trackId ?? undefined, channel: to.channel }),
+          { replace: true }
+        );
+        return;
+      case 'route':
+        navigateClean(to.url);
+        return;
+      case 'history':
+        continueBack();
+        return;
+    }
+  };
+
+  const guard = useUnsavedGuard({
+    isDirty,
+    save: mutations.saveUntilStored,
+    proceed,
+    onCancel: to => {
+      if (to.kind === 'history') rearm();
+    },
+  });
+  useLayoutEffect(() => {
+    guardRef.current = guard;
+  });
+  const { request } = guard;
+
+  // ---- The URL names what is shown ----
+  // A render between navigate() and its commit still sees the old URL (the
+  // router commits inside a transition), so a gone MT is reported once and the
+  // URL is written once per (from, to).
+  const goneRef = useRef<string | null>(null);
+  const wroteRef = useRef<{ from: string; to: string } | null>(null);
+  let wanted: string | null = null;
+  if (trackedNow !== null && channel !== null) {
+    wanted = urlOf({ track: trackedNow, channel });
+  } else if (
+    target?.kind === 'track' &&
+    channel !== null &&
+    (trackParam !== target.trackId || channelParam !== channel)
+  ) {
+    wanted = urlOf({ track: target.trackId, channel });
+  } else if (
+    target?.kind === 'transient' &&
+    channel !== null &&
+    channelParam !== channel
+  ) {
+    wanted = kymographEditorUrl(projectId, videoId, {
+      polyline: target.polylineId,
+      frame: target.frameIndex,
+      channel,
+    });
+  }
+  useEffect(() => {
+    if (gone !== null) {
+      if (goneRef.current !== gone) {
+        goneRef.current = gone;
+        toast.info(String(t('kymographEditor.page.trackGone')), {
+          id: 'kymo-track-gone',
+        });
+      }
+    } else if (
+      trackParam !== null &&
+      list.some(tr => tr.trackId === trackParam)
+    ) {
+      goneRef.current = null;
+    }
+
+    if (wanted === null) {
+      wroteRef.current = null;
+      return;
+    }
+    const last = wroteRef.current;
+    if (last !== null && last.from === here && last.to === wanted) return;
+    wroteRef.current = { from: here, to: wanted };
+    // The tracked MT may not be in the list at hand yet.
+    if (trackedNow !== null) {
+      void qc.invalidateQueries({ queryKey: kymographKeys.tracks(videoId) });
+    }
+    navigateClean(wanted, { replace: true });
+  }, [
+    gone,
+    trackParam,
+    list,
+    wanted,
+    here,
+    trackedNow,
+    qc,
+    videoId,
+    navigateClean,
+    t,
+  ]);
+
+  // ---- Load: once per token ----
+  // `loadable` is the answer only once the user has stayed on the MT, and not
+  // while it is out of date or being read again. Here its "not being read
+  // again" adds nothing to "not out of date": this page never reads a render
+  // again that is not out of date (no refetch(), no refetch on focus or
+  // reconnect), so the page tests stay green without it; the render hook's
+  // own test 'is not the one at hand while it is being read again' needs it.
+  const loadable = render.loadable;
+  useEffect(() => {
+    if (loadable === null || token === null) return;
+    if (loadedTokenRef.current === token) return;
+    // Rule of the redirect above: never load an MT as an untracked polyline.
+    if (isTransient && loadable.trackId !== null) return;
+    // Stored points are absolute frameIndex values. A frame deleted since the
+    // save has no row: its points go, and a trajectory left with fewer than 2
+    // points goes too.
+    const frameSet = new Set(loadable.frames);
+    const droppedFrames = new Set<number>();
+    const trajectories: KymoTrajectory[] = [];
+    for (const { id, source, points } of loadable.trajectories) {
+      const kept = points.filter(([frameIndex]) => {
+        if (frameSet.has(frameIndex)) return true;
+        droppedFrames.add(frameIndex);
+        return false;
+      });
+      if (kept.length >= 2) trajectories.push({ id, source, points: kept });
+    }
+    loadedTokenRef.current = token;
+    load({
+      trajectories,
+      detection:
+        loadable.trajectoriesOrigin === 'saved'
+          ? (loadable.set?.detection ?? null)
+          : loadable.detection,
+      geometry: { frames: loadable.frames, nColumns: loadable.nColumns },
+      readOnly: isTransient,
+    });
+    setLoaded({
+      token,
+      settings: { lineWidth, lineReduce, intensityWidth },
+      geometryHash: loadable.geometryHash,
+    });
+    setCurrentSet(loadable.set);
+    setNotices(noticesOf(loadable));
+    // A reload the conflict dialog asked for has landed.
+    setIsConflictReloading(false);
+    setConflict(null);
+    if (droppedFrames.size > 0) {
+      toast.info(
+        String(
+          t('kymographEditor.page.pointsDropped', {
+            count: droppedFrames.size,
+          })
+        )
+      );
+    }
+  }, [
+    loadable,
+    token,
+    isTransient,
+    load,
+    lineWidth,
+    lineReduce,
+    intensityWidth,
+    t,
+  ]);
+
+  // ---- The conflict dialog ----
+  const trajectoriesFailed = render.trajectories.isError;
+  useEffect(() => {
+    // The reload failed: the dialog stays, and can be answered again.
+    if (trajectoriesFailed) setIsConflictReloading(false);
+  }, [trajectoriesFailed]);
+
+  const selectionKey =
+    target === null || channel === null
+      ? null
+      : JSON.stringify([target, channel]);
+  useEffect(() => {
+    // Another MT or channel: the conflict was about the one before.
+    setConflict(null);
+    setIsConflictReloading(false);
+  }, [selectionKey]);
+
+  const onConflictReload = () => {
+    if (!conflict) return;
+    // The dialog of an attach that found a set does not say that edits are
+    // discarded: with unsaved work it only reads the list again. Nor does the
+    // one of an orphan, which is about the list alone.
+    if (
+      conflict.kind === 'orphan' ||
+      (conflict.kind === 'exists' && hasUnsavedWork)
+    ) {
+      void qc.invalidateQueries({ queryKey: kymographKeys.tracks(videoId) });
+      setConflict(null);
+      return;
+    }
+    setConflict({
+      ...conflict,
+      previousNonce: conflict.previousNonce ?? reloadNonce,
+    });
+    setIsConflictReloading(true);
+    reloadAgain();
+    void qc.invalidateQueries({ queryKey: kymographKeys.tracks(videoId) });
+  };
+  const onConflictOpenChange = (open: boolean) => {
+    if (open || !conflict) return;
+    // Keep editing: back to the token the edits belong to. A reload that
+    // failed must not leave edits on screen that nothing guards and no save
+    // stores.
+    if (conflict.previousNonce !== null) setReloadNonce(conflict.previousNonce);
+    setConflict(null);
+  };
+
+  // ---- Review: Accept, Revert, orphaned edits ----
+  // Each is one of the page's set mutations: one at a time with the saves,
+  // and its answer reaches only the working set it was asked from. What it
+  // needs is captured before the await.
+  const setKeys = (trackId: string): SetKeys => ({
+    projectId,
+    containerId: videoId,
+    trackId,
+  });
+
+  const onAccept = () => {
+    if (!isLoaded || target?.kind !== 'track' || !channel || !currentSet) {
+      return;
+    }
+    const { trackId: acceptedTrack } = target;
+    const keys = setKeys(acceptedTrack);
+    const { version } = currentSet;
+    void mutations.run(async stillHere => {
+      try {
+        const dto = await acceptKymographSet(
+          videoId,
+          acceptedTrack,
+          channel,
+          version
+        );
+        invalidateKymographSet(qc, keys);
+        if (stillHere()) {
+          setCurrentSet(dto);
+          toast.success(String(t('kymographEditor.review.accepted')));
+        }
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  /** Back to the automatic detection. The confirm said that unsaved changes
+   *  here are discarded. */
+  const onRevert = () => {
+    if (!isLoaded || target?.kind !== 'track' || !channel || !currentSet) {
+      return;
+    }
+    const { trackId: revertedTrack } = target;
+    const keys = setKeys(revertedTrack);
+    const { version } = currentSet;
+    void mutations.run(async stillHere => {
+      try {
+        await deleteKymographSet(videoId, revertedTrack, channel, version);
+        invalidateKymographSet(qc, keys);
+        if (stillHere()) {
+          setCurrentSet(null);
+          reloadAgain();
+        }
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  /** An orphan goes to the microtubule that is open. */
+  const onAttachOrphan = (orphan: KymoSetDto) => {
+    if (target?.kind !== 'track') return;
+    const { trackId: attachedTo } = target;
+    const keys = setKeys(attachedTo);
+    void mutations.run(async stillHere => {
+      try {
+        await attachKymographSet(orphan.id, attachedTo, orphan.version);
+        invalidateKymographSet(qc, keys);
+        // The attached set is loaded by reading the working set again, unless
+        // work was begun while the attach was on its way: that is never
+        // reloaded away. Its save is then a create, which the server refuses
+        // now that a set exists, and the reload dialog asks.
+        if (stillHere() && !hasUnsavedWorkRef.current) reloadAgain();
+      } catch (error) {
+        reportMutationError(error, stillHere, keys);
+      }
+    });
+  };
+
+  const onDeleteOrphan = (orphan: KymoSetDto) => {
+    const keys = setKeys(orphan.trackId);
+    void mutations.run(async stillHere => {
+      try {
+        await deleteKymographSetById(orphan.id, orphan.version);
+        invalidateKymographSet(qc, keys);
+      } catch (error) {
+        reportMutationError(error, stillHere, keys, { orphan: true });
+      }
+    });
+  };
+
+  // ---- Re-detect ----
+  // No set mutation: nothing is stored until Save. It is the only place where
+  // Min. intensity applies. Its answer belongs to the working set it was
+  // asked for, so another one, or leaving the page, aborts it. It can take
+  // seconds to minutes (one KymoButler run behind the ML's single slot), and
+  // its answer replaces every trajectory: meanwhile the header says that it
+  // is running, and the trajectories cannot be edited.
+  const redetectRef = useRef<AbortController | null>(null);
+  const [redetecting, setRedetecting] = useState(false);
+  useEffect(
+    () => () => {
+      redetectRef.current?.abort();
+      redetectRef.current = null;
+      setRedetecting(false);
+    },
+    [token]
+  );
+  const { redetect } = render;
+  const onRedetect = () => {
+    redetectRef.current?.abort();
+    const controller = new AbortController();
+    redetectRef.current = controller;
+    setRedetecting(true);
+    redetect(controller.signal).then(
+      res => {
+        if (controller.signal.aborted) return;
+        redetectRef.current = null;
+        setRedetecting(false);
+        replaceAll({
+          trajectories: res.trajectories.map(({ id, source, points }) => ({
+            id,
+            source,
+            points,
+          })),
+          detection: res.detection,
+        });
+        setNotices(noticesOf(res));
+      },
+      error => {
+        if (controller.signal.aborted) return;
+        redetectRef.current = null;
+        setRedetecting(false);
+        logger.error('Kymograph re-detection failed', error);
+        toast.error(String(t('editor.kymograph.velocityFailed')));
+      }
+    );
+  };
+
+  // ---- Previews ----
+  useKymographPreviewUpdates(projectId, update =>
+    applyKymographPreviewUpdate(qc, update)
+  );
+  // Asked for once per video and channel per visit: the server renders what
+  // is missing in the background, and the socket brings each one as it is
+  // done.
+  const previewsAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (channel === null) return;
+    if (!list.some(tr => !tr.previews[channel]?.ready)) return;
+    const key = `${videoId}:${channel}`;
+    if (previewsAsked.current.has(key)) return;
+    previewsAsked.current.add(key);
+    requestKymographPreviews(videoId, channel).catch(error => {
+      logger.debug('Kymograph previews could not be requested', error);
+    });
+  }, [list, channel, videoId]);
+
+  // ---- Refusals of an edit ----
+  const refusal = editor.state.lastRefusal;
+  const refusalNonce = refusal?.nonce;
+  const refusalCode = refusal?.code;
+  useEffect(() => {
+    if (refusalNonce === undefined || refusalCode === undefined) return;
+    const max =
+      refusalCode === 'too_many_points'
+        ? KYMO_LIMITS.maxPointsPerTrajectory
+        : KYMO_LIMITS.maxTrajectoriesPerSet;
+    toast.error(String(t(`kymographEditor.refusal.${refusalCode}`, { max })));
+  }, [refusalNonce, refusalCode, t]);
+
+  // ---- Closing the tab ----
+  // A mutation that has not reached the server asks too, also after the page
+  // is gone: that is savePending() inside useSetMutations.
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  // ---- Navigation targets ----
+  const index =
+    trackId === null ? -1 : list.findIndex(tr => tr.trackId === trackId);
+  const prev = index > 0 ? list[index - 1] : null;
+  const next = index >= 0 && index < list.length - 1 ? list[index + 1] : null;
+
+  const geometry = isLoaded ? editor.state.geometry : null;
+  const imageIdByFrame = useMemo(
+    () =>
+      new Map((tracks.data?.frames ?? []).map(f => [f.frameIndex, f.imageId])),
+    [tracks.data]
+  );
+  // The frames the video still has, in order: the list numbers a frame by its
+  // place here, as the video editor's frame counter does.
+  const videoFrames = useMemo(
+    () => (tracks.data?.frames ?? []).map(f => f.frameIndex),
+    [tracks.data]
+  );
+  // The frame of the row the pointer was last on; else where the MT starts.
+  const focusRow =
+    rowFocus !== null && rowFocus.token === token ? rowFocus.row : null;
+  const focusFrame =
+    focusRow !== null && geometry !== null
+      ? geometry.frames[focusRow]
+      : isTransient
+        ? transientFrame
+        : (track?.firstFrameIndex ?? null);
+  const videoEditorImage =
+    (focusFrame !== null ? imageIdByFrame.get(focusFrame) : undefined) ??
+    tracks.data?.frames[0]?.imageId;
+
+  // ---- Shortcuts ----
+  const present = editor.present;
+  const dialogOpen =
+    guard.dialog.open ||
+    conflict !== null ||
+    helpOpen ||
+    headerConfirmOpen ||
+    listConfirmOpen;
+  // A re-detection on its way replaces what would be edited.
+  const editable = !redetecting;
+  useKymographShortcuts(!dialogOpen, {
+    toolSelect: () => setTool('select'),
+    toolDraw: () => setTool('draw'),
+    toolSplit: () => setTool('split'),
+    toolMerge: () => setTool('merge'),
+    deleteTrajectory: editable
+      ? () => {
+          const id = editor.state.selectedId;
+          if (id !== null) apply({ type: 'deleteTrajectory', id });
+        }
+      : undefined,
+    undo: editable ? undo : undefined,
+    redo: editable ? redo : undefined,
+    save: () => void mutations.requestSave(),
+    prevTrack: prev
+      ? () => request({ kind: 'track', trackId: prev.trackId })
+      : undefined,
+    nextTrack: next
+      ? () => request({ kind: 'track', trackId: next.trackId })
+      : undefined,
+    finishDraft: editable ? finishDraft : undefined,
+    cancel: () => {
+      cancelDraft();
+      setMergeFrom(null);
+    },
+  });
+
+  // ---- Downloads ----
+  const trackLabel = track?.label ?? null;
+  const fileBase = fileSafe(
+    [
+      'kymograph',
+      tracks.data?.videoName ?? videoId,
+      trackLabel ?? (isTransient ? polylineParam : null) ?? '',
+      channel ?? '',
+    ]
+      .filter(Boolean)
+      .join('-')
+  );
+  const shown = trackedNow === null;
+  const pngBase64 = shown ? (render.image.data?.pngBase64 ?? null) : null;
+  const metrics = isLoaded ? render.metrics : null;
+  const trajectories =
+    isLoaded && present ? present.trajectories : NO_TRAJECTORIES;
+  const { fetchMatrixCsv } = render;
+
+  const downloadPng = pngBase64
+    ? () =>
+        downloadBlob(base64ToBlob(pngBase64, 'image/png'), {
+          filename: `${fileBase}.png`,
+        })
+    : undefined;
+  const downloadMatrixCsv =
+    target !== null && channel !== null && shown
+      ? () => {
+          fetchMatrixCsv().then(
+            csv => {
+              if (csv)
+                downloadBlob(base64ToBlob(csv, 'text/csv'), {
+                  filename: `${fileBase}-intensity.csv`,
+                });
+            },
+            error => {
+              logger.error('Kymograph intensity matrix failed', error);
+              toast.error(String(t('editor.kymograph.empty')));
+            }
+          );
+        }
+      : undefined;
+  const downloadTrajectoryCsv =
+    trajectories.length > 0
+      ? () =>
+          downloadBlob(
+            new Blob(
+              [trajectoriesToCsv(trajectories, metrics?.byId ?? new Map())],
+              { type: 'text/csv' }
+            ),
+            { filename: `${fileBase}-trajectories.csv` }
+          )
+      : undefined;
+
+  const netById = useMemo(() => {
+    if (!metrics) return null;
+    const net = new Map<string, number>();
+    for (const [id, m] of metrics.byId) {
+      if (m) net.set(id, m.netVelocityPxPerFrame);
+    }
+    return net;
+  }, [metrics]);
+
+  // ---- Layout ----
+  const saveState: KymoSaveState = isTransient
+    ? 'readOnly'
+    : mutations.busy
+      ? 'saving'
+      : isDirty
+        ? 'dirty'
+        : 'saved';
+  const readOnly = isTransient;
+  // The microtubule changed in the video since its set was saved.
+  const needsReview = isLoaded && currentSet?.status === 'needs_review';
+
+  const imageError = render.image.error;
+  const viewerStatus: 'loading' | 'error' | 'ready' = imageError
+    ? 'error'
+    : render.image.data && shown
+      ? 'ready'
+      : 'loading';
+  const nColumns =
+    geometry?.nColumns ?? (shown ? (render.image.data?.nColumns ?? 0) : 0);
+  const nRows =
+    geometry?.frames.length ??
+    (shown ? (render.image.data?.frames.length ?? 0) : 0);
+  const trajectoriesError =
+    !isLoaded && render.trajectories.error
+      ? render.trajectories.error.message
+      : null;
+
+  const noTracks = tracks.isSuccess && list.length === 0 && !isTransient;
+
+  let centre: ReactNode;
+  if (tracks.isPending) {
+    centre = (
+      <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+        {t('kymographEditor.page.loading')}
+      </div>
+    );
+  } else if (tracks.isError && !tracks.data) {
+    centre = (
+      <div className="flex flex-1 items-center justify-center p-4 text-sm text-destructive">
+        {t('kymographEditor.page.loadFailed')}
+      </div>
+    );
+  } else if (noTracks) {
+    centre = null;
+  } else {
+    centre = (
+      <KymographViewer
+        nColumns={nColumns}
+        nRows={nRows}
+        imageSrc={pngBase64 ? `data:image/png;base64,${pngBase64}` : null}
+        imageAlt={`${String(t('editor.kymograph.title'))}: ${trackLabel ?? polylineParam ?? ''}`}
+        status={viewerStatus}
+        errorMessage={imageError?.message}
+        panOnLeftDrag={readOnly || editor.state.tool === 'select'}
+      >
+        {api =>
+          geometry && present && shown ? (
+            <TrajectoryOverlay
+              trajectories={present.trajectories}
+              geometry={geometry}
+              scale={api.scale}
+              toKymo={api.toKymo}
+              netById={netById}
+              tool={editor.state.tool}
+              editable={!editor.state.readOnly && editable}
+              selectedId={editor.state.selectedId}
+              hoveredId={hoveredId}
+              draft={editor.state.draft}
+              mergeFrom={editor.state.mergeFrom}
+              changedFrames={currentSet?.changedFrames ?? null}
+              onSelect={select}
+              onHover={setHoveredId}
+              onCommand={apply}
+              onDraftPoint={addDraftPoint}
+              onFinishDraft={finishDraft}
+              onMergeFrom={setMergeFrom}
+              onRowFocus={row => setRowFocus({ token, row })}
+            />
+          ) : null
+        }
+      </KymographViewer>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      <KymographEditorHeader
+        videoName={tracks.data?.videoName ?? ''}
+        trackLabel={trackLabel}
+        channels={channels}
+        channel={channel}
+        onChannelChange={c => request({ kind: 'channel', channel: c })}
+        lineWidth={lineWidthField}
+        lineReduce={lineReduceChoice}
+        onLineReduceChange={setLineReduce}
+        intensityWidth={intensityWidthField}
+        minIntensity={minIntensityField}
+        tool={editor.state.tool}
+        onToolChange={setTool}
+        canUndo={isLoaded && editable && editor.canUndo}
+        canRedo={isLoaded && editable && editor.canRedo}
+        onUndo={undo}
+        onRedo={redo}
+        saveState={saveState}
+        canSave={!readOnly && isDirty}
+        onSave={() => void mutations.requestSave()}
+        canRevert={isLoaded && !readOnly && currentSet !== null}
+        onRevert={onRevert}
+        canRedetect={isLoaded && target?.kind === 'track'}
+        onRedetect={onRedetect}
+        redetecting={redetecting}
+        onConfirmOpenChange={setHeaderConfirmOpen}
+        onBackToProject={() =>
+          request({
+            kind: 'route',
+            url: `/project/${projectId}?view=kymographs`,
+          })
+        }
+        onOpenVideoEditor={() =>
+          request({
+            kind: 'route',
+            url: videoEditorImage
+              ? `/segmentation/${projectId}/${videoEditorImage}`
+              : `/project/${projectId}`,
+          })
+        }
+        onPrevTrack={
+          prev
+            ? () => request({ kind: 'track', trackId: prev.trackId })
+            : undefined
+        }
+        onNextTrack={
+          next
+            ? () => request({ kind: 'track', trackId: next.trackId })
+            : undefined
+        }
+        onDownloadPng={downloadPng}
+        onDownloadMatrixCsv={downloadMatrixCsv}
+        onDownloadTrajectoryCsv={downloadTrajectoryCsv}
+        shortcutsHelp={
+          <KeyboardShortcutsHelp
+            isOpen={helpOpen}
+            onToggle={setHelpOpen}
+            categories={kymographShortcutCategories(k => String(t(k)))}
+            footerNote={String(t('kymographEditor.shortcuts.footerNote'))}
+          />
+        }
+      />
+      {isTransient && shown && (
+        <div className="border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          {t('kymographEditor.page.transientBanner')}
+        </div>
+      )}
+      {needsReview && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <span className="min-w-0 flex-1">
+            {t('kymographEditor.review.banner', {
+              count: currentSet?.changedFrames?.length ?? 0,
+            })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7"
+            // Accepting stores no trajectories: it would mark the saved ones
+            // as checked while different ones are on screen.
+            disabled={isDirty || mutations.busy}
+            title={
+              isDirty
+                ? String(t('kymographEditor.review.acceptDisabled'))
+                : undefined
+            }
+            onClick={onAccept}
+          >
+            {t('kymographEditor.review.accept')}
+          </Button>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 lg:flex-row lg:overflow-hidden">
+        <aside className="w-full shrink-0 overflow-y-auto lg:w-64">
+          <KymographTrackList
+            tracks={list}
+            frames={videoFrames}
+            channel={channel}
+            channels={channels}
+            activeTrackId={trackId}
+            transient={
+              isTransient && shown && transientFrame !== null
+                ? { frameIndex: transientFrame }
+                : null
+            }
+            orphans={tracks.data?.orphans ?? NO_ORPHANS}
+            attachDisabled={hasUnsavedWork}
+            busy={mutations.busy}
+            onConfirmOpenChange={setListConfirmOpen}
+            onSelectTrack={id => request({ kind: 'track', trackId: id })}
+            onAttachOrphan={onAttachOrphan}
+            onDeleteOrphan={onDeleteOrphan}
+          />
+        </aside>
+        <main className="flex min-h-[300px] min-w-0 flex-1 flex-col">
+          {centre}
+        </main>
+        {!noTracks && !tracks.isPending && (
+          <aside className="w-full shrink-0 overflow-y-auto lg:w-[28rem]">
+            <KymographMetricsTable
+              trajectories={trajectories}
+              frames={geometry?.frames ?? []}
+              metrics={metrics}
+              calibrated={
+                tracks.data?.pixelSizeUm != null &&
+                tracks.data?.frameIntervalMs != null
+              }
+              notices={isLoaded ? notices : null}
+              loading={!isLoaded && trajectoriesError === null}
+              error={trajectoriesError}
+              selectedId={editor.state.selectedId}
+              hoveredId={hoveredId}
+              onSelect={select}
+              onHover={setHoveredId}
+            />
+          </aside>
+        )}
+      </div>
+      <UnsavedChangesDialog
+        {...guard.dialog}
+        title={String(t('kymographEditor.unsaved.title'))}
+        description={String(t('kymographEditor.unsaved.description'))}
+        saveLabel={String(t('kymographEditor.unsaved.saveAndContinue'))}
+        discardLabel={String(t('kymographEditor.unsaved.discard'))}
+      />
+      <StaleSaveDialog
+        open={conflict !== null}
+        onOpenChange={onConflictOpenChange}
+        onReload={onConflictReload}
+        isReloading={isConflictReloading}
+        title={String(
+          t(
+            conflict?.kind === 'exists'
+              ? 'kymographEditor.conflict.existsTitle'
+              : conflict?.kind === 'orphan'
+                ? 'kymographEditor.conflict.orphanTitle'
+                : 'kymographEditor.conflict.title'
+          )
+        )}
+        body={String(
+          t(
+            conflict?.kind === 'exists'
+              ? 'kymographEditor.conflict.existsBody'
+              : conflict?.kind === 'orphan'
+                ? 'kymographEditor.conflict.orphanBody'
+                : conflict?.kind === 'geometry'
+                  ? 'kymographEditor.conflict.geometryBody'
+                  : 'kymographEditor.conflict.body'
+          )
+        )}
+        reloadLabel={String(t('kymographEditor.conflict.reload'))}
+        keepEditingLabel={String(t('kymographEditor.conflict.keepEditing'))}
+      />
+    </div>
+  );
+}

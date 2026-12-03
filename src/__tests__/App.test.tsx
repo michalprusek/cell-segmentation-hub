@@ -72,6 +72,7 @@ vi.mock('@/lib/lazyWithRetry', () => ({
       Dashboard: makeStub('page-dashboard'),
       ProjectDetail: makeStub('page-project-detail'),
       SegmentationEditor: makeStub('page-segmentation-editor'),
+      KymographEditor: makeStub('page-kymograph-editor'),
       NotFound: makeStub('page-not-found'),
       Settings: makeStub('page-settings'),
       Profile: makeStub('page-profile'),
@@ -530,6 +531,19 @@ describe('App — route table and provider nesting', () => {
         expect(
           screen.getByTestId('page-segmentation-editor')
         ).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+  });
+
+  it('/kymographs/:projectId/:videoId renders KymographEditor when authenticated', async () => {
+    mockIsAuthenticated.value = true;
+    mockUser.value = { id: 'u1', email: 'test@example.com' };
+    navigateTo('/kymographs/proj-1/vid-1');
+    render(<App />);
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('page-kymograph-editor')).toBeInTheDocument();
       },
       { timeout: 5000 }
     );
