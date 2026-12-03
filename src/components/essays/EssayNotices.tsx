@@ -12,8 +12,10 @@ import { NOTICE_CODES, type Notice } from '@/types/essays';
  * The texts count with `count`, the worker's `n`. The main channel's rule is a
  * word of its own: one without a text here is shown as the worker wrote it,
  * because the sentence still says which channel results.csv holds. So is the
- * reason wells were not measured; one without a text points to failures.csv,
- * because the sentence still names the wells. Its text may name the channels
+ * reason wells were not measured; one without a text reads as the worker's
+ * catch-all, `other` ("for another reason"), because the sentence still names
+ * the wells. No reason points to failures.csv: a failed run keeps the notice
+ * but has no download. Its text may name the channels
  * a well lacks (`channels`) or the files without a usable acquisition time
  * (`files`). A well left unmeasured keeps the run's raw files whatever the
  * reason, so its line says so, as the lines of an unmeasured channel and of a

@@ -88,8 +88,8 @@ def test_python_and_typescript_list_the_same_codes_in_the_same_order(rel):
 @pytest.mark.parametrize("lang", ["en", "cs", "de", "es", "fr", "zh"])
 def test_every_reason_a_well_is_not_measured_for_has_a_card_text(lang):
     """The card says why a well was not measured by its reason's own text; a reason
-    without one is shown as "see failures.csv". Both directions: a text for a reason
-    the worker never prints is a stale one."""
+    without one is shown as the text of ``other`` ("for another reason"). Both
+    directions: a text for a reason the worker never prints is a stale one."""
     root = _repo_root()
     if root is None:
         pytest.skip("not a repository checkout (the essays image has no TypeScript)")

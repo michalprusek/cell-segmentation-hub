@@ -3327,7 +3327,7 @@ export default {
         'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',
       segmentationFailed:
         'die Segmentierung ist an jeder Position fehlgeschlagen',
-      other: 'siehe failures.csv im Download',
+      other: 'aus einem anderen Grund',
     },
     error: {
       emptyOutput:

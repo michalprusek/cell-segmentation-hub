@@ -3259,7 +3259,7 @@ export default {
       framesDiffer: 'měřené kanály mají různý počet snímků',
       unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
       segmentationFailed: 'segmentace selhala na všech pozicích',
-      other: 'viz failures.csv ve staženém archivu',
+      other: 'z jiného důvodu',
     },
     error: {
       emptyOutput:

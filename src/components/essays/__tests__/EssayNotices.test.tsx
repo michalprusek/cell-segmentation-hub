@@ -286,10 +286,15 @@ describe('EssayNotices: wells a run could not measure', () => {
       { n: 1, reason: 'segmentationFailed', wells: 'D04' },
       'Not measured, segmentation failed at every position: D04. The raw files stay until you delete the run.',
     ],
-    // A reason this build has no text for still names the wells.
+    // The worker's own catch-all, and a reason this build has no text for,
+    // still name the wells.
+    [
+      { n: 1, reason: 'other', wells: 'H10' },
+      'Not measured, for another reason: H10. The raw files stay until you delete the run.',
+    ],
     [
       { n: 1, reason: 'somethingNew', wells: 'H09' },
-      'Not measured, see failures.csv in the download: H09. The raw files stay until you delete the run.',
+      'Not measured, for another reason: H09. The raw files stay until you delete the run.',
     ],
   ])('names the wells and why: %o', (params, text) => {
     render(
@@ -301,6 +306,22 @@ describe('EssayNotices: wells a run could not measure', () => {
     expect(li.textContent).toBe(text);
     expect(li).toHaveAttribute('data-level', 'warn');
     expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+  });
+
+  // A failed run keeps its wellsNotMeasured notice but has no download, so
+  // the catch-all reason must not send the reader to one.
+  it.each([
+    ['en', /download/i],
+    ['cs', /stažen/i],
+    ['de', /download/i],
+    ['es', /descarg/i],
+    ['fr', /téléchargement/i],
+    ['zh', /下载/],
+  ])('%s: the reason "other" points to no download', async (lang, download) => {
+    const reasons = (await import(`@/translations/${lang}.ts`)).default
+      .automatedEssays.wellReason as Record<string, string>;
+    expect(reasons.other).not.toContain('failures.csv');
+    expect(reasons.other).not.toMatch(download);
   });
 
   it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(

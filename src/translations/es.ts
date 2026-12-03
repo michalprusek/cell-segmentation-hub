@@ -3302,7 +3302,7 @@ export default {
       unreadable:
         'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
       segmentationFailed: 'la segmentación falló en todas las posiciones',
-      other: 'consulta failures.csv en la descarga',
+      other: 'por otro motivo',
     },
     error: {
       emptyOutput:
