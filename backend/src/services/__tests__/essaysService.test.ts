@@ -1433,6 +1433,39 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       ).toBe(true);
     }
   );
+
+  // status.json is parsed with an unchecked cast. String() of an object whose
+  // toString is not a function throws, and so does JSON.stringify of an item
+  // nested deeper than the stack (JSON.parse reads it). Either in a dropped
+  // item's log line threw out of jobDto, and listJobs, which waits for every
+  // row, failed the user's whole list.
+  const DEEP = '['.repeat(100_000) + ']'.repeat(100_000);
+  it.each([
+    ['a code whose toString is not a function', '{"code":{"toString":"bad"},"level":"warn","params":{}}'],
+    ['an item nested too deep to print', DEEP],
+  ])('%s is dropped and logged, and fails neither the card nor the list', async (_what, bad) => {
+    jobFiles({
+      'status.json':
+        `{"state":"completed","notices":[${bad},${JSON.stringify(unmeasured)}],` +
+        `"readouts":[${bad},${JSON.stringify(TIRF_488)}]}`,
+    });
+    prismaMock.essayJob.findMany.mockResolvedValue([row, { ...row, id: 'b' }]);
+    const jobs = await svc().listJobs(USER);
+    expect(jobs.map((j) => [j.id, j.notices, j.readouts])).toEqual([
+      ['a', [unmeasured], [TIRF_488]],
+      ['b', [unmeasured], [TIRF_488]],
+    ]);
+    prismaMock.essayJob.findFirst.mockResolvedValue(row);
+    expect((await svc().getJob(USER, 'a'))?.notices).toEqual([unmeasured]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('essays job a: dropped notice'),
+      'EssaysService'
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('essays job a: dropped readout'),
+      'EssaysService'
+    );
+  });
 });
 
 describe('parseReadouts (the channels a run measured, for the card)', () => {

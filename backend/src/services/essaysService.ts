@@ -174,6 +174,28 @@ function statusKeepsInput(ws: WorkerStatus): boolean {
   );
 }
 
+/**
+ * A value read from status.json, as text for a log line; never throws.
+ *
+ * The file is parsed with an unchecked cast, so a value may be an object
+ * whose toString is not a function, which String() and a template literal
+ * throw on, or an item nested deeper than the stack, which JSON.stringify
+ * throws on (JSON.parse reads it). Either in the line that logs a dropped
+ * notice threw out of jobDto, and listJobs, which waits for every row, failed
+ * the user's whole list. A string is returned as it is, anything else as
+ * JSON.
+ */
+function untrustedText(v: unknown): string {
+  if (typeof v === 'string') {
+    return v;
+  }
+  try {
+    return String(JSON.stringify(v));
+  } catch (e) {
+    return `(unprintable: ${e instanceof Error ? e.name : 'error'})`;
+  }
+}
+
 const isFlatParams = (p: unknown): p is Record<string, string | number> =>
   typeof p === 'object' &&
   p !== null &&
@@ -213,8 +235,8 @@ export function parseNotices(raw: unknown, jobId: string): Notice[] {
       kept.push({ code: n.code, level: n.level, params: { ...n.params } });
     } else {
       logger.warn(
-        `essays job ${jobId}: dropped notice ${String(n.code)}, the card cannot show ` +
-          `${String(JSON.stringify(item)).slice(0, 200)}`,
+        `essays job ${jobId}: dropped notice ${untrustedText(n.code)}, the card cannot show ` +
+          `${untrustedText(item).slice(0, 200)}`,
         CTX
       );
     }
@@ -254,7 +276,7 @@ export function parseReadouts(raw: unknown, jobId: string): EssayReadout[] {
     } else {
       logger.warn(
         `essays job ${jobId}: dropped readout, the card cannot show ` +
-          `${String(JSON.stringify(item)).slice(0, 200)}`,
+          `${untrustedText(item).slice(0, 200)}`,
         CTX
       );
     }
@@ -302,7 +324,7 @@ export function keepMarkerOf(ws: WorkerStatus | null): {
     .filter((n) => field(n, 'code') === 'unmeasured')
     .map((n) => field(field(n, 'params'), 'channel'))
     .filter(named)
-    .map(String);
+    .map(untrustedText);
   if (notices.some((n) => field(n, 'code') === 'unmeasured')) {
     return { reason: 'unmeasured_channel', channels: [...new Set(unmeasured)] };
   }
@@ -320,7 +342,7 @@ export function keepMarkerOf(ws: WorkerStatus | null): {
     .filter((q) => field(q, 'q') === 'Q1')
     .map((q) => field(field(q, 'params'), 'name'))
     .filter(named)
-    .map(String);
+    .map(untrustedText);
   return { reason: 'layout_question', channels: [...new Set(asked)].sort() };
 }
 
@@ -370,7 +392,7 @@ function withKeptChannels(notices: Notice[], kept: KeepMarker): Notice[] {
   const named = new Set(
     notices
       .filter((n) => n.code === 'unmeasured')
-      .map((n) => String(n.params.channel))
+      .map((n) => untrustedText(n.params.channel))
   );
   const added: Notice[] = [];
   for (const channel of kept.channels) {
