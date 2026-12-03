@@ -21,6 +21,7 @@ import {
   FlaskConical,
   HelpCircle,
   Info,
+  LineChart,
   Microscope,
   PenTool,
   Shapes,
@@ -302,6 +303,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'registration',
             'addChannel',
             'tracking',
+            'kymographs',
           ]),
         },
       ],
@@ -599,6 +601,125 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'microtubules',
             'sperm',
             'disintegration',
+          ]),
+        },
+      ],
+    },
+
+    {
+      id: 'kymographs',
+      icon: LineChart,
+      navLabel: s('docs.nav.kymographs'),
+      title: s('docs.kymographs.title'),
+      blocks: [
+        { kind: 'paragraph', text: s('docs.kymographs.description') },
+        { kind: 'heading', text: s('docs.kymographs.opening') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.openingList', [
+            'projectPage',
+            'videoEditor',
+            'contextMenu',
+            'untracked',
+          ]),
+        },
+        { kind: 'heading', text: s('docs.kymographs.editing') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.editingList', [
+            'tools',
+            'vertices',
+            'firstEdit',
+            'rules',
+            'splitMerge',
+            'redetect',
+            'metrics',
+          ]),
+        },
+        {
+          kind: 'shortcuts',
+          groups: [
+            {
+              title: s('docs.kymographs.shortcutGroups.tools'),
+              items: [
+                { keys: 'V', label: s('docs.kymographs.shortcutsList.select') },
+                { keys: 'D', label: s('docs.kymographs.shortcutsList.draw') },
+                { keys: 'S', label: s('docs.kymographs.shortcutsList.split') },
+                { keys: 'M', label: s('docs.kymographs.shortcutsList.merge') },
+              ],
+            },
+            {
+              title: s('docs.kymographs.shortcutGroups.actions'),
+              items: [
+                {
+                  keys: 'Del',
+                  label: s('docs.kymographs.shortcutsList.deleteTrajectory'),
+                },
+                {
+                  keys: 'Ctrl+Z',
+                  label: s('docs.kymographs.shortcutsList.undo'),
+                },
+                {
+                  keys: 'Ctrl+Shift+Z  Ctrl+Y',
+                  label: s('docs.kymographs.shortcutsList.redo'),
+                },
+                {
+                  keys: 'Ctrl+S',
+                  label: s('docs.kymographs.shortcutsList.save'),
+                },
+                {
+                  keys: 'Enter',
+                  label: s('docs.kymographs.shortcutsList.finish'),
+                },
+                {
+                  keys: 'Esc',
+                  label: s('docs.kymographs.shortcutsList.cancel'),
+                },
+              ],
+            },
+            {
+              title: s('docs.kymographs.shortcutGroups.navigation'),
+              items: [
+                {
+                  keys: '←  →  PgUp  PgDn',
+                  label: s('docs.kymographs.shortcutsList.prevNext'),
+                },
+              ],
+            },
+          ],
+        },
+        { kind: 'heading', text: s('docs.kymographs.saving') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.savingList', [
+            'perChannel',
+            'shared',
+            'inFlight',
+            'conflict',
+            'unsaved',
+            'revert',
+          ]),
+        },
+        {
+          kind: 'note',
+          tone: 'warning',
+          label: s('docs.kymographs.reviewNote'),
+          text: s('docs.kymographs.reviewNoteText'),
+        },
+        { kind: 'heading', text: s('docs.kymographs.projectPage') },
+        { kind: 'paragraph', text: s('docs.kymographs.projectPageText') },
+        { kind: 'heading', text: s('docs.kymographs.export') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.exportList', [
+            'allTracks',
+            'savedSets',
+            'retrack',
+            'measurement',
+            'setChannels',
+            'columns',
+            'frameSelection',
+            'snr',
           ]),
         },
       ],

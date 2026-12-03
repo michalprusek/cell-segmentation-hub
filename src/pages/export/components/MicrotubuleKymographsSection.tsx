@@ -69,6 +69,10 @@ export interface MicrotubuleKymographsSectionProps {
    *  single image). A kymograph needs a time axis, so the ``kymograph`` mode is
    *  then disabled and the section forces ``profiles``. */
   canBuildKymograph: boolean;
+  /** Names of the tracked videos the export selection covers only partly. A
+   *  tracked video's kymographs use every frame, whatever the selection, so
+   *  kymograph mode says so. Profiles keep the selection and say nothing. */
+  partialTrackedVideoNames?: readonly string[];
   onChange: (next: MicrotubuleKymographsOptions) => void;
 }
 
@@ -92,7 +96,7 @@ export interface MicrotubuleKymographsSectionProps {
  */
 export const MicrotubuleKymographsSection: React.FC<
   MicrotubuleKymographsSectionProps
-> = ({ value, canBuildKymograph, onChange }) => {
+> = ({ value, canBuildKymograph, partialTrackedVideoNames, onChange }) => {
   const { t } = useLanguage();
 
   // Local text mirror of the width input, for the same reason
@@ -306,7 +310,7 @@ export const MicrotubuleKymographsSection: React.FC<
                   <p className="text-xs text-muted-foreground mt-1">
                     {t('export.mtKymographs.minIntensityHelp', {
                       defaultValue:
-                        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all.',
+                        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all. It applies only to automatically detected trajectories: saved kymograph edits are exported as saved.',
                     })}
                   </p>
                 </div>
@@ -356,6 +360,18 @@ export const MicrotubuleKymographsSection: React.FC<
             {/* Kymograph sub-options. */}
             {effectiveMode === 'kymograph' && (
               <div className="space-y-2">
+                {partialTrackedVideoNames &&
+                  partialTrackedVideoNames.length > 0 && (
+                    <p
+                      role="note"
+                      data-testid="mt-kymo-partial-tracked"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t('export.mtKymographs.trackedSelectionNotice', {
+                        videos: partialTrackedVideoNames.join(', '),
+                      })}
+                    </p>
+                  )}
                 <div className="flex items-center gap-2">
                   <Checkbox
                     id="mt-kymo-velocity"

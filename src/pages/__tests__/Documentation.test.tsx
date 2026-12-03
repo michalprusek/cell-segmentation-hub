@@ -218,6 +218,7 @@ describe('Documentation page', () => {
           'videos-channels',
           'models-selection',
           'segmentation-editor',
+          'kymographs',
           'export-features',
           'automated-essays',
           'segmenter',
