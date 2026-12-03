@@ -77,19 +77,18 @@ const Profile = () => {
       try {
         // Get project count
         let projectCount = 0;
-        let projectError = null;
+        let projectError: string | null = null;
         try {
           const projectsResponse = await apiClient.getProjects({ limit: 1 });
           projectCount = projectsResponse.total || 0;
         } catch (error) {
           logger.error('Error fetching project count:', error);
           projectError = 'Failed to load project count';
-          setProjectCountError(projectError);
         }
 
         // Get recent projects for activity
         let recentProjects: Project[] = [];
-        let recentProjectsError = null;
+        let recentProjectsError: string | null = null;
         try {
           const recentProjectsResponse = await apiClient.getProjects({
             limit: 5,
@@ -98,7 +97,6 @@ const Profile = () => {
         } catch (error) {
           logger.error('Error fetching recent projects:', error);
           recentProjectsError = 'Failed to load recent projects';
-          setRecentActivityError(recentProjectsError);
         }
 
         // Image totals in ONE request. This used to ask every project for its
@@ -108,27 +106,23 @@ const Profile = () => {
         // projects the project list shows.
         let imageCount = 0;
         let completedCount = 0;
+        let countsFailed = false;
         try {
           const startOfToday = new Date();
           startOfToday.setHours(0, 0, 0, 0);
           const stats = await apiClient.getDashboardStats(startOfToday);
           imageCount = stats.imageCount;
           completedCount = stats.processedImageCount;
-          // This effect runs again on a profile or language change; an
-          // earlier failure must not outlive a later success.
-          setImageCountError(null);
-          setCompletedCountError(null);
         } catch (error) {
           logger.error('Error fetching image counts:', error);
-          setImageCountError('Failed to load image count');
-          setCompletedCountError('Failed to load completed count');
+          countsFailed = true;
         }
 
         // Get recent images for activity (from recent projects).
         // Convert DTOs to domain ProjectImage at the API seam — keeps
         // snake_case wire fields out of UI logic.
         let recentImages: ProjectImage[] = [];
-        let recentImagesError = null;
+        let recentImagesError: string | null = null;
         try {
           for (const project of recentProjects.slice(0, 3)) {
             // Limit to recent 3 projects
@@ -155,7 +149,6 @@ const Profile = () => {
         } catch (error) {
           logger.error('Error fetching recent images:', error);
           recentImagesError = 'Failed to load recent images';
-          setRecentActivityError(recentImagesError);
         }
 
         // Combined recent activity
@@ -217,7 +210,17 @@ const Profile = () => {
         const month = joinedDate.toLocaleString('default', { month: 'long' });
         const year = joinedDate.getFullYear();
 
-        // Update state with fetched data
+        // Update state with fetched data. Every error is set HERE, beside the
+        // value it qualifies, and cleared when its request succeeded: this
+        // effect runs again on a profile or language change, an earlier
+        // failure must not outlive a later success, and clearing one before
+        // its value is written showed the failed run's stale 0 for a moment.
+        setProjectCountError(projectError);
+        setRecentActivityError(recentProjectsError ?? recentImagesError);
+        setImageCountError(countsFailed ? 'Failed to load image count' : null);
+        setCompletedCountError(
+          countsFailed ? 'Failed to load completed count' : null
+        );
         setProjectCount(projectCount);
         setImageCount(imageCount);
         setCompletedImageCount(completedCount);

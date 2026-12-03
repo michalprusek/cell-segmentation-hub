@@ -278,6 +278,52 @@ describe('StatsOverview', () => {
     expect(screen.getAllByText('—')).toHaveLength(4);
   });
 
+  it('reports a client method that throws synchronously, not endless skeletons', async () => {
+    mockApiClient.getDashboardStats.mockImplementation(() => {
+      throw new Error('sync');
+    });
+
+    render(<StatsOverview />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Statistics could not be loaded. Reload the page to try again.'
+        )
+      ).toBeInTheDocument()
+    );
+    expect(document.querySelectorAll('.animate-pulse')).toHaveLength(0);
+    // The storage request still ran and answered.
+    expect(
+      within(screen.getByTestId('stat-card-storage')).getByText('512 MB')
+    ).toBeInTheDocument();
+  });
+
+  // English renders the same words as the old hard-coded string, so only a
+  // `t` that marks its output tells a translation from a literal.
+  it('renders the per-image size through t(), with the size as a parameter', async () => {
+    const { useLanguage } = await import('@/contexts/useLanguage');
+    const original = vi.mocked(useLanguage).getMockImplementation()!;
+    vi.mocked(useLanguage).mockImplementation(() => ({
+      ...original(),
+      t: (key: string, options?: Record<string, unknown>) =>
+        options ? `${key}|${JSON.stringify(options)}` : key,
+    }));
+    try {
+      render(<StatsOverview />);
+
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('stat-card-storage')).getByText(
+            'dashboard.stats.averagePerImage|{"size":2.5}'
+          )
+        ).toBeInTheDocument()
+      );
+    } finally {
+      vi.mocked(useLanguage).mockImplementation(original);
+    }
+  });
+
   it('keeps the counts when only the storage request fails', async () => {
     mockApiClient.getUserStorageStats.mockRejectedValue(new Error('down'));
 

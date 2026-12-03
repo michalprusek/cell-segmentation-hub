@@ -698,6 +698,12 @@ describe('Profile — activity day labels', () => {
 // Render N — the image totals come from ONE request, not a walk per project
 // ===========================================================================
 describe('Profile — image totals in one request', () => {
+  // Copied once the page has loaded: the global afterEach(vi.clearAllMocks)
+  // empties `mock.calls` after the first `it`, so later tests reading the
+  // mocks directly would loop over nothing and pass whatever the page did.
+  let projectsCalls: unknown[][] = [];
+  let imagesCalls: unknown[][] = [];
+  let statsCalls: unknown[][] = [];
   const projects = Array.from({ length: 25 }, (_, i) => ({
     id: `p${i}`,
     title: `Project ${i}`,
@@ -743,6 +749,9 @@ describe('Profile — image totals in one request', () => {
       () => expect(screen.queryByText('Carol Stats')).toBeInTheDocument(),
       { timeout: 15000 }
     );
+    projectsCalls = [...mockGetProjects.mock.calls];
+    imagesCalls = [...mockGetProjectImages.mock.calls];
+    statsCalls = [...mockGetDashboardStats.mock.calls];
   });
 
   afterAll(() => {
@@ -751,8 +760,8 @@ describe('Profile — image totals in one request', () => {
   });
 
   it('asks the server once and shows its exact numbers in their own places', () => {
-    expect(mockGetDashboardStats).toHaveBeenCalledTimes(1);
-    expect(mockGetDashboardStats.mock.calls[0][0]).toBeInstanceOf(Date);
+    expect(statsCalls).toHaveLength(1);
+    expect(statsCalls[0][0]).toBeInstanceOf(Date);
     // The processed box holds processedImageCount, and its rate divides by
     // imageCount: swapping the two fields gives 1234 and 125 %.
     const processedBox = screen.getByText('Total Images Processed')
@@ -763,17 +772,21 @@ describe('Profile — image totals in one request', () => {
   });
 
   it('never walks the project pages to count', () => {
-    for (const [params] of mockGetProjects.mock.calls) {
+    // The project count (limit 1) and the recent projects (limit 5).
+    expect(projectsCalls).toHaveLength(2);
+    for (const [params] of projectsCalls as [
+      { limit?: number; page?: number } | undefined,
+    ][]) {
       expect(params?.page).toBeUndefined();
       expect(params?.limit ?? 10).toBeLessThanOrEqual(5);
     }
   });
 
   it('no longer asks each project for its images to count them', () => {
-    // Only the recent-activity feed reads images: at most its 3 projects,
+    // Only the recent-activity feed reads images: exactly its 3 projects,
     // 5 images each. The old count walk asked all 25 (limit 1, then a sample).
-    expect(mockGetProjectImages.mock.calls.length).toBeLessThanOrEqual(3);
-    for (const [, params] of mockGetProjectImages.mock.calls) {
+    expect(imagesCalls).toHaveLength(3);
+    for (const [, params] of imagesCalls) {
       expect(params).toEqual({ limit: 5 });
     }
   });
@@ -826,19 +839,36 @@ describe('Profile — image totals fail to load', () => {
     expect(within(processedBox).queryByText('0')).not.toBeInTheDocument();
   });
 
-  it('clears the error when a later load succeeds', async () => {
+  it('clears the error when a later load succeeds, never showing a stale 0 between', async () => {
     mockGetDashboardStats.mockResolvedValue({
       projectCount: 1,
       imageCount: 40,
       processedImageCount: 30,
       uploadedSinceCount: 0,
     });
+    // One recent project, whose image read is held open: the window between
+    // the totals answering and the page writing its values.
+    mockGetProjects.mockResolvedValue({
+      projects: [{ id: 'p1', title: 'P1', created_at: '2026-11-01T00:00:00Z' }],
+      total: 1,
+    });
+    let releaseImages: (v: unknown) => void = () => {};
+    mockGetProjectImages.mockImplementation(
+      () => new Promise(resolve => (releaseImages = resolve))
+    );
     // A new profile object re-runs the page's data effect.
     currentAuth = Object.freeze({
       ...currentAuth,
       profile: { ...currentAuth.profile, bio: 'bio, edited' },
     });
     rerenderProfile();
+
+    await waitFor(() => expect(mockGetProjectImages).toHaveBeenCalled());
+    const heldBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(within(heldBox).getByText('—')).toBeInTheDocument();
+    expect(within(heldBox).queryByText('0')).not.toBeInTheDocument();
+    releaseImages({ images: [], total: 0 });
 
     await waitFor(() => {
       const processedBox = screen.getByText('Total Images Processed')
