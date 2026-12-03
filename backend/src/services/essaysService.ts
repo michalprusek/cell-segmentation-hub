@@ -34,7 +34,8 @@ const RECONCILE_INTERVAL_MS = 5000;
 // After this long without a change to its row, the watchdog asks the worker
 // about a job. It fails the job when /status answers and does not report it as
 // queued, waiting_gpu or running (a crashed or redeployed worker), or when the
-// worker has not answered at all for WATCHDOG_UNREACHABLE_GRACE_MS.
+// worker has not answered at all for WATCHDOG_UNREACHABLE_GRACE_MS, and
+// status.json, read once more, does not say the run ended.
 // Comfortably above the worker's 30-min GPU-wait ceiling.
 const STALE_JOB_MS = 60 * 60 * 1000;
 // Before failing an idle row the watchdog asks the worker; these states mean
@@ -552,7 +553,9 @@ export class EssaysService {
   private static instance: EssaysService;
   private http: AxiosInstance;
   private uploadDir: string;
-  private zipping = new Set<string>(); // jobIds mid-zip — dedupe concurrent finalize
+  // Jobs a finalize is packaging, so a second finalize returns at once; the
+  // watchdog holds a job here too while it writes a fail (see reconcile).
+  private zipping = new Set<string>();
   // Idle jobs whose worker did not answer the watchdog's probe: since when,
   // when it was last asked, and the row's updatedAt then. Pruned every tick
   // to the active rows, so it never holds more than one tick's 200.
@@ -1529,13 +1532,35 @@ export class EssaysService {
             );
             continue;
           }
-          const failed = await prisma.essayJob.updateMany({
-            where: unchanged,
-            data: {
-              status: 'failed',
-              error: 'Worker stopped reporting (job timed out).',
-            },
-          });
+          // The worker answers 'completed' once the run has ended, which does
+          // not hold the job, so a run that ended after this tick read
+          // status.json reaches here. Read it again: an ended run is
+          // finalized (or its failure recorded) instead of failed.
+          if (await this.reconcileJob(job)) {
+            continue;
+          }
+          // A run that is being packaged has ended, and its finalize writes
+          // the verdict. While the fail is written no finalize starts: one
+          // that read the row before the fail landed would miss with its
+          // compare-and-set after it and stand down, and a finished run would
+          // stay failed with nobody left to package it. A finalize turned
+          // away meanwhile is run below.
+          if (this.zipping.has(job.id)) {
+            continue;
+          }
+          this.zipping.add(job.id);
+          let failed: { count: number };
+          try {
+            failed = await prisma.essayJob.updateMany({
+              where: unchanged,
+              data: {
+                status: 'failed',
+                error: 'Worker stopped reporting (job timed out).',
+              },
+            });
+          } finally {
+            this.zipping.delete(job.id);
+          }
           if (failed.count > 0) {
             const why =
               verdict === 'released'
@@ -1546,6 +1571,17 @@ export class EssaysService {
               undefined,
               CTX
             );
+            // A run that ended while the fail was written, whose finalize
+            // was turned away above. finalize reads the failed row and
+            // records the result over it.
+            const ended = await this.readWorkerStatus(job.userId, job.id);
+            if (ended?.state === 'completed') {
+              logger.info(
+                `essays job ${job.id} ended as it was failed; packaging its result`,
+                CTX
+              );
+              await this.finalize(job, ended);
+            }
           }
         }
       } catch (e) {
@@ -1655,11 +1691,12 @@ export class EssaysService {
         return;
       }
       // Every write below is a compare-and-set on the row as read here
-      // (failure pattern 24). Packaging does not move updatedAt, so the
-      // watchdog can fail the row meanwhile and a rerun claim it and dispatch
-      // a new run; this attempt then writes nothing and leaves output/, which
-      // the new run owns, alone. A const, so no write here can see the
-      // undefined that an optional `where` would take as every row.
+      // (failure pattern 24). Packaging does not move updatedAt. The watchdog
+      // leaves a row alone while it is packaged, but a row it failed before
+      // this read can be claimed by a rerun meanwhile, which dispatches a new
+      // run; this attempt then writes nothing and leaves output/, which the
+      // new run owns, alone. A const, so no write here can see the undefined
+      // that an optional `where` would take as every row.
       const unchanged = {
         id: job.id,
         status: fresh.status,
@@ -1791,8 +1828,8 @@ export class EssaysService {
   /** A finalize whose row changed since it read it writes nothing more. */
   private standDown(jobId: string): void {
     logger.warn(
-      `essays job ${jobId}: the row changed while its output was packaged (the watchdog failed it, ` +
-        `or a rerun claimed it); this finalize stood down, leaving the row and output/ as they are`,
+      `essays job ${jobId}: the row changed while its output was packaged (a rerun claimed it, ` +
+        `or it was deleted); this finalize stood down, leaving the row and output/ as they are`,
       CTX
     );
   }

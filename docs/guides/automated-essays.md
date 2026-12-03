@@ -210,7 +210,9 @@ and `run_settings.json` in the download repeats every notice the card showed.
   Otherwise the job fails with "Worker stopped reporting": the worker restarted
   and no longer knows the job, did not answer, or reports it `completed` or
   `failed` although the backend never saw it finish (the backend could not read
-  its `status.json`, or the worker could not write it). The price: a run that
+  its `status.json`, or the worker could not write it). A run that ends while
+  the worker is being asked is not failed: the backend reads its `status.json`
+  once more first and packages the results. The price: a run that
   hangs while the worker still reports it running stays `Processing` until the
   essays service is restarted.
 - **Start gate:** the job waits for at least **4 GB** free VRAM, polling every

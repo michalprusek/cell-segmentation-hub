@@ -769,7 +769,9 @@ describe('reconcile watchdog (asks the worker before failing an idle job)', () =
     'fails a job the worker does not hold (%#)',
     async (answer) => {
       // 'unknown' is what a restarted worker says about a job it lost. A
-      // finished answer reaches here only when status.json could not be read;
+      // finished answer is failed only when status.json, read once more
+      // after it, still does not say so (here the worker could not write it;
+      // a run that ended during the probe is in the retention suite);
       // counted as held, the row would be touched every hour and never leave
       // the active set.
       http.get.mockResolvedValue(answer);

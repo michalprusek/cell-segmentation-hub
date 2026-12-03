@@ -457,9 +457,16 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   finalize then wrote `completed` and its zip over the queued row by id. So
   every write of `finalize` is a compare-and-set on the id, status and
   `updatedAt` it re-read (pattern 24): when the row changed it writes
-  nothing, leaves `output/` alone and logs that it stood down. A row the
-  watchdog failed during packaging stays `failed` even when no rerun
-  followed; Re-run measures it again. A delete whose
+  nothing, leaves `output/` alone and logs that it stood down. That alone
+  left a finished run `failed` whenever no rerun followed (2026-12-03): the
+  worker answers `completed` once a run ends, which is not a held state, so a
+  run that ended during the probe was failed while another poll packaged it.
+  So before it fails a row the watchdog reads `status.json` again
+  (`reconcileJob`: an ended run is finalized or its failure recorded), skips
+  a row in `zipping`, and holds `zipping` while its fail is written, so no
+  finalize reads the row before the fail and misses after it; a finalize
+  turned away meanwhile is run once the fail is in, and `finalize` proceeds
+  on a `failed` row and records the result over it. A delete whose
   clean-up list could not be written (`deleteUnrecorded`) holds it from its
   re-read of the row through the removal of the files to its row delete. One
   backend process, so no column is needed. Notices have no column:

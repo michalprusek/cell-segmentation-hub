@@ -2051,12 +2051,15 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
   ])(
     'a finalize whose run the watchdog failed and a rerun claimed while it %s leaves the new run alone',
     async (_how, zipFails) => {
-      // The watchdog fails a row whose output is still being packaged:
-      // packaging does not move updatedAt, so its compare-and-set matches. A
-      // rerun then claims the failed row and dispatches a new run. The old
-      // finalize wrote its verdict over the queued row by id, completed with
-      // the old zip or failed when packaging broke on the output/ the rerun
-      // emptied, and removed output/, which the new run writes to.
+      // A row failed while its output is still being packaged: packaging
+      // does not move updatedAt, so the fail's compare-and-set matches. The
+      // watchdog's fail landed there until 2026-12-03 (it now leaves a row
+      // being packaged alone, see the tests below), and it stands in here for
+      // any change finalize did not read. A rerun then claims the failed row
+      // and dispatches a new run. The old finalize wrote its verdict over the
+      // queued row by id, completed with the old zip or failed when packaging
+      // broke on the output/ the rerun emptied, and removed output/, which
+      // the new run writes to.
       const id = zipFails ? 'fz3' : 'fz2';
       const dir = await makeJob(id, { results: true });
       await writeFile(
@@ -2148,4 +2151,222 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       expect(inputLocks().size).toBe(0);
     }
   );
+
+  // The watchdog fails a row idle for an hour whose worker no longer holds
+  // it, and the worker answers 'completed' once the run has ended. A run that
+  // ends between the tick's read of status.json and that fail is a finished
+  // run, and every test below ends with it delivered.
+  const TIMED_OUT = 'Worker stopped reporting (job timed out).';
+  const FINISHED = {
+    state: 'completed',
+    progress: 100,
+    mtCount: 5,
+    error: null,
+    notices: [],
+  };
+  const reconcile = () =>
+    (svc as never as { reconcile: () => Promise<void> }).reconcile();
+  const zipping = () => (svc as never as { zipping: Set<string> }).zipping;
+  // Every fail the watchdog wrote, whether or not it was replaced later.
+  const failsWritten = () =>
+    prisma.essayJob.updateMany.mock.calls.filter(
+      ([a]: [{ data?: { error?: unknown } }]) => a.data?.error === TIMED_OUT
+    );
+
+  // A running row, last changed on 2026-12-01 and so idle for more than the
+  // watchdog's hour, whose status.json says the run is still going.
+  async function idleRun(id: string) {
+    const dir = await makeJob(id, { results: true });
+    const statusFile = join(dir, 'status.json');
+    await writeFile(statusFile, JSON.stringify({ state: 'running', progress: 50 }));
+    table = [{ ...row(id), status: 'running' }];
+    prisma.essayJob.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        await later();
+        const r = table.find((x) => x.id === where.id);
+        return r ? { ...r } : null;
+      }
+    );
+    prisma.essayJob.update.mockImplementation(
+      async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => {
+        await later();
+        const r = table.find((x) => x.id === where.id);
+        if (!r) {
+          throw new Error('No record was found for an update.');
+        }
+        Object.assign(r, { updatedAt: new Date() }, data);
+        return { ...r };
+      }
+    );
+    return { dir, statusFile };
+  }
+
+  // Packaging that waits for `until` before it writes the archive.
+  function packageAfter(until: Promise<void>) {
+    let began!: () => void;
+    const packaging = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+    vi.mocked(createZipArchive).mockImplementationOnce(
+      async (_dir: string, base: string) => {
+        began();
+        await until;
+        const zip = join(process.env.EXPORT_DIR as string, `${base}.zip`);
+        await writeFile(zip, 'the finished run');
+        return zip;
+      }
+    );
+    return packaging;
+  }
+
+  function expectDelivered(id: string, dir: string) {
+    expect(table[0]).toMatchObject({
+      status: 'completed',
+      error: null,
+      mtCount: 5,
+      resultZipKey: `essays-results/${id}.zip`,
+    });
+    expect(existsSync(join(ROOT, 'essays-results', `${id}.zip`))).toBe(true);
+    expect(existsSync(join(dir, 'output'))).toBe(false);
+    expect(zipping().size).toBe(0);
+    expect(inputLocks().size).toBe(0);
+  }
+
+  it.each([
+    ['another poll is packaging it', true],
+    ['nobody packages it yet', false],
+  ])(
+    'a run that ends while the watchdog asks the worker about it is delivered, never failed: %s',
+    async (_how, polled) => {
+      // The tick read status.json while the run was still going, then asked
+      // the worker, which had finished by then: 'completed' does not hold the
+      // job, so the row was failed. Packaging does not move updatedAt, so
+      // that fail matched a row another poll was packaging, whose finalize
+      // then stood down; with no finalize under way, nothing packaged the
+      // run at all. Either way a finished run stayed failed.
+      const id = polled ? 'wd1' : 'wd2';
+      const { dir, statusFile } = await idleRun(id);
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const packaging = packageAfter(released);
+      let poll: Promise<unknown> | undefined;
+      http.get.mockImplementationOnce(async () => {
+        await writeFile(statusFile, JSON.stringify(FINISHED));
+        if (polled) {
+          // The page polls the job, and its reconcile finds the run ended.
+          poll = mod.EssaysService.getInstance().getJob('u1', id);
+          await packaging;
+        }
+        return { data: { state: 'completed' } };
+      });
+      if (!polled) {
+        release();
+      }
+
+      await reconcile();
+      release();
+      await poll;
+
+      expect(failsWritten()).toEqual([]);
+      expect(logger.error).not.toHaveBeenCalledWith(
+        expect.stringContaining('timed out'),
+        undefined,
+        'EssaysService'
+      );
+      expectDelivered(id, dir);
+    }
+  );
+
+  it("a finalize that begins while the watchdog reads status.json again is the one that delivers the run", async () => {
+    // The watchdog's second read of status.json began before the run ended
+    // and answers after another poll, which read the finished status.json,
+    // began packaging. The watchdog leaves a run that is being packaged to
+    // that finalize.
+    const id = 'wd3';
+    const { dir, statusFile } = await idleRun(id);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const packaging = packageAfter(released);
+    http.get.mockResolvedValueOnce({ data: { state: 'completed' } });
+    const target = svc as never as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const read = target.readWorkerStatus.bind(svc);
+    let poll: Promise<unknown> | undefined;
+    let reads = 0;
+    vi.spyOn(target, 'readWorkerStatus').mockImplementation(async (...a: unknown[]) => {
+      const seen = await read(...a);
+      reads += 1;
+      if (reads === 2) {
+        expect(seen).toMatchObject({ state: 'running' });
+        await writeFile(statusFile, JSON.stringify(FINISHED));
+        poll = mod.EssaysService.getInstance().getJob('u1', id);
+        await packaging;
+      }
+      return seen;
+    });
+
+    await reconcile();
+    release();
+    await poll;
+
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(failsWritten()).toEqual([]);
+    expectDelivered(id, dir);
+  });
+
+  it('a finalize turned away while the watchdog writes its fail is run once the fail is in', async () => {
+    // The worker sets its state in memory before it writes status.json
+    // (_set_status), so /status can say 'completed' while the file, read
+    // again, still says running. The watchdog then fails the row, and while
+    // that write is on its way the file lands and another poll starts
+    // finalize. One that read the row before the fail landed would miss with
+    // its compare-and-set after it and stand down, and nobody would package
+    // the run. Its packaging lasts until the fail is in, so that is the order.
+    const id = 'wd4';
+    const { dir, statusFile } = await idleRun(id);
+    http.get.mockResolvedValueOnce({ data: { state: 'completed' } });
+    let landed!: () => void;
+    const failIsIn = new Promise<void>((resolve) => {
+      landed = resolve;
+    });
+    packageAfter(failIsIn);
+    const cas = prisma.essayJob.updateMany.getMockImplementation()!;
+    let poll: Promise<unknown> | undefined;
+    prisma.essayJob.updateMany.mockImplementationOnce(
+      async (a: { where: Where; data: Partial<Row> }) => {
+        expect(a.data).toEqual({ status: 'failed', error: TIMED_OUT });
+        await writeFile(statusFile, JSON.stringify(FINISHED));
+        poll = mod.EssaysService.getInstance().getJob('u1', id);
+        let polled = false;
+        void poll.then(() => {
+          polled = true;
+        });
+        // The poll goes as far as it can: back with the row, or into
+        // packaging. Waited for by state, not by a number of turns.
+        for (let i = 0; !polled && vi.mocked(createZipArchive).mock.calls.length === 0; i++) {
+          if (i > 100_000) {
+            throw new Error('the poll neither answered nor began packaging');
+          }
+          await later();
+        }
+        const done = await cas(a);
+        landed();
+        return done;
+      }
+    );
+
+    await reconcile();
+    await poll;
+
+    // The fail was written, and the result replaced it.
+    expect(failsWritten()).toHaveLength(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('stood down'),
+      'EssaysService'
+    );
+    expectDelivered(id, dir);
+  });
 });
