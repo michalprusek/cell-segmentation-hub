@@ -1934,7 +1934,8 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     // finalize marks the row completed and then removes output/. A rerun
     // clicked in between found a finished run, claimed it and posted
     // /process, and finalize then removed the output the new run had begun
-    // to write.
+    // to write. finalize is held at both steps: at its update, and at its rm,
+    // so the test fails whether the update or only the rm leaves the lock.
     const id = 'fz1';
     const dir = await makeJob(id, { results: true });
     await writeFile(join(dir, 'status.json'), JSON.stringify({ state: 'completed', notices: [] }));
@@ -1969,6 +1970,31 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       return { data: {} };
     });
 
+    // finalize's rm of output/, the first rm of that path, waits until the
+    // rerun has dispatched, unless finalize still holds the lock the rerun is
+    // queued behind (then the rerun cannot move, and the rm goes on). An rm
+    // outside the lock thus runs after the new run began to write.
+    const outputDir = join(dir, 'output');
+    const fsp = (await import('fs')).promises;
+    const realRm = fsp.rm.bind(fsp);
+    let finalizeHolds = true;
+    let firstRm = true;
+    vi.spyOn(fsp, 'rm').mockImplementation(async (p, o) => {
+      if (firstRm && String(p) === outputDir) {
+        firstRm = false;
+        // Every step from a release of the lock to the rerun's re-read of
+        // the row is a microtask, all run before this turn ends.
+        await later();
+        for (let i = 0; finalizeHolds === false && http.post.mock.calls.length === 0; i++) {
+          if (i > 100_000) {
+            throw new Error('the rerun never dispatched once finalize let go of the lock');
+          }
+          await later();
+        }
+      }
+      return realRm(p, o);
+    });
+
     const finalizing = svc.finalize(row(id), {
       state: 'completed',
       mtCount: 5,
@@ -1977,6 +2003,10 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     });
     await atUpdate;
     const holder = inputLocks().get(id);
+    // Settles when finalize lets go of its lock.
+    void holder?.then(() => {
+      finalizeHolds = false;
+    });
     const rerun = mod.EssaysService.getInstance().rerunJob('u1', id);
     // The rerun goes as far as it can: to its dispatch, or into the queue
     // behind a lock finalize holds. Waited for by state, not by a number of
@@ -1994,6 +2024,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     release();
     await finalizing;
     await expect(rerun).resolves.toEqual({ ok: true });
+    expect(firstRm).toBe(false);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(await readFile(fresh, 'utf8')).toBe('the new run');
     expect(table[0].status).toBe('queued');
