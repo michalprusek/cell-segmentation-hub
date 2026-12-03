@@ -8,6 +8,7 @@ import { prisma } from '../db';
 import {
   type UserFiles,
   completeCleanup,
+  deleteUserFiles,
   discardPendingCleanup,
   recordPendingCleanup,
 } from './accountFiles';
@@ -632,13 +633,16 @@ export class EssaysService {
    * Run `fn` while no other caller holds this job's input: the retention
    * sweep, for all it does to the job's input (its re-read of the row through
    * the removal of input/), a rerun, from its own re-read of the row to its
-   * compare-and-set, and finalize, from its update of the row to completed
-   * through its removal of output/. Without it a rerun could pass between the
-   * sweep's re-read and its removal and be dispatched onto an input that was
-   * then removed, or claim a run finalize had just marked completed and have
-   * its new output removed by finalize. The backend is one process and all
-   * three run in this one instance (as `zipping` already assumes), so an
-   * in-process lock is mutual exclusion; callers queue in arrival order.
+   * compare-and-set, finalize, from its update of the row to completed
+   * through its removal of output/, and a delete without a clean-up entry
+   * (deleteUnrecorded), from its re-read of the row through the removal of
+   * the files to the delete of the row. Without it a rerun could pass between
+   * the sweep's or that delete's re-read and its removal and be dispatched
+   * onto files that were then removed, or claim a run finalize had just
+   * marked completed and have its new output removed by finalize. The backend
+   * is one process and all four run in this one instance (as `zipping`
+   * already assumes), so an in-process lock is mutual exclusion; callers
+   * queue in arrival order.
    */
   private async withInputLock<T>(
     jobId: string,
@@ -789,9 +793,10 @@ export class EssaysService {
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
    * the finished status, so of two clicks only one dispatches. From a re-read
    * of the row to that compare-and-set the job's input lock is held, the one
-   * the retention sweep holds from its re-read to its removal of input/, and
-   * finalize from its update to completed to its removal of output/
-   * (withInputLock). The
+   * the retention sweep holds from its re-read to its removal of input/,
+   * finalize from its update to completed to its removal of output/, and a
+   * delete without a clean-up entry from its re-read through the delete of
+   * the row (withInputLock). The
    * re-read is what makes two clicks exclusive: both can read the finished row
    * before either claims it, and the second, entering the lock after the first
    * was dispatched, would otherwise run the marker step on and remove the new
@@ -1202,21 +1207,24 @@ export class EssaysService {
    * delete itself failed) never costs the run its files. A delete that throws
    * keeps its entry for the same reason: the throw may come after the commit.
    *
-   * A journal entry that cannot be written (a full disk, say) refuses the
-   * delete before the row is touched (`cleanup_unrecorded`): the run, its
-   * files and its zip stay, and the user can delete it once the entry can be
-   * written. Project and account deletion carry on without an entry instead.
+   * A run already queued or running at the first read is refused before any
+   * entry is written. That read is no claim, so the compare-and-set stays.
+   *
+   * A journal entry that cannot be written does not refuse the delete, as it
+   * does not refuse project or account deletion: its usual cause is a full
+   * disk, which is when people delete runs to free space. The files then go
+   * first and the row after them (deleteUnrecorded).
    */
   async deleteJob(
     userId: string,
     jobId: string
-  ): Promise<
-    | { ok: true }
-    | { ok: false; reason: 'not_found' | 'in_flight' | 'cleanup_unrecorded' }
-  > {
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
     const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
     if (!job) {
       return { ok: false, reason: 'not_found' };
+    }
+    if (!FINISHED_STATES.includes(job.status)) {
+      return { ok: false, reason: 'in_flight' };
     }
     // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
     // user deleting the run is what removes them. Addressed from the row, for
@@ -1243,12 +1251,7 @@ export class EssaysService {
     );
     if (manifest === null) {
       // recordPendingCleanup has logged why the entry could not be written.
-      logger.error(
-        `essays job ${job.id}: delete refused, nothing changed: its files could not be recorded for the clean-up sweep`,
-        undefined,
-        CTX
-      );
-      return { ok: false, reason: 'cleanup_unrecorded' };
+      return this.deleteUnrecorded(job, files);
     }
     const cas = await prisma.essayJob.deleteMany({
       where: {
@@ -1279,6 +1282,129 @@ export class EssaysService {
       );
     }
     return { ok: true };
+  }
+
+  /**
+   * deleteJob without a journal entry, which could not be written. Nothing
+   * would remove files that a row delete left behind (the clean-up sweep
+   * reads entries, the retention sweep rows), so here the files go FIRST and
+   * the row after them, by the same compare-and-set on its finished status.
+   *
+   * All of it runs under the job's lock (withInputLock), the one a rerun
+   * holds for its claim: removing files while the row still exists would
+   * otherwise let a rerun claim the row between the re-read and the removal
+   * and be dispatched onto files that then go. A rerun clicked meanwhile
+   * waits, then finds the row gone. The row is read again under the lock, as
+   * a rerun may have claimed it since deleteJob read it.
+   *
+   * input/ is first moved out of the rerun path (EXPIRED_INPUT_DIR, as the
+   * retention sweep does): a recursive rm that fails part-way leaves part of
+   * the folder, and a rerun checks only that input/ exists. Then the folder
+   * goes, then the zips, so a folder that fails leaves the result zip
+   * downloadable. A removal that fails keeps the row: the run stays listed,
+   * deleting it again retries, and the throw reaches the page as a failed
+   * delete. A row delete that fails once the files are gone is logged and
+   * thrown; the row then lists a run without files until a second delete.
+   */
+  private async deleteUnrecorded(
+    job: EssayJob,
+    files: UserFiles
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
+    return this.withInputLock(
+      job.id,
+      async (): Promise<
+        { ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }
+      > => {
+        const now = await prisma.essayJob.findFirst({
+          where: { id: job.id, userId: job.userId },
+          select: { status: true },
+        });
+        if (!now) {
+          return { ok: false, reason: 'not_found' };
+        }
+        if (!FINISHED_STATES.includes(now.status)) {
+          return { ok: false, reason: 'in_flight' };
+        }
+        const notDeleted = (why: string, error?: Error): Error => {
+          logger.error(
+            `essays job ${job.id} not deleted: no clean-up entry could be written, and ${why}; ` +
+              `the run stays listed and deleting it again retries`,
+            error,
+            CTX
+          );
+          return new Error(`essays job ${job.id} not deleted: ${why}`);
+        };
+        const dir = this.jobDir(job.userId, job.id);
+        try {
+          await fs.rename(
+            path.join(dir, 'input'),
+            path.join(dir, EXPIRED_INPUT_DIR)
+          );
+        } catch (e) {
+          // No input/: the retention sweep removed it, or a delete before.
+          if ((e as { code?: string }).code !== 'ENOENT') {
+            throw notDeleted(
+              'its input/ could not be moved out of the rerun path, so nothing was removed',
+              e as Error
+            );
+          }
+        }
+        // deleteUserFiles logs each path that would not go.
+        const folder = await deleteUserFiles(
+          { fileKeys: [], dirKeys: files.dirKeys },
+          this.uploadDir
+        );
+        if (folder.failed > 0) {
+          throw notDeleted(
+            'its folder could not be removed (its input/ is out of the rerun path, its result zip is kept)'
+          );
+        }
+        const zips = await deleteUserFiles(
+          { fileKeys: files.fileKeys, dirKeys: [] },
+          this.uploadDir
+        );
+        if (zips.failed > 0) {
+          throw notDeleted(
+            'its folder is gone but its result zip could not be removed'
+          );
+        }
+        let cas: { count: number };
+        try {
+          cas = await prisma.essayJob.deleteMany({
+            where: {
+              id: job.id,
+              userId: job.userId,
+              status: { in: FINISHED_STATES },
+            },
+          });
+        } catch (e) {
+          // The throw may come after the commit, so the row may be gone.
+          logger.error(
+            `essays job ${job.id}: its folder and result zip were removed, but deleting its row failed ` +
+              `(no clean-up entry could be written); if the row is still there, the run is listed ` +
+              `without its files until it is deleted again`,
+            e as Error,
+            CTX
+          );
+          throw e;
+        }
+        if (cas.count === 0) {
+          // Under this lock no rerun can claim the row, so another delete
+          // removed it; the files it named are gone either way.
+          logger.info(
+            `essays job ${job.id}: its files were removed and another delete removed its row first`,
+            CTX
+          );
+          return { ok: false, reason: 'not_found' };
+        }
+        logger.warn(
+          `essays job ${job.id} deleted without a clean-up entry (it could not be written): ` +
+            `its folder and result zip were removed before its row`,
+          CTX
+        );
+        return { ok: true };
+      }
+    );
   }
 
   /** Resolve a completed job's zip for download, with a path-traversal guard. */

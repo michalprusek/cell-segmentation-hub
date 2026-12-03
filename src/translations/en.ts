@@ -3279,8 +3279,6 @@ export default {
     deleteConfirmZip:
       'The result zip is deleted too; download it first if you want to keep it.',
     deleteFailed: 'Could not delete the run',
-    deleteNotRecorded:
-      'The run was not deleted: the server could not record its files for removal, for example because its disk is full. Nothing was changed; try again later or tell an administrator.',
     noNd2Found: 'No .nd2 well recordings found in that folder',
     someIgnored: 'Using {{kept}} of {{total}} files (only .nd2 is processed)',
     tooManyFiles:

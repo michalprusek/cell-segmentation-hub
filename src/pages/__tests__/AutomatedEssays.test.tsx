@@ -464,31 +464,18 @@ describe('AutomatedEssays delete asks first', () => {
     );
   });
 
-  it.each([
-    [
-      'a delete whose files the server could not record',
-      { status: 503, data: { code: 'ESSAYS_DELETE_NOT_RECORDED' } },
-      'The run was not deleted: the server could not record its files for removal, for example because its disk is full. Nothing was changed; try again later or tell an administrator.',
-    ],
-    [
-      'any other refusal',
-      { status: 500, data: { code: 'INTERNAL_ERROR' } },
-      'Could not delete the run',
-    ],
-  ])('%s is told in the page language', async (_what, response, text) => {
+  it('a delete the server could not finish is told in the page language', async () => {
+    // A file that would not go keeps the run, and the server answers 500.
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockDeleteEssayJob.mockRejectedValue(
-      Object.assign(
-        new Error(`Request failed with status code ${response.status}`),
-        {
-          isAxiosError: true,
-          response,
-        }
-      )
+      Object.assign(new Error('Request failed with status code 500'), {
+        isAxiosError: true,
+        response: { status: 500, data: { code: 'INTERNAL_ERROR' } },
+      })
     );
     fireEvent.click(await renderList([job({ id: 'job-8' })]));
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
-    expect(mockToastError).toHaveBeenCalledWith(text);
+    expect(mockToastError).toHaveBeenCalledWith('Could not delete the run');
   });
 
   it.each([

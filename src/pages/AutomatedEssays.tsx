@@ -21,10 +21,7 @@ import { essayErrorText } from '@/components/essays/essayText';
 import { folderNameFromFiles } from '@/components/essays/folderName';
 import { useLanguage } from '@/contexts/useLanguage';
 import apiClient from '@/lib/api';
-import {
-  isEssaysDeleteNotRecordedError,
-  isEssaysTooManyFilesError,
-} from '@/lib/errorUtils';
+import { isEssaysTooManyFilesError } from '@/lib/errorUtils';
 import { ESSAYS_MAX_FILES, type EssayJob } from '@/types/essays';
 
 const humanSize = (bytes: number): string => {
@@ -114,14 +111,7 @@ const AutomatedEssays: React.FC = () => {
     mutationFn: (jobId: string) => apiClient.deleteEssayJob(jobId),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ['essay-jobs'] }),
-    // A delete the server could not record for its clean-up changed nothing;
-    // say so, rather than the bare failure.
-    onError: (e: unknown) =>
-      toast.error(
-        isEssaysDeleteNotRecordedError(e)
-          ? t('automatedEssays.deleteNotRecorded')
-          : t('automatedEssays.deleteFailed')
-      ),
+    onError: () => toast.error(t('automatedEssays.deleteFailed')),
   });
 
   const rerunMutation = useMutation({

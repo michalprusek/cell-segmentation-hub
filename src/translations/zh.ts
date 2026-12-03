@@ -3060,8 +3060,6 @@ export default {
       '此任务有已记录的通道或孔位未被测量，这些文件是它们唯一的副本。',
     deleteConfirmZip: '结果 ZIP 也会被删除；如需保留，请先下载。',
     deleteFailed: '无法删除该任务',
-    deleteNotRecorded:
-      '该任务未被删除：服务器无法记录其待删除的文件，例如磁盘已满。没有任何更改；请稍后重试或告知管理员。',
     noNd2Found: '该文件夹中未找到 .nd2 记录',
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
     tooManyFiles:

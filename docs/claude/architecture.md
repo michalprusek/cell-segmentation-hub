@@ -168,10 +168,19 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   list alone would delete that project's images. Deleting an Automated Essays
   run (`EssaysService.deleteJob`, owner kind `essayJob`: the job folder and
   its result zip) uses the same journal; it withdraws its list only when a
-  rerun kept the row, never on a throw, which can come after the commit, and
-  unlike project and account deletion it REFUSES (503
-  `ESSAYS_DELETE_NOT_RECORDED`, row untouched) when the list cannot be
-  written, since nothing else would ever remove those files. An
+  rerun kept the row, never on a throw, which can come after the commit. A
+  queued or running run is refused (409) before any list is written. When the
+  list cannot be written it does NOT refuse, like project and account deletion
+  (the usual cause is a full disk, when people delete runs to free space):
+  `deleteUnrecorded` removes the files FIRST and the row after them, by the
+  same compare-and-set, all under the job's `withInputLock` with a re-read of
+  the row, so a rerun clicked meanwhile waits and then finds the row gone.
+  It moves `input/` to `input.expired` before the folder's `rm` (a part-way
+  `rm` left a partial `input/` a rerun accepts), removes the folder before the
+  zips, and on any removal that fails keeps the row and throws (500; the run
+  stays listed and a second delete retries). A row delete that fails once the
+  files are gone is logged; the row lists a run without files until a second
+  delete. An
   owner kind the sweeper does not know is never acted on and never looked up
   as a user; like a list whose owner is alive, it is dropped after an hour
   with its files untouched. **Rollback hazard:** a build from before the
@@ -442,8 +451,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   dispatched, ran the marker step on and deleted the new run's `status.json`
   before its compare-and-set failed. `finalize` holds the same lock from its
   update of the row to `completed` through its `rm` of `output/`: a rerun
-  claimed in between had its new output removed by that `rm`. One backend
-  process, so no column is needed. Notices have no column:
+  claimed in between had its new output removed by that `rm`. A delete whose
+  clean-up list could not be written (`deleteUnrecorded`) holds it from its
+  re-read of the row through the removal of the files to its row delete. One
+  backend process, so no column is needed. Notices have no column:
   `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost

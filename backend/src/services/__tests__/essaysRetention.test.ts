@@ -94,6 +94,8 @@ const inputLocks = () =>
   (svc as never as { inputLocks: Map<string, unknown> }).inputLocks;
 const inputOf = (id: string) => join(jobDir(id), 'input');
 const DAY = 24 * 60 * 60 * 1000;
+// The next turn of the event loop, where a query answers.
+const later = () => new Promise((r) => setImmediate(r));
 
 interface SweepRow {
   id: string;
@@ -852,10 +854,25 @@ describe('deleteJob', () => {
     prisma.essayJob.deleteMany.mockReset();
     prisma.essayJob.delete.mockReset();
     prisma.essayJob.findUnique.mockReset();
+    vi.restoreAllMocks();
   });
   // The journal entry a delete writes before the row goes (accountFiles).
   const manifestOf = (id: string) =>
     join(ROOT, '.pending-cleanup', `essayJob-${id}.json`);
+  // The journal entry cannot be written, as on a full disk; every other
+  // write goes through. Restored after each test.
+  async function manifestWriteFails(id: string) {
+    const fsp = (await import('fs')).promises;
+    const realWrite = fsp.writeFile.bind(fsp);
+    return vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, data, o) => {
+      if (String(p) === manifestOf(id)) {
+        throw Object.assign(new Error('ENOSPC: no space left on device'), {
+          code: 'ENOSPC',
+        });
+      }
+      return realWrite(p, data, o);
+    });
+  }
 
   beforeEach(() => {
     table = [];
@@ -1063,45 +1080,193 @@ describe('deleteJob', () => {
     expect(existsSync(jobDir(id))).toBe(false);
   });
 
-  it('a delete whose clean-up record cannot be written is refused before the row is touched', async () => {
-    // Without the record, a delete stopped after the row went, or a file that
-    // would not go, left the folder and the zip on disk with nothing that
-    // ever removes them: the clean-up sweep reads records, the retention
-    // sweep reads rows.
+  it('a delete whose clean-up entry cannot be written removes the files, then the row', async () => {
+    // A full disk is when people delete runs to free space, so the delete is
+    // not refused. With no entry, nothing would remove files a row delete
+    // left behind (the clean-up sweep reads entries, the retention sweep
+    // rows), so the files go first.
     const id = 'pc4';
+    const { dir, zip } = await finishedWithZip(id);
+    const writes = await manifestWriteFails(id);
+    let onDiskWhenRowWent: boolean[] = [];
+    const del = prisma.essayJob.deleteMany.getMockImplementation()!;
+    prisma.essayJob.deleteMany.mockImplementationOnce(async (a: { where: Where }) => {
+      onDiskWhenRowWent = [existsSync(dir), existsSync(zip)];
+      return del(a);
+    });
+
+    expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({ ok: true });
+
+    expect(writes.mock.calls.filter(([p]) => String(p) === manifestOf(id))).toHaveLength(1);
+    expect(onDiskWhenRowWent).toEqual([false, false]);
+    // By compare-and-set on the finished status, as on the journal path.
+    expect(prisma.essayJob.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.deleteMany).toHaveBeenCalledWith({
+      where: { id, userId: 'u1', status: { in: ['completed', 'failed'] } },
+    });
+    expect(table).toEqual([]);
+    expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it.each(['queued', 'running'])(
+    'a %s run is refused before any clean-up entry is written',
+    async (status) => {
+      const id = `nw-${status}`;
+      const dir = await makeJob(id, {});
+      table = [{ ...row(id), status }];
+      const writes = await manifestWriteFails(id);
+      expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+        ok: false,
+        reason: 'in_flight',
+      });
+      expect(writes.mock.calls.filter(([p]) => String(p) === manifestOf(id))).toEqual([]);
+      expect(prisma.essayJob.deleteMany).not.toHaveBeenCalled();
+      expect(table).toEqual([expect.objectContaining({ id, status })]);
+      expect([existsSync(join(dir, 'input', 'a.nd2')), existsSync(join(dir, 'output'))]).toEqual([
+        true,
+        true,
+      ]);
+    }
+  );
+
+  it('a rerun that claimed the run after the delete read it keeps its files', async () => {
+    // The delete read a finished run; while its clean-up entry failed to be
+    // written, a rerun from another tab claimed the run and was dispatched.
+    // The files are the new run's now, and removing them by the delete's
+    // stale read would leave its worker writing into a folder that is gone.
+    const id = 'nw-rr';
     const { dir, zip } = await finishedWithZip(id);
     const service = mod.EssaysService.getInstance();
     const fsp = (await import('fs')).promises;
     const realWrite = fsp.writeFile.bind(fsp);
-    const writeSpy = vi
-      .spyOn(fsp, 'writeFile')
-      .mockImplementation(async (p, data, o) => {
-        if (String(p) === manifestOf(id)) {
-          throw Object.assign(new Error('ENOSPC: no space left on device'), {
-            code: 'ENOSPC',
-          });
-        }
-        return realWrite(p, data, o);
-      });
-    try {
-      expect(await service.deleteJob('u1', id)).toEqual({
-        ok: false,
-        reason: 'cleanup_unrecorded',
-      });
-    } finally {
-      writeSpy.mockRestore();
-    }
+    vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, data, o) => {
+      if (String(p) === manifestOf(id)) {
+        await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+        throw Object.assign(new Error('ENOSPC: no space left on device'), {
+          code: 'ENOSPC',
+        });
+      }
+      return realWrite(p, data, o);
+    });
+
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: false, reason: 'in_flight' });
+
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(table).toEqual([expect.objectContaining({ id, status: 'queued' })]);
+    expect([
+      existsSync(join(dir, 'input', 'a.nd2')),
+      existsSync(join(dir, 'output')),
+      existsSync(zip),
+    ]).toEqual([true, true, true]);
     expect(prisma.essayJob.deleteMany).not.toHaveBeenCalled();
-    expect(prisma.essayJob.delete).not.toHaveBeenCalled();
-    expect(table).toHaveLength(1);
-    expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
-      true,
-      true,
-      false,
-    ]);
-    // Once the record can be written, the same delete goes through.
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it('a folder that will not go keeps the row, and leaves no input/ a rerun would start on', async () => {
+    // Without a clean-up entry, a row deleted anyway would leave the folder
+    // with nothing that ever removes it. The run stays listed instead, and
+    // deleting it again retries.
+    const id = 'nw-eio';
+    const { dir, zip } = await finishedWithZip(id);
+    await writeFile(join(dir, 'input', 'b.nd2'), 'raw');
+    await manifestWriteFails(id);
+    const fsp = (await import('fs')).promises;
+    const realRm = fsp.rm.bind(fsp);
+    const rmSpy = vi.spyOn(fsp, 'rm').mockImplementation(async (p, o) => {
+      if (String(p) === dir) {
+        // A recursive rm that stops part-way: one input file goes, wherever
+        // the input is by now, and then the disk fails.
+        for (const sub of ['input', mod.EXPIRED_INPUT_DIR]) {
+          await realRm(join(dir, sub, 'b.nd2'), { force: true });
+        }
+        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      }
+      return realRm(p, o);
+    });
+    const service = mod.EssaysService.getInstance();
+
+    await expect(service.deleteJob('u1', id)).rejects.toThrow('not deleted');
+
+    expect(table).toEqual([expect.objectContaining({ id, status: 'completed' })]);
+    expect(prisma.essayJob.deleteMany).not.toHaveBeenCalled();
+    // The folder went first, so the zip it failed before is still there.
+    expect(existsSync(zip)).toBe(true);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('the run stays listed'),
+      undefined,
+      'EssaysService'
+    );
+    // What is left of the input is out of the path a rerun reads.
+    expect(await service.rerunJob('u1', id)).toEqual({ ok: false, reason: 'input_gone' });
+    expect(http.post).not.toHaveBeenCalled();
+
+    rmSpy.mockRestore();
     expect(await service.deleteJob('u1', id)).toEqual({ ok: true });
     expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it('a row that will not go once the files are gone is logged, and a second delete clears it', async () => {
+    const id = 'nw-row';
+    const { dir, zip } = await finishedWithZip(id);
+    await manifestWriteFails(id);
+    prisma.essayJob.deleteMany.mockRejectedValueOnce(new Error('deadlock detected'));
+    const service = mod.EssaysService.getInstance();
+
+    await expect(service.deleteJob('u1', id)).rejects.toThrow('deadlock');
+
+    expect([existsSync(dir), existsSync(zip)]).toEqual([false, false]);
+    expect(table).toHaveLength(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('were removed, but deleting its row failed'),
+      expect.objectContaining({ message: 'deadlock detected' }),
+      'EssaysService'
+    );
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: true });
+    expect(table).toEqual([]);
+  });
+
+  it('a rerun clicked while the delete removes the files waits, then finds the run gone', async () => {
+    // Without the lock, a rerun clicked between the delete's re-read and its
+    // removal claimed the row and was dispatched onto files that then went.
+    const id = 'nw-race';
+    const { dir, zip } = await finishedWithZip(id);
+    await manifestWriteFails(id);
+    const service = mod.EssaysService.getInstance();
+    const fsp = (await import('fs')).promises;
+    const realRename = fsp.rename.bind(fsp);
+    let rerun: Promise<unknown> | undefined;
+    vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      if (!rerun && String(from) === inputOf(id)) {
+        // The delete starts removing the files. The rerun goes as far as it
+        // can: to its dispatch, or into the queue behind a lock the delete
+        // holds. Waited for by state, not by a number of turns.
+        const holder = inputLocks().get(id);
+        rerun = service.rerunJob('u1', id);
+        const settled = () =>
+          http.post.mock.calls.length > 0 ||
+          (holder !== undefined && inputLocks().get(id) !== holder);
+        for (let i = 0; !settled(); i++) {
+          if (i > 100_000) {
+            throw new Error('the rerun neither dispatched nor queued behind the delete');
+          }
+          await later();
+        }
+      }
+      return realRename(from, to);
+    });
+
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: true });
+
+    expect(await rerun).toEqual({ ok: false, reason: 'not_found' });
+    expect(http.post).not.toHaveBeenCalled();
+    expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
+    expect(inputLocks().size).toBe(0);
   });
 });
 
@@ -1524,7 +1689,6 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     (w.status === undefined ||
       (typeof w.status === 'string' ? r.status === w.status : w.status.in.includes(r.status))) &&
     (w.updatedAt === undefined || r.updatedAt.getTime() === w.updatedAt.getTime());
-  const later = () => new Promise((r) => setImmediate(r));
   const TIRF_640 = {
     code: 'unmeasured',
     level: 'warn',

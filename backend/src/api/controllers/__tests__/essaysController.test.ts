@@ -54,7 +54,6 @@ vi.mock('../../../utils/response', () => ({
     badRequest: vi.fn(),
     conflict: vi.fn(),
     internalError: vi.fn(),
-    error: vi.fn(),
   },
 }));
 
@@ -155,18 +154,17 @@ describe('EssaysController.deleteJob', () => {
     expect(res.json).not.toHaveBeenCalled();
   });
 
-  it('answers 503 with a code the page translates when the files could not be recorded for removal', async () => {
-    deleteJob.mockResolvedValue({ ok: false, reason: 'cleanup_unrecorded' });
+  it('answers 500 for a delete the service could not finish, the run kept', async () => {
+    // A file that would not go when no clean-up entry could be written: the
+    // service keeps the row and throws, and the page says the delete failed.
+    const failure = new Error('essays job j not deleted: its folder could not be removed');
+    deleteJob.mockRejectedValue(failure);
     const res = mockRes();
     await controller.deleteJob(req, res as never);
-    expect(ResponseHelper.error).toHaveBeenCalledWith(
+    expect(ResponseHelper.internalError).toHaveBeenCalledWith(
       res,
-      {
-        code: 'ESSAYS_DELETE_NOT_RECORDED',
-        message: expect.stringContaining('nothing was changed'),
-      },
-      503,
-      undefined,
+      failure,
+      'Failed to delete essays job',
       expect.any(String)
     );
     expect(ResponseHelper.notFound).not.toHaveBeenCalled();

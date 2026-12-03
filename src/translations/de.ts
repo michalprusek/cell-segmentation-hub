@@ -3287,8 +3287,6 @@ export default {
     deleteConfirmZip:
       'Das Ergebnis-ZIP wird ebenfalls gelöscht; laden Sie es vorher herunter, wenn Sie es behalten möchten.',
     deleteFailed: 'Der Lauf konnte nicht gelöscht werden',
-    deleteNotRecorded:
-      'Der Lauf wurde nicht gelöscht: Der Server konnte seine Dateien nicht zum Entfernen vormerken, zum Beispiel weil sein Datenträger voll ist. Es wurde nichts geändert; versuchen Sie es später erneut oder wenden Sie sich an einen Administrator.',
     noNd2Found: 'In diesem Ordner wurden keine .nd2-Aufnahmen gefunden',
     someIgnored:
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',

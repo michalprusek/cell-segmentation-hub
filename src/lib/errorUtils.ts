@@ -232,20 +232,6 @@ export function isEssaysTooManyFilesError(error: unknown): boolean {
 }
 
 /**
- * An Automated Essays delete the server refused because it could not record
- * the run's files for removal (503 with `code: 'ESSAYS_DELETE_NOT_RECORDED'`);
- * nothing was changed. Matched on the code, never on the message.
- */
-export function isEssaysDeleteNotRecordedError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const response = (error as { response?: { status?: number; data?: unknown } })
-    .response;
-  if (response?.status !== 503) return false;
-  const data = response.data as { code?: unknown } | null | undefined;
-  return data?.code === 'ESSAYS_DELETE_NOT_RECORDED';
-}
-
-/**
  * Checks if an error is a cancellation error (request was aborted)
  * Handles both Axios CanceledError and AbortError
  */

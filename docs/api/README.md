@@ -376,15 +376,15 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 
 ## Automated Essays
 
-| Method | Path                                     | Purpose                                                                                                                                                                                                                 |
-| ------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 1152, 100 GB each) plus `folderName`                                                                                                                                      |
-| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                                                                                                                                                          |
-| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                                                                                                                                     |
-| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                                                                                                                                       |
-| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                                                                                                                                          |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                                                                                                                                                        |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running; 503 `ESSAYS_DELETE_NOT_RECORDED`, nothing changed, when its files could not be recorded for the clean-up sweep |
+| Method | Path                                     | Purpose                                                                                                 |
+| ------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 1152, 100 GB each) plus `folderName`                      |
+| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                                          |
+| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                     |
+| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                       |
+| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                          |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                                        |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
 
 - **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
   and `src/types/essays.ts`) is answered `400`

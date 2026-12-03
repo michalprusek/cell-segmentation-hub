@@ -279,6 +279,8 @@ const pendingDir = (uploadDir: string): string =>
  * @returns the manifest path, or null when it could not be written. That is
  * NOT a reason to refuse the deletion - a full disk is exactly when someone
  * needs to delete a project - so the caller carries on, best-effort.
+ * `EssaysService.deleteJob` carries on too, removing the run's files before
+ * its row instead (`deleteUnrecorded`).
  */
 export async function recordPendingCleanup(
   owner: CleanupOwner,

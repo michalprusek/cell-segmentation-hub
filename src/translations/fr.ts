@@ -3279,8 +3279,6 @@ export default {
     deleteConfirmZip:
       'Le ZIP des résultats est aussi supprimé ; téléchargez-le d’abord si vous voulez le conserver.',
     deleteFailed: 'Impossible de supprimer l’exécution',
-    deleteNotRecorded:
-      'L’exécution n’a pas été supprimée : le serveur n’a pas pu noter ses fichiers à supprimer, par exemple parce que son disque est plein. Rien n’a été modifié ; réessayez plus tard ou prévenez un administrateur.',
     noNd2Found: 'Aucun enregistrement .nd2 trouvé dans ce dossier',
     someIgnored:
       'Utilisation de {{kept}} fichiers sur {{total}} (seul .nd2 est traité)',

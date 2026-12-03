@@ -270,9 +270,14 @@ queued or running run has no Delete: the worker cannot be stopped, and it
 would write the run's folder back. The files are listed for removal before the
 run's row goes, so a delete the server did not finish (it was restarted, or a
 file would not go) is completed by a clean-up that runs every 10 minutes. When
-the server cannot write that list (a full disk, for example), the delete is
-refused and nothing changes; the page says so, and the run can be deleted once
-the list can be written.
+the server cannot write that list (a full disk, for example, which is when you
+delete runs to free space), the delete still goes ahead: the run's files are
+removed first and its row only after them, so nothing is left on disk that no
+run owns. If a file will not go, the run stays in the list, the page says the
+delete failed, and deleting it again tries once more; its result ZIP stays
+downloadable when it was the folder that would not go. A **Run again** clicked
+while such a delete is removing the files waits for it and then fails, because
+the run is gone; it never starts on files that are being removed.
 
 **A run that left a recorded channel unmeasured, or stopped because a channel
 has no role, or left a well unmeasured for any reason, keeps its inputs until
