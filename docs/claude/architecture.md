@@ -165,7 +165,11 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   min) finishes what a restart interrupted. **The sweeper acts on a list only
   when its owner ROW is gone** — a list can exist for a live project if the
   process died between writing it and deleting the rows, and acting on the
-  list alone would delete that project's images.
+  list alone would delete that project's images. Deleting an Automated Essays
+  run (`EssaysService.deleteJob`, owner kind `essayJob`: the job folder and
+  its result zip) uses the same journal; it withdraws its list only when a
+  rerun kept the row, never on a throw, which can come after the commit. An
+  owner kind the sweeper does not know is kept, never looked up as a user.
 - **`AuthContext.deleteAccount` must not touch the global `loading` flag.**
   `ProtectedRoute` renders a spinner in place of the page while it is set, which
   unmounted Settings and took the dialog and its error message with it. Found

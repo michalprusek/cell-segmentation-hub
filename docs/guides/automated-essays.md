@@ -267,7 +267,9 @@ input until the job is deleted.
 says what cannot be brought back: the uploaded files, which for a run that
 left a channel or a well unmeasured are its only copy, and the result ZIP. A
 queued or running run has no Delete: the worker cannot be stopped, and it
-would write the run's folder back.
+would write the run's folder back. The files are listed for removal before the
+run's row goes, so a delete the server did not finish (it was restarted, or a
+file would not go) is completed by a clean-up that runs every 10 minutes.
 
 **A run that left a recorded channel unmeasured, or stopped because a channel
 has no role, or left a well unmeasured because it was recorded twice or lacks

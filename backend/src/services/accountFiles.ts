@@ -240,10 +240,12 @@ export async function deleteUserFiles(
 
 /**
  * Whose rows a pending clean-up is waiting on. The manifest is acted on only
- * once that row is GONE - see `sweepPendingCleanups`.
+ * once that row is GONE - see `sweepPendingCleanups`. `essayJob` is one
+ * Automated Essays run: its job folder and its result zip
+ * (`EssaysService.deleteJob`).
  */
 export interface CleanupOwner {
-  kind: 'project' | 'user';
+  kind: 'project' | 'user' | 'essayJob';
   id: string;
 }
 
@@ -332,11 +334,18 @@ export async function completeCleanup(
 
 async function ownerStillExists(owner: CleanupOwner): Promise<boolean> {
   const where = { where: { id: owner.id }, select: { id: true } } as const;
-  const row =
-    owner.kind === 'project'
-      ? await prisma.project.findUnique(where)
-      : await prisma.user.findUnique(where);
-  return row !== null;
+  switch (owner.kind) {
+    case 'project':
+      return (await prisma.project.findUnique(where)) !== null;
+    case 'user':
+      return (await prisma.user.findUnique(where)) !== null;
+    case 'essayJob':
+      return (await prisma.essayJob.findUnique(where)) !== null;
+    default:
+      // A kind this build does not know (written by a newer one): asking
+      // another table would find no row and delete a live owner's files.
+      return true;
+  }
 }
 
 export interface SweepResult {

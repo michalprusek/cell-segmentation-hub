@@ -27,6 +27,7 @@ import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { logger } from '../../utils/logger';
+import { sweepPendingCleanups } from '../accountFiles';
 
 // The global test setup replaces `fs/promises` with a mock; this suite is
 // about what is really left on disk.
@@ -594,13 +595,17 @@ describe('deleteJob', () => {
   const matches = (r: Row, w: Where) =>
     r.id === w.id && r.userId === w.userId && (!w.status || w.status.in.includes(r.status));
 
-  // No suite before this one gives these three an implementation; the ones
-  // after it must not inherit the table's.
+  // No suite before this one gives these an implementation; the ones after
+  // it must not inherit the table's.
   afterEach(() => {
     prisma.essayJob.updateMany.mockReset();
     prisma.essayJob.deleteMany.mockReset();
     prisma.essayJob.delete.mockReset();
+    prisma.essayJob.findUnique.mockReset();
   });
+  // The journal entry a delete writes before the row goes (accountFiles).
+  const manifestOf = (id: string) =>
+    join(ROOT, '.pending-cleanup', `essayJob-${id}.json`);
 
   beforeEach(() => {
     table = [];
@@ -616,6 +621,11 @@ describe('deleteJob', () => {
       const r = table.find((x) => matches(x, where));
       return r ? { ...r } : null;
     });
+    // What the clean-up sweep asks: does the row still exist?
+    prisma.essayJob.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) =>
+        table.find((x) => x.id === where.id) ?? null
+    );
     prisma.essayJob.updateMany.mockImplementation(
       async ({ where, data }: { where: Where; data: Partial<Row> }) => {
         const hit = table.filter((r) => matches(r, where));
@@ -671,6 +681,95 @@ describe('deleteJob', () => {
     expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
     expect(existsSync(join(dir, 'output'))).toBe(true);
     expect(existsSync(zip)).toBe(true);
+    // The rerun owns the folder now: the delete withdrew its journal entry,
+    // and a sweep long after leaves every file of the rerun alone.
+    expect(existsSync(manifestOf(id))).toBe(false);
+    await sweepPendingCleanups(ROOT, Date.now() + 2 * 60 * 60 * 1000);
+    expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+    expect(existsSync(zip)).toBe(true);
+  });
+
+  // A finished run with its folder and its zip, as the delete finds it.
+  async function finishedWithZip(id: string) {
+    const dir = await makeJob(id, { results: true, marker: true });
+    await writeFile(join(dir, 'status.json'), '{"state":"completed"}');
+    const zip = join(ROOT, 'essays-results', `${id}.zip`);
+    await mkdir(dirname(zip), { recursive: true });
+    await writeFile(zip, 'zip');
+    table = [{ ...row(id), status: 'completed', resultZipKey: `essays-results/${id}.zip` }];
+    return { dir, zip };
+  }
+
+  it('a delete stopped after the row went is finished by the clean-up sweep', async () => {
+    // The row delete commits and the process dies (or its connection drops)
+    // before the files go. A retry answers 404 and the retention sweep walks
+    // rows only, so without the journal entry nothing ever removed them.
+    const id = 'pc1';
+    const { dir, zip } = await finishedWithZip(id);
+    const service = mod.EssaysService.getInstance();
+    const del = prisma.essayJob.deleteMany.getMockImplementation()!;
+    prisma.essayJob.deleteMany.mockImplementationOnce(async (a: { where: Where }) => {
+      await del(a);
+      throw Object.assign(new Error('Server has closed the connection.'), {
+        code: 'P1017',
+      });
+    });
+    await expect(service.deleteJob('u1', id)).rejects.toThrow('closed');
+    expect(table).toEqual([]);
+    expect([existsSync(dir), existsSync(zip)]).toEqual([true, true]);
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: false, reason: 'not_found' });
+
+    await sweepPendingCleanups(ROOT);
+    expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('a folder that would not go is logged and removed by the next sweep', async () => {
+    const id = 'pc2';
+    const { dir, zip } = await finishedWithZip(id);
+    const fsp = (await import('fs')).promises;
+    const realRm = fsp.rm.bind(fsp);
+    const rmSpy = vi.spyOn(fsp, 'rm').mockImplementation(async (p, o) => {
+      if (String(p) === dir) {
+        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      }
+      return realRm(p, o);
+    });
+    try {
+      expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+        ok: true,
+      });
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect([existsSync(dir), existsSync(zip)]).toEqual([true, false]);
+    expect(logger.error).toHaveBeenCalled();
+    expect(existsSync(manifestOf(id))).toBe(true);
+
+    await sweepPendingCleanups(ROOT);
+    expect([existsSync(dir), existsSync(manifestOf(id))]).toEqual([false, false]);
+  });
+
+  it('a row delete that failed leaves every file while the row exists', async () => {
+    // Nothing was committed: the run is still the user's, so the sweep keeps
+    // its hands off and, an hour on, drops the entry instead.
+    const id = 'pc3';
+    const { dir, zip } = await finishedWithZip(id);
+    prisma.essayJob.deleteMany.mockRejectedValueOnce(new Error('deadlock detected'));
+    await expect(mod.EssaysService.getInstance().deleteJob('u1', id)).rejects.toThrow(
+      'deadlock'
+    );
+    await sweepPendingCleanups(ROOT);
+    expect([existsSync(dir), existsSync(zip)]).toEqual([true, true]);
+    await sweepPendingCleanups(ROOT, Date.now() + 2 * 60 * 60 * 1000);
+    expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   it('a delete that another delete beat answers not found and leaves the disk to it', async () => {

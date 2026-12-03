@@ -5,6 +5,12 @@ import { randomUUID } from 'crypto';
 import type { Express } from 'express-serve-static-core';
 import type { EssayJob } from '@prisma/client';
 import { prisma } from '../db';
+import {
+  type UserFiles,
+  completeCleanup,
+  discardPendingCleanup,
+  recordPendingCleanup,
+} from './accountFiles';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import {
@@ -1052,6 +1058,16 @@ export class EssaysService {
    * then removed the row and the folder the worker went on to write into.
    * Once the row is gone no rerun can claim the folder, so the disk is safe to
    * clear.
+   *
+   * The files are written down before the row goes, in the pending clean-up
+   * journal project and account deletion use (accountFiles). Once the row is
+   * gone nothing else records them: a process stopped between the delete and
+   * the rm calls, or a file that would not go, left them on disk for good, a
+   * retry answered 404, and the retention sweep walks rows only. The journal's
+   * sweeper, every 10 minutes, finishes such a clean-up, and acts only once the
+   * row is gone, so a delete whose row survived (a rerun claimed it, or the
+   * delete itself failed) never costs the run its files. A delete that throws
+   * keeps its entry for the same reason: the throw may come after the commit.
    */
   async deleteJob(
     userId: string,
@@ -1061,6 +1077,29 @@ export class EssaysService {
     if (!job) {
       return { ok: false, reason: 'not_found' };
     }
+    // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
+    // user deleting the run is what removes them. Addressed from the row, for
+    // the reason spelled out in rerunJob. The result zip goes too (dismiss =
+    // delete the deliverable), by the job id as well as by the key: a rerun
+    // clears the key before it runs, and one that then fails leaves the
+    // earlier zip with nothing pointing at it, which storage GC never enters.
+    // deleteUserFiles refuses any key that resolves outside the uploads volume.
+    const files: UserFiles = {
+      fileKeys: [
+        ...new Set([job.resultZipKey, essayResultZipKey(job.id)]),
+      ].filter((k): k is string => !!k),
+      dirKeys: [
+        path.relative(
+          path.resolve(this.uploadDir),
+          this.jobDir(job.userId, job.id)
+        ),
+      ],
+    };
+    const manifest = await recordPendingCleanup(
+      { kind: 'essayJob', id: job.id },
+      files,
+      this.uploadDir
+    );
     const cas = await prisma.essayJob.deleteMany({
       where: {
         id: job.id,
@@ -1073,24 +1112,20 @@ export class EssaysService {
       const now = await prisma.essayJob.findFirst({
         where: { id: jobId, userId },
       });
+      if (now) {
+        // A rerun owns the row and its folder. When another delete won, the
+        // entry is that delete's too (one per job) and stays for it.
+        await discardPendingCleanup(manifest);
+      }
       return { ok: false, reason: now ? 'in_flight' : 'not_found' };
     }
-    // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
-    // user deleting the run is what removes them. Addressed from the row, for
-    // the reason spelled out in rerunJob.
-    await fs
-      .rm(this.jobDir(job.userId, job.id), { recursive: true, force: true })
-      .catch(() => {});
-    // Remove the persisted result zip (dismiss = delete the deliverable too).
-    // By the job id as well as by the key: a rerun clears the key before it
-    // runs, and one that then fails leaves the earlier zip with nothing
-    // pointing at it, which storage GC never enters.
-    const base = path.resolve(this.uploadDir);
-    for (const key of new Set([job.resultZipKey, essayResultZipKey(job.id)])) {
-      const zp = key ? path.resolve(base, key) : '';
-      if (zp.startsWith(base + path.sep)) {
-        await fs.rm(zp, { force: true }).catch(() => {});
-      }
+    // Logs each file that would not go and keeps the entry for the sweeper.
+    const removed = await completeCleanup(manifest, files, this.uploadDir);
+    if (removed.failed > 0) {
+      logger.warn(
+        `essays job ${job.id} deleted; ${removed.failed} of its paths could not be removed yet, the clean-up sweep retries them`,
+        CTX
+      );
     }
     return { ok: true };
   }

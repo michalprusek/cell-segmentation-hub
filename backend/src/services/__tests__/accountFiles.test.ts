@@ -14,7 +14,7 @@ vi.mock('../../db', () => ({
     image: { findMany: vi.fn() },
     project: { findMany: vi.fn(), findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
-    essayJob: { findMany: vi.fn() },
+    essayJob: { findMany: vi.fn(), findUnique: vi.fn() },
     apiJob: { findMany: vi.fn() },
     segmenterDataset: { findMany: vi.fn() },
   },
@@ -390,6 +390,49 @@ describe('pending clean-ups survive a restart', () => {
       expect.objectContaining({ where: { id: OWNER } })
     );
     expect(prisma.project.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('looks an essay job up in its own table', async () => {
+    const job = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const files = {
+      fileKeys: [`essays-results/${job}.zip`],
+      dirKeys: [`essays/${OWNER}/${job}`],
+    };
+    const zip = await write(files.fileKeys[0]);
+    const input = await write(`essays/${OWNER}/${job}/input/a.nd2`);
+    await recordPendingCleanup({ kind: 'essayJob', id: job }, files, root);
+    // The run's row is still there (a rerun claimed it): nothing is touched.
+    vi.mocked(prisma.essayJob.findUnique).mockResolvedValue({ id: job } as never);
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 0, kept: 1, discarded: 0 });
+    expect([await exists(zip), await exists(input)]).toEqual([true, true]);
+
+    vi.mocked(prisma.essayJob.findUnique).mockResolvedValue(null as never);
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 1, kept: 0, discarded: 0 });
+    expect([await exists(zip), await exists(input)]).toEqual([false, false]);
+    expect(prisma.essayJob.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: job } })
+    );
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(prisma.project.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('keeps a list whose owner kind it does not know', async () => {
+    // Written by a newer build: no table here can say its owner is gone.
+    const mine = await write(`${OWNER}/${OWN_PROJECT}/originals/a.png`);
+    const list = await write('.pending-cleanup/later-x.json');
+    await fs.writeFile(
+      list,
+      JSON.stringify({
+        owner: { kind: 'later', id: OWNER },
+        createdAt: new Date().toISOString(),
+        files: FILES,
+      })
+    );
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null as never);
+    vi.mocked(prisma.project.findUnique).mockResolvedValue(null as never);
+
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 0, kept: 1, discarded: 0 });
+    expect(await exists(mine)).toBe(true);
   });
 
   it('keeps the list when a file could not be removed, so the next sweep tries again', async () => {
