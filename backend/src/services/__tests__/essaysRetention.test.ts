@@ -89,6 +89,9 @@ let mod: Mod;
 let svc: Internals;
 
 const jobDir = (id: string) => join(ROOT, 'essays', 'u1', id);
+// The per-job locks a rerun and the sweep share; empty once nobody holds one.
+const inputLocks = () =>
+  (svc as never as { inputLocks: Map<string, unknown> }).inputLocks;
 const inputOf = (id: string) => join(jobDir(id), 'input');
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -1138,5 +1141,144 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
       undefined,
       'EssaysService'
     );
+    // The throw released the job's input lock.
+    expect(inputLocks().size).toBe(0);
+  });
+});
+
+describe('the sweep and a rerun never act on one input together', () => {
+  // The essay_jobs table: findMany, findFirst and updateMany evaluate their
+  // where clauses against it, an update moves updatedAt as Postgres's
+  // @updatedAt does, and every call answers on a later turn of the event
+  // loop, as a query does.
+  interface Row {
+    id: string;
+    userId: string;
+    status: string;
+    updatedAt: Date;
+    completedAt: Date | null;
+    resultZipKey: string | null;
+    [k: string]: unknown;
+  }
+  let table: Row[] = [];
+  type Where = {
+    id?: string;
+    userId?: string;
+    status?: string | { in: string[] };
+    updatedAt?: Date;
+  };
+  const matches = (r: Row, w: Where) =>
+    (w.id === undefined || r.id === w.id) &&
+    (w.userId === undefined || r.userId === w.userId) &&
+    (w.status === undefined ||
+      (typeof w.status === 'string' ? r.status === w.status : w.status.in.includes(r.status))) &&
+    (w.updatedAt === undefined || r.updatedAt.getTime() === w.updatedAt.getTime());
+  const later = () => new Promise((r) => setImmediate(r));
+  const TIRF_640 = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+  const SWEPT_AT = new Date('2026-12-02T00:00:00Z');
+
+  afterEach(() => {
+    prisma.essayJob.updateMany.mockReset();
+    prisma.essayJob.findFirst.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    table = [];
+    prisma.essayJob.findMany.mockImplementation(async (a: { where: Where; take?: number; skip?: number; cursor?: { id: string } }) => {
+      await later();
+      const sorted = table.filter((r) => matches(r, a.where)).sort((x, y) => (x.id < y.id ? -1 : 1));
+      const start = a.cursor ? sorted.findIndex((r) => r.id === a.cursor!.id) + (a.skip ?? 0) : 0;
+      return sorted.slice(start, start + (a.take ?? sorted.length)).map((r) => ({ ...r }));
+    });
+    prisma.essayJob.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
+      await later();
+      const r = table.find((x) => matches(x, where));
+      return r ? { ...r } : null;
+    });
+    prisma.essayJob.updateMany.mockImplementation(
+      async ({ where, data }: { where: Where; data: Partial<Row> }) => {
+        await later();
+        const hit = table.filter((r) => matches(r, where));
+        hit.forEach((r) => Object.assign(r, { updatedAt: new Date() }, data));
+        return { count: hit.length };
+      }
+    );
+    http.post.mockResolvedValue({ data: {} });
+  });
+
+  // A finished run, past its retention, and its zip.
+  async function expired(id: string, status: Record<string, unknown>) {
+    const dir = await makeJob(id, { results: true });
+    await writeFile(join(dir, 'status.json'), JSON.stringify(status));
+    table = [
+      {
+        ...row(id),
+        status: 'completed',
+        updatedAt: new Date('2026-10-01T00:00:00Z'),
+        completedAt: new Date('2026-10-01T00:00:00Z'),
+        resultZipKey: `essays-results/${id}.zip`,
+      },
+    ];
+    return dir;
+  }
+
+  // Starts the rerun from inside one of the sweep's own steps and lets it run
+  // as far as it can before that step answers: the click that lands while the
+  // sweep is between its re-read and its rm.
+  function rerunDuring(step: 'keepsInput' | 'hasKeepMarker', id: string) {
+    const target = svc as never as Record<string, (...a: unknown[]) => Promise<boolean>>;
+    const original = target[step].bind(svc);
+    let rerun: Promise<unknown> | undefined;
+    vi.spyOn(target, step).mockImplementation(async (...args: unknown[]) => {
+      const answer = await original(...args);
+      if (!rerun) {
+        rerun = mod.EssaysService.getInstance().rerunJob('u1', id);
+        for (let i = 0; i < 500 && http.post.mock.calls.length === 0; i++) {
+          await later();
+        }
+      }
+      return answer;
+    });
+    return () => rerun;
+  }
+
+  it('a rerun clicked while the sweep removes an expired input is told the input is gone', async () => {
+    const id = 'lk1';
+    await expired(id, { state: 'completed', notices: [] });
+    const rerun = rerunDuring('keepsInput', id);
+
+    const swept = await svc.sweepExpiredInputs(SWEPT_AT);
+
+    expect(await rerun()).toEqual({ ok: false, reason: 'input_gone' });
+    expect(swept).toEqual({ removed: 1, kept: 0 });
+    expect(existsSync(inputOf(id))).toBe(false);
+    // Nothing was queued onto an input that is gone, and the zip of the run
+    // stays attached.
+    expect(http.post).not.toHaveBeenCalled();
+    expect(table[0]).toMatchObject({ status: 'completed', resultZipKey: `essays-results/${id}.zip` });
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it('a kept input whose only guard is status.json survives a rerun clicked during the sweep', async () => {
+    // The worker could not write KEEP_INPUT.json. The sweep found no marker,
+    // the rerun then took status.json away (after writing the marker from it),
+    // and the sweep, reading status.json next, found nothing left to keep.
+    const id = 'lk3';
+    await expired(id, { state: 'completed', notices: [TIRF_640], keepInput: false });
+    const rerun = rerunDuring('hasKeepMarker', id);
+
+    const swept = await svc.sweepExpiredInputs(SWEPT_AT);
+
+    expect(await rerun()).toEqual({ ok: true });
+    expect(swept).toEqual({ removed: 0, kept: 1 });
+    expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(table[0].status).toBe('queued');
+    expect(inputLocks().size).toBe(0);
   });
 });

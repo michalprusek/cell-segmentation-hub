@@ -509,6 +509,9 @@ export class EssaysService {
     { since: number; last: number; rowAt: number }
   >();
   private lastDiskWarnAt = 0;
+  // Per job: the tail of the chain of callers waiting for its input (see
+  // withInputLock). An entry lives only while someone holds or awaits it.
+  private inputLocks = new Map<string, Promise<void>>();
 
   private constructor() {
     this.http = axios.create({
@@ -572,6 +575,37 @@ export class EssaysService {
       assertSafeStorageSegment(userId, 'essays userId'),
       assertSafeStorageSegment(jobId, 'essays jobId')
     );
+  }
+
+  /**
+   * Run `fn` while no other caller holds this job's input: the retention
+   * sweep, from its re-read of the row to its rm of input/, and a rerun, from
+   * its check that input/ exists to its compare-and-set. Without it a rerun
+   * could pass between the sweep's re-read and its rm and be dispatched onto
+   * an input that was then removed. The backend is one process and both run
+   * in this one instance (as `zipping` already assumes), so an in-process
+   * lock is mutual exclusion; callers queue in arrival order.
+   */
+  private async withInputLock<T>(
+    jobId: string,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const prev = this.inputLocks.get(jobId) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => mine);
+    this.inputLocks.set(jobId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.inputLocks.get(jobId) === tail) {
+        this.inputLocks.delete(jobId);
+      }
+    }
   }
 
   /** Stage the uploaded files, create the job row, dispatch to the worker. */
@@ -699,7 +733,9 @@ export class EssaysService {
    * queued again, a reconcile tick that still found its 'completed' state
    * would finalize the new run before the worker started it, zipping an
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
-   * the finished status, so of two clicks only one dispatches. One case is
+   * the finished status, so of two clicks only one dispatches. From the input
+   * check to that compare-and-set the job's input lock is held, the one the
+   * retention sweep holds from its re-read to its rm (withInputLock). One case is
    * left: the second click's rm can remove the first click's fresh 'queued'
    * status.json; the worker's next write puts it back.
    *
@@ -738,35 +774,45 @@ export class EssaysService {
     const dir = this.jobDir(job.userId, job.id);
     const inputDir = path.join(dir, 'input');
     const outputDir = path.join(dir, 'output');
-    // Ask the disk, never infer from status: retention has a TTL and an operator
-    // can always delete a directory. Telling the user now beats a job that
-    // fails a minute later.
-    try {
-      await fs.access(inputDir);
-    } catch {
-      return { ok: false, reason: 'input_gone' };
-    }
+    // The claim, under the input's lock, so the retention sweep cannot remove
+    // input/ between the check below and the re-queue: if the sweep holds it,
+    // this waits and then finds the input gone; once the row is queued the
+    // sweep's own re-read leaves it alone.
+    const claim = await this.withInputLock(
+      job.id,
+      async (): Promise<'ok' | 'in_flight' | 'input_gone'> => {
+        // Ask the disk, never infer from status: retention has a TTL and an
+        // operator can always delete a directory. Telling the user now beats
+        // a job that fails a minute later.
+        try {
+          await fs.access(inputDir);
+        } catch {
+          return 'input_gone';
+        }
 
-    await this.keepStatusAsMarker(job.userId, job.id);
-    await fs.rm(path.join(dir, 'status.json'), { force: true });
-    const cas = await prisma.essayJob.updateMany({
-      where: {
-        id: job.id,
-        userId: job.userId,
-        status: { in: ['completed', 'failed'] },
-      },
-      data: {
-        status: 'queued',
-        progress: 0,
-        mtCount: 0,
-        error: null,
-        resultZipKey: null,
-        completedAt: null,
-      },
-    });
-    if (cas.count === 0) {
-      // Another rerun re-queued it between our read and this write.
-      return { ok: false, reason: 'in_flight' };
+        await this.keepStatusAsMarker(job.userId, job.id);
+        await fs.rm(path.join(dir, 'status.json'), { force: true });
+        const cas = await prisma.essayJob.updateMany({
+          where: {
+            id: job.id,
+            userId: job.userId,
+            status: { in: ['completed', 'failed'] },
+          },
+          data: {
+            status: 'queued',
+            progress: 0,
+            mtCount: 0,
+            error: null,
+            resultZipKey: null,
+            completedAt: null,
+          },
+        });
+        // 0: another rerun re-queued it between our read and this write.
+        return cas.count === 0 ? 'in_flight' : 'ok';
+      }
+    );
+    if (claim !== 'ok') {
+      return { ok: false, reason: claim };
     }
 
     // A previous run's raw output would otherwise be zipped together with the
@@ -1506,11 +1552,12 @@ export class EssaysService {
    *
    * The listing is a snapshot, so right before deleting, the row is read again
    * as it was listed (same status, same updatedAt), then keepsInput. A rerun
-   * started since the listing has changed the row and is left alone. A rerun
-   * that lands in the milliseconds between that re-read and the rm still
-   * loses its input: its worker fails visibly with "input directory not
-   * found", and nothing is deleted that had not expired. Closing that gap
-   * needs an atomic claim on the row, which needs a column.
+   * started since the listing has changed the row and is left alone. The
+   * re-read, keepsInput and the rm run under the job's input lock, which a
+   * rerun holds from its input check to its compare-and-set
+   * (withInputLock): a rerun clicked meanwhile waits and is told the input
+   * is gone, and a rerun that claimed the row first has changed it, so the
+   * re-read skips it. No column is needed: the backend is one process.
    */
   private async sweepExpiredInputs(
     now: Date = new Date()
@@ -1531,29 +1578,46 @@ export class EssaysService {
         if (!(await this.hasInput(row.userId, row.id))) {
           continue; // already gone
         }
-        const fresh = await prisma.essayJob.findFirst({
-          where: {
-            status: { in: FINISHED_STATES },
-            updatedAt: row.updatedAt,
-            id: row.id,
-          },
-          select: { id: true },
-        });
-        if (!fresh) {
-          continue;
-        }
-        if (await this.keepsInput(row.userId, row.id)) {
+        // From the re-read to the rm under the input's lock, the one a rerun
+        // takes for its claim: no rerun is dispatched onto an input removed
+        // here, and none removed that a rerun has just claimed.
+        const outcome = await this.withInputLock(
+          row.id,
+          async (): Promise<'skip' | 'kept' | 'removed'> => {
+            const fresh = await prisma.essayJob.findFirst({
+              where: {
+                status: { in: FINISHED_STATES },
+                updatedAt: row.updatedAt,
+                id: row.id,
+              },
+              select: { id: true },
+            });
+            if (!fresh) {
+              return 'skip';
+            }
+            if (await this.keepsInput(row.userId, row.id)) {
+              return 'kept';
+            }
+            const inputDir = path.join(
+              this.jobDir(row.userId, row.id),
+              'input'
+            );
+            try {
+              await fs.rm(inputDir, { recursive: true, force: true });
+            } catch (e) {
+              logger.warn(
+                `essays job ${row.id}: could not remove expired input: ${String(e)}`,
+                CTX
+              );
+              return 'skip';
+            }
+            return 'removed';
+          }
+        );
+        if (outcome === 'kept') {
           kept++;
-          continue;
         }
-        const inputDir = path.join(this.jobDir(row.userId, row.id), 'input');
-        try {
-          await fs.rm(inputDir, { recursive: true, force: true });
-        } catch (e) {
-          logger.warn(
-            `essays job ${row.id}: could not remove expired input: ${String(e)}`,
-            CTX
-          );
+        if (outcome !== 'removed') {
           continue;
         }
         removed++;
