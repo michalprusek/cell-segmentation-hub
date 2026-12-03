@@ -1749,6 +1749,7 @@ export default {
       modelSelection: 'Models',
       segmentationProcess: 'Segmentation',
       segmentationEditor: 'Editor',
+      kymographs: 'Kymograph editor',
       exportFeatures: 'Export',
       automatedEssays: 'Automated Essays',
       segmenter: 'Segmenter',
@@ -1932,6 +1933,8 @@ export default {
           'Add channel: attach another channel to selected frames afterwards, either one image stamped onto every frame or a video paired frame by frame.',
         tracking:
           'Cross-frame tracking runs automatically once every frame is finished, giving each filament a stable identity and colour. Before it runs, each frame segmented from the project page is decoded once more with the curves of its two neighbouring frames, so a filament is split the same way from frame to frame; a frame you have edited, or re-segmented in the editor, is left as it is.',
+        kymographs:
+          'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
       },
     },
 
@@ -2162,7 +2165,7 @@ export default {
         undoRedo:
           'Undo and redo over shape geometry and fields. History is per frame and resets when you change image.',
         saving:
-          'Saving is explicit: the Save button or Ctrl+S. Leaving through a breadcrumb with unsaved edits asks whether to save first.',
+          'Saving is explicit: the Save button or Ctrl+S. Leaving through a breadcrumb, the Kymographs button or Show kymograph with unsaved edits asks whether to save first.',
         zoomPan:
           'Zoom at the mouse pointer, pan with a drag, and fit the image with R or 0. Outlines, points and their highlight keep the same size on screen from 0.7× zoom up; further out, outlines get thinner so they do not cover a large image shown small. You can pan until any edge of the image reaches the centre of the view, at any zoom.',
         polygonManagement:
@@ -2209,15 +2212,105 @@ export default {
       },
       saveNote: 'There is no continuous autosave.',
       saveNoteText:
-        'Your work is saved only when you press Save or Ctrl+S, or choose “Save and leave” when a breadcrumb asks. Moving to another frame or image does not save — the current frame’s unsaved edits are discarded. If the frame changed on the server after you opened it (a tracking run finished, or someone else saved it), the save is refused and a reload is offered: saving over it could delete tracked microtubules on the other frames. On a video, deleting a tracked shape and saving removes it from every frame.',
+        'Your work is saved only when you press Save or Ctrl+S, or choose “Save and leave” when a breadcrumb, the Kymographs button or Show kymograph asks. Moving to another frame or image does not save — the current frame’s unsaved edits are discarded. If the frame changed on the server after you opened it (a tracking run finished, or someone else saved it), the save is refused and a reload is offered: saving over it could delete tracked microtubules on the other frames. On a video, deleting a tracked shape and saving removes it from every frame.',
       typeSpecific: 'What changes with the project type',
       typeSpecificList: {
         microtubules:
-          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagation to the following frames or to other images of the project, delete-track, and a kymograph view.',
+          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagation to the following frames or to other images of the project, delete-track, and a Kymographs button that opens the kymograph editor.',
         sperm:
           'Sperm: an instance panel where you pick the active cell and part before drawing, plus reassignment from the right-click menu.',
         disintegration:
           'Disintegrated spheroids: the dense core is drawn green. The outside-core fraction and the Disintegration Index are computed at export time.',
+      },
+    },
+
+    kymographs: {
+      title: 'Kymograph editor',
+      description:
+        'Every tracked microtubule (one trackId) has one kymograph: one row for every frame of the video, sampled along the microtubule. In the kymograph editor you correct what KymoButler detected, draw what it missed and save the result; the export then measures what you saved.',
+      opening: 'Opening it',
+      openingList: {
+        projectPage:
+          'From the project page: switch to Kymographs and click a card.',
+        videoEditor:
+          'From the video editor (video mode, microtubule project): the Kymographs button opens the selected microtubule when it is tracked, otherwise the first one. Video editor in the kymograph editor goes back to the frame of the row you last pointed at, otherwise to the microtubule’s first frame.',
+        contextMenu: 'Right-click a polyline and choose Show kymograph.',
+        untracked:
+          'A polyline without a track opens read-only: you can view its kymograph and its detection, but its trajectories cannot be saved. If it has a track by the time the editor opens, the editor opens that track instead.',
+      },
+      editing: 'Editing trajectories',
+      editingList: {
+        tools:
+          'Tools: V selects, D draws (click to add points, double-click or Enter to finish, Esc to cancel), S splits a trajectory where you click, M merges two trajectories.',
+        vertices:
+          'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
+        firstEdit:
+          'The first edit of a detected trajectory turns it into anchor points (Ramer–Douglas–Peucker, 0.5 column tolerance) and marks it edited (long dashes); a trajectory you draw is manual (short dashes); detected trajectories stay solid.',
+        rules:
+          'Along a trajectory every point is on a later frame than the one before it, points stay on the kymograph, and a trajectory keeps at least 2 points.',
+        splitMerge:
+          'Merge joins two trajectories at the points you click, in either order: the earlier one up to its point, then the later one from its point on, so no frame ever holds two points.',
+        redetect:
+          'Re-detect replaces every trajectory after a confirmation, as one step you can undo. Min. intensity in the editor applies only when you Re-detect.',
+        metrics:
+          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width.',
+      },
+      shortcutGroups: {
+        tools: 'Tools',
+        actions: 'Editing',
+        navigation: 'Navigation',
+      },
+      shortcutsList: {
+        select: 'Select',
+        draw: 'Draw a trajectory',
+        split: 'Split',
+        merge: 'Merge',
+        deleteTrajectory: 'Delete the selected trajectory',
+        undo: 'Undo',
+        redo: 'Redo',
+        save: 'Save',
+        finish: 'Finish drawing',
+        cancel: 'Cancel drawing or merging',
+        prevNext: 'Previous / next microtubule',
+      },
+      saving: 'Saving and sharing',
+      savingList: {
+        perChannel:
+          'Trajectories are saved per video, microtubule and channel.',
+        shared:
+          'A saved set belongs to the project: the owner and every collaborator who accepted the share see and edit the same set.',
+        inFlight:
+          'A save stores the state you saved. An edit or undo made while it runs stays unsaved, and a second save waits for the first.',
+        conflict:
+          'If someone else saved the same kymograph after you opened it, or the microtubule changed in the video, your save is refused and you are offered a reload; nothing is overwritten.',
+        unsaved:
+          'Switching microtubule, channel or page with unsaved edits asks first: Save and continue, Discard changes or Cancel; closing the tab asks too, also while a save has not reached the server yet.',
+        revert:
+          'Revert to automatic deletes the saved set; the kymograph goes back to automatic detection.',
+      },
+      reviewNote: 'When the segmentation changes',
+      reviewNoteText:
+        'Every tracking run gives every microtubule a new trackId, and a run can repeat itself later; each time, saved edits follow the microtubule whose polylines are identical in at least 90% of the frames. If its geometry changed on some frames (frames where it was absent count too), the set is marked Needs review, the changed frames are highlighted and the columns are rescaled when its length changed; Accept (or saving) confirms it. Without a match the edits move to Orphaned edits, where you attach them to a microtubule or delete them. While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed there too: they can be attached only once that has finished, and usually find their microtubule again by themselves. Edits listed under Orphaned edits are never exported.',
+      projectPage: 'Kymographs on the project page',
+      projectPageText:
+        'Microtubule projects with at least one tracked video show a Frames / Kymographs switch. The choice is kept in the address and remembered per project in this browser. Each video has a section with its frame, microtubule, edited and needs-review counts and one card per microtubule, 30 at a time (Show more adds the next 30); the channel is chosen once for the whole project. Thumbnails are rendered in the background the first time they are needed and appear without a reload; saved trajectories are drawn on them.',
+      export: 'Export',
+      exportList: {
+        allTracks:
+          'The export includes every tracked microtubule, up to 300 per video (untracked videos: the polylines of the first frame that has any, up to 60).',
+        savedSets:
+          'A saved set (also one that needs review) is exported as saved; the 0.01 µm/s velocity cut-off and the intensity floor apply only to automatic detection. Orphaned edits are not exported, and neither are edits whose microtubule is not in the current segmentation (a video that is being segmented or tracked again).',
+        retrack:
+          'If a video is re-tracked while the export runs, the microtubules that changed identity are missing from it, saved edits included: export again.',
+        measurement:
+          'The export measures every trajectory, saved or detected, at intensity width 5 with the dialog’s line width and reduction; the editor’s table uses the editor’s settings.',
+        setChannels:
+          'A channel exported only because a set was saved on it lists only the microtubules that have a set there.',
+        columns:
+          'New columns: trackId, source (auto, edited, manual) and set_status (auto, saved, needs_review); start_frame and end_frame are real frame numbers counted from 0.',
+        frameSelection:
+          'For tracked videos a frame selection only decides which videos are exported; their kymographs always use every frame. Intensity profiles keep the selection.',
+        snr: 'SNR is now read along each trajectory at its own sub-pixel column, for detected and saved trajectories alike, so it is not comparable with exports made before this change.',
       },
     },
 

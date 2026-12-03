@@ -1765,6 +1765,7 @@ export default {
       modelSelection: 'Modelle',
       segmentationProcess: 'Segmentierung',
       segmentationEditor: 'Editor',
+      kymographs: 'Kymograph-Editor',
       exportFeatures: 'Export',
       automatedEssays: 'Automatisierte Assays',
       segmenter: 'Segmenter',
@@ -1950,6 +1951,8 @@ export default {
           'Kanal hinzufügen: hängt nachträglich einen weiteren Kanal an ausgewählte Einzelbilder an — entweder ein Bild auf alle geprägt oder ein Video Bild für Bild zugeordnet.',
         tracking:
           'Bildübergreifendes Tracking läuft automatisch, sobald alle Einzelbilder fertig sind, und gibt jedem Filament eine stabile Identität und Farbe. Vorher wird jedes von der Projektseite aus segmentierte Einzelbild noch einmal mit den Kurven seiner beiden Nachbarbilder dekodiert, damit ein Filament von Bild zu Bild gleich geteilt wird; ein Einzelbild, das Sie bearbeitet oder im Editor neu segmentiert haben, bleibt, wie es ist.',
+        kymographs:
+          'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
       },
     },
 
@@ -2182,7 +2185,7 @@ export default {
         undoRedo:
           'Rückgängig und Wiederholen für Geometrie und Eigenschaften. Die Historie gilt je Einzelbild und wird beim Bildwechsel zurückgesetzt.',
         saving:
-          'Gespeichert wird ausdrücklich: mit der Schaltfläche Speichern oder Strg+S. Wer den Editor mit ungespeicherten Änderungen über die Brotkrümelnavigation verlässt, wird gefragt, ob zuerst gespeichert werden soll.',
+          'Gespeichert wird ausdrücklich: mit der Schaltfläche Speichern oder Strg+S. Wer den Editor mit ungespeicherten Änderungen über die Brotkrümelnavigation, die Schaltfläche Kymographen oder Kymograph anzeigen verlässt, wird gefragt, ob zuerst gespeichert werden soll.',
         zoomPan:
           'Zoom am Mauszeiger, Verschieben per Ziehen und Einpassen mit R oder 0. Konturen, Punkte und ihre Hervorhebung behalten ab Zoom 0,7× dieselbe Größe auf dem Bildschirm; weiter herausgezoomt werden die Konturen dünner, damit sie ein verkleinert dargestelltes großes Bild nicht verdecken. Bei jedem Zoom lässt sich das Bild verschieben, bis jeder seiner Ränder die Mitte der Ansicht erreicht.',
         polygonManagement:
@@ -2229,15 +2232,106 @@ export default {
       },
       saveNote: 'Es gibt kein fortlaufendes automatisches Speichern.',
       saveNoteText:
-        'Ihre Arbeit wird nur gespeichert, wenn Sie Speichern oder Strg+S drücken oder „Speichern und verlassen“ wählen, wenn die Brotkrümelnavigation nachfragt. Der Wechsel zu einem anderen Bild oder Frame speichert nicht — ungespeicherte Änderungen am aktuellen Bild werden verworfen. Wurde das Bild nach dem Öffnen auf dem Server geändert (ein Tracking-Lauf wurde abgeschlossen oder jemand anderes hat gespeichert), wird das Speichern abgelehnt und ein Neuladen angeboten: Überschreiben könnte getrackte Mikrotubuli auf den anderen Bildern löschen. In einem Video entfernt das Löschen einer getrackten Form und Speichern sie aus allen Bildern.',
+        'Ihre Arbeit wird nur gespeichert, wenn Sie Speichern oder Strg+S drücken oder „Speichern und verlassen“ wählen, wenn die Brotkrümelnavigation, die Schaltfläche Kymographen oder Kymograph anzeigen nachfragt. Der Wechsel zu einem anderen Bild oder Frame speichert nicht — ungespeicherte Änderungen am aktuellen Bild werden verworfen. Wurde das Bild nach dem Öffnen auf dem Server geändert (ein Tracking-Lauf wurde abgeschlossen oder jemand anderes hat gespeichert), wird das Speichern abgelehnt und ein Neuladen angeboten: Überschreiben könnte getrackte Mikrotubuli auf den anderen Bildern löschen. In einem Video entfernt das Löschen einer getrackten Form und Speichern sie aus allen Bildern.',
       typeSpecific: 'Was sich je nach Projekttyp ändert',
       typeSpecificList: {
         microtubules:
-          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Übertragen in die folgenden Frames oder auf andere Bilder des Projekts, Löschen eines Tracks sowie eine Kymograf-Ansicht.',
+          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Übertragen in die folgenden Frames oder auf andere Bilder des Projekts, Löschen eines Tracks sowie eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
         sperm:
           'Spermien: ein Instanz-Panel, in dem Sie vor dem Zeichnen aktive Zelle und Teil wählen, sowie Neuzuordnung über das Kontextmenü.',
         disintegration:
           'Zerfallende Sphäroide: Der dichte Kern wird grün gezeichnet. Der Anteil außerhalb des Kerns und der Zerfallsindex werden erst beim Export berechnet.',
+      },
+    },
+
+    kymographs: {
+      title: 'Kymograph-Editor',
+      description:
+        'Jeder verfolgte Mikrotubulus (eine trackId) hat einen Kymographen: eine Zeile für jeden Frame des Videos, entlang des Mikrotubulus abgetastet. Im Kymograph-Editor korrigieren Sie, was KymoButler erkannt hat, zeichnen, was es übersehen hat, und speichern das Ergebnis; der Export misst dann, was Sie gespeichert haben.',
+      opening: 'So öffnen Sie ihn',
+      openingList: {
+        projectPage:
+          'Von der Projektseite: auf Kymographen umschalten und eine Karte anklicken.',
+        videoEditor:
+          'Aus dem Video-Editor (Videomodus, Mikrotubuli-Projekt): Die Schaltfläche Kymographen öffnet den ausgewählten Mikrotubulus, wenn er verfolgt ist, sonst den ersten. Video-Editor im Kymograph-Editor führt zurück zum Frame der Zeile, auf die Sie zuletzt gezeigt haben, sonst zum ersten Frame des Mikrotubulus.',
+        contextMenu:
+          'Klicken Sie mit der rechten Maustaste auf eine Polylinie und wählen Sie Kymograph anzeigen.',
+        untracked:
+          'Eine Polylinie ohne Track öffnet sich schreibgeschützt: Sie sehen ihren Kymographen und ihre Erkennung, ihre Trajektorien lassen sich aber nicht speichern. Hat sie beim Öffnen des Editors schon einen Track, öffnet der Editor stattdessen diesen Track.',
+      },
+      editing: 'Trajektorien bearbeiten',
+      editingList: {
+        tools:
+          'Werkzeuge: V wählt aus, D zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab), S teilt eine Trajektorie an der angeklickten Stelle, M verbindet zwei Trajektorien.',
+        vertices:
+          'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
+        firstEdit:
+          'Die erste Bearbeitung einer erkannten Trajektorie wandelt sie in Ankerpunkte um (Ramer–Douglas–Peucker, Toleranz 0,5 Spalten) und markiert sie als bearbeitet (lange Striche); eine von Ihnen gezeichnete Trajektorie ist manuell (kurze Striche); erkannte Trajektorien bleiben durchgezogen.',
+        rules:
+          'Entlang einer Trajektorie liegt jeder Punkt auf einem späteren Frame als der vorige, Punkte bleiben auf dem Kymographen, und eine Trajektorie behält mindestens 2 Punkte.',
+        splitMerge:
+          'Verbinden fügt zwei Trajektorien an den angeklickten Punkten zusammen, in beliebiger Reihenfolge: die frühere bis zu ihrem Punkt, dann die spätere ab ihrem Punkt, sodass kein Frame je zwei Punkte trägt.',
+        redetect:
+          'Neu erkennen ersetzt nach einer Bestätigung alle Trajektorien, als ein Schritt, den Sie rückgängig machen können. Min. Intensität im Editor gilt nur für Neu erkennen.',
+        metrics:
+          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors.',
+      },
+      shortcutGroups: {
+        tools: 'Werkzeuge',
+        actions: 'Bearbeiten',
+        navigation: 'Navigation',
+      },
+      shortcutsList: {
+        select: 'Auswählen',
+        draw: 'Trajektorie zeichnen',
+        split: 'Teilen',
+        merge: 'Verbinden',
+        deleteTrajectory: 'Ausgewählte Trajektorie löschen',
+        undo: 'Rückgängig',
+        redo: 'Wiederholen',
+        save: 'Speichern',
+        finish: 'Zeichnen beenden',
+        cancel: 'Zeichnen oder Verbinden abbrechen',
+        prevNext: 'Vorheriger / nächster Mikrotubulus',
+      },
+      saving: 'Speichern und Teilen',
+      savingList: {
+        perChannel:
+          'Trajektorien werden pro Video, Mikrotubulus und Kanal gespeichert.',
+        shared:
+          'Ein gespeicherter Satz gehört zum Projekt: Der Eigentümer und alle, die die Freigabe angenommen haben, sehen und bearbeiten denselben Satz.',
+        inFlight:
+          'Speichern speichert den Stand, den Sie gespeichert haben. Eine Änderung oder ein Rückgängig während des Speicherns bleibt ungespeichert, und ein zweites Speichern wartet auf das erste.',
+        conflict:
+          'Hat jemand anderes denselben Kymographen nach Ihrem Öffnen gespeichert oder hat sich der Mikrotubulus im Video geändert, wird Ihr Speichern abgelehnt und ein Neuladen angeboten; nichts wird überschrieben.',
+        unsaved:
+          'Ein Wechsel von Mikrotubulus, Kanal oder Seite mit ungespeicherten Änderungen fragt zuerst: Speichern und fortfahren, Änderungen verwerfen oder Abbrechen; auch das Schließen des Tabs fragt nach, auch solange ein Speichern den Server noch nicht erreicht hat.',
+        revert:
+          'Auf automatisch zurücksetzen löscht den gespeicherten Satz; der Kymograph kehrt zur automatischen Erkennung zurück.',
+      },
+      reviewNote: 'Wenn sich die Segmentierung ändert',
+      reviewNoteText:
+        'Jeder Tracking-Lauf gibt jedem Mikrotubulus eine neue trackId, und ein Lauf kann sich später wiederholen; jedes Mal folgen gespeicherte Bearbeitungen dem Mikrotubulus, dessen Polylinien in mindestens 90 % der Frames identisch sind. Hat sich seine Geometrie auf einigen Frames geändert (Frames, auf denen er fehlte, zählen mit), wird der Satz als Zu prüfen markiert, die geänderten Frames werden hervorgehoben und die Spalten neu skaliert, wenn sich seine Länge geändert hat; Übernehmen (oder Speichern) bestätigt das. Ohne Treffer wandern die Bearbeitungen in die Liste Verwaiste Bearbeitungen, wo Sie sie einem Mikrotubulus anhängen oder löschen. Während das Video segmentiert oder verfolgt wird, stehen dort auch Bearbeitungen, deren Mikrotubulus vorübergehend fehlt: Anhängen lassen sie sich erst, wenn das abgeschlossen ist, und meist finden sie ihren Mikrotubulus von selbst wieder. Bearbeitungen in der Liste Verwaiste Bearbeitungen werden nie exportiert.',
+      projectPage: 'Kymographen auf der Projektseite',
+      projectPageText:
+        'Mikrotubuli-Projekte mit mindestens einem verfolgten Video zeigen einen Umschalter Frames / Kymographen. Die Wahl steht in der Adresse und wird pro Projekt in diesem Browser gemerkt. Jedes Video hat einen Abschnitt mit der Zahl seiner Frames, Mikrotubuli, bearbeiteten und zu prüfenden Mikrotubuli und einer Karte je Mikrotubulus, 30 auf einmal (Mehr anzeigen fügt die nächsten 30 hinzu); der Kanal wird einmal für das ganze Projekt gewählt. Vorschaubilder werden im Hintergrund gerendert, wenn sie zum ersten Mal gebraucht werden, und erscheinen ohne Neuladen; gespeicherte Trajektorien sind darauf eingezeichnet.',
+      export: 'Export',
+      exportList: {
+        allTracks:
+          'Der Export enthält jeden verfolgten Mikrotubulus, bis zu 300 pro Video (nicht verfolgte Videos: die Polylinien des ersten Frames, der welche hat, bis zu 60).',
+        savedSets:
+          'Ein gespeicherter Satz (auch einer, der zu prüfen ist) wird so exportiert, wie er gespeichert ist; die Geschwindigkeitsschwelle von 0,01 µm/s und die Mindestintensität gelten nur für die automatische Erkennung. Verwaiste Bearbeitungen werden nicht exportiert, ebenso wenig Bearbeitungen, deren Mikrotubulus nicht in der aktuellen Segmentierung ist (ein Video, das gerade erneut segmentiert oder verfolgt wird).',
+        retrack:
+          'Wird ein Video während des Exports neu verfolgt, fehlen darin die Mikrotubuli, die ihre Identität geändert haben, gespeicherte Bearbeitungen eingeschlossen: Exportieren Sie erneut.',
+        measurement:
+          'Der Export misst jede Trajektorie, gespeichert oder erkannt, mit Intensitätsbreite 5 und mit Linienbreite und Reduktion aus dem Dialog; die Tabelle im Editor verwendet die Einstellungen des Editors.',
+        setChannels:
+          'Ein Kanal, der nur exportiert wird, weil auf ihm ein Satz gespeichert wurde, listet nur die Mikrotubuli, die dort einen Satz haben.',
+        columns:
+          'Neue Spalten: trackId, source (auto, edited, manual) und set_status (auto, saved, needs_review); start_frame und end_frame sind echte Frame-Nummern ab 0.',
+        frameSelection:
+          'Bei verfolgten Videos entscheidet eine Frame-Auswahl nur, welche Videos exportiert werden; ihre Kymographen verwenden immer alle Frames. Intensitätsprofile behalten die Auswahl.',
+        snr: 'Das SNR wird jetzt entlang jeder Trajektorie in ihrer eigenen Subpixel-Spalte gelesen, für erkannte und gespeicherte Trajektorien gleichermaßen, und ist daher nicht mit Exporten von vor dieser Änderung vergleichbar.',
       },
     },
 

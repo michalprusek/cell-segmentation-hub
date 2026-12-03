@@ -19,6 +19,12 @@ const SUBTREES = [
   'kymographProject',
   'export.mtKymographs.trackedSelectionNotice',
   'export.mtKymographs.minIntensityHelp',
+  'docs.kymographs',
+  'docs.nav.kymographs',
+  'docs.videosChannels.mtExtrasList.kymographs',
+  'docs.segmentationEditor.typeSpecificList.microtubules',
+  'docs.segmentationEditor.features.saving',
+  'docs.segmentationEditor.saveNoteText',
 ];
 
 const at = (tree: unknown, path: string): unknown =>
