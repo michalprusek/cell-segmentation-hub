@@ -1,9 +1,13 @@
+import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { prisma } from '../db';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
-import { assertSafeStorageSegment } from '../utils/storagePath';
+import {
+  assertSafeStorageSegment,
+  essayResultZipKey,
+} from '../utils/storagePath';
 
 /**
  * The files that belong to one account or one project, for deleting them
@@ -116,7 +120,7 @@ export async function collectUserFiles(userId: string): Promise<UserFiles> {
     prisma.project.findMany({ where: { userId }, select: { id: true } }),
     prisma.essayJob.findMany({
       where: { userId },
-      select: { resultZipKey: true },
+      select: { id: true, resultZipKey: true },
     }),
     prisma.apiJob.findMany({ where: { userId }, select: { id: true } }),
     // Segmenter datasets cascade from the user row; their files do not.
@@ -129,6 +133,9 @@ export async function collectUserFiles(userId: string): Promise<UserFiles> {
     if (job.resultZipKey) {
       fileKeys.add(job.resultZipKey);
     }
+    // By the id too: a rerun that failed detached its earlier zip from the
+    // row, and the file stays where every run of the job writes it.
+    fileKeys.add(essayResultZipKey(job.id));
   }
 
   const dirKeys = new Set<string>();
@@ -234,10 +241,12 @@ export async function deleteUserFiles(
 
 /**
  * Whose rows a pending clean-up is waiting on. The manifest is acted on only
- * once that row is GONE - see `sweepPendingCleanups`.
+ * once that row is GONE - see `sweepPendingCleanups`. `essayJob` is one
+ * Automated Essays run: its job folder and its result zip
+ * (`EssaysService.deleteJob`).
  */
 export interface CleanupOwner {
-  kind: 'project' | 'user';
+  kind: 'project' | 'user' | 'essayJob';
   id: string;
 }
 
@@ -248,10 +257,19 @@ interface CleanupManifest {
 }
 
 const PENDING_DIR = '.pending-cleanup';
+/** A list in place: the only name the sweeper reads. */
+const MANIFEST_SUFFIX = '.json';
+/**
+ * A list still being written (`recordPendingCleanup`). Never read: it may be
+ * incomplete, and a complete one is not yet a decision to delete anything.
+ */
+const TEMP_SUFFIX = '.tmp';
 /**
  * A manifest whose owner row still exists after this long was written by a
  * deletion that never happened (the process died between the two steps, or
- * the row delete failed and the discard did too). It is thrown away.
+ * the row delete failed and the discard did too). It is thrown away. So is a
+ * list still being written after this long: a write takes about a
+ * millisecond, so its process died before the rename.
  */
 const ABANDONED_AFTER_MS = 60 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
@@ -266,17 +284,35 @@ const pendingDir = (uploadDir: string): string =>
  * removing a 200-frame video's directory takes long enough for a deploy to
  * land in the middle of it. Without this, a restart between "rows deleted"
  * and "files removed" - or a file that could not be removed - leaves bytes on
- * disk that nothing will ever point at again.
+ * disk that nothing will ever point at again. Project deletion, account
+ * deletion and `EssaysService.deleteJob` all write their list here.
+ *
+ * THE LIST IS IN PLACE WHOLE OR NOT AT ALL. It is written to a temporary
+ * file of its own (`.<name>.<uuid>.tmp`, a name the sweeper never reads) and
+ * renamed over `<kind>-<id>.json`, the way `write-file-atomic` does it. A
+ * write straight to the final name left, on a full disk, a 0-byte or cut-off
+ * list that this returned null for and the sweeper then logged as unreadable
+ * every ten minutes, for good; two writers for one owner (two tabs deleting
+ * one project) could interleave into one list that was neither. Now a failed
+ * write removes its temporary file, and of two writers the later rename wins
+ * with its list whole. A process that dies between the write and the rename
+ * leaves a temporary file the sweeper removes after an hour. The data is
+ * flushed (fsync) before the rename, so a power cut cannot leave the renamed
+ * list empty either: measured 2026-12-03 on the uploads disk, 0.96 ms
+ * instead of 0.11 ms for a 2 KB list and 19 ms instead of 3 ms for 4 MB.
  *
  * @returns the manifest path, or null when it could not be written. That is
  * NOT a reason to refuse the deletion - a full disk is exactly when someone
  * needs to delete a project - so the caller carries on, best-effort.
+ * `EssaysService.deleteJob` carries on too, removing the run's files before
+ * its row instead (`deleteUnrecorded`).
  */
 export async function recordPendingCleanup(
   owner: CleanupOwner,
   files: UserFiles,
   uploadDir: string = config.UPLOAD_DIR
 ): Promise<string | null> {
+  let temp: string | null = null;
   try {
     const dir = pendingDir(uploadDir);
     await fs.mkdir(dir, { recursive: true });
@@ -285,10 +321,21 @@ export async function recordPendingCleanup(
       createdAt: new Date().toISOString(),
       files,
     };
-    const target = path.join(dir, `${owner.kind}-${manifest.owner.id}.json`);
-    await fs.writeFile(target, JSON.stringify(manifest), 'utf8');
+    const name = `${owner.kind}-${manifest.owner.id}${MANIFEST_SUFFIX}`;
+    const target = path.join(dir, name);
+    // One per writer: a shared name would let two writers interleave again.
+    temp = path.join(dir, `.${name}.${randomUUID()}${TEMP_SUFFIX}`);
+    await fs.writeFile(temp, JSON.stringify(manifest), {
+      encoding: 'utf8',
+      flag: 'wx',
+      flush: true,
+    });
+    await fs.rename(temp, target);
     return target;
   } catch (error) {
+    if (temp) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+    }
     logger.error(
       'Could not record a pending file clean-up; continuing without one',
       error as Error,
@@ -326,16 +373,27 @@ export async function completeCleanup(
 
 async function ownerStillExists(owner: CleanupOwner): Promise<boolean> {
   const where = { where: { id: owner.id }, select: { id: true } } as const;
-  const row =
-    owner.kind === 'project'
-      ? await prisma.project.findUnique(where)
-      : await prisma.user.findUnique(where);
-  return row !== null;
+  switch (owner.kind) {
+    case 'project':
+      return (await prisma.project.findUnique(where)) !== null;
+    case 'user':
+      return (await prisma.user.findUnique(where)) !== null;
+    case 'essayJob':
+      return (await prisma.essayJob.findUnique(where)) !== null;
+    default:
+      // A kind this build does not know (written by a newer one): asking
+      // another table would find no row and delete a live owner's files.
+      return true;
+  }
 }
 
 export interface SweepResult {
   completed: number;
   kept: number;
+  /**
+   * Thrown away with no file touched: a list whose owner is still there an
+   * hour on, or a list whose write stopped before its rename.
+   */
   discarded: number;
 }
 
@@ -347,6 +405,9 @@ export interface SweepResult {
  * between the two steps. Acting on it would delete a live project's images.
  * So: row gone -> remove the files; row present -> leave it, and after an
  * hour conclude the deletion never happened and throw the manifest away.
+ *
+ * A list still being written (`*.tmp`, see `recordPendingCleanup`) is never
+ * read; one older than an hour is removed and counted as discarded.
  */
 export async function sweepPendingCleanups(
   uploadDir: string = config.UPLOAD_DIR,
@@ -355,13 +416,27 @@ export async function sweepPendingCleanups(
   const result: SweepResult = { completed: 0, kept: 0, discarded: 0 };
   const dir = pendingDir(uploadDir);
 
-  let names: string[];
+  let entries: string[];
   try {
-    names = (await fs.readdir(dir)).filter(name => name.endsWith('.json'));
+    entries = await fs.readdir(dir);
   } catch {
     return result; // No directory: nothing has ever been pending.
   }
 
+  for (const name of entries.filter(n => n.endsWith(TEMP_SUFFIX))) {
+    const tempPath = path.join(dir, name);
+    try {
+      const { mtimeMs } = await fs.stat(tempPath);
+      if (now - mtimeMs > ABANDONED_AFTER_MS) {
+        await fs.rm(tempPath, { force: true });
+        result.discarded += 1;
+      }
+    } catch {
+      // Renamed into place since the listing: it is a list now, not ours.
+    }
+  }
+
+  const names = entries.filter(name => name.endsWith(MANIFEST_SUFFIX));
   for (const name of names) {
     const manifestPath = path.join(dir, name);
     try {

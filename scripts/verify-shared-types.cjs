@@ -79,12 +79,31 @@ const SHARED_CONSTS = [
     frontend: path.join(ROOT, 'src', 'lib', 'models', 'modelRegistry.ts'),
     backend: path.join(ROOT, 'backend', 'src', 'constants', 'modelRegistry.ts'),
   },
+  {
+    // The run notice codes. The backend drops a code it does not know and the
+    // card renders nothing for one, so a code added on one side only would
+    // vanish between the worker and the user. The Python copy (notices.py) is
+    // compared with both files by backend/essays/module/tests/test_notice_parity.py.
+    name: 'NOTICE_CODES',
+    frontend: path.join(ROOT, 'src', 'types', 'essays.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
+  },
+  {
+    // The upload refuses more files than this, and the page checks the same
+    // number before it starts sending, so the user is told before the upload
+    // rather than after it.
+    name: 'ESSAYS_MAX_FILES',
+    frontend: path.join(ROOT, 'src', 'types', 'essays.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
+  },
 ];
 
 /**
  * Extract the source range of a `const NAME = ...` block. Returns the
  * full text from `export const NAME` through the line containing the
- * matching closing `} as const;` (or `};` if no `as const`).
+ * matching closing `} as const;` (or `};` if no `as const`). A scalar
+ * (`export const N = 1152;`) has no bracket at all, so it ends at the
+ * first `;` met before any `{` or `[`.
  */
 function extractConstBlock(filePath, name) {
   const src = fs.readFileSync(filePath, 'utf8');
@@ -113,6 +132,9 @@ function extractConstBlock(filePath, name) {
       inString = true;
       stringQuote = ch;
       continue;
+    }
+    if (ch === ';' && !started) {
+      return src.slice(startIdx, i + 1);
     }
     if (ch === '{' || ch === '[') {
       depth++;

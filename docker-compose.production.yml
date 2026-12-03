@@ -79,6 +79,12 @@ services:
       - WS_PARALLEL_PROCESSING_ENABLED=true
       # Automated Essays worker (batch MT assay). Reached over the docker network.
       - ESSAYS_SERVICE_URL=${ESSAYS_SERVICE_URL:-http://essays:8000}
+      # Days an essays run's uploaded files are kept after every run, so it can
+      # be re-run without another upload. Never deleted while KEEP_INPUT.json
+      # (a recorded channel left unmeasured) exists; 0 keeps them until the run
+      # is deleted. Same default as the code, pinned by
+      # backend/essays/tests/test_retention_default.py.
+      - ESSAYS_INPUT_RETENTION_DAYS=${ESSAYS_INPUT_RETENTION_DAYS:-30}
       # Storage GC (services/maintenance/storageGc.ts): reconcile the upload
       # tree with the database every 6 h and delete orphans past their grace
       # period. `dry-run` plans and reports to logs/backend/storage-gc/ without

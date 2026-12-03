@@ -2156,24 +2156,33 @@ export default {
       },
       results: '您会得到什么',
       resultsList: {
-        csv: 'results.csv — 每根微管一行，包含长度、沿纤维的强度及其背景。若荧光通道是一段短时间序列，则每根微管每帧一行（tirf_frame 列）',
+        csv: 'results.csv — 主通道每根微管一行，包含长度、沿纤维的强度及其背景。若荧光通道是一段短时间序列，则每根微管每帧一行（tirf_frame 列）。第 34–36 列给出读取强度所用的通道、其溶液通道以及该通道的文件',
         failures:
           'failures.csv — 每一个未能处理的孔位或视野及其原因。即使为空也始终会生成',
         focus:
           'focus_qc.csv — 每个视野一行，给出分割通道与测量通道的离焦评分。results.csv 中每根纤维也带有同一判定',
         overlays:
-          '每个视野两张叠加图：一张用于核对分割与其输入是否吻合，另一张用于核对测量条带是否落在信号上',
+          '每个视野的叠加图：一张用于核对分割与其输入是否吻合，每个测量通道另有一张用于核对测量条带是否落在信号上',
         annotations: '每个视野一个 JSON 文件，包含追踪出的中心线及其长度',
+        perChannel:
+          'results_<KEY>.csv — 每个额外测量的通道各有一张表，例如 TIRF 640 对应 results_TIRF_640.csv，其行与 results.csv 相同且顺序一致。每个通道都沿同一批追踪出的纤维读取，并使用与自身波长相同的溶液通道；其离焦评分见 focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — 每个孔的每次记录一行：其文件、视野和帧数、所缺的通道，以及未被测量时的原因',
+        runSettings:
+          'run_settings.json — 决定本次运行的内容：每个通道的角色及由谁确定、哪张表对应哪个通道，以及卡片上显示的每条提示',
       },
       focusNote: '离焦标记仅供参考 — 不会丢弃任何数据。',
       focusNoteText:
         '它衡量画面中有多少面积被明显高于噪声的结构占据，因此密集覆盖的视野即使离焦也可能通过；它宁可保留数据，也不会贸然舍弃。其阈值是在单次采集上拟合的，所以换了曝光或相机就会在 reason 列中报告 out_of_calibration — 那是关于阈值的说明，而不是关于您这一帧的判断。',
       channelNote: 'IRM 用于分割，荧光用于测量。',
       channelNoteText:
-        '模型是在 IRM 上训练的，因此纤维在 IRM 中追踪，荧光通道只沿这些轨迹读取。缺少 IRM 通道的孔会被记为失败，而不会改用其他通道分割。一个孔可以是包含全部三个通道的单个文件，也可以是每个通道一个文件——后者按文件名中的孔编号配对。',
+        '模型是在 IRM 上训练的，因此纤维在 IRM 中追踪，每个荧光通道都沿这些轨迹读取。通道的用途由其名称决定，并与显微镜的光学配置和光路相互核对；通道和文件的顺序不起任何作用。若无法据此确定某通道的角色（例如名为 New 的通道，或经 IRM 光路采集的 TIRF 488），运行会在任何测量之前停止：卡片会列出该通道，已上传的文件会被保留。缺少 IRM 通道的孔会被记为失败，而不会改用其他通道分割。一个孔可以是包含全部通道的单个文件，也可以是每个通道一个文件——后者按文件名中的孔编号配对。',
+      mainChannelNote: '有多个荧光通道时，results.csv 保存波长最短的通道。',
+      mainChannelNoteText:
+        '每个荧光通道都会被测量，各自写入一张表。results.csv 是现有脚本读取的那张表，保存波长最短的通道（TIRF 488 先于 TIRF 640），运行卡片会写明是哪个通道。若某通道没有同波长的溶液通道，其溶液列留空，绝不填入其他波长的数值，卡片也会注明。',
       retentionNote: '上传的文件会被清理，结果则不会。',
       retentionNoteText:
-        '运行顺利结束后输入文件会被删除；若运行不顺利则保留一周 — 而那恰恰是您可能想重跑的一次。结果会一直保留，直到您删除该任务。',
+        '每次运行后输入文件都会保留 30 天，因此任何一次运行都无需重新上传即可重跑。若某次运行留下了已记录但未测量的通道、因某个通道没有角色而停止，或有孔位未被测量（无论原因为何），则这些文件会一直保留，直到您删除该运行。结果会一直保留，直到您删除该任务。',
     },
 
     // Segmenter
@@ -3013,7 +3022,8 @@ export default {
   },
   automatedEssays: {
     rerun: '重新运行',
-    rerunHint: '使用服务器上已有的文件重新运行该文件夹，无需重新上传。',
+    rerunHint:
+      '使用服务器上已有的文件重新运行该文件夹，无需重新上传。上传的文件在每次运行后保留 30 天；只要有已记录的通道或孔位尚未测量，或有通道没有角色，就会一直保留。',
     rerunStarted: '任务已重新排队。',
     rerunFailed: '无法重新启动任务。',
     rerunConfirm: '要重新运行该文件夹吗？将使用服务器上已存储的文件。',
@@ -3045,9 +3055,49 @@ export default {
       '共享 GPU 在整个等待期间都处于繁忙状态，因此本次运行在 CPU 上完成，耗时更长。这不是故障，无需报告。',
     download: '下载',
     delete: '删除',
+    deleteConfirm: '要删除此任务及其上传的文件吗？此操作无法撤销。',
+    deleteConfirmKept:
+      '此任务有已记录的通道或孔位未被测量，这些文件是它们唯一的副本。',
+    deleteConfirmZip: '结果 ZIP 也会被删除；如需保留，请先下载。',
     deleteFailed: '无法删除该任务',
     noNd2Found: '该文件夹中未找到 .nd2 记录',
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
+    tooManyFiles:
+      '已选择 {{count}} 个文件，但一次最多只能上传 {{max}} 个。请分批上传该文件夹。',
+    notice: {
+      unmeasured:
+        '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
+      noSolution: '{{channel}} 没有溶液通道：溶液列为空。',
+      focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
+      saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
+      noMicrotubules: '没有微管的孔位（{{count}}）：{{wells}}。',
+      layoutRefused:
+        '没有角色的通道（{{count}}）：{{channels}}。必须先指定角色，才能测量此文件夹。未进行任何测量；原始文件已保留。',
+      mainChannel:
+        'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
+      wellsNotMeasured:
+        '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
+    },
+    noticeRule: {
+      lowestWavelength: '最低波长，未经询问自动选择',
+      answer: '您的选择',
+      memory: '沿用之前文件夹的设置',
+    },
+    wellReason: {
+      recordedTwice: '录制了两次，且无人选择以哪次录制为准',
+      missingPart: '缺少其他孔位都有的 {{channels}}',
+      filesDoNotFit: '这些文件无法组成一次录制',
+      untimed:
+        '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
+      framesDiffer: '所测通道的帧数不同',
+      unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
+      segmentationFailed: '所有位置的分割均失败',
+      other: '其他原因',
+    },
+    error: {
+      emptyOutput:
+        '任务已结束，但 results.csv 中没有任何测量结果，因此没有打包任何内容。请重新运行 — 上传的文件仍保存在服务器上。',
+    },
     status: {
       queued: '排队中',
       running: '处理中',

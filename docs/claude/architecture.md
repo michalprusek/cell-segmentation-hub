@@ -162,10 +162,44 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   rows and left every still image on disk. The file list is written to
   `<UPLOAD_DIR>/.pending-cleanup/` BEFORE the rows are deleted and removed
   only when every file went; `sweepPendingCleanups` (start-up and every 10
-  min) finishes what a restart interrupted. **The sweeper acts on a list only
+  min) finishes what a restart interrupted. A list is in place whole or not
+  at all (`recordPendingCleanup`, since 2026-12-03): it is written, flushed,
+  to a temporary file of its own (`.<kind>-<id>.json.<uuid>.tmp`) and renamed
+  over `<kind>-<id>.json`. Written straight to that name, a full disk left a
+  0-byte or cut-off list the sweeper logged as unreadable every sweep for
+  good, and two deletes of one owner could interleave into one list. A failed
+  write removes its temporary file; the sweeper never reads `*.tmp` and
+  removes one older than an hour (a process that died before the rename),
+  counted as discarded. **The sweeper acts on a list only
   when its owner ROW is gone** — a list can exist for a live project if the
   process died between writing it and deleting the rows, and acting on the
-  list alone would delete that project's images.
+  list alone would delete that project's images. Deleting an Automated Essays
+  run (`EssaysService.deleteJob`, owner kind `essayJob`: the job folder and
+  its result zip) uses the same journal; it withdraws its list only when a
+  rerun kept the row, never on a throw, which can come after the commit. A
+  queued or running run is refused (409) before any list is written. When the
+  list cannot be written it does NOT refuse, like project and account deletion
+  (the usual cause is a full disk, when people delete runs to free space):
+  `deleteUnrecorded` removes the files FIRST and the row after them, by the
+  same compare-and-set, all under the job's `withInputLock` with a re-read of
+  the row, so a rerun clicked meanwhile waits and then finds the row gone.
+  It moves `input/` to `input.expired` before the folder's `rm` (a part-way
+  `rm` left a partial `input/` a rerun accepts), removes the folder before the
+  zips, and on any removal that fails keeps the row and throws (500; the run
+  stays listed and a second delete retries). A row delete that fails once the
+  files are gone is logged; the row lists a run without files until a second
+  delete. An
+  owner kind the sweeper does not know is never acted on and never looked up
+  as a user; like a list whose owner is alive, it is dropped after an hour
+  with its files untouched. **Rollback hazard:** a build from before the
+  `essayJob` kind reads every kind other than `project` as a user, finds no
+  user with the job's id, and deletes a live run's folder and result zip for a
+  leftover `essayJob-*.json` whose row still exists. Before rolling the
+  backend back past it, remove every
+  `<UPLOAD_DIR>/.pending-cleanup/essayJob-*.json`, or confirm none is there.
+  Waiting is not a substitute: this build discards such a list only at the
+  first sweep after its hour (sweeps run every 10 min), so one can outlive the
+  hour, and the older build sweeps at its own start-up.
 - **`AuthContext.deleteAccount` must not touch the global `loading` flag.**
   `ProtectedRoute` renders a spinner in place of the page while it is set, which
   unmounted Settings and took the dialog and its error message with it. Found
@@ -353,11 +387,18 @@ Bearer sseg_…` only. A key in the query string is refused with 400 rather
 Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runner that shells out to `module/evaluate.py`; the `essays` image is built `FROM` the ml image so it inherits the exact validated stack (torch 2.6.0+cu124, transformers 5.5.4 — see the pin warning in [Deploy Gotchas](../../CLAUDE.md#deploy-gotchas)).
 
 - **A well is one ND2 file OR one file per channel** (since 2026-10-07).
-  `mt_pipeline.nd2_io.group_wells` pairs files by the `Well<id>` in their
-  names: a well id on ONE file is that file and is not even opened (every
-  older folder takes its old path — proven byte-identical on a real well),
-  several files none of which is complete are assembled, and two files for
-  one role are a FAILED well, never a guess. The first per-channel folder
+  `mt_pipeline.layout.resolve` reads every header (metadata only) and groups
+  files by the `Well<id>` in their names (`WellD4`, `Well_D04` → `D04`; no
+  well id → the file stem); `nd2_io.build_wells` makes one well per recording.
+  A kind of file that occurs unevenly in a well (two IRM files beside one TIRF
+  file) is a FAILED well, never a guess, and a well recorded twice is measured
+  only once someone chose the recording. A split well recorded twice is
+  paired across kinds by `acquired_at`, so one whose files do not all carry
+  the ISO time (none, or the PC's local date string) fails as unassembled
+  (card reason `untimed`, naming those files in `files`; `WellLayout.untimed`)
+  instead of pairing by a rank: an untimed file sorted first
+  and crossed the recordings. `iter_positions` reads each file once,
+  however many of the well's channels it holds. The first per-channel folder
   (330 files) had produced 330 failures and an empty table: each file was read
   as a whole well lacking "the other" channels. Three things about it are easy
   to get wrong:
@@ -377,7 +418,141 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     had no TIRF signal on the filaments at all, and there the "offset" is a
     noise peak of 14 px that changes from frame to frame.
   - **Files of one well are refused unless they show the same fields**: same
-    position count, same frame size, stage XY within 5 µm.
+    position count, same frame size, stage XY within 5 µm. A stage loop in one
+    file and none in the other is refused too (of 73 real files, all 3
+    multi-position ones carry one and none of the 70 single-position ones does).
+  - **Frame times go through `loop_indices`**, never `p * n_t + t`: a
+    time-outer file read the NEXT position's clock (2.376 s for 16.939 s on a
+    real recording) while every position-outer fake stayed green.
+- **Nothing is lost silently (2026-12-02).** `finalize` removes `output/` only;
+  `input/` stays `ESSAYS_INPUT_RETENTION_DAYS` (30, also in the production
+  compose file) from `completedAt ?? updatedAt` for EVERY run, and never while
+  `keepsInput` holds: `KEEP_INPUT.json` exists, or `status.json` records what
+  it is for (`statusKeepsInput`; one that cannot be read or parsed counts as
+  yes). The worker writes that marker on an `unmeasured` notice (a recorded
+  channel the run does not read; `evaluate.py` prints `[notice] {json}`,
+  `essays_api.py` stores the list in `status.json`), on exit 3 or any
+  question (a channel without a role, reason `layout_question`) and on a
+  `wellsNotMeasured` notice of any reason (a well left unmeasured, reason
+  `unmeasured_well`; the reason list is not consulted, so a reason added
+  later keeps too), deletes it only after exit 0 with no failed well and
+  none of these, and leaves it on anything else; always BEFORE the terminal
+  `status.json` write. The worker only WARNs when that write fails, which a
+  full disk makes likely just when it matters, hence the second guard. The
+  sweep pages every finished row by id (`take: 200`; one bounded query left
+  rows past its limit never expiring; the next page is `id > <last id>`, never
+  a Prisma `cursor`, which on 5.22 is a subquery on the cursor row: a row
+  deleted between pages gave an empty page and ended the sweep) and re-reads the row (same status and
+  `updatedAt`) and then `keepsInput` just before removing `input/`, all under
+  the job's in-process input lock (`withInputLock`), which `rerunJob` holds from
+  its own re-read of the row's status through its `input/` check to its
+  compare-and-set: the sweep's re-read alone was no claim, and a rerun clicked
+  between it and the `rm` was dispatched onto an input that then went. The
+  removal renames `input/` to `input.expired` (`EXPIRED_INPUT_DIR`, read by no
+  rerun and no worker) and only then removes that: a recursive `rm` that
+  failed part-way left a partial `input/` that the rerun's existence check
+  accepted. A failed rename leaves `input/` whole; a copy that would not go is
+  removed by the next sweep, under the same lock, and `deleteJob` removes the
+  whole job folder. The
+  rerun's re-read makes two clicks exclusive: both read the finished row
+  outside the lock, and the second, entering it after the first was
+  dispatched, ran the marker step on and deleted the new run's `status.json`
+  before its compare-and-set failed. `finalize` holds the same lock from its
+  update of the row to `completed` through its `rm` of `output/`: a rerun
+  claimed in between had its new output removed by that `rm`. The lock covers
+  only that commit, and packaging does not move `updatedAt`, so the watchdog
+  could fail a row still being packaged and a rerun claim it; the old
+  finalize then wrote `completed` and its zip over the queued row by id. So
+  every row write of `finalize` is a compare-and-set on the id, status and
+  `updatedAt` it re-read (pattern 24): when the row changed it writes
+  nothing to the row, leaves `output/` alone and logs that it stood down.
+  Its archive is not fenced: it is renamed onto `essays-results/<id>.zip`
+  before the compare-and-set, so a finalize that stands down after packaging
+  leaves that file in place. Only a compare-and-set that matched sets
+  `resultZipKey`, the one way to download it, so nothing reaches the file
+  left behind; the job's next finalize renames its own archive over it, and
+  `deleteJob` removes it by job id. It never replaces the archive of a
+  completed row: a finalize that re-reads a completed row with a key returns
+  before it packages, and `zipping` keeps a second finalize of the job from
+  starting while one runs. A delete of the `failed` row a finalize is
+  packaging (it proceeds on one, see below) that removes the run's files
+  before the rename leaves the archive with no row to remove it. That alone
+  left a finished run `failed` whenever no rerun followed (2026-12-03): the
+  worker answers `completed` once a run ends, which is not a held state, so a
+  run that ended during the probe was failed while another poll packaged it.
+  So before it fails a row the watchdog reads `status.json` again
+  (`reconcileJob`: an ended run is finalized or its failure recorded), skips
+  a row in `zipping`, and holds `zipping` while its fail is written, so no
+  finalize reads the row before the fail and misses after it; a finalize
+  turned away meanwhile is run once the fail is in, and `finalize` proceeds
+  on a `failed` row and records the result over it. `reconcileJob`'s own
+  writes (progress, a failure) are compare-and-sets on the row its caller
+  read: a `status.json` read that answered after a finalize put the delivered
+  row back to `running` by id, and the next poll failed it as empty. A delete whose
+  clean-up list could not be written (`deleteUnrecorded`) holds it from its
+  re-read of the row through the removal of the files to its row delete. One
+  backend process, so no column is needed. Notices have no column:
+  `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
+  rows only, then adds an `unmeasured` notice for each channel the marker's
+  `channels` names that the run did not: a rerun that measured nothing (lost
+  by a recreated worker, exit 2 at model load) leaves the earlier marker but
+  no notices, so the marker is what still names the kept channels. An
+  `output/results.csv` at finalize that is missing, or holds its header alone
+  while the worker counted no measured position (`positionsDone`), fails the
+  row with `automatedEssays.error.emptyOutput` instead of zipping an archive
+  with nothing measured over the good one. evaluate.py exits 0 when every
+  well was refused, unreadable or failed at segmentation; a run whose
+  positions found no microtubule writes the same header-only bytes and is
+  packaged, since its focus tables say why. **Rerun order:** when there is no marker and `status.json`
+  records a reason, write `KEEP_INPUT.json` from it (`keepStatusAsMarker`,
+  refusing the rerun when that fails; deleting `status.json` was otherwise the
+  end of the only guard), then delete `status.json`, THEN the compare-and-set
+  `updateMany` back to `queued`, then `POST /process`; the other order let a
+  reconcile tick finalize the previous `completed` status into a zip of the
+  emptied `output/`. **Watchdog:** a row idle > 1 h is
+  failed only when the worker's `/status` (5 s) answers with something other
+  than `queued`, `waiting_gpu` or `running` (`probeWorker` → `released`), so a
+  job queued behind a long run survives; a subprocess that hangs while
+  reported `running` is no longer failed from here. No answer
+  (`unreachable`) is not a release: a stalled worker still runs the job, and
+  a failed row can be deleted or re-run under it. It is asked again once a
+  minute (`unreachable` map, in memory, pruned to the active rows each tick,
+  keyed to the row's `updatedAt`) and failed after 10 min without an answer,
+  counted from when the first unanswered probe returned to when the latest one
+  did; the tick's own start time is earlier by every probe of a row before it
+  (5 s each), which failed a row late in a tick early.
+- **Every channel is measured (2026-12-02).** Until then `nd2_io` measured
+  whichever `tirf` channel came first, so channel ORDER decided which of
+  `TIRF 488` / `TIRF 640` was measured and the other was lost (the incident
+  run). Now:
+  - **`mt_pipeline/layout.py` is the only copy of the role rules** (no
+    TypeScript copy; the backend and browser ask the worker). A role needs the
+    channel name, the optical-configuration name after its LAST colon, the
+    light path and the stored excitation (±15 nm) to agree. On 73 real headers
+    / 152 channels: 29 trace, 94 measure, 27 unknown, 2 conflicts (the two
+    `TIRF 488 AD` recorded on the IRM path, which the name alone passes as
+    TIRF); `tests/fixtures/real_channels.json` freezes it. `resolve` sorts the
+    channel occurrences before every "first", so its result is identical for
+    every permutation of files and channels — do not iterate the headers in
+    the order given.
+  - `headless_plan(on_question="default")`: a role (Q1) is NEVER defaulted —
+    exit 3, `[question]` lines, nothing written, model not loaded, input kept;
+    the main channel defaults to the lowest wavelength (notice `mainChannel`);
+    an unclear solution partner defaults to none (`noSolution`), never to
+    another wavelength; a well recorded twice or missing a part fails (stage
+    `layout`).
+  - **Read once, geometry once.** `iter_positions` reads each file with ONE
+    `asarray` and takes every channel from it (the old reader loaded the whole
+    file once per role); `evaluate._position_geometry` builds the bands and
+    rings once per position and `measure_frame(..., geometry=)` reuses them
+    for every frame and channel. `measure.py` may still define only
+    `measure_frame`.
+  - **Tables line up**: `results.csv` / `results_<KEY>.csv` have the same rows
+    in the same order (join key `well_id, recording, position, mt_id,
+tirf_frame`); `focus_flagged` is the POSITION's verdict (IRM + main) in
+    every table, and a channel other than 488 nm is `uncalibrated:<ch>`, scored
+    and never flagged. `[ok]`, `[done]` and `mtCount` count microtubules once,
+    not per table. The DTO carries `readouts` (`[readouts]` line, main first).
 - **The module is vendored at `backend/essays/module`** (it was a separate private repo cloned at image build until 2026-08-11 — no more git clone, build secret, or network at build time).
 - **The model code has ONE copy**, in `backend/segmentation/models/microtubule` (`wrapper.py`, `net.py`, `instance/`, `vendor/dynamic_network_architectures/`, `params_sparse35.json`, `params_v16.json`). The checkpoint's file name selects the pipeline. **Essays runs the model interactive runs (owner's standing rule, 2026-11-03): when the interactive model changes, essays moves in the same change**, and `backend/essays/tests/test_batch_follows_interactive.py` fails if they differ. The essays module imports it via `_mt_package.ensure_on_path()` (`MT_PACKAGE_DIR=/app/models` in the image, populated by a `COPY` from the repo — _not_ inherited from the ml base image, so a stale ml image can never make the worker run older model code). Before this, the two copies drifted in opposite directions for months and neither side got the other's fix. **Do not re-introduce a second copy**; a change to `wrapper.py` or anything under `instance/` reaches both callers, so re-verify BOTH the essays batch run and interactive MT segmentation when touching them.
 - **The metrics have ONE copy too**, in `backend/segmentation/models/mt_measure.py` — band rasterisation (ImageJ `Roi.convertLineToArea`), the per-MT background ring, and the ImageJ statistics (histogram-tie median, `ddof=1`). `api/mt_metrics.py` (project export), `module/mt_pipeline/measure.py` (essays batch) and `api/kymograph_velocity.py` (kymograph trajectory intensities, since 2026-09-01) all import that one file; the essays adapter only swaps `(row,col)`→`(x,y)` and names CSV columns, and the kymograph one only swaps `(frame,x)`→`(x,y)`. Before 2026-08-13 they were separate implementations and had drifted: the export was aligned to ImageJ in 2026-07 (PRs #301, #304) while the essays module was still a private repo, so on one real frame with identical centerlines the two disagreed on band area by −7.8 %…+26.5 %, on ring area by 2.2×, and on the **net signal by a median of +9.9 % (max +33.2 %)** — only length agreed. **Do not re-introduce a local band/ring/statistic**; `test_metrics_match_export.py` asserts the adapter defines nothing but `measure_frame`, and `test_mt_metrics_band.py` asserts the export's helpers _are_ the shared objects. Note `mt_measure.py` sits BESIDE the `microtubule` package, not inside it: importing that package loads the model wrapper and therefore torch, which measuring pixels does not need (and which would make the export's tests skip on a driverless box). **`rasterize_band` and `vicinity_mask` were vectorised on 2026-09-01 and the result is deliberately harder to read than the loops it replaced — do not "simplify" either back.** `rasterize_band` builds every offset quadrilateral and joint triangle for the whole polyline at once and fills them in one flattened pixel pass (`_fill_convex_polygons`), because a fill's cost was ~80 µs of numpy CALL overhead regardless of whether it covered 30 pixels or 3 000; `vicinity_mask` finds the band's bounding box with two `any` reductions instead of `np.nonzero`, which on a 2048² frame was **1.190 s of that function's 1.220 s** for 162 MTs. Together: `frame_geometry` 1.977 s → 0.220 s per essays position and 0.676 s → 0.072 s per export frame, `tracks_intensity` 12.7 → 1.3 ms per trajectory. It is **bit-identical, not close**: 8 820 randomised + real-production `rasterize_band` cases and 10 965 `vicinity_mask` combinations compare equal under `np.array_equal`, and a real `/mt-metrics` export (7 200 rows) and a real essays well (162 MTs) byte-diff clean. The arithmetic is kept in the scalar form's exact groupings for that reason — the `_EPS` 1e-9 tie-breaker has only ~10× of headroom over the rounding noise of an algebraically-equal rewrite at 2048² coordinates, so an "obvious" hoist in `cross` is not safe. The docstrings carry the numbers.
@@ -385,7 +560,7 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
 - **Essays numbers from before 2026-11-03 are not comparable with later ones**: the model changed (SPARSE35 + `instance_a` → V16 + L+H, cut 0.995). `results.csv` now names the checkpoint and decoder on every row (`segmentation_model`, `decoder`); `decoder` reads `instance_a_fallback` on a position past the L+H arc limit, so grep for it before comparing dense wells.
 - **Essays numbers from before 2026-08-13 are not comparable with later ones.** The geometry changed with the unification: `--bg-gap`/`--bg-width` (a 6 px ring with a 1 px guard) became `--bg-margin` (a multiple of `--mt-width`, default 2 → 10 px, excluding exactly the bands), matching the export's `margin_multiplier`. `results.csv` gained `mt_median_intensity` and `signal_minus_background` (mean − **median** background, the export's readout); `net_mean_intensity` still means mean − **mean** background.
 - **Nothing is downloaded at run time.** The checkpoint carries every weight, so neither the batch nor the interactive path needs `HF_TOKEN`, a HuggingFace account, or network access. The `MT_BACKBONE_CONFIG` offline-backbone escape hatch and its bundled `config/dinov3_vitl16` directory were deleted with the v7 model — there is no gated download left to work around.
-- Checkpoint: staged once by `scripts/download-microtubule-weights.sh` into `backend/segmentation/weights/`, bind-mounted read-only at `/app/mt_weights`. Interactive loads `microtubule_v16_deb_s4_ep040.pth`, essays `microtubule_sparse35_ep040.pth`.
+- Checkpoint: staged once by `scripts/download-microtubule-weights.sh` into `backend/segmentation/weights/`, bind-mounted read-only at `/app/mt_weights`. Interactive and essays both load `microtubule_v16_deb_s4_ep040.pth` (essays since 2026-11-03, `ESSAYS_WEIGHTS` in `docker/essays.Dockerfile`).
 - **A capped run does not bit-match an uncapped one.** `sitecustomize.py` applies `set_per_process_memory_fraction` (`ESSAYS_APPLY_GPU_CAP=1`) to the `evaluate.py` subprocess, which shrinks cuDNN's workspace and changes convolution algorithm selection. The numbers stay valid and MT counts hold, but a filament endpoint can move ~1 px — and because a background ring excludes _neighbouring_ MTs, that shifts an adjacent MT's `bg_*` columns while its centerline is unchanged. So when diffing a local run against production, hold the cap constant or you will chase a phantom regression. (Measured 2026-08-11: identical output for capped-vs-capped and uncapped-vs-uncapped; 2 of 73 rows differ across the cap boundary. The cap's **value** matters the same way — 2026-08-13, 0.6 → 0.75 moved 2 of the same 73 rows.)
 - **V16 (2026-11-03): working set 1.22 GiB reserved / 0.93 allocated in the essays container (direct probe of `predict()` with no cap, not a job), flat from 1024² to 2048²; the cap stays 0.12.**
 - **The GPU cap was re-measured for v5H on 2026-08-17 and lowered.** `ESSAYS_GPU_MEM_FRACTION` **0.75 → 0.12** (17.67 → 2.83 GiB) and `ESSAYS_GPU_MIN_FREE_GB` **17 → 4**. Measured on a real `evaluate.py` run over 3 positions of a 2048² IRM well (162 MTs): the working set is **1.41 GiB reserved** / 1.05 GiB allocated, and FLAT across caps of 17.99 / 4.80 / 2.88 / 1.92 GiB. Runtime was flat too (43.0 / 43.6 / 44.0 / 43.9 s) and `results.csv` came out **byte-identical at all four caps** — unlike v7, where the cap sized cuDNN's workspace and 0.6 → 0.75 moved a centerline by 1.10 px. The equivalence holds only because 1.41 GiB sits far below every cap tested, so the workspace is never constrained; re-check it if either number moves. This returned ~15 GiB of reservation and dropped the start gate from 17 GB to 4 GB — the gate mattered more in practice, because it made a batch _wait_ for memory it was never going to use.

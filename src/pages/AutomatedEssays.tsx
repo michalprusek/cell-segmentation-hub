@@ -16,10 +16,13 @@ import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import EssaysDropzone from '@/components/essays/EssaysDropzone';
+import EssayNotices from '@/components/essays/EssayNotices';
+import { essayErrorText } from '@/components/essays/essayText';
 import { folderNameFromFiles } from '@/components/essays/folderName';
 import { useLanguage } from '@/contexts/useLanguage';
 import apiClient from '@/lib/api';
-import type { EssayJob } from '@/types/essays';
+import { isEssaysTooManyFilesError } from '@/lib/errorUtils';
+import { ESSAYS_MAX_FILES, type EssayJob } from '@/types/essays';
 
 const humanSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -87,6 +90,17 @@ const AutomatedEssays: React.FC = () => {
     },
     onError: (e: unknown) => {
       setUploadPct(null);
+      // The dropzone checks the count first; this is the server saying the
+      // same, for a selection that got past it.
+      if (isEssaysTooManyFilesError(e)) {
+        toast.error(
+          t('automatedEssays.tooManyFiles', {
+            count: staged.length,
+            max: ESSAYS_MAX_FILES,
+          })
+        );
+        return;
+      }
       toast.error(
         e instanceof Error ? e.message : t('automatedEssays.uploadFailed')
       );
@@ -116,6 +130,20 @@ const AutomatedEssays: React.FC = () => {
       ? String(t('automatedEssays.rerunConfirmReplace'))
       : String(t('automatedEssays.rerunConfirm'));
     if (window.confirm(warn)) rerunMutation.mutate(job.id);
+  };
+
+  /** Deleting a run cannot be undone and takes its uploaded files with it,
+   *  which for a run that left a channel or a well unmeasured are the only
+   *  copy; say so, and say when a result zip goes too. */
+  const confirmDelete = (job: EssayJob) => {
+    const warn = [
+      String(t('automatedEssays.deleteConfirm')),
+      job.keepInput ? String(t('automatedEssays.deleteConfirmKept')) : '',
+      job.resultZipKey ? String(t('automatedEssays.deleteConfirmZip')) : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (window.confirm(warn)) deleteMutation.mutate(job.id);
   };
 
   const handleDownload = async (job: EssayJob) => {
@@ -215,6 +243,20 @@ const AutomatedEssays: React.FC = () => {
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                       {t('automatedEssays.fileCount', { count: job.fileCount })}
+                      {/* Channel names are data, shown as recorded. */}
+                      {job.readouts && job.readouts.length > 0 && (
+                        <>
+                          {' · '}
+                          <span data-testid="essay-job-readouts">
+                            {[
+                              ...job.readouts.filter(r => r.main),
+                              ...job.readouts.filter(r => !r.main),
+                            ]
+                              .map(r => r.channel)
+                              .join(' + ')}
+                          </span>
+                        </>
+                      )}
                       {job.mtCount > 0 && (
                         <>
                           {' · '}
@@ -269,10 +311,14 @@ const AutomatedEssays: React.FC = () => {
                               tail, so it is capped by height, not by characters:
                               long errors scroll, they do not disappear. */}
                           <span className="whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
-                            {job.error}
+                            {essayErrorText(job.error, t)}
                           </span>
                         </div>
                       )}
+                    {(job.status === 'completed' ||
+                      job.status === 'failed') && (
+                      <EssayNotices notices={job.notices} />
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {job.status === 'completed' && (
@@ -297,15 +343,21 @@ const AutomatedEssays: React.FC = () => {
                         {t('automatedEssays.rerun')}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(job.id)}
-                      aria-label={String(t('automatedEssays.delete'))}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {/* Not while the worker may hold the run: it has no
+                        cancel, and its next status line would recreate the
+                        folder with no row to own it. The server refuses too. */}
+                    {(job.status === 'completed' ||
+                      job.status === 'failed') && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={deleteMutation.isPending}
+                        onClick={() => confirmDelete(job)}
+                        aria-label={String(t('automatedEssays.delete'))}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </Card>

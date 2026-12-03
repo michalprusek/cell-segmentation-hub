@@ -724,8 +724,11 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           kind: 'list',
           items: list('docs.automatedEssays.resultsList', [
             'csv',
+            'perChannel',
             'failures',
             'focus',
+            'wells',
+            'runSettings',
             'overlays',
             'annotations',
           ]),
@@ -741,6 +744,12 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           tone: 'warning',
           label: s('docs.automatedEssays.channelNote'),
           text: s('docs.automatedEssays.channelNoteText'),
+        },
+        {
+          kind: 'note',
+          tone: 'info',
+          label: s('docs.automatedEssays.mainChannelNote'),
+          text: s('docs.automatedEssays.mainChannelNoteText'),
         },
         {
           kind: 'note',

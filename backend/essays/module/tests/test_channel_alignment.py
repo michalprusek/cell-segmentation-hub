@@ -34,6 +34,7 @@ if str(PKG_ROOT) not in sys.path:
 import mt_pipeline  # noqa: E402
 from mt_pipeline.nd2_io import ChannelAlignment, Position  # noqa: E402
 from mt_pipeline.report import COLUMNS  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
 
 IRM_VALUE, TIRF_VALUE, SOLUTION_VALUE = 11, 22, 33
 ALIGNMENT_COLUMNS = [
@@ -46,7 +47,7 @@ def _frame(value: int) -> np.ndarray:
 
 
 def _position(alignment: ChannelAlignment | None) -> Position:
-    return Position(
+    return Position.from_single(
         well_id="D03", position=0,
         irm=_frame(IRM_VALUE), tirf=_frame(TIRF_VALUE),
         solution=_frame(SOLUTION_VALUE),
@@ -80,15 +81,13 @@ def run_evaluate(tmp_path, monkeypatch):
     monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
 
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    fake_nd2 = data_dir / "WellD03_ChannelIRM_TIRF_488_Seq0000.nd2"
-    fake_nd2.touch()
-    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: [fake_nd2])
+    fakes.patch_layout(monkeypatch, mt_pipeline, [
+        fakes.fh("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"])])
     out_dir = tmp_path / "out"
 
     def _run(alignment):
         monkeypatch.setattr(mt_pipeline, "iter_positions",
-                            lambda path, **kw: iter([_position(alignment)]))
+                            lambda source, plan: iter([_position(alignment)]))
         monkeypatch.setattr(sys, "argv", [
             "evaluate.py", "--data", str(data_dir), "--out", str(out_dir),
             "--weights", str(tmp_path / "fake.pt"), "--device", "cpu",
@@ -276,8 +275,9 @@ def test_iter_positions_measures_the_irm_tirf_pair(monkeypatch, tmp_path):
     """
     holder = _FakeND2WithStructure()
     monkeypatch.setattr(mt_pipeline.nd2_io.nd2, "ND2File", lambda _p: holder)
+    (tmp_path / "WellD03_x.nd2").touch()
 
-    positions = list(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2"))
+    positions = fakes.read_positions([tmp_path / "WellD03_x.nd2"], tmp_path)
 
     assert len(positions) == 1
     align = positions[0].alignment
@@ -298,9 +298,10 @@ def test_iter_positions_does_not_move_a_single_pixel(monkeypatch, tmp_path):
     """
     holder = _FakeND2WithStructure()
     monkeypatch.setattr(mt_pipeline.nd2_io.nd2, "ND2File", lambda _p: holder)
+    (tmp_path / "WellD03_x.nd2").touch()
     raw = holder.asarray().copy()
 
-    pos = next(iter(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2")))
+    (pos,) = fakes.read_positions([tmp_path / "WellD03_x.nd2"], tmp_path)
 
     assert pos.alignment.reason == "ok", "fixture must actually measure a shift"
     assert np.array_equal(pos.irm, raw[0, 0]), "IRM was modified"

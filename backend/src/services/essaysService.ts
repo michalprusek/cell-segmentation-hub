@@ -5,9 +5,25 @@ import { randomUUID } from 'crypto';
 import type { Express } from 'express-serve-static-core';
 import type { EssayJob } from '@prisma/client';
 import { prisma } from '../db';
+import {
+  type UserFiles,
+  completeCleanup,
+  deleteUserFiles,
+  discardPendingCleanup,
+  recordPendingCleanup,
+} from './accountFiles';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
-import { assertSafeStorageSegment } from '../utils/storagePath';
+import {
+  assertSafeStorageSegment,
+  essayResultZipKey,
+} from '../utils/storagePath';
+import {
+  type EssayJobDto,
+  type EssayReadout,
+  type Notice,
+  isNoticeCode,
+} from '../types/essays';
 import {
   createZipArchive,
   sanitizeFilename,
@@ -15,14 +31,74 @@ import {
 
 const CTX = 'EssaysService';
 const RECONCILE_INTERVAL_MS = 5000;
-// A job whose row has not advanced for this long (worker crashed / redeployed /
-// status.json unreadable) is declared dead by the watchdog. Comfortably above
-// the worker's 30-min GPU-wait ceiling so a legitimately-waiting job is safe.
+// After this long without a change to its row, the watchdog asks the worker
+// about a job. It fails the job when /status answers and does not report it as
+// queued, waiting_gpu or running (a crashed or redeployed worker), or when the
+// worker has not answered at all for WATCHDOG_UNREACHABLE_GRACE_MS, and
+// status.json, read once more, does not say the run ended.
+// Comfortably above the worker's 30-min GPU-wait ceiling.
 const STALE_JOB_MS = 60 * 60 * 1000;
+// Before failing an idle row the watchdog asks the worker; these states mean
+// the worker still has the job (queued behind another run, waiting for the
+// GPU, or running).
+const HELD_STATES = new Set(['queued', 'waiting_gpu', 'running']);
+const WATCHDOG_STATUS_TIMEOUT_MS = 5000;
+// A probe that gets no answer proves nothing: a worker stalled past the 5 s
+// deadline still runs the job, and a failed row can be deleted or re-run
+// under it. Such a job is asked again once a minute and failed only after ten
+// minutes without any answer.
+const WATCHDOG_RETRY_MS = 60 * 1000;
+const WATCHDOG_UNREACHABLE_GRACE_MS = 10 * 60 * 1000;
 // Orphaned upload temp files (rejected filter, size trip, client abort) are
 // swept on this cadence once older than the max age.
 const STAGING_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
 const STAGING_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+// The retention sweep reads finished rows in pages of this many, by id.
+const SWEEP_PAGE = 200;
+const FINISHED_STATES = ['completed', 'failed'];
+/** Below this much free space on the uploads volume the sweep says, once a
+ *  day, how much the inputs it may not delete hold. It deletes nothing for it. */
+export const ESSAYS_DISK_WARN_GB = 200;
+const DISK_WARN_EVERY_MS = 24 * 60 * 60 * 1000;
+
+type FinishedRow = Pick<
+  EssayJob,
+  'id' | 'userId' | 'status' | 'updatedAt' | 'completedAt'
+>;
+
+/**
+ * Bytes in the files under `dir`, or null when `dir` does not exist. A file or
+ * folder that goes between the listing and its stat (a job deleted, an input
+ * moved aside by the sweep) holds nothing any more and counts as 0; any other
+ * error is thrown.
+ */
+async function dirBytes(dir: string): Promise<number | null> {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') {
+      return null;
+    }
+    throw e;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += (await dirBytes(p)) ?? 0;
+    } else if (entry.isFile()) {
+      try {
+        total += (await fs.stat(p)).size;
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'ENOENT') {
+          throw e;
+        }
+      }
+    }
+  }
+  return total;
+}
 
 /** Options the frontend may pass through to the module's evaluate.py. */
 export interface EssayJobOptions {
@@ -61,9 +137,340 @@ interface WorkerStatus {
   deviceReason?: string;
   failures?: number;
   error?: string | null;
+  /** The run's notices in print order; checked by parseNotices. */
+  notices?: unknown;
+  /** KEEP_INPUT.json existed when the run ended. The card asks the disk
+   *  instead (keepsInput: the marker, or this file recording what the marker
+   *  is for), since that is what the sweep obeys. */
+  keepInput?: boolean;
+  /** The channels the run measured; checked by parseReadouts. */
+  readouts?: unknown;
+  /** What the folder needs answered before it can be measured (exit 3). */
+  questions?: unknown;
+}
+
+/** A run that stopped because the folder needs answers: nothing in it failed. */
+const hasQuestions = (ws: WorkerStatus): boolean =>
+  Array.isArray(ws.questions) && ws.questions.length > 0;
+
+/** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
+ *  While it exists the sweep never deletes the run's input. */
+export const KEEP_INPUT_FILE = 'KEEP_INPUT.json';
+
+/** Where the retention sweep moves an expired input/ before removing it, a
+ *  sibling no rerun and no worker reads (see sweepExpiredInputs). */
+export const EXPIRED_INPUT_DIR = 'input.expired';
+
+/**
+ * Whether a run's status.json records something only its raw files can
+ * measure later: a channel left unmeasured, a refusal for a channel without a
+ * role or open questions, or a well left unmeasured, whatever the reason. The
+ * worker's _keep_action writes KEEP_INPUT.json for the same things; this
+ * reads what the run printed while it went on, so it still holds when that
+ * write failed.
+ */
+function statusKeepsInput(ws: WorkerStatus): boolean {
+  const notices = Array.isArray(ws.notices) ? (ws.notices as unknown[]) : [];
+  return (
+    hasQuestions(ws) ||
+    notices.some((item) => {
+      const code =
+        typeof item === 'object' && item !== null
+          ? (item as { code?: unknown }).code
+          : undefined;
+      return (
+        code === 'unmeasured' ||
+        code === 'layoutRefused' ||
+        code === 'wellsNotMeasured'
+      );
+    })
+  );
+}
+
+/**
+ * A value read from status.json, as text for a log line; never throws.
+ *
+ * The file is parsed with an unchecked cast, so a value may be an object
+ * whose toString is not a function, which String() and a template literal
+ * throw on, or an item nested deeper than the stack, which JSON.stringify
+ * throws on (JSON.parse reads it). Either in the line that logs a dropped
+ * notice threw out of jobDto, and listJobs, which waits for every row, failed
+ * the user's whole list. A string is returned as it is, anything else as
+ * JSON.
+ */
+function untrustedText(v: unknown): string {
+  if (typeof v === 'string') {
+    return v;
+  }
+  try {
+    return String(JSON.stringify(v));
+  } catch (e) {
+    return `(unprintable: ${e instanceof Error ? e.name : 'error'})`;
+  }
+}
+
+const isFlatParams = (p: unknown): p is Record<string, string | number> =>
+  typeof p === 'object' &&
+  p !== null &&
+  !Array.isArray(p) &&
+  Object.values(p).every(
+    (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+  );
+
+/**
+ * The run's notices, as far as the card can show them.
+ *
+ * status.json is parsed with an unchecked cast, so this is the only check
+ * between the worker and the card. Each notice it drops is logged with its
+ * code: a code added to notices.py but not to types/essays.ts would otherwise
+ * vanish on its way to the user without a trace.
+ */
+export function parseNotices(raw: unknown, jobId: string): Notice[] {
+  if (raw === undefined) {
+    return []; // a status.json written before runs had notices
+  }
+  if (!Array.isArray(raw)) {
+    logger.warn(`essays job ${jobId}: notices is not a list, none shown`, CTX);
+    return [];
+  }
+  const kept: Notice[] = [];
+  for (const item of raw) {
+    const n = (typeof item === 'object' && item !== null ? item : {}) as {
+      code?: unknown;
+      level?: unknown;
+      params?: unknown;
+    };
+    if (
+      isNoticeCode(n.code) &&
+      (n.level === 'warn' || n.level === 'info') &&
+      isFlatParams(n.params)
+    ) {
+      kept.push({ code: n.code, level: n.level, params: { ...n.params } });
+    } else {
+      logger.warn(
+        `essays job ${jobId}: dropped notice ${untrustedText(n.code)}, the card cannot show ` +
+          `${untrustedText(item).slice(0, 200)}`,
+        CTX
+      );
+    }
+  }
+  return kept;
+}
+
+/**
+ * The channels the run measured, main first, as far as the card can show them.
+ *
+ * Checked like the notices, for the same reason: status.json is parsed with
+ * an unchecked cast. Each readout dropped is logged.
+ */
+export function parseReadouts(raw: unknown, jobId: string): EssayReadout[] {
+  if (raw === undefined) {
+    return []; // a status.json written before runs had readouts
+  }
+  if (!Array.isArray(raw)) {
+    logger.warn(`essays job ${jobId}: readouts is not a list, none shown`, CTX);
+    return [];
+  }
+  const kept: EssayReadout[] = [];
+  for (const item of raw) {
+    const r = (typeof item === 'object' && item !== null ? item : {}) as {
+      key?: unknown;
+      channel?: unknown;
+      main?: unknown;
+    };
+    if (
+      typeof r.key === 'string' &&
+      r.key !== '' &&
+      typeof r.channel === 'string' &&
+      r.channel !== '' &&
+      typeof r.main === 'boolean'
+    ) {
+      kept.push({ key: r.key, channel: r.channel, main: r.main });
+    } else {
+      logger.warn(
+        `essays job ${jobId}: dropped readout, the card cannot show ` +
+          `${untrustedText(item).slice(0, 200)}`,
+        CTX
+      );
+    }
+  }
+  // The worker prints the main channel first; the card does not rely on it.
+  return [...kept.filter((r) => r.main), ...kept.filter((r) => !r.main)];
+}
+
+/** What KEEP_INPUT.json says: why the input is kept, and for which channels. */
+interface KeepMarker {
+  reason: unknown;
+  channels: string[];
+}
+
+/**
+ * The marker the worker's _keep_action (backend/essays/essays_api.py) writes
+ * for a run, rebuilt from what the run's status.json recorded: the channels of
+ * its `unmeasured` notices, in print order and once each; else, for a run
+ * stopped for a question (questions, or a `layoutRefused` notice), the
+ * channels its role questions (Q1) ask about, sorted, as a layout question;
+ * else, for a `wellsNotMeasured` notice of any reason, a well left unmeasured,
+ * naming no channel. A status.json that cannot be read records no reason, yet
+ * statusKeepsInput keeps for it; it becomes a layout question naming no
+ * channel, which keeps the input and adds no line to the card, as the
+ * unreadable file did.
+ *
+ * A channel is named by a non-empty string or a number; anything else (a
+ * hand-edited or torn status.json) is skipped. String() of an object whose
+ * toString is not callable throws, and that refused every rerun of the job.
+ * The reason stands without a usable name, with `channels: []`, so the input
+ * is still kept.
+ */
+export function keepMarkerOf(ws: WorkerStatus | null): {
+  reason: 'unmeasured_channel' | 'layout_question' | 'unmeasured_well';
+  channels: string[];
+} {
+  const field = (item: unknown, key: string): unknown =>
+    typeof item === 'object' && item !== null
+      ? (item as Record<string, unknown>)[key]
+      : undefined;
+  const named = (v: unknown): v is string | number =>
+    (typeof v === 'string' && v !== '') || typeof v === 'number';
+  const notices = Array.isArray(ws?.notices) ? (ws.notices as unknown[]) : [];
+  const unmeasured = notices
+    .filter((n) => field(n, 'code') === 'unmeasured')
+    .map((n) => field(field(n, 'params'), 'channel'))
+    .filter(named)
+    .map(untrustedText);
+  if (notices.some((n) => field(n, 'code') === 'unmeasured')) {
+    return { reason: 'unmeasured_channel', channels: [...new Set(unmeasured)] };
+  }
+  const questions = Array.isArray(ws?.questions)
+    ? (ws.questions as unknown[])
+    : [];
+  if (
+    questions.length === 0 &&
+    !notices.some((n) => field(n, 'code') === 'layoutRefused') &&
+    notices.some((n) => field(n, 'code') === 'wellsNotMeasured')
+  ) {
+    return { reason: 'unmeasured_well', channels: [] };
+  }
+  const asked = questions
+    .filter((q) => field(q, 'q') === 'Q1')
+    .map((q) => field(field(q, 'params'), 'name'))
+    .filter(named)
+    .map(untrustedText);
+  return { reason: 'layout_question', channels: [...new Set(asked)].sort() };
+}
+
+const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
+
+/**
+ * Notices that describe the result tables, which only a completed run has.
+ * A failed run can still carry some: evaluate.py prints mainChannel,
+ * noSolution and focusUncalibrated before the model loads, so a run that
+ * fails there (a missing checkpoint, a model that did not fit on the shared
+ * card) has them, and saturated and noMicrotubules after the last well, so a
+ * run whose output could not be packaged has those too. Only a completed row
+ * shows them, and its readouts; what a run did not measure is said on any row.
+ */
+const RESULT_NOTICES: ReadonlySet<string> = new Set([
+  'mainChannel',
+  'noSolution',
+  'focusUncalibrated',
+  'saturated',
+  'noMicrotubules',
+  'sharpnessVaries',
+  'flatNotApplied',
+]);
+
+/**
+ * The card's notices: the run's own, then an `unmeasured` notice for every
+ * channel KEEP_INPUT.json keeps the input for that the run did not name.
+ *
+ * The marker outlives a run that measured nothing (a rerun the worker lost, a
+ * model that would not load): the worker leaves it as it was, and that run's
+ * status.json has no notices. The input is still kept, so the card must still
+ * say for which channel. The marker does not record who left a channel
+ * unmeasured; only the channel rule does today, hence `by: 'rule'`.
+ *
+ * A run refused for open questions names its channels in its own
+ * `layoutRefused` notice, and the marker it wrote keeps the input for the
+ * same ones. A second line per channel would repeat the refusal, and imply
+ * the other channels were measured.
+ */
+function withKeptChannels(notices: Notice[], kept: KeepMarker): Notice[] {
+  if (
+    kept.reason === 'layout_question' &&
+    notices.some((n) => n.code === 'layoutRefused')
+  ) {
+    return notices;
+  }
+  const named = new Set(
+    notices
+      .filter((n) => n.code === 'unmeasured')
+      .map((n) => untrustedText(n.params.channel))
+  );
+  const added: Notice[] = [];
+  for (const channel of kept.channels) {
+    if (!named.has(channel)) {
+      named.add(channel);
+      added.push({
+        code: 'unmeasured',
+        level: 'warn',
+        params: { channel, by: 'rule' },
+      });
+    }
+  }
+  return [...notices, ...added];
+}
+
+/**
+ * The wire form of one job, field by field. Spreading the row would also send
+ * userId and the storage keys, and every column added later.
+ */
+export function toJobDto(
+  row: EssayJob,
+  extras: {
+    canRerun: boolean;
+    notices: Notice[];
+    keepInput: boolean;
+    readouts: EssayReadout[];
+  }
+): EssayJobDto {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status as EssayJobDto['status'],
+    progress: row.progress,
+    fileCount: row.fileCount,
+    mtCount: row.mtCount,
+    // The column is only ever written from coerceDevice's output.
+    device: (row.device ?? null) as EssayJobDto['device'],
+    resultZipKey: row.resultZipKey ?? null,
+    error: row.error ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+    canRerun: extras.canRerun,
+    notices: extras.notices,
+    keepInput: extras.keepInput,
+    readouts: extras.readouts,
+  };
 }
 
 const exportDir = (): string => path.resolve(process.env.EXPORT_DIR || './exports');
+
+/** Whether a CSV has a line under its header. Reads the first 64 KiB only:
+ *  results.csv's header is 568 bytes, and a first row follows it at once. */
+async function hasRowUnderHeader(file: string): Promise<boolean> {
+  const fh = await fs.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead).toString('latin1');
+    const end = head.indexOf('\n');
+    return end >= 0 && /\S/.test(head.slice(end + 1));
+  } finally {
+    await fh.close();
+  }
+}
 
 /** Coerce a worker-reported progress into the 0-100 invariant. */
 const clampProgress = (n: number): number =>
@@ -126,35 +533,23 @@ export function sanitizeNd2Name(original: string): string {
  * timer (so runs progress even with no client polling), and zips the output on
  * completion. Job state lives in Postgres; the worker is a stateless GPU runner.
  */
-/** Days a not-cleanly-finished run's input is kept so it can be re-run.
- *  0 or negative turns the TTL off and keeps them until the job is deleted. */
+/**
+ * Days a run's input is kept after it finishes, whatever its outcome, so it can
+ * be re-run without another upload. A clean run used to lose its input at once,
+ * and with it every recorded channel the run did not measure. keepsInput (the
+ * worker's KEEP_INPUT.json, or status.json recording what it is for) keeps an
+ * input past this window; 0 or negative keeps every input until the job is
+ * deleted.
+ */
 export const ESSAYS_INPUT_RETENTION_DAYS = Number.parseInt(
-  process.env.ESSAYS_INPUT_RETENTION_DAYS ?? '7',
+  process.env.ESSAYS_INPUT_RETENTION_DAYS ?? '30',
   10
 );
 
-/**
- * Whether a finished job's input .nd2 files are worth keeping for a re-run.
- *
- * A run that finished CLEANLY is deleted as it always was: the zip is the whole
- * artifact and the input is tens of GB. Anything else is kept, because that is
- * precisely the run someone will want to repeat.
- *
- * Note the condition is "did it finish cleanly", NOT "is the status failed".
- * evaluate.py exits 0 even when individual wells failed to read or segment, so a
- * PARTIAL run is stored as `completed` carrying an `error` — which is the case
- * the user actually reported ("nebyla paměť na segmentaci všech jamek"). Keying
- * on status alone would delete the input for exactly the runs worth repeating.
- */
-export function shouldKeepInput(job: {
-  status: string;
-  error?: string | null;
-}): boolean {
-  if (job.status !== 'completed' && job.status !== 'failed') {
-    return false;
-  }
-  return job.status === 'failed' || Boolean(job.error);
-}
+/** Stored in `error` (and translated by the page) when a run left nothing
+ *  measured in results.csv: no file, or its header alone from a run that
+ *  measured no position (outputHasResults). */
+export const EMPTY_OUTPUT_ERROR = 'automatedEssays.error.emptyOutput';
 
 /** Whether a kept input has outlived the retention window.
  *  The boundary counts as still inside it — a TTL that fires early deletes the
@@ -175,7 +570,20 @@ export class EssaysService {
   private static instance: EssaysService;
   private http: AxiosInstance;
   private uploadDir: string;
-  private zipping = new Set<string>(); // jobIds mid-zip — dedupe concurrent finalize
+  // Jobs a finalize is packaging, so a second finalize returns at once; the
+  // watchdog holds a job here too while it writes a fail (see reconcile).
+  private zipping = new Set<string>();
+  // Idle jobs whose worker did not answer the watchdog's probe: since when,
+  // when it was last asked, and the row's updatedAt then. Pruned every tick
+  // to the active rows, so it never holds more than one tick's 200.
+  private unreachable = new Map<
+    string,
+    { since: number; last: number; rowAt: number }
+  >();
+  private lastDiskWarnAt = 0;
+  // Per job: the tail of the chain of callers waiting for its input (see
+  // withInputLock). An entry lives only while someone holds or awaits it.
+  private inputLocks = new Map<string, Promise<void>>();
 
   private constructor() {
     this.http = axios.create({
@@ -239,6 +647,43 @@ export class EssaysService {
       assertSafeStorageSegment(userId, 'essays userId'),
       assertSafeStorageSegment(jobId, 'essays jobId')
     );
+  }
+
+  /**
+   * Run `fn` while no other caller holds this job's input: the retention
+   * sweep, for all it does to the job's input (its re-read of the row through
+   * the removal of input/), a rerun, from its own re-read of the row to its
+   * compare-and-set, finalize, from its update of the row to completed
+   * through its removal of output/, and a delete without a clean-up entry
+   * (deleteUnrecorded), from its re-read of the row through the removal of
+   * the files to the delete of the row. Without it a rerun could pass between
+   * the sweep's or that delete's re-read and its removal and be dispatched
+   * onto files that were then removed, or claim a run finalize had just
+   * marked completed and have its new output removed by finalize. The backend
+   * is one process and all four run in this one instance (as `zipping`
+   * already assumes), so an in-process lock is mutual exclusion; callers
+   * queue in arrival order.
+   */
+  private async withInputLock<T>(
+    jobId: string,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const prev = this.inputLocks.get(jobId) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => mine);
+    this.inputLocks.set(jobId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.inputLocks.get(jobId) === tail) {
+        this.inputLocks.delete(jobId);
+      }
+    }
   }
 
   /** Stage the uploaded files, create the job row, dispatch to the worker. */
@@ -346,8 +791,9 @@ export class EssaysService {
    *
    * The point of the feature: a run that did not finish cleanly used to leave
    * nothing to repeat, so the same 9.9 GB folder was uploaded again. The input
-   * now survives such a run (see shouldKeepInput), and this hands it back to the
-   * worker under the SAME job id.
+   * now survives every run (ESSAYS_INPUT_RETENTION_DAYS, or while
+   * keepsInput holds), and this hands it back to the worker under the SAME
+   * job id.
    *
    * Reusing the row rather than creating a new one is deliberate. A new row
    * would have to point at another row's input directory, and then neither of
@@ -360,6 +806,32 @@ export class EssaysService {
    * defaults and a re-run reproduces the original exactly. If an options UI is
    * ever added, it must persist them on the row and pass them here, or a re-run
    * will quietly differ from the run it repeats.
+   *
+   * Order matters. The previous run's status.json goes first: once the row is
+   * queued again, a reconcile tick that still found its 'completed' state
+   * would finalize the new run before the worker started it, zipping an
+   * emptied output/ over the good zip. The re-queue is a compare-and-set on
+   * the finished status, so of two clicks only one dispatches. From a re-read
+   * of the row to that compare-and-set the job's input lock is held, the one
+   * the retention sweep holds from its re-read to its removal of input/,
+   * finalize from its update to completed to its removal of output/, and a
+   * delete without a clean-up entry from its re-read through the delete of
+   * the row (withInputLock). The
+   * re-read is what makes two clicks exclusive: both can read the finished row
+   * before either claims it, and the second, entering the lock after the first
+   * was dispatched, would otherwise run the marker step on and remove the new
+   * run's status.json before its compare-and-set failed. Every rerun claims
+   * under this lock and only a rerun turns a finished row into a queued one, so
+   * a row still finished at the re-read is one no other rerun holds.
+   *
+   * Before that rm, a reason to keep the input that only status.json records
+   * (the worker could not write KEEP_INPUT.json) is written as the marker
+   * (keepStatusAsMarker). Removing status.json would otherwise remove the only
+   * record, and a rerun that fails before it reports a reason of its own
+   * would leave the input to expire. A rerun whose marker cannot be written
+   * is refused with nothing changed. Otherwise the marker is not touched here:
+   * the worker decides it at the end of the new run, and the card names its
+   * channels whatever this run reports (jobDto).
    */
   async rerunJob(
     userId: string,
@@ -387,26 +859,59 @@ export class EssaysService {
     const dir = this.jobDir(job.userId, job.id);
     const inputDir = path.join(dir, 'input');
     const outputDir = path.join(dir, 'output');
-    // Ask the disk, never infer from status: retention has a TTL and an operator
-    // can always delete a directory. Telling the user now beats a job that
-    // fails a minute later.
-    try {
-      await fs.access(inputDir);
-    } catch {
-      return { ok: false, reason: 'input_gone' };
-    }
+    // The claim, under the input's lock, so the retention sweep cannot remove
+    // input/ between the check below and the re-queue: if the sweep holds it,
+    // this waits and then finds the input gone; once the row is queued the
+    // sweep's own re-read leaves it alone.
+    const claim = await this.withInputLock(
+      job.id,
+      async (): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone'> => {
+        // The read above was taken outside the lock; another click may have
+        // claimed the run since (see the doc comment). Leave its files alone.
+        const now = await prisma.essayJob.findFirst({
+          where: { id: job.id, userId: job.userId },
+          select: { status: true },
+        });
+        if (!now) {
+          return 'not_found';
+        }
+        if (now.status !== 'completed' && now.status !== 'failed') {
+          return 'in_flight';
+        }
+        // Ask the disk, never infer from status: retention has a TTL and an
+        // operator can always delete a directory. Telling the user now beats
+        // a job that fails a minute later.
+        try {
+          await fs.access(inputDir);
+        } catch {
+          return 'input_gone';
+        }
 
-    await prisma.essayJob.update({
-      where: { id: jobId },
-      data: {
-        status: 'queued',
-        progress: 0,
-        mtCount: 0,
-        error: null,
-        resultZipKey: null,
-        completedAt: null,
-      },
-    });
+        await this.keepStatusAsMarker(job.userId, job.id);
+        await fs.rm(path.join(dir, 'status.json'), { force: true });
+        const cas = await prisma.essayJob.updateMany({
+          where: {
+            id: job.id,
+            userId: job.userId,
+            status: { in: ['completed', 'failed'] },
+          },
+          data: {
+            status: 'queued',
+            progress: 0,
+            mtCount: 0,
+            error: null,
+            resultZipKey: null,
+            completedAt: null,
+          },
+        });
+        // 0: the row left its finished state since the re-read, which no
+        // rerun can do while this lock is held (a delete can remove it).
+        return cas.count === 0 ? 'in_flight' : 'ok';
+      }
+    );
+    if (claim !== 'ok') {
+      return { ok: false, reason: claim };
+    }
 
     // A previous run's raw output would otherwise be zipped together with the
     // new one's.
@@ -448,23 +953,225 @@ export class EssaysService {
     return { ok: true };
   }
 
-  async listJobs(userId: string): Promise<(EssayJob & { canRerun: boolean })[]> {
+  async listJobs(userId: string): Promise<EssayJobDto[]> {
     const jobs = await prisma.essayJob.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    // Answer from the DISK, not from the status. Retention has a TTL and an
-    // operator can delete a directory, so a button derived from status alone
-    // would offer a re-run that fails the moment it is clicked. Only terminal
-    // jobs are stat'd, which is a handful per page.
-    return Promise.all(
-      jobs.map(async (job) => ({
-        ...job,
-        canRerun:
-          (job.status === 'completed' || job.status === 'failed') &&
-          (await this.hasInput(job.userId, job.id)),
-      }))
+    return Promise.all(jobs.map((job) => this.jobDto(job)));
+  }
+
+  /**
+   * One row as the API sends it.
+   *
+   * canRerun and keepInput are answered from the DISK, not from the status.
+   * Retention has a TTL and an operator can delete a directory, so a button
+   * derived from status alone would offer a re-run that fails the moment it is
+   * clicked. Only a finished run has notices and a marker worth reading; a run
+   * in flight writes status.json all the time and its notices are not final.
+   * keepInput is keepsInput: the marker, or status.json recording what the
+   * marker is for. The notices that explain it are the run's own, plus an
+   * `unmeasured` line for each channel the marker names that the run did not
+   * (withKeptChannels).
+   */
+  private async jobDto(job: EssayJob): Promise<EssayJobDto> {
+    if (job.status !== 'completed' && job.status !== 'failed') {
+      return toJobDto(job, {
+        canRerun: false,
+        notices: [],
+        keepInput: false,
+        readouts: [],
+      });
+    }
+    const [ws, keepInput, canRerun] = await Promise.all([
+      this.readWorkerStatus(job.userId, job.id),
+      this.keepsInput(job.userId, job.id),
+      this.hasInput(job.userId, job.id),
+    ]);
+    const kept = keepInput
+      ? await this.keptChannels(job.userId, job.id)
+      : NO_KEPT_CHANNELS;
+    const completed = job.status === 'completed';
+    const notices = parseNotices(ws?.notices, job.id).filter(
+      (n) => completed || !RESULT_NOTICES.has(n.code)
+    );
+    return toJobDto(job, {
+      canRerun,
+      notices: withKeptChannels(notices, kept),
+      keepInput,
+      readouts: completed ? parseReadouts(ws?.readouts, job.id) : [],
+    });
+  }
+
+  /**
+   * Why KEEP_INPUT.json keeps the input, and the channels it names. A marker
+   * that cannot be read, or is not a version this code knows, names none here
+   * and is logged; it still counts as present for keepInput and for the sweep.
+   */
+  private async keptChannels(
+    userId: string,
+    jobId: string
+  ): Promise<KeepMarker> {
+    const p = path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE);
+    let text: string;
+    try {
+      text = await fs.readFile(p, 'utf8');
+    } catch (e) {
+      // ENOENT: a clean run removed it after hasKeepMarker looked.
+      if ((e as { code?: string }).code !== 'ENOENT') {
+        logger.error(
+          `essays: cannot read ${KEEP_INPUT_FILE} for ${jobId}, its channels are not shown: ${String(e)}`,
+          undefined,
+          CTX
+        );
+      }
+      return NO_KEPT_CHANNELS;
+    }
+    let marker: {
+      version?: unknown;
+      reason?: unknown;
+      channels?: unknown;
+    } | null = null;
+    try {
+      marker = JSON.parse(text) as typeof marker;
+    } catch {
+      // logged below with the text
+    }
+    const channels = marker?.channels;
+    if (
+      marker?.version !== 1 ||
+      !Array.isArray(channels) ||
+      !channels.every((c) => typeof c === 'string')
+    ) {
+      logger.warn(
+        `essays: ${KEEP_INPUT_FILE} for ${jobId} is not a version-1 marker, its channels are not shown: ${text.slice(0, 200)}`,
+        CTX
+      );
+      return NO_KEPT_CHANNELS;
+    }
+    return {
+      reason: marker.reason,
+      channels: channels.filter((c: string) => c !== ''),
+    };
+  }
+
+  /**
+   * Whether the worker left KEEP_INPUT.json. Only "no such file" counts as no
+   * marker. One that cannot be checked counts as present: the mistake on that
+   * side is a folder kept too long, on the other a channel nobody measured
+   * deleted for good.
+   */
+  private async hasKeepMarker(userId: string, jobId: string): Promise<boolean> {
+    try {
+      await fs.access(path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE));
+      return true;
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      logger.error(
+        `essays: cannot check ${KEEP_INPUT_FILE} for ${jobId}, counting it as present: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      return true;
+    }
+  }
+
+  /**
+   * Whether the sweep must keep this run's input: KEEP_INPUT.json exists, or
+   * status.json records what the marker is for (statusKeepsInput: a channel
+   * left unmeasured, a refusal for a channel without a role or open
+   * questions, a well left unmeasured). Two guards, because the
+   * worker writes the marker at the end of a run and only warns when that
+   * write fails, which a full disk makes likely just when it matters. The
+   * card reports this, so it never promises to keep what the sweep removes.
+   */
+  private async keepsInput(userId: string, jobId: string): Promise<boolean> {
+    return (
+      (await this.hasKeepMarker(userId, jobId)) ||
+      (await this.statusSaysKeep(userId, jobId))
+    );
+  }
+
+  /** statusKeepsInput of the run's status.json. None is a no; one that
+   *  cannot be read or parsed is a yes, by the marker's rule. */
+  private async statusSaysKeep(userId: string, jobId: string): Promise<boolean> {
+    let text: string;
+    try {
+      text = await fs.readFile(
+        path.join(this.jobDir(userId, jobId), 'status.json'),
+        'utf8'
+      );
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      logger.error(
+        `essays: cannot read status.json for ${jobId}, keeping its input: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      return true;
+    }
+    try {
+      return statusKeepsInput(JSON.parse(text) as WorkerStatus);
+    } catch {
+      logger.warn(
+        `essays: status.json for ${jobId} is not JSON, keeping its input: ${text.slice(0, 200)}`,
+        CTX
+      );
+      return true;
+    }
+  }
+
+  /**
+   * Write KEEP_INPUT.json from status.json when that file is the only record
+   * of why the input is kept (statusSaysKeep, and no marker), so a rerun can
+   * remove it. The same atomic write as the worker's (temp file, rename), to a
+   * temp name of its own. Throws when the marker cannot be written, after
+   * removing the temp file: the caller must then leave status.json alone.
+   */
+  private async keepStatusAsMarker(
+    userId: string,
+    jobId: string
+  ): Promise<void> {
+    if (
+      (await this.hasKeepMarker(userId, jobId)) ||
+      !(await this.statusSaysKeep(userId, jobId))
+    ) {
+      return;
+    }
+    const { reason, channels } = keepMarkerOf(
+      await this.readWorkerStatus(userId, jobId)
+    );
+    const target = path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE);
+    const tmp = `${target}.rerun.tmp`;
+    try {
+      await fs.writeFile(
+        tmp,
+        JSON.stringify({
+          version: 1,
+          reason,
+          channels,
+          writtenAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+        })
+      );
+      await fs.rename(tmp, target);
+    } catch (e) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      logger.error(
+        `essays: cannot write ${KEEP_INPUT_FILE} for ${jobId} before its rerun; ` +
+          `status.json is the only record that keeps its input, so the rerun is refused: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      throw e;
+    }
+    logger.info(
+      `essays job ${jobId}: ${KEEP_INPUT_FILE} written from status.json (${reason}) before the rerun`,
+      CTX
     );
   }
 
@@ -477,8 +1184,8 @@ export class EssaysService {
     }
   }
 
-  async getJob(userId: string, jobId: string): Promise<EssayJob | null> {
-    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+  async getJob(userId: string, jobId: string): Promise<EssayJobDto | null> {
+    let job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
     if (!job) {
       return null;
     }
@@ -488,32 +1195,236 @@ export class EssaysService {
       await this.reconcileJob(job).catch((e) =>
         logger.warn(`getJob reconcile ${jobId}: ${String(e)}`, CTX)
       );
-      return prisma.essayJob.findFirst({ where: { id: jobId, userId } });
-    }
-    return job;
-  }
-
-  async deleteJob(userId: string, jobId: string): Promise<boolean> {
-    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
-    if (!job) {
-      return false;
-    }
-    // Raw job dir is usually already gone (freed on completion); remove it if a
-    // failed/in-progress job still has it. Addressed from the row, for the
-    // reason spelled out in rerunJob.
-    await fs
-      .rm(this.jobDir(job.userId, job.id), { recursive: true, force: true })
-      .catch(() => {});
-    // Remove the persisted result zip (dismiss = delete the deliverable too).
-    if (job.resultZipKey) {
-      const base = path.resolve(this.uploadDir);
-      const zp = path.resolve(base, job.resultZipKey);
-      if (zp.startsWith(base + path.sep)) {
-        await fs.rm(zp, { force: true }).catch(() => {});
+      job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+      if (!job) {
+        return null;
       }
     }
-    await prisma.essayJob.delete({ where: { id: jobId } });
-    return true;
+    return this.jobDto(job);
+  }
+
+  /**
+   * Delete a finished job: its row, then its folder and its result zip. A job
+   * the worker may still hold (queued or running) is refused. The worker has
+   * no cancel, and every status line it writes creates the folder again, so a
+   * delete then left status.json, overlays and KEEP_INPUT.json in a folder no
+   * row owned, which the sweep never visits.
+   *
+   * The row goes first, by a compare-and-set on its status (CLAUDE.md failure
+   * pattern 24). Checking the status and then acting let a rerun from another
+   * tab pass its own compare-and-set in between and post /process; the delete
+   * then removed the row and the folder the worker went on to write into.
+   * Once the row is gone no rerun can claim the folder, so the disk is safe to
+   * clear.
+   *
+   * The files are written down before the row goes, in the pending clean-up
+   * journal project and account deletion use (accountFiles). Once the row is
+   * gone nothing else records them: a process stopped between the delete and
+   * the rm calls, or a file that would not go, left them on disk for good, a
+   * retry answered 404, and the retention sweep walks rows only. The journal's
+   * sweeper, every 10 minutes, finishes such a clean-up, and acts only once the
+   * row is gone, so a delete whose row survived (a rerun claimed it, or the
+   * delete itself failed) never costs the run its files. A delete that throws
+   * keeps its entry for the same reason: the throw may come after the commit.
+   *
+   * A run already queued or running at the first read is refused before any
+   * entry is written. That read is no claim, so the compare-and-set stays.
+   *
+   * A journal entry that cannot be written does not refuse the delete, as it
+   * does not refuse project or account deletion: its usual cause is a full
+   * disk, which is when people delete runs to free space. The files then go
+   * first and the row after them (deleteUnrecorded).
+   */
+  async deleteJob(
+    userId: string,
+    jobId: string
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
+    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+    if (!job) {
+      return { ok: false, reason: 'not_found' };
+    }
+    if (!FINISHED_STATES.includes(job.status)) {
+      return { ok: false, reason: 'in_flight' };
+    }
+    // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
+    // user deleting the run is what removes them. Addressed from the row, for
+    // the reason spelled out in rerunJob. The result zip goes too (dismiss =
+    // delete the deliverable), by the job id as well as by the key: a rerun
+    // clears the key before it runs, and one that then fails leaves the
+    // earlier zip with nothing pointing at it, which storage GC never enters.
+    // deleteUserFiles refuses any key that resolves outside the uploads volume.
+    const files: UserFiles = {
+      fileKeys: [
+        ...new Set([job.resultZipKey, essayResultZipKey(job.id)]),
+      ].filter((k): k is string => !!k),
+      dirKeys: [
+        path.relative(
+          path.resolve(this.uploadDir),
+          this.jobDir(job.userId, job.id)
+        ),
+      ],
+    };
+    const manifest = await recordPendingCleanup(
+      { kind: 'essayJob', id: job.id },
+      files,
+      this.uploadDir
+    );
+    if (manifest === null) {
+      // recordPendingCleanup has logged why the entry could not be written.
+      return this.deleteUnrecorded(job, files);
+    }
+    const cas = await prisma.essayJob.deleteMany({
+      where: {
+        id: job.id,
+        userId: job.userId,
+        status: { in: ['completed', 'failed'] },
+      },
+    });
+    if (cas.count === 0) {
+      // Queued or running now, or deleted by another request since the read.
+      const now = await prisma.essayJob.findFirst({
+        where: { id: jobId, userId },
+      });
+      if (now) {
+        // A rerun owns the row and its folder. When another delete won, the
+        // entry is that delete's too (one per job) and stays for it.
+        await discardPendingCleanup(manifest);
+      }
+      return { ok: false, reason: now ? 'in_flight' : 'not_found' };
+    }
+    // Logs each file that would not go and keeps the entry for the sweeper.
+    const removed = await completeCleanup(manifest, files, this.uploadDir);
+    if (removed.failed > 0) {
+      logger.warn(
+        `essays job ${job.id} deleted; ${removed.failed} of its paths could not be removed yet, ` +
+          `their clean-up entry stays and the clean-up sweep retries them every 10 minutes`,
+        CTX
+      );
+    }
+    return { ok: true };
+  }
+
+  /**
+   * deleteJob without a journal entry, which could not be written. Nothing
+   * would remove files that a row delete left behind (the clean-up sweep
+   * reads entries, the retention sweep rows), so here the files go FIRST and
+   * the row after them, by the same compare-and-set on its finished status.
+   *
+   * All of it runs under the job's lock (withInputLock), the one a rerun
+   * holds for its claim: removing files while the row still exists would
+   * otherwise let a rerun claim the row between the re-read and the removal
+   * and be dispatched onto files that then go. A rerun clicked meanwhile
+   * waits, then finds the row gone. The row is read again under the lock, as
+   * a rerun may have claimed it since deleteJob read it.
+   *
+   * input/ is first moved out of the rerun path (EXPIRED_INPUT_DIR, as the
+   * retention sweep does): a recursive rm that fails part-way leaves part of
+   * the folder, and a rerun checks only that input/ exists. Then the folder
+   * goes, then the zips, so a folder that fails leaves the result zip
+   * downloadable. A removal that fails keeps the row: the run stays listed,
+   * deleting it again retries, and the throw reaches the page as a failed
+   * delete. A row delete that fails once the files are gone is logged and
+   * thrown; the row then lists a run without files until a second delete.
+   */
+  private async deleteUnrecorded(
+    job: EssayJob,
+    files: UserFiles
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
+    return this.withInputLock(
+      job.id,
+      async (): Promise<
+        { ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }
+      > => {
+        const now = await prisma.essayJob.findFirst({
+          where: { id: job.id, userId: job.userId },
+          select: { status: true },
+        });
+        if (!now) {
+          return { ok: false, reason: 'not_found' };
+        }
+        if (!FINISHED_STATES.includes(now.status)) {
+          return { ok: false, reason: 'in_flight' };
+        }
+        const notDeleted = (why: string, error?: Error): Error => {
+          logger.error(
+            `essays job ${job.id} not deleted: no clean-up entry could be written, and ${why}; ` +
+              `the run stays listed and deleting it again retries`,
+            error,
+            CTX
+          );
+          return new Error(`essays job ${job.id} not deleted: ${why}`);
+        };
+        const dir = this.jobDir(job.userId, job.id);
+        try {
+          await fs.rename(
+            path.join(dir, 'input'),
+            path.join(dir, EXPIRED_INPUT_DIR)
+          );
+        } catch (e) {
+          // No input/: the retention sweep removed it, or a delete before.
+          if ((e as { code?: string }).code !== 'ENOENT') {
+            throw notDeleted(
+              'its input/ could not be moved out of the rerun path, so nothing was removed',
+              e as Error
+            );
+          }
+        }
+        // deleteUserFiles logs each path that would not go.
+        const folder = await deleteUserFiles(
+          { fileKeys: [], dirKeys: files.dirKeys },
+          this.uploadDir
+        );
+        if (folder.failed > 0) {
+          throw notDeleted(
+            'its folder could not be removed (its input/ is out of the rerun path, its result zip is kept)'
+          );
+        }
+        const zips = await deleteUserFiles(
+          { fileKeys: files.fileKeys, dirKeys: [] },
+          this.uploadDir
+        );
+        if (zips.failed > 0) {
+          throw notDeleted(
+            'its folder is gone but its result zip could not be removed'
+          );
+        }
+        let cas: { count: number };
+        try {
+          cas = await prisma.essayJob.deleteMany({
+            where: {
+              id: job.id,
+              userId: job.userId,
+              status: { in: FINISHED_STATES },
+            },
+          });
+        } catch (e) {
+          // The throw may come after the commit, so the row may be gone.
+          logger.error(
+            `essays job ${job.id}: its folder and result zip were removed, but deleting its row failed ` +
+              `(no clean-up entry could be written); if the row is still there, the run is listed ` +
+              `without its files until it is deleted again`,
+            e as Error,
+            CTX
+          );
+          throw e;
+        }
+        if (cas.count === 0) {
+          // Under this lock no rerun can claim the row, so another delete
+          // removed it; the files it named are gone either way.
+          logger.info(
+            `essays job ${job.id}: its files were removed and another delete removed its row first`,
+            CTX
+          );
+          return { ok: false, reason: 'not_found' };
+        }
+        logger.warn(
+          `essays job ${job.id} deleted without a clean-up entry (it could not be written): ` +
+            `its folder and result zip were removed before its row`,
+          CTX
+        );
+        return { ok: true };
+      }
+    );
   }
 
   /** Resolve a completed job's zip for download, with a path-traversal guard. */
@@ -574,25 +1485,121 @@ export class EssaysService {
       take: 200, // bound the per-tick work; a backlog can't unbound the loop
     });
     const now = Date.now();
+    // Only an active row can be waiting for an answer.
+    const ids = new Set(active.map((job) => job.id));
+    for (const id of [...this.unreachable.keys()]) {
+      if (!ids.has(id)) {
+        this.unreachable.delete(id);
+      }
+    }
     for (const job of active) {
       try {
         const changed = await this.reconcileJob(job);
-        // Watchdog: a job whose row has not advanced past the deadline means the
-        // worker crashed / was redeployed / its status.json is unreadable —
-        // fail it so it leaves the active set instead of spinning forever.
+        // Watchdog: a row that has not advanced past the deadline usually means
+        // the worker crashed or was redeployed, and failing it takes it out of
+        // the active set. But the worker runs one job at a time, so a job
+        // queued behind a long run also sits unchanged for hours; the worker is
+        // asked first. The cost: a subprocess that hangs while the worker still
+        // reports it running is no longer failed from here.
         if (!changed && now - job.updatedAt.getTime() > STALE_JOB_MS) {
-          await prisma.essayJob.update({
-            where: { id: job.id },
-            data: {
-              status: 'failed',
-              error: 'Worker stopped reporting (job timed out).',
-            },
-          });
-          logger.error(
-            `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) — marked failed`,
-            undefined,
-            CTX
-          );
+          // Compare-and-set on the row as read, so a tick never overwrites a
+          // rerun or a finalize that happened since.
+          const unchanged = {
+            id: job.id,
+            status: job.status,
+            updatedAt: job.updatedAt,
+          };
+          // A worker that did not answer is asked again once a minute. The
+          // wait belongs to the row as it was: one that changed since (a
+          // touch after an answer, a rerun) starts a new one.
+          const rowAt = job.updatedAt.getTime();
+          const kept = this.unreachable.get(job.id);
+          const seen = kept?.rowAt === rowAt ? kept : undefined;
+          if (seen && now - seen.last < WATCHDOG_RETRY_MS) {
+            continue;
+          }
+          const verdict = await this.probeWorker(job.id);
+          if (verdict === 'unreachable') {
+            // The ten minutes run from the first probe that came back without
+            // an answer to this one coming back. The tick's own time is
+            // earlier by every probe of a row before this one (5 s each), so
+            // it ended the wait before ten minutes had passed.
+            const answeredAt = Date.now();
+            const since = seen?.since ?? answeredAt;
+            this.unreachable.set(job.id, { since, last: now, rowAt });
+            if (answeredAt - since < WATCHDOG_UNREACHABLE_GRACE_MS) {
+              logger.warn(
+                `essays job ${job.id} idle > ${STALE_JOB_MS}ms and the worker did not answer; kept, ` +
+                  `asking again in ${WATCHDOG_RETRY_MS / 1000} s, failed after ` +
+                  `${WATCHDOG_UNREACHABLE_GRACE_MS / 60000} min without an answer`,
+                CTX
+              );
+              continue;
+            }
+          }
+          this.unreachable.delete(job.id);
+          if (verdict === 'held') {
+            await prisma.essayJob.updateMany({
+              where: unchanged,
+              data: { updatedAt: new Date() },
+            });
+            logger.info(
+              `essays job ${job.id} idle > ${STALE_JOB_MS}ms but the worker still holds it; kept`,
+              CTX
+            );
+            continue;
+          }
+          // The worker answers 'completed' once the run has ended, which does
+          // not hold the job, so a run that ended after this tick read
+          // status.json reaches here. Read it again: an ended run is
+          // finalized (or its failure recorded) instead of failed.
+          if (await this.reconcileJob(job)) {
+            continue;
+          }
+          // A run that is being packaged has ended, and its finalize writes
+          // the verdict. While the fail is written no finalize starts: one
+          // that read the row before the fail landed would miss with its
+          // compare-and-set after it and stand down, and a finished run would
+          // stay failed with nobody left to package it. A finalize turned
+          // away meanwhile is run below.
+          if (this.zipping.has(job.id)) {
+            continue;
+          }
+          this.zipping.add(job.id);
+          let failed: { count: number };
+          try {
+            failed = await prisma.essayJob.updateMany({
+              where: unchanged,
+              data: {
+                status: 'failed',
+                error: 'Worker stopped reporting (job timed out).',
+              },
+            });
+          } finally {
+            this.zipping.delete(job.id);
+          }
+          if (failed.count > 0) {
+            const why =
+              verdict === 'released'
+                ? 'the worker does not hold it'
+                : `the worker has not answered for ${WATCHDOG_UNREACHABLE_GRACE_MS / 60000} min`;
+            logger.error(
+              `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) and ${why} — marked failed`,
+              undefined,
+              CTX
+            );
+            // A run that ended while the fail was written, whose finalize
+            // was turned away above. finalize reads the failed row and
+            // records the result over it.
+            const ended = await this.readWorkerStatus(job.userId, job.id);
+            if (ended?.state === 'completed') {
+              logger.info(
+                `essays job ${job.id} ended as it was failed; packaging its result`,
+                CTX
+              );
+              await this.finalize(job, ended);
+            }
+          }
         }
       } catch (e) {
         logger.warn(`reconcile job ${job.id}: ${String(e)}`, CTX);
@@ -600,31 +1607,77 @@ export class EssaysService {
     }
   }
 
-  /** Returns true iff it advanced the row (used by the staleness watchdog). */
+  /**
+   * What the worker says about this job. Its /status answers from memory, so
+   * a restarted worker says 'unknown' about a job it lost: 'released', like
+   * any state but queued, waiting_gpu or running. No answer within the
+   * timeout (a stall, a refused connection) is 'unreachable', which proves
+   * nothing about the job: a stalled worker still runs it.
+   */
+  private async probeWorker(
+    jobId: string
+  ): Promise<'held' | 'released' | 'unreachable'> {
+    try {
+      const res = await this.http.get(`/status/${jobId}`, {
+        timeout: WATCHDOG_STATUS_TIMEOUT_MS,
+      });
+      const data = res?.data as { state?: unknown } | undefined;
+      const state = typeof data?.state === 'string' ? data.state : '';
+      return HELD_STATES.has(state) ? 'held' : 'released';
+    } catch (e) {
+      logger.warn(
+        `essays watchdog: worker /status for ${jobId} did not answer: ${String(e)}`,
+        CTX
+      );
+      return 'unreachable';
+    }
+  }
+
+  /**
+   * Returns true when the row is no longer as `job` has it: this call
+   * advanced it, or a newer write already had (used by the staleness
+   * watchdog, which leaves such a row alone).
+   *
+   * Every write here is a compare-and-set on the row as the caller read it
+   * (failure pattern 24). status.json can be read before another poll, a
+   * finalize or a rerun writes the row, and answer after it: a write by id
+   * then put a delivered run back to running, and the next poll, finding
+   * status.json completed and output/ gone, failed it as empty.
+   */
   private async reconcileJob(job: EssayJob): Promise<boolean> {
     const ws = await this.readWorkerStatus(job.userId, job.id);
     if (!ws || typeof ws.state !== 'string') {
       return false;
     }
+    const asRead = { id: job.id, status: job.status, updatedAt: job.updatedAt };
 
     if (ws.state === 'completed') {
       await this.finalize(job, ws);
       return true;
     }
     if (ws.state === 'failed') {
-      await prisma.essayJob.update({
-        where: { id: job.id },
+      // A run refused for open questions measured nothing and broke nothing:
+      // its notice tells the card why, and an error would paint it as broken.
+      const error = ws.error || (hasQuestions(ws) ? null : 'processing failed');
+      const failed = await prisma.essayJob.updateMany({
+        where: asRead,
         data: {
           status: 'failed',
-          error: ws.error || 'processing failed',
+          error,
           progress: clampProgress(ws.progress ?? job.progress),
         },
       });
-      logger.error(
-        `essays job ${job.id} failed: ${ws.error || 'processing failed'}`,
-        undefined,
-        CTX
-      );
+      if (failed.count === 0) {
+        return true;
+      }
+      if (error === null) {
+        logger.info(
+          `essays job ${job.id} stopped: the folder needs answers before it can be measured`,
+          CTX
+        );
+      } else {
+        logger.error(`essays job ${job.id} failed: ${error}`, undefined, CTX);
+      }
       return true;
     }
     // queued | waiting_gpu | running. Update ONLY when something changed, so the
@@ -642,8 +1695,8 @@ export class EssaysService {
     ) {
       return false;
     }
-    await prisma.essayJob.update({
-      where: { id: job.id },
+    await prisma.essayJob.updateMany({
+      where: asRead,
       data: {
         status: nextStatus,
         progress: nextProgress,
@@ -659,6 +1712,8 @@ export class EssaysService {
       return;
     }
     this.zipping.add(job.id);
+    // The row as this attempt re-read it, for the write in the catch below.
+    let asRead: { id: string; status: string; updatedAt: Date } | undefined;
     try {
       // Re-read inside the guard — the captured `job` is a snapshot and both the
       // timer and getJob can reach finalize; bail if another path already zipped.
@@ -666,8 +1721,41 @@ export class EssaysService {
       if (!fresh || (fresh.status === 'completed' && fresh.resultZipKey)) {
         return;
       }
+      // Every write below is a compare-and-set on the row as read here
+      // (failure pattern 24). Packaging does not move updatedAt. The watchdog
+      // leaves a row alone while it is packaged, but a row it failed before
+      // this read can be claimed by a rerun meanwhile, which dispatches a new
+      // run; this attempt then writes nothing to the row and leaves output/,
+      // which the new run owns, alone. Its archive is the exception, see the
+      // rename below. A const, so no write here can see the undefined
+      // that an optional `where` would take as every row.
+      const unchanged = {
+        id: job.id,
+        status: fresh.status,
+        updatedAt: fresh.updatedAt,
+      };
+      asRead = unchanged;
 
       const outputDir = path.join(this.jobDir(job.userId, job.id), 'output');
+      // Nothing measured in results.csv means the run wrote nothing worth
+      // packaging, or the folder was emptied under it. Zipping it anyway
+      // gives a valid archive that the card would offer as this run's result.
+      if (!(await this.outputHasResults(outputDir, ws))) {
+        const failed = await prisma.essayJob.updateMany({
+          where: unchanged,
+          data: { status: 'failed', error: EMPTY_OUTPUT_ERROR },
+        });
+        if (failed.count === 0) {
+          this.standDown(job.id);
+          return;
+        }
+        logger.error(
+          `essays job ${job.id}: nothing measured in results.csv, nothing packaged; output/ kept for inspection`,
+          undefined,
+          CTX
+        );
+        return;
+      }
       const zipBase = `${sanitizeFilename(job.name)}_${job.id.slice(0, 8)}`;
       // Zip the raw output. createZipArchive writes into EXPORT_DIR (the
       // container-ephemeral ./exports) — ensure it exists, then MOVE the archive
@@ -676,9 +1764,13 @@ export class EssaysService {
       await fs.mkdir(exportDir(), { recursive: true });
       const stagedZip = await createZipArchive(outputDir, zipBase);
 
-      const resultsDir = path.join(this.uploadDir, 'essays-results');
-      await fs.mkdir(resultsDir, { recursive: true });
-      const persistentZip = path.join(resultsDir, `${job.id}.zip`);
+      // In place before the compare-and-set that publishes it: a finalize
+      // that stands down after this leaves the file with no resultZipKey
+      // pointing at it, until the job's next finalize renames its own over it
+      // or deleteJob removes it by job id.
+      const resultZipKey = essayResultZipKey(job.id);
+      const persistentZip = path.join(this.uploadDir, resultZipKey);
+      await fs.mkdir(path.dirname(persistentZip), { recursive: true });
       try {
         await fs.rename(stagedZip, persistentZip);
       } catch {
@@ -687,57 +1779,58 @@ export class EssaysService {
         await fs.copyFile(stagedZip, persistentZip);
         await fs.rm(stagedZip, { force: true }).catch(() => {});
       }
-      const resultZipKey = path.posix.join('essays-results', `${job.id}.zip`);
 
-      await prisma.essayJob.update({
-        where: { id: job.id },
-        data: {
-          status: 'completed',
-          progress: 100,
-          mtCount: ws.mtCount ?? job.mtCount,
-          device: coerceDevice(ws.device, ws.deviceReason) ?? job.device,
-          // A completed run can still be partial: evaluate.py returns 0 even
-          // when wells failed to read or segment. Carrying `error` on the
-          // success path is what lets the UI say so without withholding the zip.
-          error: ws.error ?? null,
-          resultZipKey,
-          completedAt: new Date(),
-        },
-      });
-      logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
+      // From the update to the removal of output/ under the job's lock, the
+      // one a rerun takes for its claim. The update makes the run one a rerun
+      // may claim, and a rerun claimed in between would have its new output
+      // removed below; it waits instead, and empties output/ itself. The lock
+      // covers only this commit: a rerun that claimed the row while it was
+      // packaged is caught by the compare-and-set.
+      const committed = await this.withInputLock(job.id, async () => {
+        const done = await prisma.essayJob.updateMany({
+          where: unchanged,
+          data: {
+            status: 'completed',
+            progress: 100,
+            mtCount: ws.mtCount ?? job.mtCount,
+            device: coerceDevice(ws.device, ws.deviceReason) ?? job.device,
+            // A completed run can still be partial: evaluate.py returns 0
+            // even when wells failed to read or segment. Carrying `error` on
+            // the success path is what lets the UI say so without
+            // withholding the zip.
+            error: ws.error ?? null,
+            resultZipKey,
+            completedAt: new Date(),
+          },
+        });
+        if (done.count === 0) {
+          this.standDown(job.id);
+          return false;
+        }
+        logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
 
-      // Free the raw OUTPUT now that the persisted zip is the sole download
-      // artifact. The result zip lives outside the job dir (essays-results/) and
-      // stays until the user dismisses the job.
-      //
-      // The INPUT is a separate decision. Deleting it unconditionally is what
-      // forced a re-upload of the same 9.9 GB folder after every imperfect run,
-      // so it survives when the run did not finish cleanly — see
-      // shouldKeepInput, and note that a PARTIAL run is stored as 'completed'
-      // with an error, not as 'failed'. A TTL sweep drops it later.
-      const keepInput = shouldKeepInput({
-        status: 'completed',
-        error: ws.error ?? null,
-      });
-      const dir = this.jobDir(job.userId, job.id);
-      const toRemove = keepInput ? [path.join(dir, 'output')] : [dir];
-      for (const target of toRemove) {
+        // The zip on the uploads volume is now the only copy of the output.
+        // The input is never removed here: sweepExpiredInputs drops it after
+        // the retention window, and never while keepsInput holds.
         await fs
-          .rm(target, { recursive: true, force: true })
+          .rm(outputDir, { recursive: true, force: true })
           .catch((e) =>
             logger.warn(
-              `essays job ${job.id}: post-zip cleanup failed for ${target}: ${String(e)}`,
+              `essays job ${job.id}: post-zip cleanup failed for ${outputDir}: ${String(e)}`,
               CTX
             )
           );
+        return true;
+      });
+      if (!committed) {
+        return;
       }
-      if (keepInput) {
-        logger.info(
-          `essays job ${job.id}: run was not clean, keeping input for re-run ` +
-            `(retention ${ESSAYS_INPUT_RETENTION_DAYS}d)`,
-          CTX
-        );
-      }
+      logger.info(
+        ESSAYS_INPUT_RETENTION_DAYS > 0
+          ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} or status.json says why it must stay`
+          : `essays job ${job.id}: input kept until the job is deleted`,
+        CTX
+      );
     } catch (e) {
       // A zip failure must NOT loop forever (the job would stay 'running' and be
       // re-attempted every tick). Mark it failed so it reaches a terminal state
@@ -747,57 +1840,293 @@ export class EssaysService {
         undefined,
         CTX
       );
-      await prisma.essayJob
-        .update({
-          where: { id: job.id },
-          data: {
-            status: 'failed',
-            error: 'Results could not be packaged for download.',
-          },
-        })
-        .catch(() => {});
+      // Before the re-read there is no row version to compare against, and
+      // nothing to write: a row this finalize never read stays as it is.
+      if (asRead) {
+        const failed = await prisma.essayJob
+          .updateMany({
+            where: asRead,
+            data: {
+              status: 'failed',
+              error: 'Results could not be packaged for download.',
+            },
+          })
+          .catch(() => null);
+        if (failed?.count === 0) {
+          this.standDown(job.id);
+        }
+      }
     } finally {
       this.zipping.delete(job.id);
     }
   }
 
-  /** Remove orphaned upload temp files older than STAGING_MAX_AGE_MS. */
+  /** A finalize whose row changed since it read it writes nothing more. */
+  private standDown(jobId: string): void {
+    logger.warn(
+      `essays job ${jobId}: the row changed while its output was packaged (a rerun claimed it, ` +
+        `or it was deleted); this finalize stood down, leaving the row and output/ as they are`,
+      CTX
+    );
+  }
+
   /**
-   * Drop input directories kept for a re-run once they outlive the window.
+   * Whether the run left a result to package. evaluate.py opens results.csv
+   * before the first well and exits 0 even when every well was refused,
+   * unreadable or failed at segmentation, so a run that measured no position
+   * leaves the header alone. A run whose measured positions found no
+   * microtubule leaves the same bytes, and that one is a result: its focus
+   * tables and its notice say why. The worker's count of measured positions
+   * (its `[ok]` lines) tells the two apart; the rows are read only when it
+   * counted none.
    *
-   * Only touches `input/` — the result zip lives outside the job dir and stays
-   * until the user dismisses the job, so expiry costs the download, not the
-   * record. A job whose input is gone simply stops offering the re-run.
+   * Only "no such file" is a no among the errors; any other is thrown, so an
+   * unreadable folder fails as unpackaged, not as empty.
    */
-  private async sweepExpiredInputs(): Promise<void> {
-    if (ESSAYS_INPUT_RETENTION_DAYS <= 0) {
-      return;
+  private async outputHasResults(
+    outputDir: string,
+    ws: WorkerStatus
+  ): Promise<boolean> {
+    const results = path.join(outputDir, 'results.csv');
+    try {
+      await fs.access(results);
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') {
+        return false;
+      }
+      throw e;
     }
-    const finished = await prisma.essayJob.findMany({
-      where: { status: { in: ['completed', 'failed'] } },
-      select: { id: true, userId: true, updatedAt: true },
-      orderBy: { updatedAt: 'asc' },
-      take: 200,
-    });
-    for (const job of finished) {
-      if (!isRetentionExpired(job.updatedAt, ESSAYS_INPUT_RETENTION_DAYS)) {
-        // Ordered by updatedAt, so the first unexpired row ends the sweep.
-        break;
+    if (typeof ws.positionsDone === 'number' && ws.positionsDone > 0) {
+      return true;
+    }
+    return hasRowUnderHeader(results);
+  }
+
+  /**
+   * Drop the input of finished runs once it outlives the retention window,
+   * counted from when the run finished.
+   *
+   * Only touches `input/`, and EXPIRED_INPUT_DIR, which it moves `input/` to
+   * before removing it: the result zip lives outside the job dir and stays
+   * until the user dismisses the job, so expiry costs the re-run, not the
+   * record. Never while keepsInput holds: that run left a recorded channel
+   * unmeasured, was refused for a channel without a role, or left a well
+   * unmeasured, whatever the reason, and the raw files are its only copy.
+   *
+   * The listing is a snapshot, so right before deleting, the row is read again
+   * as it was listed (same status, same updatedAt), then keepsInput. A rerun
+   * started since the listing has changed the row and is left alone. The
+   * re-read, keepsInput and the removal run under the job's input lock, which
+   * a rerun holds from its re-read of the row to its compare-and-set
+   * (withInputLock): a rerun clicked meanwhile waits and is told the input
+   * is gone, and a rerun that claimed the row first has changed it, so the
+   * re-read skips it. No column is needed: the backend is one process.
+   *
+   * input/ is first renamed to EXPIRED_INPUT_DIR and only then removed. A
+   * recursive rm that fails part-way leaves the folder with some of its files,
+   * and a rerun, which checks only that input/ exists, would be queued on
+   * them. A rename either happens or leaves input/ whole, and the expired copy
+   * is read by no rerun and no worker. A copy that could not be removed is
+   * removed by a later sweep; deleteJob removes the whole job folder anyway.
+   */
+  private async sweepExpiredInputs(
+    now: Date = new Date()
+  ): Promise<{ removed: number; kept: number }> {
+    let removed = 0;
+    let kept = 0;
+    if (ESSAYS_INPUT_RETENTION_DAYS > 0) {
+      for await (const row of this.finishedRows()) {
+        if (
+          !isRetentionExpired(
+            row.completedAt ?? row.updatedAt,
+            ESSAYS_INPUT_RETENTION_DAYS,
+            now
+          )
+        ) {
+          continue;
+        }
+        // From the re-read to the removal under the input's lock, the one a
+        // rerun takes for its claim: no rerun is dispatched onto an input
+        // removed here, and none removed that a rerun has just claimed.
+        const outcome = await this.withInputLock(
+          row.id,
+          async (): Promise<'skip' | 'kept' | 'removed'> => {
+            const dir = this.jobDir(row.userId, row.id);
+            const expiredDir = path.join(dir, EXPIRED_INPUT_DIR);
+            // What an earlier sweep moved out of input/ and could not remove.
+            if (!(await this.removeExpiredCopy(row.id, expiredDir))) {
+              return 'skip';
+            }
+            if (!(await this.hasInput(row.userId, row.id))) {
+              return 'skip'; // already gone
+            }
+            const fresh = await prisma.essayJob.findFirst({
+              where: {
+                status: { in: FINISHED_STATES },
+                updatedAt: row.updatedAt,
+                id: row.id,
+              },
+              select: { id: true },
+            });
+            if (!fresh) {
+              return 'skip';
+            }
+            if (await this.keepsInput(row.userId, row.id)) {
+              return 'kept';
+            }
+            try {
+              await fs.rename(path.join(dir, 'input'), expiredDir);
+            } catch (e) {
+              logger.warn(
+                `essays job ${row.id}: could not move the expired input out of the rerun path, input/ left whole: ${String(e)}`,
+                CTX
+              );
+              return 'skip';
+            }
+            // No rerun finds input/ from here on, whatever of it is left.
+            await this.removeExpiredCopy(row.id, expiredDir);
+            return 'removed';
+          }
+        );
+        if (outcome === 'kept') {
+          kept++;
+        }
+        if (outcome !== 'removed') {
+          continue;
+        }
+        removed++;
+        logger.info(
+          `essays job ${row.id}: input expired after ${ESSAYS_INPUT_RETENTION_DAYS} d, removed`,
+          CTX
+        );
       }
-      const inputDir = path.join(this.jobDir(job.userId, job.id), 'input');
-      try {
-        await fs.access(inputDir);
-      } catch {
-        continue; // already gone
-      }
-      await fs.rm(inputDir, { recursive: true, force: true }).catch(() => {});
-      logger.info(
-        `essays job ${job.id}: input expired after ${ESSAYS_INPUT_RETENTION_DAYS}d, removed`,
+    }
+    await this.warnIfDiskLow(now);
+    return { removed, kept };
+  }
+
+  /** Remove what the sweep moved out of input/. False when it is still
+   *  there, which is logged: no rerun or worker reads it, and the next sweep
+   *  tries again. */
+  private async removeExpiredCopy(
+    jobId: string,
+    expiredDir: string
+  ): Promise<boolean> {
+    try {
+      await fs.rm(expiredDir, { recursive: true, force: true });
+      return true;
+    } catch (e) {
+      logger.warn(
+        `essays job ${jobId}: could not remove ${EXPIRED_INPUT_DIR} yet, no rerun reads it and the next sweep retries: ${String(e)}`,
         CTX
       );
+      return false;
     }
   }
 
+  /**
+   * Every finished row, a page at a time. Paging by id reaches every row; a
+   * single bounded query ordered by age left everything past its limit to
+   * expire never.
+   *
+   * The next page is the ids above the last one seen, not a Prisma cursor.
+   * Prisma 5.22 pages a cursor as `id >= (SELECT id ... WHERE id = cursor)`
+   * with `skip: 1`: a cursor row deleted in between (deleteJob) gave an empty
+   * page and ended the sweep, and one a rerun queued again let the skip pass
+   * over the row after it.
+   */
+  private async *finishedRows(): AsyncGenerator<FinishedRow> {
+    let after: string | undefined;
+    for (;;) {
+      const page: FinishedRow[] = await prisma.essayJob.findMany({
+        where: {
+          status: { in: FINISHED_STATES },
+          ...(after !== undefined ? { id: { gt: after } } : {}),
+        },
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          updatedAt: true,
+          completedAt: true,
+        },
+        orderBy: { id: 'asc' },
+        take: SWEEP_PAGE,
+      });
+      yield* page;
+      if (page.length < SWEEP_PAGE) {
+        break;
+      }
+      after = page[page.length - 1].id;
+    }
+  }
+
+  /**
+   * Once a day while the uploads volume is below ESSAYS_DISK_WARN_GB free, log
+   * how many inputs the sweep keeps (keepsInput) and how large they are. Those
+   * never expire, so this line is how an operator learns what fills the disk.
+   *
+   * Low free space, once read, is always logged: when the size of the kept
+   * inputs cannot be measured (a folder that cannot be listed, a stat that
+   * fails other than for a file that went), the line says so instead. The
+   * day counts from a line that was logged, never from a check that logged
+   * nothing.
+   */
+  private async warnIfDiskLow(now: Date): Promise<void> {
+    if (now.getTime() - this.lastDiskWarnAt < DISK_WARN_EVERY_MS) {
+      return;
+    }
+    let free: number;
+    try {
+      free = await this.diskFreeBytes();
+    } catch (e) {
+      logger.warn(`essays: low-disk check failed: ${String(e)}`, CTX);
+      return;
+    }
+    if (free >= ESSAYS_DISK_WARN_GB * 1e9) {
+      return;
+    }
+    let kept: string;
+    try {
+      const { count, bytes } = await this.keptInputsSize();
+      kept = `${count} kept input(s) hold ${(bytes / 1e9).toFixed(1)} GB`;
+    } catch (e) {
+      kept = `the size of the kept inputs is unavailable (${String(e)})`;
+    }
+    logger.warn(
+      `essays: uploads volume has ${Math.round(free / 1e9)} GB free (below ${ESSAYS_DISK_WARN_GB} GB); ` +
+        `${kept}; nothing is deleted because of this`,
+      CTX
+    );
+    this.lastDiskWarnAt = now.getTime();
+  }
+
+  /** How many inputs the sweep keeps (keepsInput), and their bytes. */
+  private async keptInputsSize(): Promise<{ count: number; bytes: number }> {
+    let count = 0;
+    let bytes = 0;
+    for await (const r of this.finishedRows()) {
+      if (!(await this.keepsInput(r.userId, r.id))) {
+        continue;
+      }
+      const size = await dirBytes(
+        path.join(this.jobDir(r.userId, r.id), 'input')
+      );
+      if (size !== null) {
+        count++;
+        bytes += size;
+      }
+    }
+    return { count, bytes };
+  }
+
+  /** Free space on the uploads volume, as an unprivileged writer sees it. */
+  private async diskFreeBytes(): Promise<number> {
+    const st = await fs.statfs(this.uploadDir);
+    return st.bavail * st.bsize;
+  }
+
+  /** Remove orphaned upload temp files older than STAGING_MAX_AGE_MS. */
   private async sweepStaging(): Promise<void> {
     const stagingDir = path.join(this.uploadDir, 'essays', '_staging');
     let entries: string[];

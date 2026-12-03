@@ -353,9 +353,18 @@ export class EssaysController {
         ResponseHelper.unauthorized(res, 'Unauthorized', CTX);
         return;
       }
-      const ok = await this.service.deleteJob(userId, jobId);
-      if (!ok) {
-        ResponseHelper.notFound(res, 'Essays job not found', CTX);
+      const result = await this.service.deleteJob(userId, jobId);
+      if (result.ok === false) {
+        if (result.reason === 'in_flight') {
+          ResponseHelper.conflict(
+            res,
+            'This job is still queued or running; it can be deleted once it has finished',
+            CTX,
+            'ESSAYS_STATE_CONFLICT'
+          );
+        } else {
+          ResponseHelper.notFound(res, 'Essays job not found', CTX);
+        }
         return;
       }
       res.json({ success: true });

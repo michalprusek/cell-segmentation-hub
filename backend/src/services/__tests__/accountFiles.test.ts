@@ -14,7 +14,7 @@ vi.mock('../../db', () => ({
     image: { findMany: vi.fn() },
     project: { findMany: vi.fn(), findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
-    essayJob: { findMany: vi.fn() },
+    essayJob: { findMany: vi.fn(), findUnique: vi.fn() },
     apiJob: { findMany: vi.fn() },
     segmenterDataset: { findMany: vi.fn() },
   },
@@ -70,8 +70,9 @@ describe('collectUserFiles', () => {
       { id: OWN_PROJECT },
     ] as never);
     vi.mocked(prisma.essayJob.findMany).mockResolvedValue([
-      { resultZipKey: 'essays-results/job-1.zip' },
-      { resultZipKey: null },
+      { id: 'job-1', resultZipKey: 'essays-results/job-1.zip' },
+      // A rerun that failed detached its earlier zip: the key is gone, the file is not.
+      { id: 'job-2', resultZipKey: null },
     ] as never);
     vi.mocked(prisma.apiJob.findMany).mockResolvedValue([
       { id: 'job-xyz' },
@@ -101,6 +102,7 @@ describe('collectUserFiles', () => {
         'converted/img-own.png',
         'converted/img-by-sharee.png',
         'essays-results/job-1.zip',
+        'essays-results/job-2.zip',
       ])
     );
     expect(fileKeys).not.toContain(null);
@@ -390,6 +392,49 @@ describe('pending clean-ups survive a restart', () => {
     expect(prisma.project.findUnique).not.toHaveBeenCalled();
   });
 
+  it('looks an essay job up in its own table', async () => {
+    const job = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const files = {
+      fileKeys: [`essays-results/${job}.zip`],
+      dirKeys: [`essays/${OWNER}/${job}`],
+    };
+    const zip = await write(files.fileKeys[0]);
+    const input = await write(`essays/${OWNER}/${job}/input/a.nd2`);
+    await recordPendingCleanup({ kind: 'essayJob', id: job }, files, root);
+    // The run's row is still there (a rerun claimed it): nothing is touched.
+    vi.mocked(prisma.essayJob.findUnique).mockResolvedValue({ id: job } as never);
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 0, kept: 1, discarded: 0 });
+    expect([await exists(zip), await exists(input)]).toEqual([true, true]);
+
+    vi.mocked(prisma.essayJob.findUnique).mockResolvedValue(null as never);
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 1, kept: 0, discarded: 0 });
+    expect([await exists(zip), await exists(input)]).toEqual([false, false]);
+    expect(prisma.essayJob.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: job } })
+    );
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(prisma.project.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('keeps a list whose owner kind it does not know', async () => {
+    // Written by a newer build: no table here can say its owner is gone.
+    const mine = await write(`${OWNER}/${OWN_PROJECT}/originals/a.png`);
+    const list = await write('.pending-cleanup/later-x.json');
+    await fs.writeFile(
+      list,
+      JSON.stringify({
+        owner: { kind: 'later', id: OWNER },
+        createdAt: new Date().toISOString(),
+        files: FILES,
+      })
+    );
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null as never);
+    vi.mocked(prisma.project.findUnique).mockResolvedValue(null as never);
+
+    expect(await sweepPendingCleanups(root)).toEqual({ completed: 0, kept: 1, discarded: 0 });
+    expect(await exists(mine)).toBe(true);
+  });
+
   it('keeps the list when a file could not be removed, so the next sweep tries again', async () => {
     const manifest = await recordPendingCleanup(OWNER_REF, FILES, root);
     const spy = vi
@@ -447,5 +492,147 @@ describe('pending clean-ups survive a restart', () => {
 
     expect(result).toEqual({ completed: 1, kept: 1, discarded: 0 });
     expect(await exists(mine)).toBe(false);
+  });
+
+  describe('a list is in place whole or not at all', () => {
+    // Spies on `fs` are restored after every test (vitest `restoreMocks`).
+    const listDir = (): string => path.join(root, '.pending-cleanup');
+    const LIST_NAME = `project-${OWN_PROJECT}.json`;
+    const enospc = (): Error =>
+      Object.assign(new Error('ENOSPC: no space left on device, write'), {
+        code: 'ENOSPC',
+      });
+
+    it('a write that fails part-way (ENOSPC) leaves no file behind, partial or empty', async () => {
+      const mine = await write(`${OWNER}/${OWN_PROJECT}/originals/a.png`);
+      const realWriteFile = fs.writeFile.bind(fs);
+      // The disk fills after the first bytes: the file is there, its JSON
+      // never ends.
+      const writes = vi
+        .spyOn(fs, 'writeFile')
+        .mockImplementation(async (file, data, options) => {
+          await realWriteFile(file, String(data).slice(0, 20), options);
+          throw enospc();
+        });
+
+      const manifest = await recordPendingCleanup(OWNER_REF, FILES, root);
+
+      expect(writes).toHaveBeenCalledTimes(1);
+      // As before: no list, and the caller carries on without one.
+      expect(manifest).toBeNull();
+      // Not the half-written list, and not the file it was being written to.
+      expect(await fs.readdir(listDir())).toEqual([]);
+      vi.mocked(prisma.project.findUnique).mockResolvedValue(null as never);
+      expect(await sweepPendingCleanups(root)).toEqual({
+        completed: 0,
+        kept: 0,
+        discarded: 0,
+      });
+      expect(await exists(mine)).toBe(true);
+    });
+
+    it('two writers for one owner at once leave one whole list, not a mix of both', async () => {
+      // Two deletes of one project (two tabs) write a list under one name.
+      // A write reaches the disk in pieces; here both writers' first halves
+      // land before either's second half, as they can on a busy disk.
+      const many = {
+        fileKeys: Array.from(
+          { length: 40 },
+          (_, i) => `${OWNER}/${OWN_PROJECT}/originals/f${i}.png`
+        ),
+        dirKeys: [`projects/${OWN_PROJECT}`],
+      };
+      const realOpen = fs.open.bind(fs);
+      let halfway = 0;
+      let release!: () => void;
+      const bothHalfway = new Promise<void>(resolve => (release = resolve));
+      vi.spyOn(fs, 'writeFile').mockImplementation(async (file, data, options) => {
+        const text = String(data);
+        const half = Math.floor(text.length / 2);
+        const flag =
+          typeof options === 'object' && options?.flag ? options.flag : 'w';
+        const arrive = (): void => {
+          halfway += 1;
+          if (halfway === 2) {
+            release();
+          }
+        };
+        // A writer that cannot even open its file must not hold the other
+        // at the barrier until the test times out.
+        const handle = await realOpen(file as string, flag).catch(error => {
+          arrive();
+          throw error;
+        });
+        try {
+          await handle.write(text.slice(0, half), 0);
+          arrive();
+          await bothHalfway;
+          await handle.write(text.slice(half), half);
+        } finally {
+          await handle.close();
+        }
+      });
+
+      const written = await Promise.all([
+        recordPendingCleanup(OWNER_REF, FILES, root),
+        recordPendingCleanup(OWNER_REF, many, root),
+      ]);
+
+      const target = path.join(listDir(), LIST_NAME);
+      expect(written).toEqual([target, target]);
+      expect(await fs.readdir(listDir())).toEqual([LIST_NAME]);
+      const list = JSON.parse(await fs.readFile(target, 'utf8'));
+      expect(list.owner).toEqual(OWNER_REF);
+      // Whichever writer came last, its list whole.
+      expect([FILES, many]).toContainEqual(list.files);
+    });
+
+    it('a write stopped before its rename is never read as a list, and is removed after an hour', async () => {
+      const mine = await write(`${OWNER}/${OWN_PROJECT}/originals/a.png`);
+      // The process stops between writing the list and putting it in place:
+      // the rename never returns.
+      let stop!: (error: Error) => void;
+      const renames = vi
+        .spyOn(fs, 'rename')
+        .mockImplementation(
+          () => new Promise<void>((_, reject) => (stop = reject))
+        );
+      const recording = recordPendingCleanup(OWNER_REF, FILES, root);
+      await vi.waitFor(() => expect(renames).toHaveBeenCalledTimes(1));
+
+      // What is on disk is a complete list for a project whose row is gone:
+      // read as a list, it would delete that project's files.
+      const left = await fs.readdir(listDir());
+      expect(left).toHaveLength(1);
+      expect(left[0]).not.toMatch(/\.json$/);
+      const unfinished = path.join(listDir(), left[0]);
+      expect(JSON.parse(await fs.readFile(unfinished, 'utf8')).files).toEqual(
+        FILES
+      );
+      vi.mocked(prisma.project.findUnique).mockResolvedValue(null as never);
+
+      // Young: it may be a write still in progress, so it stays.
+      expect(await sweepPendingCleanups(root)).toEqual({
+        completed: 0,
+        kept: 0,
+        discarded: 0,
+      });
+      expect(await exists(unfinished)).toBe(true);
+      expect(await exists(mine)).toBe(true);
+
+      // An hour on, no write is still at it: thrown away, files untouched.
+      const later = Date.now() + 61 * 60 * 1000;
+      expect(await sweepPendingCleanups(root, later)).toEqual({
+        completed: 0,
+        kept: 0,
+        discarded: 1,
+      });
+      expect(await fs.readdir(listDir())).toEqual([]);
+      expect(await exists(mine)).toBe(true);
+      expect(prisma.project.findUnique).not.toHaveBeenCalled();
+
+      stop(enospc());
+      expect(await recording).toBeNull();
+    });
   });
 });

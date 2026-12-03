@@ -254,6 +254,31 @@ produces `frames × microtubules × 2` rows.
 | mean − median    | `signalMinusBackground` | `signal_minus_background` |
 | mean − mean      | —                       | `net_mean_intensity`      |
 
+### Essays: one table per measured channel
+
+The essays batch traces the microtubules once per position, on IRM, and
+measures **every** fluorescence channel of the well along the same centerlines,
+each into its own table: the main channel (the lowest wavelength) into
+`results.csv`, every further one into `results_<KEY>.csv` (`TIRF 640` →
+`results_TIRF_640.csv`). The band and ring geometry is built once per position
+and reused for every frame and every channel, so a microtubule covers exactly
+the same pixels in every table.
+
+- **The tables line up row for row.** Same rows, same order, joined on
+  (`well_id`, `recording`, `position`, `mt_id`, `tirf_frame`); only the
+  intensities (columns 7–13, 18, 19) and the channel's own diagnostics differ.
+- **Each channel has its own solution partner**: `solution_intensity_median`
+  is the median of the solution channel of the **same wavelength** (`488 InSol`
+  for `TIRF 488`). A partner of another wavelength is never taken; without
+  one the column is blank, never another channel's value.
+- **Focus per channel, one verdict per position.** `focus_tirf_score` and
+  `focus_reason` are the table's own channel. The fluorescence threshold
+  (0.184) was fitted on TIRF 488 only, so another channel is scored but never
+  flagged (`uncalibrated:<channel>` in `focus_reason`). `focus_flagged` is the
+  position's verdict — IRM and the main channel — and identical in every table.
+- `readout_channel` (column 34) names the table's channel on every row, and
+  `recording` (38) tells two recordings of one well apart.
+
 ---
 
 ## Kymograph velocity

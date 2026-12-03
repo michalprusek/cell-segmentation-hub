@@ -2332,15 +2332,21 @@ export default {
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
-        csv: 'results.csv — eine Zeile je Mikrotubulus mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame)',
+        csv: 'results.csv — eine Zeile je Mikrotubulus des Hauptkanals mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame). Die Spalten 34–36 nennen den Kanal, aus dem die Intensitäten gelesen wurden, seinen Lösungskanal und dessen Datei',
         failures:
           'failures.csv — jede Vertiefung oder Position, die nicht erzeugt werden konnte, und warum. Sie wird immer geschrieben, auch wenn sie leer ist',
         focus:
           'focus_qc.csv — eine Zeile je Position mit einem Unschärfewert für den segmentierten und den gemessenen Kanal. results.csv trägt dasselbe Urteil je Filament',
         overlays:
-          'Zwei Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, das andere das Messband gegen das Signal',
+          'Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, und je gemessenem Kanal eines das Messband gegen das Signal',
         annotations:
           'Eine JSON-Datei je Position mit den verfolgten Mittellinien und ihren Längen',
+        perChannel:
+          'results_<KEY>.csv — eine weitere Tabelle für jeden weiteren gemessenen Kanal, etwa results_TIRF_640.csv für TIRF 640, mit denselben Zeilen in derselben Reihenfolge wie results.csv. Jeder Kanal wird entlang derselben verfolgten Filamente gelesen und nimmt den Lösungskanal seiner eigenen Wellenlänge; seine Unschärfewerte stehen in focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — eine Zeile je Aufnahme eines Wells: seine Dateien, Positionen und Bilder, ein fehlender Kanal und, falls es nicht gemessen wurde, warum',
+        runSettings:
+          'run_settings.json — was den Lauf bestimmt hat: die Rolle jedes Kanals und wer sie festgelegt hat, welche Tabelle welchen Kanal enthält, und jeder Hinweis auf der Karte',
       },
       focusNote:
         'Die Unschärfe-Markierung ist ein Hinweis — nichts wird verworfen.',
@@ -2348,10 +2354,14 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und der Fluoreszenzkanal nur entlang dieser Spuren gelesen. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen drei Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Ein Kanal, dessen Rolle sich so nicht klären lässt (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), hält den Lauf an, bevor etwas gemessen wird: Die Karte nennt ihn, und die hochgeladenen Dateien bleiben erhalten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+      mainChannelNote:
+        'Bei mehreren Fluoreszenzkanälen enthält results.csv die niedrigste Wellenlänge.',
+      mainChannelNoteText:
+        'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal mit der niedrigsten Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Ein Kanal ohne Lösungskanal seiner Wellenlänge bekommt eine leere Lösungsspalte statt des Werts einer anderen Wellenlänge, und die Karte sagt auch das.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
-        'Eingabedateien werden entfernt, sobald ein Lauf sauber durchläuft, und eine Woche aufbewahrt, wenn nicht — genau der Lauf, den Sie wiederholen möchten. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
     },
 
     // Segmenter
@@ -3236,7 +3246,7 @@ export default {
   automatedEssays: {
     rerun: 'Erneut ausführen',
     rerunHint:
-      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig.',
+      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal oder ein Well nicht gemessen wurde oder ein Kanal keine Rolle hat.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
     rerunConfirm:
@@ -3270,10 +3280,59 @@ export default {
       'Die gemeinsam genutzte GPU war während der gesamten Wartezeit belegt, daher lief dieser Durchlauf auf der CPU und dauerte länger. Es liegt kein Fehler vor, eine Meldung ist nicht nötig.',
     download: 'Herunterladen',
     delete: 'Löschen',
+    deleteConfirm:
+      'Diesen Lauf und seine hochgeladenen Dateien löschen? Das lässt sich nicht rückgängig machen.',
+    deleteConfirmKept:
+      'Der Lauf hat einen aufgenommenen Kanal oder ein Well nicht gemessen, und diese Dateien sind die einzige Kopie davon.',
+    deleteConfirmZip:
+      'Das Ergebnis-ZIP wird ebenfalls gelöscht; laden Sie es vorher herunter, wenn Sie es behalten möchten.',
     deleteFailed: 'Der Lauf konnte nicht gelöscht werden',
     noNd2Found: 'In diesem Ordner wurden keine .nd2-Aufnahmen gefunden',
     someIgnored:
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',
+    tooManyFiles:
+      '{{count}} Dateien ausgewählt, aber höchstens {{max}} können auf einmal hochgeladen werden. Laden Sie den Ordner in Teilen hoch.',
+    notice: {
+      unmeasured:
+        '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      noSolution:
+        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer.',
+      focusUncalibrated:
+        '{{channel}}: Die Fokusprüfung ist für diesen Kanal nicht kalibriert, nur Werte.',
+      saturated:
+        '{{channel}}: {{p}} % der Pixel unter Mikrotubuli sind gesättigt.',
+      noMicrotubules: 'Wells ohne Mikrotubuli ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Kanäle ohne Rolle ({{count}}): {{channels}}. Sie brauchen eine, bevor dieser Ordner gemessen werden kann. Es wurde nichts gemessen; die Rohdaten bleiben erhalten.',
+      mainChannel:
+        'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
+      wellsNotMeasured:
+        'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+    },
+    noticeRule: {
+      lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
+      answer: 'Ihre Wahl',
+      memory: 'aus einem früheren Ordner übernommen',
+    },
+    wellReason: {
+      recordedTwice:
+        'zweimal aufgenommen, und niemand hat gewählt, welche Aufnahme zählt',
+      missingPart: 'ohne {{channels}}, das die anderen Wells haben',
+      filesDoNotFit:
+        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen',
+      untimed:
+        'mehrfach aufgenommen, und die Dateien lassen sich nicht nach Aufnahmezeit zuordnen (keine verwendbare Zeit in {{files}})',
+      framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
+      unreadable:
+        'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',
+      segmentationFailed:
+        'die Segmentierung ist an jeder Position fehlgeschlagen',
+      other: 'aus einem anderen Grund',
+    },
+    error: {
+      emptyOutput:
+        'Der Lauf endete, ohne dass in results.csv etwas gemessen wurde, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
+    },
     status: {
       queued: 'In Warteschlange',
       running: 'Verarbeitung',

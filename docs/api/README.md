@@ -376,15 +376,59 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 
 ## Automated Essays
 
-| Method | Path                                     | Purpose                                                                           |
-| ------ | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 512, 100 GB each) plus `folderName` |
-| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                    |
-| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                               |
-| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                 |
-| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                    |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                  |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete the job, its files and its ZIP                                             |
+| Method | Path                                     | Purpose                                                                                                 |
+| ------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 1152, 100 GB each) plus `folderName`                      |
+| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                                          |
+| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                     |
+| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                       |
+| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                          |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                                        |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
+
+- **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
+  and `src/types/essays.ts`) is answered `400`
+  `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
+  The page checks the count before it sends anything.
+- **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
+  field by field by `toJobDto`. Its 16 keys: `id`, `name`, `status`,
+  `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
+  `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
+  `readouts`. `userId`, `inputKey` and `outputKey` are never sent.
+- `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
+  from the worker's `status.json`, followed by an `unmeasured` notice
+  (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
+  run did not name itself (a re-run that failed before it read a well leaves
+  the earlier marker in place but reports no notices). A run refused because
+  a channel has no role carries a `layoutRefused` notice naming those
+  channels, and no second `unmeasured` line for them. It is empty while a run
+  is queued or running. A `failed` run carries none of the notices that
+  describe result tables (`mainChannel`, `noSolution`, `focusUncalibrated`,
+  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`), since
+  only a completed run has tables. A failed run may still have printed some:
+  `mainChannel`, `noSolution` and `focusUncalibrated` come before the model
+  loads, `saturated` and `noMicrotubules` after the last well, so a run whose
+  output could not be packaged has those too.
+- `readouts` is a completed run's list of measured channels,
+  `{key, channel, main}`, the main one (`results.csv`) first; `key` is the
+  suffix of that channel's `results_<key>.csv`. Each item is checked and an
+  item that is not that shape is dropped and logged. It is empty while a run
+  is queued or running, for every `failed` run, and for a run finished before
+  readouts existed.
+- `keepInput`, for a finished run, is `true` while the input does not expire:
+  `KEEP_INPUT.json` exists, or the run's `status.json` records an unmeasured
+  channel, a refusal for a channel without a role, open questions or a
+  `wellsNotMeasured` notice of any reason (the sweep's second guard, for a
+  marker the worker could not write). It is conservative: it is also `true`
+  when `KEEP_INPUT.json` cannot be checked, or `status.json` cannot be read
+  or parsed (any error other than a missing file), so `true` does not prove
+  that the run recorded a reason, and `notices` may name none.
+  It is always `false` while the run is queued or running, whatever is on
+  disk, by the same rule as `notices`.
+- `error` may be an i18n key starting with `automatedEssays.error.`
+  (`automatedEssays.error.emptyOutput`); the page translates it. Every other
+  value is English text. A run refused for a channel without a role is
+  `failed` with `error: null`: nothing failed, and its notices say why.
 
 See [Automated Essays](../guides/automated-essays.md).
 
