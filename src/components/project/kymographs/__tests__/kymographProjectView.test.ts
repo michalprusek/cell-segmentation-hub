@@ -4,6 +4,7 @@ import {
   KYMO_PREVIEW_POLL_MAX,
   KYMO_PREVIEW_POLL_MS,
   needsPreviews,
+  placeholderFootprint,
   previewPollInterval,
   previewState,
   sectionChannel,
@@ -211,5 +212,25 @@ describe('kymographProjectView', () => {
     expect(previewPollInterval(r, '488_nm', false, 30)).toBe(false);
     expect(previewPollInterval(undefined, '488_nm', false, 0)).toBe(false);
     expect(previewPollInterval(r, null, false, 1)).toBe(false);
+  });
+
+  it('keeps room for the first page of cards, and a whole page while the count is unknown', () => {
+    expect(placeholderFootprint(video({ trackCount: 7 }))).toEqual({
+      cards: 7,
+      showMore: false,
+    });
+    expect(placeholderFootprint(video({ trackCount: 30 }))).toEqual({
+      cards: 30,
+      showMore: false,
+    });
+    expect(placeholderFootprint(video({ trackCount: 31 }))).toEqual({
+      cards: 30,
+      showMore: true,
+    });
+    // No cached track index: the cold read this room is kept for.
+    expect(placeholderFootprint(video({ trackCount: null }))).toEqual({
+      cards: 30,
+      showMore: true,
+    });
   });
 });

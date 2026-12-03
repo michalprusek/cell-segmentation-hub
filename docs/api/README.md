@@ -440,6 +440,11 @@ missing thumbnails to be rendered in the background and answers at once:
   failed within the last 10 minutes (the failure back-off);
 - 400 for a channel the video does not declare.
 
+The web app (project page and editor) asks once for every missing version a
+track list names, so a version that appears later (a re-track, an edit in
+another tab) is asked for again; a request that arrives while its key's job
+runs makes that job run once more for the versions it did not plan.
+
 Jobs, one per (video, channel), run one at a time and behind the editor's
 renders on the ML. A job that rendered any thumbnail emits
 [`kymographPreviewsUpdated`](websocket.md#project-and-dashboard) to the project

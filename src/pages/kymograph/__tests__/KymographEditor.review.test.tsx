@@ -1169,6 +1169,42 @@ describe('KymographEditor: previews', () => {
     );
   });
 
+  it('asks again when the list names a preview version it has not asked for', async () => {
+    // A re-track while the first job ran re-minted a trackId: that job never
+    // planned the new version, and only a new request renders it.
+    const list = tracksResponse();
+    list.tracks[1] = {
+      ...list.tracks[1],
+      previews: {
+        ...list.tracks[1].previews,
+        GFP: { url: '/previews/track_B/GFP-old.png', ready: false },
+      },
+    };
+    vi.mocked(getKymographTracks).mockResolvedValue(list);
+    renderPage();
+    await loaded();
+    await waitFor(() =>
+      expect(requestKymographPreviews).toHaveBeenCalledTimes(1)
+    );
+
+    act(() => {
+      const again: KymoTracksResponse = JSON.parse(JSON.stringify(list));
+      again.tracks[1] = {
+        ...again.tracks[1],
+        trackId: 'track_B2',
+        previews: {
+          ...again.tracks[1].previews,
+          GFP: { url: '/previews/track_B2/GFP-new.png', ready: false },
+        },
+      };
+      qc.setQueryData(kymographKeys.tracks('c1'), again);
+    });
+    await waitFor(() =>
+      expect(requestKymographPreviews).toHaveBeenCalledTimes(2)
+    );
+    expect(requestKymographPreviews).toHaveBeenLastCalledWith('c1', 'GFP');
+  });
+
   it('asks once per channel: another channel that misses previews is asked for too', async () => {
     const list = tracksResponse();
     list.tracks[1] = {

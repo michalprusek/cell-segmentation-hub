@@ -349,9 +349,12 @@ In the **Kymographs** view:
   with its saved trajectories drawn on it, and the **Edited** or **Needs
   review** badge; a click opens the kymograph editor on that microtubule and
   channel;
+- a video's microtubules are loaded when its section comes near the screen,
+  one video at a time; until then grey placeholder cards hold its place, so
+  scrolling down loads the next video;
 - thumbnails are rendered in the background the first time they are needed,
   and appear without a reload (**Rendering…** until then). A re-track or a
-  changed geometry renders them again.
+  changed geometry renders them again, also while the page is open.
 
 ---
 

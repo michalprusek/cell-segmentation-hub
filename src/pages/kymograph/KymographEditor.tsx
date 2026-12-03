@@ -33,6 +33,10 @@ import {
   saveKymographSet,
 } from '@/lib/kymographApi';
 import { defaultKymographChannel } from '@/lib/kymographGeometry';
+import {
+  KymographPreviewRequests,
+  missingPreviewUrls,
+} from '@/lib/kymographPreviewRequests';
 import { logger } from '@/lib/logger';
 import { DEFAULT_MT_KYMOGRAPH_LINE_WIDTH } from '@/pages/export/components/MicrotubuleKymographsSection';
 import KeyboardShortcutsHelp from '@/pages/segmentation/components/KeyboardShortcutsHelp';
@@ -818,20 +822,19 @@ export default function KymographEditor() {
   useKymographPreviewUpdates(projectId, update =>
     applyKymographPreviewUpdate(qc, update)
   );
-  // Asked for once per video and channel per visit: the server renders what
-  // is missing in the background, and the socket brings each one as it is
-  // done.
-  const previewsAsked = useRef(new Set<string>());
+  // Asked for once per preview version (KymographPreviewRequests): the server
+  // renders what is missing in the background, and the socket brings each one
+  // as it is done. Versions that appear later (a re-track, an edit in another
+  // tab) are asked for again.
+  const [previewsAsked] = useState(() => new KymographPreviewRequests());
   useEffect(() => {
     if (channel === null) return;
-    if (!list.some(tr => !tr.previews[channel]?.ready)) return;
-    const key = `${videoId}:${channel}`;
-    if (previewsAsked.current.has(key)) return;
-    previewsAsked.current.add(key);
+    const missing = missingPreviewUrls(list, channel);
+    if (!previewsAsked.claim(videoId, channel, missing)) return;
     requestKymographPreviews(videoId, channel).catch(error => {
       logger.debug('Kymograph previews could not be requested', error);
     });
-  }, [list, channel, videoId]);
+  }, [list, channel, videoId, previewsAsked]);
 
   // ---- Refusals of an edit ----
   const refusal = editor.state.lastRefusal;

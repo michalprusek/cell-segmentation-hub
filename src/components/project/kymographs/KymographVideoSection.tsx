@@ -1,15 +1,17 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useLanguage } from '@/contexts/exports';
 import { useInViewOnce } from '@/hooks/useInViewOnce';
 import { getKymographTracks, kymographKeys } from '@/lib/kymographApi';
+import { missingPreviewUrls } from '@/lib/kymographPreviewRequests';
+import type { RequestThrottle } from '@/lib/requestThrottle';
+import { cn } from '@/lib/utils';
 import type { KymoVideoSummary } from '@/types/kymograph';
 import KymographCard from './KymographCard';
 import {
   KYMO_CARDS_PER_PAGE,
-  needsPreviews,
+  placeholderFootprint,
   previewPollInterval,
   previewState,
   sectionChannel,
@@ -23,8 +25,16 @@ export interface KymographVideoSectionProps {
   selectedChannel: string | null;
   /** keys `${containerId}:${channel}` whose render the server refused (queued false, missing > 0) */
   refusedPreviews: ReadonlySet<string>;
-  /** must be stable (useCallback): called from an effect */
-  onPreviewsMissing: (containerId: string, channel: string) => void;
+  /** must be stable (useCallback): called from an effect, with the URLs of
+   *  the channel's previews that are not rendered yet */
+  onPreviewsMissing: (
+    containerId: string,
+    channel: string,
+    missing: readonly string[]
+  ) => void;
+  /** Every section's track list is read through this one-slot queue: one
+   *  read in flight at a time for the whole view (see ProjectKymographView). */
+  tracksRequests: RequestThrottle;
 }
 
 const NO_FRAMES: readonly number[] = Object.freeze([]);
@@ -32,7 +42,8 @@ const NO_FRAMES: readonly number[] = Object.freeze([]);
 /**
  * The kymographs of one tracked video: a header with its counts, then one
  * card per microtubule. The track list is read only once the section comes
- * near the viewport.
+ * near the viewport, and until then the section keeps the room its cards
+ * will take (see CardsPlaceholder).
  */
 export default function KymographVideoSection({
   projectId,
@@ -40,6 +51,7 @@ export default function KymographVideoSection({
   selectedChannel,
   refusedPreviews,
   onPreviewsMissing,
+  tracksRequests,
 }: KymographVideoSectionProps): JSX.Element {
   const { t } = useLanguage();
   const headingId = useId();
@@ -50,10 +62,28 @@ export default function KymographVideoSection({
   const refused =
     channel !== null && refusedPreviews.has(`${video.containerId}:${channel}`);
 
+  // This section's own reads of the list on its channel, for the poll cap.
+  // A fresh count on mount and on a channel change; never the cache entry's
+  // dataUpdateCount, which the editor's reads and saves and every socket
+  // update of the same list raise as well.
+  const reads = useRef<{ channel: string | null; count: number }>({
+    channel,
+    count: 0,
+  });
+
   const query = useQuery({
     // The editor's key: a saved set invalidates this list too.
     queryKey: kymographKeys.tracks(video.containerId),
-    queryFn: ({ signal }) => getKymographTracks(video.containerId, signal),
+    queryFn: ({ signal }) => {
+      if (reads.current.channel !== channel) {
+        reads.current = { channel, count: 0 };
+      }
+      reads.current.count += 1;
+      return tracksRequests.schedule(
+        () => getKymographTracks(video.containerId, signal),
+        signal
+      );
+    },
     enabled: inView,
     // The app keeps a query fresh for 60 s (App.tsx), and this GET is where
     // saved sets are reconciled: a list cached before a visit to the video
@@ -65,21 +95,23 @@ export default function KymographVideoSection({
     // session whose socket never joined the project room) would leave the
     // cards on "Rendering…" until a reload. So the list is re-read while a
     // preview of this channel is pending and its render was not refused,
-    // every 20 s, at most 30 times. A socket update that makes every preview
-    // ready stops it without a refetch.
+    // every 20 s, at most 30 reads per channel. A socket update that makes
+    // every preview ready stops it without a refetch.
     refetchInterval: q =>
       previewPollInterval(
         q.state.data,
         channel,
         refused,
-        q.state.dataUpdateCount
+        reads.current.channel === channel ? reads.current.count : 0
       ),
   });
   const data = query.data;
 
   useEffect(() => {
-    if (data && channel !== null && needsPreviews(data, channel)) {
-      onPreviewsMissing(video.containerId, channel);
+    if (!data || channel === null) return;
+    const missing = missingPreviewUrls(data.tracks, channel);
+    if (missing.length > 0) {
+      onPreviewsMissing(video.containerId, channel, missing);
     }
   }, [data, channel, video.containerId, onPreviewsMissing]);
 
@@ -144,15 +176,6 @@ export default function KymographVideoSection({
             {t('kymographProject.section.retry')}
           </Button>
         </div>
-      ) : query.isLoading ? (
-        <div
-          aria-hidden
-          className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3"
-        >
-          {[0, 1, 2, 3].map(i => (
-            <Skeleton key={i} className="h-32" />
-          ))}
-        </div>
       ) : data && tracks.length === 0 ? (
         <p className="text-sm text-gray-500 dark:text-gray-400">
           {t('kymographProject.section.empty')}
@@ -186,7 +209,67 @@ export default function KymographVideoSection({
             </Button>
           )}
         </>
-      ) : null}
+      ) : (
+        // Not near the viewport yet, waiting for its turn, or being read.
+        <CardsPlaceholder video={video} reading={inView} />
+      )}
     </section>
+  );
+}
+
+/**
+ * The room a section's cards will take, kept until its list is read.
+ *
+ * Why: every section is mounted at once, and each reads its list once it
+ * comes within the observer's margin (400 px) of the viewport. A section that
+ * is only its header (about 56 px with the gap) put every section within that
+ * margin at the first observer callback. Measured on a throwaway stack
+ * (2026-12-03, 1280 x 800, a project of six tracked 300-frame videos with no
+ * cached index): all six GET .../tracks left in the same millisecond, and the
+ * backend's six index builds ended 3.6 to 14.4 s later, one after another, on
+ * its one event loop. Each of those reads may build its video's track index
+ * cold (see useInViewOnce).
+ *
+ * A placeholder card is as tall as a card whose kymograph has more rows than
+ * columns, the usual case (its thumbnail is then 10rem tall): on the clone of
+ * a real 300-frame video, 97 of 148 kymographs. A wider one is lower, so the
+ * room is rather too much than too little, except for a near-square
+ * kymograph in a column wider than 10rem (one or two columns, a narrow
+ * window).
+ */
+function CardsPlaceholder({
+  video,
+  reading,
+}: {
+  video: KymoVideoSummary;
+  /** near the viewport: its list is being read or waits for its turn */
+  reading: boolean;
+}): JSX.Element {
+  const { cards, showMore } = placeholderFootprint(video);
+  return (
+    <div
+      aria-hidden
+      data-testid="kymo-section-placeholder"
+      // One pulse per section, not one per card: an animated element gets a
+      // compositor layer of its own.
+      className={cn('space-y-3', reading && 'animate-pulse')}
+    >
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3">
+        {Array.from({ length: cards }, (_, i) => (
+          // The card's box: border, p-2, gap-1.5, thumbnail, label row.
+          <div
+            key={i}
+            data-testid="kymo-card-placeholder"
+            className="flex flex-col gap-1.5 rounded-md border border-gray-200 p-2 dark:border-gray-700"
+          >
+            <div className="h-40 rounded bg-gray-100 dark:bg-gray-800" />
+            <div className="h-5 w-12 rounded bg-gray-100 dark:bg-gray-800" />
+          </div>
+        ))}
+      </div>
+      {showMore && (
+        <div className="h-9 w-36 rounded-md bg-gray-100 dark:bg-gray-800" />
+      )}
+    </div>
   );
 }

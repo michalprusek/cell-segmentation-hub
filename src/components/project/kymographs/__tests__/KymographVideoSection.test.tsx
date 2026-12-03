@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getKymographTracks } from '@/lib/kymographApi';
+import { getKymographTracks, kymographKeys } from '@/lib/kymographApi';
 import { trajectoryToSvgPoints } from '@/lib/kymographGeometry';
+import { RequestThrottle } from '@/lib/requestThrottle';
 import {
   makeAppQueryClient,
   makeQueryClient,
@@ -13,8 +14,20 @@ import type { KymoPoint } from '@/types/kymograph';
 import KymographVideoSection, {
   type KymographVideoSectionProps,
 } from '../KymographVideoSection';
-import { KYMO_PREVIEW_POLL_MAX } from '../kymographProjectView';
-import { FRAMES, previewUrl, set, tracksResponse, video } from './fixtures';
+import {
+  KYMO_CARDS_PER_PAGE,
+  KYMO_PREVIEW_POLL_MAX,
+} from '../kymographProjectView';
+import {
+  CH_488,
+  CH_640,
+  CH_IRM,
+  FRAMES,
+  previewUrl,
+  set,
+  tracksResponse,
+  video,
+} from './fixtures';
 
 const view = vi.hoisted(() => ({ inView: false }));
 
@@ -49,6 +62,7 @@ function renderSection(
           selectedChannel="488_nm"
           refusedPreviews={new Set()}
           onPreviewsMissing={onPreviewsMissing}
+          tracksRequests={new RequestThrottle(1)}
           {...props}
         />
       </MemoryRouter>
@@ -95,6 +109,49 @@ describe('KymographVideoSection', () => {
       expect(screen.getByText(s)).toBeInTheDocument();
     }
     expectNoRawPlaceholders();
+  });
+
+  describe('before its list is read, it keeps the room of its cards', () => {
+    const placeholders = () =>
+      screen.queryAllByTestId('kymo-card-placeholder').length;
+
+    it('its first page when the count is known', () => {
+      view.inView = false;
+      renderSection({ video: video({ trackCount: 7 }) });
+      expect(placeholders()).toBe(7);
+      expect(screen.queryAllByRole('link')).toHaveLength(0);
+    });
+
+    it('at most one page of cards', () => {
+      view.inView = false;
+      renderSection({ video: video({ trackCount: 148 }) });
+      expect(placeholders()).toBe(KYMO_CARDS_PER_PAGE);
+    });
+
+    it('a whole page while the count is unknown (no cached index)', () => {
+      view.inView = false;
+      renderSection({ video: video({ trackCount: null }) });
+      expect(placeholders()).toBe(KYMO_CARDS_PER_PAGE);
+    });
+
+    it('also while its read waits for another section', async () => {
+      // The view's one slot is taken: this section is near the viewport and
+      // asked, but must keep its room, or the sections below it would come
+      // into view as well.
+      const busy = new RequestThrottle(1);
+      let release!: () => void;
+      void busy.schedule(() => new Promise<void>(r => (release = r)));
+      vi.mocked(getKymographTracks).mockResolvedValue(tracksResponse(7));
+      renderSection({ video: video({ trackCount: 7 }), tracksRequests: busy });
+      await act(async () => {});
+      expect(getKymographTracks).not.toHaveBeenCalled();
+      expect(placeholders()).toBe(7);
+      act(() => release());
+      // Not the header: it says 7 from the summary already.
+      await waitFor(() => expect(screen.getAllByRole('link')).toHaveLength(7));
+      expect(getKymographTracks).toHaveBeenCalledTimes(1);
+      expect(placeholders()).toBe(0);
+    });
   });
 
   it('then loads the tracks once, with the query signal', async () => {
@@ -145,11 +202,13 @@ describe('KymographVideoSection', () => {
     expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull();
   });
 
-  it('asks for the previews of its channel when one is missing', async () => {
-    vi.mocked(getKymographTracks).mockResolvedValue(pendingSecond());
+  it('asks for the previews of its channel when one is missing, naming them', async () => {
+    vi.mocked(getKymographTracks).mockResolvedValue(pendingSecond(3));
     renderSection();
     await waitFor(() =>
-      expect(onPreviewsMissing).toHaveBeenCalledWith('cA', '488_nm')
+      expect(onPreviewsMissing).toHaveBeenCalledWith('cA', '488_nm', [
+        previewUrl('cA', 'track_2', '488_nm'),
+      ])
     );
   });
 
@@ -293,6 +352,75 @@ describe('KymographVideoSection', () => {
       expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
       await act(() => vi.advanceTimersByTimeAsync(5 * 20_000));
       expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
+    });
+
+    it('counts its own reads, not the updates of a list the editor and the socket share', async () => {
+      // The same cache entry served the editor: its reads, every save and
+      // every socket update raised its dataUpdateCount past the cap.
+      const client = makeQueryClient();
+      for (let i = 0; i < KYMO_PREVIEW_POLL_MAX + 10; i += 1) {
+        client.setQueryData(kymographKeys.tracks('cA'), pendingSecond());
+      }
+      vi.mocked(getKymographTracks).mockResolvedValue(pendingSecond());
+      renderSection({}, client);
+      await waitFor(() => expect(getKymographTracks).toHaveBeenCalledTimes(1));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      await waitFor(() => expect(getKymographTracks).toHaveBeenCalledTimes(2));
+      for (let i = 0; i < KYMO_PREVIEW_POLL_MAX + 1; i += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+      }
+      expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
+    });
+
+    it('a channel change starts a new count', async () => {
+      const both = () => {
+        const r = pendingSecond();
+        r.tracks[1].previews['640_nm'] = {
+          url: previewUrl('cA', 'track_2', '640_nm'),
+          ready: false,
+        };
+        return r;
+      };
+      vi.mocked(getKymographTracks).mockImplementation(async () => both());
+      const twoChannels = video({ channels: [CH_IRM, CH_488, CH_640] });
+      const client = makeQueryClient();
+      const throttle = new RequestThrottle(1);
+      const { rerender } = renderSection(
+        { video: twoChannels, tracksRequests: throttle },
+        client
+      );
+      await screen.findByText('Rendering…');
+      for (let i = 0; i < KYMO_PREVIEW_POLL_MAX + 1; i += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+      }
+      expect(getKymographTracks).toHaveBeenCalledTimes(KYMO_PREVIEW_POLL_MAX);
+
+      rerender(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <KymographVideoSection
+              projectId="p1"
+              video={twoChannels}
+              selectedChannel="640_nm"
+              refusedPreviews={new Set()}
+              onPreviewsMissing={onPreviewsMissing}
+              tracksRequests={throttle}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      await waitFor(() =>
+        expect(getKymographTracks).toHaveBeenCalledTimes(
+          KYMO_PREVIEW_POLL_MAX + 1
+        )
+      );
+      for (let i = 0; i < KYMO_PREVIEW_POLL_MAX + 1; i += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+      }
+      expect(getKymographTracks).toHaveBeenCalledTimes(
+        2 * KYMO_PREVIEW_POLL_MAX
+      );
     });
   });
 });

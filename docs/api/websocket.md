@@ -101,8 +101,9 @@ rendered nothing sends nothing. The name is `KYMO_SOCKET_EVENTS.previewsUpdated`
 in the shared kymograph types, used on both sides
 (`backend/src/types/websocket.ts`, `src/services/webSocketManager.ts`). The
 project page swaps the thumbnails in. While thumbnails are being rendered it
-also re-reads the video's tracks now and then (`KYMO_PREVIEW_POLL_MS`), so a
-missed message only delays a picture ([REST API](README.md#kymographs)).
+also re-reads the video's tracks now and then (`KYMO_PREVIEW_POLL_MS`, at most
+`KYMO_PREVIEW_POLL_MAX` reads per section and channel), so a missed message
+only delays a picture ([REST API](README.md#kymographs)).
 
 `segmentation:cancelled` / `segmentation:bulk-cancelled` are sent to the user
 room when queued work is cancelled. Until 2026-10-24 the client registered

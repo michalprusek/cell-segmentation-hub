@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKymographPreviewUpdates } from '@/hooks/useKymographPreviewUpdates';
 import {
   getKymographTracks,
+  kymographKeys,
   requestKymographPreviews,
 } from '@/lib/kymographApi';
 import { logger } from '@/lib/logger';
@@ -119,7 +120,7 @@ function renderView(o: Partial<ProjectKymographViewProps> = {}) {
     </QueryClientProvider>
   );
   const result = render(ui);
-  return { ...result, rerenderSame: () => result.rerender(ui) };
+  return { ...result, client, rerenderSame: () => result.rerender(ui) };
 }
 
 /** No `{{placeholder}}` reaches the user. */
@@ -185,6 +186,115 @@ describe('ProjectKymographView', () => {
     await act(async () => {});
     expect(requestsFor('cA', '488_nm')).toBe(1);
     expect(requestsFor('cA', '640_nm')).toBe(1);
+  });
+
+  it('asks again when the list names preview versions it has not asked for', async () => {
+    // A re-track re-minted the trackIds while the first job ran: that job
+    // never planned the new versions, and only a new request renders them.
+    let minted = false;
+    vi.mocked(getKymographTracks).mockImplementation(async id => {
+      const r = tracksOf(id);
+      if (id === 'cA') {
+        const n = minted ? 9 : 1;
+        r.tracks[0] = track(n, {}, 'cA');
+        r.tracks[0].previews['488_nm'] = {
+          url: previewUrl('cA', `track_${n}`, '488_nm'),
+          ready: false,
+        };
+      }
+      return r;
+    });
+    const { client } = renderView();
+    await waitFor(() => expect(requestsFor('cA', '488_nm')).toBe(1));
+
+    // The same missing version read again: nothing new to ask for.
+    await act(() =>
+      client.invalidateQueries({ queryKey: kymographKeys.tracks('cA') })
+    );
+    await waitFor(() => expect(callsFor('cA')).toBe(2));
+    await act(async () => {});
+    expect(requestsFor('cA', '488_nm')).toBe(1);
+
+    minted = true;
+    await act(() =>
+      client.invalidateQueries({ queryKey: kymographKeys.tracks('cA') })
+    );
+    await screen.findByRole('link', {
+      name: 'Open T9 in the kymograph editor',
+    });
+    await waitFor(() => expect(requestsFor('cA', '488_nm')).toBe(2));
+    expect(requestsFor('cC', '640_nm')).toBe(0);
+  });
+
+  it('a list that shrank as renders arrived asks nothing more', async () => {
+    answerWithPending('488_nm');
+    vi.mocked(getKymographTracks).mockImplementation(async id => {
+      const r = tracksOf(id);
+      if (id === 'cA') {
+        for (const k of [0, 1]) {
+          r.tracks[k].previews['488_nm'] = {
+            url: previewUrl('cA', `track_${k + 1}`, '488_nm'),
+            ready: false,
+          };
+        }
+      }
+      return r;
+    });
+    renderView();
+    await waitFor(() => expect(requestsFor('cA', '488_nm')).toBe(1));
+    expect(await screen.findAllByText('Rendering…')).toHaveLength(2);
+    // The job's first chunk: one of the two arrives through the socket.
+    act(() =>
+      captured.cb!({
+        projectId: 'p1',
+        containerId: 'cA',
+        channel: '488_nm',
+        previews: [
+          {
+            trackId: 'track_1',
+            previewUrl: previewUrl(
+              'cA',
+              'track_1',
+              '488_nm',
+              'cccccccccccccccc'
+            ),
+          },
+        ],
+      })
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText('Rendering…')).toHaveLength(1)
+    );
+    await act(async () => {});
+    expect(requestsFor('cA', '488_nm')).toBe(1);
+  });
+
+  it('a refused render is asked again for new versions, and reads "Rendering…" once queued', async () => {
+    let minted = false;
+    vi.mocked(getKymographTracks).mockImplementation(async id => {
+      const r = tracksOf(id);
+      if (id === 'cA') {
+        const n = minted ? 9 : 1;
+        r.tracks[0] = track(n, {}, 'cA');
+        r.tracks[0].previews['488_nm'] = {
+          url: previewUrl('cA', `track_${n}`, '488_nm'),
+          ready: false,
+        };
+      }
+      return r;
+    });
+    vi.mocked(requestKymographPreviews)
+      .mockResolvedValueOnce({ queued: false, missing: 1 })
+      .mockResolvedValue({ queued: true, missing: 1 });
+    const { client } = renderView();
+    expect(await screen.findByText('No preview')).toBeInTheDocument();
+    minted = true;
+    await act(() =>
+      client.invalidateQueries({ queryKey: kymographKeys.tracks('cA') })
+    );
+    await waitFor(() => expect(requestsFor('cA', '488_nm')).toBe(2));
+    expect(await screen.findByText('Rendering…')).toBeInTheDocument();
+    expect(screen.queryByText('No preview')).toBeNull();
   });
 
   it('a websocket update swaps a thumbnail in without refetching', async () => {

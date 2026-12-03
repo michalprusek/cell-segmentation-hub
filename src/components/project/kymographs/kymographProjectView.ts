@@ -17,7 +17,11 @@ export const KYMO_CARDS_PER_PAGE = 30;
  *  in case the socket message that announces them is missed. */
 export const KYMO_PREVIEW_POLL_MS = 20_000;
 
-/** At most this many reads per section, about 10 minutes of polling. */
+/** At most this many reads per section and channel, about 10 minutes of
+ *  polling. Counted by the section itself, from its mount or its last channel
+ *  change: the cache entry's `dataUpdateCount` also counts the editor's reads,
+ *  every set mutation and every socket update of the same list, so a list
+ *  used for a while had no polls left before the first one. */
 export const KYMO_PREVIEW_POLL_MAX = 30;
 
 export type KymoPreviewState = 'ready' | 'pending' | 'unavailable';
@@ -127,18 +131,38 @@ export function needsPreviews(
 }
 
 /** React Query's `refetchInterval` for a section: poll while a preview of its
- *  channel is pending and the render was not refused, up to the cap. */
+ *  channel is pending and the render was not refused, up to the cap. `reads`
+ *  is how often the section itself has read the list on this channel. */
 export function previewPollInterval(
   tracks: KymoTracksResponse | undefined,
   channel: string | null,
   refused: boolean,
-  dataUpdateCount: number
+  reads: number
 ): number | false {
   return tracks &&
     channel &&
     !refused &&
     needsPreviews(tracks, channel) &&
-    dataUpdateCount < KYMO_PREVIEW_POLL_MAX
+    reads < KYMO_PREVIEW_POLL_MAX
     ? KYMO_PREVIEW_POLL_MS
     : false;
+}
+
+/**
+ * The room a section keeps for its cards before its list is read: its first
+ * page of cards, and the "Show more" button when there are more. A video whose
+ * count is unknown gets a whole page and the button: `trackCount` is null
+ * exactly when its track index is not cached, the expensive case.
+ */
+export function placeholderFootprint(video: KymoVideoSummary): {
+  cards: number;
+  showMore: boolean;
+} {
+  if (video.trackCount === null) {
+    return { cards: KYMO_CARDS_PER_PAGE, showMore: true };
+  }
+  return {
+    cards: Math.min(video.trackCount, KYMO_CARDS_PER_PAGE),
+    showMore: video.trackCount > KYMO_CARDS_PER_PAGE,
+  };
 }

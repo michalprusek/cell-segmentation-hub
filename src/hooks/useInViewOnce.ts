@@ -17,6 +17,12 @@ type ObserverInit = IntersectionObserverInit & { scrollMargin?: string };
  * the single Node process (measured on production 2026-11-30). A project with
  * six tracked videos that asked for all of them at once would block every user
  * for seconds.
+ *
+ * The gate only gates when the element is as tall before it is in view as
+ * after: elements that are empty until they are read all intersect at the
+ * first callback. A kymograph section keeps the room of its cards
+ * (CardsPlaceholder in KymographVideoSection.tsx), and the view reads the
+ * sections one at a time.
  */
 export function useInViewOnce<T extends Element>(
   rootMargin = '400px',
