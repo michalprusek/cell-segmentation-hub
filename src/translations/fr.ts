@@ -3321,7 +3321,7 @@ export default {
     },
     error: {
       emptyOutput:
-        'Le traitement s’est terminé sans produire results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
+        'Le traitement s’est terminé sans aucune mesure dans results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
     },
     status: {
       queued: 'En file d’attente',

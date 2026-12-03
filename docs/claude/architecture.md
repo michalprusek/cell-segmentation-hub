@@ -485,10 +485,14 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost
   by a recreated worker, exit 2 at model load) leaves the earlier marker but
-  no notices, so the marker is what still names the kept channels. A
-  missing `output/results.csv` at finalize fails the row with
-  `automatedEssays.error.emptyOutput` instead of zipping an empty archive over
-  the good one. **Rerun order:** when there is no marker and `status.json`
+  no notices, so the marker is what still names the kept channels. An
+  `output/results.csv` at finalize that is missing, or holds its header alone
+  while the worker counted no measured position (`positionsDone`), fails the
+  row with `automatedEssays.error.emptyOutput` instead of zipping an archive
+  with nothing measured over the good one. evaluate.py exits 0 when every
+  well was refused, unreadable or failed at segmentation; a run whose
+  positions found no microtubule writes the same header-only bytes and is
+  packaged, since its focus tables say why. **Rerun order:** when there is no marker and `status.json`
   records a reason, write `KEEP_INPUT.json` from it (`keepStatusAsMarker`,
   refusing the rerun when that fails; deleting `status.json` was otherwise the
   end of the only guard), then delete `status.json`, THEN the compare-and-set

@@ -3319,7 +3319,7 @@ export default {
     },
     error: {
       emptyOutput:
-        'The run finished without producing results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
+        'The run finished with nothing measured in results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
     },
     status: {
       queued: 'Queued',

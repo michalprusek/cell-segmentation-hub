@@ -3263,7 +3263,7 @@ export default {
     },
     error: {
       emptyOutput:
-        'Běh skončil, aniž vytvořil results.csv, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
+        'Běh skončil, aniž by v results.csv bylo cokoli změřeno, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
     },
     status: {
       queued: 'Ve frontě',

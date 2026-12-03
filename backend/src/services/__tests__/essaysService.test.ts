@@ -1101,6 +1101,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     fsReadFile.mockResolvedValue(
       JSON.stringify({
         state: 'completed',
+        positionsDone: 3,
         mtCount: 7,
         notices: [unmeasured],
         readouts: [TIRF_488],

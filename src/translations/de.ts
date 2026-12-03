@@ -3331,7 +3331,7 @@ export default {
     },
     error: {
       emptyOutput:
-        'Der Lauf endete, ohne results.csv zu erzeugen, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
+        'Der Lauf endete, ohne dass in results.csv etwas gemessen wurde, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
     },
     status: {
       queued: 'In Warteschlange',

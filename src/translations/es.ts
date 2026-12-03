@@ -3306,7 +3306,7 @@ export default {
     },
     error: {
       emptyOutput:
-        'La ejecución terminó sin generar results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
+        'La ejecución terminó sin nada medido en results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
     },
     status: {
       queued: 'En cola',

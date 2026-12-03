@@ -3096,7 +3096,7 @@ export default {
     },
     error: {
       emptyOutput:
-        '任务已结束但未生成 results.csv，因此没有打包任何内容。请重新运行 — 上传的文件仍保存在服务器上。',
+        '任务已结束，但 results.csv 中没有任何测量结果，因此没有打包任何内容。请重新运行 — 上传的文件仍保存在服务器上。',
     },
     status: {
       queued: '排队中',

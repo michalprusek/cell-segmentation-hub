@@ -319,7 +319,7 @@ describe('AutomatedEssays run notices and stored error keys', () => {
     ]);
     const el = await renderPage();
     expect(el).toHaveTextContent(
-      'The run finished without producing results.csv, so nothing was packaged.'
+      'The run finished with nothing measured in results.csv, so nothing was packaged.'
     );
     expect(el.textContent).not.toContain('automatedEssays.error');
   });

@@ -457,6 +457,21 @@ export function toJobDto(
 
 const exportDir = (): string => path.resolve(process.env.EXPORT_DIR || './exports');
 
+/** Whether a CSV has a line under its header. Reads the first 64 KiB only:
+ *  results.csv's header is 568 bytes, and a first row follows it at once. */
+async function hasRowUnderHeader(file: string): Promise<boolean> {
+  const fh = await fs.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead).toString('latin1');
+    const end = head.indexOf('\n');
+    return end >= 0 && /\S/.test(head.slice(end + 1));
+  } finally {
+    await fh.close();
+  }
+}
+
 /** Coerce a worker-reported progress into the 0-100 invariant. */
 const clampProgress = (n: number): number =>
   Math.min(100, Math.max(0, Math.round(Number.isFinite(n) ? n : 0)));
@@ -531,7 +546,9 @@ export const ESSAYS_INPUT_RETENTION_DAYS = Number.parseInt(
   10
 );
 
-/** Stored in `error` (and translated by the page) when a run left no results.csv. */
+/** Stored in `error` (and translated by the page) when a run left nothing
+ *  measured in results.csv: no file, or its header alone from a run that
+ *  measured no position (outputHasResults). */
 export const EMPTY_OUTPUT_ERROR = 'automatedEssays.error.emptyOutput';
 
 /** Whether a kept input has outlived the retention window.
@@ -1719,10 +1736,10 @@ export class EssaysService {
       asRead = unchanged;
 
       const outputDir = path.join(this.jobDir(job.userId, job.id), 'output');
-      // No results.csv means the run wrote nothing worth packaging, or the
-      // folder was emptied under it. Zipping it anyway gives a valid, empty
-      // archive that the card would offer as this run's result.
-      if (!(await this.outputHasResults(outputDir))) {
+      // Nothing measured in results.csv means the run wrote nothing worth
+      // packaging, or the folder was emptied under it. Zipping it anyway
+      // gives a valid archive that the card would offer as this run's result.
+      if (!(await this.outputHasResults(outputDir, ws))) {
         const failed = await prisma.essayJob.updateMany({
           where: unchanged,
           data: { status: 'failed', error: EMPTY_OUTPUT_ERROR },
@@ -1732,7 +1749,7 @@ export class EssaysService {
           return;
         }
         logger.error(
-          `essays job ${job.id}: output has no results.csv, nothing packaged; output/ kept for inspection`,
+          `essays job ${job.id}: nothing measured in results.csv, nothing packaged; output/ kept for inspection`,
           undefined,
           CTX
         );
@@ -1848,18 +1865,36 @@ export class EssaysService {
     );
   }
 
-  /** Whether the run wrote results.csv. Only "no such file" is a no; any other
-   *  error is thrown, so an unreadable folder fails as unpackaged, not as empty. */
-  private async outputHasResults(outputDir: string): Promise<boolean> {
+  /**
+   * Whether the run left a result to package. evaluate.py opens results.csv
+   * before the first well and exits 0 even when every well was refused,
+   * unreadable or failed at segmentation, so a run that measured no position
+   * leaves the header alone. A run whose measured positions found no
+   * microtubule leaves the same bytes, and that one is a result: its focus
+   * tables and its notice say why. The worker's count of measured positions
+   * (its `[ok]` lines) tells the two apart; the rows are read only when it
+   * counted none.
+   *
+   * Only "no such file" is a no among the errors; any other is thrown, so an
+   * unreadable folder fails as unpackaged, not as empty.
+   */
+  private async outputHasResults(
+    outputDir: string,
+    ws: WorkerStatus
+  ): Promise<boolean> {
+    const results = path.join(outputDir, 'results.csv');
     try {
-      await fs.access(path.join(outputDir, 'results.csv'));
-      return true;
+      await fs.access(results);
     } catch (e) {
       if ((e as { code?: string }).code === 'ENOENT') {
         return false;
       }
       throw e;
     }
+    if (typeof ws.positionsDone === 'number' && ws.positionsDone > 0) {
+      return true;
+    }
+    return hasRowUnderHeader(results);
   }
 
   /**

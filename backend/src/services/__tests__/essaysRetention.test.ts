@@ -293,6 +293,79 @@ describe('finalize', () => {
     expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
   });
 
+  // What CsvWriter (mt_pipeline/report.py) leaves when nothing is written to
+  // it: the header line, CRLF-terminated (568 bytes for its 38 columns, here
+  // shortened).
+  const HEADER = 'well_id,position,source_file,mt_id,length_um\r\n';
+  const NOT_MEASURED = {
+    code: 'wellsNotMeasured',
+    level: 'warn',
+    params: { reason: 'unreadable', n: 2, wells: 'D04, D05' },
+  };
+
+  it.each([
+    ['a run that measured no position', 'e1', 0],
+    ['a status.json without the count of measured positions', 'e2', undefined],
+  ])(
+    'refuses to zip a results.csv with only its header, from %s',
+    async (_how, id, positionsDone) => {
+      // evaluate.py opens results.csv before the first well and exits 0 when
+      // every well was refused, unreadable or failed at segmentation, so the
+      // table keeps its header alone. It was zipped and offered as the run's
+      // result with nothing measured in it.
+      const dir = await makeJob(id, { results: false });
+      await writeFile(join(dir, 'output', 'results.csv'), HEADER);
+      prisma.essayJob.findUnique.mockResolvedValue({ ...row(id), resultZipKey: null });
+      await svc.finalize(row(id), {
+        state: 'completed',
+        positionsDone,
+        mtCount: 0,
+        error: '2 well/position failure(s)',
+        notices: [NOT_MEASURED],
+      });
+      expect(prisma.essayJob.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.essayJob.updateMany).toHaveBeenCalledWith({
+        where: asRead(id),
+        data: { status: 'failed', error: 'automatedEssays.error.emptyOutput' },
+      });
+      expect(existsSync(join(ROOT, 'essays-results', `${id}.zip`))).toBe(false);
+      // Kept as a missing results.csv keeps it: output/ for inspection, the
+      // input for a re-run.
+      expect(existsSync(join(dir, 'output', 'results.csv'))).toBe(true);
+      expect(existsSync(join(dir, 'output', 'failures.csv'))).toBe(true);
+      expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
+    }
+  );
+
+  it.each([
+    ['one row', 'p1', `${HEADER}D04,0,a.nd2,1,2.5\r\n`, undefined],
+    // Byte for byte the file above: a measured position with no microtubule
+    // adds no row. The run is a result, and its focus tables say why.
+    ['only its header, from a run whose positions found no microtubule', 'p2', HEADER, 3],
+  ])('packages a results.csv with %s', async (_how, id, csv, positionsDone) => {
+    const dir = await makeJob(id, { results: false });
+    await writeFile(join(dir, 'output', 'results.csv'), csv);
+    prisma.essayJob.findUnique.mockResolvedValue({ ...row(id), resultZipKey: null });
+    await svc.finalize(row(id), {
+      state: 'completed',
+      positionsDone,
+      mtCount: 1,
+      error: null,
+      notices: [],
+    });
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: asRead(id),
+        data: expect.objectContaining({
+          status: 'completed',
+          resultZipKey: `essays-results/${id}.zip`,
+        }),
+      })
+    );
+    expect(existsSync(join(ROOT, 'essays-results', `${id}.zip`))).toBe(true);
+  });
+
   it('an output it cannot check fails as unpackaged, not as empty', async () => {
     // EACCES on output/ says nothing about whether results.csv was written;
     // "finished without producing results.csv, run it again" would be a false

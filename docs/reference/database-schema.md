@@ -151,7 +151,9 @@ storage keys; `resultZipKey` is set once the archive exists.
 
 Note that a **partial** run is stored as `completed` **with** an `error`.
 `error` can also hold an i18n key the page translates
-(`automatedEssays.error.emptyOutput`: the run left no `results.csv`). A run
+(`automatedEssays.error.emptyOutput`: the run left nothing measured in
+`results.csv`, either no file or its header alone from a run that measured no
+position). A run
 refused because a channel has no role is stored `failed` with `error` **null**:
 nothing broke and nothing was measured, and its notices name the channels.
 
