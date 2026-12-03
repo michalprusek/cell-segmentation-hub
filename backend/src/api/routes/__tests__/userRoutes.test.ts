@@ -357,6 +357,9 @@ describe('User Routes', () => {
       ['missing', {}],
       ['not a date', { since: 'today' }],
       ['a date without a time', { since: '2026-12-03' }],
+      // Passes zod's datetime check (it does not range-check offsets) but is
+      // not an instant: Date.parse gives NaN.
+      ['an impossible offset', { since: '2026-12-03T00:00:00+99:99' }],
     ])('refuses a %s `since` with 400 and never counts', async (_n, query) => {
       (mockedUserService.getDashboardStats as any) = vi.fn();
 

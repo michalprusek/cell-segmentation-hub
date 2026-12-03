@@ -144,8 +144,16 @@ router.get(
 // `since` is the caller's local midnight as an ISO 8601 instant with its UTC
 // offset (`Date.toISOString()` in the browser). The server cannot know the
 // browser's time zone, so the "uploaded today" tile counts from this instant.
+// zod checks the offset's SHAPE, not its range: `+99:99` passes and
+// `new Date()` turns it into NaN, which Prisma would answer with a 500.
+// The refinement keeps such a value a 400.
 const dashboardStatsQuerySchema = z.object({
-  since: z.string().datetime({ offset: true }),
+  since: z
+    .string()
+    .datetime({ offset: true })
+    .refine(value => Number.isFinite(Date.parse(value)), {
+      message: 'since must be a real instant',
+    }),
 });
 
 /**

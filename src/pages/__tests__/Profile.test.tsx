@@ -282,8 +282,19 @@ import Profile from '../Profile';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+let lastRender: ReturnType<typeof render> | null = null;
+
 function renderProfile() {
-  return render(
+  lastRender = render(
+    <MemoryRouter>
+      <Profile />
+    </MemoryRouter>
+  );
+  return lastRender;
+}
+
+function rerenderProfile() {
+  lastRender?.rerender(
     <MemoryRouter>
       <Profile />
     </MemoryRouter>
@@ -813,5 +824,29 @@ describe('Profile — image totals fail to load', () => {
       within(processedBox).getByText('Error loading data')
     ).toBeInTheDocument();
     expect(within(processedBox).queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('clears the error when a later load succeeds', async () => {
+    mockGetDashboardStats.mockResolvedValue({
+      projectCount: 1,
+      imageCount: 40,
+      processedImageCount: 30,
+      uploadedSinceCount: 0,
+    });
+    // A new profile object re-runs the page's data effect.
+    currentAuth = Object.freeze({
+      ...currentAuth,
+      profile: { ...currentAuth.profile, bio: 'bio, edited' },
+    });
+    rerenderProfile();
+
+    await waitFor(() => {
+      const processedBox = screen.getByText('Total Images Processed')
+        .parentElement as HTMLElement;
+      expect(processedBox.textContent).toContain('30');
+      expect(
+        within(processedBox).queryByText('Error loading data')
+      ).not.toBeInTheDocument();
+    });
   });
 });

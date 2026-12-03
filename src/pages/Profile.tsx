@@ -114,6 +114,10 @@ const Profile = () => {
           const stats = await apiClient.getDashboardStats(startOfToday);
           imageCount = stats.imageCount;
           completedCount = stats.processedImageCount;
+          // This effect runs again on a profile or language change; an
+          // earlier failure must not outlive a later success.
+          setImageCountError(null);
+          setCompletedCountError(null);
         } catch (error) {
           logger.error('Error fetching image counts:', error);
           setImageCountError('Failed to load image count');
