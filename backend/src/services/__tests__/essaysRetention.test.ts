@@ -369,6 +369,8 @@ describe('sweepExpiredInputs', () => {
     vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
     const result = await svc.sweepExpiredInputs();
     expect(existsSync(inputOf('x1'))).toBe(false);
+    // Moved aside first, then removed: no copy is left behind either.
+    expect(existsSync(join(dir, 'input.expired'))).toBe(false);
     // Only input/: the folder with status.json, and the row, stay.
     expect(existsSync(dir)).toBe(true);
     expect(result).toEqual({ removed: 1, kept: 0 });
@@ -485,6 +487,112 @@ describe('sweepExpiredInputs', () => {
       expect(existsSync(inputOf(id))).toBe(false);
     }
   );
+
+  // A removal that stops part-way (EIO, EBUSY on one file) used to leave a
+  // partial input/ that a rerun's existence check accepted, and the job was
+  // queued again on some of its wells.
+  const expiredCopyOf = (id: string) => join(jobDir(id), 'input.expired');
+  async function twoFileJob(id: string): Promise<void> {
+    await makeJob(id, {});
+    await writeFile(join(inputOf(id), 'b.nd2'), 'raw');
+    rows = [done(id, '2026-10-01')];
+  }
+  const SWEPT = new Date('2026-12-02T00:00:00Z');
+
+  it('a removal that fails part-way leaves no input/ a rerun accepts, and a later sweep removes the rest', async () => {
+    const id = 'pr1';
+    await twoFileJob(id);
+    const fsp = (await import('fs')).promises;
+    const realRm = fsp.rm.bind(fsp);
+    const { readdir, unlink } = await import('fs/promises');
+    const rmSpy = vi.spyOn(fsp, 'rm').mockImplementation(async (p, opts) => {
+      const name = String(p).split('/').pop();
+      if ((name === 'input' || name === 'input.expired') && existsSync(String(p))) {
+        // One file goes, then the disk refuses the next.
+        const [first] = await readdir(String(p));
+        await unlink(join(String(p), first));
+        throw Object.assign(new Error('EIO: i/o error, unlink'), { code: 'EIO' });
+      }
+      return realRm(p, opts);
+    });
+    let result;
+    try {
+      result = await svc.sweepExpiredInputs(SWEPT);
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect(existsSync(inputOf(id))).toBe(false);
+    expect(result).toEqual({ removed: 1, kept: 0 });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`${id}.*input\\.expired.*EIO`)),
+      'EssaysService'
+    );
+
+    // A rerun finds no input, though part of it is still on disk.
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
+      ok: false,
+      reason: 'input_gone',
+    });
+    expect(http.post).not.toHaveBeenCalled();
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+
+    // The next sweep removes what is left, and nothing else.
+    expect(existsSync(expiredCopyOf(id))).toBe(true);
+    prisma.essayJob.findFirst.mockImplementation(
+      async (a: { where: { id: string } }) => ({ id: a.where.id })
+    );
+    await svc.sweepExpiredInputs(SWEPT);
+    expect(existsSync(expiredCopyOf(id))).toBe(false);
+    expect(existsSync(join(jobDir(id), 'output', 'failures.csv'))).toBe(true);
+  });
+
+  it('a move out of the rerun path that fails leaves input/ whole', async () => {
+    const id = 'pr2';
+    await twoFileJob(id);
+    const fsp = (await import('fs')).promises;
+    const realRename = fsp.rename.bind(fsp);
+    const renameSpy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === inputOf(id)) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), {
+          code: 'EBUSY',
+        });
+      }
+      return realRename(from, to);
+    });
+    let result;
+    try {
+      result = await svc.sweepExpiredInputs(SWEPT);
+    } finally {
+      renameSpy.mockRestore();
+    }
+    expect(result).toEqual({ removed: 0, kept: 0 });
+    expect(['a.nd2', 'b.nd2'].map((f) => existsSync(join(inputOf(id), f)))).toEqual([
+      true,
+      true,
+    ]);
+    expect(existsSync(expiredCopyOf(id))).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`${id}.*EBUSY`)),
+      'EssaysService'
+    );
+  });
+
+  it('a rerun refuses a run whose only files are an expired copy', async () => {
+    const id = 'pr3';
+    await mkdir(expiredCopyOf(id), { recursive: true });
+    await writeFile(join(expiredCopyOf(id), 'a.nd2'), 'raw');
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    const service = mod.EssaysService.getInstance();
+    await expect(service.rerunJob('u1', id)).resolves.toEqual({
+      ok: false,
+      reason: 'input_gone',
+    });
+    expect(http.post).not.toHaveBeenCalled();
+    expect((await service.getJob('u1', id))?.canRerun).toBe(false);
+  });
 
   it('skips an expired row whose input is already gone, every sweep', async () => {
     // Expired rows only accumulate; each would otherwise be read again, run a

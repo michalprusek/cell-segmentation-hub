@@ -290,8 +290,11 @@ leaves the marker where it is, because it proves nothing about the channels.
 
 The sweep runs every 30 minutes over **every** finished run, a page of 200 at
 a time. Just before deleting it reads the run again, then the marker and
-`status.json`, so a rerun started in the meantime keeps its input. A
-**Run again** and the sweep never act on one run's files at once: a click
+`status.json`, so a rerun started in the meantime keeps its input. It moves
+the files out of the run's `input/` folder (to `input.expired`) before it
+deletes them, so a deletion that stops part-way never leaves **Run again** a
+folder with only some of the wells; what is left is deleted by the next sweep.
+A **Run again** and the sweep never act on one run's files at once: a click
 that lands while the sweep is deleting them waits for it and is told the
 files are no longer stored, and a run already queued again is skipped. When the
 uploads volume has less than 200 GB free, the backend logs once a day how many

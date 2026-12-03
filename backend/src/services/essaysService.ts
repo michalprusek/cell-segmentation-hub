@@ -145,6 +145,10 @@ const hasQuestions = (ws: WorkerStatus): boolean =>
  *  While it exists the sweep never deletes the run's input. */
 export const KEEP_INPUT_FILE = 'KEEP_INPUT.json';
 
+/** Where the retention sweep moves an expired input/ before removing it, a
+ *  sibling no rerun and no worker reads (see sweepExpiredInputs). */
+export const EXPIRED_INPUT_DIR = 'input.expired';
+
 /**
  * Whether a run's status.json records something only its raw files can
  * measure later: a channel left unmeasured, a refusal for a channel without a
@@ -585,10 +589,11 @@ export class EssaysService {
 
   /**
    * Run `fn` while no other caller holds this job's input: the retention
-   * sweep, from its re-read of the row to its rm of input/, and a rerun, from
-   * its own re-read of the row to its compare-and-set. Without it a rerun
-   * could pass between the sweep's re-read and its rm and be dispatched onto
-   * an input that was then removed. The backend is one process and both run
+   * sweep, for all it does to the job's input (its re-read of the row through
+   * the removal of input/), and a rerun, from its own re-read of the row to
+   * its compare-and-set. Without it a rerun could pass between the sweep's
+   * re-read and its removal and be dispatched onto an input that was then
+   * removed. The backend is one process and both run
    * in this one instance (as `zipping` already assumes), so an in-process
    * lock is mutual exclusion; callers queue in arrival order.
    */
@@ -741,7 +746,8 @@ export class EssaysService {
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
    * the finished status, so of two clicks only one dispatches. From a re-read
    * of the row to that compare-and-set the job's input lock is held, the one
-   * the retention sweep holds from its re-read to its rm (withInputLock). The
+   * the retention sweep holds from its re-read to its removal of input/
+   * (withInputLock). The
    * re-read is what makes two clicks exclusive: both can read the finished row
    * before either claims it, and the second, entering the lock after the first
    * was dispatched, would otherwise run the marker step on and remove the new
@@ -1571,7 +1577,8 @@ export class EssaysService {
    * Drop the input of finished runs once it outlives the retention window,
    * counted from when the run finished.
    *
-   * Only touches `input/`: the result zip lives outside the job dir and stays
+   * Only touches `input/`, and EXPIRED_INPUT_DIR, which it moves `input/` to
+   * before removing it: the result zip lives outside the job dir and stays
    * until the user dismisses the job, so expiry costs the re-run, not the
    * record. Never while keepsInput holds: that run left a recorded channel
    * unmeasured, was refused for a channel without a role, or left a well
@@ -1581,11 +1588,18 @@ export class EssaysService {
    * The listing is a snapshot, so right before deleting, the row is read again
    * as it was listed (same status, same updatedAt), then keepsInput. A rerun
    * started since the listing has changed the row and is left alone. The
-   * re-read, keepsInput and the rm run under the job's input lock, which a
-   * rerun holds from its re-read of the row to its compare-and-set
+   * re-read, keepsInput and the removal run under the job's input lock, which
+   * a rerun holds from its re-read of the row to its compare-and-set
    * (withInputLock): a rerun clicked meanwhile waits and is told the input
    * is gone, and a rerun that claimed the row first has changed it, so the
    * re-read skips it. No column is needed: the backend is one process.
+   *
+   * input/ is first renamed to EXPIRED_INPUT_DIR and only then removed. A
+   * recursive rm that fails part-way leaves the folder with some of its files,
+   * and a rerun, which checks only that input/ exists, would be queued on
+   * them. A rename either happens or leaves input/ whole, and the expired copy
+   * is read by no rerun and no worker. A copy that could not be removed is
+   * removed by a later sweep; deleteJob removes the whole job folder anyway.
    */
   private async sweepExpiredInputs(
     now: Date = new Date()
@@ -1603,15 +1617,21 @@ export class EssaysService {
         ) {
           continue;
         }
-        if (!(await this.hasInput(row.userId, row.id))) {
-          continue; // already gone
-        }
-        // From the re-read to the rm under the input's lock, the one a rerun
-        // takes for its claim: no rerun is dispatched onto an input removed
-        // here, and none removed that a rerun has just claimed.
+        // From the re-read to the removal under the input's lock, the one a
+        // rerun takes for its claim: no rerun is dispatched onto an input
+        // removed here, and none removed that a rerun has just claimed.
         const outcome = await this.withInputLock(
           row.id,
           async (): Promise<'skip' | 'kept' | 'removed'> => {
+            const dir = this.jobDir(row.userId, row.id);
+            const expiredDir = path.join(dir, EXPIRED_INPUT_DIR);
+            // What an earlier sweep moved out of input/ and could not remove.
+            if (!(await this.removeExpiredCopy(row.id, expiredDir))) {
+              return 'skip';
+            }
+            if (!(await this.hasInput(row.userId, row.id))) {
+              return 'skip'; // already gone
+            }
             const fresh = await prisma.essayJob.findFirst({
               where: {
                 status: { in: FINISHED_STATES },
@@ -1626,19 +1646,17 @@ export class EssaysService {
             if (await this.keepsInput(row.userId, row.id)) {
               return 'kept';
             }
-            const inputDir = path.join(
-              this.jobDir(row.userId, row.id),
-              'input'
-            );
             try {
-              await fs.rm(inputDir, { recursive: true, force: true });
+              await fs.rename(path.join(dir, 'input'), expiredDir);
             } catch (e) {
               logger.warn(
-                `essays job ${row.id}: could not remove expired input: ${String(e)}`,
+                `essays job ${row.id}: could not move the expired input out of the rerun path, input/ left whole: ${String(e)}`,
                 CTX
               );
               return 'skip';
             }
+            // No rerun finds input/ from here on, whatever of it is left.
+            await this.removeExpiredCopy(row.id, expiredDir);
             return 'removed';
           }
         );
@@ -1657,6 +1675,25 @@ export class EssaysService {
     }
     await this.warnIfDiskLow(now);
     return { removed, kept };
+  }
+
+  /** Remove what the sweep moved out of input/. False when it is still
+   *  there, which is logged: no rerun or worker reads it, and the next sweep
+   *  tries again. */
+  private async removeExpiredCopy(
+    jobId: string,
+    expiredDir: string
+  ): Promise<boolean> {
+    try {
+      await fs.rm(expiredDir, { recursive: true, force: true });
+      return true;
+    } catch (e) {
+      logger.warn(
+        `essays job ${jobId}: could not remove ${EXPIRED_INPUT_DIR} yet, no rerun reads it and the next sweep retries: ${String(e)}`,
+        CTX
+      );
+      return false;
+    }
   }
 
   /**

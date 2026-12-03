@@ -419,11 +419,17 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   rows past its limit never expiring; the next page is `id > <last id>`, never
   a Prisma `cursor`, which on 5.22 is a subquery on the cursor row: a row
   deleted between pages gave an empty page and ended the sweep) and re-reads the row (same status and
-  `updatedAt`) and then `keepsInput` just before `rm`, all three under the
-  job's in-process input lock (`withInputLock`), which `rerunJob` holds from
+  `updatedAt`) and then `keepsInput` just before removing `input/`, all under
+  the job's in-process input lock (`withInputLock`), which `rerunJob` holds from
   its own re-read of the row's status through its `input/` check to its
   compare-and-set: the sweep's re-read alone was no claim, and a rerun clicked
   between it and the `rm` was dispatched onto an input that then went. The
+  removal renames `input/` to `input.expired` (`EXPIRED_INPUT_DIR`, read by no
+  rerun and no worker) and only then removes that: a recursive `rm` that
+  failed part-way left a partial `input/` that the rerun's existence check
+  accepted. A failed rename leaves `input/` whole; a copy that would not go is
+  removed by the next sweep, under the same lock, and `deleteJob` removes the
+  whole job folder. The
   rerun's re-read makes two clicks exclusive: both read the finished row
   outside the lock, and the second, entering it after the first was
   dispatched, ran the marker step on and deleted the new run's `status.json`
