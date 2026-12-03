@@ -447,7 +447,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   (`unreachable`) is not a release: a stalled worker still runs the job, and
   a failed row can be deleted or re-run under it. It is asked again once a
   minute (`unreachable` map, in memory, pruned to the active rows each tick,
-  keyed to the row's `updatedAt`) and failed after 10 min without an answer.
+  keyed to the row's `updatedAt`) and failed after 10 min without an answer,
+  counted from when the first unanswered probe returned to when the latest one
+  did; the tick's own start time is earlier by every probe of a row before it
+  (5 s each), which failed a row late in a tick early.
 - **Every channel is measured (2026-12-02).** Until then `nd2_io` measured
   whichever `tirf` channel came first, so channel ORDER decided which of
   `TIRF 488` / `TIRF 640` was measured and the other was lost (the incident

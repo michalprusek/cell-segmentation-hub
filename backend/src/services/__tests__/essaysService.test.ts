@@ -833,6 +833,40 @@ describe('reconcile watchdog (asks the worker before failing an idle job)', () =
     });
   });
 
+  it('the ten minutes count from the first unanswered probe, and end at a probe that returned after them', async () => {
+    // One tick probes its rows one after another, 5 s each, so a row late in
+    // a tick is first asked minutes after the tick began. Its wait counted
+    // from the tick's own time, so it was failed before ten minutes had
+    // passed without an answer.
+    const t0 = Date.now();
+    at(t0);
+    http.get.mockImplementationOnce(async () => {
+      // The earlier rows of this tick took three minutes.
+      vi.setSystemTime(t0 + 3 * MIN);
+      throw TIMEOUT;
+    });
+    await svc().reconcile();
+    // Eight minutes after the first unanswered probe.
+    http.get.mockRejectedValueOnce(TIMEOUT);
+    at(t0 + 11 * MIN);
+    await svc().reconcile();
+    expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+    // A tick nine minutes in whose probe returns ten minutes and a second
+    // after the first unanswered one: the wait is over at the answer.
+    http.get.mockImplementationOnce(async () => {
+      vi.setSystemTime(t0 + 13 * MIN + 1000);
+      throw TIMEOUT;
+    });
+    at(t0 + 12 * MIN + 1000);
+    await svc().reconcile();
+    expect(http.get).toHaveBeenCalledTimes(3);
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith({
+      where: cas,
+      data: { status: 'failed', error: TIMED_OUT },
+    });
+  });
+
   it('an answer ends the wait: unknown after a timeout fails at once', async () => {
     const t0 = Date.now();
     http.get.mockRejectedValueOnce(TIMEOUT);

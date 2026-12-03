@@ -1306,9 +1306,14 @@ export class EssaysService {
           }
           const verdict = await this.probeWorker(job.id);
           if (verdict === 'unreachable') {
-            const since = seen?.since ?? now;
+            // The ten minutes run from the first probe that came back without
+            // an answer to this one coming back. The tick's own time is
+            // earlier by every probe of a row before this one (5 s each), so
+            // it ended the wait before ten minutes had passed.
+            const answeredAt = Date.now();
+            const since = seen?.since ?? answeredAt;
             this.unreachable.set(job.id, { since, last: now, rowAt });
-            if (now - since < WATCHDOG_UNREACHABLE_GRACE_MS) {
+            if (answeredAt - since < WATCHDOG_UNREACHABLE_GRACE_MS) {
               logger.warn(
                 `essays job ${job.id} idle > ${STALE_JOB_MS}ms and the worker did not answer; kept, ` +
                   `asking again in ${WATCHDOG_RETRY_MS / 1000} s, failed after ` +
