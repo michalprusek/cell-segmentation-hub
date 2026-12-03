@@ -344,16 +344,45 @@ describe('KymographEditor: review', () => {
   });
 
   it('Accept carries the geometry of the kymograph on screen, the reloaded one after a reload', async () => {
+    let hash = H1;
     serve(trackId =>
       trackId === 'track_B'
         ? savedResponse(SET_B)
-        : savedResponse(REVIEW, { geometryHash: H2 })
+        : savedResponse(REVIEW, { geometryHash: hash })
+    );
+    vi.mocked(acceptKymographSet).mockRejectedValueOnce(
+      new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
+        currentVersion: null,
+        set: null,
+        geometryChanged: true,
+      })
     );
     renderPage();
     await loaded();
     fireEvent.click(acceptButton());
-    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(acceptKymographSet).mock.calls[0][4]).toBe(H2);
+    await screen.findByText(enT('kymographEditor.conflict.geometryBody'));
+    expect(vi.mocked(acceptKymographSet).mock.calls[0][4]).toBe(H1);
+
+    // The microtubule changed in the video: the reload brings its geometry.
+    hash = H2;
+    const before = renders('saved', 'track_A').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() =>
+      expect(renders('saved', 'track_A')).toHaveLength(before + 1)
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText(enT('kymographEditor.conflict.geometryBody'))
+      ).toBeNull()
+    );
+    await loaded();
+
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(acceptKymographSet).mock.calls[1][4]).toBe(H2);
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Marked as checked')
+    );
   });
 
   // The microtubule changed again on a frame the review already lists: the
