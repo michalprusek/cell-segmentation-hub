@@ -3088,6 +3088,8 @@ export default {
       recordedTwice: '录制了两次，且无人选择以哪次录制为准',
       missingPart: '缺少其他孔位都有的 {{channels}}',
       filesDoNotFit: '这些文件无法组成一次录制',
+      untimed:
+        '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
       framesDiffer: '所测通道的帧数不同',
       unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
       other: '请查看下载内容中的 failures.csv',

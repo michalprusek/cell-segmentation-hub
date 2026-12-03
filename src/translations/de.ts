@@ -3321,6 +3321,8 @@ export default {
       missingPart: 'ohne {{channels}}, das die anderen Wells haben',
       filesDoNotFit:
         'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen',
+      untimed:
+        'mehrfach aufgenommen, und die Dateien lassen sich nicht nach Aufnahmezeit zuordnen (keine verwendbare Zeit in {{files}})',
       framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
       unreadable:
         'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',

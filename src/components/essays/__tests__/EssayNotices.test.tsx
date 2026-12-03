@@ -250,18 +250,30 @@ describe('EssayNotices: wells a run could not measure', () => {
   // A well left for a question (recorded twice, without a part) keeps the
   // run's raw files, as an unmeasured channel does, so its line says so; a
   // well whose files could not be used keeps nothing and says nothing of it.
+  // Params come in the order the worker prints them, sorted by name: t()
+  // fills them in that order, so `{{files}}` or `{{channels}}` inside the
+  // reason, filled after them, is only filled by the reason's own lookup.
   it.each([
     [
       { reason: 'recordedTwice', n: 2, wells: 'D05, D06' },
       'Not measured, recorded twice and nobody chose which recording counts: D05, D06. The raw files stay until you delete the run.',
     ],
     [
-      { reason: 'missingPart', n: 1, wells: 'E05', channels: '488 InSol' },
+      { channels: '488 InSol', n: 1, reason: 'missingPart', wells: 'E05' },
       'Not measured, without 488 InSol, which the other wells have: E05. The raw files stay until you delete the run.',
     ],
     [
       { reason: 'filesDoNotFit', n: 1, wells: 'F07' },
       'Not measured, the files do not fit together into one recording: F07.',
+    ],
+    [
+      {
+        files: 'WellG08_ChannelIRM_Seq0002.nd2',
+        n: 1,
+        reason: 'untimed',
+        wells: 'G08',
+      },
+      'Not measured, recorded more than once, and the files cannot be paired by acquisition time (no usable time in WellG08_ChannelIRM_Seq0002.nd2): G08.',
     ],
     [
       { reason: 'framesDiffer', n: 1, wells: 'G08' },
@@ -287,6 +299,45 @@ describe('EssayNotices: wells a run could not measure', () => {
     expect(li).toHaveAttribute('data-level', 'warn');
     expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
   });
+
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
+    '%s: a well whose files cannot be paired by time names those files',
+    async lang => {
+      const texts = (await import(`@/translations/${lang}.ts`)).default
+        .automatedEssays as {
+        notice: Record<string, string>;
+        wellReason: Record<string, string>;
+      };
+      overrides.set(
+        'automatedEssays.notice.wellsNotMeasured',
+        texts.notice.wellsNotMeasured
+      );
+      overrides.set(
+        'automatedEssays.wellReason.untimed',
+        texts.wellReason.untimed
+      );
+      render(
+        <EssayNotices
+          notices={[
+            {
+              code: 'wellsNotMeasured',
+              level: 'warn',
+              params: {
+                files: 'G08_IRM_2.nd2, G09_IRM_2.nd2',
+                n: 2,
+                reason: 'untimed',
+                wells: 'G08, G09',
+              },
+            },
+          ]}
+        />
+      );
+      const text = screen.getByTestId('essay-job-notice').textContent ?? '';
+      expect(text).toContain('G08_IRM_2.nd2, G09_IRM_2.nd2');
+      expect(text).toContain('G08, G09');
+      expect(text).not.toMatch(/\{\{|automatedEssays\./);
+    }
+  );
 
   it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
     '%s: the line of a well left for a question ends as the unmeasured line does',

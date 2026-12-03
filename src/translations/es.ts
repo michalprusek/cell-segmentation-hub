@@ -3297,6 +3297,8 @@ export default {
       recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
       missingPart: 'sin {{channels}}, que tienen los demás pocillos',
       filesDoNotFit: 'los archivos no forman una sola grabación',
+      untimed:
+        'grabado más de una vez, y los archivos no se pueden emparejar por hora de adquisición (sin hora utilizable en {{files}})',
       framesDiffer: 'los canales medidos tienen distinto número de fotogramas',
       unreadable:
         'no se pudo leer un archivo, o los archivos no muestran los mismos campos',

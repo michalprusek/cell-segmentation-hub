@@ -1013,7 +1013,12 @@ def test_the_card_names_every_well_lost_whole_and_why(run_with_headers, capsys):
                fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488"]),
                fakes.fh("WellE06_a.nd2", [], error="OSError: boom"),
                fakes.fh("WellF07_ChannelIRM_Seq0000.nd2", ["IRM"]), fakes.fh("WellF07_ChannelIRM_Seq0003.nd2", ["IRM"]),
-               fakes.fh("WellF07_ChannelTIRF_488_488_InSol_Seq0001.nd2", ["TIRF 488", "488 InSol"])]
+               fakes.fh("WellF07_ChannelTIRF_488_488_InSol_Seq0001.nd2", ["TIRF 488", "488 InSol"]),
+               # Recorded twice in split files, and one IRM file has no time to pair it by.
+               *[fakes.fh(f"WellG08_Channel{c}_Seq000{2 * take + i}.nd2", names,
+                          acquired_at=None if (c, take) == ("IRM", 1) else f"2026-11-10T1{4 + take}:00:00Z")
+                 for take in (0, 1) for i, (c, names) in enumerate((("IRM", ["IRM"]),
+                                                                    ("TIRF_488", ["TIRF 488", "488 InSol"])))]]
     run_with_headers(headers, lambda source, plan: [_single(source, 0, np.full((8, 8), 2000, np.uint16))])
     lines = capsys.readouterr().out.splitlines()
     last_ok = max(i for i, line in enumerate(lines) if line.startswith("[ok]"))
@@ -1022,6 +1027,8 @@ def test_the_card_names_every_well_lost_whole_and_why(run_with_headers, capsys):
         {"code": "wellsNotMeasured", "level": "warn",
          "params": {"reason": "missingPart", "n": 1, "wells": "E05", "channels": "488 InSol"}},
         {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "filesDoNotFit", "n": 1, "wells": "F07"}},
+        {"code": "wellsNotMeasured", "level": "warn",
+         "params": {"reason": "untimed", "n": 1, "wells": "G08", "files": "WellG08_ChannelIRM_Seq0002.nd2"}},
         {"code": "wellsNotMeasured", "level": "warn", "params": {"reason": "unreadable", "n": 1, "wells": "E06"}}]
 
 

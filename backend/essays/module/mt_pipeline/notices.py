@@ -19,7 +19,7 @@ NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
 # Why a whole well was not measured (notice wellsNotMeasured, param ``reason``), in the order
 # the card lists them. failures.csv keeps the full message of every file.
-WELL_REASONS: tuple[str, ...] = ("recordedTwice", "missingPart", "filesDoNotFit", "framesDiffer",
+WELL_REASONS: tuple[str, ...] = ("recordedTwice", "missingPart", "filesDoNotFit", "untimed", "framesDiffer",
                                  "unreadable", "other")
 # The reasons that are a question nobody could answer yet (which recording counts; measure the
 # well without the part or leave it out). Such a well keeps the run's input, as a channel

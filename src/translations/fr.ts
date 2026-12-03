@@ -3312,6 +3312,8 @@ export default {
         'enregistré deux fois et personne n’a choisi quel enregistrement compte',
       missingPart: 'sans {{channels}}, que les autres puits ont',
       filesDoNotFit: 'les fichiers ne forment pas un seul enregistrement',
+      untimed:
+        'enregistré plus d’une fois, et les fichiers ne peuvent pas être appariés par heure d’acquisition (aucune heure utilisable dans {{files}})',
       framesDiffer: 'les canaux mesurés n’ont pas le même nombre d’images',
       unreadable:
         'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',

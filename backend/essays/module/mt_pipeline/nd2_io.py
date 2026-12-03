@@ -641,8 +641,9 @@ class WellSource:
     order; ``path`` is the file as the layout names it.
     ``root`` is the input folder the files lie under, when known.
     ``problem_reason`` says in one word why the well cannot be measured (one of
-    ``notices.WELL_REASONS``), and ``problem_channels`` names the channels a
-    ``missingPart`` well lacks; the card lists lost wells by these.
+    ``notices.WELL_REASONS``), ``problem_channels`` names the channels a
+    ``missingPart`` well lacks, and ``problem_files`` the files of an ``untimed``
+    well without a usable acquisition time; the card lists lost wells by these.
     """
 
     well_id: str
@@ -654,6 +655,7 @@ class WellSource:
     root: "Path | None" = None
     problem_reason: str = ""
     problem_channels: "tuple[str, ...]" = ()
+    problem_files: "tuple[str, ...]" = ()
 
     @property
     def name(self) -> str:
@@ -708,9 +710,10 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
         if w.problem is not None:
             files = [f for r in w.recordings for f in r.files]
             unreadable = any(by_path[f].error is not None for f in files)
+            reason = "unreadable" if unreadable else "untimed" if w.untimed else "filesDoNotFit"
             out.append(WellSource(w.well_id, tuple(root / f for f in files), problem=w.problem,
                                   problem_stage="read" if unreadable else "layout", root=root,
-                                  problem_reason="unreadable" if unreadable else "filesDoNotFit"))
+                                  problem_reason=reason, problem_files=w.untimed))
             continue
         recordings, problem = list(w.recordings), None
         reason, lacking = "", ()

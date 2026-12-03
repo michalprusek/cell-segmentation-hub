@@ -13,9 +13,11 @@ import { NOTICE_CODES, WELL_REASONS_ASKED, type Notice } from '@/types/essays';
  * word of its own: one without a text here is shown as the worker wrote it,
  * because the sentence still says which channel results.csv holds. So is the
  * reason wells were not measured; one without a text points to failures.csv,
- * because the sentence still names the wells. Wells left for a question
- * (WELL_REASONS_ASKED) keep the run's raw files, so their line says so, as
- * the lines of an unmeasured channel and of a channel without a role do.
+ * because the sentence still names the wells. Its text may name the channels
+ * a well lacks (`channels`) or the files without a usable acquisition time
+ * (`files`). Wells left for a question (WELL_REASONS_ASKED) keep the run's
+ * raw files, so their line says so, as the lines of an unmeasured channel and
+ * of a channel without a role do.
  */
 export default function EssayNotices({
   notices,
@@ -34,7 +36,10 @@ export default function EssayNotices({
     if (n.code === 'wellsNotMeasured') {
       const reasonKey = `automatedEssays.wellReason.${n.params.reason}`;
       const reason = String(
-        t(reasonKey, { channels: n.params.channels ?? '' })
+        t(reasonKey, {
+          channels: n.params.channels ?? '',
+          files: n.params.files ?? '',
+        })
       );
       o.reason =
         reason === reasonKey

@@ -412,20 +412,24 @@ class WellLayout:
     ``recordings`` has more than one entry only when every file kind of the well
     occurs exactly k > 1 times. A well with a ``problem`` has one recording that
     holds every file of the well, so the failure names all of them once.
+    ``untimed`` names the files without a usable acquisition time when that is
+    the problem: the well was recorded more than once and its files cannot be
+    paired into recordings.
     """
     well_id: str
     recordings: "tuple[Recording, ...]"
     missing: "tuple[str, ...]"      # channel keys other wells have and this one lacks
     problem: "str | None"
+    untimed: "tuple[str, ...]" = ()  # FileHeader.path, sorted
 
     def to_json(self) -> dict:
         return {"wellId": self.well_id, "recordings": [r.to_json() for r in self.recordings],
-                "missing": list(self.missing), "problem": self.problem}
+                "missing": list(self.missing), "problem": self.problem, "untimed": list(self.untimed)}
 
     @classmethod
     def from_json(cls, d: dict) -> "WellLayout":
         return cls(d["wellId"], tuple(Recording.from_json(r) for r in d["recordings"]),
-                   tuple(d["missing"]), d["problem"])
+                   tuple(d["missing"]), d["problem"], tuple(d["untimed"]))
 
 
 @dataclass(frozen=True)
@@ -621,8 +625,9 @@ _UTC_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
 def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
-                ) -> "tuple[tuple[Recording, ...], str | None]":
-    """The recordings of one well, or one recording of all its files and a problem.
+                ) -> "tuple[tuple[Recording, ...], str | None, tuple[str, ...]]":
+    """The recordings of one well, or one recording of all its files and a problem,
+    and the files without a usable time when that is the problem.
 
     A well recorded more than once, with one file per kind, is split by pairing
     the i-th file of each kind by acquisition time. That pairing needs a time on
@@ -634,7 +639,7 @@ def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tupl
     """
     bad = [h for h in files if h.error is not None]
     if bad:
-        return (_recording(files),), "; ".join(f"file {h.path} could not be read: {h.error}" for h in bad)
+        return (_recording(files),), "; ".join(f"file {h.path} could not be read: {h.error}" for h in bad), ()
     kinds: "dict[str, list[FileHeader]]" = {}
     for h in files:
         kinds.setdefault(_kind_id(h), []).append(h)
@@ -642,14 +647,14 @@ def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tupl
     if len(set(counts.values())) > 1:
         listed = ", ".join(f"{kid} x{n}" for kid, n in sorted(counts.items()))
         return (_recording(files),), (f"well {well_id} cannot be assembled: its kinds of file "
-                                      f"occur unevenly ({listed})")
+                                      f"occur unevenly ({listed})"), ()
     times = next(iter(counts.values()), 0)
     if times > 1 and len(kinds) > 1:
-        untimed = sorted(h.path for h in files if not _UTC_INSTANT.fullmatch(h.acquired_at or ""))
+        untimed = tuple(sorted(h.path for h in files if not _UTC_INSTANT.fullmatch(h.acquired_at or "")))
         if untimed:
             return (_recording(files),), (f"well {well_id} cannot be assembled: it was recorded {times} times, "
                                           "its files are paired into recordings by acquisition time, and "
-                                          f"these record none that can be compared: {', '.join(untimed)}")
+                                          f"these record none that can be compared: {', '.join(untimed)}"), untimed
     ranked = {kid: sorted(hs, key=lambda h: (h.acquired_at or "", h.path)) for kid, hs in kinds.items()}
     recordings = []
     for i in range(next(iter(counts.values()), 0)):
@@ -661,9 +666,9 @@ def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tupl
         twice = [f"channel {name} is in {len(paths)} files ({', '.join(sorted(paths))})"
                  for name, paths in sorted(holders.values()) if len(set(paths)) > 1]
         if twice:
-            return (_recording(files),), f"well {well_id} cannot be assembled: " + "; ".join(twice)
+            return (_recording(files),), f"well {well_id} cannot be assembled: " + "; ".join(twice), ()
         recordings.append(_recording(part, i + 1))
-    return tuple(recordings), None
+    return tuple(recordings), None, ()
 
 
 def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
@@ -674,12 +679,12 @@ def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
         by_well.setdefault(h.well_id or PurePosixPath(h.path).stem, []).append(h)
     found = {}
     for well_id in sorted(by_well):
-        recordings, problem = _recordings(well_id, by_well[well_id], keys)
+        recordings, problem, untimed = _recordings(well_id, by_well[well_id], keys)
         present = {keys[_identity(c)] for h in by_well[well_id] if h.error is None for c in h.channels}
-        found[well_id] = (recordings, problem, present)
-    everywhere = set().union(*(present for _r, problem, present in found.values() if problem is None))
-    return tuple(WellLayout(well_id, recordings, tuple(sorted(everywhere - present)), problem)
-                 for well_id, (recordings, problem, present) in found.items())
+        found[well_id] = (recordings, problem, untimed, present)
+    everywhere = set().union(*(present for _r, problem, _u, present in found.values() if problem is None))
+    return tuple(WellLayout(well_id, recordings, tuple(sorted(everywhere - present)), problem, untimed)
+                 for well_id, (recordings, problem, untimed, present) in found.items())
 
 
 @dataclass

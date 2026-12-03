@@ -96,3 +96,17 @@ def test_the_backend_keeps_the_input_for_the_same_wells_as_the_worker():
     assert block
     assert re.findall(r"['\"]([^'\"]+)['\"]", block.group(1)) == list(WELL_REASONS_ASKED)
     assert set(WELL_REASONS_ASKED) <= set(WELL_REASONS)
+
+
+@pytest.mark.parametrize("lang", ["en", "cs", "de", "es", "fr", "zh"])
+def test_every_reason_a_well_is_not_measured_for_has_a_card_text(lang):
+    """The card says why a well was not measured by its reason's own text; a reason
+    without one is shown as "see failures.csv". Both directions: a text for a reason
+    the worker never prints is a stale one."""
+    root = _repo_root()
+    if root is None:
+        pytest.skip("not a repository checkout (the essays image has no TypeScript)")
+    text = (root / "src" / "translations" / f"{lang}.ts").read_text(encoding="utf-8")
+    block = re.search(r"^(\s*)wellReason: \{\n(.*?)\n\1\},", text, re.S | re.M)
+    assert block, lang
+    assert sorted(re.findall(r"^\s*(\w+):", block.group(2), re.M)) == sorted(WELL_REASONS)

@@ -573,10 +573,10 @@ def test_a_split_well_recorded_twice_pairs_its_files_by_time():
 _SPLIT = (("IRM", "IRM"), ("TIRF_488", "TIRF 488"), ("488_InSol", "488 InSol"))
 
 
-def _recorded_twice(time_of):
+def _recorded_twice(time_of, well="D05"):
     """Well D05 recorded at 14:46 (Seq0000-0002) and again at 15:31 (Seq0003-0005), one
     file per channel; ``time_of(kind, take)`` is each file's acquired_at."""
-    return [fakes.fh(f"WellD05_Channel{c}_Seq{3 * take + i:04d}.nd2", [n], acquired_at=time_of(c, take))
+    return [fakes.fh(f"Well{well}_Channel{c}_Seq{3 * take + i:04d}.nd2", [n], acquired_at=time_of(c, take))
             for take in (0, 1) for i, (c, n) in enumerate(_SPLIT)]
 
 
@@ -606,9 +606,11 @@ def test_a_split_well_recorded_twice_without_times_is_refused_not_paired(time_of
     # and no question: no answer can tell which files were recorded together.
     assert [r.files for r in w.recordings] == [tuple(sorted(h.path for h in hs))]
     assert lay.questions == ()
-    # The card groups it with the wells whose files do not fit together.
+    assert w.untimed == tuple(sorted(untimed))
+    # The card gives it a reason of its own and names the files without a usable time.
     (lost,) = nd2_io.build_wells(lay, layout.headless_plan(lay, on_question="default"), Path("/data"))
-    assert (lost.problem_reason, lost.problem_stage, lost.problem) == ("filesDoNotFit", "layout", w.problem)
+    assert (lost.problem_reason, lost.problem_stage, lost.problem) == ("untimed", "layout", w.problem)
+    assert lost.problem_files == tuple(sorted(untimed))
 
 
 def test_a_well_recorded_twice_in_one_file_each_needs_no_time_to_be_asked_about():
@@ -636,8 +638,11 @@ def test_uneven_multiplicity_is_a_problem():
     lay = layout.resolve(hs)
     (w,) = lay.wells
     assert "IRM x2" in w.problem and "TIRF 488 x1" in w.problem and lay.questions == ()
-    # Reported once, with every file of the well.
+    # Reported once, with every file of the well; times are not why.
     assert [r.files for r in w.recordings] == [tuple(sorted(h.path for h in hs))]
+    assert w.untimed == ()
+    (lost,) = nd2_io.build_wells(lay, layout.headless_plan(lay, on_question="default"), Path("/data"))
+    assert (lost.problem_reason, lost.problem_files) == ("filesDoNotFit", ())
 
 
 def test_a_channel_in_two_files_of_one_recording_is_a_problem():
@@ -742,15 +747,17 @@ def test_real_files_are_permutation_invariant():
 def test_layout_json_round_trip():
     hs = (fakes.classic(["D04", "D05"], split=True, tirf=("TIRF 488", "TIRF 640"), sol=("488 InSol", "640 InSol"))
           + [fakes.fh("WellE05_a.nd2", ["IRM"], error="OSError: boom"),
-             fakes.fh("WellE06_a.nd2", ["IRM", "TIRF 488", "TIRF 640"])])
+             fakes.fh("WellE06_a.nd2", ["IRM", "TIRF 488", "TIRF 640"])]
+          + _recorded_twice(lambda c, take: None if (c, take) == ("IRM", 1) else _AT[take], well="D07"))
     lay = layout.resolve(hs)
     d = json.loads(json.dumps(lay.to_json()))
     assert layout.Layout.from_json(d) == lay
+    assert [w["untimed"] for w in d["wells"] if w["untimed"]] == [["WellD07_ChannelIRM_Seq0003.nd2"]]
     assert set(d) == {"files", "channels", "fileKinds", "wells", "partners", "main", "questions", "signature"}
     assert set(d["channels"][0]) == {"key", "name", "config", "wavelength", "excitationNm", "light", "fileKinds",
                                      "role", "reason", "frames", "positions", "bits"}
     assert set(d["fileKinds"][0]) == {"id", "channels", "files"}
-    assert set(d["wells"][0]) == {"wellId", "recordings", "missing", "problem"}
+    assert set(d["wells"][0]) == {"wellId", "recordings", "missing", "problem", "untimed"}
     assert set(d["wells"][0]["recordings"][0]) == {"recording", "files", "acquiredAt", "positions"}
     assert {q["q"] for q in d["questions"]} == {"Q2", "Q6"}
     assert set(d["questions"][0]) == {"q", "target", "params", "options", "blocking"}

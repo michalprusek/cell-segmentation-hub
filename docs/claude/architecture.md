@@ -375,7 +375,8 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   only once someone chose the recording. A split well recorded twice is
   paired across kinds by `acquired_at`, so one whose files do not all carry
   the ISO time (none, or the PC's local date string) fails as unassembled
-  (`filesDoNotFit`) instead of pairing by a rank: an untimed file sorted first
+  (card reason `untimed`, naming those files in `files`; `WellLayout.untimed`)
+  instead of pairing by a rank: an untimed file sorted first
   and crossed the recordings. `iter_positions` reads each file once,
   however many of the well's channels it holds. The first per-channel folder
   (330 files) had produced 330 failures and an empty table: each file was read

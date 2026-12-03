@@ -543,7 +543,8 @@ come `saturated` (at least 0.1 % of the band pixels of a channel, over every
 frame, at the camera's ceiling), `noMicrotubules` (the wells where no
 position produced one) and `wellsNotMeasured`, one per reason a whole well
 was not measured, with `reason` (`recordedTwice`, `missingPart` with the
-missing `channels`, `filesDoNotFit`, `framesDiffer`, `unreadable`, `other`),
+missing `channels`, `filesDoNotFit`, `untimed` with the `files` that hold no
+usable acquisition time, `framesDiffer`, `unreadable`, `other`),
 `n` and `wells`. The app never lets a run's uploaded files expire when the run
 prints an `unmeasured` notice or a `wellsNotMeasured` notice with reason
 `recordedTwice` or `missingPart` (a well left for a question), or stops for a
