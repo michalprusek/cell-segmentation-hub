@@ -3513,7 +3513,7 @@ export default {
       rightClickVertex: 'Right-click a vertex',
       shiftClickSegment: 'Shift+click a segment',
       footerNote:
-        'These shortcuts work in the kymograph editor when you are not typing in a field.',
+        'These shortcuts work in the kymograph editor when you are not typing in a field or choosing from an open list.',
     },
     header: {
       backToProject: 'Back to project',

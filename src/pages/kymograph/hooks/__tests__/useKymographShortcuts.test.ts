@@ -125,7 +125,10 @@ describe('useKymographShortcuts', () => {
     const handlers = {
       save: vi.fn(),
       toolSplit: vi.fn(),
+      toolSelect: vi.fn(),
       undo: vi.fn(),
+      deleteTrajectory: vi.fn(),
+      nextTrack: vi.fn(),
     } satisfies Partial<Record<KymoShortcutAction, () => void>>;
     const view = renderHook(
       ({ on }: { on: boolean }) => useKymographShortcuts(on, handlers),
@@ -185,6 +188,47 @@ describe('useKymographShortcuts', () => {
     nodes.push(div);
     press('z', { ctrlKey: true }, div);
     expect(handlers.undo).not.toHaveBeenCalled();
+  });
+
+  // Radix handles only some keys in an open Select or menu and lets the rest
+  // reach the window: Backspace with the channel list open deleted the
+  // selected trajectory.
+  it.each([
+    [
+      'a listbox',
+      '<div role="listbox"><div role="option" tabindex="-1">GFP</div></div>',
+    ],
+    [
+      'a menu',
+      '<div role="menu"><div role="menuitem" tabindex="-1">PNG</div></div>',
+    ],
+    [
+      'a Radix popper',
+      '<div data-radix-popper-content-wrapper=""><div><button>Re-detect</button></div></div>',
+    ],
+  ])('ignores the keys pressed in %s', (_what, html) => {
+    const { handlers } = setup();
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    nodes.push(host);
+    const inner = host.querySelector('[tabindex], button') as HTMLElement;
+    for (const k of ['Backspace', 'Delete', 'ArrowRight', 'v']) {
+      const event = press(k, {}, inner);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    press('z', { ctrlKey: true }, inner);
+    expect(handlers.deleteTrajectory).not.toHaveBeenCalled();
+    expect(handlers.nextTrack).not.toHaveBeenCalled();
+    expect(handlers.toolSelect).not.toHaveBeenCalled();
+    expect(handlers.undo).not.toHaveBeenCalled();
+    // The same keys outside it are shortcuts.
+    press('Backspace');
+    press('ArrowRight');
+    press('v');
+    expect(handlers.deleteTrajectory).toHaveBeenCalledTimes(1);
+    expect(handlers.nextTrack).toHaveBeenCalledTimes(1);
+    expect(handlers.toolSelect).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing while disabled', () => {

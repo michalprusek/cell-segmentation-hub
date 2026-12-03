@@ -3501,7 +3501,7 @@ export default {
       rightClickVertex: 'Clic derecho en un vértice',
       shiftClickSegment: 'Mayús+clic en un segmento',
       footerNote:
-        'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo.',
+        'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo ni eligiendo en una lista abierta.',
     },
     header: {
       backToProject: 'Volver al proyecto',

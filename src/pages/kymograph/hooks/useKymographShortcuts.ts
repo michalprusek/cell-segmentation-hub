@@ -222,6 +222,20 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 /**
+ * A key pressed in an open listbox or menu (the channel Select), or in any
+ * other Radix popper, belongs to that control. Radix handles only some keys
+ * there and does not stop the rest: Backspace with the channel list open
+ * deleted the selected trajectory (seen in Chrome), and the left and right
+ * arrows switched the microtubule.
+ */
+const OPEN_POPUP =
+  '[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]';
+
+function isInOpenPopup(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(OPEN_POPUP) !== null;
+}
+
+/**
  * The editor's keyboard shortcuts, on `window`. A handled key is
  * `preventDefault`ed: Ctrl+S must not open the browser's save dialog. A key
  * with no handler is left alone.
@@ -241,7 +255,7 @@ export function useKymographShortcuts(
     const onKeyDown = (event: KeyboardEvent) => {
       // Another control has handled it already.
       if (event.defaultPrevented) return;
-      if (isTyping(event.target)) return;
+      if (isTyping(event.target) || isInOpenPopup(event.target)) return;
       const action = matchKymographShortcut(event);
       const handler = action ? latest.current[action] : undefined;
       if (!handler) return;

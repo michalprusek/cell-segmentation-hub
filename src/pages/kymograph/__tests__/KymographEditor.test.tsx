@@ -63,6 +63,7 @@ import {
   held,
   LocationProbe,
   makeAppQueryClient,
+  withSelectGaps,
 } from '../testing/kymoTestUtils';
 
 const nav = vi.hoisted(() => ({ hold: false, held: vi.fn() }));
@@ -206,6 +207,7 @@ const pause = (ms: number) =>
 
 const choose = (combobox: string, option: string) =>
   chooseOption(user, combobox, option);
+const focused = () => document.activeElement as HTMLElement;
 
 /** The answers of the server unless a test says otherwise. */
 const serve = (
@@ -1336,6 +1338,38 @@ describe('KymographEditor: the rest of the page', () => {
     expect(probe()).toBe(URL_B);
     await user.keyboard('{ArrowLeft}');
     await waitFor(() => expect(probe()).toBe(URL_A));
+  });
+
+  // Radix lets the keys it does not handle reach the window. Backspace with
+  // the channel list open deleted the selected trajectory (seen in Chrome).
+  it('keys pressed in the open channel list are not shortcuts', async () => {
+    renderPage();
+    await loaded();
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    await user.keyboard('d');
+    const draw = () =>
+      screen.getByRole('button', { name: /^Draw a trajectory/ });
+    expect(draw()).toHaveAttribute('aria-pressed', 'true');
+
+    await withSelectGaps(async () => {
+      await user.click(
+        screen.getByRole('combobox', { name: 'Source channel' })
+      );
+      const list = await screen.findByRole('listbox');
+      await waitFor(() => expect(list).toContainElement(focused()));
+      await user.keyboard('{Backspace}{Delete}{ArrowRight}v');
+      await pause(50);
+      expect(row(J2.id)).toBeInTheDocument();
+      expect(probe()).toBe(URL_A);
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    });
+    expect(draw()).toHaveAttribute('aria-pressed', 'true');
+    expect(saveState()).toBe('Saved');
+
+    // Outside the list the same key is a shortcut again.
+    await user.keyboard('{Backspace}');
+    await waitFor(() => expect(row(J2.id)).toBeNull());
   });
 
   it('the shortcuts are off while a dialog of the page is open', async () => {

@@ -3530,7 +3530,7 @@ export default {
       rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
       shiftClickSegment: 'Umschalt+Klick auf ein Segment',
       footerNote:
-        'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen.',
+        'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen oder aus einer geöffneten Liste wählen.',
     },
     header: {
       backToProject: 'Zurück zum Projekt',

@@ -100,14 +100,9 @@ const SELECT_GAPS = {
   scrollIntoView: () => {},
 } as const;
 
-/** Pick `option` in the Radix Select named `combobox`, as a user does. The
- *  jsdom gaps are filled only for the two clicks. */
+/** Run `fn` with the jsdom gaps of a Radix Select filled, and only then. */
 // eslint-disable-next-line react-refresh/only-export-components
-export async function chooseOption(
-  user: UserEvent,
-  combobox: string,
-  option: string
-): Promise<void> {
+export async function withSelectGaps(fn: () => Promise<void>): Promise<void> {
   const proto = Element.prototype as unknown as Record<string, unknown>;
   const added = Object.entries(SELECT_GAPS)
     .filter(([name]) => !(name in proto))
@@ -116,11 +111,24 @@ export async function chooseOption(
       return name;
     });
   try {
-    await user.click(screen.getByRole('combobox', { name: combobox }));
-    await user.click(await screen.findByRole('option', { name: option }));
+    await fn();
   } finally {
     for (const name of added) delete proto[name];
   }
+}
+
+/** Pick `option` in the Radix Select named `combobox`, as a user does. The
+ *  jsdom gaps are filled only for the two clicks. */
+// eslint-disable-next-line react-refresh/only-export-components
+export async function chooseOption(
+  user: UserEvent,
+  combobox: string,
+  option: string
+): Promise<void> {
+  await withSelectGaps(async () => {
+    await user.click(screen.getByRole('combobox', { name: combobox }));
+    await user.click(await screen.findByRole('option', { name: option }));
+  });
 }
 
 /** Whether closing the tab would ask now. */

@@ -3283,7 +3283,8 @@ export default {
       cancel: '取消绘制或合并',
       rightClickVertex: '右键单击顶点',
       shiftClickSegment: 'Shift+单击线段',
-      footerNote: '在时空图编辑器中、未在输入框内输入时，这些快捷键可用。',
+      footerNote:
+        '在时空图编辑器中、未在输入框内输入且未在展开的列表中选择时，这些快捷键可用。',
     },
     header: {
       backToProject: '返回项目',

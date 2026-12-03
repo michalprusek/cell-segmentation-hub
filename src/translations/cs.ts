@@ -3459,7 +3459,7 @@ export default {
       rightClickVertex: 'Pravé kliknutí na vrchol',
       shiftClickSegment: 'Shift+kliknutí na úsek',
       footerNote:
-        'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole.',
+        'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole ani nevybíráte z otevřeného seznamu.',
     },
     header: {
       backToProject: 'Zpět na projekt',

@@ -3519,7 +3519,7 @@ export default {
       rightClickVertex: 'Clic droit sur un sommet',
       shiftClickSegment: 'Maj+clic sur un segment',
       footerNote:
-        'Ces raccourcis fonctionnent dans l’éditeur de kymographes lorsque vous ne saisissez pas de texte dans un champ.',
+        'Ces raccourcis fonctionnent dans l’éditeur de kymographes lorsque vous ne saisissez pas de texte dans un champ et ne choisissez pas dans une liste ouverte.',
     },
     header: {
       backToProject: 'Retour au projet',
