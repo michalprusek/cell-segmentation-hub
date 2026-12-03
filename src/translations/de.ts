@@ -3580,6 +3580,8 @@ export default {
       accept: 'Übernehmen',
       acceptDisabled:
         'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      acceptWaitsForImage:
+        'Warten Sie, bis das Kymographenbild aktualisiert ist',
       accepted: 'Als geprüft markiert',
     },
     refusal: {

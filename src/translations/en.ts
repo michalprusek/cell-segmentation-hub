@@ -3561,6 +3561,7 @@ export default {
         'Frames changed since these trajectories were saved: {{count}}. Check them, then Accept. Saving also marks them as checked.',
       accept: 'Accept',
       acceptDisabled: 'Save or undo your changes first',
+      acceptWaitsForImage: 'Wait until the kymograph image has updated',
       accepted: 'Marked as checked',
     },
     refusal: {

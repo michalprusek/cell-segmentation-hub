@@ -697,10 +697,38 @@ export default function KymographEditor() {
     trackId,
   });
 
+  // The image and the trajectories come from two render requests. Accept
+  // confirms the geometry the user LOOKED at, so it waits until the picture on
+  // screen was rendered on the same geometry as the loaded trajectories (a
+  // re-track between the two answers would otherwise confirm frames the image
+  // does not show).
+  const imageShowsLoadedGeometry =
+    loaded != null &&
+    render.image.data != null &&
+    render.image.data.geometryHash === loaded.geometryHash;
+  // When the two answers disagree (the conflict dialog's Reload reads the
+  // trajectories again but keeps the cached image, or a re-track fell between
+  // the two requests), the image is rendered again: once per loaded geometry,
+  // so two answers that keep disagreeing cannot loop.
+  const imageGeometry = render.image.data?.geometryHash;
+  const loadedGeometry = loaded?.geometryHash;
+  const imageFetching = render.image.isFetching;
+  const refetchImage = useRef(render.image.refetch);
+  refetchImage.current = render.image.refetch;
+  const imageRefetchedFor = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (loadedGeometry === undefined || imageGeometry === undefined) return;
+    if (imageFetching || imageGeometry === loadedGeometry) return;
+    if (imageRefetchedFor.current === loadedGeometry) return;
+    imageRefetchedFor.current = loadedGeometry;
+    void refetchImage.current();
+  }, [imageGeometry, loadedGeometry, imageFetching]);
+
   const onAccept = () => {
     if (
       !isLoaded ||
       !loaded ||
+      !imageShowsLoadedGeometry ||
       target?.kind !== 'track' ||
       !channel ||
       !currentSet
@@ -1194,11 +1222,13 @@ export default function KymographEditor() {
             className="h-7"
             // Accepting stores no trajectories: it would mark the saved ones
             // as checked while different ones are on screen.
-            disabled={isDirty || mutations.busy}
+            disabled={isDirty || mutations.busy || !imageShowsLoadedGeometry}
             title={
               isDirty
                 ? String(t('kymographEditor.review.acceptDisabled'))
-                : undefined
+                : !imageShowsLoadedGeometry
+                  ? String(t('kymographEditor.review.acceptWaitsForImage'))
+                  : undefined
             }
             onClick={onAccept}
           >

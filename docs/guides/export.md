@@ -383,10 +383,10 @@ always computed, for every channel**.
 A checkbox (off by default) and a radio choice between two mutually exclusive
 outputs:
 
-| Mode                               | Produces                                                                                                                                                                                                                     |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Kymograph (space × time)**       | `kymographs/<video>__<microtubule>__<trackId>__<channel>.png` (tracked videos) or `kymographs/<video>__<polyline>__<channel>.png` (untracked videos) with the trajectories drawn on, plus `kymographs/velocity_metrics.xlsx` |
-| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                                                                                                                       |
+| Mode                               | Produces                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kymograph (space × time)**       | With **Segmented kymograph images**: `kymographs/<video>__<microtubule>__<trackId>__<channel>.png` (tracked videos) or `kymographs/<video>__<polyline>__<channel>.png` (untracked videos) with the trajectories drawn on. With **Velocity metrics**, and only when a trajectory was found: `kymographs/velocity_metrics.xlsx` |
+| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                                                                                                                                                                                                                        |
 
 In kymograph mode two checkboxes pick the files. **Segmented kymograph images
 (PNG)** writes the PNGs. **Velocity metrics (CSV)** writes

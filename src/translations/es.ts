@@ -3550,6 +3550,7 @@ export default {
         'Fotogramas cambiados desde que se guardaron estas trayectorias: {{count}}. Revíselos y luego pulse Aceptar. Guardar también los marca como revisados.',
       accept: 'Aceptar',
       acceptDisabled: 'Primero guarde o deshaga sus cambios',
+      acceptWaitsForImage: 'Espera a que se actualice la imagen del quimógrafo',
       accepted: 'Marcado como revisado',
     },
     refusal: {

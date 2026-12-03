@@ -3507,6 +3507,7 @@ export default {
         'Snímky změněné od uložení těchto trajektorií: {{count}}. Zkontrolujte je a pak zvolte Přijmout. Uložením se také označí jako zkontrolované.',
       accept: 'Přijmout',
       acceptDisabled: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      acceptWaitsForImage: 'Počkejte, až se obrázek kymografu aktualizuje',
       accepted: 'Označeno jako zkontrolované',
     },
     refusal: {

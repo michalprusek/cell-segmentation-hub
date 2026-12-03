@@ -3328,6 +3328,7 @@ export default {
         '自保存这些轨迹以来发生变化的帧：{{count}}。请检查它们，然后点击“接受”。保存也会将其标记为已检查。',
       accept: '接受',
       acceptDisabled: '请先保存或撤销您的更改',
+      acceptWaitsForImage: '请等待时空图图像更新完成',
       accepted: '已标记为已检查',
     },
     refusal: {

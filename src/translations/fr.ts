@@ -3569,6 +3569,8 @@ export default {
         'Images modifiées depuis l’enregistrement de ces trajectoires : {{count}}. Vérifiez-les, puis cliquez sur Accepter. L’enregistrement les marque aussi comme vérifiées.',
       accept: 'Accepter',
       acceptDisabled: 'Enregistrez ou annulez d’abord vos modifications',
+      acceptWaitsForImage:
+        'Attendez que l’image du kymographe soit mise à jour',
       accepted: 'Marqué comme vérifié',
     },
     refusal: {

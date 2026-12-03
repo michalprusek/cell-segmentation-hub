@@ -345,10 +345,15 @@ describe('KymographEditor: review', () => {
 
   it('Accept carries the geometry of the kymograph on screen, the reloaded one after a reload', async () => {
     let hash = H1;
-    serve(trackId =>
-      trackId === 'track_B'
-        ? savedResponse(SET_B)
-        : savedResponse(REVIEW, { geometryHash: hash })
+    // Both renders come from the server's current geometry, as in production:
+    // the image and the trajectories of one load name the same hash.
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({ trackId, geometryHash: hash })
+          : trackId === 'track_B'
+            ? savedResponse(SET_B)
+            : savedResponse(REVIEW, { geometryHash: hash })
     );
     vi.mocked(acceptKymographSet).mockRejectedValueOnce(
       new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
@@ -383,6 +388,59 @@ describe('KymographEditor: review', () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith('Marked as checked')
     );
+  });
+
+  // The image and the trajectories are two requests. Accept confirms what the
+  // user LOOKED at, so it waits while the picture on screen was rendered on
+  // another geometry than the loaded trajectories (a re-track between the two
+  // answers), and is enabled once the image catches up.
+  it('Accept waits until the image on screen shows the geometry of the loaded trajectories', async () => {
+    // The image answer is held: the trajectories (geometry H1) arrive first.
+    const image = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? image.promise
+          : trackId === 'track_B'
+            ? savedResponse(SET_B)
+            : savedResponse(REVIEW, { geometryHash: H1 })
+    );
+    renderPage();
+    await waitFor(() => expect(acceptButton()).toBeDisabled());
+    expect(acceptButton()).toHaveAttribute(
+      'title',
+      enT('kymographEditor.review.acceptWaitsForImage')
+    );
+    fireEvent.click(acceptButton());
+    expect(acceptKymographSet).not.toHaveBeenCalled();
+
+    // The image arrives rendered on the same geometry: Accept is offered and
+    // confirms exactly that geometry.
+    await act(async () =>
+      image.resolve(imageResponse({ trackId: 'track_A', geometryHash: H1 }))
+    );
+    await waitFor(() => expect(acceptButton()).toBeEnabled());
+    expect(acceptButton()).not.toHaveAttribute('title');
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(acceptKymographSet).mock.calls[0][4]).toBe(H1);
+  });
+
+  it('Accept stays off while the image on screen was rendered on another geometry', async () => {
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({ trackId, geometryHash: H2 })
+          : trackId === 'track_B'
+            ? savedResponse(SET_B)
+            : savedResponse(REVIEW, { geometryHash: H1 })
+    );
+    renderPage();
+    await loaded();
+    expect(acceptButton()).toBeDisabled();
+    fireEvent.click(acceptButton());
+    await pause(50);
+    expect(acceptKymographSet).not.toHaveBeenCalled();
   });
 
   // The microtubule changed again on a frame the review already lists: the
