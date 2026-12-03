@@ -198,7 +198,7 @@ describe('the cold registry must not lock the proxy off', () => {
     // narrow window against the container-wide figure refuses the proxy
     // forever, and the user cannot widen past that channel's own ceiling.
     //
-    // Marika's container: IRM spans 2941..4145 while the container figure is
+    // The reported container: IRM spans 2941..4145 while the container figure is
     // 65535. 1204/65535*256 = 4.7 levels -> refused. Against IRM's own 4145:
     // 1204/4145*256 = 74 levels -> fine, and it is 74 levels in truth.
     const windows = {

@@ -825,7 +825,7 @@ describe('MultiChannelCanvas', () => {
       const { fetchImpl } = makeSuccessfulFetch();
       global.fetch = fetchImpl;
       mockChannelOpacities = { ch2: 40 };
-      // The shape of Marika's data: a narrow channel beside a wide one. Sharing
+      // The shape of the reported data: a narrow channel beside a wide one. Sharing
       // one window is what made the narrow channel render as a flat field.
       mockChannelWindows = {
         ch1: { min: 2941, max: 4145, rangeMax: 4145, dataMin: 2941 },

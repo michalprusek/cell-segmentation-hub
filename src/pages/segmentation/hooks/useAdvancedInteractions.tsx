@@ -572,7 +572,7 @@ export const useAdvancedInteractions = ({
    * The mode guard is load-bearing, not defensive. This used to be bound
    * straight to the canvas `onDoubleClick` with no mode check at all, so a
    * double-click ANYWHERE that had left ≥2 temp points behind appended a
-   * brand-new `geometry:'polyline'` — in AddPoints that produced Valerie's
+   * brand-new `geometry:'polyline'` — in AddPoints that produced a user's
    * stray polygon instead of the elongation (reported 2026-09-04), and in
    * CreatePolygon it turned the in-progress polygon into a polyline. The
    * canvas now binds the mode-aware `handleCanvasDoubleClick`; this stays
