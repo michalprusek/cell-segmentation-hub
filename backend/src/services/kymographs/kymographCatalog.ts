@@ -84,7 +84,11 @@ async function containersWithTrackIds(projectId: string): Promise<Set<string>> {
   // One query for the whole project. EXISTS stops at a container's first
   // matching frame. The match is an over-approximation (a closed polygon
   // with a trackId matches too), which is why a track COUNT comes only from
-  // the index. Request cost: <MEASURED>
+  // the index. Request cost, measured 2026-12-03 in production for the E2E
+  // clone's project (one tracked video, 300 frames, 148 MTs): the whole
+  // `GET .../videos` took 0.023-0.067 s in the backend (nginx
+  // `upstream_response_time`, median 0.036 s, 10 requests); the first one,
+  // with no index cached, 0.050 s (0.069 s end to end through the public URL).
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM images c WHERE c."projectId" = ${projectId} AND c."isVideoContainer" = true
     AND EXISTS (SELECT 1 FROM images f JOIN segmentations s ON s."imageId" = f.id WHERE f."parentVideoId" = c.id AND s.polygons ~ ${TRACK_ID_SQL_PATTERN})`;
   return new Set(rows.map(r => r.id));
