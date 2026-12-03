@@ -10,6 +10,9 @@ import {
 } from 'express-validator';
 import { ResponseHelper } from '../../utils/response';
 import { buildKymograph } from '../../services/kymographService';
+import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
+import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
+import { abortSignalFor } from '../../utils/requestAbort';
 import { logger } from '../../utils/logger';
 import { MAX_MERGE_CHANNELS } from '../../constants/modelRegistry';
 import {
@@ -510,9 +513,15 @@ router.post(
 /**
  * @route POST /api/segmentation/kymograph
  * @description Build a kymograph for one microtubule polyline across all
- *   frames of its container video. The frontend KymographModal posts
- *   here; we orchestrate the per-frame polyline + channel-file
- *   resolution and delegate the sampling + rendering to the ML service.
+ *   frames of its container video; Node resolves the per-frame polylines and
+ *   channel files, the ML service samples and renders. The kymograph editor
+ *   uses it only for a transient, untracked polyline (/api/kymographs serves
+ *   tracked ones). A polyline that has become tracked since is answered in
+ *   track mode, and the result says so: `trackId` is the track it was served
+ *   for, null for a static line, and the editor then redirects to that track.
+ *   The result also carries `rowFrames` (the frameIndex of every kymograph
+ *   row), tracks with `id`/`source`, and points and phases in frameIndex
+ *   space.
  * @access Private
  */
 router.post(
@@ -559,74 +568,58 @@ router.post(
   ],
   handleValidation,
   async (req: Request, res: Response) => {
+    const signal = abortSignalFor(res);
     try {
-      // Authz: ensure the caller owns (or has accepted-share access to)
-      // the project containing the requested video container before
-      // even invoking the ML service.
-      const userId = req.user?.id;
-      if (!userId) {
+      // Authz before the ML is asked anything: the project's owner, or a user
+      // it is shared with by an accepted share (the /api/kymographs check).
+      const { status } = await checkContainerAccess(
+        req.user?.id,
+        req.body.videoContainerId
+      );
+      if (status === 401) {
         ResponseHelper.error(res, 'Unauthorized', 401);
         return;
       }
-      const { prisma } = await import('../../db/prismaClient');
-      const container = await prisma.image.findUnique({
-        where: { id: req.body.videoContainerId },
-        select: { projectId: true, isVideoContainer: true },
-      });
-      if (!container || !container.isVideoContainer) {
+      if (status === 404) {
         ResponseHelper.error(res, 'Video container not found', 404);
         return;
       }
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { email: true },
-      });
-      const project = await prisma.project.findFirst({
-        where: {
-          id: container.projectId,
-          OR: [
-            { userId },
-            {
-              shares: {
-                some: {
-                  status: 'accepted',
-                  OR: [
-                    { sharedWithId: userId },
-                    ...(user?.email ? [{ email: user.email }] : []),
-                  ],
-                },
-              },
-            },
-          ],
-        },
-        select: { id: true },
-      });
-      if (!project) {
+      if (status === 403) {
         ResponseHelper.error(res, 'Access denied to this project', 403);
         return;
       }
-      const result = await buildKymograph({
-        videoContainerId: req.body.videoContainerId,
-        polylineId: req.body.polylineId,
-        frameIndex: req.body.frameIndex,
-        sourceChannel: req.body.sourceChannel,
-        channelColor: req.body.channelColor,
-        detectVelocity: req.body.detectVelocity === true,
-        intensityWidth:
-          req.body.intensityWidth != null
-            ? Number(req.body.intensityWidth)
-            : undefined,
-        lineWidth:
-          req.body.lineWidth != null ? Number(req.body.lineWidth) : undefined,
-        lineReduce: req.body.lineReduce as 'mean' | 'max' | undefined,
-        minIntensityMinusBg:
-          req.body.minIntensityMinusBg != null
-            ? Number(req.body.minIntensityMinusBg)
-            : undefined,
-        // The modal re-asks for the same kymograph every time the user
-        // reopens it, so this is the one caller a cached response pays for.
-        useCache: true,
-      });
+      const result = await buildKymograph(
+        {
+          videoContainerId: req.body.videoContainerId,
+          polylineId: req.body.polylineId,
+          frameIndex: req.body.frameIndex,
+          sourceChannel: req.body.sourceChannel,
+          channelColor: req.body.channelColor,
+          detectVelocity: req.body.detectVelocity === true,
+          intensityWidth:
+            req.body.intensityWidth != null
+              ? Number(req.body.intensityWidth)
+              : undefined,
+          lineWidth:
+            req.body.lineWidth != null ? Number(req.body.lineWidth) : undefined,
+          lineReduce: req.body.lineReduce as 'mean' | 'max' | undefined,
+          minIntensityMinusBg:
+            req.body.minIntensityMinusBg != null
+              ? Number(req.body.minIntensityMinusBg)
+              : undefined,
+          // The same transient kymograph is asked for again each time the
+          // user opens it, so a cached response pays for itself here.
+          useCache: true,
+        },
+        // The signal drops the request while it still waits for the ML slot;
+        // a build the ML is already running completes either way.
+        { signal, priority: 'interactive' }
+      );
+      // The client left while the ML was building it: nobody reads the
+      // answer.
+      if (signal.aborted) {
+        return;
+      }
       // No hand-rolled ETag / Cache-Control here, deliberately. This is a
       // POST, so no browser caches the response or sends If-None-Match on it;
       // and `res.json` already emits a body-derived weak ETag (Express only
@@ -636,6 +629,17 @@ router.post(
       // repeat-request win lives in buildKymograph's Redis cache instead.
       ResponseHelper.success(res, result);
     } catch (err) {
+      if (err instanceof KymographRequestAbortedError) {
+        // Its client left before its turn on the ML; not a failure.
+        logger.debug(
+          'Kymograph request dropped: client left',
+          'SegmentationRoutes'
+        );
+        if (!res.headersSent) {
+          res.status(499).end();
+        }
+        return;
+      }
       const message = (err as Error).message;
       logger.error(
         `Kymograph build failed: ${message}`,

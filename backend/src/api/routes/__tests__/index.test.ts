@@ -89,6 +89,33 @@ vi.mock('../segmentationRoutes', () => {
   );
   return { segmentationRoutes: r };
 });
+vi.mock('../kymographRoutes', () => {
+  const r = require('express').Router();
+  // The preview router shares /api/kymographs and is mounted after this one.
+  // The real router has no catch-all; a stub that answered every path would
+  // hide that mount, so it passes preview paths on.
+  r.use(
+    (
+      req: { path: string },
+      res: { status: (c: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) =>
+      /\/previews(\/|$)/.test(req.path)
+        ? next()
+        : res.status(200).json({ stub: 'kymographRoutes' })
+  );
+  return { kymographRoutes: r };
+});
+vi.mock('../kymographPreviewRoutes', () => {
+  const r = require('express').Router();
+  r.use(
+    (
+      _req: unknown,
+      res: { status: (c: number) => { json: (b: unknown) => void } }
+    ) => res.status(200).json({ stub: 'kymographPreviewRoutes' })
+  );
+  return { kymographPreviewRoutes: r };
+});
 vi.mock('../queueRoutes', () => {
   const r = require('express').Router();
   r.use(
@@ -101,21 +128,35 @@ vi.mock('../queueRoutes', () => {
 });
 vi.mock('../exportRoutes', () => {
   const r = require('express').Router();
+  // Mounted on bare /api, ahead of the /api/kymographs mount. The real router
+  // has no catch-all; a stub that answered every /api path would hide that
+  // mount, so it passes kymograph paths on.
   r.use(
     (
-      _req: unknown,
-      res: { status: (c: number) => { json: (b: unknown) => void } }
-    ) => res.status(200).json({ stub: true })
+      req: { path: string },
+      res: { status: (c: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) =>
+      req.path.startsWith('/kymographs/')
+        ? next()
+        : res.status(200).json({ stub: true })
   );
   return { exportRoutes: r };
 });
 vi.mock('../sharingRoutes', () => {
   const r = require('express').Router();
+  // Mounted on bare /api, ahead of the /api/kymographs mount. The real router
+  // has no catch-all; a stub that answered every /api path would hide that
+  // mount, so it passes kymograph paths on.
   r.use(
     (
-      _req: unknown,
-      res: { status: (c: number) => { json: (b: unknown) => void } }
-    ) => res.status(200).json({ stub: true })
+      req: { path: string },
+      res: { status: (c: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) =>
+      req.path.startsWith('/kymographs/')
+        ? next()
+        : res.status(200).json({ stub: true })
   );
   return { default: r };
 });
@@ -273,6 +314,26 @@ describe('setupRoutes() — route mounting', () => {
   it('mounts /api/segmentation', async () => {
     const res = await request(app).get('/api/segmentation/whatever');
     expect(res.status).not.toBe(404);
+  });
+
+  // Not just "not 404": the /api stubs above answer 200 to paths they do not
+  // own, so only the kymograph stub's own body shows the mount.
+  it('mounts /api/kymographs', async () => {
+    const res = await request(app).get('/api/kymographs/whatever');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ stub: 'kymographRoutes' });
+  });
+
+  it('mounts the kymograph preview routes after /api/kymographs', async () => {
+    expect(
+      (await request(app).get('/api/kymographs/previews/c/t/GFP')).body
+    ).toEqual({ stub: 'kymographPreviewRoutes' });
+    expect(
+      (await request(app).post('/api/kymographs/videos/c/previews')).body
+    ).toEqual({ stub: 'kymographPreviewRoutes' });
+    expect(
+      (await request(app).get('/api/kymographs/videos/c/tracks')).body
+    ).toEqual({ stub: 'kymographRoutes' });
   });
 
   it('mounts /api/queue', async () => {

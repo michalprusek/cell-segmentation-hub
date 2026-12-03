@@ -32,16 +32,25 @@ vi.mock('../../kymographService', () => ({
   buildKymographBatch: vi.fn(),
   loadKymographContainerContext: vi.fn(),
 }));
+// Whether a video is tracked, and its microtubules, come from the track index.
+vi.mock('../../kymographs/trackIndex', () => ({ getTrackIndex: vi.fn() }));
+// The saved trajectory sets of a video, after reconciling them with its index.
+vi.mock('../../kymographs/trajectorySetStore', () => ({
+  loadReconciledSets: vi.fn(),
+}));
 
 import {
   exportMicrotubuleKymographs,
   pickSourceChannels,
 } from '../mtKymographExporter';
+import { exportSetStatus } from '../mtKymographColumns';
 import { prisma } from '../../../db/prismaClient';
 import {
   buildKymographBatch,
   loadKymographContainerContext,
 } from '../../kymographService';
+import { getTrackIndex } from '../../kymographs/trackIndex';
+import { loadReconciledSets } from '../../kymographs/trajectorySetStore';
 
 const mockFindMany = prisma.image.findMany as unknown as ReturnType<
   typeof vi.fn
@@ -50,13 +59,22 @@ const mockBatch = buildKymographBatch as unknown as ReturnType<typeof vi.fn>;
 const mockLoadContext = loadKymographContainerContext as unknown as ReturnType<
   typeof vi.fn
 >;
+const mockTrackIndex = vi.mocked(getTrackIndex);
+const mockReconciled = vi.mocked(loadReconciledSets);
 
 interface FakeInput {
   videoContainerId: string;
   polylineId: string;
+  frameIndex?: number;
+  trackId?: string;
+  detectVelocity?: boolean;
+  minIntensityMinusBg?: number;
+  trajectories?: unknown[];
+  frameFilter?: number[];
   sourceChannel: string;
   containerContext: unknown;
   includeCsv?: boolean;
+  renderOverlay?: boolean;
   renderProfiles?: boolean;
   lineWidth?: number;
   lineReduce?: string;
@@ -104,17 +122,26 @@ describe('pickSourceChannels', () => {
 interface FakeContainer {
   id: string;
   name: string;
-  channels: Array<{ name: string; type?: string }>;
+  channels: Array<{ name: string; type?: string; isSegmentationSource?: boolean }>;
   frameCount: number;
   polylineIds: string[];
+  /** Frame indices whose row has no segmentation yet. */
+  unsegmentedFrames?: number[];
 }
 
-/** Wire `prisma.image.findMany` for both queries the exporter makes: the
- *  container list, and one container's segmented frames. */
+/** Wire `prisma.image.findMany` for the queries the exporter makes: the
+ *  container list, the image selection resolved to its rows (frames carry
+ *  `parentVideoId`, a container is its own), and one container's frames, with
+ *  the two filters an image selection puts on them. */
 function mockDb(containers: FakeContainer[]): void {
   mockFindMany.mockImplementation(
     async (args: {
-      where: { isVideoContainer?: boolean; parentVideoId?: string };
+      where: {
+        isVideoContainer?: boolean;
+        parentVideoId?: string;
+        id?: { in: string[] };
+        frameIndex?: { in: number[] };
+      };
     }) => {
       if (args.where.isVideoContainer) {
         return containers.map(c => ({
@@ -122,6 +149,17 @@ function mockDb(containers: FakeContainer[]): void {
           name: c.name,
           channels: c.channels,
         }));
+      }
+      if (args.where.id && !args.where.parentVideoId) {
+        const wanted = args.where.id.in;
+        return containers.flatMap(c => [
+          ...(wanted.includes(c.id)
+            ? [{ id: c.id, parentVideoId: null, isVideoContainer: true }]
+            : []),
+          ...Array.from({ length: c.frameCount }, (_, i) => `${c.id}-f${i}`)
+            .filter(id => wanted.includes(id))
+            .map(id => ({ id, parentVideoId: c.id, isVideoContainer: false })),
+        ]);
       }
       const c = containers.find(x => x.id === args.where.parentVideoId);
       if (!c) {
@@ -136,11 +174,16 @@ function mockDb(containers: FakeContainer[]): void {
           ],
         }))
       );
+      const { id, frameIndex } = args.where;
       return Array.from({ length: c.frameCount }, (_, i) => ({
         id: `${c.id}-f${i}`,
         frameIndex: i,
-        segmentation: { polygons },
-      }));
+        segmentation: c.unsegmentedFrames?.includes(i) ? null : { polygons },
+      })).filter(
+        f =>
+          (!id || id.in.includes(f.id)) &&
+          (!frameIndex || frameIndex.in.includes(f.frameIndex))
+      );
     }
   );
 }
@@ -157,6 +200,35 @@ const fakeContext = (
   frames: Array.from({ length: frameCount }, (_, i) => ({ frameIndex: i })),
 });
 
+/** A track index with one entry per label, in the given order: what the
+ *  exporter sees for a video the tracker has run on. */
+const trackedIndex = (containerId: string, frameCount: number, labels: string[]) => ({
+  containerId,
+  stamp: 's',
+  frames: Array.from({ length: frameCount }, (_, i) => ({
+    frameIndex: i,
+    imageId: `${containerId}-f${i}`,
+  })),
+  tracks: labels.map((label, i) => ({
+    trackId: `t${i}`,
+    label,
+    ordinal: i + 1,
+    framesPresent: [0],
+    firstFrameIndex: 0,
+    lastFrameIndex: frameCount - 1,
+    nColumns: 10,
+    presentHashes: { '0': 'h' },
+  })),
+});
+
+/** The index of a video nobody has tracked. */
+const untrackedIndex = (containerId: string) => ({
+  containerId,
+  stamp: 's',
+  frames: [],
+  tracks: [],
+});
+
 function kymoResult(tracks: number, seed: number): unknown {
   return {
     pngBase64: 'p',
@@ -170,6 +242,9 @@ function kymoResult(tracks: number, seed: number): unknown {
     filteredTrackCount: 0,
     overlayPngBase64: 'b3Y=',
     tracks: Array.from({ length: tracks }, (_, t) => ({
+      id: `a${t + 1}`,
+      source: 'auto',
+      phases: [],
       points: [[0, 0]],
       netVelocityPxPerFrame: seed + t,
       netVelocityUmPerSec: seed + t,
@@ -192,6 +267,11 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     vi.clearAllMocks();
     outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mtkymo-test-'));
     mockLoadContext.mockImplementation(async (id: string) => fakeContext(id));
+    // Default: no video is tracked, so every test that does not say otherwise
+    // runs the untracked seed-frame path.
+    mockTrackIndex.mockImplementation(async (id: string) => untrackedIndex(id));
+    // Default: no video has a saved set.
+    mockReconciled.mockImplementation(async (_id, index) => ({ index, sets: [] }));
     // Default: every item of every batch succeeds with no detected tracks.
     mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
       inputs.map(() => ({ result: kymoResult(0, 0) }))
@@ -340,6 +420,60 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     expect(dispatchedInputs().map(i => i.includeCsv)).toEqual([false]);
   });
 
+  it('renders only the selected frames, and reads no other polygons', async () => {
+    const video = (id: string) => ({
+      id,
+      name: id,
+      channels: [{ name: 'g', type: 'fluorescent' }],
+      frameCount: 4,
+      polylineIds: ['p1'],
+    });
+    mockDb([video('vidA'), video('vidB')]);
+
+    await exportMicrotubuleKymographs('proj', outDir, OPTS, [
+      'vidA-f1',
+      'vidA-f3',
+    ]);
+
+    expect(dispatchedInputs()).toHaveLength(1);
+    expect(dispatchedInputs()[0]).toMatchObject({
+      videoContainerId: 'vidA',
+      polylineId: 'p1',
+      frameIndex: 1,
+      frameFilter: [1, 3],
+    });
+    // The polygons are the expensive column (tens of MB for a long video): they
+    // are read for the selected frames, and not at all for the other video.
+    expect(
+      mockFindMany.mock.calls
+        .map(c => c[0])
+        .filter(args => args.select.segmentation)
+        .map(args => args.where)
+    ).toEqual([{ parentVideoId: 'vidA', frameIndex: { in: [1, 3] } }]);
+  });
+
+  it('reads every frame, with no frame filter, when nothing is selected', async () => {
+    mockDb([
+      {
+        id: 'vidA',
+        name: 'A',
+        channels: [{ name: 'g', type: 'fluorescent' }],
+        frameCount: 4,
+        polylineIds: ['p1'],
+      },
+    ]);
+
+    await exportMicrotubuleKymographs('proj', outDir, OPTS, []);
+
+    expect(dispatchedInputs().map(i => i.frameFilter)).toEqual([undefined]);
+    expect(
+      mockFindMany.mock.calls
+        .map(c => c[0])
+        .filter(args => args.where.parentVideoId)
+        .map(args => args.where)
+    ).toEqual([{ parentVideoId: 'vidA' }]);
+  });
+
   it('loads rows once PER CONTAINER, never shared across containers', async () => {
     mockDb([
       {
@@ -405,10 +539,10 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     wb.getWorksheet('g')?.eachRow((row, i) => {
       if (i > 1) {
         const values = row.values as unknown[];
-        rows.push([String(values[2]), Number(values[5])]);
+        rows.push([String(values[2]), Number(values[8])]);
       }
     });
-    // Column 5 is net_velocity_px_frame = the seed, i.e. 10x the MT number.
+    // Column 8 is net_velocity_px_frame = the seed, i.e. 10x the MT number.
     expect(rows).toEqual([
       ['p1', 10],
       ['p2', 20],
@@ -632,8 +766,8 @@ describe('exportMicrotubuleKymographs fan-out', () => {
 
   // -------------------------------------------------------------------------
   // Line width: the export's own control, forwarded to every kymograph it
-  // builds. The editor modal has the same setting on a separate surface; these
-  // assert the EXPORT's value travels, not that the two are coupled.
+  // builds. The kymograph editor has the same setting on a separate surface;
+  // these assert the EXPORT's value travels, not that the two are coupled.
   // -------------------------------------------------------------------------
 
   const oneChannelDb = (): void =>
@@ -752,5 +886,849 @@ describe('exportMicrotubuleKymographs fan-out', () => {
 
     expect(progress.map(p => p[1])).toEqual([4, 4, 4, 4]);
     expect(progress.map(p => p[0]).sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+  });
+
+  // -------------------------------------------------------------------------
+  // Tracked videos: the microtubules come from the track index, each one on
+  // every frame, which is the kymograph the editor shows.
+  // -------------------------------------------------------------------------
+  describe('tracked containers', () => {
+    const G = [{ name: 'g', type: 'fluorescent' }];
+    const pngs = async (dir: string): Promise<string[]> =>
+      (await fs.readdir(path.join(outDir, dir)))
+        .filter(n => n.endsWith('.png'))
+        .sort();
+    const keysIn = (input: FakeInput, keys: string[]): string[] =>
+      keys.filter(k => k in input);
+    const twoVideos = (): void => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+        { id: 'vidU', name: 'U', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidT' ? trackedIndex('vidT', 3, ['T1']) : untrackedIndex(id)
+      );
+    };
+
+    it('exports every MT of the track index, on every frame, whatever the first frame holds', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+      ]);
+      mockTrackIndex.mockResolvedValue(
+        trackedIndex('vidT', 3, ['T1', 'kinesin MT', 'T3'])
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      // Three MTs although the first frame holds one polyline.
+      expect(dispatchedInputs().map(i => i.trackId)).toEqual(['t0', 't1', 't2']);
+      // Track mode: no seed polyline, no seed frame, no frame subset.
+      for (const input of dispatchedInputs()) {
+        expect(keysIn(input, ['polylineId', 'frameIndex', 'frameFilter'])).toEqual([]);
+      }
+      // No seed scan of the video's polygons either.
+      expect(
+        mockFindMany.mock.calls.some(c => c[0].where.parentVideoId === 'vidT')
+      ).toBe(false);
+      // Each MT gets its overlay, is planned from the rows loaded once for the
+      // video (without them the service reloads them for every MT), and asks
+      // for no intensity CSV, which this mode would throw away.
+      const ctx = await mockLoadContext.mock.results[0].value;
+      for (const input of dispatchedInputs()) {
+        expect(input).toMatchObject({ renderOverlay: true, includeCsv: false });
+        expect(input.containerContext).toBe(ctx);
+      }
+      expect(await pngs('kymographs')).toEqual([
+        'A__T1__t0__g.png',
+        'A__T3__t2__g.png',
+        'A__kinesin_MT__t1__g.png',
+      ]);
+    });
+
+    it('caps a tracked video at 300 MTs in index order, in batches of 60, and says so', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+      ]);
+      mockTrackIndex.mockResolvedValue(
+        trackedIndex(
+          'vidT',
+          3,
+          Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
+        )
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().map(i => i.trackId)).toEqual(
+        Array.from({ length: 300 }, (_, i) => `t${i}`)
+      );
+      expect(mockBatch.mock.calls.map(c => (c[0] as FakeInput[]).length)).toEqual([
+        60, 60, 60, 60, 60,
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'A: 301 tracked microtubules, capping kymograph export at 300'
+        ),
+        'MTKymographExporter'
+      );
+    });
+
+    it('keeps the 60 cap and the seed frame for an untracked video', async () => {
+      mockDb([
+        {
+          id: 'vidU',
+          name: 'U',
+          channels: G,
+          frameCount: 3,
+          polylineIds: Array.from({ length: 61 }, (_, i) => `p${i + 1}`),
+        },
+      ]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().map(i => i.polylineId)).toEqual(
+        Array.from({ length: 60 }, (_, i) => `p${i + 1}`)
+      );
+      for (const input of dispatchedInputs()) {
+        expect(input).toMatchObject({ frameIndex: 0 });
+        expect('trackId' in input).toBe(false);
+      }
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('capping kymograph export at 60'),
+        'MTKymographExporter'
+      );
+    });
+
+    it('a frame selection picks a tracked video but never clips its kymographs', async () => {
+      twoVideos();
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, ['vidT-f1']);
+
+      expect(dispatchedInputs().map(i => i.videoContainerId)).toEqual(['vidT']);
+      for (const input of dispatchedInputs()) {
+        expect(keysIn(input, ['frameFilter'])).toEqual([]);
+      }
+      // No index is built for a video the user did not select: a cold build
+      // reads the video's whole polygon JSON.
+      expect(mockTrackIndex).toHaveBeenCalledWith('vidT');
+      expect(mockTrackIndex).not.toHaveBeenCalledWith('vidU');
+      // One query resolves the whole selection to its videos.
+      expect(
+        mockFindMany.mock.calls.filter(
+          c => c[0].where.id?.in && !c[0].where.parentVideoId
+        )
+      ).toHaveLength(1);
+    });
+
+    it('selecting the container itself also picks a tracked video', async () => {
+      twoVideos();
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, ['vidT']);
+
+      expect(dispatchedInputs().map(i => [i.videoContainerId, i.trackId])).toEqual([
+        ['vidT', 't0'],
+      ]);
+    });
+
+    it('an untracked video keeps clipping to the selected frames', async () => {
+      twoVideos();
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, [
+        'vidU-f0',
+        'vidU-f2',
+      ]);
+
+      expect(
+        dispatchedInputs().map(i => [i.videoContainerId, i.polylineId, i.frameFilter])
+      ).toEqual([['vidU', 'q1', [0, 2]]]);
+    });
+
+    it('profiles of a tracked video keep the selected frames', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+      ]);
+      mockTrackIndex.mockResolvedValue(trackedIndex('vidT', 3, ['T1']));
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({
+          result: {
+            ...(kymoResult(0, 0) as Record<string, unknown>),
+            profiles: [{ frame: 1, pngBase64: 'cA==' }],
+          },
+        }))
+      );
+
+      await exportMicrotubuleKymographs(
+        'proj',
+        outDir,
+        { ...OPTS, mode: 'profiles', lineWidth: 5, lineReduce: 'max' },
+        ['vidT-f1']
+      );
+
+      expect(dispatchedInputs()).toHaveLength(1);
+      expect(dispatchedInputs()[0]).toMatchObject({
+        trackId: 't0',
+        renderProfiles: true,
+        detectVelocity: false,
+        frameFilter: [1],
+        // A profile is a row of the widened kymograph, as for an untracked
+        // video.
+        lineWidth: 5,
+        lineReduce: 'max',
+      });
+      expect(keysIn(dispatchedInputs()[0], ['polylineId'])).toEqual([]);
+      // Planned from the rows loaded once for the video, not reloaded per MT.
+      expect(dispatchedInputs()[0].containerContext).toBe(
+        await mockLoadContext.mock.results[0].value
+      );
+      expect((await fs.readdir(path.join(outDir, 'profiles'))).sort()).toEqual([
+        'A__T1__t0__g.csv',
+        'A__T1__t0__g__f0001.png',
+      ]);
+    });
+
+    it('profiles of a tracked video without a selection use every frame', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+      ]);
+      mockTrackIndex.mockResolvedValue(trackedIndex('vidT', 3, ['T1']));
+
+      await exportMicrotubuleKymographs('proj', outDir, { ...OPTS, mode: 'profiles' });
+
+      expect(dispatchedInputs()).toHaveLength(1);
+      expect(dispatchedInputs()[0]).toMatchObject({ trackId: 't0', renderProfiles: true });
+      expect(keysIn(dispatchedInputs()[0], ['frameFilter', 'polylineId'])).toEqual([]);
+    });
+
+    it('profiles of a tracked video whose selected frames are all unsegmented skip the video', async () => {
+      // The service reads an empty frame filter as "every frame", so sending
+      // one would export every frame of a video the user picked none of.
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'], unsegmentedFrames: [1] },
+        { id: 'vidU', name: 'U', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidT' ? trackedIndex('vidT', 3, ['T1']) : untrackedIndex(id)
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, { ...OPTS, mode: 'profiles' }, [
+        'vidT-f1',
+        'vidU-f0',
+      ]);
+
+      // vidT was picked (its index was read) and then skipped; vidU, in the
+      // same export, shows the export itself ran.
+      expect(mockTrackIndex).toHaveBeenCalledWith('vidT');
+      expect(
+        dispatchedInputs().map(i => [i.videoContainerId, i.trackId, i.polylineId, i.frameFilter])
+      ).toEqual([['vidU', undefined, 'q1', [0]]]);
+      expect(mockLoadContext).not.toHaveBeenCalledWith('vidT');
+      expect(await fs.readdir(path.join(outDir, 'profiles'))).toEqual(['U__q1__g.csv']);
+    });
+
+    it('skips a container whose track index fails, still exporting the rest', async () => {
+      mockDb([
+        { id: 'vidA', name: 'A', channels: G, frameCount: 2, polylineIds: ['p1'] },
+        { id: 'vidB', name: 'B', channels: G, frameCount: 2, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) => {
+        if (id === 'vidA') {
+          throw new Error('redis gone');
+        }
+        return trackedIndex('vidB', 2, ['T1', 'T2']);
+      });
+      const progress: Array<[number, number]> = [];
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      );
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('A: kymograph inputs could not be read (redis gone)'),
+        'MTKymographExporter'
+      );
+      expect(dispatchedInputs().map(i => [i.videoContainerId, i.trackId])).toEqual([
+        ['vidB', 't0'],
+        ['vidB', 't1'],
+      ]);
+      // The failed video adds no job, so the bar is vidB's alone and reaches it.
+      expect(progress).toEqual([
+        [1, 2],
+        [2, 2],
+      ]);
+    });
+
+    it('counts tracked jobs in the progress total', async () => {
+      mockDb([
+        {
+          id: 'vidT',
+          name: 'A',
+          channels: [
+            { name: 'g', type: 'fluorescent' },
+            { name: 'r', type: 'fluorescent' },
+          ],
+          frameCount: 3,
+          polylineIds: ['p1'],
+        },
+      ]);
+      mockTrackIndex.mockResolvedValue(trackedIndex('vidT', 3, ['T1', 'T2', 'T3']));
+      const progress: Array<[number, number]> = [];
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      );
+
+      expect(progress.every(([, t]) => t === 6)).toBe(true);
+      expect(progress.at(-1)).toEqual([6, 6]);
+      expect(progress).toHaveLength(6);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Saved sets: what a person kept in the kymograph editor is measured as it
+  // was saved, never re-detected, and never silently left out.
+  // -------------------------------------------------------------------------
+  describe('saved sets', () => {
+    const TR = [
+      {
+        id: 'm_0000000a',
+        source: 'manual',
+        points: [
+          [0, 1.5],
+          [2, 4],
+        ],
+      },
+    ];
+    const set = (
+      trackId: string,
+      channel: string,
+      status = 'ok',
+      detection: Record<string, unknown> | null = null
+    ) => ({
+      id: `set-${trackId}-${channel}`,
+      projectId: 'proj',
+      containerId: 'vidT',
+      trackId,
+      channel,
+      trajectories: TR,
+      fingerprint: { seedFrameIndex: 0, nColumns: 10, frames: {} },
+      status,
+      changedFrames: null,
+      detection,
+      version: 1,
+      updatedById: 'u1',
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-01T10:00:00.000Z'),
+    });
+    type FakeSet = ReturnType<typeof set>;
+    const G = [{ name: 'g', type: 'fluorescent' }];
+    const IRM_G = [
+      { name: 'IRM', type: 'irm', isSegmentationSource: true },
+      { name: 'g', type: 'fluorescent' },
+    ];
+    /** One tracked video `vidT` (name A) with the given channels and labels,
+     *  whose reconciled sets are `sets`. */
+    const trackedWithSets = (
+      sets: FakeSet[],
+      labels: string[] = ['T1', 'T2', 'T3'],
+      channels: FakeContainer['channels'] = G
+    ) => {
+      mockDb([{ id: 'vidT', name: 'A', channels, frameCount: 3, polylineIds: ['p1'] }]);
+      const index = trackedIndex('vidT', 3, labels);
+      mockTrackIndex.mockResolvedValue(index);
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: sets as never,
+      }));
+      return index;
+    };
+    const byTrack = (): Map<string | undefined, FakeInput> =>
+      new Map(dispatchedInputs().map(i => [i.trackId, i]));
+    const batches = (): string[][] =>
+      mockBatch.mock.calls.map(c =>
+        (c[0] as FakeInput[]).map(i => `${i.sourceChannel}/${i.trackId}`)
+      );
+    const said = (): string[] =>
+      vi.mocked(logger.warn).mock.calls.map(c => String(c[0]));
+    const exportedPayload = () =>
+      vi
+        .mocked(logger.info)
+        .mock.calls.find(c => c[0] === 'Microtubule kymographs exported')?.[2];
+    const NOT_IN_SEGMENTATION = 'not in the current segmentation';
+
+    it('measures a saved set and auto-detects the rest', async () => {
+      trackedWithSets([set('t1', 'g')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        minIntensityMinusBg: 20,
+      });
+
+      const t1 = byTrack().get('t1')!;
+      expect(t1).toMatchObject({ trajectories: TR, detectVelocity: true });
+      // The intensity floor is a detection setting: a kept trajectory is kept.
+      expect('minIntensityMinusBg' in t1).toBe(false);
+      const t0 = byTrack().get('t0')!;
+      expect(t0).toMatchObject({ minIntensityMinusBg: 20, detectVelocity: true });
+      expect('trajectories' in t0).toBe(false);
+      // Saved or detected, each MT gets its overlay, from the video's rows
+      // loaded once, and no CSV this mode would throw away.
+      const ctx = await mockLoadContext.mock.results[0].value;
+      for (const input of [t0, t1]) {
+        expect(input).toMatchObject({ renderOverlay: true, includeCsv: false });
+        expect(input.containerContext).toBe(ctx);
+      }
+    });
+
+    it('a saved set and an auto MT of one export are measured with identical lineWidth, lineReduce and intensityWidth', async () => {
+      trackedWithSets([
+        set('t1', 'g', 'ok', {
+          kymobutlerWeights: 'finetuned',
+          intensityWidth: 9,
+          minIntensityMinusBg: 0,
+        }),
+      ]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        lineWidth: 5,
+        lineReduce: 'max',
+      });
+
+      for (const trackId of ['t0', 't1']) {
+        const input = byTrack().get(trackId)!;
+        expect(input).toMatchObject({ lineWidth: 5, lineReduce: 'max' });
+        // One intensity definition per workbook: the service default for all.
+        expect('intensityWidth' in input).toBe(false);
+      }
+      expect('trajectories' in byTrack().get('t1')!).toBe(true);
+    });
+
+    it('reconciles once per tracked video, with the index it already holds', async () => {
+      const index = trackedWithSets([set('t1', 'g')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(mockReconciled.mock.calls).toHaveLength(1);
+      expect(mockReconciled.mock.calls[0][0]).toBe('vidT');
+      expect(mockReconciled.mock.calls[0][1]).toBe(index);
+    });
+
+    it('measures a needs-review set too', async () => {
+      trackedWithSets([set('t1', 'g', 'needs_review')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(byTrack().get('t1')).toMatchObject({ trajectories: TR });
+    });
+
+    it('never exports an orphaned set', async () => {
+      trackedWithSets([set('t1', 'g', 'orphaned')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        minIntensityMinusBg: 20,
+      });
+
+      const t1 = byTrack().get('t1')!;
+      expect('trajectories' in t1).toBe(false);
+      expect(t1).toMatchObject({ minIntensityMinusBg: 20 });
+    });
+
+    it('exports a set saved on a non-default channel, and only that MT there', async () => {
+      trackedWithSets([set('t1', 'IRM')], ['T1', 'T2', 'T3'], IRM_G);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2'], ['IRM/t1']]);
+      expect(byTrack().get('t1')).toMatchObject({ detectVelocity: true });
+      expect(
+        dispatchedInputs().find(i => i.sourceChannel === 'IRM')
+      ).toMatchObject({ trackId: 't1', trajectories: TR });
+    });
+
+    it('drops a set on a channel the video no longer has', async () => {
+      trackedWithSets([set('t1', 'gone')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().some(i => i.sourceChannel === 'gone')).toBe(false);
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2']]);
+    });
+
+    it('names saved sets lost to the 300 cap', async () => {
+      trackedWithSets(
+        [set('t300', 'g')],
+        Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(said().filter(m => m.includes('capping kymograph export at 300'))).toEqual([
+        'Container A: 301 tracked microtubules, capping kymograph export at 300 (1 saved set(s) not exported)',
+      ]);
+    });
+
+    it('reads no sets for profiles', async () => {
+      mockDb([
+        { id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+        { id: 'vidU', name: 'U', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidT' ? trackedIndex('vidT', 3, ['T1']) : untrackedIndex(id)
+      );
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: [set('t0', 'g')] as never,
+      }));
+
+      await exportMicrotubuleKymographs('proj', outDir, { ...OPTS, mode: 'profiles' });
+
+      expect(mockReconciled).not.toHaveBeenCalled();
+      // Both videos still made their profiles.
+      expect(dispatchedInputs().map(i => i.videoContainerId)).toEqual(['vidT', 'vidU']);
+      expect(dispatchedInputs().some(i => 'trajectories' in i)).toBe(false);
+    });
+
+    it('skips a tracked video whose sets cannot be read, rather than exporting auto numbers in their place', async () => {
+      trackedWithSets([set('t1', 'g')]);
+      mockReconciled.mockRejectedValueOnce(new Error('db gone'));
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(dispatchedInputs().some(i => i.videoContainerId === 'vidT')).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('A: kymograph inputs could not be read (db gone)'),
+        'MTKymographExporter'
+      );
+    });
+
+    it('logs how many saved sets it exported', async () => {
+      trackedWithSets([set('t0', 'g'), set('t2', 'g', 'needs_review')]);
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(exportedPayload()).toMatchObject({ savedSets: 2, trackedContainers: 1 });
+    });
+
+    it('names the saved sets of a video that was re-tracked during the export, once per video', async () => {
+      mockDb([
+        { id: 'vidA', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] },
+        { id: 'vidB', name: 'B', channels: G, frameCount: 3, polylineIds: ['q1'] },
+      ]);
+      mockTrackIndex.mockImplementation(async (id: string) =>
+        id === 'vidA'
+          ? trackedIndex('vidA', 3, ['T1', 'T2', 'T3', 'T4'])
+          : trackedIndex('vidB', 3, ['T1'])
+      );
+      mockReconciled.mockImplementation(async (id, idx) => ({
+        index: idx,
+        sets: (id === 'vidA'
+          ? [set('t1', 'g'), set('t2', 'g'), set('t3', 'g', 'needs_review')]
+          : [set('t0', 'g')]) as never,
+      }));
+      const gone = () => ({
+        error: Object.assign(new Error('Track gone not found in container vidA'), {
+          name: 'KymographTrackNotFoundError',
+        }),
+      });
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i =>
+          i.videoContainerId === 'vidB'
+            ? { result: kymoResult(0, 0) }
+            : i.trackId === 't2'
+              ? { error: new Error('boom') }
+              : gone()
+        )
+      );
+      const progress: Array<[number, number]> = [];
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      );
+
+      // t1 and t3: t0 is gone but held no set, t2 held one but failed for
+      // another reason.
+      expect(said().filter(m => m.includes('re-tracked during the export'))).toEqual([
+        'Container A: 2 saved set(s) not exported, the video was re-tracked during the export',
+      ]);
+      // The per-MT warnings stay.
+      expect(said().filter(m => m.startsWith('Kymograph failed for A/'))).toHaveLength(4);
+      expect(await fs.readdir(path.join(outDir, 'kymographs'))).toContain(
+        'B__T1__t0__g.png'
+      );
+      expect(progress.every(([, t]) => t === 5)).toBe(true);
+      expect(progress.at(-1)).toEqual([5, 5]);
+    });
+
+    it('leaves out a saved set whose microtubule the index does not have, and says so', async () => {
+      // The video is being re-segmented: `loadReconciledSets` has not orphaned
+      // the sets of the vanished MT, so they come back with status ok.
+      trackedWithSets(
+        [set('t1', 'g'), set('t_old', 'g'), set('t_old', 'IRM')],
+        ['T1', 'T2', 'T3'],
+        IRM_G
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(batches()).toEqual([['g/t0', 'g/t1', 'g/t2']]);
+      expect(exportedPayload()).toMatchObject({ savedSets: 1 });
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([
+        'Container A: 2 saved set(s) not exported, their microtubule is not in the current segmentation',
+      ]);
+
+      // A set without an MT is not a set lost to the cap.
+      vi.mocked(logger.warn).mockClear();
+      trackedWithSets(
+        [set('t300', 'g'), set('t_old', 'g')],
+        Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
+      );
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes('capping kymograph export at 300'))).toEqual([
+        'Container A: 301 tracked microtubules, capping kymograph export at 300 (1 saved set(s) not exported)',
+      ]);
+
+      // An orphan is reported in the editor and in the log of its orphaning.
+      vi.mocked(logger.warn).mockClear();
+      trackedWithSets([set('t_old', 'g', 'orphaned')]);
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([]);
+    });
+
+    it('says so when a video without tracks has saved sets', async () => {
+      // A forced re-segment has deleted the rows: no tracks, sets kept.
+      mockDb([{ id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: [
+          set('t1', 'g'),
+          set('t2', 'g', 'needs_review'),
+          set('t3', 'g', 'orphaned'),
+        ] as never,
+      }));
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(mockReconciled).toHaveBeenCalledWith('vidT', untrackedIndex('vidT'));
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([
+        'Container A: 2 saved set(s) not exported, their microtubule is not in the current segmentation',
+      ]);
+      // Otherwise the untracked path, exactly as before.
+      expect(dispatchedInputs().map(i => [i.polylineId, i.frameIndex])).toEqual([
+        ['p1', 0],
+      ]);
+      expect('trajectories' in dispatchedInputs()[0]).toBe(false);
+      expect(exportedPayload()).toMatchObject({ savedSets: 0, trackedContainers: 0 });
+
+      // No sets: nothing to say.
+      vi.clearAllMocks();
+      mockReconciled.mockImplementation(async (_id, idx) => ({ index: idx, sets: [] }));
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(mockReconciled).toHaveBeenCalledTimes(1);
+      expect(said().filter(m => m.includes(NOT_IN_SEGMENTATION))).toEqual([]);
+
+      // The sets cannot be read: one warning, and the untracked export runs.
+      vi.clearAllMocks();
+      mockReconciled.mockRejectedValueOnce(new Error('db gone'));
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(said().filter(m => m.includes('Container A') && m.includes('db gone'))).toHaveLength(1);
+      expect(dispatchedInputs().map(i => i.polylineId)).toEqual(['p1']);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Workbook columns: every row says which MT, which track of the editor,
+  // where its trajectory came from and whether a person saved it.
+  // -------------------------------------------------------------------------
+  describe('workbook columns', () => {
+    const G = [{ name: 'g', type: 'fluorescent' }];
+    type Ws = import('exceljs').Worksheet;
+    const readWorkbook = async () => {
+      type ExcelJsDefault = typeof import('exceljs');
+      const ExcelJS = (
+        (await import('exceljs')) as unknown as { default: ExcelJsDefault }
+      ).default;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.readFile(path.join(outDir, 'kymographs/velocity_metrics.xlsx'));
+      return wb;
+    };
+    const headerOf = (ws: Ws | undefined): unknown[] =>
+      (ws!.getRow(1).values as unknown[]).slice(1);
+    /** Each data row's six identity cells; exceljs reads an empty cell as a
+     *  hole, so holes become null. */
+    const identityRows = (ws: Ws | undefined): unknown[][] => {
+      const out: unknown[][] = [];
+      ws!.eachRow((row, i) => {
+        if (i > 1) {
+          out.push(Array.from((row.values as unknown[]).slice(1, 7), v => v ?? null));
+        }
+      });
+      return out;
+    };
+    const phase = (startFrame: number, endFrame: number) => ({
+      kind: 'run',
+      direction: 1,
+      startFrame,
+      endFrame,
+      durationS: 1,
+      velocityPxPerFrame: 1,
+      velocityUmPerSec: 1,
+      displacementUm: 1,
+      intensitySignal: 1,
+      intensityBackground: 1,
+      intensityMinusBackground: 1,
+    });
+    /** A result whose trajectories have these sources (and these phases). */
+    const resultWith = (
+      tracks: Array<{ source: string; phases?: unknown[] }>
+    ): unknown => {
+      const base = kymoResult(tracks.length, 1) as { tracks: object[] };
+      return {
+        ...base,
+        tracks: base.tracks.map((t, i) => ({
+          ...t,
+          source: tracks[i].source,
+          phases: tracks[i].phases ?? [],
+        })),
+      };
+    };
+    const savedSet = (trackId: string, status: string) => ({
+      id: `set-${trackId}`,
+      trackId,
+      channel: 'g',
+      status,
+      trajectories: [],
+    });
+    const oneTrackedVideo = (labels: string[], sets: unknown[] = []) => {
+      mockDb([{ id: 'vidT', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockTrackIndex.mockResolvedValue(trackedIndex('vidT', 3, labels));
+      mockReconciled.mockImplementation(async (_id, idx) => ({
+        index: idx,
+        sets: sets as never,
+      }));
+    };
+
+    it('writes the contract column order in both sheets', async () => {
+      oneTrackedVideo(['T1']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto', phases: [phase(0, 2)] }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      expect(headerOf(wb.getWorksheet('g'))).toEqual([
+        'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
+        'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
+        'total_run_time_s', 'intensity_signal', 'intensity_background',
+        'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
+        'frame_interval_ms',
+      ]);
+      expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
+        'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
+        'segment', 'kind', 'direction', 'start_frame', 'end_frame', 'run_time_s',
+        'run_length_um', 'velocity_um_s', 'velocity_px_frame', 'intensity_signal',
+        'intensity_background', 'intensity_minus_background', 'pixel_size_um',
+        'frame_interval_ms',
+      ]);
+    });
+
+    it('identifies every row by label, trackId, source and set status', async () => {
+      oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'needs_review')]);
+      // One phase per trajectory, so each trajectory row has exactly one
+      // segment row carrying the same identity.
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result:
+            i.trackId === 't1'
+              ? resultWith([
+                  { source: 'edited', phases: [phase(0, 2)] },
+                  { source: 'manual', phases: [phase(0, 2)] },
+                ])
+              : resultWith([{ source: 'auto', phases: [phase(0, 2)] }]),
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      const expected = [
+        ['A', 'T1', 't0', 1, 'auto', 'auto'],
+        ['A', 'kinesin', 't1', 1, 'edited', 'needs_review'],
+        ['A', 'kinesin', 't1', 2, 'manual', 'needs_review'],
+      ];
+      expect(identityRows(wb.getWorksheet('g'))).toEqual(expected);
+      // A saved phase must not read as a detected one in the segments sheet.
+      expect(identityRows(wb.getWorksheet('g segments'))).toEqual(expected);
+    });
+
+    it('marks a saved set with status ok as saved', async () => {
+      oneTrackedVideo(['T1', 'kinesin'], [savedSet('t1', 'ok')]);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result: resultWith([
+            {
+              source: i.trackId === 't1' ? 'manual' : 'auto',
+              phases: [phase(0, 2)],
+            },
+          ]),
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      const expected = [
+        ['A', 'T1', 't0', 1, 'auto', 'auto'],
+        ['A', 'kinesin', 't1', 1, 'manual', 'saved'],
+      ];
+      expect(identityRows(wb.getWorksheet('g'))).toEqual(expected);
+      expect(identityRows(wb.getWorksheet('g segments'))).toEqual(expected);
+    });
+
+    it('leaves trackId empty and calls an untracked video auto', async () => {
+      mockDb([{ id: 'vidU', name: 'A', channels: G, frameCount: 3, polylineIds: ['p1'] }]);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto' }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
+        ['A', 'p1', null, 1, 'auto', 'auto'],
+      ]);
+    });
+
+    it('copies phase frames as given (the service maps rows to frames)', async () => {
+      oneTrackedVideo(['T1']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto', phases: [phase(5, 9)] }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const ws = (await readWorkbook()).getWorksheet('g segments');
+      const header = headerOf(ws);
+      const cells = ws!.getRow(2).values as unknown[];
+      expect(cells[header.indexOf('start_frame') + 1]).toBe(5);
+      expect(cells[header.indexOf('end_frame') + 1]).toBe(9);
+      expect(Array.from(cells.slice(1, 8), v => v ?? null)).toEqual([
+        'A', 'T1', 't0', 1, 'auto', 'auto', 1,
+      ]);
+    });
+  });
+});
+
+describe('exportSetStatus', () => {
+  it('names no set auto, an ok set saved and a set to review needs_review', () => {
+    expect(
+      [null, { status: 'ok' }, { status: 'needs_review' }].map(s =>
+        exportSetStatus(s as never)
+      )
+    ).toEqual(['auto', 'saved', 'needs_review']);
+  });
+
+  it('refuses an orphaned set, which is never exported', () => {
+    expect(() => exportSetStatus({ status: 'orphaned' } as never)).toThrow();
   });
 });

@@ -40,6 +40,7 @@ import {
   recordPendingCleanup,
   sweepPendingCleanups,
 } from '../accountFiles';
+import { kymographPreviewFileKey } from '../kymographs/kymographPreviewPaths';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const SHAREE = '22222222-2222-4222-8222-222222222222';
@@ -208,6 +209,25 @@ describe('deleteUserFiles', () => {
 
   afterEach(async () => {
     await fs.rm(path.dirname(root), { recursive: true, force: true });
+  });
+
+  // Thumbnails live under projects/<pid>/kymographs/, which goes with the
+  // project directory.
+  it('removes kymograph thumbnails with their project', async () => {
+    vi.mocked(prisma.image.findMany).mockResolvedValue([] as never);
+    const thumb = await write(
+      root,
+      kymographPreviewFileKey(
+        OWN_PROJECT,
+        'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        'GFP',
+        'track_a',
+        '0123456789abcdef'
+      )
+    );
+    const files = await collectProjectFiles(OWN_PROJECT, OWNER);
+    await deleteUserFiles(files, root);
+    expect(await exists(thumb)).toBe(false);
   });
 
   it('removes the listed files and directories and nothing beside them', async () => {

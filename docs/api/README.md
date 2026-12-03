@@ -328,6 +328,128 @@ Both forward endpoints write compare-and-set as well: a frame that moved since i
 was read has the propagate start over, three times at most, then 409
 `SEGMENTATION_STALE`.
 
+## Kymographs
+
+The [kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor)
+and the project page's Kymographs view. Two routers are mounted at
+`/api/kymographs` (`kymographRoutes.ts` and `kymographPreviewRoutes.ts`), both
+behind the session cookie; the wire types are `backend/src/types/kymograph.ts`,
+mirrored in `src/types/kymograph.ts`. Every route checks access to the video's
+project: owner or an accepted share. Errors carry a machine `code`; match on
+it, never on the message.
+
+| Method | Path                                                                                  | Body                                                                 | 200 `data`                                                                                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/kymographs/projects/:projectId/videos`                                          | —                                                                    | `KymoVideoSummary[]`: every video of the project by name, with `frameCount`, `channels`, `hasTracks`, `trackCount` (null until the video's track index is built, 0 = no tracked microtubule) and the set counts per channel |
+| GET    | `/api/kymographs/videos/:containerId/tracks`                                          | —                                                                    | `KymoTracksResponse`: `frames` (kymograph row `i` is `frames[i]`), `channels`, calibration, `tracks` (label, frames, columns, the sets and a thumbnail per channel) and `orphans`                                           |
+| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/render`                          | `KymoRenderRequest`                                                  | `KymoRenderResponse`                                                                                                                                                                                                        |
+| PUT    | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel`                   | `{ trajectories, expectedVersion, detection, expectedGeometryHash }` | `KymoSetDto`                                                                                                                                                                                                                |
+| DELETE | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel?expectedVersion=N` | —                                                                    | none; the microtubule goes back to automatic detection                                                                                                                                                                      |
+| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel/accept`            | `{ expectedVersion }`                                                | `KymoSetDto` (`ok`, the current geometry is the new baseline)                                                                                                                                                               |
+| POST   | `/api/kymographs/sets/:setId/attach`                                                  | `{ trackId, expectedVersion }`                                       | `KymoSetDto` (`needs_review`, on the new track)                                                                                                                                                                             |
+| DELETE | `/api/kymographs/sets/:setId?expectedVersion=N`                                       | —                                                                    | none                                                                                                                                                                                                                        |
+| POST   | `/api/kymographs/videos/:containerId/previews`                                        | `{ channel }`                                                        | `{ queued, missing }`, 202 or 200 (below)                                                                                                                                                                                   |
+| GET    | `/api/kymographs/previews/:containerId/:trackId/:channel?v=<16 hex>`                  | —                                                                    | a PNG thumbnail, at most 256 px a side                                                                                                                                                                                      |
+
+A point is `[frameIndex, column]`: the absolute `Image.frameIndex`, never a
+kymograph row, and a sub-pixel column in `[0, nColumns - 1]`.
+
+**Render modes** (`POST …/render`, `mode`):
+
+- `image`: the picture only; `trajectories: []`, `trajectoriesOrigin: 'none'`.
+- `auto`: KymoButler's detections, measured; `trajectoriesOrigin: 'auto'` and
+  `detection` names the weights and settings used. A detected trajectory's id
+  (`a1`, `a2`, …) holds within that one response only.
+- `saved`: the saved set of (track, channel), measured as stored, with `set`
+  filled in (`'saved'`); without a set, an orphaned one included, exactly
+  `auto`.
+- `measure`: `trajectories` measured instead of detected (`'supplied'`), after
+  the same validation a save runs. `trajectories` is required in this mode and
+  refused (400) in the others.
+
+The other fields: `channelColor` `#RRGGBB` (else viridis), `lineWidth` 1–51,
+`lineReduce` `mean` | `max`, `intensityWidth` 1–50 (default 5),
+`minIntensityMinusBg` ≥ 0 (detection only), `includeImage` (default true),
+`includeCsv` (default false). The answer carries `pngBase64`, `csvBase64`,
+`nColumns`, `frames` (`frames[row]` = the frameIndex of kymograph row `row`),
+the calibration, the trajectories with their metrics (null for one that could
+not be measured), the filter counts, `velocityError` and `geometryHash`.
+
+**`geometryHash` and `expectedGeometryHash`.** Every render carries
+`geometryHash`, a hash of the microtubule's polyline on every row as the server
+read it before building the kymograph (40 hex). A PUT sends it back as
+`expectedGeometryHash`, a REQUIRED key (null or 40 lowercase hex). A create
+(`expectedVersion: null`) whose hash is not the current one, null included,
+answers 409 `KYMOGRAPH_SET_VERSION_CONFLICT` with
+`details: { currentVersion: null, set: null }` and creates nothing, so a set is
+never created on geometry its author did not see. An update compares the
+version instead.
+
+**Every write is compare-and-set.** PUT with `expectedVersion: null` creates the
+set, with a number replaces the set of that version; DELETE, accept and attach
+take the version they were built on. A version that is no longer current
+answers 409 with `details: { currentVersion, set }`, the set as it is now, or
+null when there is none. Nothing is retried automatically. A save stores
+status `ok` and makes the current geometry the set's new baseline.
+
+| Status                               | When                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400 `VALIDATION_ERROR`               | A malformed id, track id, channel or body; `trajectories` outside mode `measure`; a channel the video does not have                                                                                                                                                                                              |
+| 401                                  | Not signed in                                                                                                                                                                                                                                                                                                    |
+| 403 `FORBIDDEN`                      | No access to the video's project (the thumbnail GET answers 404 instead)                                                                                                                                                                                                                                         |
+| 404 `NOT_FOUND`                      | No such project, video or set; DELETE or accept of a (track, channel) that has no set                                                                                                                                                                                                                            |
+| 404 `KYMOGRAPH_TRACK_NOT_FOUND`      | The trackId is not a current track of the video: render, PUT, the target of an attach, an accept of a set that is not attached to a current track                                                                                                                                                                |
+| 409 `KYMOGRAPH_SET_VERSION_CONFLICT` | A stale `expectedVersion`, a create when a set exists, or a create on changed geometry; `details: { currentVersion, set }`                                                                                                                                                                                       |
+| 409 `KYMOGRAPH_SET_EXISTS`           | Attach: the target track already has a set on that channel; same `details`                                                                                                                                                                                                                                       |
+| 422 `KYMOGRAPH_TRAJECTORY_INVALID`   | PUT or render `measure`, `details: { trajectoryId, reason }`; reasons `not_an_array`, `too_many_trajectories` (over 500), `bad_id`, `duplicate_id`, `bad_source`, `too_few_points` (under 2), `too_many_points` (over 10 000), `bad_point`, `frame_not_in_video`, `frames_not_increasing`, `column_out_of_range` |
+| 422 `KYMOGRAPH_SET_ORPHANED`         | Accept of an orphaned set                                                                                                                                                                                                                                                                                        |
+| 422 `KYMOGRAPH_SET_NOT_ORPHANED`     | Attach of a set that is not `orphaned`                                                                                                                                                                                                                                                                           |
+| 499                                  | A render whose client left before its turn on the ML; never the answer for one the ML is already running (that one completes, and no answer is sent)                                                                                                                                                             |
+
+**Tracks, reconciled on read.** `GET …/tracks` reconciles the video's saved
+sets with the current geometry before it answers: a set whose microtubule
+changed becomes `needs_review`, one whose `trackId` was re-minted by a re-track
+moves to the matching track, and one that matches nothing becomes `orphaned`
+([database schema](../reference/database-schema.md)). `orphans` lists the
+orphaned sets of the video, and also
+sets that are not `orphaned` yet:
+while the video is being segmented or tracked, a set whose microtubule is gone
+for the moment keeps its own status and version there, and its attach answers
+422 `KYMOGRAPH_SET_NOT_ORPHANED` until a later read really orphans it.
+
+**Thumbnails.** `POST …/previews` with `{ channel }` asks for the channel's
+missing thumbnails to be rendered in the background and answers at once:
+
+- 202 `{ queued: true, missing }` when a job will render some;
+- 200 `{ queued: false, missing: 0 }` when every thumbnail is current;
+- 200 `{ queued: false, missing }` with `missing > 0` when every missing one
+  failed within the last 10 minutes (the failure back-off);
+- 400 for a channel the video does not declare.
+
+Jobs, one per (video, channel), run one at a time and behind the editor's
+renders on the ML. A job that rendered any thumbnail emits
+[`kymographPreviewsUpdated`](websocket.md#project-and-dashboard) to the project
+room once, when it ends. `GET …/previews/:containerId/:trackId/:channel` serves the file the URL in
+`tracks[].previews[channel].url` names by its version (renderer, geometry hash,
+channel, colour and the video's `updatedAt`):
+
+- that exact version: `Cache-Control: private, max-age=31536000, immutable` and `ETag: "<v>"`;
+- any other or no version: the current picture with `private, no-cache` and the
+  current `ETag`, so a revalidation answers 304;
+- no file yet: 404 with `Cache-Control: no-store`;
+- no access: 404 as well, not 403, so an id is never confirmed to someone who
+  cannot see it.
+
+**The transient route.** `POST /api/segmentation/kymograph`
+(`{ videoContainerId, polylineId, frameIndex, sourceChannel, … }`) serves only a
+transient, untracked polyline now; tracked microtubules are served by the
+routes above. Its answer carries `rowFrames` (the frameIndex of every kymograph
+row) and `trackId`, the track it was served for: null only for an untracked
+polyline, so a client can tell that the polyline has become tracked since (the
+editor then switches to `?track=`). Trajectories carry `id` and `source`, and
+points and phases are in frameIndex space. A request whose client left before
+its turn on the ML answers 499, like a render.
+
 ## Queue
 
 | Method | Path                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

@@ -117,6 +117,53 @@ describe('generateReadme', () => {
     const result = generateReadme(project, {} as ExportOptions);
     expect(result).toContain('Total Images**: 2');
   });
+
+  const mt = (o: object) =>
+    generateReadme({ ...makeProject(), type: 'microtubules' } as never, {
+      mtKymographs: {
+        enabled: true,
+        mode: 'kymograph',
+        includeVelocityMetrics: true,
+        includeSegmentedImages: true,
+        ...o,
+      },
+    } as ExportOptions);
+
+  it('lists kymographs/ for a microtubule export with kymographs', () => {
+    const r = mt({});
+    expect(r).toContain('* kymographs/');
+    expect(r).not.toContain('* profiles/');
+  });
+
+  it('lists profiles/ in profiles mode', () => {
+    const r = mt({ mode: 'profiles' });
+    expect(r).toContain('* profiles/');
+    expect(r).not.toContain('* kymographs/');
+  });
+
+  it('lists neither when the kymograph stage is off or the project is not microtubules', () => {
+    // A spheroid project with the whole stage asked for, in both modes: only
+    // the project type can keep the line out.
+    const spheroid = (mode: string) =>
+      generateReadme({ ...makeProject(), type: 'spheroid' } as never, {
+        mtKymographs: {
+          enabled: true,
+          mode,
+          includeVelocityMetrics: true,
+          includeSegmentedImages: true,
+        },
+      } as ExportOptions);
+    for (const r of [
+      mt({ enabled: false }),
+      spheroid('kymograph'),
+      spheroid('profiles'),
+      // Kymograph mode with both outputs unticked writes no folder at all.
+      mt({ includeVelocityMetrics: false, includeSegmentedImages: false }),
+    ]) {
+      expect(r).not.toContain('* kymographs/');
+      expect(r).not.toContain('* profiles/');
+    }
+  });
 });
 
 // ─── B. generateMetricsGuide — microtubules ───────────────────────────────────

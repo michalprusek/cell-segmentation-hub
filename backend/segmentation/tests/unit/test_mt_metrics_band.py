@@ -388,6 +388,68 @@ def test_vicinity_bounding_box_is_the_one_np_nonzero_would_give():
     assert checked == len(masks) * 4
 
 
+# --- the regions one polyline at a time ---------------------------------------
+
+
+def _scattered_polylines(rng, n, h, w):
+    """Polylines of 1 to 8 vertices: short ones that touch each other and the
+    frame's borders, some with a repeated vertex, some wholly off the frame."""
+    out = []
+    for i in range(n):
+        centre = rng.uniform((-8, -8), (w + 8, h + 8))
+        pts = centre + rng.uniform(-14, 14, (int(rng.integers(1, 9)), 2))
+        if i % 5 == 0 and len(pts) > 1:
+            pts[1] = pts[0]
+        if i % 7 == 0:
+            pts += (w + 60, 0) if i % 2 else (0, -h - 60)
+        out.append(pts)
+    return out
+
+
+# 0.7: a reach that rounds up and one that rounds down, over the thicknesses.
+@pytest.mark.parametrize("margin_multiplier", [0.0, 0.7, 2.0])
+@pytest.mark.parametrize("thickness", [1, 2, 5, 8, 13])
+def test_the_regions_one_at_a_time_are_those_of_frame_geometry(
+    thickness, margin_multiplier
+):
+    """Pixel for pixel, in order: the kymograph reads one and the export the other."""
+    h, w = 70, 90
+    rng = np.random.default_rng(7)
+    image = rng.normal(300.0, 40.0, (h, w))
+    seen = {"none": 0, "band": 0, "at the border": 0, "cut by a neighbour": 0}
+    for _ in range(40):
+        polylines = _scattered_polylines(rng, 14, h, w)
+        args = (h, w, thickness, margin_multiplier)
+        geom = mt_measure.frame_geometry(polylines, *args)
+        # Taken as a list: a region must survive the next one being made.
+        regions = list(mt_measure.iter_frame_regions(polylines, *args))
+        assert len(regions) == len(polylines)
+        for pl, full_band, full_ring, region in zip(
+            polylines, geom.bands, geom.vicinities, regions
+        ):
+            if region is None:
+                assert not full_band.any() and not full_ring.any()
+                seen["none"] += 1
+                continue
+            window, band, ring = region
+            pasted = np.zeros((h, w), bool), np.zeros((h, w), bool)
+            for target, crop in zip(pasted, (band, ring)):
+                target[window] = crop
+            assert np.array_equal(pasted[0], full_band > 0)
+            assert np.array_equal(pasted[1], full_ring)
+            assert np.array_equal(image[window][band > 0], image[full_band > 0])
+            assert np.array_equal(image[window][ring], image[full_ring])
+            seen["band"] += int(full_band.any())
+            seen["at the border"] += int(
+                full_band[[0, -1]].any() or full_band[:, [0, -1]].any()
+            )
+            alone = mt_measure.frame_geometry([pl], *args).vicinities[0]
+            seen["cut by a neighbour"] += int((alone & ~full_ring).any())
+    if round(thickness * margin_multiplier) == 0:  # no ring, so nothing to cut
+        assert seen.pop("cut by a neighbour") == 0
+    assert min(seen.values()) >= 40, seen
+
+
 def test_imagej_median_is_upper_of_two_middles():
     # ImageJ's histogram median returns the value where the cumulative count first
     # exceeds n/2 — the UPPER of the two central order statistics for even n —

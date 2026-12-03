@@ -17,7 +17,7 @@ A one-page shortcut table lives at
 | **Canvas**        | The image with polygons drawn over it. A coloured 4 px border tells you which mode you are in, and an instruction card in the corner tells you what to click                      |
 | **Right sidebar** | The **Display** card (brightness, contrast, **Smooth image**; Min/Max on 16-bit data), channel controls on videos, and the shape list (or the microtubule / sperm instance panel) |
 | **Footer**        | Shape and vertex counts, and a **Shortcuts** button                                                                                                                               |
-| **Header**        | Breadcrumbs, image navigation, and — on videos — the frame slider and playback controls                                                                                           |
+| **Header**        | Breadcrumbs, image navigation, and — on videos — the frame slider and playback controls, plus the **Kymographs** button on microtubule projects                                   |
 
 **Save is disabled when there is nothing to save.** A greyed-out Save button
 means "all changes saved", which is also stated in words next to it.
@@ -316,10 +316,10 @@ current frame — the other frames keep the label.
 **There is no autosave.** Edits reach the server only when you save:
 
 1. **Manually**: the Save button or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
-2. **When you leave through a breadcrumb** (back to the project, or to the
-   dashboard) with unsaved edits. A dialog asks you to save and leave, leave
-   without saving, or stay. If that save fails, the dialog stays open and says
-   so.
+2. **When you leave** through a breadcrumb (back to the project, or to the dashboard),
+   the **Kymographs** button or **Show kymograph** with unsaved edits. A dialog
+   asks you to save and leave, leave without saving, or stay. If that save
+   fails, the dialog stays open and says so.
 
 **Moving to another frame or image does not save.** Scrubbing the frame slider,
 the <kbd>←</kbd>/<kbd>→</kbd> keys and the Back/Next buttons all discard the
@@ -487,7 +487,7 @@ Right-click a microtubule:
 | **Propagate selected microtubules (N)** | The same, for two or more selected microtubules, each keeping its own track, in one request: all of them reach the following frames together. The toast counts the microtubules that changed, or says there was nothing to change. A microtubule stopped by unreadable frames is reported as partial; a failed request fails the whole selection.                                                                      |
 | **Propagate to other images…**          | Copies this polyline (or, with two or more selected, all of them) into **other images of the project**: pictures uploaded file by file, one-frame stacks, and videos (every frame). See [below](#propagating-to-other-images).                                                                                                                                                                                         |
 | **Delete whole track**                  | For a tracked microtubule, removes it from all frames — the confirmation names the frame count. An untracked one is simply deleted.                                                                                                                                                                                                                                                                                    |
-| **Show kymograph**                      | Opens the kymograph modal (videos only).                                                                                                                                                                                                                                                                                                                                                                               |
+| **Show kymograph**                      | Opens the kymograph editor on this microtubule (videos only); see [Kymographs](#kymographs).                                                                                                                                                                                                                                                                                                                           |
 
 #### Propagating to other images
 
@@ -521,18 +521,21 @@ a copy of the microtubules.
   microtubules, or not on every frame, it names up to three of them. It cannot be
   undone.
 
-### The kymograph modal
+### Kymographs
 
-Pick a source channel, optionally enable velocity analysis, and set the
-intensity width (1–50 px). A badge tells you whether the line is **tracked
-across frames** or a **static line**. Drag to pan, scroll to zoom; axes are
-"Time (frames)" downward and "Along microtubule (px)" rightward.
+The kymograph of a microtubule, and the trajectories on it, live in their own
+page, the kymograph editor. On a video of a microtubule project two ways lead
+there:
 
-With velocity analysis on, a table lists per trajectory: net velocity, run
-length (µm), run time (s), intensity minus background, and the `bright` and
-`edge` flags with an SNR. Downloads: velocity CSV, the PNG, and the raw CSV.
-Notices appear when the pixel size is uncalibrated or when trajectories were
-hidden below 0.01 µm/s.
+- the **Kymographs** button in the header: the selected microtubule when it is
+  tracked, otherwise the first one;
+- **Show kymograph** in a microtubule's right-click menu: the kymograph editor
+  on that microtubule's track. An untracked polyline opens read-only; after
+  **Save and leave**, the editor opens the track that save gave it, if any.
+
+Both ask first when the frame has unsaved edits (see [Saving](#saving)).
+Everything about the kymograph editor is in
+[Microtubule projects → The kymograph editor](project-types/microtubules.md#the-kymograph-editor).
 
 > Per-microtubule **intensity** is not shown in the editor — the only number
 > here is length in pixels. Intensities are computed at export time; see

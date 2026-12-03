@@ -11,6 +11,8 @@ import authRoutes from './authRoutes';
 import projectRoutes from './projectRoutes';
 import imageRoutes from './imageRoutes';
 import { segmentationRoutes } from './segmentationRoutes';
+import { kymographRoutes } from './kymographRoutes';
+import { kymographPreviewRoutes } from './kymographPreviewRoutes';
 import { queueRoutes } from './queueRoutes';
 import { exportRoutes } from './exportRoutes';
 import sharingRoutes from './sharingRoutes';
@@ -96,6 +98,8 @@ export function setupRoutes(app: Express): void {
   app.use('/api/projects', imageRoutes);
   app.use('/api/images', imageRoutes); // Direct image routes
   app.use('/api/segmentation', segmentationRoutes);
+  app.use('/api/kymographs', kymographRoutes);
+  app.use('/api/kymographs', kymographPreviewRoutes);
   app.use('/api/queue', queueRoutes);
   app.use('/api/ml', mlRoutes); // ML service routes
   app.use('/api/feedback', feedbackRoutes); // User-submitted bug reports + feature requests

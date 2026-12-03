@@ -39,6 +39,24 @@ function readmeScaleLine(
     : '- **Units**: All measurements in pixels';
 }
 
+/** The README's line for the kymograph stage's folder, or '' when the stage
+ *  writes none: off, or kymograph mode with both of its outputs unticked (the
+ *  exporter then returns before creating the folder). Profiles mode always
+ *  writes. Any mode but 'profiles' is kymograph mode, as in the exporter. */
+function readmeKymographLine(options: ExportOptions): string {
+  const kymo = options.mtKymographs;
+  if (!kymo?.enabled) {
+    return '';
+  }
+  if (kymo.mode === 'profiles') {
+    return '* profiles/ - Per-frame intensity profiles (<stem>__f<frame>.png) and the intensity matrix CSV of each kymograph\n';
+  }
+  if (!kymo.includeVelocityMetrics && !kymo.includeSegmentedImages) {
+    return '';
+  }
+  return '* kymographs/ - Kymographs with the trajectories drawn on (<video>__<microtubule>__<trackId>__<channel>.png; untracked videos <video>__<polyline>__<channel>.png) and velocity_metrics.xlsx\n';
+}
+
 export function generateReadme(
   project: ProjectWithImages,
   options: ExportOptions
@@ -73,7 +91,8 @@ ${options.metricsFormats?.map(f => `- ${f.toUpperCase()} format`).join('\n') || 
 * json/ - Custom JSON format
 ${
   isMicrotubuleProject(project.type)
-    ? '* imagej/ - ImageJ/Fiji ROIs, one <video>_RoiSet.zip per video (each microtubule polyline on its own stack slice, named <type>_<n> per tubulin class (rename overrides; untyped_<n> otherwise), coloured per class/track, drawn at the MT thickness)\n'
+    ? '* imagej/ - ImageJ/Fiji ROIs, one <video>_RoiSet.zip per video (each microtubule polyline on its own stack slice, named <type>_<n> per tubulin class (rename overrides; untyped_<n> otherwise), coloured per class/track, drawn at the MT thickness)\n' +
+      readmeKymographLine(options)
     : ''
 }* metrics/ - Calculated metrics
 * documentation/ - This folder
@@ -476,13 +495,75 @@ microtubule keeps one name in every frame.
 ## Kymograph velocity metrics
 
 When "Velocity metrics" is enabled, \`kymographs/velocity_metrics.xlsx\` holds
-**one worksheet per fluorescent channel** (channel = motor/protein, e.g. a
-separate sheet for kinesin) with **one row per detected moving particle**
-(trajectory) per microtubule:
+**one worksheet per exported channel** (channel = motor/protein, e.g. a
+separate sheet for kinesin) with **one row per trajectory** of each
+microtubule, plus a \`<channel> segments\` sheet with one row per motion or
+pause phase of each trajectory.
+
+### Which microtubules
+
+- **Tracked videos** (the tracker gave the polylines a \`trackId\`): every
+  tracked microtubule, up to 300 microtubules per video (for a video with
+  more, the server log gives how many it has and how many of its saved sets
+  were left out), each on every frame of the video, i.e. the kymograph the
+  kymograph editor shows.
+- **Untracked videos**: the polylines of the first segmented frame, up to 60.
+
+Each is sampled on every fluorescent channel (on the segmentation channel when
+the video has none).
+
+### Frame selection
+
+For tracked videos the selection only picks which videos are exported; the kymograph always uses every frame. Untracked videos keep only the selected frames. In profiles mode the selection still picks the frames, for tracked and untracked videos alike.
+
+### Saved trajectories
+
+A trajectory set saved in the kymograph editor is **measured as saved, never
+re-detected**, by the same code that measures detected trajectories. The
+0.01 µm/s velocity cut-off and the intensity floor apply only to detected
+trajectories: a saved one is kept however slow or faint. A saved set is never
+exported when it is orphaned (its microtubule is gone), nor when its
+microtubule is not in the current segmentation (a video that is being
+segmented or tracked again; the server log gives the number of such sets for
+each video). If the video is re-tracked while the export runs, the
+microtubules that changed identity are missing from the export, saved sets
+included (the server log names each such microtubule and gives the number of
+saved sets among them): export again.
+
+One measurement definition per workbook: the export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
+
+A set can be saved on a channel the export does not sample by default (for example IRM). That channel is exported too, but a channel exported only because a set was saved on it lists only the MTs that have a set there.
+
+### Columns
+
+Both sheets start with the same six identity columns:
+
+- \`video\` — the video's name.
+- \`microtubule\` — the label the kymograph editor shows (the polyline's name,
+  else \`T<n>\`), NOT the video editor's per-frame \`MT<n>\`, which numbers the
+  polylines of one frame and can name another filament on the next; the
+  polyline id for untracked videos.
+- \`trackId\` — the tracker's id of the microtubule; empty for untracked videos.
+- \`track\` — the trajectory's 1-based number within its microtubule and
+  channel: the saved order for a saved set, fastest net velocity first for
+  detected ones.
+- \`source\` — \`auto\` detected, \`edited\` an automatic trajectory edited in
+  the kymograph editor, \`manual\` drawn by hand.
+- \`set_status\` — \`auto\` no saved set, \`saved\` a saved set,
+  \`needs_review\` saved, but the microtubule's geometry changed since; review
+  it in the kymograph editor.
+
+The trajectory sheet then has:
 
 - \`net_velocity_um_s\` / \`net_velocity_px_frame\` — net (displacement / time)
-  velocity. Trajectories with \`|net| < 0.01 µm/s\` are dropped as
+  velocity. Detected trajectories with \`|net| < 0.01 µm/s\` are dropped as
   non-processive and never appear.
+- \`snr\` — the median, over every frame between the trajectory's first and
+  last point (linear interpolation between its points), of the signal read at the trajectory's own sub-pixel column on every frame, on the kymograph with each row's median subtracted and
+  its polarity corrected, divided by the kymograph's noise σ (1.4826 × the MAD
+  of the residual after a Gaussian high-pass of σ = 2 px). **Changed with the
+  kymograph editor release**: SNR from earlier exports was read at the
+  detected columns only and is not comparable.
 - \`total_run_length_um\` — total directed distance over processive runs (≥6
   frames); \`total_run_time_s\` — total time in those runs (pauses excluded).
   Both blank when the container is uncalibrated.
@@ -505,12 +586,32 @@ separate sheet for kinesin) with **one row per detected moving particle**
 - \`edge_touch\` — \`left\` / \`right\` / \`both\` / \`none\`: whether the
   trajectory reaches a kymograph end (the motor continues onto microtubule
   outside the imaged segment, so its run length is right-censored).
+- \`pixel_size_um\` / \`frame_interval_ms\` — the video's calibration; blank
+  when the upload carried none.
+
+### Segments sheet (\`<channel> segments\`)
+
+One row per phase of each trajectory; the phases tile it end to end, so a
+pause is as much a phase as a run. After the six identity columns:
+
+- \`segment\` — the phase's 1-based number within its trajectory, in time
+  order.
+- \`kind\` — \`run\` (processive motion) or \`pause\`.
+- \`direction\` — +1 / -1 for a run, 0 for a pause.
+- \`start_frame\` / \`end_frame\` — real frame indices of the video.
+- \`run_time_s\` — the phase's duration; \`run_length_um\` — its distance.
+- \`velocity_um_s\` / \`velocity_px_frame\` — the fitted slope over the phase.
+- \`intensity_signal\` / \`intensity_background\` /
+  \`intensity_minus_background\` — as above, measured over the phase.
+- \`pixel_size_um\` / \`frame_interval_ms\` — as above.
 
 ## Visualisation
 
-Generated kymograph PNGs are stored alongside the metrics workbook when
-any polyline was opened in the editor's kymograph modal during the
-session.
+With "segmented images" checked, each kymograph PNG in \`kymographs/\` has its
+trajectories drawn on: detected ones solid, edited ones with long dashes,
+hand-drawn ones with short dashes; colour marks the direction. A tracked
+video's file is \`<video>__<microtubule>__<trackId>__<channel>.png\`, an
+untracked one's \`<video>__<polyline>__<channel>.png\`.
 
 ## Known limitations
 

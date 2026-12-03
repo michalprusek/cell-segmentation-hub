@@ -79,6 +79,22 @@ const SHARED_CONSTS = [
     frontend: path.join(ROOT, 'src', 'lib', 'models', 'modelRegistry.ts'),
     backend: path.join(ROOT, 'backend', 'src', 'constants', 'modelRegistry.ts'),
   },
+  // Kymograph editor wire contract (PR 2). The FE enforces the same limits while
+  // editing that the BE validates on save, and both sides name the same socket
+  // event; a drift is an editor that builds a set the server answers with 422,
+  // or a preview update nobody hears.
+  ...[
+    'KYMO_TRAJECTORY_SOURCES',
+    'KYMO_SET_STATUSES',
+    'KYMO_RENDER_MODES',
+    'KYMO_LIMITS',
+    'KYMO_ERROR_CODES',
+    'KYMO_SOCKET_EVENTS',
+  ].map(name => ({
+    name,
+    frontend: path.join(ROOT, 'src', 'types', 'kymograph.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'kymograph.ts'),
+  })),
   {
     // The run notice codes. The backend drops a code it does not know and the
     // card renders nothing for one, so a code added on one side only would

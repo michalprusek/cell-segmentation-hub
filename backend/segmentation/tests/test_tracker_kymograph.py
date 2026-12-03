@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import os
 import sys
 import tempfile
@@ -31,6 +32,7 @@ SEG_ROOT = Path(__file__).resolve().parents[1]
 if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
+from api import kymograph_velocity  # noqa: E402
 from api import tracker_kymograph  # noqa: E402
 from api.tracker_kymograph import router as tracker_kymograph_router  # noqa: E402
 from api.tracker_kymograph import (  # noqa: E402
@@ -41,6 +43,7 @@ from api.tracker_kymograph import (  # noqa: E402
     _solve_link_lap,
 )
 from fastapi import FastAPI  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -568,6 +571,232 @@ def test_kymograph_rejects_extra_field(client):
     assert r.status_code == 422
 
 
+# ---------------------------------------------------------------------------
+#  Supplied trajectories: the request and response models
+# ---------------------------------------------------------------------------
+
+
+_SUP = {"id": "a1", "source": "auto", "points": [[0, 1.0], [1, 2.5]]}
+
+
+def _sup_body(**overrides):
+    body = {
+        "frames": [
+            {
+                "frame": 0,
+                "polyline_rc": [[0.0, 0.0], [0.0, 9.0]],
+                "image_path": "/nonexistent.png",
+            }
+        ],
+        "detect_velocity": True,
+        "tracks": [_SUP],
+    }
+    body.update(overrides)
+    return body
+
+
+def test_kymograph_accepts_supplied_tracks_in_single_and_batch_bodies():
+    req = tracker_kymograph.KymographRequest(**_sup_body())
+    assert req.tracks[0].points == [(0, 1.0), (1, 2.5)]
+    assert req.tracks[0].source == "auto"
+    for sent, kept in (({"source": "manual"}, "manual"), ({}, "auto")):
+        track = {"id": "m_1", "points": _SUP["points"], **sent}
+        req = tracker_kymograph.KymographRequest(**_sup_body(tracks=[track]))
+        assert (req.tracks[0].id, req.tracks[0].source) == ("m_1", kept)
+    assert tracker_kymograph.KymographRequest(**_sup_body(tracks=[])).tracks == []
+    assert tracker_kymograph.KymographRequest(**_sup_body(tracks=None)).tracks is None
+    batch = tracker_kymograph.KymographBatchRequest(
+        items=[_sup_body(), _sup_body(tracks=None)]
+    )
+    assert batch.items[0].tracks[0].id == "a1"
+    assert (
+        tracker_kymograph._SUPPLIED_TRACKS_MAX,
+        tracker_kymograph._SUPPLIED_TRACK_POINTS_MAX,
+    ) == (500, 10000)
+
+
+@pytest.mark.parametrize(
+    "overrides, err_type, loc_tail",
+    [
+        (dict(detect_velocity=False), "value_error", None),
+        (dict(min_intensity_minus_bg=5.0), "value_error", None),
+        # Any floor above 0, however small: a supplied set is never filtered.
+        (dict(min_intensity_minus_bg=1e-9), "value_error", None),
+        # An empty list is still a request to measure.
+        (dict(tracks=[], detect_velocity=False), "value_error", None),
+        (dict(tracks=[], min_intensity_minus_bg=5.0), "value_error", None),
+        (dict(tracks=[{**_SUP, "rogue": 1}]), "extra_forbidden", "rogue"),
+        (dict(tracks=[{**_SUP, "id": "a 1"}]), "string_pattern_mismatch", "id"),
+        (dict(tracks=[{**_SUP, "id": ""}]), "string_pattern_mismatch", "id"),
+        (dict(tracks=[{**_SUP, "id": "a" * 65}]), "string_pattern_mismatch", "id"),
+        (dict(tracks=[{**_SUP, "source": "deleted"}]), "literal_error", "source"),
+        (dict(tracks=[{**_SUP, "points": [[0, 1.0]]}]), "too_short", "points"),
+        (
+            dict(tracks=[{**_SUP, "points": [[0, 1.0, 3.0], [1, 2.0]]}]),
+            "too_long",
+            None,
+        ),
+        (
+            dict(tracks=[{**_SUP, "points": [[0.5, 1.0], [1, 2.0]]}]),
+            "int_from_float",
+            None,
+        ),
+        (dict(tracks=[{**_SUP, "points": [[1, 1.0], [1, 2.0]]}]), "value_error", "points"),
+        (dict(tracks=[{**_SUP, "points": [[2, 1.0], [1, 2.0]]}]), "value_error", "points"),
+        # Every neighbouring pair, not only the first and last row.
+        (
+            dict(tracks=[{**_SUP, "points": [[0, 1.0], [5, 1.0], [3, 1.0], [7, 1.0]]}]),
+            "value_error",
+            "points",
+        ),
+        (
+            dict(tracks=[{**_SUP, "points": [[0, 1.0], [3, 1.0], [3, 1.0], [7, 1.0]]}]),
+            "value_error",
+            "points",
+        ),
+        (dict(tracks=[{**_SUP, "points": [[-1, 1.0], [1, 2.0]]}]), "value_error", "points"),
+    ],
+)
+def test_a_malformed_supplied_track_is_422_for_its_own_reason(
+    client, overrides, err_type, loc_tail
+):
+    for url, body in (
+        ("/api/v1/kymograph", _sup_body(**overrides)),
+        ("/api/v1/kymograph/batch", {"items": [_sup_body(**overrides)]}),
+    ):
+        r = client.post(url, json=body)
+        assert r.status_code == 422, r.text
+        err = r.json()["detail"][0]
+        # A model without `tracks` answers extra_forbidden to every case here.
+        assert err["type"] == err_type, err
+        if loc_tail:
+            assert err["loc"][-1] == loc_tail, err
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        (dict(detect_velocity=False), "tracks requires detect_velocity"),
+        (
+            dict(min_intensity_minus_bg=5.0),
+            "min_intensity_minus_bg applies to detection only; refused with tracks",
+        ),
+        (
+            dict(tracks=[{**_SUP, "points": [[1, 1.0], [1, 2.0]]}]),
+            "rows must be strictly increasing",
+        ),
+        (
+            dict(tracks=[{**_SUP, "points": [[-1, 1.0], [1, 2.0]]}]),
+            "rows must be >= 0",
+        ),
+    ],
+)
+def test_the_service_itself_answers_422_to_a_refused_supplied_track(overrides, message):
+    """Through the service's own validation handler, which the router-only
+    ``client`` lacks. The error of a pydantic validator carries the exception
+    object, and a handler that cannot write it as JSON answers 500."""
+    from api.main import app
+
+    # Not a context manager: entering the lifespan would load every model.
+    service = TestClient(app, raise_server_exceptions=False)
+    for url, body in (
+        ("/api/v1/kymograph", _sup_body(**overrides)),
+        ("/api/v1/kymograph/batch", {"items": [_sup_body(**overrides)]}),
+    ):
+        r = service.post(url, json=body)
+        assert r.status_code == 422, r.text
+        err = r.json()["detail"][0]
+        assert err["type"] == "value_error" and message in err["msg"], err
+
+
+@pytest.mark.parametrize(
+    "points, err_type, loc",
+    [
+        # Python's json reads the NaN and Infinity tokens, and an overflowing
+        # literal as infinity.
+        ("[[0, NaN], [1, 2.0]]", "finite_number", [0, 1]),
+        ("[[0, 1.0], [1, Infinity]]", "finite_number", [1, 1]),
+        ("[[0, 1.0], [1, -Infinity]]", "finite_number", [1, 1]),
+        ("[[0, 1e400], [1, 2.0]]", "finite_number", [0, 1]),
+        ("[[NaN, 1.0], [1, 2.0]]", "finite_number", [0, 0]),
+        ("[[0, 1.0], [Infinity, 2.0]]", "finite_number", [1, 0]),
+        # Half of a surrogate pair: no UTF-8 for it.
+        (r'[[0, "\ud800"], [1, 2.0]]', "string_unicode", [0, 1]),
+    ],
+)
+def test_the_service_answers_422_to_a_value_json_cannot_write_back(points, err_type, loc):
+    """An error echoing the refused value could not be written: that was a 500."""
+    from api.main import app
+
+    # Raw text: no client library would send these tokens.
+    item = json.dumps(_sup_body(tracks=[{"id": "a1", "points": "POINTS"}])).replace(
+        '"POINTS"', points
+    )
+    service = TestClient(app, raise_server_exceptions=False)
+    for url, body, prefix in (
+        ("/api/v1/kymograph", item, ["body"]),
+        ("/api/v1/kymograph/batch", '{"items": [%s]}' % item, ["body", "items", 0]),
+    ):
+        r = service.post(
+            url, content=body, headers={"content-type": "application/json"}
+        )
+        assert r.status_code == 422, r.text
+        err = r.json()["detail"][0]
+        assert err["type"] == err_type and err["msg"], err
+        assert err["loc"] == [*prefix, "tracks", 0, "points", *loc], err
+
+
+def test_supplied_track_columns_must_be_finite():
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValidationError, match="finite"):
+            tracker_kymograph.KymographRequest(
+                **_sup_body(tracks=[{**_SUP, "points": [[0, bad], [1, 2.0]]}])
+            )
+
+
+def test_supplied_track_limits_are_500_tracks_and_10000_points():
+    many = [{**_SUP, "id": f"a{i}"} for i in range(500)]
+    tracker_kymograph.KymographRequest(**_sup_body(tracks=many))
+    with pytest.raises(ValidationError, match="at most 500"):
+        tracker_kymograph.KymographRequest(
+            **_sup_body(tracks=many + [{**_SUP, "id": "a500"}])
+        )
+
+    def long(n):
+        return [{**_SUP, "points": [[i, 1.0] for i in range(n)]}]
+
+    tracker_kymograph.KymographRequest(**_sup_body(tracks=long(10000)))
+    with pytest.raises(ValidationError, match="at most 10000"):
+        tracker_kymograph.KymographRequest(**_sup_body(tracks=long(10001)))
+
+
+def test_kymograph_track_echo_fields_default_to_none():
+    base = dict(points=[[0.0, 1.0], [1.0, 2.0]], net_pxframe=1.0, snr=1.0)
+    t = tracker_kymograph.KymographTrack(**base)
+    assert (t.id, t.source) == (None, None)
+    t = tracker_kymograph.KymographTrack(**base, id="m_1", source="manual")
+    assert (t.id, t.source) == ("m_1", "manual")
+    with pytest.raises(ValidationError):
+        tracker_kymograph.KymographTrack(**base, source="deleted")
+
+
+# Everything Node accepts must pass here too: the parity suite of the front end
+# reads the constants, so only this shows that the fields are no narrower.
+@pytest.mark.parametrize("source", ["auto", "edited", "manual"])
+@pytest.mark.parametrize("track_id", ["A-_9", "Z", "a" * 64])
+def test_every_id_and_source_node_accepts_is_accepted_and_echoed(track_id, source):
+    track = {"id": track_id, "source": source, "points": _SUP["points"]}
+    sent = tracker_kymograph.KymographRequest(**_sup_body(tracks=[track])).tracks[0]
+    echoed = tracker_kymograph.KymographTrack(
+        points=[[0.0, 1.0], [1.0, 2.5]],
+        net_pxframe=1.5,
+        snr=1.0,
+        id=sent.id,
+        source=sent.source,
+    )
+    assert (sent.id, sent.source) == (echoed.id, echoed.source) == (track_id, source)
+
+
 async def test_kymograph_detection_does_not_block_the_event_loop(monkeypatch):
     """Trajectory detection must run OFF the loop, or the whole service stalls.
 
@@ -835,12 +1064,12 @@ def test_an_unmeasurable_trajectory_is_reported_not_silently_kept(
             }
         ],
     )
-    # The measurement itself fails, exactly as the endpoint's own except
+    # The measurement itself fails, exactly as `enrich_tracks`' own except
     # branch handles it.
     def _boom(*_args, **_kwargs):
         raise RuntimeError("measurement exploded")
 
-    monkeypatch.setattr(tracker_kymograph, "tracks_intensity", _boom)
+    monkeypatch.setattr(kymograph_velocity, "tracks_intensity", _boom)
 
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td).resolve()
@@ -1423,13 +1652,13 @@ def test_kymograph_intensity_width_defaults_to_five(client, monkeypatch, tmp_pat
         ],
     )
     seen: list = []
-    real_tracks_intensity = tracker_kymograph.tracks_intensity
+    real_tracks_intensity = kymograph_velocity.tracks_intensity
 
     def recording(kymo, point_lists, width, **kw):
         seen.append((width, kw.get("margin_multiplier")))
         return real_tracks_intensity(kymo, point_lists, width, **kw)
 
-    monkeypatch.setattr(tracker_kymograph, "tracks_intensity", recording)
+    monkeypatch.setattr(kymograph_velocity, "tracks_intensity", recording)
 
     polyline_rc = [[8.0, float(x)] for x in range(64)]
     r = client.post(

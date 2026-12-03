@@ -324,6 +324,13 @@ is logged and produces no assignments, and a partial write-back can leave a
 container half-tracked. If some frames have track colours and others do not, the
 tracker needs re-running — it is not a model failure.
 
+Every tracking run assigns new trackIds, and a re-track can repeat itself
+later, also without any action of yours (see
+[Microtubule projects → When the segmentation changes](project-types/microtubules.md#when-the-segmentation-changes)).
+Saved kymograph edits are re-attached by geometry each time. Once a video has
+tracked microtubules, the project page offers a **Kymographs view** and the
+video editor a **Kymographs** button that opens the kymograph editor.
+
 ## Related
 
 - [Uploading data](uploading-data.md) — formats, limits, routing
