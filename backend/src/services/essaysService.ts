@@ -1725,8 +1725,9 @@ export class EssaysService {
       // (failure pattern 24). Packaging does not move updatedAt. The watchdog
       // leaves a row alone while it is packaged, but a row it failed before
       // this read can be claimed by a rerun meanwhile, which dispatches a new
-      // run; this attempt then writes nothing and leaves output/, which the
-      // new run owns, alone. A const, so no write here can see the undefined
+      // run; this attempt then writes nothing to the row and leaves output/,
+      // which the new run owns, alone. Its archive is the exception, see the
+      // rename below. A const, so no write here can see the undefined
       // that an optional `where` would take as every row.
       const unchanged = {
         id: job.id,
@@ -1763,6 +1764,10 @@ export class EssaysService {
       await fs.mkdir(exportDir(), { recursive: true });
       const stagedZip = await createZipArchive(outputDir, zipBase);
 
+      // In place before the compare-and-set that publishes it: a finalize
+      // that stands down after this leaves the file with no resultZipKey
+      // pointing at it, until the job's next finalize renames its own over it
+      // or deleteJob removes it by job id.
       const resultZipKey = essayResultZipKey(job.id);
       const persistentZip = path.join(this.uploadDir, resultZipKey);
       await fs.mkdir(path.dirname(persistentZip), { recursive: true });

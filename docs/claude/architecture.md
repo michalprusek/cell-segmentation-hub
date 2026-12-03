@@ -463,9 +463,20 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   only that commit, and packaging does not move `updatedAt`, so the watchdog
   could fail a row still being packaged and a rerun claim it; the old
   finalize then wrote `completed` and its zip over the queued row by id. So
-  every write of `finalize` is a compare-and-set on the id, status and
+  every row write of `finalize` is a compare-and-set on the id, status and
   `updatedAt` it re-read (pattern 24): when the row changed it writes
-  nothing, leaves `output/` alone and logs that it stood down. That alone
+  nothing to the row, leaves `output/` alone and logs that it stood down.
+  Its archive is not fenced: it is renamed onto `essays-results/<id>.zip`
+  before the compare-and-set, so a finalize that stands down after packaging
+  leaves that file in place. Only a compare-and-set that matched sets
+  `resultZipKey`, the one way to download it, so nothing reaches the file
+  left behind; the job's next finalize renames its own archive over it, and
+  `deleteJob` removes it by job id. It never replaces the archive of a
+  completed row: a finalize that re-reads a completed row with a key returns
+  before it packages, and `zipping` keeps a second finalize of the job from
+  starting while one runs. A delete of the `failed` row a finalize is
+  packaging (it proceeds on one, see below) that removes the run's files
+  before the rename leaves the archive with no row to remove it. That alone
   left a finished run `failed` whenever no rerun followed (2026-12-03): the
   worker answers `completed` once a run ends, which is not a held state, so a
   run that ended during the probe was failed while another poll packaged it.
