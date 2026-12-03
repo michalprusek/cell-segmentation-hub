@@ -137,6 +137,8 @@ the same time index.
 
 ### PR 1: stop stale saves from deleting tracks (prerequisite, ships first)
 
+PR 1 was merged as #664 (78249b70). Where this section differs, docs/guides/segmentation-editor.md and docs/claude/failure-patterns.md 24-26 are authoritative.
+
 Hazard, traced in code but not yet reproduced:
 
 1. Every `PUT /api/segmentation/images/:imageId/results` diffs DB vs payload
