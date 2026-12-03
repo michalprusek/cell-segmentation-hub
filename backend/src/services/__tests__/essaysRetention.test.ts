@@ -2374,4 +2374,78 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     );
     expectDelivered(id, dir);
   });
+
+  // reconcileJob reads status.json and then writes what it saw. A read that
+  // answers after a newer write (another poll, a finalize, a rerun) must not
+  // change the row: it describes a version of the row that is gone.
+  const reconcileJob = (job: unknown) =>
+    (svc as never as { reconcileJob: (j: unknown) => Promise<boolean> }).reconcileJob(job);
+  // Runs `meanwhile` inside the first status.json read, after the read.
+  function afterFirstRead(meanwhile: () => Promise<void>) {
+    const target = svc as never as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const read = target.readWorkerStatus.bind(svc);
+    let first = true;
+    vi.spyOn(target, 'readWorkerStatus').mockImplementation(async (...a: unknown[]) => {
+      const seen = await read(...a);
+      if (first) {
+        first = false;
+        await meanwhile();
+      }
+      return seen;
+    });
+  }
+
+  it('progress read before a finalize does not put the delivered run back to running', async () => {
+    // The tick read the row at 50 % and status.json at 60 %. Before its write
+    // landed, a poll found the run ended and delivered it. The write went by
+    // id, so the completed row was running again, and the next poll, finding
+    // status.json completed and output/ gone, failed the run as empty.
+    const id = 'rj1';
+    const { dir, statusFile } = await idleRun(id);
+    await writeFile(statusFile, JSON.stringify({ state: 'running', progress: 60 }));
+    const asRead = { ...table[0] };
+    afterFirstRead(async () => {
+      await writeFile(statusFile, JSON.stringify(FINISHED));
+      await mod.EssaysService.getInstance().getJob('u1', id);
+      expect(table[0].status).toBe('completed');
+    });
+
+    // True: the row is not as the tick read it, so its watchdog leaves it.
+    expect(await reconcileJob(asRead)).toBe(true);
+    // The page's next poll.
+    await mod.EssaysService.getInstance().getJob('u1', id);
+
+    expectDelivered(id, dir);
+    expect(table[0].progress).toBe(100);
+  });
+
+  it('a failure read before a rerun does not fail the new run', async () => {
+    // The tick read the old run's failure. Before its write landed, a poll
+    // recorded it, the user clicked Run again and the worker took the new
+    // run. The write by id failed the queued row under the new run.
+    const id = 'rj2';
+    const { statusFile } = await idleRun(id);
+    await writeFile(
+      statusFile,
+      JSON.stringify({ state: 'failed', progress: 40, error: 'evaluate.py exited with code 1' })
+    );
+    const asRead = { ...table[0] };
+    afterFirstRead(async () => {
+      await mod.EssaysService.getInstance().getJob('u1', id);
+      expect(table[0].status).toBe('failed');
+      await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
+        ok: true,
+      });
+    });
+
+    expect(await reconcileJob(asRead)).toBe(true);
+
+    expect(table[0]).toMatchObject({ status: 'queued', progress: 0, error: null });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    // Logged by the poll that recorded it, not again by the write that missed.
+    const logged = vi
+      .mocked(logger.error)
+      .mock.calls.filter(([m]) => String(m).includes('exited with code 1'));
+    expect(logged).toHaveLength(1);
+  });
 });

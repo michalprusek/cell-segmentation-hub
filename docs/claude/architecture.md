@@ -474,7 +474,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   a row in `zipping`, and holds `zipping` while its fail is written, so no
   finalize reads the row before the fail and misses after it; a finalize
   turned away meanwhile is run once the fail is in, and `finalize` proceeds
-  on a `failed` row and records the result over it. A delete whose
+  on a `failed` row and records the result over it. `reconcileJob`'s own
+  writes (progress, a failure) are compare-and-sets on the row its caller
+  read: a `status.json` read that answered after a finalize put the delivered
+  row back to `running` by id, and the next poll failed it as empty. A delete whose
   clean-up list could not be written (`deleteUnrecorded`) holds it from its
   re-read of the row through the removal of the files to its row delete. One
   backend process, so no column is needed. Notices have no column:

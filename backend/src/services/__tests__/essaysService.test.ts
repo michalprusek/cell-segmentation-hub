@@ -296,7 +296,7 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
 
   beforeEach(() => {
     vi.clearAllMocks();
-    prismaMock.essayJob.update.mockResolvedValue({});
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
   });
 
   const reconcile = (ws: Record<string, unknown>) => {
@@ -308,21 +308,21 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
 
   it("writes cpu-degraded when the worker reports a fault", async () => {
     await reconcile({ state: 'running', progress: 20, device: 'cpu', deviceReason: 'fault' });
-    expect(prismaMock.essayJob.update).toHaveBeenCalledWith(
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ device: 'cpu-degraded' }) })
     );
   });
 
   it('writes cpu-busy when the shared card was merely busy', async () => {
     await reconcile({ state: 'running', progress: 20, device: 'cpu', deviceReason: 'busy' });
-    expect(prismaMock.essayJob.update).toHaveBeenCalledWith(
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ device: 'cpu-busy' }) })
     );
   });
 
   it('keeps the stored device when the worker reports something out of domain', async () => {
     await reconcile({ state: 'running', progress: 20, device: 'quantum', deviceReason: 'fault' });
-    const call = prismaMock.essayJob.update.mock.calls[0];
+    const call = prismaMock.essayJob.updateMany.mock.calls[0];
     // Either no update at all (nothing changed) or the previous value retained —
     // never the junk value.
     if (call) expect(call[0].data.device).toBe('cuda');
@@ -332,14 +332,14 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
     // Nothing failed: the folder needs answers, and the card says so through
     // the run's notice. An error text would paint it as a broken run.
     await reconcile({ state: 'failed', error: null, questions: [{ q: 'Q1' }] });
-    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    const { data } = prismaMock.essayJob.updateMany.mock.calls[0][0];
     expect([data.status, data.error]).toEqual(['failed', null]);
     expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('still says processing failed for a failure without questions', async () => {
     await reconcile({ state: 'failed', error: null, questions: [] });
-    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    const { data } = prismaMock.essayJob.updateMany.mock.calls[0][0];
     expect([data.status, data.error]).toEqual(['failed', 'processing failed']);
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('processing failed'),
@@ -354,7 +354,7 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
       error: 'evaluate.py exited with code 3',
       questions: [{ q: 'Q1' }],
     });
-    const { data } = prismaMock.essayJob.update.mock.calls[0][0];
+    const { data } = prismaMock.essayJob.updateMany.mock.calls[0][0];
     expect(data.error).toBe('evaluate.py exited with code 3');
   });
 });

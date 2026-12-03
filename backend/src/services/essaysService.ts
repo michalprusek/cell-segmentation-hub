@@ -1616,12 +1616,23 @@ export class EssaysService {
     }
   }
 
-  /** Returns true iff it advanced the row (used by the staleness watchdog). */
+  /**
+   * Returns true when the row is no longer as `job` has it: this call
+   * advanced it, or a newer write already had (used by the staleness
+   * watchdog, which leaves such a row alone).
+   *
+   * Every write here is a compare-and-set on the row as the caller read it
+   * (failure pattern 24). status.json can be read before another poll, a
+   * finalize or a rerun writes the row, and answer after it: a write by id
+   * then put a delivered run back to running, and the next poll, finding
+   * status.json completed and output/ gone, failed it as empty.
+   */
   private async reconcileJob(job: EssayJob): Promise<boolean> {
     const ws = await this.readWorkerStatus(job.userId, job.id);
     if (!ws || typeof ws.state !== 'string') {
       return false;
     }
+    const asRead = { id: job.id, status: job.status, updatedAt: job.updatedAt };
 
     if (ws.state === 'completed') {
       await this.finalize(job, ws);
@@ -1631,14 +1642,17 @@ export class EssaysService {
       // A run refused for open questions measured nothing and broke nothing:
       // its notice tells the card why, and an error would paint it as broken.
       const error = ws.error || (hasQuestions(ws) ? null : 'processing failed');
-      await prisma.essayJob.update({
-        where: { id: job.id },
+      const failed = await prisma.essayJob.updateMany({
+        where: asRead,
         data: {
           status: 'failed',
           error,
           progress: clampProgress(ws.progress ?? job.progress),
         },
       });
+      if (failed.count === 0) {
+        return true;
+      }
       if (error === null) {
         logger.info(
           `essays job ${job.id} stopped: the folder needs answers before it can be measured`,
@@ -1664,8 +1678,8 @@ export class EssaysService {
     ) {
       return false;
     }
-    await prisma.essayJob.update({
-      where: { id: job.id },
+    await prisma.essayJob.updateMany({
+      where: asRead,
       data: {
         status: nextStatus,
         progress: nextProgress,
