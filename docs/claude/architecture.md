@@ -419,9 +419,13 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   rows past its limit never expiring) and re-reads the row (same status and
   `updatedAt`) and then `keepsInput` just before `rm`, all three under the
   job's in-process input lock (`withInputLock`), which `rerunJob` holds from
-  its `input/` check to its compare-and-set: the re-read alone was no claim,
-  and a rerun clicked between it and the `rm` was dispatched onto an input
-  that then went. One backend process, so no column is needed. Notices have no column:
+  its own re-read of the row's status through its `input/` check to its
+  compare-and-set: the sweep's re-read alone was no claim, and a rerun clicked
+  between it and the `rm` was dispatched onto an input that then went. The
+  rerun's re-read makes two clicks exclusive: both read the finished row
+  outside the lock, and the second, entering it after the first was
+  dispatched, ran the marker step on and deleted the new run's `status.json`
+  before its compare-and-set failed. One backend process, so no column is needed. Notices have no column:
   `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost

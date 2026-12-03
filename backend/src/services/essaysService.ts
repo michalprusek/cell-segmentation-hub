@@ -733,11 +733,15 @@ export class EssaysService {
    * queued again, a reconcile tick that still found its 'completed' state
    * would finalize the new run before the worker started it, zipping an
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
-   * the finished status, so of two clicks only one dispatches. From the input
-   * check to that compare-and-set the job's input lock is held, the one the
-   * retention sweep holds from its re-read to its rm (withInputLock). One case is
-   * left: the second click's rm can remove the first click's fresh 'queued'
-   * status.json; the worker's next write puts it back.
+   * the finished status, so of two clicks only one dispatches. From a re-read
+   * of the row to that compare-and-set the job's input lock is held, the one
+   * the retention sweep holds from its re-read to its rm (withInputLock). The
+   * re-read is what makes two clicks exclusive: both can read the finished row
+   * before either claims it, and the second, entering the lock after the first
+   * was dispatched, would otherwise run the marker step on and remove the new
+   * run's status.json before its compare-and-set failed. Every rerun claims
+   * under this lock and only a rerun turns a finished row into a queued one, so
+   * a row still finished at the re-read is one no other rerun holds.
    *
    * Before that rm, a reason to keep the input that only status.json records
    * (the worker could not write KEEP_INPUT.json) is written as the marker
@@ -780,7 +784,19 @@ export class EssaysService {
     // sweep's own re-read leaves it alone.
     const claim = await this.withInputLock(
       job.id,
-      async (): Promise<'ok' | 'in_flight' | 'input_gone'> => {
+      async (): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone'> => {
+        // The read above was taken outside the lock; another click may have
+        // claimed the run since (see the doc comment). Leave its files alone.
+        const now = await prisma.essayJob.findFirst({
+          where: { id: job.id, userId: job.userId },
+          select: { status: true },
+        });
+        if (!now) {
+          return 'not_found';
+        }
+        if (now.status !== 'completed' && now.status !== 'failed') {
+          return 'in_flight';
+        }
         // Ask the disk, never infer from status: retention has a TTL and an
         // operator can always delete a directory. Telling the user now beats
         // a job that fails a minute later.
@@ -807,7 +823,8 @@ export class EssaysService {
             completedAt: null,
           },
         });
-        // 0: another rerun re-queued it between our read and this write.
+        // 0: the row left its finished state since the re-read, which no
+        // rerun can do while this lock is held (a delete can remove it).
         return cas.count === 0 ? 'in_flight' : 'ok';
       }
     );

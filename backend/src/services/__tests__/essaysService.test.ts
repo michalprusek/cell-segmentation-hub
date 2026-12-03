@@ -486,9 +486,38 @@ describe('rerunJob', () => {
     expect(ticked).toBe(true);
   });
 
+  it.each([
+    ['gone', null, 'not_found'],
+    ['queued by another click', { status: 'queued' }, 'in_flight'],
+  ])(
+    'a row %s by the time the rerun holds the lock leaves every file alone',
+    async (_how, reread, reason) => {
+      // The first read is taken outside the job's lock; the re-read under it
+      // decides. A second click whose first read saw the finished run must not
+      // touch the run the first click has just dispatched.
+      prismaMock.essayJob.findFirst
+        .mockResolvedValueOnce(completedRow)
+        .mockResolvedValueOnce(reread);
+      fsAccess.mockResolvedValue(undefined);
+      await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+        ok: false,
+        reason,
+      });
+      expect(prismaMock.essayJob.findFirst).toHaveBeenLastCalledWith({
+        where: { id: JOB, userId: USER },
+        select: { status: true },
+      });
+      expect(fsRm).not.toHaveBeenCalled();
+      expect(fsReadFile).not.toHaveBeenCalled();
+      expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+      expect(http.post).not.toHaveBeenCalled();
+    }
+  );
+
   it('a second rerun of the same job is refused by compare-and-set', async () => {
-    // Two clicks both pass the status check on the row they read; only the
-    // first one may re-queue and dispatch.
+    // The backstop behind the re-read: a row that leaves its finished state
+    // between the re-read and the write (a delete removed it; another rerun
+    // cannot, it would hold the lock) is not re-queued or dispatched.
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
     fsAccess.mockResolvedValue(undefined);
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 0 });
@@ -497,8 +526,8 @@ describe('rerunJob', () => {
       reason: 'in_flight',
     });
     expect(http.post).not.toHaveBeenCalled();
-    // output/ now belongs to the run the other click dispatched: the losing
-    // click removes the old status.json and nothing else.
+    // Only the finished run's status.json, removed before the write, is gone;
+    // output/ is not touched by a rerun that lost its claim.
     expect(fsRm.mock.calls.map(([p]) => path.basename(p as string))).toEqual([
       'status.json',
     ]);
@@ -539,11 +568,15 @@ describe('rerunJob', () => {
       // The rerun removed status.json, and no worker ever wrote a new one.
       // The input is still kept for TIRF 640, so the card must still say why.
       jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
-      prismaMock.essayJob.findFirst.mockResolvedValueOnce(completedRow);
+      // Not Once: the rerun reads the row twice, the second time under the
+      // job's lock, and a re-read answered with nothing is a not_found.
+      prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
       http.post.mockRejectedValueOnce(dispatchError);
       await svc()
         .rerunJob(USER, JOB)
         .catch(() => undefined);
+      // The rerun got as far as the dispatch it is about.
+      expect(http.post).toHaveBeenCalledTimes(1);
       // The row as the rerun itself, or later the watchdog, left it.
       prismaMock.essayJob.findFirst.mockResolvedValueOnce({
         ...completedRow,

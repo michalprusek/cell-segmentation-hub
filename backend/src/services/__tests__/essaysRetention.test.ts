@@ -1146,7 +1146,7 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
   });
 });
 
-describe('the sweep and a rerun never act on one input together', () => {
+describe('the sweep and reruns never act on one input together', () => {
   // The essay_jobs table: findMany, findFirst and updateMany evaluate their
   // where clauses against it, an update moves updatedAt as Postgres's
   // @updatedAt does, and every call answers on a later turn of the event
@@ -1279,6 +1279,92 @@ describe('the sweep and a rerun never act on one input together', () => {
     expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(table[0].status).toBe('queued');
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it("of two reruns of one finished run, the second leaves the first one's status.json alone", async () => {
+    // Two tabs click Re-run. Both read the finished row before either claims
+    // it. The first claims it and the worker writes the new run's status.json.
+    // The second, holding its stale read, then took the lock, ran the marker
+    // step on that new file and removed it, and only its compare-and-set told
+    // it the run was taken: the first run's progress was gone until the worker
+    // wrote again.
+    const id = 'rr1';
+    const dir = await makeJob(id, { results: true });
+    const statusFile = join(dir, 'status.json');
+    // A run whose only record of the kept channel is status.json, so the
+    // first rerun writes the marker from it.
+    await writeFile(
+      statusFile,
+      JSON.stringify({ state: 'completed', notices: [TIRF_640], keepInput: false })
+    );
+    table = [
+      {
+        ...row(id),
+        status: 'completed',
+        completedAt: new Date('2026-12-01T11:00:00Z'),
+      },
+    ];
+    const service = mod.EssaysService.getInstance();
+    // What POST /process writes before it answers (essays_api.py `process`).
+    const queued = JSON.stringify({
+      jobId: id,
+      state: 'queued',
+      progress: 0,
+      notices: [],
+      keepInput: false,
+    });
+    let dispatched!: () => void;
+    const firstDispatched = new Promise<void>((r) => (dispatched = r));
+    http.post.mockImplementationOnce(async () => {
+      await writeFile(statusFile, queued);
+      dispatched();
+      return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
+    });
+    // The interleaving, forced: the first click's read answers only once the
+    // second click has read the same finished row, and the second click's
+    // read answers only once the first click's run has been dispatched.
+    let secondRead!: () => void;
+    const secondHasRead = new Promise<void>((r) => (secondRead = r));
+    let second: Promise<unknown> | undefined;
+    const read = prisma.essayJob.findFirst.getMockImplementation()!;
+    prisma.essayJob.findFirst
+      .mockImplementationOnce(async (a: { where: Where }) => {
+        const seen = await read(a);
+        second = service.rerunJob('u1', id);
+        await secondHasRead;
+        return seen;
+      })
+      .mockImplementationOnce(async (a: { where: Where }) => {
+        const seen = await read(a);
+        expect(seen).toMatchObject({ status: 'completed' });
+        secondRead();
+        await firstDispatched;
+        return seen;
+      });
+    const markerStep = vi.spyOn(
+      svc as never as Record<string, (...a: unknown[]) => Promise<void>>,
+      'keepStatusAsMarker'
+    );
+
+    const first = await service.rerunJob('u1', id);
+
+    expect([first, await second]).toEqual([
+      { ok: true },
+      { ok: false, reason: 'in_flight' },
+    ]);
+    // The first run's status.json is still the one the worker wrote.
+    expect(existsSync(statusFile)).toBe(true);
+    expect(await readFile(statusFile, 'utf8')).toBe(queued);
+    // The marker step ran once, for the first click, on the finished run's
+    // status.json; the second click never got that far.
+    expect(markerStep).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(await readFile(join(dir, 'KEEP_INPUT.json'), 'utf8'))
+    ).toMatchObject({ reason: 'unmeasured_channel', channels: ['TIRF 640'] });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(table[0].status).toBe('queued');
+    expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
     expect(inputLocks().size).toBe(0);
   });
 });
