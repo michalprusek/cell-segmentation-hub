@@ -123,6 +123,7 @@ const FRAMES_WITHOUT_2 = [0, 1, 3, 4];
 const props = (
   over: Partial<KymographTrackListProps> = {}
 ): KymographTrackListProps => ({
+  status: 'ready',
   tracks: [TRACK_A, TRACK_B],
   frames: FRAMES,
   channel: 'GFP',
@@ -256,6 +257,29 @@ describe('KymographTrackList: microtubules', () => {
     expect(
       screen.getByText(/This video has no tracked microtubules\./)
     ).toBeInTheDocument();
+    expect(screen.queryByText('Loading...')).toBeNull();
+  });
+
+  // The page passes an empty list until the list has been read: only a list
+  // that was read can say that the video has none.
+  it('says it is loading, not that there are none, while the list is read', () => {
+    setup({ status: 'loading', tracks: [], activeTrackId: null });
+    const loading = screen.getByRole('status');
+    expect(loading).toHaveTextContent('Loading...');
+    expect(
+      screen.queryByText(/This video has no tracked microtubules/)
+    ).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Microtubules' })).toBeNull();
+  });
+
+  it('says nothing about the microtubules when the list could not be read', () => {
+    setup({ status: 'error', tracks: [], activeTrackId: null });
+    expect(screen.getByRole('heading', { name: 'Microtubules' })).toBeVisible();
+    expect(
+      screen.queryByText(/This video has no tracked microtubules/)
+    ).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Microtubules' })).toBeNull();
   });
 
   it.each([

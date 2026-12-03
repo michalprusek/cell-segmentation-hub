@@ -260,6 +260,10 @@ Editing:
   to detection only: a trajectory you keep is measured. Notes under the table
   say how many detected trajectories they hid, and when the video has no pixel
   size or frame interval (velocities are then in px/frame).
+- **Velocity CSV** downloads the table's numbers. While the table says
+  **Updating…** (an edit or a new setting is being measured), the button is
+  greyed out: the numbers at hand belong to the trajectories as they were
+  before.
 - Frame numbers in the editor count from 1, as the video editor's frame
   counter does.
 

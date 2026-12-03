@@ -372,4 +372,26 @@ describe('KymographEditorHeader', () => {
     expect(screen.queryByRole('button', { name: 'Intensity CSV' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Velocity CSV' })).toBeNull();
   });
+
+  it('Velocity CSV waits, and says why, while the trajectories are measured again', () => {
+    const p = props({ trajectoriesMeasuring: true });
+    const { rerender } = render(<KymographEditorHeader {...p} />);
+    const csv = button('Velocity CSV');
+    expect(csv).toBeDisabled();
+    expect(csv).toHaveAccessibleDescription(
+      enT('kymographEditor.header.downloadTracksMeasuring')
+    );
+    fireEvent.click(csv);
+    expect(p.onDownloadTrajectoryCsv).not.toHaveBeenCalled();
+    // The image and the matrix do not depend on the measurement.
+    expect(button('PNG')).toBeEnabled();
+    expect(button('Intensity CSV')).toBeEnabled();
+    noBraces();
+
+    rerender(<KymographEditorHeader {...p} trajectoriesMeasuring={false} />);
+    expect(button('Velocity CSV')).toBeEnabled();
+    expect(button('Velocity CSV')).not.toHaveAccessibleDescription();
+    fireEvent.click(button('Velocity CSV'));
+    expect(p.onDownloadTrajectoryCsv).toHaveBeenCalledTimes(1);
+  });
 });

@@ -97,6 +97,9 @@ On a Mac, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is listed.
 | <kbd>←</kbd> / <kbd>PgUp</kbd>                                               | Previous microtubule                                         |
 | <kbd>→</kbd> / <kbd>PgDn</kbd>                                               | Next microtubule                                             |
 
+<kbd>Enter</kbd> belongs to the editor only while a trajectory is being drawn;
+otherwise it presses the focused button, as anywhere else.
+
 | Mouse                                                       | Action                |
 | ----------------------------------------------------------- | --------------------- |
 | Drag a vertex of the selected trajectory                    | Move it               |

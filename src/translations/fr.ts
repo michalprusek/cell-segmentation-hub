@@ -2267,7 +2267,7 @@ export default {
         redetect:
           'Redétecter remplace toutes les trajectoires après confirmation, en une seule étape que vous pouvez annuler. Intensité min. dans l’éditeur ne s’applique qu’au moment de Redétecter.',
         metrics:
-          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur.',
+          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau.',
       },
       shortcutGroups: {
         tools: 'Outils',
@@ -3545,6 +3545,8 @@ export default {
       minIntensityRedetect: 'S’applique lorsque vous redétectez.',
       tools: 'Outils de trajectoire',
       downloadMatrix: 'CSV des intensités',
+      downloadTracksMeasuring:
+        'Disponible une fois les trajectoires mesurées à nouveau',
     },
     page: {
       loading: 'Chargement des microtubules…',

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ImageOff } from 'lucide-react';
+import { ImageOff, Loader2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,6 +22,10 @@ import type {
 } from '@/types/kymograph';
 
 export interface KymographTrackListProps {
+  /** The read of the list: `'loading'` while it is on its way, `'error'` when
+   *  it failed and there is nothing to show. Only a list that was read
+   *  (`'ready'`) can say that the video has no tracked microtubules. */
+  status: 'loading' | 'error' | 'ready';
   tracks: readonly KymoTrackSummary[];
   /** frameIndex of every frame the video still has, ascending (one per
    *  kymograph row). The frame numbers shown are places in this list. */
@@ -150,6 +154,7 @@ function Thumbnail({
  * screen.
  */
 export function KymographTrackList({
+  status,
   tracks,
   frames,
   channel,
@@ -213,7 +218,15 @@ export function KymographTrackList({
                 })}
           </div>
         )}
-        {tracks.length === 0 ? (
+        {status === 'loading' ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 px-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            {t('common.loading')}
+          </p>
+        ) : status === 'error' ? null : tracks.length === 0 ? (
           <p className="px-2 text-xs text-gray-500 dark:text-gray-400">
             {t('kymographEditor.trackList.empty')}
           </p>

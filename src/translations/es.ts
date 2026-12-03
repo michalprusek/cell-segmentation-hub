@@ -2258,7 +2258,7 @@ export default {
         redetect:
           'Volver a detectar reemplaza todas las trayectorias tras una confirmación, en un solo paso que puede deshacer. Intensidad mínima en el editor solo se aplica al usar Volver a detectar.',
         metrics:
-          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor.',
+          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir.',
       },
       shortcutGroups: {
         tools: 'Herramientas',
@@ -3527,6 +3527,8 @@ export default {
       minIntensityRedetect: 'Se aplica al volver a detectar.',
       tools: 'Herramientas de trayectoria',
       downloadMatrix: 'CSV de intensidades',
+      downloadTracksMeasuring:
+        'Disponible cuando las trayectorias se hayan vuelto a medir',
     },
     page: {
       loading: 'Cargando microtúbulos…',

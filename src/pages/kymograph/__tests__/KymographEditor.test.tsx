@@ -33,6 +33,7 @@ import type {
   KymoRenderResponse,
   KymoSaveSetRequest,
   KymoSetDto,
+  KymoTracksResponse,
   KymoTrajectory,
 } from '@/types/kymograph';
 import KymographEditor from '../KymographEditor';
@@ -48,6 +49,8 @@ import {
   imageResponse,
   J1,
   J2,
+  M1,
+  M2,
   SET,
   SET_B,
   savedResponse,
@@ -254,6 +257,7 @@ const deleteRow = async (id: string) => {
   await waitFor(() => expect(row(id)).toBeNull());
 };
 const ctrlS = () => user.keyboard('{Control>}s{/Control}');
+const velocityCsv = () => screen.getByRole('button', { name: 'Velocity CSV' });
 /** The text a Blob holds, through the FileReader of the jsdom window (the
  *  test setup stubs the global one, and jsdom's Blob has no text()). */
 const textOf = (blob: Blob): Promise<string> =>
@@ -1378,8 +1382,10 @@ describe('KymographEditor: the rest of the page', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
+    // The delete is measured first (see the test below).
+    await waitFor(() => expect(velocityCsv()).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'PNG' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Velocity CSV' }));
+    fireEvent.click(velocityCsv());
     // The matrix is read from the server when asked for.
     fireEvent.click(screen.getByRole('button', { name: 'Intensity CSV' }));
     const calls = vi.mocked(downloadBlob).mock.calls;
@@ -1408,6 +1414,149 @@ describe('KymographEditor: the rest of the page', () => {
       await screen.findByText("Could not load this video's microtubules.")
     ).toBeInTheDocument();
     expect(screen.queryByTestId('viewer')).toBeNull();
+    // The list does not claim that the video has none, nor that it is still
+    // loading them.
+    expect(screen.getByRole('heading', { name: 'Microtubules' })).toBeVisible();
+    expect(
+      screen.queryByText(enT('kymographEditor.trackList.empty'))
+    ).toBeNull();
+    expect(screen.queryByText(enT('common.loading'))).toBeNull();
+  });
+
+  it('the list says it is loading while the microtubules are read, not that there are none', async () => {
+    const answer = held<KymoTracksResponse>();
+    vi.mocked(getKymographTracks).mockImplementation(() => answer.promise);
+    renderPage();
+    expect(await screen.findByText('Loading microtubules…')).toBeVisible();
+    const loadingRow = screen.getByText(enT('common.loading'));
+    expect(loadingRow).toHaveAttribute('role', 'status');
+    expect(
+      screen.queryByText(enT('kymographEditor.trackList.empty'))
+    ).toBeNull();
+
+    await act(async () => answer.resolve(tracksResponse()));
+    expect(
+      await screen.findByRole('list', { name: 'Microtubules' })
+    ).toBeVisible();
+    expect(trackButton('T1')).toBeInTheDocument();
+    expect(screen.queryByText(enT('common.loading'))).toBeNull();
+  });
+
+  // Enter is how a keyboard user presses a focused button. The editor's
+  // Enter (finish the trajectory being drawn) must not take it from the
+  // button when nothing is being drawn.
+  it('Enter presses the focused button when nothing is being drawn', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    const save = screen.getByRole('button', { name: 'Save' });
+    save.focus();
+    expect(save).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(body(0).trajectories).toEqual([J1]);
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+  });
+
+  it('Enter finishes the trajectory being drawn', async () => {
+    renderPage();
+    await loaded();
+    const rows = () =>
+      document.querySelectorAll('[data-testid^="metrics-row-"]').length;
+    expect(rows()).toBe(2);
+    await user.keyboard('d');
+    const background = screen.getByTestId('overlay-background');
+    fireEvent.click(background, { clientX: 10, clientY: 0 });
+    fireEvent.click(background, { clientX: 12, clientY: 2 });
+    await waitFor(() =>
+      expect(screen.getByTestId('draft')).toBeInTheDocument()
+    );
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByTestId('draft')).toBeNull());
+    expect(rows()).toBe(3);
+    expect(saveState()).toBe('Unsaved changes');
+    expect(saves()).toHaveLength(0);
+  });
+
+  // An edit keeps the trajectory's id (here a moved vertex), and until it is
+  // measured the table shows the numbers of the points before: a file written
+  // then would pair those numbers with the new points.
+  it('Velocity CSV waits while an edit is measured, then holds the numbers of the new points', async () => {
+    const measured = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? imageResponse({ trackId })
+          : req.mode === 'measure'
+            ? measured.promise
+            : savedResponse(SET)
+    );
+    renderPage();
+    await loaded();
+    // As loaded: the numbers came with the trajectories.
+    expect(velocityCsv()).toBeEnabled();
+    expect(screen.queryByText('Updating…')).toBeNull();
+
+    // Move J1's last vertex from column 9 to column 20.
+    fireEvent.click(screen.getByTestId(`metrics-row-${J1.id}`));
+    const handles = await screen.findAllByTestId('vertex-handle');
+    expect(handles).toHaveLength(3);
+    fireEvent.mouseDown(handles[2], { button: 0, clientX: 9, clientY: 3 });
+    fireEvent.mouseMove(document, { clientX: 20, clientY: 3 });
+    fireEvent.mouseUp(document);
+    const moved: KymoTrajectory = {
+      ...J1,
+      points: [
+        [0, 1],
+        [2, 5],
+        [3, 20],
+      ],
+    };
+    await waitFor(() => expect(saveState()).toBe('Unsaved changes'));
+    expect(screen.getByText('Updating…')).toBeInTheDocument();
+    expect(velocityCsv()).toBeDisabled();
+    expect(velocityCsv()).toHaveAccessibleDescription(
+      enT('kymographEditor.header.downloadTracksMeasuring')
+    );
+
+    // Still while the measurement is on its way.
+    await waitFor(() => expect(renders('measure', 'track_A')).toHaveLength(1));
+    expect(renders('measure', 'track_A')[0][2].trajectories).toEqual([
+      moved,
+      J2,
+    ]);
+    expect(velocityCsv()).toBeDisabled();
+    fireEvent.click(velocityCsv());
+    await pause(20);
+    expect(downloadBlob).not.toHaveBeenCalled();
+
+    const MOVED = {
+      ...M1,
+      netVelocityPxPerFrame: 3.5,
+      netVelocityUmPerSec: 3.5,
+    };
+    await act(async () =>
+      measured.resolve(
+        savedResponse(SET, {
+          mode: 'measure',
+          trajectories: [
+            { ...moved, metrics: MOVED },
+            { ...J2, metrics: M2 },
+          ],
+        })
+      )
+    );
+    await waitFor(() => expect(velocityCsv()).toBeEnabled());
+    expect(velocityCsv()).not.toHaveAccessibleDescription();
+    expect(screen.queryByText('Updating…')).toBeNull();
+    fireEvent.click(velocityCsv());
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    expect(calls).toHaveLength(1);
+    const lines = (await textOf(calls[0][0])).split('\n');
+    expect(lines.slice(1)).toEqual([
+      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none',
+      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none',
+    ]);
   });
 
   it('a video without tracked microtubules shows the list text and no kymograph', async () => {

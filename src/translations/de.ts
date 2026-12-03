@@ -2275,7 +2275,7 @@ export default {
         redetect:
           'Neu erkennen ersetzt nach einer Bestätigung alle Trajektorien, als ein Schritt, den Sie rückgängig machen können. Min. Intensität im Editor gilt nur für Neu erkennen.',
         metrics:
-          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors.',
+          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind.',
       },
       shortcutGroups: {
         tools: 'Werkzeuge',
@@ -3556,6 +3556,8 @@ export default {
       minIntensityRedetect: 'Wirkt beim „Neu erkennen“.',
       tools: 'Trajektorien-Werkzeuge',
       downloadMatrix: 'Intensitäts-CSV',
+      downloadTracksMeasuring:
+        'Verfügbar, sobald die Trajektorien neu gemessen sind',
     },
     page: {
       loading: 'Mikrotubuli werden geladen…',

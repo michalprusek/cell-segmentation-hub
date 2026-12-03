@@ -89,6 +89,10 @@ export interface KymographEditorHeaderProps {
   onDownloadPng?: () => void;
   onDownloadMatrixCsv?: () => void;
   onDownloadTrajectoryCsv?: () => void;
+  /** The trajectories on screen are being measured again (the table says
+   *  Updating…). Velocity CSV writes their numbers, so it waits: the numbers
+   *  at hand are those of the points or settings before. */
+  trajectoriesMeasuring?: boolean;
   shortcutsHelp: ReactNode;
 }
 
@@ -180,6 +184,7 @@ export function KymographEditorHeader({
   onDownloadPng,
   onDownloadMatrixCsv,
   onDownloadTrajectoryCsv,
+  trajectoriesMeasuring = false,
   shortcutsHelp,
 }: KymographEditorHeaderProps) {
   const { t } = useLanguage();
@@ -215,13 +220,21 @@ export function KymographEditorHeader({
     </Button>
   );
 
-  const download = (key: string, onClick: (() => void) | undefined) =>
+  /** `waitHint`: the download waits for something; the button stays where
+   *  it is, disabled, and its description says why. */
+  const download = (
+    key: string,
+    onClick: (() => void) | undefined,
+    waitHint: string | null = null
+  ) =>
     onClick && (
       <Button
         type="button"
         variant="outline"
         size="sm"
         className="h-8 px-2 text-xs"
+        disabled={waitHint !== null}
+        title={waitHint ?? undefined}
         onClick={onClick}
       >
         <Download className="mr-1 h-3.5 w-3.5" aria-hidden />
@@ -484,7 +497,11 @@ export function KymographEditorHeader({
         <div className="flex items-center gap-1">
           {download('editor.kymograph.downloadPng', onDownloadPng)}
           {download(`${H}.downloadMatrix`, onDownloadMatrixCsv)}
-          {download('editor.kymograph.downloadTracks', onDownloadTrajectoryCsv)}
+          {download(
+            'editor.kymograph.downloadTracks',
+            onDownloadTrajectoryCsv,
+            trajectoriesMeasuring ? label(`${H}.downloadTracksMeasuring`) : null
+          )}
         </div>
 
         <div className="ml-auto">{shortcutsHelp}</div>

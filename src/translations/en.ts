@@ -2254,7 +2254,7 @@ export default {
         redetect:
           'Re-detect replaces every trajectory after a confirmation, as one step you can undo. Min. intensity in the editor applies only when you Re-detect.',
         metrics:
-          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width.',
+          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again.',
       },
       shortcutGroups: {
         tools: 'Tools',
@@ -3538,6 +3538,8 @@ export default {
       minIntensityRedetect: 'Applies when you Re-detect.',
       tools: 'Trajectory tools',
       downloadMatrix: 'Intensity CSV',
+      downloadTracksMeasuring:
+        'Available once the trajectories have been measured again',
     },
     page: {
       loading: 'Loading microtubules…',

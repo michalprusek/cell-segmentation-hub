@@ -920,7 +920,11 @@ export default function KymographEditor() {
     nextTrack: next
       ? () => request({ kind: 'track', trackId: next.trackId })
       : undefined,
-    finishDraft: editable ? finishDraft : undefined,
+    // Enter is also how a focused button is pressed. A handler takes the key
+    // (it is preventDefault-ed), so Enter is a shortcut only while there is a
+    // draft to finish; otherwise Save, a track row or Accept gets it.
+    finishDraft:
+      editable && editor.state.draft.length > 0 ? finishDraft : undefined,
     cancel: () => {
       cancelDraft();
       setMergeFrom(null);
@@ -1019,6 +1023,13 @@ export default function KymographEditor() {
       : null;
 
   const noTracks = tracks.isSuccess && list.length === 0 && !isTransient;
+  // The list says "no tracked microtubules" only of a list that was read: not
+  // while it is on its way, nor when reading it failed (the centre says so).
+  const listStatus = tracks.isPending
+    ? 'loading'
+    : tracks.isError && !tracks.data
+      ? 'error'
+      : 'ready';
 
   let centre: ReactNode;
   if (tracks.isPending) {
@@ -1131,6 +1142,10 @@ export default function KymographEditor() {
         onDownloadPng={downloadPng}
         onDownloadMatrixCsv={downloadMatrixCsv}
         onDownloadTrajectoryCsv={downloadTrajectoryCsv}
+        // While a measurement is on its way, `metrics.byId` holds the numbers
+        // of the points (or settings) before, under the same trajectory ids:
+        // a file written then would pair them with the new points.
+        trajectoriesMeasuring={metrics !== null && !metrics.current}
         shortcutsHelp={
           <KeyboardShortcutsHelp
             isOpen={helpOpen}
@@ -1174,6 +1189,7 @@ export default function KymographEditor() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 lg:flex-row lg:overflow-hidden">
         <aside className="w-full shrink-0 overflow-y-auto lg:w-64">
           <KymographTrackList
+            status={listStatus}
             tracks={list}
             frames={videoFrames}
             channel={channel}
