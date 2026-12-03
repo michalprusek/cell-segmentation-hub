@@ -1148,6 +1148,52 @@ describe('attachOrphan', () => {
     expect(db.updateMany).not.toHaveBeenCalled();
   });
 
+  it('goes back to the track it was orphaned from: the key it still holds is its own', async () => {
+    // An orphan keeps its trackId, so the (container, track, channel) lookup
+    // finds the set itself once that track is current again (backend-core
+    // Verification 2h step 4 on the throwaway stack answered 409
+    // KYMOGRAPH_SET_EXISTS here).
+    const own = row({
+      id: 's1',
+      trackId: 'T3',
+      status: 'orphaned',
+      version: 5,
+    });
+    const attached = row({
+      id: 's1',
+      trackId: 'T3',
+      status: 'needs_review',
+      changedFrames: [3],
+      version: 6,
+    });
+    findUniqueAroundWrite(
+      { byId: own, byKey: own },
+      { byId: attached, byKey: attached }
+    );
+
+    const result = await attachOrphan(input);
+
+    expect(db.updateMany).toHaveBeenCalledTimes(1);
+    const [{ where, data }] = db.updateMany.mock.calls[0];
+    expect(where).toEqual({ id: 's1', version: 5, status: 'orphaned' });
+    expect(data).toEqual(
+      expect.objectContaining({
+        trackId: 'T3',
+        status: 'needs_review',
+        changedFrames: [3],
+        version: { increment: 1 },
+      })
+    );
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: 's1',
+        trackId: 'T3',
+        status: 'needs_review',
+        version: 6,
+      })
+    );
+  });
+
   it('attaches for review with the changed frames, keeping the baseline frames', async () => {
     const attached = row({
       id: 's1',

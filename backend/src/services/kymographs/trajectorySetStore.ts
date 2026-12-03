@@ -896,8 +896,13 @@ export async function attachOrphan(input: {
     throw new KymoSetStateError(KYMO_ERROR_CODES.setNotOrphaned);
   }
   const entry = requireTrack(index, trackId);
+  // An orphan keeps its trackId, so it still holds its own (container, track,
+  // channel) key. Going back to that track once it is current again (its
+  // polylines restored) is no conflict with itself: only ANOTHER set takes
+  // the key. Found on real data (throwaway stack, 2026-12-03): the set was the
+  // "holder" and the attach answered 409 KYMOGRAPH_SET_EXISTS.
   const holder = await findByKey(set.containerId, trackId, set.channel);
-  if (holder) {
+  if (holder && holder.id !== set.id) {
     throw new KymoSetConflictError(KYMO_ERROR_CODES.setExists, holder);
   }
   requireReadVersion(set, input.expectedVersion);
