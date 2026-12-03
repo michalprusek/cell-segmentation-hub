@@ -1367,4 +1367,51 @@ describe('the sweep and reruns never act on one input together', () => {
     expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
     expect(inputLocks().size).toBe(0);
   });
+
+
+  it('a second click that arrives while the first holds the lock re-reads the row after the claim', async () => {
+    const id = 'rr2';
+    const dir = await makeJob(id, { results: true });
+    const statusFile = join(dir, 'status.json');
+    await writeFile(
+      statusFile,
+      JSON.stringify({ state: 'completed', notices: [TIRF_640], keepInput: false })
+    );
+    table = [{ ...row(id), status: 'completed', completedAt: new Date('2026-12-01T11:00:00Z') }];
+    const service = mod.EssaysService.getInstance();
+    const queued = JSON.stringify({ jobId: id, state: 'queued', progress: 0, notices: [], keepInput: false });
+    let dispatched!: () => void;
+    const firstDispatched = new Promise<void>((r) => (dispatched = r));
+    http.post.mockImplementationOnce(async () => {
+      await writeFile(statusFile, queued);
+      dispatched();
+      return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
+    });
+    const target = svc as never as Record<string, (...a: unknown[]) => Promise<void>>;
+    const original = target.keepStatusAsMarker.bind(svc);
+    let second: Promise<unknown> | undefined;
+    let calls = 0;
+    const markerStep = vi.spyOn(target, 'keepStatusAsMarker').mockImplementation(async (...a: unknown[]) => {
+      calls++;
+      if (calls === 1) {
+        // The first click holds the lock: the second click arrives now and
+        // gets as far as it can before the first one claims.
+        second = service.rerunJob('u1', id);
+        for (let i = 0; i < 50; i++) await later();
+      } else {
+        // Only a second click that passed its status check gets here.
+        await firstDispatched;
+      }
+      return original(...a);
+    });
+
+    const first = await service.rerunJob('u1', id);
+
+    expect([first, await second]).toEqual([{ ok: true }, { ok: false, reason: 'in_flight' }]);
+    expect(existsSync(statusFile)).toBe(true);
+    expect(await readFile(statusFile, 'utf8')).toBe(queued);
+    expect(markerStep).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(inputLocks().size).toBe(0);
+  });
 });

@@ -580,7 +580,7 @@ export class EssaysService {
   /**
    * Run `fn` while no other caller holds this job's input: the retention
    * sweep, from its re-read of the row to its rm of input/, and a rerun, from
-   * its check that input/ exists to its compare-and-set. Without it a rerun
+   * its own re-read of the row to its compare-and-set. Without it a rerun
    * could pass between the sweep's re-read and its rm and be dispatched onto
    * an input that was then removed. The backend is one process and both run
    * in this one instance (as `zipping` already assumes), so an in-process
@@ -1571,7 +1571,7 @@ export class EssaysService {
    * as it was listed (same status, same updatedAt), then keepsInput. A rerun
    * started since the listing has changed the row and is left alone. The
    * re-read, keepsInput and the rm run under the job's input lock, which a
-   * rerun holds from its input check to its compare-and-set
+   * rerun holds from its re-read of the row to its compare-and-set
    * (withInputLock): a rerun clicked meanwhile waits and is told the input
    * is gone, and a rerun that claimed the row first has changed it, so the
    * re-read skips it. No column is needed: the backend is one process.
