@@ -195,17 +195,116 @@ frame locally, **undo reverts only the current frame**.
 | **Propagate selected microtubules (N)** | The same for a multi-selection, each keeping its own track, in one request: all of them reach the following frames together. The toast counts the microtubules that changed.                                                                                                                                                        |
 | **Propagate to other images…**          | The same for a field uploaded as separate files: copies the microtubule(s) at the same coordinates into the images and videos of the project you pick. See [the editor guide](../segmentation-editor.md#propagating-to-other-images).                                                                                               |
 | **Delete whole track**                  | Removes a tracked microtubule from all frames; the confirmation names the frame count.                                                                                                                                                                                                                                              |
-| **Show kymograph**                      | Opens the kymograph modal.                                                                                                                                                                                                                                                                                                          |
+| **Show kymograph**                      | Opens [the kymograph editor](#the-kymograph-editor) on this microtubule; an untracked polyline opens read-only.                                                                                                                                                                                                                     |
 
-### Kymographs in the editor
+### The kymograph editor
 
-Pick a source channel, optionally enable velocity analysis, set the intensity
-width (1–50 px). A badge says whether the line is **tracked across frames** or a
-**static line**. Drag to pan, scroll to zoom.
+Every tracked microtubule (one `trackId`) has one kymograph: **one row for
+every frame of the video**, sampled along the microtubule. On a frame where the
+microtubule is absent, the row is sampled along its polyline on the nearest
+frame where it is present (on a tie, the earlier one), and the number of
+columns is fixed by the frame where it first appears. The editor names a
+microtubule `T<n>`, the n-th microtubule of the video in order of first
+appearance, or by its name; that is not the video editor's `MT<n>`, which
+numbers the polylines of one frame.
 
-With velocity analysis on, a table lists per trajectory: net velocity, run
-length (µm), run time (s), intensity minus background, `bright` and `edge`
-flags, and SNR. You can download the velocity CSV, the PNG and the raw CSV.
+The editor lives at `/kymographs/<project>/<video>?track=<trackId>&channel=<channel>`.
+Three ways lead there:
+
+- from the project page: switch to **Kymographs** and click a card (see
+  [Kymographs on the project page](#kymographs-on-the-project-page));
+- from the video editor (video mode): the **Kymographs** button in the header
+  opens the selected microtubule when it is tracked, otherwise the first one;
+- from a polyline's right-click menu: **Show kymograph**.
+
+A polyline without a track opens **read-only**: you can view its kymograph and
+its detection, but its trajectories cannot be saved. If it has a track by the
+time the editor opens, the editor opens that track instead. On a video
+segmented on a static channel (one image stamped onto every frame), every save
+gives a drawn polyline its track.
+
+| Area       | Contains                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Header** | **Back to project**, the video name and the microtubule's label, previous / next microtubule, **Video editor** (the frame of the row you last pointed at, otherwise the microtubule's first frame), the save state, **Save**, **Revert to automatic** (once a set is saved), **Source channel**, **Line width** and **Across width**, **Detection** (**Intensity width**, **Min. intensity**, **Re-detect**), the trajectory tools, undo / redo, and the downloads: **PNG**, **Intensity CSV**, **Velocity CSV** |
+| **Left**   | The microtubule list with thumbnails, the **Edited** and **Needs review** badges, and **Orphaned edits**                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Centre** | The kymograph with the editable trajectories on top. Scroll to zoom; drag empty space with the Select tool, or drag with the middle button, to pan                                                                                                                                                                                                                                                                                                                                                               |
+| **Right**  | The metrics table, one row per trajectory, with its **Source** (Auto, Edited, Manual)                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+Editing:
+
+- **Tools:** <kbd>V</kbd> selects, <kbd>D</kbd> draws (click to add points,
+  double-click or <kbd>Enter</kbd> to finish, <kbd>Esc</kbd> to cancel),
+  <kbd>S</kbd> splits a trajectory where you click, <kbd>M</kbd> merges two
+  trajectories: click a point on one and a point on the other, in either
+  order; the earlier one is kept up to its point and the later one from its
+  point on, so no frame ever holds two points.
+- Drag a vertex of the selected trajectory to move it, right-click it to
+  delete it, and <kbd>Shift</kbd>+click a segment of the selected trajectory
+  to insert one. All keys and gestures:
+  [Keyboard shortcuts](../../reference/keyboard-shortcuts.md#kymograph-editor).
+- The first edit of a detected trajectory turns it into anchor points
+  (Ramer–Douglas–Peucker, 0.5 column tolerance) and marks it **edited** (long
+  dashes); a trajectory you draw is **manual** (short dashes); detected
+  trajectories stay solid.
+- Along a trajectory every point is on a later frame than the one before it,
+  points stay on the kymograph, and a trajectory keeps at least 2 points. An
+  edit that would break this is refused with a message.
+- **Re-detect** replaces every trajectory after a confirmation, as one step you
+  can undo.
+  Min. intensity in the editor applies only when you Re-detect.
+- The metrics table measures your trajectories with the same code as detected
+  ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run
+  lasts at least 6 frames), after filling every frame between your points by
+  linear interpolation. It uses the editor's line width, reduction and
+  intensity width. The 0.01 µm/s velocity cut-off and the intensity floor apply
+  to detection only: a trajectory you keep is measured. Notes under the table
+  say how many detected trajectories they hid, and when the video has no pixel
+  size or frame interval (velocities are then in px/frame).
+- Frame numbers in the editor count from 1, as the video editor's frame
+  counter does.
+
+### Saving, sharing and conflicts
+
+- Trajectories are saved per **video, microtubule and channel**, with **Save**
+  or <kbd>Ctrl</kbd>+<kbd>S</kbd>. There is no autosave.
+- A saved set belongs to the project: the owner and every collaborator who
+  accepted the share see and edit the same set.
+- A save stores the state you saved; an edit or undo made while it runs stays unsaved, and a second save waits for the first.
+- If someone else saved the same kymograph after you opened it, or the
+  microtubule changed in the video, your save is refused and a dialog offers
+  **Reload** or **Keep editing**; nothing is overwritten. The dialog closes
+  when the reload has arrived. If the reload fails, the dialog stays open, and
+  **Keep editing** gives you back your edits.
+- Switching microtubule or channel, or leaving the page (**Back to project**,
+  **Video editor**, the browser's Back button) with unsaved edits asks first:
+  **Save and continue**, **Discard changes** or **Cancel**. Closing or
+  reloading the tab asks too, also while a save has not reached the server
+  yet, even after you have left the editor.
+- **Revert to automatic** deletes the saved set for everyone in the project;
+  the kymograph goes back to automatic detection.
+
+### When the segmentation changes
+
+Every tracking run gives every microtubule a new `trackId`.
+A re-track can repeat itself, also much later and without any action of yours; each time, the saved edits are re-attached again.
+They follow the microtubule whose polylines are identical to the saved ones in
+at least 90% of the kymograph's rows (frames where the microtubule was absent
+count too).
+
+- If that microtubule's geometry changed on some frames, the set is marked
+  **Needs review**: the changed frames are highlighted on the kymograph, and
+  the columns are rescaled when its length changed. **Accept**, or a save,
+  confirms it and makes the current geometry the new reference. After a
+  re-track a set can also read **Needs review** without a change you can see:
+  until the tracker's last pass, a video can hold old and new track ids side
+  by side. **Accept** or a save clears it.
+- Without a match, the edits move to **Orphaned edits**, where you attach them
+  to the open microtubule (when it has no saved set on that channel) or delete
+  them. Orphaned edits are never exported.
+
+While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed under Orphaned edits; they can be attached only once that has finished.
+They usually find their microtubule again by themselves: reload the page once
+the video is tracked.
 
 ### Joining polylines
 
@@ -220,6 +319,31 @@ keeps its track and name.
 - Renames propagate across frames on save; geometry does not.
 - Per-microtubule **intensity is not shown in the editor** — the only number
   there is length in pixels. Intensities are computed at export time.
+
+---
+
+## Kymographs on the project page
+
+A microtubule project with at least one tracked video shows a **Show:
+Frames / Kymographs** switch above the toolbar. The choice is kept in the
+address (`?view=kymographs`) and remembered per project in this browser; the
+address wins.
+
+In the **Kymographs** view:
+
+- each video has a section with its counts of frames, microtubules, edited and
+  needs-review microtubules, and one card per microtubule, 30 at a time
+  (**Show more** adds the next 30);
+- the **channel** is chosen once for the whole project (the first fluorescent
+  channel by default); a video without that channel shows another one and says
+  so;
+- a card shows the microtubule's thumbnail (at most 256 px on its long side)
+  with its saved trajectories drawn on it, and the **Edited** or **Needs
+  review** badge; a click opens the kymograph editor on that microtubule and
+  channel;
+- thumbnails are rendered in the background the first time they are needed,
+  and appear without a reload (**Rendering…** until then). A re-track or a
+  changed geometry renders them again.
 
 ---
 
@@ -274,16 +398,34 @@ as per-frame PNGs.
 
 An optional section offers exactly one of:
 
-- **Kymograph (space × time)** — one PNG per microtubule × channel with detected
-  tracks drawn on, plus `velocity_metrics.xlsx` with **one sheet per channel**.
-- **Intensity profiles (per image)** — the raw intensity matrix as CSV plus one
+- **Kymograph (space × time)**: one PNG per microtubule × channel with its
+  trajectories, detected or saved in the kymograph editor, drawn on, plus
+  `velocity_metrics.xlsx` with **one sheet per channel** and a
+  `<channel> segments` sheet per channel. Saved sets are exported as saved,
+  with the `source` and `set_status` columns; the files and columns are in
+  [Export → Kymographs or intensity profiles](../export.md#kymographs-or-intensity-profiles).
+- **Intensity profiles (per image)**: the raw intensity matrix as CSV plus one
   plot per frame.
 
 A kymograph needs time, so the option is only offered when the project has a
 multi-frame container; otherwise it is forced to profiles.
 
-Caps, always logged when hit: **60 microtubules per container**, **300 profile
-frames per microtubule × channel**.
+A **tracked** video exports every microtubule of its tracking, each over every
+frame of the video, the kymograph the editor shows. An **untracked** video
+exports the polylines of its first frame that has any, as static lines.
+
+**Frame selection.** In kymograph mode, for a tracked video the selection only
+decides whether the video is exported; its kymographs always use every frame,
+and the dialog says so when a tracked video is only partly selected. Untracked
+videos keep the selected frames. Intensity profiles keep the selection for
+every video.
+
+The export measures every trajectory, saved or detected, at intensity width 5
+with the dialog's line width and reduction; the editor's table uses the
+editor's settings.
+
+Caps, always logged when hit: **300 microtubules per tracked video**, **60 per
+untracked video**, **300 profile frames per microtubule × channel**.
 
 ---
 

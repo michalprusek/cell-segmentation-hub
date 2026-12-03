@@ -49,7 +49,10 @@ object. Not stable across frames.
 was trained on, in which a microtubule appears _darker_ than its surround.
 
 **Kymograph** — a space × time image built by sampling along a line in every
-frame. Motion appears as a sloped trajectory whose slope is a velocity.
+frame. Motion appears as a sloped trajectory whose slope is a velocity. A
+tracked microtubule has one kymograph, with a row for every frame of the video
+(see [the kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor));
+an untracked polyline's kymograph samples the static line of one frame.
 
 **`mtType`** — a user-assigned microtubule class from the project's own label
 palette. Assigned per **track**, so it applies to every frame.
@@ -106,9 +109,23 @@ microtubule model (from its own params file), 0.2 for spheroid disintegration, 0
 **TIRF** — Total Internal Reflection Fluorescence. Measured for microtubule
 work, **never segmented** — the model does not track image content on it.
 
+**Track label** — `T<n>`, the n-th microtubule of a video in order of first
+appearance, or its name if it has one. Used by the kymograph editor, the
+project page's kymograph view and the kymograph export. Not the video editor's
+`MT<n>`, which numbers the polylines of one frame.
+
 **`trackId`** — cross-frame identity written by the microtubule tracker. Stable
 for the same filament across frames; the basis of colour, selection and
-whole-track operations.
+whole-track operations. Every tracking run assigns new ids.
+
+**Trajectory** — a particle's path on a kymograph: points at absolute frame
+numbers and sub-pixel columns. Its source is `auto` (detected), `edited`
+(detected, then changed in the kymograph editor) or `manual` (drawn by hand).
+
+**Trajectory set** — the saved trajectories of one microtubule on one channel
+of a video, shared by everyone in the project. Its status is `ok`,
+`needs_review` (the microtubule's geometry changed since the save) or
+`orphaned` (no microtubule matches it any more).
 
 **Window / level** — the intensity range mapped to black and white when
 displaying high-bit-depth data. **Per channel** in this app, and session-only.
