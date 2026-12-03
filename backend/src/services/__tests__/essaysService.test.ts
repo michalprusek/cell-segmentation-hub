@@ -1223,6 +1223,21 @@ describe('job DTO (only the listed fields reach the wire)', () => {
     );
   });
 
+  it.each([
+    ['cannot be read', fsError('EIO')],
+    ['is not JSON', '{"state": "compl'],
+  ])(
+    'keeps the input when status.json %s, though no reason is recorded',
+    async (_how, status) => {
+      // keepInput is conservative, as the DTO and the API docs say: true
+      // does not prove that the run recorded a reason to keep its input.
+      jobFiles({ 'status.json': status });
+      prismaMock.essayJob.findMany.mockResolvedValue([row]);
+      const [dto] = await svc().listJobs(USER);
+      expect([dto.keepInput, dto.notices]).toEqual([true, []]);
+    }
+  );
+
   it('reports no marker when the file does not exist', async () => {
     prismaMock.essayJob.findMany.mockResolvedValue([row]);
     fsReadFile.mockResolvedValue(JSON.stringify({ state: 'completed' }));

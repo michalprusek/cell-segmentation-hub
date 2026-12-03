@@ -72,9 +72,12 @@ export interface EssayJobDto {
   /**
    * The input does not expire: the run left a recorded channel unmeasured,
    * was refused for a channel without a role, or left a well unmeasured,
-   * whatever the reason. True while KEEP_INPUT.json
-   * exists or status.json records any of these, the second guard for a marker
-   * the worker could not write; always false while the run is in flight.
+   * whatever the reason. True while KEEP_INPUT.json exists or status.json
+   * records any of these, the second guard for a marker the worker could not
+   * write. Conservative: also true when the marker cannot be checked, or
+   * status.json cannot be read or parsed (any error but a missing file), so
+   * true does not prove a recorded reason. Always false while the run is in
+   * flight.
    */
   keepInput: boolean;
   /** The channels the run measured, main first; empty unless the run completed. */

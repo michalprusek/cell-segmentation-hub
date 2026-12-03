@@ -76,9 +76,12 @@ export interface EssayJob {
   /**
    * The input does not expire: the run left a recorded channel unmeasured,
    * was refused for a channel without a role, or left a well unmeasured,
-   * whatever the reason. The backend reads it from
-   * KEEP_INPUT.json, or from status.json when that records any of these, in
-   * case the marker could not be written.
+   * whatever the reason. The backend reads it from KEEP_INPUT.json, or from
+   * status.json when that records any of these, in case the marker could not
+   * be written. Conservative: also true when the marker cannot be checked, or
+   * status.json cannot be read or parsed (any error but a missing file), so
+   * true does not prove a recorded reason. Always false while the run is in
+   * flight.
    */
   keepInput: boolean;
   /**

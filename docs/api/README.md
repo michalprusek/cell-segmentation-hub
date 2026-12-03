@@ -419,7 +419,10 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   `KEEP_INPUT.json` exists, or the run's `status.json` records an unmeasured
   channel, a refusal for a channel without a role, open questions or a
   `wellsNotMeasured` notice of any reason (the sweep's second guard, for a
-  marker the worker could not write).
+  marker the worker could not write). It is conservative: it is also `true`
+  when `KEEP_INPUT.json` cannot be checked, or `status.json` cannot be read
+  or parsed (any error other than a missing file), so `true` does not prove
+  that the run recorded a reason, and `notices` may name none.
   It is always `false` while the run is queued or running, whatever is on
   disk, by the same rule as `notices`.
 - `error` may be an i18n key starting with `automatedEssays.error.`
