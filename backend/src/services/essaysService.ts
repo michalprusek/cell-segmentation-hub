@@ -254,6 +254,45 @@ interface KeepMarker {
   channels: string[];
 }
 
+/**
+ * The marker the worker's _keep_action (backend/essays/essays_api.py) writes
+ * for a run, rebuilt from what the run's status.json recorded: the channels of
+ * its `unmeasured` notices, in print order and once each; else the channels its
+ * role questions (Q1) ask about, sorted, as a layout question. A status.json
+ * that cannot be read records no reason, yet statusKeepsInput keeps for it; it
+ * becomes a layout question naming no channel, which keeps the input and adds
+ * no line to the card, as the unreadable file did.
+ */
+export function keepMarkerOf(ws: WorkerStatus | null): {
+  reason: 'unmeasured_channel' | 'layout_question';
+  channels: string[];
+} {
+  const field = (item: unknown, key: string): unknown =>
+    typeof item === 'object' && item !== null
+      ? (item as Record<string, unknown>)[key]
+      : undefined;
+  const named = (v: unknown): v is string | number =>
+    v !== undefined && v !== null && v !== '';
+  const notices = Array.isArray(ws?.notices) ? (ws.notices as unknown[]) : [];
+  const unmeasured = notices
+    .filter((n) => field(n, 'code') === 'unmeasured')
+    .map((n) => field(field(n, 'params'), 'channel'))
+    .filter(named)
+    .map(String);
+  if (notices.some((n) => field(n, 'code') === 'unmeasured')) {
+    return { reason: 'unmeasured_channel', channels: [...new Set(unmeasured)] };
+  }
+  const questions = Array.isArray(ws?.questions)
+    ? (ws.questions as unknown[])
+    : [];
+  const asked = questions
+    .filter((q) => field(q, 'q') === 'Q1')
+    .map((q) => field(field(q, 'params'), 'name'))
+    .filter(named)
+    .map(String);
+  return { reason: 'layout_question', channels: [...new Set(asked)].sort() };
+}
+
 const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
 
 /**
@@ -642,9 +681,16 @@ export class EssaysService {
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
    * the finished status, so of two clicks only one dispatches. One case is
    * left: the second click's rm can remove the first click's fresh 'queued'
-   * status.json; the worker's next write puts it back. KEEP_INPUT.json is not
-   * touched here; only the worker, at the end of the new run, decides it, and
-   * the card names its channels whatever this run reports (jobDto).
+   * status.json; the worker's next write puts it back.
+   *
+   * Before that rm, a reason to keep the input that only status.json records
+   * (the worker could not write KEEP_INPUT.json) is written as the marker
+   * (keepStatusAsMarker). Removing status.json would otherwise remove the only
+   * record, and a rerun that fails before it reports a reason of its own
+   * would leave the input to expire. A rerun whose marker cannot be written
+   * is refused with nothing changed. Otherwise the marker is not touched here:
+   * the worker decides it at the end of the new run, and the card names its
+   * channels whatever this run reports (jobDto).
    */
   async rerunJob(
     userId: string,
@@ -681,6 +727,7 @@ export class EssaysService {
       return { ok: false, reason: 'input_gone' };
     }
 
+    await this.keepStatusAsMarker(job.userId, job.id);
     await fs.rm(path.join(dir, 'status.json'), { force: true });
     const cas = await prisma.essayJob.updateMany({
       where: {
@@ -913,6 +960,55 @@ export class EssaysService {
       );
       return true;
     }
+  }
+
+  /**
+   * Write KEEP_INPUT.json from status.json when that file is the only record
+   * of why the input is kept (statusSaysKeep, and no marker), so a rerun can
+   * remove it. The same atomic write as the worker's (temp file, rename), to a
+   * temp name of its own. Throws when the marker cannot be written, after
+   * removing the temp file: the caller must then leave status.json alone.
+   */
+  private async keepStatusAsMarker(
+    userId: string,
+    jobId: string
+  ): Promise<void> {
+    if (
+      (await this.hasKeepMarker(userId, jobId)) ||
+      !(await this.statusSaysKeep(userId, jobId))
+    ) {
+      return;
+    }
+    const { reason, channels } = keepMarkerOf(
+      await this.readWorkerStatus(userId, jobId)
+    );
+    const target = path.join(this.jobDir(userId, jobId), KEEP_INPUT_FILE);
+    const tmp = `${target}.rerun.tmp`;
+    try {
+      await fs.writeFile(
+        tmp,
+        JSON.stringify({
+          version: 1,
+          reason,
+          channels,
+          writtenAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+        })
+      );
+      await fs.rename(tmp, target);
+    } catch (e) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      logger.error(
+        `essays: cannot write ${KEEP_INPUT_FILE} for ${jobId} before its rerun; ` +
+          `status.json is the only record that keeps its input, so the rerun is refused: ${String(e)}`,
+        undefined,
+        CTX
+      );
+      throw e;
+    }
+    logger.info(
+      `essays job ${jobId}: ${KEEP_INPUT_FILE} written from status.json (${reason}) before the rerun`,
+      CTX
+    );
   }
 
   private async hasInput(userId: string, jobId: string): Promise<boolean> {

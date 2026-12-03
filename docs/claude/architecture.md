@@ -410,10 +410,13 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   no notices, so the marker is what still names the kept channels. A
   missing `output/results.csv` at finalize fails the row with
   `automatedEssays.error.emptyOutput` instead of zipping an empty archive over
-  the good one. **Rerun order:** delete `status.json`, THEN the
-  compare-and-set `updateMany` back to `queued`, then `POST /process`; the
-  other order let a reconcile tick finalize the previous `completed` status
-  into a zip of the emptied `output/`. **Watchdog:** a row idle > 1 h is
+  the good one. **Rerun order:** when there is no marker and `status.json`
+  records a reason, write `KEEP_INPUT.json` from it (`keepStatusAsMarker`,
+  refusing the rerun when that fails; deleting `status.json` was otherwise the
+  end of the only guard), then delete `status.json`, THEN the compare-and-set
+  `updateMany` back to `queued`, then `POST /process`; the other order let a
+  reconcile tick finalize the previous `completed` status into a zip of the
+  emptied `output/`. **Watchdog:** a row idle > 1 h is
   failed only when the worker's `/status` (5 s) does not report `queued`,
   `waiting_gpu` or `running`, so a job queued behind a long run survives; a
   subprocess that hangs while reported `running` is no longer failed from here.

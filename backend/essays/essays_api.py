@@ -432,7 +432,9 @@ def _tagged(line: str) -> tuple[str, object] | None:
 # role), or a well was left unmeasured for a question (recorded twice, or
 # without a part), and the raw files are the only way to measure them later.
 # The backend also keeps the input while status.json records any of these: its
-# second guard, for a marker this worker could not write.
+# second guard, for a marker this worker could not write. A rerun removes
+# status.json, so the backend first writes this marker from that record (and
+# refuses the rerun when it cannot); the end of the rerun then decides it here.
 KEEP_FILE = "KEEP_INPUT.json"
 
 
@@ -504,7 +506,8 @@ def _apply_keep(out_dir: str, action: KeepAction) -> bool:
         # The job itself is fine; what is at risk is the input's retention.
         if action.action == "write":
             consequence = ("the backend's retention sweep still keeps the input while "
-                           "status.json records why (its second guard)")
+                           "status.json records why (its second guard), and a rerun "
+                           "writes this marker from that record before it removes it")
         else:
             consequence = ("the stale marker keeps the input until the run is deleted; "
                            "remove the file by hand to let the input expire")

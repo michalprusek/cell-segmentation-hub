@@ -549,7 +549,8 @@ prints an `unmeasured` notice or a `wellsNotMeasured` notice with reason
 `recordedTwice` or `missingPart` (a well left for a question), or stops for a
 channel without a role (exit 3, below): the worker records it in
 `KEEP_INPUT.json`, and the backend reads the same from `status.json` as a
-second guard, for a marker the worker could not write. A run stopped for a
+second guard, for a marker the worker could not write (a rerun, which removes
+`status.json`, first writes the marker from it). A run stopped for a
 channel without a role prints instead, and only, one `[question]` line per
 open question and a `layoutRefused` notice, and exits 3:
 

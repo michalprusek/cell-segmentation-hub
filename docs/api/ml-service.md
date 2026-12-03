@@ -424,6 +424,18 @@ a `wellsNotMeasured` notice with reason `recordedTwice` or `missingPart`
 (`statusKeepsInput` in `essaysService.ts`). That second guard
 covers a marker the worker could not write, which it only logs as a `WARN`; a
 `status.json` the backend cannot read or parse also keeps the input.
+
+**The backend's rerun writes the marker too.** A rerun removes `status.json`
+before it queues the job again, which would take that second guard with it,
+and a rerun that fails before it reports a reason of its own (the worker is
+unreachable or restarted, the GPU probe raises, `evaluate.py` dies at start-up)
+would leave the input to expire. So when the marker is missing and
+`status.json` records a reason, the backend first writes `KEEP_INPUT.json` from
+it, by the same rules as the table (the `unmeasured` channels; else
+`layout_question` with the Q1 channels, sorted; a `status.json` it cannot parse
+becomes `layout_question` with no channel), atomically. When that write fails
+the rerun is refused and nothing changes. The end of the rerun then decides
+the marker by the table above.
 `POST /process` resets `notices`, `questions`, `readouts`, `planMismatch` to
 `[]`, `keepInput` to `false` and `failures` to `0` when it
 queues a job, because `status.json` is merged into, and a rerun would

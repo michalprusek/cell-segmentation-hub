@@ -819,3 +819,225 @@ describe('rerunJob and the notices on the card', () => {
     expect(dto?.notices).toEqual([TIRF_640]);
   });
 });
+
+describe('rerunJob keeps the reason status.json was the only record of', () => {
+  // The worker could not write KEEP_INPUT.json (ENOSPC, EDQUOT, EIO), so the
+  // finished run's status.json is the only thing that keeps its input. A
+  // rerun removes that file, and one that fails before it prints a reason of
+  // its own must not leave the input to expire.
+  const TIRF_640 = {
+    code: 'unmeasured',
+    level: 'warn',
+    params: { channel: 'TIRF 640', by: 'rule' },
+  };
+  const markerOf = (id: string) => join(jobDir(id), 'KEEP_INPUT.json');
+
+  async function unmarkedRun(
+    id: string,
+    status: Record<string, unknown> = {
+      state: 'completed',
+      notices: [TIRF_640],
+      keepInput: false,
+    }
+  ): Promise<string> {
+    const dir = await makeJob(id, { results: true });
+    await writeFile(join(dir, 'status.json'), JSON.stringify(status));
+    return dir;
+  }
+
+  // What the card and the sweep make of the job once the rerun has failed.
+  async function afterTheFailedRerun(id: string) {
+    const service = mod.EssaysService.getInstance();
+    const failedAt = new Date('2026-12-02T10:00:00Z');
+    prisma.essayJob.findFirst.mockResolvedValue({
+      ...row(id),
+      status: 'failed',
+      error: 'processing failed',
+      updatedAt: failedAt,
+    });
+    const dto = await service.getJob('u1', id);
+    prisma.essayJob.findFirst.mockImplementation(
+      async (a: { where: { id: string } }) => ({ id: a.where.id })
+    );
+    rows = [
+      {
+        id,
+        userId: 'u1',
+        status: 'failed',
+        updatedAt: failedAt,
+        completedAt: null,
+      },
+    ];
+    const swept = await svc.sweepExpiredInputs(
+      new Date(failedAt.getTime() + 31 * DAY)
+    );
+    return { dto, swept };
+  }
+
+  it('a rerun the worker accepted and that died before the plan keeps the input', async () => {
+    const id = 'kr1';
+    const dir = await unmarkedRun(id);
+    const service = mod.EssaysService.getInstance();
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    // POST /process resets the notices; the run then fails before evaluate.py
+    // prints its unmeasured line (a GPU probe that raised, a crash at start).
+    http.post.mockImplementationOnce(async () => {
+      await writeFile(
+        join(dir, 'status.json'),
+        JSON.stringify({ state: 'queued', notices: [], keepInput: false })
+      );
+      return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
+    });
+    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+    await writeFile(
+      join(dir, 'status.json'),
+      JSON.stringify({ state: 'failed', notices: [], questions: [], keepInput: false })
+    );
+
+    const { dto, swept } = await afterTheFailedRerun(id);
+    expect(dto?.keepInput).toBe(true);
+    expect(dto?.notices).toEqual([TIRF_640]);
+    expect(swept).toEqual({ removed: 0, kept: 1 });
+    expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
+    expect(JSON.parse(await readFile(markerOf(id), 'utf8'))).toEqual({
+      version: 1,
+      reason: 'unmeasured_channel',
+      channels: ['TIRF 640'],
+      writtenAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+    });
+  });
+
+  it('a rerun the worker never got keeps the input', async () => {
+    const id = 'kr2';
+    await unmarkedRun(id);
+    const service = mod.EssaysService.getInstance();
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    http.post.mockRejectedValueOnce(
+      Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+    );
+    await expect(service.rerunJob('u1', id)).rejects.toThrow();
+    expect(existsSync(join(jobDir(id), 'status.json'))).toBe(false);
+
+    const { dto, swept } = await afterTheFailedRerun(id);
+    expect([dto?.keepInput, dto?.notices]).toEqual([true, [TIRF_640]]);
+    expect(swept).toEqual({ removed: 0, kept: 1 });
+    expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
+  });
+
+  it.each([
+    [
+      'the channels its role questions ask about, sorted',
+      {
+        state: 'failed',
+        notices: [{ code: 'layoutRefused', level: 'warn', params: { n: 2, channels: 'New, AD' } }],
+        questions: [
+          { q: 'Q1', target: 'New', params: { name: 'New' } },
+          { q: 'Q1', target: 'AD', params: { name: 'AD' } },
+          { q: 'Q2', target: 'main', params: {} },
+        ],
+      },
+      { reason: 'layout_question', channels: ['AD', 'New'] },
+    ],
+    [
+      'no channel for a well left for a question',
+      {
+        state: 'completed',
+        notices: [
+          {
+            code: 'wellsNotMeasured',
+            level: 'warn',
+            params: { reason: 'recordedTwice', n: 1, wells: 'D05' },
+          },
+        ],
+      },
+      { reason: 'layout_question', channels: [] },
+    ],
+    [
+      'each unmeasured channel once, before any question',
+      {
+        state: 'completed',
+        notices: [TIRF_640, { ...TIRF_640, params: { channel: '640 InSol', by: 'rule' } }, TIRF_640],
+        questions: [{ q: 'Q1', target: 'New', params: { name: 'New' } }],
+      },
+      { reason: 'unmeasured_channel', channels: ['TIRF 640', '640 InSol'] },
+    ],
+  ])('the marker it writes names %s, as the worker would', async (_what, status, expected) => {
+    const id = `kr-${_what.replace(/\W+/g, '-').slice(0, 30)}`;
+    await unmarkedRun(id, status);
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    http.post.mockResolvedValueOnce({ data: {} });
+    await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
+      ok: true,
+    });
+    expect(JSON.parse(await readFile(markerOf(id), 'utf8'))).toMatchObject({
+      version: 1,
+      ...expected,
+    });
+  });
+
+  it('writes no marker for a run that left nothing to keep, and keeps one that is there', async () => {
+    const clean = 'kr-clean';
+    await unmarkedRun(clean, { state: 'completed', notices: [] });
+    const marked = 'kr-marked';
+    const dir = await makeJob(marked, { results: true, marker: true });
+    await writeFile(
+      join(dir, 'status.json'),
+      JSON.stringify({ state: 'completed', notices: [], keepInput: true })
+    );
+    const before = await readFile(markerOf(marked), 'utf8');
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    http.post.mockResolvedValue({ data: {} });
+    for (const id of [clean, marked]) {
+      prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+      await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
+        ok: true,
+      });
+    }
+    expect(existsSync(markerOf(clean))).toBe(false);
+    expect(await readFile(markerOf(marked), 'utf8')).toBe(before);
+  });
+
+  it('refuses the rerun with nothing changed when the marker cannot be written', async () => {
+    const id = 'kr-full';
+    const dir = await unmarkedRun(id);
+    const status = await readFile(join(dir, 'status.json'), 'utf8');
+    prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    const fsp = (await import('fs')).promises;
+    const realWrite = fsp.writeFile.bind(fsp);
+    const write = vi
+      .spyOn(fsp, 'writeFile')
+      .mockImplementation(async (p, data, opts) => {
+        if (String(p).includes('KEEP_INPUT.json')) {
+          await realWrite(p, String(data).slice(0, 7), opts);
+          throw Object.assign(new Error('ENOSPC: no space left on device'), {
+            code: 'ENOSPC',
+          });
+        }
+        return realWrite(p, data, opts);
+      });
+    try {
+      await expect(
+        mod.EssaysService.getInstance().rerunJob('u1', id)
+      ).rejects.toThrow();
+    } finally {
+      write.mockRestore();
+    }
+    // The record that keeps the input is still there, and nothing was queued.
+    expect(await readFile(join(dir, 'status.json'), 'utf8')).toBe(status);
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+    expect(http.post).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, 'output', 'results.csv'))).toBe(true);
+    // Neither a marker nor a torn temp file is left behind.
+    const { readdir } = await import('fs/promises');
+    expect((await readdir(dir)).filter((n) => n.includes('KEEP'))).toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('ENOSPC'),
+      undefined,
+      'EssaysService'
+    );
+  });
+});

@@ -277,7 +277,10 @@ the sweep never deletes an input while that file exists: the raw files are the
 only copy of that channel. The run's `status.json` is a second guard: when it
 records an unmeasured channel, a channel without a role, open questions or a
 well left for a question, the input is kept too, so a marker the disk refused
-to write (a full disk) loses nothing. A later run of the same job that ends
+to write (a full disk) loses nothing. **Run again** removes that `status.json`,
+so it first writes the marker from it, and refuses to start when it cannot;
+a rerun that then fails before it reports anything still keeps the files. A
+later run of the same job that ends
 cleanly (no failed well, no unmeasured channel, no well left for a question)
 removes the marker and replaces that `status.json`, and the 30 days apply
 again. A rerun that crashes, or ends with failed wells and none of the above,
