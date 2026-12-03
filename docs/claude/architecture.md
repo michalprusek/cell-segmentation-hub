@@ -172,11 +172,14 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   owner kind the sweeper does not know is never acted on and never looked up
   as a user; like a list whose owner is alive, it is dropped after an hour
   with its files untouched. **Rollback hazard:** a build from before the
-  `essayJob` kind reads every kind other than `project` as a user, so it
-  would delete a live run's folder for a leftover `essayJob-*.json` whose row
-  still exists. Before rolling the backend back past it, remove
-  `<UPLOAD_DIR>/.pending-cleanup/essayJob-*.json` (or wait an hour after the
-  last failed essay delete).
+  `essayJob` kind reads every kind other than `project` as a user, finds no
+  user with the job's id, and deletes a live run's folder and result zip for a
+  leftover `essayJob-*.json` whose row still exists. Before rolling the
+  backend back past it, remove every
+  `<UPLOAD_DIR>/.pending-cleanup/essayJob-*.json`, or confirm none is there.
+  Waiting is not a substitute: this build discards such a list only at the
+  first sweep after its hour (sweeps run every 10 min), so one can outlive the
+  hour, and the older build sweeps at its own start-up.
 - **`AuthContext.deleteAccount` must not touch the global `loading` flag.**
   `ProtectedRoute` renders a spinner in place of the page while it is set, which
   unmounted Settings and took the dialog and its error message with it. Found
