@@ -218,6 +218,20 @@ export function isSegmentationStaleError(error: unknown): boolean {
 }
 
 /**
+ * An Automated Essays upload the server refused for carrying more files than
+ * one upload may (400 with `code: 'ESSAYS_TOO_MANY_FILES'`). Matched on the
+ * code, never on the message, so the page can say it in the user's language.
+ */
+export function isEssaysTooManyFilesError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const response = (error as { response?: { status?: number; data?: unknown } })
+    .response;
+  if (response?.status !== 400) return false;
+  const data = response.data as { code?: unknown } | null | undefined;
+  return data?.code === 'ESSAYS_TOO_MANY_FILES';
+}
+
+/**
  * Checks if an error is a cancellation error (request was aborted)
  * Handles both Axios CanceledError and AbortError
  */

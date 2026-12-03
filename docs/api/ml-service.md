@@ -366,6 +366,87 @@ the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).
 
+`/health`'s `queued` counts jobs **waiting**, not the one running; `/status`
+answers from memory, so a restarted worker says `{"state": "unknown"}` about a
+job it lost. The backend's watchdog relies on that: it fails a job idle for an
+hour only when `/status` answers and does not say `queued`, `waiting_gpu` or
+`running`. A `/status` that does not answer within 5 s is asked again once a
+minute, and the job is failed only after 10 minutes without any answer.
+
+**Tagged lines.** `evaluate.py` prints three kinds of line for the worker,
+each one JSON object ASCII-escaped with sorted keys (`json_line` in
+`module/mt_pipeline/notices.py`, the one Python copy of the notice codes):
+
+| Line                                                      | When                                                | Stored in `status.json`               |
+| --------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| `[readouts] {"readouts":[{"key","channel","main"}, …]}`   | once, before the first well; the main channel first | `readouts`                            |
+| `[notice] {"code","level","params"}`                      | one per notice, in print order                      | `notices` (written as each arrives)   |
+| `[question] {"q","target","params","options","blocking"}` | one per open question, only before exit 3           | `questions` (with the terminal state) |
+
+The worker matches `^\[notice\] (\{.*\})\s*$`, and the same pattern for
+`[readouts]` and `[question]`; a notice
+is checked against `notices.py`, a question must carry `q` and `params` (and a
+string `params.name` when there is one), and the readouts must be a list (the
+backend checks each item). A line that does not parse goes to the error tail
+as a `[warn]` and never stops the job, and none of these lines counts as
+progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
+replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
+`TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
+`noSolution`, `focusUncalibrated` and `unmeasured` before the first well,
+`wellsNotMeasured`, `saturated` and `noMicrotubules` after the last,
+`layoutRefused` on exit 3.
+
+**Exit 3: the folder needs answers.** A channel without a role stops
+`evaluate.py` before it writes anything or loads the model. The worker then
+sets `state: "failed"`, `error: null` and `questions` (the parsed `[question]`
+lines), and writes the marker below. Nothing failed and nothing was measured,
+so there is no error text; the card shows the `layoutRefused` notice instead.
+An exit 3 with no readable question keeps the output tail as `error`, so the
+card never says nothing at all.
+
+**`KEEP_INPUT.json`** sits beside `status.json` and the backend never deletes a
+job's `input/` while it exists. At the end of every run the worker decides it
+**before** the terminal `status.json` write, so the backend never reads a
+finished state before the marker is settled. The first row that matches
+decides:
+
+| Run ended with                                                                                            | Marker                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| any `unmeasured` notice                                                                                   | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                           |
+| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder  | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted |
+| a `wellsNotMeasured` notice of any `reason` (a well left unmeasured), no `unmeasured` notice, no question | written: `{"version":1,"reason":"unmeasured_well","channels":[],"writtenAt":"…Z"}`: no channel is named                          |
+| exit 0, no failed well, none of the above                                                                 | deleted                                                                                                                          |
+| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception      | left as it was: none of these proves the channels were measured                                                                  |
+
+`status.json` carries `keepInput` (whether the marker exists afterwards),
+`notices`, `readouts` and, after exit 3, `questions`. The backend does not read
+`keepInput`: it keeps the input while the marker exists **or** while
+`status.json` records an `unmeasured` or `layoutRefused` notice, a question, or
+a `wellsNotMeasured` notice of any reason (`statusKeepsInput` in
+`essaysService.ts`). That second guard
+covers a marker the worker could not write, which it only logs as a `WARN`; a
+`status.json` the backend cannot read or parse also keeps the input.
+
+**The backend's rerun writes the marker too.** A rerun removes `status.json`
+before it queues the job again, which would take that second guard with it,
+and a rerun that fails before it reports a reason of its own (the worker is
+unreachable or restarted, the GPU probe raises, `evaluate.py` dies at start-up)
+would leave the input to expire. So when the marker is missing and
+`status.json` records a reason, the backend first writes `KEEP_INPUT.json` from
+it, by the same rules as the table (the `unmeasured` channels; else, for
+questions or a `layoutRefused` notice, `layout_question` with the Q1 channels,
+sorted; else, for a `wellsNotMeasured` notice, `unmeasured_well` with no
+channel; a `status.json` it cannot parse becomes `layout_question` with no
+channel; a channel named by anything but a
+string or a number is left out, and the reason is written with what remains,
+`[]` if nothing does), atomically. When that write fails
+the rerun is refused and nothing changes. The end of the rerun then decides
+the marker by the table above.
+`POST /process` resets `notices`, `questions`, `readouts`, `planMismatch` to
+`[]`, `keepInput` to `false` and `failures` to `0` when it
+queues a job, because `status.json` is merged into, and a rerun would
+otherwise show the previous run's notices until it finished.
+
 ## Related
 
 - [ML service architecture](../architecture/ml-service.md)

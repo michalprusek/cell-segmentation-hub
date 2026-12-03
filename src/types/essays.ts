@@ -1,3 +1,46 @@
+/**
+ * Run notice codes and the upload file limit. Written out again in
+ * backend/src/types/essays.ts; scripts/verify-shared-types.cjs fails when the
+ * two copies differ, and backend/essays/module/tests/test_notice_parity.py
+ * compares the notice codes of both with the worker's list in
+ * mt_pipeline/notices.py.
+ */
+export const NOTICE_CODES = [
+  'unmeasured',
+  'noSolution',
+  'settingsDiffer',
+  'focusUncalibrated',
+  'saturated',
+  'noMicrotubules',
+  'sharpnessVaries',
+  'layoutRefused',
+  'mainChannel',
+  'incompleteWell',
+  'flatNotApplied',
+  'wellsNotMeasured',
+] as const;
+
+export type NoticeCode = (typeof NOTICE_CODES)[number];
+
+/** One thing a run wants the user to know, as the worker printed it. */
+export interface Notice {
+  code: NoticeCode;
+  level: 'warn' | 'info';
+  params: Record<string, string | number>;
+}
+
+/** Most .nd2 files one upload may carry. */
+export const ESSAYS_MAX_FILES = 1152;
+
+/** One channel a run measured into its own table. */
+export interface EssayReadout {
+  key: string;
+  /** The channel's name as recorded. */
+  channel: string;
+  /** Its table is results.csv. */
+  main: boolean;
+}
+
 /** A single Automated Essays run (batch microtubule assay of a .nd2 folder). */
 export interface EssayJob {
   id: string;
@@ -22,12 +65,30 @@ export interface EssayJob {
    * Whether the uploaded .nd2 files are still on the server, so the run can be
    * repeated without uploading them again.
    *
-   * Answered by the backend from the DISK, not derived from `status`: the input
-   * is only kept for a run that did not finish cleanly, and even then only for a
-   * retention window. A button driven by status alone would offer a re-run that
-   * fails the moment it is clicked.
+   * Answered by the backend from the DISK, not derived from `status`: inputs
+   * are kept 30 days after every run, and an operator can delete a directory.
+   * A button driven by status alone would offer a re-run that fails the moment
+   * it is clicked.
    */
   canRerun?: boolean;
+  /** The run's notices; empty while the run is in flight. */
+  notices: Notice[];
+  /**
+   * The input does not expire: the run left a recorded channel unmeasured,
+   * was refused for a channel without a role, or left a well unmeasured,
+   * whatever the reason. The backend reads it from KEEP_INPUT.json, or from
+   * status.json when that records any of these, in case the marker could not
+   * be written. Conservative: also true when the marker cannot be checked, or
+   * status.json cannot be read or parsed (any error but a missing file), so
+   * true does not prove a recorded reason. Always false while the run is in
+   * flight.
+   */
+  keepInput: boolean;
+  /**
+   * The channels the run measured, main first. Absent on a card from before
+   * runs measured every channel, empty unless the run completed.
+   */
+  readouts?: EssayReadout[];
 }
 
 /** Optional module options the user can tune before running. */

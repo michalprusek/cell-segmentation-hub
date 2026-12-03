@@ -16,26 +16,40 @@
  * clamps in a real browser but not in jsdom, so it has to be asserted directly —
  * jsdom does no layout, and a text assertion alone would pass on the bug).
  *
- * NOT tested here: upload/dropzone, download token flow, delete — unrelated to
- * the report.
+ * NOT tested here: upload/dropzone, download token flow — unrelated to the
+ * report. Delete is at the end: it asks first, and says what it cannot undo.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
 import type { EssayJob } from '@/types/essays';
 
-const { mockListEssayJobs } = vi.hoisted(() => ({
+const {
+  mockListEssayJobs,
+  mockUploadEssays,
+  mockToastError,
+  mockDeleteEssayJob,
+} = vi.hoisted(() => ({
   mockListEssayJobs: vi.fn(),
+  mockUploadEssays: vi.fn(),
+  mockToastError: vi.fn(),
+  mockDeleteEssayJob: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
   default: {
     listEssayJobs: mockListEssayJobs,
-    uploadEssays: vi.fn(),
-    deleteEssayJob: vi.fn(),
+    uploadEssays: mockUploadEssays,
+    deleteEssayJob: mockDeleteEssayJob,
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
   },
@@ -44,12 +58,48 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/components/DashboardHeader', () => ({
   default: () => <div data-testid="dashboard-header" />,
 }));
+// A button that stages three files, so the upload path can be driven.
 vi.mock('@/components/essays/EssaysDropzone', () => ({
-  default: () => <div data-testid="essays-dropzone" />,
+  default: ({ onFiles }: { onFiles: (files: File[]) => void }) => (
+    <button
+      data-testid="essays-dropzone"
+      onClick={() =>
+        onFiles([1, 2, 3].map(i => new File(['x'], `WellA0${i}.nd2`)))
+      }
+    />
+  ),
 }));
-vi.mock('@/contexts/useLanguage', () => ({
-  useLanguage: () => ({ t: (key: string) => key }),
+vi.mock('sonner', () => ({
+  toast: { error: mockToastError, info: vi.fn(), success: vi.fn() },
 }));
+// t() looks keys up in the real English file and fills {{x}} as the app
+// does; a key that is not there comes back unchanged, as in the app.
+const { lookup } = vi.hoisted(() => ({
+  lookup: { en: {} as Record<string, unknown> },
+}));
+vi.mock('@/contexts/useLanguage', async () => {
+  lookup.en = (await import('@/translations/en')).default as Record<
+    string,
+    unknown
+  >;
+  const t = (key: string, o?: Record<string, unknown>) => {
+    const v = key
+      .split('.')
+      .reduce<unknown>(
+        (node, part) =>
+          node && typeof node === 'object'
+            ? (node as Record<string, unknown>)[part]
+            : undefined,
+        lookup.en
+      );
+    if (typeof v !== 'string') return key;
+    return Object.entries(o ?? {}).reduce(
+      (s, [name, value]) => s.split(`{{${name}}}`).join(String(value)),
+      v
+    );
+  };
+  return { useLanguage: () => ({ t }) };
+});
 
 import AutomatedEssays from '../AutomatedEssays';
 
@@ -72,6 +122,8 @@ const job = (over: Partial<EssayJob> = {}): EssayJob => ({
   createdAt: '2026-08-10T13:49:31.176Z',
   updatedAt: '2026-08-11T10:15:32.089Z',
   completedAt: '2026-08-11T10:15:32.089Z',
+  notices: [],
+  keepInput: false,
   ...over,
 });
 
@@ -161,5 +213,286 @@ describe('AutomatedEssays run error', () => {
 
     expect(await screen.findByText('20260601_201313_389')).toBeInTheDocument();
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('AutomatedEssays upload refused for too many files', () => {
+  it('says so in the user language, not with the HTTP message', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: {
+            success: false,
+            code: 'ESSAYS_TOO_MANY_FILES',
+            details: { max: 1152 },
+          },
+        },
+      })
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    // The three staged files and the shared limit, in the page's language.
+    expect(mockToastError).toHaveBeenCalledWith(
+      '3 files selected, but at most 1152 can be uploaded at once. Upload the folder in parts.'
+    );
+  });
+});
+
+describe('AutomatedEssays run notices and stored error keys', () => {
+  it('shows the unmeasured channel of a completed run that has no error', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        notices: [
+          {
+            code: 'unmeasured',
+            level: 'warn',
+            params: { channel: 'TIRF 640', by: 'rule' },
+          },
+        ],
+      }),
+    ]);
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const li = await screen.findByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'unmeasured');
+    expect(li).toHaveTextContent(
+      'TIRF 640 was recorded but not measured. The raw files stay until you delete the run.'
+    );
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+
+  it('shows the unmeasured channel of a failed run next to its error', async () => {
+    // The run printed the notice, then died on a later well. Its input is
+    // kept because of that channel, so this card has to name it.
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: 'evaluate.py exited with code 1',
+        resultZipKey: null,
+        notices: [
+          {
+            code: 'unmeasured',
+            level: 'warn',
+            params: { channel: 'TIRF 640', by: 'rule' },
+          },
+        ],
+      }),
+    ]);
+    const el = await renderPage();
+    expect(el).toHaveTextContent('evaluate.py exited with code 1');
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'unmeasured');
+    expect(li).toHaveTextContent('TIRF 640 was recorded but not measured.');
+  });
+
+  it('translates an error stored as an i18n key', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: 'automatedEssays.error.emptyOutput',
+        resultZipKey: null,
+      }),
+    ]);
+    const el = await renderPage();
+    expect(el).toHaveTextContent(
+      'The run finished with nothing measured in results.csv, so nothing was packaged.'
+    );
+    expect(el.textContent).not.toContain('automatedEssays.error');
+  });
+});
+
+describe('AutomatedEssays measured channels on the card', () => {
+  const renderList = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+  it('lists the measured channels, main first', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        readouts: [
+          { key: 'TIRF_640', channel: 'TIRF 640', main: false },
+          { key: 'TIRF_488', channel: 'TIRF 488', main: true },
+        ],
+      }),
+    ]);
+    renderList();
+    const line = await screen.findByTestId('essay-job-readouts');
+    expect(line).toHaveTextContent(/TIRF 488 \+ TIRF 640/);
+    // On the card's one line of facts, right after the file count.
+    expect(line.parentElement).toHaveTextContent(
+      /180 file\(s\) · TIRF 488 \+ TIRF 640 · 182333 microtubules/
+    );
+  });
+
+  it('renders an old card without readouts', async () => {
+    const old: Partial<EssayJob> = job();
+    delete old.readouts;
+    mockListEssayJobs.mockResolvedValue([old]);
+    renderList();
+    const facts = await screen.findByText(/180 file\(s\)/);
+    expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
+    expect(facts.textContent).not.toContain('+');
+  });
+
+  it('says nothing about channels when the list is empty', async () => {
+    mockListEssayJobs.mockResolvedValue([job({ readouts: [] })]);
+    renderList();
+    await screen.findByText(/180 file\(s\)/);
+    expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
+  });
+
+  it('shows why a run refused for open questions measured nothing, without an error', async () => {
+    // The worker stops before the model loads; the backend keeps error null,
+    // so the notice is the whole explanation on the card. This is the whole
+    // job as the backend sends it for such a run: one notice, the refusal,
+    // although the run's keep marker names the same channel.
+    mockListEssayJobs.mockResolvedValue([
+      job({
+        status: 'failed',
+        error: null,
+        resultZipKey: null,
+        mtCount: 0,
+        canRerun: true,
+        keepInput: true,
+        readouts: [],
+        notices: [
+          {
+            code: 'layoutRefused',
+            level: 'warn',
+            params: { n: 1, channels: 'New' },
+          },
+        ],
+      }),
+    ]);
+    renderList();
+    const li = await screen.findByTestId('essay-job-notice');
+    expect(li).toHaveAttribute('data-code', 'layoutRefused');
+    expect(li).toHaveTextContent(
+      'Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept.'
+    );
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('AutomatedEssays delete', () => {
+  it('offers no delete on a run the worker still holds', async () => {
+    // Deleting it removed the folder and the row while the worker went on
+    // writing status.json, overlays and KEEP_INPUT.json into a folder it
+    // created again, which no row owned and nothing ever removed.
+    mockListEssayJobs.mockResolvedValue([
+      job({ id: 'q', status: 'queued', completedAt: null, resultZipKey: null }),
+      job({
+        id: 'r',
+        status: 'running',
+        completedAt: null,
+        resultZipKey: null,
+      }),
+      job({ id: 'c' }),
+    ]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await screen.findAllByText('20260601_201313_389');
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+  });
+});
+
+describe('AutomatedEssays delete asks first', () => {
+  const renderList = async (jobs: EssayJob[]) => {
+    mockListEssayJobs.mockResolvedValue(jobs);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    return screen.findByRole('button', { name: 'Delete' });
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a cancelled confirmation sends no DELETE', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await renderList([job()]));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(mockDeleteEssayJob).not.toHaveBeenCalled();
+  });
+
+  it('a confirmed one deletes that run', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mockDeleteEssayJob.mockResolvedValue(undefined);
+    fireEvent.click(await renderList([job({ id: 'job-7' })]));
+    await waitFor(() =>
+      expect(mockDeleteEssayJob).toHaveBeenCalledWith('job-7')
+    );
+  });
+
+  it('a delete the server could not finish is told in the page language', async () => {
+    // A file that would not go keeps the run, and the server answers 500.
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mockDeleteEssayJob.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 500'), {
+        isAxiosError: true,
+        response: { status: 500, data: { code: 'INTERNAL_ERROR' } },
+      })
+    );
+    fireEvent.click(await renderList([job({ id: 'job-8' })]));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    expect(mockToastError).toHaveBeenCalledWith('Could not delete the run');
+  });
+
+  it.each([
+    [{ keepInput: true, resultZipKey: 'essays-results/job-1.zip' }, true, true],
+    [{ keepInput: true, resultZipKey: null }, true, false],
+    [
+      { keepInput: false, resultZipKey: 'essays-results/job-1.zip' },
+      false,
+      true,
+    ],
+    [{ keepInput: false, resultZipKey: null }, false, false],
+  ])('names what is lost: %o', async (over, kept, zip) => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await renderList([job(over)]));
+    const text = String(confirm.mock.calls[0][0]);
+    expect(text).toContain('cannot be undone');
+    expect(text.includes('only copy')).toBe(kept);
+    expect(text.includes('result zip')).toBe(zip);
   });
 });

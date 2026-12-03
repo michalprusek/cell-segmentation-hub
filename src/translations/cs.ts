@@ -2283,15 +2283,21 @@ export default {
       },
       results: 'Co dostanete zpět',
       resultsList: {
-        csv: 'results.csv — jeden řádek na mikrotubulus s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame)',
+        csv: 'results.csv — jeden řádek na mikrotubulus hlavního kanálu s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame). Sloupce 34–36 uvádějí kanál, ze kterého se četla intenzita, jeho kanál roztoku a soubor tohoto kanálu',
         failures:
           'failures.csv — každá jamka či pozice, kterou nešlo zpracovat, a proč. Zapisuje se vždy, i když je prázdný',
         focus:
           'focus_qc.csv — jeden řádek na pozici se skóre rozostření pro segmentovaný a měřený kanál. Stejný verdikt nese i results.csv u každého vlákna',
         overlays:
-          'Dva překryvné obrázky na pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu, druhý měřený pás proti signálu',
+          'Překryvné obrázky pro každou pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu a pro každý měřený kanál jeden kontroluje měřený pás proti signálu',
         annotations:
           'Soubor JSON pro každou pozici s vytrasovanými osami vláken a jejich délkami',
+        perChannel:
+          'results_<KEY>.csv — další tabulka pro každý další měřený kanál, např. results_TIRF_640.csv pro TIRF 640, se stejnými řádky ve stejném pořadí jako results.csv. Každý kanál se čte podél týchž vytrasovaných vláken a bere kanál roztoku své vlastní vlnové délky; jeho skóre rozostření jsou ve focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — jeden řádek na každé nahrání jamky: její soubory, pozice a snímky, kanál, který jí chybí, a proč se neměřila, pokud se neměřila',
+        runSettings:
+          'run_settings.json — co o běhu rozhodlo: role každého kanálu a kdo ji určil, která tabulka obsahuje který kanál, a všechna upozornění zobrazená na kartě',
       },
       focusNote:
         'Příznak rozostření je pouze informativní — nic se nezahazuje.',
@@ -2299,10 +2305,14 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a fluorescenční kanál se čte jen podél těchto tras. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi třemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Kanál, jehož roli to neurčí (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), zastaví běh dřív, než se cokoli změří: karta ho jmenuje a nahrané soubory zůstanou. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+      mainChannelNote:
+        'Je-li fluorescenčních kanálů víc, results.csv obsahuje ten s nejnižší vlnovou délkou.',
+      mainChannelNoteText:
+        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál s nejnižší vlnovou délkou (TIRF 488 před TIRF 640) a karta běhu uvádí, který to je. Kanál bez kanálu roztoku své vlnové délky má sloupec roztoku prázdný, nikdy hodnotu jiné vlnové délky, a karta to také uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
-        'Vstupní soubory se smažou, jakmile běh čistě doběhne, a při potížích se drží týden — což je právě ten běh, který budete chtít zopakovat. Výsledek zůstává, dokud úlohu nesmažete.',
+        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete.',
     },
 
     // Segmenter
@@ -3166,7 +3176,7 @@ export default {
   automatedEssays: {
     rerun: 'Spustit znovu',
     rerunHint:
-      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat.',
+      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud není změřený některý nahraný kanál nebo některá jamka, nebo některý kanál nemá roli.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
     rerunConfirm:
@@ -3200,10 +3210,53 @@ export default {
       'Společné GPU bylo po celou dobu čekání obsazené, takže běh proběhl na CPU a trval déle. Nic není rozbité, není třeba to hlásit.',
     download: 'Stáhnout',
     delete: 'Smazat',
+    deleteConfirm: 'Smazat tento běh i jeho nahraná data? Nejde to vrátit.',
+    deleteConfirmKept:
+      'Běh nezměřil některý nahraný kanál nebo jamku a tato data jsou jejich jediná kopie.',
+    deleteConfirmZip:
+      'Smaže se i archiv s výsledky; pokud ho chcete zachovat, nejdřív si ho stáhněte.',
     deleteFailed: 'Úlohu se nepodařilo smazat',
     noNd2Found: 'V dané složce nebyly nalezeny žádné záznamy .nd2',
     someIgnored:
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
+    tooManyFiles:
+      'Vybráno {{count}} souborů, ale najednou lze nahrát nejvýše {{max}}. Nahrajte složku po částech.',
+    notice: {
+      unmeasured:
+        'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
+      noSolution:
+        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný.',
+      focusUncalibrated:
+        '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
+      saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
+      noMicrotubules: 'Jamky bez mikrotubulů ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Kanály bez role ({{count}}): {{channels}}. Než se složka dá změřit, musí roli dostat. Nic se neměřilo, surová data zůstávají.',
+      mainChannel:
+        'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
+      wellsNotMeasured:
+        'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
+    },
+    noticeRule: {
+      lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
+      answer: 'vaše volba',
+      memory: 'zapamatováno z dřívější složky',
+    },
+    wellReason: {
+      recordedTwice: 'nahráno dvakrát a nikdo nevybral, který záznam platí',
+      missingPart: 'chybí {{channels}}, které ostatní jamky mají',
+      filesDoNotFit: 'soubory nejdou složit do jednoho záznamu',
+      untimed:
+        'nahráno vícekrát a soubory nejdou spárovat podle času pořízení (použitelný čas chybí v {{files}})',
+      framesDiffer: 'měřené kanály mají různý počet snímků',
+      unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
+      segmentationFailed: 'segmentace selhala na všech pozicích',
+      other: 'z jiného důvodu',
+    },
+    error: {
+      emptyOutput:
+        'Běh skončil, aniž by v results.csv bylo cokoli změřeno, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
+    },
     status: {
       queued: 'Ve frontě',
       running: 'Zpracovává se',

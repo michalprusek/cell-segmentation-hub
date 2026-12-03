@@ -2326,25 +2326,35 @@ export default {
       },
       results: 'Ce que vous recevez',
       resultsList: {
-        csv: 'results.csv — une ligne par microtubule, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame)',
+        csv: 'results.csv — une ligne par microtubule du canal principal, avec sa longueur, l’intensité le long de celui-ci et son fond. Si le canal de fluorescence est une courte série temporelle, chaque microtubule a une ligne par image (colonne tirf_frame). Les colonnes 34 à 36 indiquent le canal sur lequel les intensités ont été lues, son canal de solution et le fichier de celui-ci',
         failures:
           'failures.csv — chaque puits ou position qui n’a pas pu être produit, et pourquoi. Il est toujours écrit, même vide',
         focus:
           'focus_qc.csv — une ligne par position, avec un score de flou pour le canal segmenté et pour le canal mesuré. results.csv porte le même verdict pour chaque filament',
         overlays:
-          'Deux images superposées par position : l’une vérifie la segmentation par rapport à son propre signal d’entrée, l’autre la bande mesurée par rapport au signal',
+          'Images superposées par position : l’une vérifie la segmentation par rapport à son propre signal d’entrée et, pour chaque canal mesuré, une autre vérifie la bande mesurée par rapport au signal',
         annotations:
           'Un fichier JSON par position, avec les lignes médianes tracées et leurs longueurs',
+        perChannel:
+          'results_<KEY>.csv — une table de plus pour chaque canal mesuré supplémentaire, par exemple results_TIRF_640.csv pour TIRF 640, avec les mêmes lignes dans le même ordre que results.csv. Chaque canal est lu le long des mêmes filaments tracés et prend le canal de solution de sa propre longueur d’onde ; ses scores de flou sont dans focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — une ligne par enregistrement de chaque puits : ses fichiers, positions et images, un canal qui lui manque et, s’il n’a pas été mesuré, pourquoi',
+        runSettings:
+          'run_settings.json — ce qui a décidé l’exécution : le rôle de chaque canal et qui l’a fixé, quelle table contient quel canal, et chaque avis affiché sur la carte',
       },
       focusNote: 'L’indicateur de flou est consultatif — rien n’est écarté.',
       focusNoteText:
         'Il mesure quelle part de l’image est occupée par de la structure se détachant nettement du bruit : un champ densément couvert peut donc passer même flou. Il penche du côté de la conservation des données, jamais de leur rejet. Ses seuils ont été ajustés sur une seule acquisition ; une autre exposition ou une autre caméra est donc signalée out_of_calibration dans la colonne reason — c’est une remarque sur le seuil, pas sur votre image.',
       channelNote: 'L’IRM est segmentée, la fluorescence est mesurée.',
       channelNoteText:
-        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et le canal de fluorescence n’est lu que le long de ces tracés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant les trois canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Un canal dont le rôle n’est pas ainsi établi (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM) arrête l’exécution avant toute mesure : la carte le nomme et les fichiers importés sont conservés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+      mainChannelNote:
+        'Avec plusieurs canaux de fluorescence, results.csv contient la plus courte longueur d’onde.',
+      mainChannelNoteText:
+        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient celui de plus courte longueur d’onde (TIRF 488 avant TIRF 640), et la carte de l’exécution indique lequel. Un canal sans canal de solution de sa longueur d’onde a une colonne de solution vide plutôt que la valeur d’une autre longueur d’onde, et la carte le signale aussi.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
-        'Les fichiers d’entrée sont supprimés dès qu’une exécution se termine proprement, et conservés une semaine dans le cas contraire — c’est précisément l’exécution que vous voudrez peut-être refaire. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
+        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits, quelle qu’en soit la raison. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
     },
 
     // Segmenter
@@ -3219,7 +3229,7 @@ export default {
   automatedEssays: {
     rerun: 'Relancer',
     rerunHint:
-      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire.',
+      'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré ou un puits n’a pas été mesuré, ou qu’un canal n’a pas de rôle.',
     rerunStarted: "Le traitement a été remis en file d'attente.",
     rerunFailed: 'Impossible de relancer le traitement.',
     rerunConfirm:
@@ -3254,10 +3264,57 @@ export default {
       "Le GPU partagé est resté occupé pendant toute l'attente ; cette exécution s'est donc déroulée sur le CPU et a pris plus de temps. Rien d'anormal, inutile de le signaler.",
     download: 'Télécharger',
     delete: 'Supprimer',
+    deleteConfirm:
+      'Supprimer ce traitement et ses fichiers téléversés ? Cette action est irréversible.',
+    deleteConfirmKept:
+      'Le traitement a laissé un canal enregistré ou un puits non mesuré, et ces fichiers en sont la seule copie.',
+    deleteConfirmZip:
+      'Le ZIP des résultats est aussi supprimé ; téléchargez-le d’abord si vous voulez le conserver.',
     deleteFailed: 'Impossible de supprimer l’exécution',
     noNd2Found: 'Aucun enregistrement .nd2 trouvé dans ce dossier',
     someIgnored:
       'Utilisation de {{kept}} fichiers sur {{total}} (seul .nd2 est traité)',
+    tooManyFiles:
+      '{{count}} fichiers sélectionnés, mais {{max}} au maximum peuvent être téléversés en une fois. Téléversez le dossier en plusieurs parties.',
+    notice: {
+      unmeasured:
+        '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+      noSolution:
+        'Aucun canal de solution pour {{channel}} : la colonne de solution est vide.',
+      focusUncalibrated:
+        '{{channel}} : le contrôle de la mise au point n’est pas calibré pour ce canal, scores uniquement.',
+      saturated:
+        '{{channel}} : {{p}} % des pixels sous les microtubules sont saturés.',
+      noMicrotubules: 'Puits sans microtubules ({{count}}) : {{wells}}.',
+      layoutRefused:
+        'Canaux sans rôle ({{count}}) : {{channels}}. Il leur en faut un avant que ce dossier puisse être mesuré. Rien n’a été mesuré ; les fichiers bruts sont conservés.',
+      mainChannel:
+        'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
+      wellsNotMeasured:
+        'Non mesuré, {{reason}} : {{wells}}. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+    },
+    noticeRule: {
+      lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
+      answer: 'votre choix',
+      memory: 'repris d’un dossier précédent',
+    },
+    wellReason: {
+      recordedTwice:
+        'enregistré deux fois et personne n’a choisi quel enregistrement compte',
+      missingPart: 'sans {{channels}}, que les autres puits ont',
+      filesDoNotFit: 'les fichiers ne forment pas un seul enregistrement',
+      untimed:
+        'enregistré plus d’une fois, et les fichiers ne peuvent pas être appariés par heure d’acquisition (aucune heure utilisable dans {{files}})',
+      framesDiffer: 'les canaux mesurés n’ont pas le même nombre d’images',
+      unreadable:
+        'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',
+      segmentationFailed: 'la segmentation a échoué à chaque position',
+      other: 'pour une autre raison',
+    },
+    error: {
+      emptyOutput:
+        'Le traitement s’est terminé sans aucune mesure dans results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
+    },
     status: {
       queued: 'En file d’attente',
       running: 'Traitement',

@@ -108,8 +108,11 @@ vi.mock('../../../services/exportService', () => ({
 vi.mock('../../../middleware/upload', () => ({
   uploadEssaysFiles: (_req: Request, _res: Response, next: NextFunction) =>
     next(),
-  handleUploadError: (_req: Request, _res: Response, next: NextFunction) =>
-    next(),
+  handleEssaysUploadError: (
+    _req: Request,
+    _res: Response,
+    next: NextFunction
+  ) => next(),
 }));
 
 import { essaysRoutes } from '../essaysRoutes';

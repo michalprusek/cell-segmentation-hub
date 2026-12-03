@@ -2318,25 +2318,35 @@ export default {
       },
       results: 'Qué recibe',
       resultsList: {
-        csv: 'results.csv: una fila por microtúbulo, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame)',
+        csv: 'results.csv: una fila por microtúbulo del canal principal, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame). Las columnas 34–36 indican el canal del que se leyeron las intensidades, su canal de solución y el archivo de este',
         failures:
           'failures.csv: cada pocillo o posición que no pudo producirse, y por qué. Se escribe siempre, aunque esté vacío',
         focus:
           'focus_qc.csv: una fila por posición con una puntuación de desenfoque para el canal segmentado y el medido. results.csv lleva el mismo veredicto por filamento',
         overlays:
-          'Dos imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada, la otra la banda medida frente a la señal',
+          'Imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada y, por cada canal medido, otra comprueba la banda medida frente a la señal',
         annotations:
           'Un archivo JSON por posición con las líneas centrales trazadas y sus longitudes',
+        perChannel:
+          'results_<KEY>.csv: una tabla más por cada canal medido adicional, por ejemplo results_TIRF_640.csv para TIRF 640, con las mismas filas en el mismo orden que results.csv. Cada canal se lee a lo largo de los mismos filamentos trazados y toma el canal de solución de su propia longitud de onda; sus puntuaciones de desenfoque están en focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv: una fila por cada grabación de un pocillo: sus archivos, posiciones y fotogramas, un canal que le falta y, si no se midió, por qué',
+        runSettings:
+          'run_settings.json: lo que decidió la ejecución: el papel de cada canal y quién lo fijó, qué tabla contiene qué canal y todos los avisos mostrados en la tarjeta',
       },
       focusNote: 'La marca de desenfoque es orientativa: no se descarta nada.',
       focusNoteText:
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y el canal de fluorescencia solo se lee a lo largo de esos trazos. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con los tres canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Un canal cuyo papel no queda claro así (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM) detiene la ejecución antes de medir nada: la tarjeta lo nombra y los archivos subidos se conservan. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+      mainChannelNote:
+        'Con varios canales de fluorescencia, results.csv contiene la longitud de onda más baja.',
+      mainChannelNoteText:
+        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el de longitud de onda más baja (TIRF 488 antes que TIRF 640), y la tarjeta de la ejecución indica cuál es. Un canal sin canal de solución de su longitud de onda deja vacía la columna de solución en lugar de tomar el valor de otra longitud de onda, y la tarjeta también lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
-        'Los archivos de entrada se borran cuando una ejecución termina limpiamente, y se conservan una semana si no fue así, que es justo la ejecución que quizá quiera repetir. El resultado permanece hasta que borre el trabajo.',
+        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo.',
     },
 
     // Segmenter
@@ -3207,7 +3217,7 @@ export default {
   automatedEssays: {
     rerun: 'Ejecutar de nuevo',
     rerunHint:
-      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos.',
+      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado o un pocillo sin medir, o un canal sin rol.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
     rerunConfirm:
@@ -3241,9 +3251,55 @@ export default {
       'La GPU compartida estuvo ocupada durante toda la espera, así que se ejecutó en la CPU y tardó más. No hay ningún problema, no es necesario informarlo.',
     download: 'Descargar',
     delete: 'Eliminar',
+    deleteConfirm:
+      '¿Eliminar esta ejecución y sus archivos subidos? No se puede deshacer.',
+    deleteConfirmKept:
+      'La ejecución dejó sin medir un canal grabado o un pocillo, y estos archivos son su única copia.',
+    deleteConfirmZip:
+      'También se elimina el ZIP de resultados; descárgalo antes si quieres conservarlo.',
     deleteFailed: 'No se pudo eliminar la ejecución',
     noNd2Found: 'No se encontraron grabaciones .nd2 en esa carpeta',
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
+    tooManyFiles:
+      '{{count}} archivos seleccionados, pero se pueden subir como máximo {{max}} a la vez. Sube la carpeta por partes.',
+    notice: {
+      unmeasured:
+        '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      noSolution:
+        'No hay canal de solución para {{channel}}: la columna de solución está vacía.',
+      focusUncalibrated:
+        '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
+      saturated:
+        '{{channel}}: el {{p}} % de los píxeles bajo los microtúbulos está saturado.',
+      noMicrotubules: 'Pocillos sin microtúbulos ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Canales sin rol ({{count}}): {{channels}}. Necesitan uno antes de poder medir esta carpeta. No se midió nada; los archivos sin procesar se conservan.',
+      mainChannel:
+        'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
+      wellsNotMeasured:
+        'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+    },
+    noticeRule: {
+      lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
+      answer: 'tu elección',
+      memory: 'recordado de una carpeta anterior',
+    },
+    wellReason: {
+      recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
+      missingPart: 'sin {{channels}}, que tienen los demás pocillos',
+      filesDoNotFit: 'los archivos no forman una sola grabación',
+      untimed:
+        'grabado más de una vez, y los archivos no se pueden emparejar por hora de adquisición (sin hora utilizable en {{files}})',
+      framesDiffer: 'los canales medidos tienen distinto número de fotogramas',
+      unreadable:
+        'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
+      segmentationFailed: 'la segmentación falló en todas las posiciones',
+      other: 'por otro motivo',
+    },
+    error: {
+      emptyOutput:
+        'La ejecución terminó sin nada medido en results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
+    },
     status: {
       queued: 'En cola',
       running: 'Procesando',

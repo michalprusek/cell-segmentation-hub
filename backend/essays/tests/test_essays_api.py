@@ -210,13 +210,33 @@ def test_device_line_matches_the_modules_real_output():
     # ...nor the channel-roles line added alongside the IRM segmentation fix.
     # Three [info] lines now share this stream; only one carries the device, and
     # a device parsed out of the wrong one would put a false value in the UI.
-    # Literal copied from a real run.
-    channels = ("[info] segmenting channel ~'irm', measuring intensity on "
-                "channel ~'tirf', solution channel ~'insol,in sol,solution'")
+    # The line as evaluate.py prints it since the roles come from the layout.
+    channels = ("[info] segmenting channel 'IRM', measuring intensity on "
+                "channel 'TIRF 488', solution channel '488 InSol'")
     assert not essays_api._DEVICE_LINE.search(channels)
     assert not essays_api._INFO_TOTAL.search(channels)
     assert not essays_api._OK_LINE.search(channels)
     assert not essays_api._DIAG_LINE.search(channels)
+
+
+def test_readouts_and_question_lines_match_evaluate_output():
+    """Both lines as the module's own encoder writes them: ASCII, one JSON object."""
+    import json
+
+    jl = essays_api._NOTICES.json_line
+    line = jl("readouts", {"readouts": [{"key": "TIRF_488", "channel": "TIRF 488 µ", "main": True}]})
+    assert line.isascii()
+    assert json.loads(essays_api._READOUTS_LINE.match(line).group(1))["readouts"][0]["channel"] == "TIRF 488 µ"
+    q = {"q": "Q1", "target": "New", "params": {"name": "New", "reason": "unknown"},
+         "options": ["trace", "measure", "solution", "skip"], "blocking": True}
+    question = jl("question", q)
+    assert json.loads(essays_api._QUESTION_LINE.match(question).group(1))["target"] == "New"
+    # Anchored at the start: a line that only mentions the tag is not one. search(), because
+    # match() starts at position 0 whether or not the pattern is anchored.
+    for pattern, tagged in ((essays_api._READOUTS_LINE, line), (essays_api._QUESTION_LINE, question)):
+        assert pattern.search(tagged) and not pattern.search("[warn] " + tagged)
+        # The worker echoes such a line to the output; it is neither data nor unreadable data.
+        assert essays_api._tagged("[warn] " + tagged) is None
 
 
 @pytest.mark.parametrize("line,n_fail", [
