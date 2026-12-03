@@ -938,6 +938,29 @@ def track_kinematics(
     also skip rows (KymoButler splits a track only at a gap of more than twice its
     minimum size), which is why the SNR is read along the densified path.
 
+    Measured shift, new minus old SNR per trajectory, on the trajectories the
+    0.05 column/frame cut-off kept, on 30 kymographs of the denisa_test clone
+    (source container 0361453f, 10 MTs x 3 channels, 300 rows, 2026-12-03) and
+    the two TIRF dumps of 2026-06-13 (621 rows); n trajectories, then the
+    median, p5 and p95 of the shift. A trajectory whose sub-pixel peak sits
+    exactly on its integer column and whose detector skipped no row is
+    unchanged; 70 of the 200 were, exactly.
+
+    ==========  =========  ===  ======  =======  ======
+    channel     weights      n  median  p5       p95
+    ==========  =========  ===  ======  =======  ======
+    488 nm      stock        6  +0.030  -0.419   +0.189
+    488 nm      finetuned   67  +0.000  -0.420   +0.486
+    640 nm      stock        5  +0.333  +0.020   +0.821
+    640 nm      finetuned   42  +0.022  -0.869   +1.516
+    IRM         stock        1  +0.000  +0.000   +0.000
+    IRM         finetuned   37  +0.000  -0.594   +0.000
+    TIRF 488    stock        6  +0.029  -0.121   +0.821
+    TIRF 488    finetuned   30  +0.000  -0.327   +0.775
+    TIRF 640    stock        0  (all 16 detected are below the cut-off)
+    TIRF 640    finetuned    6  +0.000  -10.066  +0.000
+    ==========  =========  ===  ======  =======  ======
+
     Raises ``ValueError`` for a trajectory :func:`densify_track_points` refuses.
     """
     if not point_lists:

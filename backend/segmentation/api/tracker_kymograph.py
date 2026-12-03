@@ -1371,11 +1371,13 @@ class KymographResponse(BaseModel):
 
 # Upper bound on the items of ONE batch.
 #
-# The export caps a container at 60 microtubules
-# (``MAX_MT_PER_CONTAINER`` in ``mtKymographExporter.ts``) and sends one batch
-# per (container, channel), so 64 covers that with headroom. The decode side
-# does NOT scale with items (that is the point of the endpoint); only the
-# response does.
+# The MT export (``KYMOGRAPH_BATCH_MAX_ITEMS`` in ``mtKymographExporter.ts``)
+# and the kymograph thumbnail job (``KYMO_PREVIEW_BATCH_ITEMS`` in
+# ``kymographPreviewService.ts``) send chunks of at most 60 items, one channel
+# at a time, for up to 300 tracked microtubules per container
+# (``MAX_TRACKED_MT_PER_CONTAINER``), so a tracked channel takes ceil(N/60)
+# batches and 64 still covers one chunk. The decode side does NOT scale with
+# items (that is the point of the endpoint); only the response does.
 _BATCH_MAX_ITEMS = 64
 
 # Upper bound on the OUTPUT of one batch, as summed kymograph pixels
