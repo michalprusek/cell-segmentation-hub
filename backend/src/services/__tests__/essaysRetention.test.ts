@@ -112,21 +112,33 @@ const done = (id: string, finished: string | Date): SweepRow => ({
   completedAt: new Date(finished),
 });
 
-// A findMany that honours where.status, orderBy id, cursor, skip and take, so
-// paging is exercised rather than assumed.
+// A findMany that honours where.status, where.id.gt, orderBy id, cursor,
+// skip and take, so paging is exercised rather than assumed. A cursor is
+// answered as Prisma 5.22 answers it on Postgres, measured on a scratch
+// database: `WHERE <where> AND id >= (SELECT id FROM essay_jobs WHERE id =
+// <cursor>) ORDER BY id LIMIT <take> OFFSET <skip>`. A cursor row that was
+// deleted makes the subquery NULL, so no row at all.
 function pageOf(args: {
-  where?: { status?: { in?: string[] } };
+  where?: { status?: { in?: string[] }; id?: { gt?: string } };
   take?: number;
   skip?: number;
   cursor?: { id: string };
 }): SweepRow[] {
   const allowed = args.where?.status?.in;
+  const after = args.where?.id?.gt;
+  const cursor = args.cursor?.id;
+  if (cursor !== undefined && !rows.some((r) => r.id === cursor)) {
+    return [];
+  }
   const sorted = rows
-    .filter((r) => !allowed || allowed.includes(r.status))
+    .filter(
+      (r) =>
+        (!allowed || allowed.includes(r.status)) &&
+        (after === undefined || r.id > after) &&
+        (cursor === undefined || r.id >= cursor)
+    )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const start = args.cursor
-    ? sorted.findIndex((r) => r.id === args.cursor!.id) + (args.skip ?? 0)
-    : 0;
+  const start = args.skip ?? 0;
   return sorted.slice(start, start + (args.take ?? sorted.length));
 }
 
@@ -488,6 +500,9 @@ describe('sweepExpiredInputs', () => {
     ).toEqual([]);
   });
 
+  // The 200th id of the 450 below, the last row of the first page.
+  const LAST_OF_PAGE = 'p199';
+
   it('pages past the first 200 rows', async () => {
     // 450 ids in a shuffled order, so "sorted by id" is not "as inserted".
     const ids = Array.from(
@@ -506,15 +521,50 @@ describe('sweepExpiredInputs', () => {
       take: 200,
       orderBy: { id: 'asc' },
     });
-    expect(prisma.essayJob.findMany.mock.calls[0][0]).not.toHaveProperty(
-      'cursor'
+    expect(prisma.essayJob.findMany.mock.calls[0][0].where).not.toHaveProperty(
+      'id'
     );
     expect(prisma.essayJob.findMany.mock.calls[1][0]).toMatchObject({
       take: 200,
-      skip: 1,
-      cursor: { id: sortedIds[199] },
+      where: { id: { gt: sortedIds[199] } },
     });
+    for (const call of prisma.essayJob.findMany.mock.calls) {
+      expect(call[0]).not.toHaveProperty('cursor');
+      expect(call[0]).not.toHaveProperty('skip');
+    }
   });
+
+  it.each([
+    ['deleted', () => rows.splice(rows.findIndex((r) => r.id === LAST_OF_PAGE), 1)],
+    [
+      'queued again by a rerun',
+      () => {
+        rows.find((r) => r.id === LAST_OF_PAGE)!.status = 'queued';
+      },
+    ],
+  ])(
+    'the last row of a page %s before the next page is read ends nothing',
+    async (_what, change) => {
+      // The next page used to start at that row as a Prisma cursor. A
+      // deleted one gave an empty page, which ended the sweep; one no longer
+      // finished made `skip: 1` pass over the row after it.
+      const ids = Array.from({ length: 450 }, (_, i) => `p${String(i).padStart(3, '0')}`);
+      for (const id of ids) {
+        await mkdir(inputOf(id), { recursive: true });
+      }
+      rows = ids.map((id) => done(id, '2026-01-01'));
+      prisma.essayJob.findMany.mockImplementation(async (a) => {
+        if (prisma.essayJob.findMany.mock.calls.length === 2) {
+          change();
+        }
+        return pageOf(a);
+      });
+      await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+      const left = ids.filter((id) => id !== LAST_OF_PAGE && existsSync(inputOf(id)));
+      expect(left).toEqual([]);
+      expect(prisma.essayJob.findMany).toHaveBeenCalledTimes(3);
+    }
+  );
 
   it('leaves a row that changed after listing (a rerun started)', async () => {
     await makeJob('c1', {});
@@ -1198,13 +1248,13 @@ describe('the sweep and reruns never act on one input together', () => {
   }
   let table: Row[] = [];
   type Where = {
-    id?: string;
+    id?: string | { gt: string };
     userId?: string;
     status?: string | { in: string[] };
     updatedAt?: Date;
   };
   const matches = (r: Row, w: Where) =>
-    (w.id === undefined || r.id === w.id) &&
+    (w.id === undefined || (typeof w.id === 'string' ? r.id === w.id : r.id > w.id.gt)) &&
     (w.userId === undefined || r.userId === w.userId) &&
     (w.status === undefined ||
       (typeof w.status === 'string' ? r.status === w.status : w.status.in.includes(r.status))) &&
@@ -1225,11 +1275,10 @@ describe('the sweep and reruns never act on one input together', () => {
 
   beforeEach(() => {
     table = [];
-    prisma.essayJob.findMany.mockImplementation(async (a: { where: Where; take?: number; skip?: number; cursor?: { id: string } }) => {
+    prisma.essayJob.findMany.mockImplementation(async (a: { where: Where; take?: number }) => {
       await later();
       const sorted = table.filter((r) => matches(r, a.where)).sort((x, y) => (x.id < y.id ? -1 : 1));
-      const start = a.cursor ? sorted.findIndex((r) => r.id === a.cursor!.id) + (a.skip ?? 0) : 0;
-      return sorted.slice(start, start + (a.take ?? sorted.length)).map((r) => ({ ...r }));
+      return sorted.slice(0, a.take ?? sorted.length).map((r) => ({ ...r }));
     });
     prisma.essayJob.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
       await later();

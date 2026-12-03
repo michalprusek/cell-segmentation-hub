@@ -416,7 +416,9 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   `status.json` write. The worker only WARNs when that write fails, which a
   full disk makes likely just when it matters, hence the second guard. The
   sweep pages every finished row by id (`take: 200`; one bounded query left
-  rows past its limit never expiring) and re-reads the row (same status and
+  rows past its limit never expiring; the next page is `id > <last id>`, never
+  a Prisma `cursor`, which on 5.22 is a subquery on the cursor row: a row
+  deleted between pages gave an empty page and ended the sweep) and re-reads the row (same status and
   `updatedAt`) and then `keepsInput` just before `rm`, all three under the
   job's in-process input lock (`withInputLock`), which `rerunJob` holds from
   its own re-read of the row's status through its `input/` check to its

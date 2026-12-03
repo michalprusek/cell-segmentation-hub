@@ -1663,12 +1663,21 @@ export class EssaysService {
    * Every finished row, a page at a time. Paging by id reaches every row; a
    * single bounded query ordered by age left everything past its limit to
    * expire never.
+   *
+   * The next page is the ids above the last one seen, not a Prisma cursor.
+   * Prisma 5.22 pages a cursor as `id >= (SELECT id ... WHERE id = cursor)`
+   * with `skip: 1`: a cursor row deleted in between (deleteJob) gave an empty
+   * page and ended the sweep, and one a rerun queued again let the skip pass
+   * over the row after it.
    */
   private async *finishedRows(): AsyncGenerator<FinishedRow> {
-    let cursor: string | undefined;
+    let after: string | undefined;
     for (;;) {
       const page: FinishedRow[] = await prisma.essayJob.findMany({
-        where: { status: { in: FINISHED_STATES } },
+        where: {
+          status: { in: FINISHED_STATES },
+          ...(after !== undefined ? { id: { gt: after } } : {}),
+        },
         select: {
           id: true,
           userId: true,
@@ -1678,13 +1687,12 @@ export class EssaysService {
         },
         orderBy: { id: 'asc' },
         take: SWEEP_PAGE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       yield* page;
       if (page.length < SWEEP_PAGE) {
         break;
       }
-      cursor = page[page.length - 1].id;
+      after = page[page.length - 1].id;
     }
   }
 
