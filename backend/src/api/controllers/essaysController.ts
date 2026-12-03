@@ -362,6 +362,20 @@ export class EssaysController {
             CTX,
             'ESSAYS_STATE_CONFLICT'
           );
+        } else if (result.reason === 'cleanup_unrecorded') {
+          // A server-side condition (a full disk, say) that passes; the page
+          // translates the code.
+          ResponseHelper.error(
+            res,
+            {
+              code: 'ESSAYS_DELETE_NOT_RECORDED',
+              message:
+                'The job was not deleted: its files could not be recorded for removal, and nothing was changed. Try again later.',
+            },
+            503,
+            undefined,
+            CTX
+          );
         } else {
           ResponseHelper.notFound(res, 'Essays job not found', CTX);
         }

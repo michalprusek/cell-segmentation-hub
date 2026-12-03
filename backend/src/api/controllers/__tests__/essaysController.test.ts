@@ -54,6 +54,7 @@ vi.mock('../../../utils/response', () => ({
     badRequest: vi.fn(),
     conflict: vi.fn(),
     internalError: vi.fn(),
+    error: vi.fn(),
   },
 }));
 
@@ -151,6 +152,24 @@ describe('EssaysController.deleteJob', () => {
       expect.any(String),
       'ESSAYS_STATE_CONFLICT'
     );
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 with a code the page translates when the files could not be recorded for removal', async () => {
+    deleteJob.mockResolvedValue({ ok: false, reason: 'cleanup_unrecorded' });
+    const res = mockRes();
+    await controller.deleteJob(req, res as never);
+    expect(ResponseHelper.error).toHaveBeenCalledWith(
+      res,
+      {
+        code: 'ESSAYS_DELETE_NOT_RECORDED',
+        message: expect.stringContaining('nothing was changed'),
+      },
+      503,
+      undefined,
+      expect.any(String)
+    );
+    expect(ResponseHelper.notFound).not.toHaveBeenCalled();
     expect(res.json).not.toHaveBeenCalled();
   });
 

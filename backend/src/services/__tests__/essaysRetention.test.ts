@@ -1033,6 +1033,47 @@ describe('deleteJob', () => {
     expect(existsSync(zip)).toBe(false);
     expect(existsSync(jobDir(id))).toBe(false);
   });
+
+  it('a delete whose clean-up record cannot be written is refused before the row is touched', async () => {
+    // Without the record, a delete stopped after the row went, or a file that
+    // would not go, left the folder and the zip on disk with nothing that
+    // ever removes them: the clean-up sweep reads records, the retention
+    // sweep reads rows.
+    const id = 'pc4';
+    const { dir, zip } = await finishedWithZip(id);
+    const service = mod.EssaysService.getInstance();
+    const fsp = (await import('fs')).promises;
+    const realWrite = fsp.writeFile.bind(fsp);
+    const writeSpy = vi
+      .spyOn(fsp, 'writeFile')
+      .mockImplementation(async (p, data, o) => {
+        if (String(p) === manifestOf(id)) {
+          throw Object.assign(new Error('ENOSPC: no space left on device'), {
+            code: 'ENOSPC',
+          });
+        }
+        return realWrite(p, data, o);
+      });
+    try {
+      expect(await service.deleteJob('u1', id)).toEqual({
+        ok: false,
+        reason: 'cleanup_unrecorded',
+      });
+    } finally {
+      writeSpy.mockRestore();
+    }
+    expect(prisma.essayJob.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.essayJob.delete).not.toHaveBeenCalled();
+    expect(table).toHaveLength(1);
+    expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    // Once the record can be written, the same delete goes through.
+    expect(await service.deleteJob('u1', id)).toEqual({ ok: true });
+    expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
+  });
 });
 
 describe('rerunJob and the notices on the card', () => {

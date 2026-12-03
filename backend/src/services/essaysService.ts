@@ -1165,11 +1165,19 @@ export class EssaysService {
    * row is gone, so a delete whose row survived (a rerun claimed it, or the
    * delete itself failed) never costs the run its files. A delete that throws
    * keeps its entry for the same reason: the throw may come after the commit.
+   *
+   * A journal entry that cannot be written (a full disk, say) refuses the
+   * delete before the row is touched (`cleanup_unrecorded`): the run, its
+   * files and its zip stay, and the user can delete it once the entry can be
+   * written. Project and account deletion carry on without an entry instead.
    */
   async deleteJob(
     userId: string,
     jobId: string
-  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'in_flight' }> {
+  ): Promise<
+    | { ok: true }
+    | { ok: false; reason: 'not_found' | 'in_flight' | 'cleanup_unrecorded' }
+  > {
     const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
     if (!job) {
       return { ok: false, reason: 'not_found' };
@@ -1197,6 +1205,15 @@ export class EssaysService {
       files,
       this.uploadDir
     );
+    if (manifest === null) {
+      // recordPendingCleanup has logged why the entry could not be written.
+      logger.error(
+        `essays job ${job.id}: delete refused, nothing changed: its files could not be recorded for the clean-up sweep`,
+        undefined,
+        CTX
+      );
+      return { ok: false, reason: 'cleanup_unrecorded' };
+    }
     const cas = await prisma.essayJob.deleteMany({
       where: {
         id: job.id,
@@ -1220,7 +1237,8 @@ export class EssaysService {
     const removed = await completeCleanup(manifest, files, this.uploadDir);
     if (removed.failed > 0) {
       logger.warn(
-        `essays job ${job.id} deleted; ${removed.failed} of its paths could not be removed yet, the clean-up sweep retries them`,
+        `essays job ${job.id} deleted; ${removed.failed} of its paths could not be removed yet, ` +
+          `their clean-up entry stays and the clean-up sweep retries them every 10 minutes`,
         CTX
       );
     }

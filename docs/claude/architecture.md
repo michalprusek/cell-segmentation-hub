@@ -168,7 +168,10 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   list alone would delete that project's images. Deleting an Automated Essays
   run (`EssaysService.deleteJob`, owner kind `essayJob`: the job folder and
   its result zip) uses the same journal; it withdraws its list only when a
-  rerun kept the row, never on a throw, which can come after the commit. An
+  rerun kept the row, never on a throw, which can come after the commit, and
+  unlike project and account deletion it REFUSES (503
+  `ESSAYS_DELETE_NOT_RECORDED`, row untouched) when the list cannot be
+  written, since nothing else would ever remove those files. An
   owner kind the sweeper does not know is never acted on and never looked up
   as a user; like a list whose owner is alive, it is dropped after an hour
   with its files untouched. **Rollback hazard:** a build from before the

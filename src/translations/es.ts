@@ -3266,6 +3266,8 @@ export default {
     deleteConfirmZip:
       'También se elimina el ZIP de resultados; descárgalo antes si quieres conservarlo.',
     deleteFailed: 'No se pudo eliminar la ejecución',
+    deleteNotRecorded:
+      'La ejecución no se eliminó: el servidor no pudo registrar sus archivos para borrarlos, por ejemplo porque su disco está lleno. No se cambió nada; inténtalo más tarde o avisa a un administrador.',
     noNd2Found: 'No se encontraron grabaciones .nd2 en esa carpeta',
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
     tooManyFiles:

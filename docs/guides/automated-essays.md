@@ -269,7 +269,10 @@ left a channel or a well unmeasured are its only copy, and the result ZIP. A
 queued or running run has no Delete: the worker cannot be stopped, and it
 would write the run's folder back. The files are listed for removal before the
 run's row goes, so a delete the server did not finish (it was restarted, or a
-file would not go) is completed by a clean-up that runs every 10 minutes.
+file would not go) is completed by a clean-up that runs every 10 minutes. When
+the server cannot write that list (a full disk, for example), the delete is
+refused and nothing changes; the page says so, and the run can be deleted once
+the list can be written.
 
 **A run that left a recorded channel unmeasured, or stopped because a channel
 has no role, or left a well unmeasured for any reason, keeps its inputs until

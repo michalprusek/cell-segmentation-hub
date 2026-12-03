@@ -3224,6 +3224,8 @@ export default {
     deleteConfirmZip:
       'Smaže se i archiv s výsledky; pokud ho chcete zachovat, nejdřív si ho stáhněte.',
     deleteFailed: 'Úlohu se nepodařilo smazat',
+    deleteNotRecorded:
+      'Běh se nesmazal: server nemohl zapsat jeho soubory ke smazání, například proto, že má plný disk. Nic se nezměnilo; zkuste to později nebo dejte vědět správci.',
     noNd2Found: 'V dané složce nebyly nalezeny žádné záznamy .nd2',
     someIgnored:
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
