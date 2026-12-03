@@ -672,6 +672,11 @@ describe('reconcile watchdog (asks the worker before failing an idle job)', () =
     vi.clearAllMocks();
     vi.useRealTimers();
     fsReadFile.mockReset();
+    // status.json still says queued and nothing in it has moved, so the
+    // row's own reconcile changes nothing.
+    fsReadFile.mockResolvedValue(
+      JSON.stringify({ state: 'queued', progress: 0, mtCount: 0 })
+    );
     http.get.mockReset();
     prismaMock.essayJob.updateMany.mockReset();
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
@@ -686,10 +691,14 @@ describe('reconcile watchdog (asks the worker before failing an idle job)', () =
   });
   afterEach(() => {
     vi.useRealTimers();
-    // status.json still says queued and nothing in it has moved, so the
-    // row's own reconcile changes nothing.
-    fsReadFile.mockResolvedValue(
-      JSON.stringify({ state: 'queued', progress: 0, mtCount: 0 })
+    // Every test here goes through a READABLE status.json that has not moved,
+    // the path production takes. An unreadable one returns before the
+    // comparison that decides "unchanged", so a watchdog that only ever saw
+    // that path passed with the comparison inverted (13 of 13, a16eef11).
+    expect(logger.error).not.toHaveBeenCalledWith(
+      expect.stringContaining('cannot read status.json'),
+      undefined,
+      'EssaysService'
     );
   });
 
