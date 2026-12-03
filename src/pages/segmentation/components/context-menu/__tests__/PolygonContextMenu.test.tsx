@@ -11,7 +11,7 @@
  *  - Confirming AlertDialog calls onDelete
  *  - Cancelling AlertDialog does not call onDelete
  *  - MT kymograph item only for isPolyline=true + projectType='microtubules'
- *  - Kymograph click dispatches 'segmentation:open-kymograph' custom event
+ *  - Kymograph item only with onShowKymograph; a click calls it
  *  - Sperm part-class items only for isPolyline=true + projectType='sperm'
  *  - onChangePartClass called with correct value per item
  *  - Instance assignment items only when isSperm + instanceIds provided
@@ -844,6 +844,7 @@ describe('PolygonContextMenu', () => {
           {...DEFAULT_PROPS}
           isPolyline={true}
           projectType="microtubules"
+          onShowKymograph={vi.fn()}
         />
       );
       const kymo = getMenuItemByText(/kymograph/i);
@@ -874,28 +875,44 @@ describe('PolygonContextMenu', () => {
       expect(kymo).toBeUndefined();
     });
 
-    it('clicking kymograph item dispatches segmentation:open-kymograph custom event', async () => {
-      const user = userEvent.setup();
-      const handler = vi.fn();
-      document.addEventListener('segmentation:open-kymograph', handler);
-
+    // Without a handler nothing could open the kymograph: a still image, or a
+    // project page without a video. The item is then not offered at all.
+    it('no kymograph item on an MT polyline without onShowKymograph', () => {
       render(
         <PolygonContextMenu
           {...DEFAULT_PROPS}
           isPolyline={true}
           projectType="microtubules"
-          polygonId="mt-42"
         />
       );
+      expect(getMenuItemByText(/kymograph/i)).toBeUndefined();
+    });
 
-      const kymo = getMenuItemByText(/kymograph/i);
-      await user.click(kymo!);
+    it('clicking the kymograph item calls onShowKymograph once, and sends no document event', async () => {
+      const user = userEvent.setup();
+      const onShowKymograph = vi.fn();
+      // The event the removed kymograph modal listened for: nothing may still
+      // send it.
+      const handler = vi.fn();
+      document.addEventListener('segmentation:open-kymograph', handler);
+      try {
+        render(
+          <PolygonContextMenu
+            {...DEFAULT_PROPS}
+            isPolyline={true}
+            projectType="microtubules"
 
-      expect(handler).toHaveBeenCalledTimes(1);
-      const event = handler.mock.calls[0][0] as CustomEvent;
-      expect(event.detail).toEqual({ polylineId: 'mt-42' });
+            onShowKymograph={onShowKymograph}
+          />
+        );
 
-      document.removeEventListener('segmentation:open-kymograph', handler);
+        await user.click(getMenuItemByText(/kymograph/i)!);
+
+        expect(onShowKymograph).toHaveBeenCalledTimes(1);
+        expect(handler).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener('segmentation:open-kymograph', handler);
+      }
     });
   });
 

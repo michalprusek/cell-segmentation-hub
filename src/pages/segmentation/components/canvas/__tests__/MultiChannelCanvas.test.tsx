@@ -825,7 +825,7 @@ describe('MultiChannelCanvas', () => {
       const { fetchImpl } = makeSuccessfulFetch();
       global.fetch = fetchImpl;
       mockChannelOpacities = { ch2: 40 };
-      // The shape of Marika's data: a narrow channel beside a wide one. Sharing
+      // The shape of the reported data: a narrow channel beside a wide one. Sharing
       // one window is what made the narrow channel render as a flat field.
       mockChannelWindows = {
         ch1: { min: 2941, max: 4145, rangeMax: 4145, dataMin: 2941 },
@@ -1031,13 +1031,13 @@ describe('MultiChannelCanvas — CPU composite windows', () => {
   // ── the playback proxy is for MOVING frames only ───────────────────────────
   //
   // A settled frame is what a scientist annotates and measures on, and the
-  // proxy is an 8-bit LOSSY WebP: measured on production data (Alice
-  // Dodokova's project 929, 2026-09-10) it moves 74-82 % of pixels, by a mean
-  // of 2.3 display levels and a max of 14.9, and NO encoder setting fixes that
+  // proxy is an 8-bit LOSSY WebP: measured on production data (a two-channel
+  // video, 2026-09-10) it moves 74-82 % of pixels, by a mean of 2.3
+  // display levels and a max of 14.9, and NO encoder setting fixes that
   // within the playback bandwidth budget — q98 costs 12x the bytes for 1.5x
   // the accuracy, lossless 25x for 5x. The window guard cannot catch it either,
-  // because it models only the quantisation STEP: her window spanned 134 of the
-  // 256 levels, four times the guard's threshold, and still banded.
+  // because it models only the quantisation STEP: the user's window spanned
+  // 134 of the 256 levels, four times the guard's threshold, and still banded.
   //
   // So the proxy is gated on the frame MOVING instead, where its artefacts are
   // invisible and its bytes are the point.

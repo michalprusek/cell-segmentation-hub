@@ -93,6 +93,18 @@ type-label removal or a channel removal. Bursts are coalesced (250 ms) into
 one message per project. The client only swaps the URL in; it is not the only
 path to a correct picture, because every listing carries the current URL.
 
+`kymographPreviewsUpdated` — the payload is
+`{ projectId, containerId, channel, previews: [{ trackId, previewUrl }] }`,
+sent to the **project room** once per finished kymograph thumbnail job (one
+video, one channel), listing every microtubule that job rendered. A job that
+rendered nothing sends nothing. The name is `KYMO_SOCKET_EVENTS.previewsUpdated`
+in the shared kymograph types, used on both sides
+(`backend/src/types/websocket.ts`, `src/services/webSocketManager.ts`). The
+project page swaps the thumbnails in. While thumbnails are being rendered it
+also re-reads the video's tracks now and then (`KYMO_PREVIEW_POLL_MS`, at most
+`KYMO_PREVIEW_POLL_MAX` reads per section and channel), so a missed message
+only delays a picture ([REST API](README.md#kymographs)).
+
 `segmentation:cancelled` / `segmentation:bulk-cancelled` are sent to the user
 room when queued work is cancelled. Until 2026-10-24 the client registered
 handlers for them that never ran: `WebSocketManager` did not forward them.

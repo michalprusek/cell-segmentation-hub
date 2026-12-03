@@ -25,6 +25,7 @@
  *
  *  E. hasProjectAccess — exception path
  *     - returns { hasAccess: false, isOwner: false } when prisma throws
+ *     - getProjectAccess throws instead, and otherwise answers the same
  *
  *  F. shareProjectByLink — with expiryHours
  *     - sets tokenExpiry when expiryHours is provided
@@ -362,6 +363,26 @@ describe('hasProjectAccess — exception path', () => {
     const result = await sharingService.hasProjectAccess('p-1', 'u-1');
     expect(result).toEqual({ hasAccess: false, isOwner: false });
     expect(vi.mocked(logger.error)).toHaveBeenCalled();
+  });
+
+  it('getProjectAccess throws the same failure instead of answering no access', async () => {
+    prismaMock.project.findFirst.mockRejectedValueOnce(new Error('DB error'));
+
+    await expect(sharingService.getProjectAccess('p-1', 'u-1')).rejects.toThrow(
+      'DB error'
+    );
+  });
+
+  it('getProjectAccess answers what hasProjectAccess answers when the database works', async () => {
+    prismaMock.project.findFirst.mockResolvedValueOnce(null);
+    prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@x.org' });
+    prismaMock.projectShare.findFirst.mockResolvedValueOnce({ id: 'sh-1' });
+
+    expect(await sharingService.getProjectAccess('p-1', 'u-1')).toEqual({
+      hasAccess: true,
+      isOwner: false,
+      shareId: 'sh-1',
+    });
   });
 });
 

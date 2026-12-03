@@ -812,7 +812,7 @@ describe('ImageDisplayProvider + useImageDisplay', () => {
 // ---------------------------------------------------------------------------
 // Per-channel window/level (ImageJ composite semantics)
 //
-// Marika, 2026-08-24: "Model segments MTs where there is nothing". The model was
+// A user's report, 2026-08-24: "Model segments MTs where there is nothing". The model was
 // right; the DISPLAY was wrong. One window fitted to the UNION of every visible
 // channel's range meant an IRM channel spanning 2941..4145 was shown through a
 // 489..53927 window opened by the TIRF channels — 2 % of the range — so the
@@ -1073,7 +1073,7 @@ describe('per-channel window/level', () => {
 
 describe('which channel the sliders act on', () => {
   it('defaults to the segmentation source, not to the first channel', () => {
-    // Marika's container lists IRM first, but the rule has to hold when it does
+    // The reported container lists IRM first, but the rule has to hold when it does
     // not: the segmentation source is the channel the model ran on, so it is the
     // one whose window decides whether the user can see what was segmented.
     const { result } = renderHook(() => useImageDisplay(), {

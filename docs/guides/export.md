@@ -383,22 +383,87 @@ always computed, for every channel**.
 A checkbox (off by default) and a radio choice between two mutually exclusive
 outputs:
 
-| Mode                               | Produces                                                                                                               |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **Kymograph (space × time)**       | `kymographs/<video>__<polyline>__<channel>.png` with detected tracks drawn on, plus `kymographs/velocity_metrics.xlsx` |
-| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                 |
+| Mode                               | Produces                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kymograph (space × time)**       | With **Segmented kymograph images**: `kymographs/<video>__<microtubule>__<trackId>__<channel>.png` (tracked videos) or `kymographs/<video>__<polyline>__<channel>.png` (untracked videos) with the trajectories drawn on. With **Velocity metrics**, and only when a trajectory was found: `kymographs/velocity_metrics.xlsx` |
+| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                                                                                                                                                                                                                        |
+
+In kymograph mode two checkboxes pick the files. **Segmented kymograph images
+(PNG)** writes the PNGs. **Velocity metrics (CSV)** writes
+`velocity_metrics.xlsx` (an Excel workbook despite the label), and only when at
+least one trajectory was found. With both unticked the stage writes nothing. The
+README in `documentation/` names only the files the ticked boxes write.
 
 A kymograph needs time, so the option is only offered when the project actually
 has a multi-frame container. Otherwise the mode is forced to **profiles**.
 
-`velocity_metrics.xlsx` has **one worksheet per source channel**, with columns
-`video`, `microtubule`, `track`, `net_velocity_um_s`, `net_velocity_px_frame`,
-`snr`, `total_run_length_um`, `total_run_time_s`, `intensity_signal`,
-`intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
-`pixel_size_um`, `frame_interval_ms`.
-
-Caps, always logged when hit: **60 microtubules per container** and **300
+**Which microtubules.** A tracked video exports every microtubule of its
+tracking, each over every frame of the video: the kymograph the
+[kymograph editor](project-types/microtubules.md#the-kymograph-editor) shows.
+`<microtubule>` in the file name is its label (`T<n>`, or its name). An
+untracked video exports the polylines of its first (selected) frame that has
+any, each sampled as a static line. Caps, always logged when hit:
+**300 microtubules per tracked video**, **60 per untracked video** and **300
 profile frames per microtubule × channel**.
+
+**Which channels.** Every fluorescent channel (the segmentation source when
+there is none). A channel outside those, for example IRM, is exported too when
+a set was saved on it.
+A channel exported only because a set was saved on it lists only the MTs that have a set there.
+
+**Detected or saved.** A microtubule without a saved set is detected by
+**KymoButler** (see below) and filtered by the 0.01 µm/s velocity cut-off and
+the **Min. trajectory intensity** floor. A saved set, also one that needs
+review, is exported as saved: neither filter applies to it. In the PNG an
+edited trajectory is drawn with long dashes and a manual one with short
+dashes; detected trajectories stay solid. Orphaned sets are never exported,
+nor is a set whose microtubule is **not in the current segmentation** (a video
+that is being segmented or tracked again); the server log names the video and
+the number of such sets. If a video is **re-tracked while the export runs**,
+the microtubules that changed identity are missing from it, saved sets
+included (the server log names them): export again.
+
+**One measurement.** The export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
+
+**Frame selection.** In kymograph mode, for a tracked video the selection only
+decides whether the video is exported; its kymographs always use every frame,
+and the dialog shows a notice when a tracked video is only partly selected.
+Untracked videos keep the selected frames. Intensity profiles keep the
+selection for every video, tracked or not.
+
+`velocity_metrics.xlsx` has **one worksheet per exported channel**, one row per
+trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
+`source`, `set_status`, `net_velocity_um_s`, `net_velocity_px_frame`, `snr`,
+`total_run_length_um`, `total_run_time_s`, `intensity_signal`,
+`intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
+`pixel_size_um`, `frame_interval_ms`. Each channel also has a
+`<channel> segments` sheet with one row per run or pause: `video`,
+`microtubule`, `trackId`, `track`, `source`, `set_status`, `segment`, `kind`,
+`direction`, `start_frame`, `end_frame`, `run_time_s`, `run_length_um`,
+`velocity_um_s`, `velocity_px_frame`, `intensity_signal`,
+`intensity_background`, `intensity_minus_background`, `pixel_size_um`,
+`frame_interval_ms`.
+
+- `microtubule` is the label of a tracked microtubule, or the polyline id in
+  an untracked video, where `trackId` is empty.
+- `track` is the trajectory's 1-based position in its (microtubule, channel)
+  result: the saved order for a saved set, by |net velocity| for detection.
+- `source` is `auto` (detected), `edited` (a detected trajectory changed in
+  the kymograph editor) or `manual` (drawn by hand).
+- `set_status` is `auto` (no saved set), `saved` (a saved set) or
+  `needs_review` (saved, but the microtubule's geometry changed since).
+- `start_frame` and `end_frame` are 0-based frame indices, while the kymograph
+  editor counts frames from 1 as the video editor's frame counter does.
+  Deleting a frame shifts the editor's numbers of the later frames but not
+  these indices.
+- `snr` is read along each trajectory at its own sub-pixel column, for
+  detected and saved trajectories alike, so it is not comparable with exports
+  made before the kymograph editor.
+
+Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3). Measured: <MEASURED-FEPD>.
+ceil(N/60) is a lower bound: a chunk whose kymographs are too large together
+is split further. On the 148-microtubule test video, one channel's thumbnails
+took 5 ML requests (38 s on a CPU-only test server, 2026-12-03).
 
 ### Where microtubule intensity comes from
 
@@ -412,9 +477,14 @@ This matters for reproducibility:
   microscopy data both paths see the same values; only unusual float or 32-bit
   integer sources get a per-frame rescale on the PNG path.
 
-Kymograph sampling is arc-length-uniform with **nearest-neighbour** interpolation
-(no blending), reading 0 outside the frame, and blob detection runs on the raw
-un-normalised matrix.
+Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
+2026-09-01; before that it read the nearest pixel), and reads 0 outside the
+frame. Detection is **KymoButler**: it runs on a row-normalised,
+polarity-corrected copy of the kymograph (where the kymograph is bright on
+dark, samples outside the frame are replaced by the median of the others), and
+each point it finds is moved to the sub-pixel intensity peak within one
+column. SNR and the intensities are read from the raw, un-normalised
+kymograph.
 
 ---
 

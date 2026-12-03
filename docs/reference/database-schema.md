@@ -255,6 +255,64 @@ Run them with:
 docker exec spheroseg-postgres psql -U spheroseg -d spheroseg -c "<query>"
 ```
 
+### `KymographTrajectorySet` → `kymograph_trajectory_sets`
+
+The trajectories a user kept, edited or drew in the
+[kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor):
+one row per (video container, tracked microtubule, channel). A microtubule
+without a row is shown and exported with automatic detection. Migration
+`20261130_kymograph_trajectory_sets`, hand-written and idempotent like its
+predecessors; it sorts before `20261201_segmentation_updated_at_monotonic`, and
+the two touch disjoint objects.
+
+| column          | type                                              | meaning                                                                                                                                                                  |
+| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`            | `TEXT`, primary key                               | `kymograph_trajectory_sets_pkey`                                                                                                                                         |
+| `projectId`     | `TEXT NOT NULL`                                   | FK `projects(id)`, `ON DELETE CASCADE ON UPDATE CASCADE`                                                                                                                 |
+| `containerId`   | `TEXT NOT NULL`                                   | the video container row; FK `images(id)`, `ON DELETE CASCADE ON UPDATE CASCADE`                                                                                          |
+| `trackId`       | `TEXT NOT NULL`                                   | the tracker's id of the microtubule; rewritten when the set is re-attached after a re-track (by a read, or by hand)                                                      |
+| `channel`       | `TEXT NOT NULL`                                   | the channel name the set was drawn on                                                                                                                                    |
+| `trajectories`  | `JSONB NOT NULL`                                  | `KymoTrajectory[]`: `{ id, source, points }`, each point `[frameIndex, column]` with the **absolute** `Image.frameIndex`, never a kymograph row                          |
+| `fingerprint`   | `JSONB NOT NULL`                                  | `{ seedFrameIndex, nColumns, frames }`: the geometry the set was saved on, a hash of the polyline every kymograph row sampled, and the column count of the stored points |
+| `status`        | `TEXT NOT NULL DEFAULT 'ok'`                      | `ok` \| `needs_review` \| `orphaned`, enforced by the check constraint `kymograph_trajectory_sets_status_check`                                                          |
+| `changedFrames` | `JSONB`, nullable                                 | the frame indices whose geometry changed since the baseline; null when `ok`                                                                                              |
+| `detection`     | `JSONB`, nullable                                 | provenance of the automatic part: `{ kymobutlerWeights, intensityWidth, minIntensityMinusBg }`                                                                           |
+| `version`       | `INTEGER NOT NULL DEFAULT 1`                      | the compare-and-set token, an integer, +1 on every write (unlike the segmentation rows, whose version is `updatedAt`)                                                    |
+| `updatedById`   | `TEXT NOT NULL`                                   | who wrote last; **no foreign key**, like `projects.verifiedBy`, so deleting a user does not delete what they saved in someone else's project                             |
+| `createdAt`     | `TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP` |                                                                                                                                                                          |
+| `updatedAt`     | `TIMESTAMP(3) NOT NULL`                           | set by Prisma (`@updatedAt`)                                                                                                                                             |
+
+Ids are `TEXT` and timestamps `TIMESTAMP(3)`, the repository's convention
+rather than the design's `uuid` / `timestamptz`, because the foreign-key targets
+`projects.id` and `images.id` are `TEXT`. The unique index
+`kymograph_trajectory_sets_container_track_channel_key` on
+(`containerId`, `trackId`, `channel`) makes one set per microtubule and channel;
+`idx_kymo_set_project` on `projectId` serves the per-project counts. Deleting
+the project or the video deletes its sets.
+
+- **Every write is compare-and-set on `version`**
+  (`updateMany … where version = expected`, then `version + 1`); a write built
+  on an older version answers 409. A save (create or update) and an Accept
+  also compare the geometry hash of the render they were made on with the
+  current one: a read bumps the version only when the set's state changes, and
+  a `needs_review` set does not change when a frame it lists changes again.
+- **The unique key covers `orphaned` sets too.** An orphan keeps its
+  `trackId`; when that track is current again, a create on the same
+  (`trackId`, `channel`) answers 409 `KYMOGRAPH_SET_ORPHANED` with the orphan,
+  which stays until it is attached or deleted.
+- **Reconciled on read, never in the background**
+  (`backend/src/services/kymographs/trajectorySetStore.ts`). When the
+  microtubule's geometry changed, the set becomes `needs_review` with the
+  changed frames listed. When its `trackId` is gone (every tracking pass
+  re-mints the ids), it moves to the track whose rows match at least 90 % of
+  its baseline, else it becomes `orphaned`. Only a save or an Accept rewrites
+  the baseline.
+- **`orphaned` is never written while the video is unsettled**: while its
+  track index has no tracks, or a frame of it is queued or processing. A forced
+  re-segment deletes the old polylines long before the tracker mints new ids;
+  such a set keeps its status, `trackId` and version until a settled read
+  decides.
+
 ### Segmenter tables
 
 `SegmenterDataset` → `segmenter_datasets`, `SegmenterImage` →

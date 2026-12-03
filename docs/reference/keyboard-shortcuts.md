@@ -77,6 +77,40 @@ On macOS <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is listed.
 
 ---
 
+## Kymograph editor
+
+See [the kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor).
+On a Mac, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is listed.
+
+| Key                                                                          | Action                                                       |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| <kbd>V</kbd>                                                                 | Select tool                                                  |
+| <kbd>D</kbd>                                                                 | Draw tool: click to add points                               |
+| <kbd>S</kbd>                                                                 | Split tool: split a trajectory where you click               |
+| <kbd>M</kbd>                                                                 | Merge tool: click a point on one trajectory, then on another |
+| <kbd>Delete</kbd> / <kbd>Backspace</kbd>                                     | Delete the selected trajectory                               |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd>                                                 | Undo                                                         |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Redo                                                         |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd>                                                 | Save                                                         |
+| <kbd>Enter</kbd>                                                             | Finish the trajectory being drawn                            |
+| <kbd>Esc</kbd>                                                               | Cancel drawing or merging                                    |
+| <kbd>←</kbd> / <kbd>PgUp</kbd>                                               | Previous microtubule                                         |
+| <kbd>→</kbd> / <kbd>PgDn</kbd>                                               | Next microtubule                                             |
+
+<kbd>Enter</kbd> belongs to the editor only while a trajectory is being drawn;
+otherwise it presses the focused button, as anywhere else.
+
+| Mouse                                                       | Action                |
+| ----------------------------------------------------------- | --------------------- |
+| Drag a vertex of the selected trajectory                    | Move it               |
+| Right-click a vertex of the selected trajectory             | Delete it             |
+| <kbd>Shift</kbd>+click a segment of the selected trajectory | Insert a vertex there |
+| Double-click (Draw tool)                                    | Finish the trajectory |
+| Scroll                                                      | Zoom                  |
+| Middle-drag, or drag empty space with the Select tool       | Pan                   |
+
+---
+
 ## Segmenter (few-shot tool)
 
 | Key                                                                          | Action                         |

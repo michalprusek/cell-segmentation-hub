@@ -815,6 +815,8 @@ describe('ImageService — deleteImage', () => {
     // are files it cannot see.
     expect(rm.map(([p]) => p)).toContain('/tmp/uploads/projects/proj-1/previews/frame-a');
     expect(storageMock.delete).toHaveBeenCalledWith('o/p/segmentation_thumbnails/a.jpg');
+    // Kymograph thumbnails live beside the container directory, not under it.
+    expect(allRmCalls()).toContainEqual(['/tmp/uploads/projects/proj-1/kymographs/vid-1', { recursive: true, force: true }]);
   });
 
   it('removes the derived files of a still: display cache, previews, legacy thumbnail', async () => {
@@ -860,6 +862,7 @@ describe('ImageService — deleteImage', () => {
     const rmCalls = fsRmMock.mock.calls.map(c => c[0] as string);
     expect(rmCalls.find(p => p.endsWith('/images/img-99'))).toBeUndefined();
     expect(storageMock.delete).toHaveBeenCalledWith('img-99/photo.jpg');
+    expect(allRmCalls().map(([p]) => p).some(p => p.includes('/kymographs/'))).toBe(false);
   });
 });
 
@@ -963,6 +966,7 @@ describe('ImageService — deleteBatch', () => {
       '/tmp/uploads/projects/proj-1/images/container-orphan',
       { recursive: true, force: true },
     ]);
+    expect(allRmCalls()).toContainEqual(['/tmp/uploads/projects/proj-1/kymographs/container-orphan', { recursive: true, force: true }]);
   });
 
   it('deletes the thumbnail from storage when thumbnailPath is set', async () => {

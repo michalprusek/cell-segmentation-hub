@@ -1,0 +1,457 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import { useLanguage } from '@/contexts/useLanguage';
+import {
+  frameIndexToRow,
+  KYMO_SOURCE_DASH,
+  trajectoryColor,
+  trajectoryToSvgPoints,
+} from '@/lib/kymographGeometry';
+import type { KymoPoint, KymoTrajectory } from '@/types/kymograph';
+import type { KymoTool } from '../hooks/useTrajectoryEditor';
+import {
+  columnAtRow,
+  editableAnchors,
+  type KymoGeometry,
+  type TrajectoryEditCommand,
+} from '../lib/trajectoryOps';
+import type { KymographViewerApi } from './KymographViewer';
+
+export interface TrajectoryOverlayProps {
+  trajectories: readonly KymoTrajectory[];
+  geometry: KymoGeometry;
+  scale: number;
+  toKymo: KymographViewerApi['toKymo'];
+  /** Measured net velocity (columns per row) by trajectory id; colours a
+   *  line by what was measured rather than by its end points. */
+  netById: ReadonlyMap<string, number> | null;
+  tool: KymoTool;
+  editable: boolean;
+  selectedId: string | null;
+  hoveredId: string | null;
+  draft: readonly KymoPoint[];
+  mergeFrom: { id: string; row: number } | null;
+  /** frameIndex values where the microtubule's geometry changed. */
+  changedFrames: readonly number[] | null;
+  onSelect(id: string | null): void;
+  onHover(id: string | null): void;
+  onCommand(cmd: TrajectoryEditCommand): void;
+  onDraftPoint(row: number, column: number): void;
+  onFinishDraft(): void;
+  onMergeFrom(node: { id: string; row: number } | null): void;
+  onRowFocus(row: number): void;
+}
+
+// Sizes in screen pixels; divided by the zoom so they stay that size.
+const LINE_WIDTH = 2;
+const ACTIVE_LINE_WIDTH = 3.5;
+const HIT_WIDTH = 10;
+const HANDLE_RADIUS = 4;
+const HANDLE_STROKE = 1.5;
+const MERGE_MARK_RADIUS = 6;
+const DRAFT_DASH = '4 3';
+const DRAFT_COLOUR = '#facc15';
+const CHANGED_FILL = 'rgba(251, 191, 36, 0.18)';
+/** A press that moved further than this was a pan (or a drag), not a click. */
+const CLICK_SLOP_PX = 4;
+/** A press on a vertex that moves less than this changes nothing. */
+const DRAG_SLOP_PX = 3;
+
+const clamp = (value: number, low: number, high: number) =>
+  Math.min(Math.max(value, low), high);
+
+/** A dash pattern of screen pixels in kymograph units. */
+const scaledDash = (dash: string, scale: number): string | undefined =>
+  dash
+    ? dash
+        .split(/\s+/)
+        .map(n => String(Number(n) / scale))
+        .join(' ')
+    : undefined;
+
+interface Drag {
+  id: string;
+  vertexIndex: number;
+  /** Where the press started, in client pixels. */
+  x: number;
+  y: number;
+  moved: boolean;
+  row: number;
+  column: number;
+}
+
+/**
+ * The trajectories of one kymograph as SVG, inside the viewer's
+ * `viewBox="-0.5 -0.5 nColumns nRows"`: a point is drawn at (column, row),
+ * the centre of that image pixel, which spans column - 0.5 .. column + 0.5.
+ * The overlay only reports what the user did; the editor decides what it
+ * means (`onCommand` is one undo step each).
+ */
+export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
+  const {
+    trajectories,
+    geometry,
+    scale,
+    netById,
+    editable,
+    selectedId,
+    hoveredId,
+    draft,
+    mergeFrom,
+    changedFrames,
+  } = props;
+  const { t } = useLanguage();
+  const { frames, nColumns } = geometry;
+  const nRows = frames.length;
+  // A view that cannot be edited still selects, whatever tool is set.
+  const tool: KymoTool = editable ? props.tool : 'select';
+
+  /** The pointer on the kymograph: the row whose pixels it is on (the
+   *  nearest centre), a column on the image. */
+  const pointer = (e: { clientX: number; clientY: number }) => {
+    const p = props.toKymo(e.clientX, e.clientY);
+    return {
+      row: clamp(Math.round(p.row), 0, nRows - 1),
+      column: clamp(p.column, 0, nColumns - 1),
+    };
+  };
+
+  // The window listeners of a drag outlive the render that started it.
+  const latest = useRef({ pointer, onCommand: props.onCommand });
+  useLayoutEffect(() => {
+    latest.current = { pointer, onCommand: props.onCommand };
+  });
+
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const dragRef = useRef<Drag | null>(null);
+  const dragging = drag !== null;
+
+  // The drag is previewed locally and becomes ONE command when the button is
+  // released: one undo step, and no edit for every pixel on the way.
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const moved =
+        d.moved || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= DRAG_SLOP_PX;
+      if (!moved) return;
+      const next = { ...d, ...latest.current.pointer(e), moved };
+      dragRef.current = next;
+      setDrag(next);
+    };
+    const onUp = () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      if (d?.moved) {
+        latest.current.onCommand({
+          type: 'moveVertex',
+          id: d.id,
+          vertexIndex: d.vertexIndex,
+          row: d.row,
+          column: d.column,
+        });
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [dragging]);
+
+  const selected = editable
+    ? trajectories.find(tr => tr.id === selectedId)
+    : undefined;
+  const anchors = useMemo(
+    () => (selected ? editableAnchors(selected, geometry) : []),
+    [selected, geometry]
+  );
+
+  /** Row and column of anchor `i`, where a drag of it would put it. */
+  const anchorAt = (i: number): { row: number; column: number } | null => {
+    const row = frameIndexToRow(frames, anchors[i][0]);
+    if (row < 0) return null;
+    if (drag && drag.id === selected?.id && drag.vertexIndex === i) {
+      // Between its neighbours, as the edit itself will put it.
+      const before = i > 0 ? frameIndexToRow(frames, anchors[i - 1][0]) : -1;
+      const after =
+        i < anchors.length - 1
+          ? frameIndexToRow(frames, anchors[i + 1][0])
+          : nRows;
+      return {
+        row: clamp(drag.row, before + 1, after - 1),
+        column: drag.column,
+      };
+    }
+    return { row, column: anchors[i][1] };
+  };
+
+  const runs = useMemo(() => {
+    const rows = [
+      ...new Set(
+        (changedFrames ?? [])
+          .map(f => frameIndexToRow(frames, f))
+          .filter(row => row >= 0)
+      ),
+    ].sort((a, b) => a - b);
+    const out: Array<{ start: number; length: number }> = [];
+    for (const row of rows) {
+      const last = out[out.length - 1];
+      if (last && last.start + last.length === row) last.length += 1;
+      else out.push({ start: row, length: 1 });
+    }
+    return out;
+  }, [changedFrames, frames]);
+
+  // Where the last press on empty space started: a click after a pan is not
+  // a click.
+  const pressRef = useRef<{ x: number; y: number } | null>(null);
+
+  const placeDraftPoint = (e: ReactMouseEvent) => {
+    // The second click of a double click: the double click finishes, and a
+    // second point on the same row would be refused.
+    if (e.detail > 1) return;
+    const { row, column } = pointer(e);
+    props.onDraftPoint(row, column);
+  };
+
+  const onBackgroundClick = (e: ReactMouseEvent) => {
+    const press = pressRef.current;
+    pressRef.current = null;
+    if (
+      press &&
+      Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_SLOP_PX
+    ) {
+      return;
+    }
+    if (tool === 'draw') placeDraftPoint(e);
+    else if (tool === 'merge' && mergeFrom) props.onMergeFrom(null);
+    else if (tool === 'select') props.onSelect(null);
+  };
+
+  const onLineClick = (tr: KymoTrajectory, e: ReactMouseEvent) => {
+    if (tool === 'draw') {
+      placeDraftPoint(e);
+      return;
+    }
+    const { row } = pointer(e);
+    if (tool === 'split') {
+      props.onCommand({ type: 'split', id: tr.id, row });
+    } else if (tool === 'merge') {
+      if (mergeFrom && mergeFrom.id !== tr.id) {
+        props.onCommand({
+          type: 'merge',
+          from: mergeFrom,
+          to: { id: tr.id, row },
+        });
+      } else {
+        props.onMergeFrom({ id: tr.id, row });
+      }
+    } else if (e.shiftKey && editable && tr.id === selectedId) {
+      props.onCommand({ type: 'insertVertex', id: tr.id, row });
+    } else {
+      props.onSelect(tr.id);
+    }
+  };
+
+  // The viewer pans on a left press that reaches it; on a line or a vertex
+  // that press belongs to the overlay.
+  const keepPress = (e: ReactMouseEvent) => {
+    if (e.button === 0) e.stopPropagation();
+  };
+
+  const startDrag = (i: number, e: ReactMouseEvent) => {
+    if (e.button !== 0 || !selected) return;
+    e.stopPropagation();
+    const at = anchorAt(i);
+    if (!at) return;
+    const d: Drag = {
+      id: selected.id,
+      vertexIndex: i,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+      ...at,
+    };
+    dragRef.current = d;
+    setDrag(d);
+  };
+
+  const lineCursor =
+    tool === 'split' ? 'crosshair' : tool === 'merge' ? 'cell' : 'pointer';
+
+  const previewPoints = (): string =>
+    anchors
+      .map((_, i) => anchorAt(i))
+      .filter((p): p is { row: number; column: number } => p !== null)
+      .map(p => `${p.column},${p.row}`)
+      .join(' ');
+
+  const mergeMark = useMemo(() => {
+    if (!mergeFrom) return null;
+    const from = trajectories.find(tr => tr.id === mergeFrom.id);
+    const column = from ? columnAtRow(from, mergeFrom.row, geometry) : null;
+    return column === null ? null : { column, row: mergeFrom.row };
+  }, [mergeFrom, trajectories, geometry]);
+
+  return (
+    <g onMouseMove={e => props.onRowFocus(pointer(e).row)}>
+      <g
+        onMouseDown={e => {
+          pressRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onClick={onBackgroundClick}
+        onDoubleClick={() => {
+          if (tool === 'draw') props.onFinishDraft();
+        }}
+        style={{ cursor: tool === 'draw' ? 'crosshair' : undefined }}
+      >
+        {/* Pixel edges are half a pixel around their centres: the whole
+            image is -0.5 .. nColumns - 0.5 by -0.5 .. nRows - 0.5. */}
+        <rect
+          data-testid="overlay-background"
+          x={-0.5}
+          y={-0.5}
+          width={nColumns}
+          height={nRows}
+          fill="transparent"
+        />
+        {runs.map(run => (
+          <rect
+            key={run.start}
+            data-testid="changed-frames"
+            x={-0.5}
+            y={run.start - 0.5}
+            width={nColumns}
+            height={run.length}
+            fill={CHANGED_FILL}
+          >
+            <title>{t('kymographEditor.overlay.changedFrame')}</title>
+          </rect>
+        ))}
+      </g>
+
+      {trajectories.map((tr, i) => {
+        const active = tr.id === selectedId || tr.id === hoveredId;
+        const points =
+          drag && drag.moved && drag.id === tr.id
+            ? previewPoints()
+            : trajectoryToSvgPoints(tr.points, frames);
+        return (
+          <g key={tr.id}>
+            <polyline
+              data-testid={`trajectory-${tr.id}`}
+              points={points}
+              fill="none"
+              stroke={trajectoryColor(tr.points, frames, netById?.get(tr.id))}
+              strokeWidth={(active ? ACTIVE_LINE_WIDTH : LINE_WIDTH) / scale}
+              strokeDasharray={scaledDash(KYMO_SOURCE_DASH[tr.source], scale)}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+            <polyline
+              data-testid={`hit-${tr.id}`}
+              points={points}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={HIT_WIDTH / scale}
+              // While drawing, a click on a line places a point there.
+              pointerEvents={tool === 'draw' ? 'none' : 'stroke'}
+              style={{ cursor: lineCursor }}
+              onMouseDown={keepPress}
+              onClick={e => onLineClick(tr, e)}
+              onMouseEnter={() => props.onHover(tr.id)}
+              onMouseLeave={() => props.onHover(null)}
+            >
+              <title>
+                {t('kymographEditor.overlay.trajectoryTitle', {
+                  n: i + 1,
+                  source: t(`kymographEditor.source.${tr.source}`),
+                })}
+              </title>
+            </polyline>
+          </g>
+        );
+      })}
+
+      {draft.length > 0 && (
+        <g pointerEvents="none">
+          <polyline
+            data-testid="draft"
+            points={trajectoryToSvgPoints(draft, frames)}
+            fill="none"
+            stroke={DRAFT_COLOUR}
+            strokeWidth={LINE_WIDTH / scale}
+            strokeDasharray={scaledDash(DRAFT_DASH, scale)}
+          />
+          {draft.map(([frameIndex, column]) => (
+            <circle
+              key={frameIndex}
+              cx={column}
+              cy={frameIndexToRow(frames, frameIndex)}
+              r={HANDLE_RADIUS / scale}
+              fill={DRAFT_COLOUR}
+            />
+          ))}
+        </g>
+      )}
+
+      {mergeMark && (
+        <circle
+          data-testid="merge-from"
+          cx={mergeMark.column}
+          cy={mergeMark.row}
+          r={MERGE_MARK_RADIUS / scale}
+          fill="none"
+          stroke={DRAFT_COLOUR}
+          strokeWidth={HANDLE_STROKE / scale}
+          pointerEvents="none"
+        />
+      )}
+
+      {selected &&
+        anchors.map((_, i) => {
+          const at = anchorAt(i);
+          if (!at) return null;
+          return (
+            <circle
+              key={i}
+              data-testid="vertex-handle"
+              data-index={i}
+              cx={at.column}
+              cy={at.row}
+              r={HANDLE_RADIUS / scale}
+              fill="white"
+              stroke={trajectoryColor(
+                selected.points,
+                frames,
+                netById?.get(selected.id)
+              )}
+              strokeWidth={HANDLE_STROKE / scale}
+              style={{ cursor: 'move' }}
+              onMouseDown={e => startDrag(i, e)}
+              onContextMenu={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                props.onCommand({
+                  type: 'deleteVertex',
+                  id: selected.id,
+                  vertexIndex: i,
+                });
+              }}
+            />
+          );
+        })}
+    </g>
+  );
+}

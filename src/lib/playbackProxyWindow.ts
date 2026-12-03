@@ -36,15 +36,15 @@ export const MIN_LEVELS_IN_WINDOW = 32;
  *
  * WHY A TIME GATE AND NOT THE WINDOW GUARD. `windowNeedsFullDepth` models the
  * quantisation STEP and nothing else, and the proxy's dominant error is not the
- * step — it is that WebP q90 is a lossy DCT. Measured on production (Alice
- * Dodokova's project 929, frame 0, 2026-09-10): the shipped encoder moves 74 %
+ * step — it is that WebP q90 is a lossy DCT. Measured on production (a
+ * two-channel video, frame 0, 2026-09-10): the shipped encoder moves 74 %
  * of the TIRF channel's pixels and 82 % of the other's, by a mean of 2.3
- * display levels with a maximum of 14.9, while her window spanned 134 of the
- * 256 levels — four times the guard's threshold. The guard was never going to
- * catch this, and no encoder setting fixes it either: against the ~220 kB per
- * channel-frame that 10 fps on a 35 Mbit/s link allows, q98 costs 12x the bytes
- * for 1.5x the accuracy and lossless 25x for 5x. One production channel
- * (488_nm) is already at 606 kB with the shipped q90.
+ * display levels with a maximum of 14.9, while the user's window spanned 134
+ * of the 256 levels — four times the guard's threshold. The guard was never
+ * going to catch this, and no encoder setting fixes it either: against the
+ * ~220 kB per channel-frame that 10 fps on a 35 Mbit/s link allows, q98 costs
+ * 12x the bytes for 1.5x the accuracy and lossless 25x for 5x. One production
+ * channel (488_nm) is already at 606 kB with the shipped q90.
  *
  * So the proxy is what it was named for and nothing more: a PLAYBACK artifact.
  * A moving frame hides its blotches and needs its bytes; a still one is what

@@ -1470,7 +1470,9 @@ export default {
       lineReduceMax: '最大值',
       minIntensityLabel: '轨迹最低强度',
       minIntensityHelp:
-        '丢弃高出自身背景不足该原始强度单位数的轨迹。绝对值，不受图像缩放影响，但不可跨通道比较。留空则保留全部。',
+        '丢弃高出自身背景不足该原始强度单位数的轨迹。绝对值，不受图像缩放影响，但不可跨通道比较。留空则保留全部。仅适用于自动检测到的轨迹：已保存的时空图编辑按保存时的样子导出。',
+      trackedSelectionNotice:
+        '对于已跟踪的视频，选择只决定导出哪些视频；其时空图始终使用全部帧。部分选择：{{videos}}。',
     },
     mt: {
       sectionTitle: '微管指标',
@@ -1626,6 +1628,7 @@ export default {
       modelSelection: '模型',
       segmentationProcess: '分割流程',
       segmentationEditor: '编辑器',
+      kymographs: '时空图编辑器',
       exportFeatures: '导出',
       automatedEssays: '自动化实验',
       segmenter: 'Segmenter',
@@ -1769,7 +1772,7 @@ export default {
       containers: '容器与帧',
       containerFacts: {
         frames:
-          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。',
+          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。时空图编辑器同样从 1 开始计数帧，与视频编辑器的帧计数器一致，而时空图导出中的 start_frame 和 end_frame 列是从 0 开始的帧索引；删除一帧会使编辑器中其后各帧的编号前移，但这些索引不变。',
         hidden: '容器本身不会出现在图库中，也从不参与分割 — 只有帧才会。',
         positions: '在多个载物台位置采集的 ND2 会按位置拆分为多个项目条目。',
         calibration:
@@ -1804,6 +1807,8 @@ export default {
           '添加通道：事后为选中的帧追加一个通道，既可以把一幅图像印到所有帧上，也可以用视频逐帧配对。',
         tracking:
           '所有帧处理完毕后会自动进行跨帧追踪，让每条纤维获得稳定的身份与颜色。在此之前，从项目页面分割的每一帧会结合前后两帧的曲线再解码一次，使同一条纤维在各帧中的划分保持一致；您编辑过或在编辑器中重新分割的帧保持不变。',
+        kymographs:
+          '一旦视频有了已跟踪的微管，项目页面就会提供“时空图”视图，视频编辑器会提供打开时空图编辑器的“时空图”按钮。',
       },
     },
 
@@ -2013,7 +2018,7 @@ export default {
         undoRedo:
           '对形状的几何与属性支持撤销与重做。历史记录按帧独立保存，切换图像时会重置。',
         saving:
-          '保存需要明确操作：点击保存按钮或按 Ctrl+S。带着未保存的编辑通过面包屑导航离开时，会询问是否先保存。',
+          '保存需要明确操作：点击保存按钮或按 Ctrl+S。带着未保存的编辑通过面包屑导航、“时空图”按钮或“显示时空图”离开时，会询问是否先保存。',
         zoomPan:
           '以鼠标指针为中心缩放、拖动平移，并可用 R 或 0 让图像适应窗口。轮廓、顶点及其高亮在缩放 0.7× 及以上时保持相同的屏幕大小；缩得更小时轮廓会变细，以免遮住缩小显示的大图。在任意缩放级别下，都可以平移图像，直到其任一边缘到达视图中心。',
         polygonManagement: '形状列表支持多选、显示与隐藏、重命名与删除。',
@@ -2057,15 +2062,103 @@ export default {
       },
       saveNote: '没有持续的自动保存。',
       saveNoteText:
-        '只有按下保存或 Ctrl+S，或在面包屑导航询问时选择“保存并离开”，您的工作才会被保存。切换到其他帧或图像不会保存——当前帧未保存的编辑将被丢弃。如果打开后该帧已在服务器上更改（跟踪运行已完成，或其他人已保存），保存将被拒绝并提示重新加载：覆盖它可能会删除其他帧上已跟踪的微管。在视频中，删除已跟踪的形状并保存会将其从所有帧中移除。',
+        '只有按下保存或 Ctrl+S，或在面包屑导航、“时空图”按钮或“显示时空图”询问时选择“保存并离开”，您的工作才会被保存。切换到其他帧或图像不会保存——当前帧未保存的编辑将被丢弃。如果打开后该帧已在服务器上更改（跟踪运行已完成，或其他人已保存），保存将被拒绝并提示重新加载：覆盖它可能会删除其他帧上已跟踪的微管。在视频中，删除已跟踪的形状并保存会将其从所有帧中移除。',
       typeSpecific: '不同项目类型的差异',
       typeSpecificList: {
         microtubules:
-          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、将微管传播到后续帧或项目中的其他图像、删除整条轨迹，以及时空图视图。',
+          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、将微管传播到后续帧或项目中的其他图像、删除整条轨迹，以及打开时空图编辑器的“时空图”按钮。',
         sperm:
           '精子：实例面板可在绘制前选定当前细胞与部位，并可通过右键菜单重新指派。',
         disintegration:
           '解体球体：致密核心以绿色绘制。核心外占比与解体指数是在导出时计算的。',
+      },
+    },
+
+    kymographs: {
+      title: '时空图编辑器',
+      description:
+        '每条已跟踪的微管（一个 trackId）对应一张时空图：视频的每一帧占一行，沿微管采样。在时空图编辑器中，您可以修正 KymoButler 检测到的内容、补画它遗漏的轨迹并保存结果；导出随后测量您保存的内容。',
+      opening: '打开方式',
+      openingList: {
+        projectPage: '从项目页面：切换到“时空图”并点击一张卡片。',
+        videoEditor:
+          '从视频编辑器（视频模式，微管项目）：“时空图”按钮会打开选中的微管（如果它已被跟踪），否则打开第一条。在时空图编辑器中，“视频编辑器”会回到您最后指向的那一行对应的帧，否则回到该微管的第一帧。',
+        contextMenu: '右键点击一条折线并选择“显示时空图”。',
+        untracked:
+          '未跟踪的折线以只读方式打开：您可以查看其时空图和检测结果，但无法保存其轨迹。如果在编辑器打开时它已被跟踪，编辑器会改为打开对应的已跟踪微管。',
+      },
+      editing: '编辑轨迹',
+      editingList: {
+        tools:
+          '工具：V 选择，D 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消），S 在单击处拆分轨迹，M 合并两条轨迹。',
+        vertices:
+          '拖动选中轨迹的顶点可移动它，右键点击顶点可删除它；按住 Shift 点击选中轨迹的某一段可插入一个顶点。',
+        firstEdit:
+          '对检测到的轨迹进行首次编辑时，会将其简化为锚点（Ramer–Douglas–Peucker，容差 0.5 列）并标记为已编辑（长虚线）；您绘制的轨迹为手动（短虚线）；检测到的轨迹保持实线。',
+        rules:
+          '沿一条轨迹，每个点所在的帧都晚于前一个点，点始终位于时空图内，且一条轨迹至少保留 2 个点。',
+        splitMerge:
+          '合并会在您点击的两个点处连接两条轨迹，点击顺序不限：较早的一条保留到其点为止，较晚的一条从其点开始，因此任何一帧都不会有两个点。',
+        redetect:
+          '“重新检测”经确认后替换所有轨迹，这是一步可以撤销的操作。编辑器中的“最低强度”仅在“重新检测”时生效。',
+        metrics:
+          '表格先在您的各点之间按线性插值补全每一帧，再用与检测轨迹相同的代码进行测量（2.5 帧平滑，暂停为每帧至多 0.10 列，一段运动至少持续 6 帧）。它使用编辑器中的线宽、沿线宽方向的合并方式和强度宽度。速度 CSV 下载的就是这些数值；表格显示“正在更新…”时，该按钮不可用，直到您的轨迹重新测量完成。',
+      },
+      shortcutGroups: {
+        tools: '工具',
+        actions: '编辑',
+        navigation: '导航',
+      },
+      shortcutsList: {
+        select: '选择',
+        draw: '绘制轨迹',
+        split: '拆分',
+        merge: '合并',
+        deleteTrajectory: '删除选中的轨迹',
+        undo: '撤销',
+        redo: '重做',
+        save: '保存',
+        finish: '完成绘制',
+        cancel: '取消绘制或合并',
+        prevNext: '上一条 / 下一条微管',
+      },
+      saving: '保存与共享',
+      savingList: {
+        perChannel: '轨迹按视频、微管和通道分别保存。',
+        shared:
+          '已保存的轨迹集属于项目：所有者和每位接受了共享的协作者看到并编辑的是同一个轨迹集。',
+        inFlight:
+          '一次保存存储的是您保存时的状态。保存进行期间做出的编辑或撤销保持未保存，第二次保存会等待第一次完成。',
+        conflict:
+          '如果在您打开之后其他人保存了同一张时空图，或该微管在视频中发生了变化，您的保存或“接受”会被拒绝并提示重新加载；不会覆盖任何内容。',
+        unsaved:
+          '在有未保存编辑时切换微管、通道或页面，会先询问：“保存并继续”、“放弃更改”或“取消”；关闭标签页时也会询问，包括保存尚未到达服务器的时候。',
+        revert:
+          '“恢复为自动检测”会删除已保存的轨迹集；时空图回到自动检测结果。',
+      },
+      reviewNote: '当分割发生变化时',
+      reviewNoteText:
+        '每次跟踪运行都会给每条微管分配新的 trackId，并且跟踪之后可能会自行再次运行；每一次，已保存的编辑都会跟随在至少 90% 的帧中折线完全相同的那条微管。如果它在某些帧上的几何形状发生了变化（它缺失的帧也计算在内），该轨迹集会被标记为“需要复核”，变化的帧会高亮显示，且在其长度变化时列会被重新缩放；“接受”（或保存）即表示确认。若找不到匹配，编辑会移到“孤立的编辑”中，您可以在那里将其关联到某条微管或删除。如果其微管之后又回来了（其折线被恢复），在您将这些编辑关联到它或删除它们之前，该微管在此通道上无法保存。视频正在分割或跟踪期间，其微管暂时消失的编辑也会列在那里：只有在完成后才能关联，而且它们通常会自行找回所属的微管。列在“孤立的编辑”中的编辑永远不会被导出。',
+      projectPage: '项目页面上的时空图',
+      projectPageText:
+        '至少有一个已跟踪视频的微管项目会显示“帧 / 时空图”切换。所选视图保存在地址中，并在此浏览器中按项目记住。每个视频有一个分区，显示其帧数、微管数、已编辑数和需要复核数，并为每条微管显示一张卡片，每次 30 张（“显示更多”再添加 30 张）；通道对整个项目只选择一次。视频的微管在其分区接近屏幕时才加载，每次加载一个视频；在此之前由灰色占位卡片保留其位置。缩略图在首次需要时于后台生成，无需重新加载即可显示；已保存的轨迹会绘制在其上。',
+      export: '导出',
+      exportList: {
+        allTracks:
+          '导出包含每条已跟踪的微管，每个视频最多 300 条（未跟踪的视频：第一张含有折线的帧中的折线，最多 60 条）。',
+        savedSets:
+          '已保存的轨迹集（包括需要复核的）按保存的内容导出；0.01 µm/s 的速度阈值和强度下限只适用于自动检测。孤立的编辑不会导出，其微管不在当前分割中的编辑（视频正在重新分割或跟踪）也不会导出。',
+        retrack:
+          '如果视频在导出过程中被重新跟踪，改变了身份的微管会从导出中缺失，其已保存的编辑也包括在内：请重新导出。',
+        measurement:
+          '导出以强度宽度 5、并使用对话框中的线宽和合并方式测量每条轨迹，无论是已保存的还是检测到的；编辑器的表格使用编辑器的设置。',
+        setChannels:
+          '仅因在其上保存了轨迹集而被导出的通道，只列出在该通道上有轨迹集的微管。',
+        columns:
+          '新增列：trackId、source（auto、edited、manual）和 set_status（auto、saved、needs_review）；start_frame 和 end_frame 是从 0 开始计数的真实帧号。',
+        frameSelection:
+          '对于已跟踪的视频，帧选择只决定导出哪些视频；其时空图始终使用全部帧。强度剖面保留所选帧。',
+        snr: 'SNR 现在沿每条轨迹在其自身的亚像素列上读取，检测到的和已保存的轨迹都一样，因此与此更改之前的导出不可比较。',
       },
     },
 
@@ -2901,24 +2994,15 @@ export default {
     kymograph: {
       title: '时空图',
       sourceChannel: '源通道',
-      tracked: '🔗 跨帧跟踪',
-      untracked: '⚠ 静态线（无跟踪）',
       computing: '正在计算时空图…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: '显示时空图',
       axisTime: '时间 (帧)',
       axisAlong: '沿微管 (px) →',
       zoomIn: '放大',
       zoomOut: '缩小',
       fit: '适应窗口',
-      zoomHint: '拖动平移 · 滚轮缩放',
       empty: '无法计算微管图。',
-      velocityAnalysis: '速度分析',
-      velocityHint:
-        '检测运动颗粒及其速度。需要重新读取每一帧，因此等待时间大约会翻倍。',
-      velocityIdle: '速度分析已关闭——关闭时微管图加载更快。',
-      analyseVelocities: '分析速度',
       velocityComputing: '正在分析速度…',
       widthLabel: '强度宽度',
       widthHint: '围绕每条轨迹采样的条带宽度 (px)，用于信号与背景强度的比较。',
@@ -3106,6 +3190,160 @@ export default {
       failed: '失败',
     },
   },
+  kymographEditor: {
+    openFromVideoEditor: '时空图',
+    viewer: {
+      panHint: '滚轮缩放 · 拖动空白处（选择工具）或按住中键拖动以平移',
+    },
+    source: {
+      auto: '自动',
+      edited: '已编辑',
+      manual: '手动',
+    },
+    overlay: {
+      trajectoryTitle: '轨迹 {{n}}（{{source}}）',
+      changedFrame: '微管在此帧发生了变化',
+    },
+    metrics: {
+      title: '轨迹',
+      colSource: '来源',
+      pending: '正在更新…',
+      unmeasured: '未测量：位于当前帧上的点少于 2 个。',
+      empty: '此时空图上没有轨迹。',
+    },
+    trackList: {
+      title: '微管',
+      empty:
+        '此视频没有已跟踪的微管。在视频编辑器中对折线使用“显示时空图”，可查看未跟踪的折线。',
+      edited: '已编辑',
+      needsReview: '需要复核',
+      frames: '帧 {{first}}–{{last}}',
+      previewPending: '预览尚未生成',
+      untracked: '未跟踪的折线 · 第 {{frame}} 帧',
+      untrackedNoFrame: '未跟踪的折线',
+      orphansTitle: '孤立的编辑',
+      orphansHint:
+        '视频重新跟踪后，这些已保存的轨迹失去了所属的微管。请将它们关联到当前打开的微管，或将其删除。它们不会被导出。',
+      orphanSummary: '{{channel}} · 轨迹：{{count}} · 起始帧 {{frame}}',
+      orphanSummaryFrameDeleted: '{{channel}} · 轨迹：{{count}} · 起始帧已删除',
+      attachHere: '关联到 {{label}}',
+      attachBlocked: '{{label}} 在 {{channel}} 上已有保存的轨迹',
+      attachDirty: '请先保存或撤销您的更改',
+      attachPending:
+        '视频仍在分割或跟踪中。这些轨迹可能会自行回到所属的微管。完成后即可关联；届时请重新加载此页面。',
+      delete: '删除',
+      confirmDeleteTitle: '删除这些孤立的轨迹？',
+      confirmDeleteBody: '它们将对本项目中的所有人删除。此操作无法撤销。',
+    },
+    unsaved: {
+      title: '保存轨迹更改？',
+      description:
+        '此时空图上的轨迹有未保存的更改。如果不保存就继续，这些更改将会丢失。',
+      saveAndContinue: '保存并继续',
+      discard: '放弃更改',
+    },
+    conflict: {
+      title: '其他人更改了这些轨迹',
+      body: '在您打开此时空图后，另一位用户保存了它。请重新加载以查看其版本；您在此处未保存的更改将被放弃。',
+      geometryTitle: '视频中的微管已发生变化',
+      geometryBody:
+        '加载此时空图后，视频中的微管发生了变化。请重新加载以查看当前时空图；您在此处未保存的更改将被放弃。',
+      keepEditing: '继续编辑',
+      reload: '重新加载',
+      leftBehind: '您在离开该时空图之前所做的最后一次轨迹更改未能保存。',
+      existsTitle: '此微管已有保存的轨迹',
+      existsBody:
+        '请将孤立的轨迹关联到在此通道上没有轨迹的微管，或先删除其中一组。',
+      orphanTitle: '这些孤立的轨迹已更改',
+      orphanBody:
+        '在此页面列出它们之后，有人更改或删除了它们，或者它们已回到其微管。重新加载列表以查看其当前状态；此处打开的时空图会保留其更改。',
+      orphanHoldsTrack:
+        '此微管在该通道上较早的编辑列在“孤立的编辑”中。请将其关联到此处（先撤销您的更改）或删除，然后重试。您未保存的更改仍会保留。',
+      orphanedMeanwhile:
+        '未接受：视频中已没有与这些轨迹匹配的微管，因此它们已移至“孤立的编辑”。请在那里将其关联到某个微管，或将其删除。',
+    },
+    shortcuts: {
+      categories: {
+        tools: '工具',
+        edit: '编辑',
+        navigation: '导航',
+      },
+      select: '选择轨迹和顶点',
+      draw: '绘制轨迹：单击添加点，双击或按 Enter 完成',
+      split: '在单击处拆分轨迹',
+      merge: '合并：先单击一条轨迹上的点，再单击另一条',
+      deleteTrajectory: '删除选中的轨迹',
+      deleteVertex: '删除顶点',
+      insertVertex: '在选中的轨迹上插入顶点',
+      undo: '撤销',
+      redo: '重做',
+      save: '保存',
+      prevTrack: '上一根微管',
+      nextTrack: '下一根微管',
+      finishDraft: '完成正在绘制的轨迹',
+      cancel: '取消绘制或合并',
+      rightClickVertex: '右键单击顶点',
+      shiftClickSegment: 'Shift+单击线段',
+      footerNote:
+        '在时空图编辑器中、未在输入框内输入且未在展开的列表中选择时，这些快捷键可用。',
+    },
+    header: {
+      backToProject: '返回项目',
+      videoEditor: '视频编辑器',
+      previousTrack: '上一根微管',
+      nextTrack: '下一根微管',
+      saved: '已保存',
+      unsaved: '有未保存的更改',
+      saving: '正在保存…',
+      readOnly: '只读：未跟踪的折线',
+      save: '保存',
+      undo: '撤销',
+      redo: '重做',
+      revert: '恢复为自动检测',
+      revertTitle: '恢复为自动检测？',
+      revertBody:
+        '这将为项目中的所有人删除此微管在此通道上已保存的轨迹，并丢弃此处未保存的更改。时空图将恢复为自动检测。',
+      redetect: '重新检测',
+      redetectTitle: '用新的自动检测替换这些轨迹？',
+      redetectBody: '此时空图上的所有轨迹都将被替换。您可以按 Ctrl+Z 撤销。',
+      redetecting: '正在检测…',
+      detection: '检测',
+      minIntensityRedetect: '仅在重新检测时生效。',
+      tools: '轨迹工具',
+      downloadMatrix: '强度 CSV',
+      downloadTracksMeasuring: '轨迹重新测量完成后即可下载',
+    },
+    page: {
+      loading: '正在加载微管…',
+      loadFailed: '无法加载此视频的微管。',
+      trackGone: '该微管已不在视频中（视频已重新跟踪）。',
+      saved: '轨迹已保存',
+      saveFailed: '保存失败。您的更改仍保留在此。',
+      transientBanner:
+        '此折线未跨帧跟踪。您可以查看其时空图，但无法保存其轨迹。',
+      pointsDropped: '已从轨迹中移除位于已删除帧上的点（帧数：{{count}}）。',
+    },
+    review: {
+      banner:
+        '自保存这些轨迹以来发生变化的帧：{{count}}。请检查它们，然后点击“接受”。保存也会将其标记为已检查。',
+      accept: '接受',
+      acceptDisabled: '请先保存或撤销您的更改',
+      acceptWaitsForImage: '请等待时空图图像更新完成',
+      accepted: '已标记为已检查',
+    },
+    refusal: {
+      min_vertices: '轨迹至少需要 2 个点。',
+      not_increasing: '每个点在时间上必须晚于前一个点。',
+      duplicate_row: '此帧上已有一个点。',
+      outside_span: '请按住 Shift 在所选轨迹的两个点之间单击。',
+      too_many_points: '此轨迹的点数已达上限（{{max}}）。',
+      too_many_trajectories: '此时空图的轨迹数已达上限（{{max}}）。',
+      same_time_index: '无法连接同一帧上的两个点。',
+      endpoint: '无法在轨迹的端点处拆分。',
+      not_found: '该轨迹已不存在。',
+      piece_dropped: '已移除一段少于 2 个点的片段。',
+    },
+  },
   segmenter: {
     dashboard: {
       title: '分割器',
@@ -3214,6 +3452,30 @@ export default {
       points: '{{count}} 个点',
       changeClass: '更改类别',
       delete: '删除多边形',
+    },
+  },
+  kymographProject: {
+    view: { label: '显示', frames: '帧', kymographs: '时空图' },
+    channel: '通道',
+    loading: '正在加载时空图…',
+    section: {
+      frames: '帧数：{{count}}',
+      microtubules: '微管：{{count}}',
+      microtubulesUnknown: '微管：–',
+      edited: '已编辑：{{count}}',
+      needsReview: '需要复核：{{count}}',
+      channelMissing: '此视频没有 {{channel}} 通道；显示的是 {{fallback}}。',
+      empty: '此视频没有已跟踪的微管。',
+      loadFailed: '无法加载此视频的微管。',
+      retry: '重试',
+      showMore: '显示更多（{{count}}）',
+    },
+    card: {
+      open: '在时空图编辑器中打开 {{label}}',
+      pending: '正在生成…',
+      unavailable: '无预览',
+      edited: '已编辑',
+      needsReview: '需要复核',
     },
   },
   admin: {

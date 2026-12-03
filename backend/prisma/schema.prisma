@@ -138,6 +138,7 @@ model Project {
   segmentationQueue SegmentationQueue[]
   shares            ProjectShare[]
   folderItems       ProjectFolderItem[]
+  kymographTrajectorySets KymographTrajectorySet[]
 
   @@index([userId, updatedAt], map: "idx_project_user_updated")
   @@map("projects")
@@ -182,6 +183,7 @@ model Image {
   frames                    Image[]             @relation("VideoFrames")
   queueEntries              SegmentationQueue[]
   segmentation              Segmentation?
+  kymographTrajectorySets   KymographTrajectorySet[]
 
   @@index([projectId, segmentationStatus], map: "idx_image_project_status")
   @@index([projectId, displayOrder], map: "idx_image_project_order")
@@ -654,4 +656,37 @@ model ApiJob {
   @@index([userId, createdAt], map: "idx_apijob_user_created")
   @@index([status, updatedAt], map: "idx_apijob_status_updated")
   @@map("api_jobs")
+}
+
+// ---------------------------------------------------------------------------
+// Saved kymograph trajectories: one row per (video container, tracked MT,
+// channel). `version` is the compare-and-set token of every write; `status`
+// is 'ok' | 'needs_review' | 'orphaned' (a CHECK in the migration).
+//
+// JSON shapes: `trajectories` = KymoTrajectory[]; `fingerprint` =
+// { seedFrameIndex, nColumns, frames } (the geometry the set was saved on);
+// `changedFrames` = number[] | null; `detection` = KymoDetectionProvenance |
+// null. `updatedById` has no foreign key, like `projects.verifiedBy`.
+// ---------------------------------------------------------------------------
+model KymographTrajectorySet {
+  id            String   @id @default(uuid())
+  projectId     String
+  containerId   String
+  trackId       String
+  channel       String
+  trajectories  Json
+  fingerprint   Json
+  status        String   @default("ok")
+  changedFrames Json?
+  detection     Json?
+  version       Int      @default(1)
+  updatedById   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  container     Image    @relation(fields: [containerId], references: [id], onDelete: Cascade)
+
+  @@unique([containerId, trackId, channel], map: "kymograph_trajectory_sets_container_track_channel_key")
+  @@index([projectId], map: "idx_kymo_set_project")
+  @@map("kymograph_trajectory_sets")
 }

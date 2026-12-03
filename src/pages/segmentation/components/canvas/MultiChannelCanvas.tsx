@@ -364,7 +364,7 @@ export default function MultiChannelCanvas({
   // still inside PROXY_SETTLE_MS, the gate used to flip to the proxy: a second
   // fetch, the lossy WebP drawn over the exact picture until the timer ran
   // out, and its DCT noise folded into the channel's range for good. Measured
-  // on production (marika_stage3, 2026-09-13): the IRM channel's true minimum
+  // on production (a 2-channel IRM + TIRF project, 2026-09-13): the IRM channel's true minimum
   // is 2941 and its proxy decodes to 2910 (TIRF_491: 1318 and 1269), which is
   // where the Min/Max tracks and the histogram's axis then started. A scrub
   // back to a frame still in the cache is the same case. Playback is NOT: the

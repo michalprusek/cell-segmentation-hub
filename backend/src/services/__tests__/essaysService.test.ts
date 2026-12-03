@@ -361,7 +361,7 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
 
 // ─── input retention + rerun ─────────────────────────────────────────────────
 //
-// Roman, 2026-08-25: "Občas se stane že segmentace neproběhne ... hodila by se
+// A user's report, 2026-08-25: "Občas se stane že segmentace neproběhne ... hodila by se
 // možnost znovu spuštění segmentace již nahraných složek abych je nemusel
 // nahrávat znovu." He had re-uploaded the same 180-file, 9.9 GB folder three
 // times, because a run that does not finish cleanly leaves nothing to re-run
@@ -370,7 +370,7 @@ describe('reconcileJob wiring (coerceDevice is actually applied to the DB write)
 // A run can fail to finish cleanly in TWO ways, and only one of them is called
 // 'failed'. evaluate.py returns 0 even when individual wells failed to read or
 // segment, so a PARTIAL run is stored as 'completed' carrying an `error` — and
-// that is exactly the case Roman hit ("nebyla paměť na segmentaci všech jamek").
+// that is exactly the case the user hit ("nebyla paměť na segmentaci všech jamek").
 // Every run now keeps its input for the retention window, clean or not, so no
 // rule has to guess which runs are worth repeating. What finalize and the sweep
 // leave on disk is tested on a real filesystem in essaysRetention.test.ts; the

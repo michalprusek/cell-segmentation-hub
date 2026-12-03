@@ -186,11 +186,15 @@ geometry library, not as tuning knobs: changing them changes nothing.
 
 ### `POST /api/v1/kymograph`
 
-Builds a space × time matrix by sampling the given centerline through a stack of
-per-frame channel PNGs, opened at native bit depth. Sampling is
-arc-length-uniform with nearest-neighbour interpolation and reads 0 outside the
-frame. Optionally detects trajectories and returns velocity metrics, and can
-render the raw intensity profile per frame instead.
+Builds a space × time matrix by sampling each frame's own polyline
+(`frames[].polyline_rc`, as the caller sends it; the Node backend decides which
+polyline each frame uses) through a stack of per-frame channel PNGs, opened at
+native bit depth. One column per pixel of the seed (lowest `frame`) polyline's
+arc length. Sampling is arc-length-uniform with bilinear interpolation
+(`map_coordinates(order=1)`, since 2026-09-01; `api/tracker_kymograph.py`,
+`_sample_line_profiles`) and reads 0 outside the frame. Optionally detects
+trajectories, or measures supplied ones (below), and returns velocity metrics;
+it can also render the raw intensity profile per frame.
 
 Trajectory detection is **KymoButler** (Jakobs, Dimitracopoulos & Franze, eLife
 2019), vendored at `backend/segmentation/models/kymobutler`. A U-Net segments
@@ -202,6 +206,86 @@ replaced: same per-track fields, same units (kymograph **columns** per frame,
 which the Node backend scales by px-per-column before applying the µm
 calibration). Detection failure — including weights that were never staged —
 degrades to `tracks: []` plus `velocity_error`, never a 500.
+
+**Measuring supplied trajectories (`tracks`).** `tracks: [{ "id", "source":
+"auto" | "edited" | "manual", "points": [[row, column], ...] }]` requires
+`detect_velocity: true` (422 otherwise). KymoButler is skipped and exactly those
+trajectories are measured.
+
+`row` is an integer index into this request's frames sorted by `frame`; it is
+not `Image.frameIndex`, and the Node backend maps rows to frame indices in both
+directions. `column` is a sub-pixel kymograph column in `[0, length_px - 1]`.
+
+Limits, answered with 422: rows ≥ 0 and strictly increasing; 2–10 000 points
+per track; at most 500 tracks; ids match `^[A-Za-z0-9_-]{1,64}$`; finite
+columns. A row past the last frame or a column outside the kymograph answers
+400 before any frame is decoded; inside `/kymograph/batch` it is that item's
+error.
+
+Each track is densified to one point per row by linear interpolation, anchors
+kept exactly, and measured by the same code as a detected track: net velocity,
+`segment_phases` (σ 2.5 frames, pause ≤ 0.10 columns/frame, runs ≥ 6 frames),
+run totals, SNR, `tracks_intensity` over all supplied tracks at once, `edge`,
+and `bright` against the supplied population.
+
+Neither the velocity cut-off (`min_net_velocity_um_s`, default 0.01 µm/s) nor
+`min_intensity_minus_bg` is applied: a supplied set is what a person kept.
+`min_intensity_minus_bg > 0` together with `tracks` is refused (422);
+`min_net_velocity_um_s` is accepted and ignored.
+
+The response has one track per supplied track, in request order. `id` and
+`source` are echoed (both `null` on detected tracks), and `points` are the
+densified points (rows serialised as integral floats, e.g. `2.0`). Both
+`filtered_*_count` values are 0 and `kymobutler_weights` is `null`.
+`tracks: []` is valid and measures nothing. If the measurement itself raises,
+the response carries `velocity_error` and `tracks: []`, as a failed detection
+does, so a caller must not match tracks by position when `velocity_error` is
+set.
+
+A saved set that was never edited reproduces its detected trajectories' net
+velocity, phases, run totals, SNR and `edge` exactly. Its intensities, and so
+`bright`, can differ: the saved set no longer contains the trajectories the
+automatic filters dropped, so their bands stop being excluded from a
+neighbour's background ring, and a phase whose boundary falls in a row the
+detector skipped is measured over the densified rows. Measured on 32 real
+kymographs × 2 BiNet weights with a 0.05 column/frame cut-off: 97 of 200
+trajectories changed a track intensity, 99 a phase intensity.
+
+In the overlay (`render_overlay: true`), `edited` tracks are dashed 6 px on / 4
+off and `manual` ones 2 on / 3 off (overlay pixels, after the 3× vertical
+stretch); detected and `auto` tracks stay solid; the direction colours are
+unchanged. Point rows and phase `t0`/`t1` are kymograph rows in every response.
+
+**SNR**, for every trajectory, detected or supplied: the
+per-row-median-subtracted, polarity-signed kymograph is sampled by linear
+interpolation at the trajectory's sub-pixel column on every row of its
+densified path; the median over those rows is divided by the MAD noise of the
+high-pass residual. Before this change SNR was read at the detector's integer
+column, so a stored trajectory could not reproduce its own SNR. Measured shift
+(new − old, per trajectory kept by a 0.05 column/frame cut-off: n, median, p5,
+p95; 30 kymographs of a 300-frame, 3-channel production video and two TIRF
+kymographs of 621 frames, 2026-12-03):
+
+| channel  | weights   |   n | median |      p5 |    p95 |
+| -------- | --------- | --: | -----: | ------: | -----: |
+| 488 nm   | stock     |   6 | +0.030 |  −0.419 | +0.189 |
+| 488 nm   | finetuned |  67 | +0.000 |  −0.420 | +0.486 |
+| 640 nm   | stock     |   5 | +0.333 |  +0.020 | +0.821 |
+| 640 nm   | finetuned |  42 | +0.022 |  −0.869 | +1.516 |
+| IRM      | stock     |   1 | +0.000 |  +0.000 | +0.000 |
+| IRM      | finetuned |  37 | +0.000 |  −0.594 | +0.000 |
+| TIRF 488 | stock     |   6 | +0.029 |  −0.121 | +0.821 |
+| TIRF 488 | finetuned |  30 | +0.000 |  −0.327 | +0.775 |
+| TIRF 640 | stock     |   0 |        |         |        |
+| TIRF 640 | finetuned |   6 | +0.000 | −10.066 | +0.000 |
+
+With the stock weights KymoButler found 16 trajectories on the TIRF 640
+kymograph, all of them slower than the cut-off. A trajectory whose sub-pixel
+peak sits exactly on its integer column and whose detector skipped no row is
+unchanged (70 of the 200).
+
+**Deploy the ML service before any backend that sends `tracks`:** the request
+models are `extra="forbid"`, so an older ml container answers 422.
 
 ### `POST /api/v1/kymograph/batch`
 
@@ -228,6 +312,8 @@ Memory does not scale with the item count — the frames resident stay one per
 decode thread — so the bound on `items` exists only because the **response** is
 O(items). Errors are per item: one polyline with a single vertex, or a channel
 missing one frame PNG, costs that microtubule its kymograph and nothing else.
+An item may carry its own `tracks`; a supplied track out of range is that
+item's error, like any other.
 
 **Deploy the ML service before any backend that calls this.** The route does not
 exist on an older `ml` container, and the export's kymograph stage degrades to

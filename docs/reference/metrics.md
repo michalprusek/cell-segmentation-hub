@@ -283,16 +283,57 @@ the same pixels in every table.
 
 ## Kymograph velocity
 
-Blob trajectories are detected in the space × time matrix and their slope gives
-velocity. Reported per track: net velocity in µm/s and in px/frame, signal-to-noise
-ratio, total run length and time, the signal and background intensities and
-their difference, and two flags — `bright` (a brightness outlier) and
-`edge_touch` (the trajectory reaches the edge of the kymograph, so the run may be
-truncated).
+Trajectories are detected in the space × time matrix by **KymoButler**, a
+network that segments the whole kymograph at once and resolves crossings with a
+decision module ([ML service API](../api/ml-service.md#post-apiv1kymograph)).
+KymoButler traces a thinned skeleton and so reports whole columns; every point
+is then moved onto the sub-pixel intensity maximum of its row (a three-point
+parabola on a band-passed copy, at most one column). KymoButler works on a
+row-normalised copy of the matrix; every metric below is read from the raw
+matrix.
 
-Sampling along the centerline is **arc-length-uniform** with nearest-neighbour
-interpolation (no blending) and reads 0 outside the frame; detection runs on the
-raw, un-normalised matrix. Velocities depend on `pixel_size_um` and
+Reported per trajectory: net velocity in µm/s and in px/frame, signal-to-noise
+ratio, total run length and time, the signal and background intensities and
+their difference, the phases, and two flags — `bright` (a brightness outlier)
+and `edge_touch` (the trajectory reaches the edge of the kymograph, so the run
+may be truncated).
+
+- **Net velocity** is (last column − first column) / (last row − first row),
+  converted to µm/s with the image pixels per column, `pixel_size_um` and
+  `frame_interval_ms`.
+- **Phases.** The trajectory is interpolated onto every kymograph row and
+  smoothed with a Gaussian of σ = 2.5 frames; a row is a pause when the
+  smoothed speed is at most 0.10 columns per frame, else a run in the direction
+  of motion. A run shorter than 6 frames is demoted to the pause around it, so
+  the phases tile the trajectory end to end, and each carries the least-squares
+  slope of the smoothed track over it. `total_run_length_um` and
+  `total_run_time_s` add up the runs only. In the segments sheet `start_frame`
+  and `end_frame` are real frame indices (the video's 0-based `frameIndex`),
+  not kymograph rows. A duration is counted in kymograph rows × the frame
+  interval, also where a gap in the frame indices lies inside the phase.
+- **SNR**, for every trajectory, detected, edited or drawn: each row of the
+  kymograph has its median subtracted and is signed by the kymograph's
+  polarity. Along the trajectory, densified to one point per row, this matrix
+  is read at the trajectory's own sub-pixel column by linear interpolation
+  between the two neighbouring columns. The median of those values is divided
+  by σ = 1.4826 × the MAD of the high-pass residual (the matrix minus its
+  Gaussian blur of σ = 2), `track_kinematics` in `api/kymograph_velocity.py`.
+  Before the kymograph editor, SNR was read at the detector's integer column;
+  the measured shift is on the ML service page.
+  SNR is not comparable with exports made before the kymograph editor release.
+- **Filters apply only to detection.** A detected trajectory slower than
+  0.01 µm/s (net, and only when the video is calibrated) is dropped as
+  non-processive, and so is one below the optional intensity floor
+  (`min_intensity_minus_bg`, raw counts above background). A saved trajectory is
+  measured however slow or dim it is.
+- **Edited and drawn trajectories** (`source` `edited` or `manual`) are
+  densified to one point per frame by linear interpolation between their
+  vertices and measured by the same code as detected ones: net velocity,
+  phases, SNR, intensities and `bright`.
+
+Sampling along the centerline is **arc-length-uniform** with **bilinear**
+interpolation (`map_coordinates(order=1)`, since 2026-09-01) and reads 0
+outside the frame. Velocities depend on `pixel_size_um` and
 `frame_interval_ms`, both carried in the output so a result can be re-derived.
 
 ---

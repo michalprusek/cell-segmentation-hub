@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
-import KeyboardShortcutsHelp from '@/pages/segmentation/components/KeyboardShortcutsHelp';
+import KeyboardShortcutsHelp, {
+  type ShortcutCategory,
+} from '@/pages/segmentation/components/KeyboardShortcutsHelp';
 
 // framer-motion works in JSDOM but AnimatePresence needs time;
 // mock to passthrough to avoid timeout issues with exit animations
@@ -197,6 +199,53 @@ describe('KeyboardShortcutsHelp', () => {
       <KeyboardShortcutsHelp className="my-custom-class" />
     );
     expect(container.firstChild).toHaveClass('my-custom-class');
+  });
+
+  // ── Another editor's list ─────────────────────────────────────────────────
+
+  describe("another editor's shortcuts", () => {
+    const categories: ShortcutCategory[] = [
+      {
+        title: 'Tools',
+        shortcuts: [{ key: 'V', description: 'Select trajectories' }],
+      },
+      {
+        title: 'Navigation',
+        shortcuts: [
+          {
+            key: '← / PgUp',
+            description: 'Previous microtubule',
+            condition: 'Not while drawing',
+          },
+        ],
+      },
+    ];
+
+    it('lists the given categories and footer instead of its own', () => {
+      render(
+        <KeyboardShortcutsHelp
+          isOpen={true}
+          categories={categories}
+          footerNote="Kymograph editor only."
+        />
+      );
+      expect(screen.getByText('Tools')).toBeInTheDocument();
+      expect(screen.getByText('Select trajectories')).toBeInTheDocument();
+      expect(screen.getByText('← / PgUp')).toBeInTheDocument();
+      expect(screen.getByText('Not while drawing')).toBeInTheDocument();
+      expect(screen.getByText('Kymograph editor only.')).toBeInTheDocument();
+      expect(screen.queryByText('Slice mode')).not.toBeInTheDocument();
+      expect(screen.queryByText('Edit Modes')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/shortcuts work within the segmentation editor/i)
+      ).not.toBeInTheDocument();
+    });
+
+    it('lists its own without them', () => {
+      render(<KeyboardShortcutsHelp isOpen={true} />);
+      expect(screen.getByText('Slice mode')).toBeInTheDocument();
+      expect(screen.queryByText('Select trajectories')).not.toBeInTheDocument();
+    });
   });
 
   // ── Create-shortcut gating ────────────────────────────────────────────────

@@ -30,6 +30,9 @@ import { previewVersion } from '../previews/previewVersion';
  *     source channel is any frame's `originalPath`), and a channel removal can
  *     repoint a frame at one of them. Only explicitly dead shapes go: a frame
  *     directory whose index has no row, a v1 proxy, a stale `.partial`.
+ *     Under `kymographs/`, a live container's thumbnails are never judged;
+ *     only `.tmp` leftovers of an interrupted write go, and a gone
+ *     container's whole directory.
  *  3. No path that ANY row references — and no directory above one — is ever
  *     a candidate, whatever project it sits in.
  *  4. A grace period on the NEWEST mtime in the candidate's subtree. Files are
@@ -57,6 +60,8 @@ export type GcReason =
   | 'stale-partial'
   | 'preview-image-gone'
   | 'preview-superseded'
+  | 'kymograph-container-gone'
+  | 'kymograph-stale-tmp'
   | 'converted-image-gone'
   | 'converted-expired'
   | 'temp'
@@ -88,6 +93,9 @@ export const GRACE_MS: Record<GcReason, number> = {
   // Versioned: a superseded file is reachable only by a page listed before
   // the change, which the endpoint answers with the current file anyway.
   'preview-superseded': HOUR,
+  // Thumbnails are rendered again on demand.
+  'kymograph-container-gone': DERIVED_GRACE_MS,
+  'kymograph-stale-tmp': DERIVED_GRACE_MS,
   'converted-image-gone': DERIVED_GRACE_MS,
   // The display cache's own TTL; this replaces the sweep that ran on every
   // single cache hit (imageService.cleanupConvertedCache).
@@ -407,7 +415,7 @@ class Planner {
     }
   }
 
-  // ── projects/<projectId>/{images/<containerId>, previews/<imageId>} ──
+  // ── projects/<projectId>/{images/<containerId>, previews/<imageId>, kymographs/<containerId>} ──
   async projectsTree(): Promise<void> {
     for (const project of await list(this.abs('projects'))) {
       if (!project.isDir) {continue;}
@@ -426,6 +434,7 @@ class Planner {
         const aKey = path.posix.join(pKey, area.name);
         if (area.name === 'images') {await this.containers(aKey);}
         else if (area.name === 'previews') {await this.previews(aKey);}
+        else if (area.name === 'kymographs') {await this.kymographs(aKey);}
       }
     }
   }
@@ -489,6 +498,43 @@ class Planner {
           'file',
           'preview-superseded'
         );
+      }
+    }
+  }
+
+  /**
+   * `kymographs/<containerId>/<channel>/<trackId>.<version>.png`: the
+   * thumbnails of a container's tracked microtubules. A container that is
+   * gone (or an image that is not a container) loses its whole directory;
+   * inside a live one only the `.<name>.<rand>.tmp` leftovers of an
+   * interrupted write go. Superseded versions and the files of re-minted
+   * trackIds are pruned by the render job (`kymographPreviewService.ts`):
+   * which version is current depends on the track index, which this
+   * collector cannot compute.
+   */
+  private async kymographs(kymographsKey: string): Promise<void> {
+    for (const container of await list(this.abs(kymographsKey))) {
+      if (!container.isDir || !UUID.test(container.name)) {continue;}
+      const cKey = path.posix.join(kymographsKey, container.name);
+      if (!this.snapshot.containerIds.has(container.name)) {
+        await this.consider(cKey, 'dir', 'kymograph-container-gone');
+        continue;
+      }
+      for (const channel of await list(this.abs(cKey))) {
+        if (!channel.isDir) {continue;}
+        const chKey = path.posix.join(cKey, channel.name);
+        for (const file of await list(this.abs(chKey))) {
+          if (
+            file.isDir ||
+            !file.name.startsWith('.') ||
+            !file.name.endsWith('.tmp')
+          ) {continue;}
+          await this.consider(
+            path.posix.join(chKey, file.name),
+            'file',
+            'kymograph-stale-tmp'
+          );
+        }
       }
     }
   }
