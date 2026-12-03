@@ -1,16 +1,51 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 
-/** The history state key of the entry the guard pushes while dirty. */
+/** The history state key of the entry the guard pushes while dirty. Its value
+ *  is the id of that push. */
 export const KYMO_HISTORY_SENTINEL = 'kymoUnsavedGuard';
+
+/** sessionStorage: the id of the sentinel that is on top in this tab, for a
+ *  remount or a reload of the page on its entry. */
+const LIVE_SENTINEL_KEY = 'kymoUnsavedGuard.live';
 
 type Phase =
   'idle' | 'arming' | 'blocked' | 'popping' | 'navigating' | 'leaving';
 
-const hasSentinel = (state: unknown): boolean =>
-  (state as Record<string, unknown> | null | undefined)?.[
+/** The id of the sentinel in a history state; null when it has none. */
+const sentinelOf = (state: unknown): string | null => {
+  const id = (state as Record<string, unknown> | null | undefined)?.[
     KYMO_HISTORY_SENTINEL
-  ] === true;
+  ];
+  return typeof id === 'string' ? id : null;
+};
+
+const newSentinelId = (): string => Math.random().toString(36).slice(2, 12);
+
+function readLiveSentinel(): string | null {
+  try {
+    return sessionStorage.getItem(LIVE_SENTINEL_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Without storage, a reload on the sentinel's entry finds it not armed: a
+ *  Back there then stays on the editor once, and nothing is lost. */
+function writeLiveSentinel(id: string | null): void {
+  try {
+    if (id === null) sessionStorage.removeItem(LIVE_SENTINEL_KEY);
+    else sessionStorage.setItem(LIVE_SENTINEL_KEY, id);
+  } catch {
+    // Storage is off (private mode, quota): see above.
+  }
+}
 
 /**
  * Whether the current entry is the one this document was loaded at (a new
@@ -38,6 +73,19 @@ const isFirstEntry = (): boolean =>
  * editor stays mounted and `onBlockedBack` asks. Pushing it drops the forward
  * entries, so Forward cannot leave a dirty editor either.
  *
+ * A sentinel counts only while it is the one this guard pushed and has not
+ * popped away from: each push carries a new id, and `armed` holds the id of
+ * the one on top. A switch of microtubule or channel pops the sentinel and
+ * then REPLACES its base, so the popped entry stays forward of the new one,
+ * with the old URL and a sentinel in its state. A Forward onto it reaches an
+ * ordinary entry: an edit there pushes a sentinel of its own, and a Back
+ * asks. (When any sentinel counted, that entry read as armed: nothing was
+ * pushed, a Back switched to the other microtubule without asking, and an
+ * in-app navigation from it popped onto the other microtubule instead of
+ * going where it was sent.) The id of the sentinel on top is also kept in
+ * sessionStorage, so that a reload or a remount on its entry finds it armed,
+ * and only then.
+ *
  * Both routers commit a location change inside `React.startTransition`, so a
  * render between `navigate()` and its commit still sees the old location and
  * state. Hence the phase `'arming'`, set before the push: nothing pushes or
@@ -55,7 +103,16 @@ export function useHistoryGuard(o: {
   const navType = useNavigationType();
   const navigate = useNavigate();
   const here = location.pathname + location.search;
-  const onTop = hasSentinel(location.state);
+  // Mounted on the entry of the sentinel this tab has on top (a reload, or a
+  // Back from another page that was reached without the guard): it is armed.
+  // Any other sentinel in the state is a stale one.
+  const [adopted] = useState(() => {
+    const id = sentinelOf(location.state);
+    return id !== null && id === readLiveSentinel() ? id : null;
+  });
+  const armed = useRef<string | null>(adopted);
+  const sentinel = sentinelOf(location.state);
+  const onTop = sentinel !== null && sentinel === armed.current;
   const phase = useRef<Phase>('idle');
   // An in-app navigation that waits for the sentinel to be popped first.
   const pending = useRef<{ to: string; opts?: { replace?: boolean } } | null>(
@@ -68,10 +125,29 @@ export function useHistoryGuard(o: {
   });
 
   const arm = useCallback(() => {
+    const id = newSentinelId();
     phase.current = 'arming';
+    // Before the push: the render that commits it must find it armed.
+    armed.current = id;
+    writeLiveSentinel(id);
     latest.current.navigate(latest.current.here, {
-      state: { [KYMO_HISTORY_SENTINEL]: true },
+      state: { [KYMO_HISTORY_SENTINEL]: id },
     });
+  }, []);
+
+  /** The guard has popped off its sentinel: reached again by Forward, it is
+   *  an ordinary entry. */
+  const disarm = useCallback(() => {
+    if (armed.current === null) return;
+    armed.current = null;
+    writeLiveSentinel(null);
+  }, []);
+
+  // Mounted anywhere but on the sentinel on top: no sentinel of this tab is
+  // on top any more, and one that was may have its base replaced later.
+  // (Under StrictMode the second run finds the sentinel this mount armed.)
+  useEffect(() => {
+    if (armed.current === null) writeLiveSentinel(null);
   }, []);
 
   const backPressed = useCallback(() => {
@@ -91,6 +167,10 @@ export function useHistoryGuard(o: {
     const prev = seen.current;
     if (prev.location === location) return;
     seen.current = { location, here, onTop };
+    // Any pop off the sentinel (a Back, the pop of navigateClean(), a jump of
+    // several entries) leaves it forward of here, where a replace of its
+    // base can make it stale.
+    if (navType === 'POP' && prev.onTop && !onTop) disarm();
     if (phase.current === 'arming' && onTop) {
       if (pending.current) {
         // navigateClean() was called before the sentinel arrived.
@@ -116,7 +196,7 @@ export function useHistoryGuard(o: {
         backPressed();
       }
     }
-  }, [location, here, onTop, navType, navigate, backPressed]);
+  }, [location, here, onTop, navType, navigate, backPressed, disarm]);
 
   // A Back pressed before the push was committed may never show up as a
   // location change; without this the phase would stay 'arming' and the
@@ -125,7 +205,7 @@ export function useHistoryGuard(o: {
     const onPop = () => {
       if (
         phase.current === 'arming' &&
-        !hasSentinel(window.history.state?.usr)
+        sentinelOf(window.history.state?.usr) !== armed.current
       ) {
         pending.current = null;
         backPressed();

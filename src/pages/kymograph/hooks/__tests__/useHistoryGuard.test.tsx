@@ -70,15 +70,23 @@ function Harness() {
       <button onClick={() => guard.navigateClean(EDITOR_B, { replace: true })}>
         to B
       </button>
+      <button onClick={() => guard.navigateClean(EDITOR_C, { replace: true })}>
+        to C
+      </button>
       <button onClick={() => guard.navigateClean(PROJECT)}>to project</button>
       <LocationProbe />
     </div>
   );
 }
 
-function setup() {
-  render(
-    <MemoryRouter initialEntries={['/prev', EDITOR_A]} initialIndex={1}>
+type Entry = string | { pathname: string; search: string; state: unknown };
+
+function setup(
+  entries: Entry[] = ['/prev', EDITOR_A],
+  index = entries.length - 1
+) {
+  return render(
+    <MemoryRouter initialEntries={entries} initialIndex={index}>
       <Routes>
         <Route path="/prev" element={<div>PREV</div>} />
         <Route path="/kymographs/:p/:c" element={<Harness />} />
@@ -100,16 +108,52 @@ const probe = () => screen.getByTestId('location');
 const click = (name: string) =>
   fireEvent.click(screen.getByRole('button', { name }));
 
-/** Dirty, with the sentinel entry committed on top. */
+/** Dirty, with a sentinel entry of its own committed on top: a new push,
+ *  not a sentinel that was in the state already. */
 async function dirtyWithSentinel() {
+  const before = probe().dataset.state;
   click('edit');
-  await waitFor(() =>
-    expect(probe().dataset.state).toContain(KYMO_HISTORY_SENTINEL)
-  );
+  await waitFor(() => {
+    expect(probe().dataset.state).toContain(KYMO_HISTORY_SENTINEL);
+    expect(probe().dataset.state).not.toBe(before);
+  });
 }
 
+/** Back to a page and forward again by `delta` entries, outside a click. */
+const go = (delta: number) =>
+  act(() => {
+    h.nav(delta);
+  });
+
+/** A dirty switch from A to B, then Forward: on A's entry again, whose state
+ *  still holds the sentinel that the switch popped. Returns that state. */
+async function forwardOntoPoppedSentinel(): Promise<string | undefined> {
+  await dirtyWithSentinel();
+  const popped = probe().dataset.state;
+  click('stored'); // discarded, as the page does before it switches
+  click('to B');
+  await waitFor(() => expect(probe().textContent).toBe(EDITOR_B));
+  go(1);
+  await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+  expect(probe().dataset.state).toBe(popped);
+  return popped;
+}
+
+// src/test/setup.ts mocks sessionStorage with one that keeps nothing; the
+// guard keeps the id of its sentinel there for a remount or a reload.
+const stored = new Map<string, string>();
 beforeEach(() => {
   onBlockedBack.mockReset();
+  stored.clear();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => void stored.set(k, String(v)),
+    removeItem: (k: string) => void stored.delete(k),
+    clear: () => stored.clear(),
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('useHistoryGuard', () => {
@@ -284,6 +328,115 @@ describe('useHistoryGuard', () => {
       h.nav(-1);
     });
     await screen.findByText('PREV');
+  });
+
+  // A switch pops the sentinel and replaces its base: the popped entry stays
+  // forward of the new one, with A's URL and a sentinel in its state.
+  it('an entry reached by Forward after a switch is ordinary: an edit pushes a sentinel, and Back asks', async () => {
+    setup();
+    await forwardOntoPoppedSentinel();
+
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+  });
+
+  it('an in-app navigation from an entry reached by Forward goes where it was sent', async () => {
+    setup();
+    await forwardOntoPoppedSentinel();
+
+    click('to project');
+    await screen.findByText('PROJECT');
+    expect(probe().textContent).toBe(PROJECT);
+
+    // Back onto that entry, which mounts the editor on it: still ordinary.
+    go(-1);
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+  });
+
+  it('a sentinel pushed on an entry reached by Forward is not armed when Forward reaches it again', async () => {
+    setup();
+    await forwardOntoPoppedSentinel();
+    await dirtyWithSentinel(); // a sentinel of its own, over A's entry
+    click('stored');
+    click('to C'); // pops it, and replaces A's entry with C
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_C));
+    expect(probe().dataset.state).toBe('null');
+
+    go(1);
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+  });
+
+  // A reload on the entry of the sentinel on top: the editor mounts on it.
+  it('a reload on the sentinel on top finds it armed: one Back leaves a clean editor', async () => {
+    const view = setup();
+    await dirtyWithSentinel();
+    const state = JSON.parse(probe().dataset.state ?? 'null') as unknown;
+    view.unmount();
+
+    setup([
+      '/prev',
+      EDITOR_A,
+      { pathname: '/kymographs/p1/c1', search: '?track=A', state },
+    ]);
+    expect(probe().dataset.state).toBe(JSON.stringify(state));
+    click('back');
+    await screen.findByText('PREV');
+    expect(onBlockedBack).not.toHaveBeenCalled();
+  });
+
+  it('a reload on the sentinel on top: an edit pushes nothing more, and Back asks', async () => {
+    const view = setup();
+    await dirtyWithSentinel();
+    const state = JSON.parse(probe().dataset.state ?? 'null') as unknown;
+    view.unmount();
+
+    setup([
+      '/prev',
+      EDITOR_A,
+      { pathname: '/kymographs/p1/c1', search: '?track=A', state },
+    ]);
+    click('edit');
+    await act(async () => {});
+    expect(probe().dataset.state).toBe(JSON.stringify(state));
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
+  });
+
+  // A jump of two entries from the sentinel leaves the editor without the
+  // guard seeing the pop. Its next mount, on the base, forgets the sentinel:
+  // a switch there replaces that base.
+  it('a mount on any other entry forgets the sentinel, so a remount on it later finds it stale', async () => {
+    setup();
+    await dirtyWithSentinel();
+    go(-2);
+    await screen.findByText('PREV');
+    go(1); // the editor mounts on A's base entry
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+    expect(probe().dataset.state).toBe('null');
+    click('to B'); // clean: replaces the base, the sentinel stays forward
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_B));
+    go(1);
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+    click('to project');
+    await screen.findByText('PROJECT');
+
+    go(-1); // mounts the editor on the sentinel's entry
+    await waitFor(() => expect(probe().textContent).toBe(EDITOR_A));
+    await dirtyWithSentinel();
+    click('back');
+    await waitFor(() => expect(onBlockedBack).toHaveBeenCalledTimes(1));
+    expect(probe().textContent).toBe(EDITOR_A);
   });
 
   it('a Back pressed before the push commits asks too', async () => {

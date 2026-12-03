@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -93,6 +94,7 @@ vi.mock('../components/KymographViewer', () => ({
 }));
 
 const URL_A = '/kymographs/p1/c1?track=track_A&channel=GFP';
+const URL_B = '/kymographs/p1/c1?track=track_B&channel=GFP';
 const UNSAVED_TITLE = 'Save trajectory changes?';
 
 let qc: QueryClient;
@@ -103,6 +105,11 @@ const jsdomLocation = () =>
     .location;
 const probe = () => screen.getByTestId('location');
 const row = (id: string) => screen.queryByTestId(`metrics-row-${id}`);
+const trackButton = (label: string) =>
+  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
+    'button',
+    { name: new RegExp(`^${label}\\b`) }
+  );
 
 function renderApp() {
   return render(
@@ -139,6 +146,25 @@ async function openAndEdit() {
   await waitFor(() =>
     expect(probe().dataset.state).toContain(KYMO_HISTORY_SENTINEL)
   );
+}
+
+/** A switch to T2 with J2 deleted on T1 (discarded), then the browser's
+ *  Forward: on T1's entry again, whose state holds the sentinel the switch
+ *  popped, and T1 loaded afresh. */
+async function forwardAfterDiscardedSwitch() {
+  await openAndEdit();
+  const popped = probe().dataset.state;
+  fireEvent.click(trackButton('T2'));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  );
+  await waitFor(() => expect(probe().textContent).toBe(URL_B));
+  await waitFor(() => expect(row(J2.id)).toBeInTheDocument());
+
+  act(() => window.history.forward());
+  await waitFor(() => expect(probe().textContent).toBe(URL_A));
+  expect(probe().dataset.state).toBe(popped);
+  await waitFor(() => expect(row(J2.id)).toBeInTheDocument());
 }
 
 beforeEach(() => {
@@ -198,6 +224,36 @@ describe('KymographEditor and the browser Back button', () => {
     act(() => window.history.back());
     await screen.findByText('PROJECT');
     expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
+  });
+
+  // A switch pops the sentinel and replaces its base: the popped entry stays
+  // forward of the new microtubule's.
+  it('Forward onto the entry a switch left: an edit there, then Back, asks and keeps the edit', async () => {
+    await forwardAfterDiscardedSwitch();
+    const stale = probe().dataset.state;
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(row(J2.id)).toBeNull());
+    await waitFor(() => expect(probe().dataset.state).not.toBe(stale));
+    expect(probe().dataset.state).toContain(KYMO_HISTORY_SENTINEL);
+
+    act(() => window.history.back());
+    await screen.findByText(UNSAVED_TITLE);
+    expect(probe().textContent).toBe(URL_A);
+    expect(row(J2.id)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(UNSAVED_TITLE)).toBeNull());
+    expect(probe().textContent).toBe(URL_A);
+    expect(row(J2.id)).toBeNull();
+  });
+
+  it('Forward onto the entry a switch left: Back to project goes to the project', async () => {
+    await forwardAfterDiscardedSwitch();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to project' }));
+    await screen.findByText('PROJECT');
+    expect(probe().textContent).toBe('/project/p1?view=kymographs');
   });
 
   it('Save in the Back prompt saves, then leaves', async () => {
