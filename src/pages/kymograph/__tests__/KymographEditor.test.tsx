@@ -517,6 +517,10 @@ describe('KymographEditor: saving', () => {
     expect(enT('kymographEditor.conflict.geometryBody')).toMatch(
       /^The microtubule changed in the video/
     );
+    expect(
+      screen.getByText('The microtubule changed in the video')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
   });
 
   // The server compares the render's geometry on an update too: a second
@@ -548,6 +552,10 @@ describe('KymographEditor: saving', () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeNull();
+    expect(screen.getByText(CONFLICT_TITLE)).toBeInTheDocument();
+    expect(
+      screen.queryByText(enT('kymographEditor.conflict.geometryTitle'))
     ).toBeNull();
   });
 

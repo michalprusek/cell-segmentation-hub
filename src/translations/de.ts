@@ -3489,6 +3489,7 @@ export default {
     conflict: {
       title: 'Jemand anderes hat diese Trajektorien geändert',
       body: 'Ein anderer Benutzer hat diesen Kymograph gespeichert, nachdem Sie ihn geöffnet haben. Laden Sie neu, um seine Version zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      geometryTitle: 'Der Mikrotubulus hat sich im Video geändert',
       geometryBody:
         'Der Mikrotubulus hat sich im Video geändert, nachdem dieser Kymograph geladen wurde. Laden Sie neu, um den aktuellen Kymograph zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
       keepEditing: 'Weiter bearbeiten',

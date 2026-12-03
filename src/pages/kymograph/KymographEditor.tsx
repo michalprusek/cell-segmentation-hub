@@ -1271,7 +1271,9 @@ export default function KymographEditor() {
               ? 'kymographEditor.conflict.existsTitle'
               : conflict?.kind === 'orphan'
                 ? 'kymographEditor.conflict.orphanTitle'
-                : 'kymographEditor.conflict.title'
+                : conflict?.kind === 'geometry'
+                  ? 'kymographEditor.conflict.geometryTitle'
+                  : 'kymographEditor.conflict.title'
           )
         )}
         body={String(

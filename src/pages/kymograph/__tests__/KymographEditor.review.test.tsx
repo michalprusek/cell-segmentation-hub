@@ -374,6 +374,11 @@ describe('KymographEditor: review', () => {
       await screen.findByText(enT('kymographEditor.conflict.geometryBody'))
     ).toBeInTheDocument();
     expect(screen.queryByText(enT('kymographEditor.conflict.body'))).toBeNull();
+    // Nobody else changed anything: the title says what did change.
+    expect(
+      screen.getByText('The microtubule changed in the video')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
     expect(toast.success).not.toHaveBeenCalled();
     // Still to be reviewed: nothing was confirmed.
     expect(screen.getByText(BANNER)).toBeInTheDocument();

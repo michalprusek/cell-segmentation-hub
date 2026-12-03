@@ -3478,6 +3478,7 @@ export default {
     conflict: {
       title: 'Quelqu’un d’autre a modifié ces trajectoires',
       body: 'Un autre utilisateur a enregistré ce kymographe après que vous l’avez ouvert. Rechargez pour voir sa version ; vos modifications non enregistrées ici seront abandonnées.',
+      geometryTitle: 'Le microtubule a changé dans la vidéo',
       geometryBody:
         'Le microtubule a changé dans la vidéo après le chargement de ce kymographe. Rechargez pour voir le kymographe actuel ; vos modifications non enregistrées ici seront abandonnées.',
       keepEditing: 'Continuer à modifier',

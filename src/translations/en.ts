@@ -3473,6 +3473,7 @@ export default {
     conflict: {
       title: 'Someone else changed these trajectories',
       body: 'Another user saved this kymograph after you opened it. Reload to see their version; your unsaved changes here will be discarded.',
+      geometryTitle: 'The microtubule changed in the video',
       geometryBody:
         'The microtubule changed in the video after this kymograph was loaded. Reload to see the current kymograph; your unsaved changes here will be discarded.',
       keepEditing: 'Keep editing',

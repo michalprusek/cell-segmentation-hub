@@ -3461,6 +3461,7 @@ export default {
     conflict: {
       title: 'Otra persona ha cambiado estas trayectorias',
       body: 'Otro usuario guardó este kimógrafo después de que usted lo abriera. Recargue para ver su versión; sus cambios sin guardar aquí se descartarán.',
+      geometryTitle: 'El microtúbulo cambió en el vídeo',
       geometryBody:
         'El microtúbulo cambió en el vídeo después de cargar este kimógrafo. Recargue para ver el kimógrafo actual; sus cambios sin guardar aquí se descartarán.',
       keepEditing: 'Seguir editando',

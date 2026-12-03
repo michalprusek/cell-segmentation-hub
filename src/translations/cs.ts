@@ -3419,6 +3419,7 @@ export default {
     conflict: {
       title: 'Tyto trajektorie změnil někdo jiný',
       body: 'Jiný uživatel uložil tento kymograf poté, co jste ho otevřeli. Znovu načtěte stránku, abyste viděli jeho verzi; vaše neuložené změny zde budou zahozeny.',
+      geometryTitle: 'Mikrotubulus se ve videu změnil',
       geometryBody:
         'Mikrotubulus se ve videu změnil poté, co byl tento kymograf načten. Znovu načtěte aktuální kymograf; vaše neuložené změny zde budou zahozeny.',
       keepEditing: 'Pokračovat v úpravách',
