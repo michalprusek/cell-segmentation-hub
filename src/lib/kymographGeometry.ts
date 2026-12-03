@@ -127,7 +127,25 @@ export function defaultKymographChannel(
  * Iterative, because a trajectory may hold 10 000 points and the recursion can
  * be as deep as that.
  *
- * Effect on the metrics of a real kymograph: <MEASURED>
+ * Effect on the metrics of a real kymograph, measured 2026-12-03 on
+ * `track_mt_4725d29e.IRM.npy` (the denisa_test clone, IRM channel, 838 columns
+ * x 300 rows; the clone kymograph with the most `finetuned` trajectories).
+ * KymoButler with the `finetuned` weights, no cut-off, detected N = 175
+ * trajectories, spanning a median 291 rows; this function at 0.5 columns kept
+ * a median 3 anchors of their 291 points. Each trajectory measured by the ML's
+ * `measure_tracks` before and after (densified, as the ML densifies a saved
+ * one), |change|:
+ * - net velocity: 0 on all 175 (the endpoints are kept);
+ * - total run displacement: changed on 19 of 175, at most 3.785 columns; the
+ *   median relative change of the 33 with a run is 1.18 %;
+ * - total run time: changed on 6, at most 16 frames;
+ * - SNR: changed on 32, at most 0.675;
+ * - intensity_minus_bg: changed on 43, at most 33.6 intensity units;
+ * - number of phases: changed on 3, by at most 4.
+ * The median change of every metric is 0. Against what the table shows before
+ * the first edit (the detected points as measured on the automatic path) these
+ * six numbers are the same: densifying changed 15 of the 175, 13 in their
+ * points and 8 in the intensities of a phase, and none of the metrics above.
  */
 export function rdpSimplify(
   points: readonly KymoPoint[],
