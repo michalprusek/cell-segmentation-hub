@@ -388,6 +388,12 @@ outputs:
 | **Kymograph (space × time)**       | `kymographs/<video>__<microtubule>__<trackId>__<channel>.png` (tracked videos) or `kymographs/<video>__<polyline>__<channel>.png` (untracked videos) with the trajectories drawn on, plus `kymographs/velocity_metrics.xlsx` |
 | **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                                                                                                                       |
 
+In kymograph mode two checkboxes pick the files. **Segmented kymograph images
+(PNG)** writes the PNGs. **Velocity metrics (CSV)** writes
+`velocity_metrics.xlsx` (an Excel workbook despite the label), and only when at
+least one trajectory was found. With both unticked the stage writes nothing. The
+README in `documentation/` names only the files the ticked boxes write.
+
 A kymograph needs time, so the option is only offered when the project actually
 has a multi-frame container. Otherwise the mode is forced to **profiles**.
 

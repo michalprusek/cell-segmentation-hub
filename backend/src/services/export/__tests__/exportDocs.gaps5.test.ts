@@ -135,6 +135,38 @@ describe('generateReadme', () => {
     expect(r).not.toContain('* profiles/');
   });
 
+  // The kymographs/ line of the README, or undefined when there is none.
+  const kymoLine = (r: string) =>
+    r.split('\n').find(l => l.startsWith('* kymographs/'));
+  const PNG_PATTERN = '<video>__<microtubule>__<trackId>__<channel>.png';
+
+  it('names both the PNGs and the workbook when both outputs are ticked', () => {
+    const line = kymoLine(mt({}));
+    expect(line).toContain(PNG_PATTERN);
+    expect(line).toContain('velocity_metrics.xlsx');
+    // The exporter writes the workbook only when a trajectory was found.
+    expect(line).toContain('when any trajectory was found');
+  });
+
+  it('names only the workbook when the segmented images are unticked', () => {
+    // exportMtKymographs writes a PNG only under includeSegmentedImages.
+    const line = kymoLine(mt({ includeSegmentedImages: false }));
+    expect(line).toBeDefined();
+    expect(line).toContain('velocity_metrics.xlsx');
+    expect(line).toContain('when any trajectory was found');
+    expect(line).not.toContain('.png');
+  });
+
+  it('names only the PNGs when the velocity metrics are unticked', () => {
+    // exportMtKymographs writes the workbook only under includeVelocityMetrics.
+    const line = kymoLine(mt({ includeVelocityMetrics: false }));
+    expect(line).toBeDefined();
+    expect(line).toContain(PNG_PATTERN);
+    expect(line).toContain('<video>__<polyline>__<channel>.png');
+    expect(line).not.toContain('velocity_metrics');
+    expect(line).not.toContain('.xlsx');
+  });
+
   it('lists profiles/ in profiles mode', () => {
     const r = mt({ mode: 'profiles' });
     expect(r).toContain('* profiles/');

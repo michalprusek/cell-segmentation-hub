@@ -42,7 +42,13 @@ function readmeScaleLine(
 /** The README's line for the kymograph stage's folder, or '' when the stage
  *  writes none: off, or kymograph mode with both of its outputs unticked (the
  *  exporter then returns before creating the folder). Profiles mode always
- *  writes. Any mode but 'profiles' is kymograph mode, as in the exporter. */
+ *  writes. Any mode but 'profiles' is kymograph mode, as in the exporter.
+ *
+ *  In kymograph mode the line names only what the ticked outputs write, gated
+ *  as in `exportMtKymographs`: the PNGs only with `includeSegmentedImages`,
+ *  the workbook only with `includeVelocityMetrics` and only when a trajectory
+ *  was found (its `wroteWorkbook`), which a README written before the stage
+ *  runs cannot know, hence the wording. */
 function readmeKymographLine(options: ExportOptions): string {
   const kymo = options.mtKymographs;
   if (!kymo?.enabled) {
@@ -51,10 +57,21 @@ function readmeKymographLine(options: ExportOptions): string {
   if (kymo.mode === 'profiles') {
     return '* profiles/ - Per-frame intensity profiles (<stem>__f<frame>.png) and the intensity matrix CSV of each kymograph\n';
   }
-  if (!kymo.includeVelocityMetrics && !kymo.includeSegmentedImages) {
+  const contents: string[] = [];
+  if (kymo.includeSegmentedImages) {
+    contents.push(
+      'Kymographs with the trajectories drawn on (<video>__<microtubule>__<trackId>__<channel>.png; untracked videos <video>__<polyline>__<channel>.png)'
+    );
+  }
+  if (kymo.includeVelocityMetrics) {
+    contents.push(
+      'velocity_metrics.xlsx with the trajectory velocities, written when any trajectory was found'
+    );
+  }
+  if (contents.length === 0) {
     return '';
   }
-  return '* kymographs/ - Kymographs with the trajectories drawn on (<video>__<microtubule>__<trackId>__<channel>.png; untracked videos <video>__<polyline>__<channel>.png) and velocity_metrics.xlsx\n';
+  return `* kymographs/ - ${contents.join(' and ')}\n`;
 }
 
 export function generateReadme(
