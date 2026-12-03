@@ -247,15 +247,14 @@ describe('essayErrorText', () => {
 });
 
 describe('EssayNotices: wells a run could not measure', () => {
-  // A well left for a question (recorded twice, without a part) keeps the
-  // run's raw files, as an unmeasured channel does, so its line says so; a
-  // well whose files could not be used keeps nothing and says nothing of it.
+  // A well the run did not measure keeps the run's raw files whatever the
+  // reason, as an unmeasured channel does, so every such line says so.
   // Params come in the order the worker prints them, sorted by name: t()
   // fills them in that order, so `{{files}}` or `{{channels}}` inside the
   // reason, filled after them, is only filled by the reason's own lookup.
   it.each([
     [
-      { reason: 'recordedTwice', n: 2, wells: 'D05, D06' },
+      { n: 2, reason: 'recordedTwice', wells: 'D05, D06' },
       'Not measured, recorded twice and nobody chose which recording counts: D05, D06. The raw files stay until you delete the run.',
     ],
     [
@@ -263,8 +262,8 @@ describe('EssayNotices: wells a run could not measure', () => {
       'Not measured, without 488 InSol, which the other wells have: E05. The raw files stay until you delete the run.',
     ],
     [
-      { reason: 'filesDoNotFit', n: 1, wells: 'F07' },
-      'Not measured, the files do not fit together into one recording: F07.',
+      { n: 1, reason: 'filesDoNotFit', wells: 'F07' },
+      'Not measured, the files do not fit together into one recording: F07. The raw files stay until you delete the run.',
     ],
     [
       {
@@ -273,20 +272,20 @@ describe('EssayNotices: wells a run could not measure', () => {
         reason: 'untimed',
         wells: 'G08',
       },
-      'Not measured, recorded more than once, and the files cannot be paired by acquisition time (no usable time in WellG08_ChannelIRM_Seq0002.nd2): G08.',
+      'Not measured, recorded more than once, and the files cannot be paired by acquisition time (no usable time in WellG08_ChannelIRM_Seq0002.nd2): G08. The raw files stay until you delete the run.',
     ],
     [
-      { reason: 'framesDiffer', n: 1, wells: 'G08' },
-      'Not measured, the measured channels hold different numbers of frames: G08.',
+      { n: 1, reason: 'framesDiffer', wells: 'G08' },
+      'Not measured, the measured channels hold different numbers of frames: G08. The raw files stay until you delete the run.',
     ],
     [
-      { reason: 'unreadable', n: 1, wells: 'E06' },
-      'Not measured, a file could not be read, or the files do not show the same fields: E06.',
+      { n: 1, reason: 'unreadable', wells: 'E06' },
+      'Not measured, a file could not be read, or the files do not show the same fields: E06. The raw files stay until you delete the run.',
     ],
     // A reason this build has no text for still names the wells.
     [
-      { reason: 'somethingNew', n: 1, wells: 'H09' },
-      'Not measured, see failures.csv in the download: H09.',
+      { n: 1, reason: 'somethingNew', wells: 'H09' },
+      'Not measured, see failures.csv in the download: H09. The raw files stay until you delete the run.',
     ],
   ])('names the wells and why: %o', (params, text) => {
     render(
@@ -340,16 +339,14 @@ describe('EssayNotices: wells a run could not measure', () => {
   );
 
   it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
-    '%s: the line of a well left for a question ends as the unmeasured line does',
+    '%s: the line of a well left unmeasured ends as the unmeasured line does',
     async lang => {
       const n = (await import(`@/translations/${lang}.ts`)).default
         .automatedEssays.notice as Record<string, string>;
       const stop = lang === 'zh' ? '。' : '. ';
       const kept = n.unmeasured.slice(n.unmeasured.indexOf(stop) + stop.length);
       expect(kept).not.toBe('');
-      expect(n.wellsNotMeasuredKept).toBe(
-        n.wellsNotMeasured + (lang === 'zh' ? '' : ' ') + kept
-      );
+      expect(n.wellsNotMeasured.endsWith(stop + kept)).toBe(true);
     }
   );
 });

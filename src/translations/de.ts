@@ -2361,7 +2361,7 @@ export default {
         'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal mit der niedrigsten Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Ein Kanal ohne Lösungskanal seiner Wellenlänge bekommt eine leere Lösungsspalte statt des Werts einer anderen Wellenlänge, und die Karte sagt auch das.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
-        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, das doppelt aufgenommen wurde oder dem ein Teil fehlt, den die anderen Wells haben. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
     },
 
     // Segmenter
@@ -3246,7 +3246,7 @@ export default {
   automatedEssays: {
     rerun: 'Erneut ausführen',
     rerunHint:
-      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal nicht gemessen wurde, ein Kanal keine Rolle hat oder ein doppelt aufgenommenes oder unvollständiges Well nicht gemessen wurde.',
+      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal oder ein Well nicht gemessen wurde oder ein Kanal keine Rolle hat.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
     rerunConfirm:
@@ -3306,8 +3306,7 @@ export default {
         'Kanäle ohne Rolle ({{count}}): {{channels}}. Sie brauchen eine, bevor dieser Ordner gemessen werden kann. Es wurde nichts gemessen; die Rohdaten bleiben erhalten.',
       mainChannel:
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
-      wellsNotMeasured: 'Nicht gemessen, {{reason}}: {{wells}}.',
-      wellsNotMeasuredKept:
+      wellsNotMeasured:
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
     },
     noticeRule: {

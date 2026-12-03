@@ -2339,7 +2339,7 @@ export default {
         'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the one with the lowest wavelength (TIRF 488 before TIRF 640), and the run card says which channel it is. A channel without a solution channel of its own wavelength gets an empty solution column rather than the value of another wavelength, and the card says that too.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
-        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well that was recorded twice or lacks a part the other wells have. The result stays until you delete the job.',
+        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job.',
     },
 
     // Segmenter
@@ -3238,7 +3238,7 @@ export default {
   automatedEssays: {
     rerun: 'Run again',
     rerunHint:
-      'Run this folder again using the files already on the server — no re-upload needed. Uploaded files are kept for 30 days after a run, and for as long as a recorded channel has not been measured, a channel has no role, or a well recorded twice or lacking a part has not been measured.',
+      'Run this folder again using the files already on the server — no re-upload needed. Uploaded files are kept for 30 days after a run, and for as long as a recorded channel or a well has not been measured, or a channel has no role.',
     rerunStarted: 'The run has been queued again.',
     rerunFailed: 'Could not start the run again.',
     rerunConfirm:
@@ -3297,8 +3297,7 @@ export default {
         'Channels without a role ({{count}}): {{channels}}. They need one before this folder can be measured. Nothing was measured; the raw files are kept.',
       mainChannel:
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
-      wellsNotMeasured: 'Not measured, {{reason}}: {{wells}}.',
-      wellsNotMeasuredKept:
+      wellsNotMeasured:
         'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
     },
     noticeRule: {

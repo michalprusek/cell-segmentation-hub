@@ -18,13 +18,10 @@ NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "
 NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
 # Why a whole well was not measured (notice wellsNotMeasured, param ``reason``), in the order
-# the card lists them. failures.csv keeps the full message of every file.
+# the card lists them. failures.csv keeps the full message of every file. A well left
+# unmeasured keeps the run's input whatever the reason (essays_api._keep_action).
 WELL_REASONS: tuple[str, ...] = ("recordedTwice", "missingPart", "filesDoNotFit", "untimed", "framesDiffer",
                                  "unreadable", "other")
-# The reasons that are a question nobody could answer yet (which recording counts; measure the
-# well without the part or leave it out). Such a well keeps the run's input, as a channel
-# without a role does: its raw files are the only way to measure it once the question is answered.
-WELL_REASONS_ASKED: tuple[str, ...] = ("recordedTwice", "missingPart")
 
 # The share of band pixels at the camera's ceiling (2**bits - 1), in percent, from which a run
 # says a channel is saturated. Chosen, not measured: provisional until real runs show what is

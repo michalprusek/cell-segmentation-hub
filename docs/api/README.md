@@ -417,9 +417,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   readouts existed.
 - `keepInput`, for a finished run, is `true` while the input does not expire:
   `KEEP_INPUT.json` exists, or the run's `status.json` records an unmeasured
-  channel, a refusal for a channel without a role, open questions or a well
-  left for a question (the sweep's second guard, for a marker the worker
-  could not write).
+  channel, a refusal for a channel without a role, open questions or a
+  `wellsNotMeasured` notice of any reason (the sweep's second guard, for a
+  marker the worker could not write).
   It is always `false` while the run is queued or running, whatever is on
   disk, by the same rule as `notices`.
 - `error` may be an i18n key starting with `automatedEssays.error.`

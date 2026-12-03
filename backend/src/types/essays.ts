@@ -1,11 +1,10 @@
 /**
  * Automated Essays wire types, shared with the frontend.
  *
- * NOTICE_CODES, WELL_REASONS_ASKED and ESSAYS_MAX_FILES are written out again
- * in src/types/essays.ts, and scripts/verify-shared-types.cjs fails when the
- * two copies differ. backend/essays/module/tests/test_notice_parity.py
- * compares the notice codes of both files, and this file's
- * WELL_REASONS_ASKED, with the worker's own lists
+ * NOTICE_CODES and ESSAYS_MAX_FILES are written out again in
+ * src/types/essays.ts, and scripts/verify-shared-types.cjs fails when the two
+ * copies differ. backend/essays/module/tests/test_notice_parity.py compares
+ * the notice codes of both files with the worker's own list
  * (backend/essays/module/mt_pipeline/notices.py).
  */
 
@@ -25,16 +24,6 @@ export const NOTICE_CODES = [
 ] as const;
 
 export type NoticeCode = (typeof NOTICE_CODES)[number];
-
-/**
- * Why a whole well was not measured (`wellsNotMeasured` param `reason`) when
- * it was a question nobody could answer yet. Such a well keeps the run's
- * input; WELL_REASONS_ASKED in notices.py is the worker's copy, and
- * test_notice_parity.py compares the two. src/types/essays.ts is the card's
- * copy, which says the raw files stay on these wells' line;
- * scripts/verify-shared-types.cjs compares it with this one.
- */
-export const WELL_REASONS_ASKED = ['recordedTwice', 'missingPart'] as const;
 
 /** One thing a run wants the user to know, as the worker printed it. */
 export interface Notice {
@@ -82,8 +71,8 @@ export interface EssayJobDto {
   notices: Notice[];
   /**
    * The input does not expire: the run left a recorded channel unmeasured,
-   * was refused for a channel without a role, or left a well unmeasured for a
-   * question (recorded twice, or without a part). True while KEEP_INPUT.json
+   * was refused for a channel without a role, or left a well unmeasured,
+   * whatever the reason. True while KEEP_INPUT.json
    * exists or status.json records any of these, the second guard for a marker
    * the worker could not write; always false while the run is in flight.
    */

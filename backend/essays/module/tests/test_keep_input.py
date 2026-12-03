@@ -29,7 +29,7 @@ for root in (PKG_ROOT, API_ROOT):
 
 import essays_api  # noqa: E402
 from mt_pipeline.layout import Q1_OPTIONS, Question  # noqa: E402
-from mt_pipeline.notices import Notice, json_line, notice_line  # noqa: E402
+from mt_pipeline.notices import WELL_REASONS, Notice, json_line, notice_line  # noqa: E402
 
 N640 = notice_line(Notice("unmeasured", "warn", {"channel": "TIRF 640", "by": "rule"}))
 DONE = "[done] 1 positions, 2 microtubules, 0 failures in 0.1 min"
@@ -126,18 +126,18 @@ def test_a_channel_the_user_left_out_keeps_the_input_too(worker):
     assert (st["state"], st["error"], st["keepInput"]) == ("completed", None, True)
 
 
-@pytest.mark.parametrize("reason,kept", [("recordedTwice", True), ("missingPart", True),
-                                         ("unreadable", False), ("filesDoNotFit", False)])
-def test_a_well_left_for_a_question_keeps_the_input(worker, reason, kept):
-    """A well recorded twice, or without a part other wells have, waits for an answer
-    nobody can give before the screen exists: its raw files are all it has. A file
-    that cannot be read proves nothing about the channels, as a crash proves nothing."""
+@pytest.mark.parametrize("reason", [*WELL_REASONS, "aReasonAddedLater"])
+def test_a_well_left_unmeasured_keeps_the_input_whatever_the_reason(worker, reason):
+    """A well the run did not measure is recorded data nobody measured, whether it waits
+    for an answer (recorded twice, without a part), was refused (files that do not fit,
+    no time to pair them by, frames that differ) or could not be read: its raw files
+    are the only way to measure it once that is sorted out."""
     line = notice_line(Notice("wellsNotMeasured", "warn", {"reason": reason, "n": 1, "wells": "D05"}))
     st = worker.run([line, "[done] 1 positions, 2 microtubules, 2 failures in 0.1 min"], 0)
     marker = worker.job_dir / "KEEP_INPUT.json"
-    assert (st["state"], st["keepInput"], marker.exists()) == ("completed", kept, kept)
-    if kept:
-        assert json.loads(marker.read_text())["reason"] == "layout_question"
+    assert (st["state"], st["keepInput"], marker.exists()) == ("completed", True, True)
+    m = json.loads(marker.read_text())
+    assert (m["version"], m["reason"], m["channels"]) == (1, "unmeasured_well", [])
 
 
 def test_a_marker_the_disk_refuses_leaves_the_notice_in_status_json(worker, monkeypatch):

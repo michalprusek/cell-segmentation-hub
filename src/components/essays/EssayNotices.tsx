@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
-import { NOTICE_CODES, WELL_REASONS_ASKED, type Notice } from '@/types/essays';
+import { NOTICE_CODES, type Notice } from '@/types/essays';
 
 /**
  * A finished run's notices on its card, one line each: amber for a warning,
@@ -15,9 +15,9 @@ import { NOTICE_CODES, WELL_REASONS_ASKED, type Notice } from '@/types/essays';
  * reason wells were not measured; one without a text points to failures.csv,
  * because the sentence still names the wells. Its text may name the channels
  * a well lacks (`channels`) or the files without a usable acquisition time
- * (`files`). Wells left for a question (WELL_REASONS_ASKED) keep the run's
- * raw files, so their line says so, as the lines of an unmeasured channel and
- * of a channel without a role do.
+ * (`files`). A well left unmeasured keeps the run's raw files whatever the
+ * reason, so its line says so, as the lines of an unmeasured channel and of a
+ * channel without a role do.
  */
 export default function EssayNotices({
   notices,
@@ -48,14 +48,9 @@ export default function EssayNotices({
     }
     return o;
   };
-  const keyOf = (n: Notice): string =>
-    n.code === 'wellsNotMeasured' &&
-    (WELL_REASONS_ASKED as readonly string[]).includes(String(n.params.reason))
-      ? 'automatedEssays.notice.wellsNotMeasuredKept'
-      : `automatedEssays.notice.${n.code}`;
   const shown = (notices ?? []).flatMap((n, i) => {
     if (!(NOTICE_CODES as readonly string[]).includes(n.code)) return [];
-    const key = keyOf(n);
+    const key = `automatedEssays.notice.${n.code}`;
     const text = String(t(key, options(n)));
     return text === key ? [] : [{ n, text, i }];
   });

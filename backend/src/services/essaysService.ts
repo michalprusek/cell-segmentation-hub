@@ -21,7 +21,6 @@ import {
   type EssayJobDto,
   type EssayReadout,
   type Notice,
-  WELL_REASONS_ASKED,
   isNoticeCode,
 } from '../types/essays';
 import {
@@ -152,25 +151,24 @@ export const EXPIRED_INPUT_DIR = 'input.expired';
 /**
  * Whether a run's status.json records something only its raw files can
  * measure later: a channel left unmeasured, a refusal for a channel without a
- * role or open questions, or a well left for a question. The worker's
- * _keep_action writes KEEP_INPUT.json for the same things; this reads what
- * the run printed while it went on, so it still holds when that write failed.
+ * role or open questions, or a well left unmeasured, whatever the reason. The
+ * worker's _keep_action writes KEEP_INPUT.json for the same things; this
+ * reads what the run printed while it went on, so it still holds when that
+ * write failed.
  */
 function statusKeepsInput(ws: WorkerStatus): boolean {
-  const asked: ReadonlySet<string> = new Set(WELL_REASONS_ASKED);
   const notices = Array.isArray(ws.notices) ? (ws.notices as unknown[]) : [];
   return (
     hasQuestions(ws) ||
     notices.some((item) => {
-      const n = (typeof item === 'object' && item !== null ? item : {}) as {
-        code?: unknown;
-        params?: { reason?: unknown } | null;
-      };
+      const code =
+        typeof item === 'object' && item !== null
+          ? (item as { code?: unknown }).code
+          : undefined;
       return (
-        n.code === 'unmeasured' ||
-        n.code === 'layoutRefused' ||
-        (n.code === 'wellsNotMeasured' &&
-          asked.has(String(n.params?.reason)))
+        code === 'unmeasured' ||
+        code === 'layoutRefused' ||
+        code === 'wellsNotMeasured'
       );
     })
   );
@@ -274,11 +272,14 @@ interface KeepMarker {
 /**
  * The marker the worker's _keep_action (backend/essays/essays_api.py) writes
  * for a run, rebuilt from what the run's status.json recorded: the channels of
- * its `unmeasured` notices, in print order and once each; else the channels its
- * role questions (Q1) ask about, sorted, as a layout question. A status.json
- * that cannot be read records no reason, yet statusKeepsInput keeps for it; it
- * becomes a layout question naming no channel, which keeps the input and adds
- * no line to the card, as the unreadable file did.
+ * its `unmeasured` notices, in print order and once each; else, for a run
+ * stopped for a question (questions, or a `layoutRefused` notice), the
+ * channels its role questions (Q1) ask about, sorted, as a layout question;
+ * else, for a `wellsNotMeasured` notice of any reason, a well left unmeasured,
+ * naming no channel. A status.json that cannot be read records no reason, yet
+ * statusKeepsInput keeps for it; it becomes a layout question naming no
+ * channel, which keeps the input and adds no line to the card, as the
+ * unreadable file did.
  *
  * A channel is named by a non-empty string or a number; anything else (a
  * hand-edited or torn status.json) is skipped. String() of an object whose
@@ -287,7 +288,7 @@ interface KeepMarker {
  * is still kept.
  */
 export function keepMarkerOf(ws: WorkerStatus | null): {
-  reason: 'unmeasured_channel' | 'layout_question';
+  reason: 'unmeasured_channel' | 'layout_question' | 'unmeasured_well';
   channels: string[];
 } {
   const field = (item: unknown, key: string): unknown =>
@@ -308,6 +309,13 @@ export function keepMarkerOf(ws: WorkerStatus | null): {
   const questions = Array.isArray(ws?.questions)
     ? (ws.questions as unknown[])
     : [];
+  if (
+    questions.length === 0 &&
+    !notices.some((n) => field(n, 'code') === 'layoutRefused') &&
+    notices.some((n) => field(n, 'code') === 'wellsNotMeasured')
+  ) {
+    return { reason: 'unmeasured_well', channels: [] };
+  }
   const asked = questions
     .filter((q) => field(q, 'q') === 'Q1')
     .map((q) => field(field(q, 'params'), 'name'))
@@ -1014,7 +1022,7 @@ export class EssaysService {
    * Whether the sweep must keep this run's input: KEEP_INPUT.json exists, or
    * status.json records what the marker is for (statusKeepsInput: a channel
    * left unmeasured, a refusal for a channel without a role or open
-   * questions, a well left for a question). Two guards, because the
+   * questions, a well left unmeasured). Two guards, because the
    * worker writes the marker at the end of a run and only warns when that
    * write fails, which a full disk makes likely just when it matters. The
    * card reports this, so it never promises to keep what the sweep removes.
@@ -1582,8 +1590,7 @@ export class EssaysService {
    * until the user dismisses the job, so expiry costs the re-run, not the
    * record. Never while keepsInput holds: that run left a recorded channel
    * unmeasured, was refused for a channel without a role, or left a well
-   * unmeasured for a question (recorded twice, or without a part), and the raw
-   * files are its only copy.
+   * unmeasured, whatever the reason, and the raw files are its only copy.
    *
    * The listing is a snapshot, so right before deleting, the row is read again
    * as it was listed (same status, same updatedAt), then keepsInput. A rerun

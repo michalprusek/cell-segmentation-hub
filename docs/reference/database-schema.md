@@ -160,8 +160,7 @@ Input retention has **no column**. Every finished run's `input/` is kept for
 `updatedAt` for a failed run that has none, and never while the worker's
 marker file `KEEP_INPUT.json` sits in the job folder (a recorded channel was
 not measured, the run was refused because a channel has no role, or a well
-was left unmeasured because it was recorded twice or lacks a part the other
-wells have), nor while the run's `status.json` records any of these, the
+was left unmeasured, whatever the reason), nor while the run's `status.json` records any of these, the
 backend's second guard for a marker the worker could not write. The run's
 notices are likewise not stored here: they live in the job folder's
 `status.json` and reach the API through `toJobDto`.

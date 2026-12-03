@@ -546,8 +546,8 @@ was not measured, with `reason` (`recordedTwice`, `missingPart` with the
 missing `channels`, `filesDoNotFit`, `untimed` with the `files` that hold no
 usable acquisition time, `framesDiffer`, `unreadable`, `other`),
 `n` and `wells`. The app never lets a run's uploaded files expire when the run
-prints an `unmeasured` notice or a `wellsNotMeasured` notice with reason
-`recordedTwice` or `missingPart` (a well left for a question), or stops for a
+prints an `unmeasured` notice or a `wellsNotMeasured` notice, whatever its
+reason, or stops for a
 channel without a role (exit 3, below): the worker records it in
 `KEEP_INPUT.json`, and the backend reads the same from `status.json` as a
 second guard, for a marker the worker could not write (a rerun, which removes

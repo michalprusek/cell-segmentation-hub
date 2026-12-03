@@ -429,8 +429,8 @@ def _tagged(line: str) -> tuple[str, object] | None:
 # Beside status.json in the job folder. While it exists the backend's retention
 # sweep never deletes the job's input/, because a channel recorded there was not
 # measured, the run stopped to ask how to read the folder (a channel without a
-# role), or a well was left unmeasured for a question (recorded twice, or
-# without a part), and the raw files are the only way to measure them later.
+# role), or a well was left unmeasured, whatever the reason, and the raw files
+# are the only way to measure them later.
 # The backend also keeps the input while status.json records any of these: its
 # second guard, for a marker this worker could not write. A rerun removes
 # status.json, so the backend first writes this marker from that record (and
@@ -442,7 +442,7 @@ class KeepAction(NamedTuple):
     """What the end of a run does to KEEP_FILE."""
 
     action: Literal["write", "delete", "leave"]
-    reason: Literal["unmeasured_channel", "layout_question"] | None = None
+    reason: Literal["unmeasured_channel", "layout_question", "unmeasured_well"] | None = None
     channels: tuple[str, ...] = ()
 
 
@@ -473,13 +473,14 @@ def _keep_action(notices: Sequence[dict], code: int,
         return KeepAction("write", "unmeasured_channel",
                           tuple(dict.fromkeys(str(c) for c in names if c not in (None, ""))))
     # A printed question means a channel nobody could give a role to, whatever the
-    # exit code says: keeping the input is the side that cannot lose data. A well
-    # left unmeasured for a question (recorded twice, or without a part other
-    # wells have) is the same: only its raw files can measure it once answered.
-    asked = any(n["code"] == "wellsNotMeasured" and n["params"].get("reason") in _NOTICES.WELL_REASONS_ASKED
-                for n in notices)
-    if code == 3 or questions or asked:
+    # exit code says: keeping the input is the side that cannot lose data.
+    if code == 3 or questions:
         return KeepAction("write", "layout_question", _refused_channels(questions))
+    # A well the run did not measure is recorded data nobody measured, whatever the
+    # reason: one left for a question, one refused, one that could not be read. Only
+    # its raw files can measure it once that is sorted out.
+    if any(n["code"] == "wellsNotMeasured" for n in notices):
+        return KeepAction("write", "unmeasured_well")
     if code == 0 and not n_fail:
         return KeepAction("delete")
     # A crash or an operator error proves nothing about the channels, so the

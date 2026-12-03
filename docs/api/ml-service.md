@@ -410,20 +410,20 @@ job's `input/` while it exists. At the end of every run the worker decides it
 finished state before the marker is settled. The first row that matches
 decides:
 
-| Run ended with                                                                                                                      | Marker                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| any `unmeasured` notice                                                                                                             | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                              |
-| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder                            | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted    |
-| a `wellsNotMeasured` notice whose `reason` is `recordedTwice` or `missingPart` (a well left for a question), no `unmeasured` notice | written: `{"version":1,"reason":"layout_question","channels":[],"writtenAt":"…Z"}`: no question was printed, so no channel is named |
-| exit 0, no failed well, none of the above                                                                                           | deleted                                                                                                                             |
-| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception                                | left as it was: none of these proves the channels were measured                                                                     |
+| Run ended with                                                                                            | Marker                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| any `unmeasured` notice                                                                                   | written: `{"version":1,"reason":"unmeasured_channel","channels":[…],"writtenAt":"…Z"}` (temp + rename)                           |
+| exit 3 (or any `[question]` line), no `unmeasured` notice: the run stopped to ask how to read the folder  | written: `{"version":1,"reason":"layout_question","channels":[…],"writtenAt":"…Z"}`, `channels` = the Q1 channels' names, sorted |
+| a `wellsNotMeasured` notice of any `reason` (a well left unmeasured), no `unmeasured` notice, no question | written: `{"version":1,"reason":"unmeasured_well","channels":[],"writtenAt":"…Z"}`: no channel is named                          |
+| exit 0, no failed well, none of the above                                                                 | deleted                                                                                                                          |
+| any other exit (1, 2, killed by a signal), a partial run, a missing input folder, a worker exception      | left as it was: none of these proves the channels were measured                                                                  |
 
 `status.json` carries `keepInput` (whether the marker exists afterwards),
 `notices`, `readouts` and, after exit 3, `questions`. The backend does not read
 `keepInput`: it keeps the input while the marker exists **or** while
 `status.json` records an `unmeasured` or `layoutRefused` notice, a question, or
-a `wellsNotMeasured` notice with reason `recordedTwice` or `missingPart`
-(`statusKeepsInput` in `essaysService.ts`). That second guard
+a `wellsNotMeasured` notice of any reason (`statusKeepsInput` in
+`essaysService.ts`). That second guard
 covers a marker the worker could not write, which it only logs as a `WARN`; a
 `status.json` the backend cannot read or parse also keeps the input.
 
@@ -433,9 +433,11 @@ and a rerun that fails before it reports a reason of its own (the worker is
 unreachable or restarted, the GPU probe raises, `evaluate.py` dies at start-up)
 would leave the input to expire. So when the marker is missing and
 `status.json` records a reason, the backend first writes `KEEP_INPUT.json` from
-it, by the same rules as the table (the `unmeasured` channels; else
-`layout_question` with the Q1 channels, sorted; a `status.json` it cannot parse
-becomes `layout_question` with no channel; a channel named by anything but a
+it, by the same rules as the table (the `unmeasured` channels; else, for
+questions or a `layoutRefused` notice, `layout_question` with the Q1 channels,
+sorted; else, for a `wellsNotMeasured` notice, `unmeasured_well` with no
+channel; a `status.json` it cannot parse becomes `layout_question` with no
+channel; a channel named by anything but a
 string or a number is left out, and the reason is written with what remains,
 `[]` if nothing does), atomically. When that write fails
 the rerun is refused and nothing changes. The end of the rerun then decides

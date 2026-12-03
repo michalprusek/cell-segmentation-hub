@@ -385,6 +385,31 @@ describe('sweepExpiredInputs', () => {
     level: 'warn',
     params: { channel: 'TIRF 640', by: 'rule' },
   };
+  // A well the run did not measure keeps the input whatever the reason: the
+  // reasons the worker prints today (WELL_REASONS in notices.py) and one it
+  // may print later.
+  const WELL_LEFT = [
+    'recordedTwice',
+    'missingPart',
+    'filesDoNotFit',
+    'untimed',
+    'framesDiffer',
+    'unreadable',
+    'other',
+    'aReasonAddedLater',
+  ].map((reason): [string, Record<string, unknown>] => [
+    `a well left unmeasured (${reason})`,
+    {
+      state: 'completed',
+      notices: [
+        {
+          code: 'wellsNotMeasured',
+          level: 'warn',
+          params: { n: 1, reason, wells: 'D05' },
+        },
+      ],
+    },
+  ]);
   it.each([
     ['an unmeasured channel', { state: 'completed', notices: [UNMEASURED] }],
     [
@@ -407,19 +432,7 @@ describe('sweepExpiredInputs', () => {
         questions: [{ q: 'Q1', target: 'New', params: { name: 'New' } }],
       },
     ],
-    [
-      'a well left for a question',
-      {
-        state: 'completed',
-        notices: [
-          {
-            code: 'wellsNotMeasured',
-            level: 'warn',
-            params: { reason: 'recordedTwice', n: 1, wells: 'D05' },
-          },
-        ],
-      },
-    ],
+    ...WELL_LEFT,
     ['a status.json that cannot be parsed', '{"state": "compl'],
   ])(
     'keeps an input without a marker when status.json records %s',
@@ -459,19 +472,6 @@ describe('sweepExpiredInputs', () => {
           },
         ],
         questions: [],
-      },
-    ],
-    [
-      'a well whose files could not be read',
-      {
-        state: 'completed',
-        notices: [
-          {
-            code: 'wellsNotMeasured',
-            level: 'warn',
-            params: { reason: 'unreadable', n: 1, wells: 'E06' },
-          },
-        ],
       },
     ],
   ])(
@@ -1260,16 +1260,43 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
       },
       { reason: 'layout_question', channels: ['AD', 'New'] },
     ],
+    ...['recordedTwice', 'unreadable'].map(
+      (reason): [string, Record<string, unknown>, Record<string, unknown>] => [
+        `no channel for a well left unmeasured (${reason})`,
+        {
+          state: 'completed',
+          notices: [
+            {
+              code: 'wellsNotMeasured',
+              level: 'warn',
+              params: { n: 1, reason, wells: 'D05' },
+            },
+          ],
+        },
+        { reason: 'unmeasured_well', channels: [] },
+      ]
+    ),
+    // The worker's first match: a run stopped for a question is a layout
+    // question, also beside a well left unmeasured (status.json is not
+    // checked, so it may hold both).
     [
-      'no channel for a well left for a question',
+      'the channels of its role questions before a well',
       {
-        state: 'completed',
+        state: 'failed',
         notices: [
-          {
-            code: 'wellsNotMeasured',
-            level: 'warn',
-            params: { reason: 'recordedTwice', n: 1, wells: 'D05' },
-          },
+          { code: 'wellsNotMeasured', level: 'warn', params: { n: 1, reason: 'unreadable', wells: 'D05' } },
+        ],
+        questions: [{ q: 'Q1', target: 'New', params: { name: 'New' } }],
+      },
+      { reason: 'layout_question', channels: ['New'] },
+    ],
+    [
+      'no channel for a refusal without a question, before a well',
+      {
+        state: 'failed',
+        notices: [
+          { code: 'layoutRefused', level: 'warn', params: { n: 1, channels: 'New' } },
+          { code: 'wellsNotMeasured', level: 'warn', params: { n: 1, reason: 'unreadable', wells: 'D05' } },
         ],
       },
       { reason: 'layout_question', channels: [] },
@@ -1320,7 +1347,7 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
       { reason: 'layout_question', channels: [] },
     ],
   ])('the marker it writes names %s, as the worker would', async (_what, status, expected) => {
-    const id = `kr-${_what.replace(/\W+/g, '-').slice(0, 30)}`;
+    const id = `kr-${_what.replace(/\W+/g, '-').slice(0, 48)}`;
     await unmarkedRun(id, status);
     prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });

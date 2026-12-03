@@ -413,9 +413,9 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   channel the run does not read; `evaluate.py` prints `[notice] {json}`,
   `essays_api.py` stores the list in `status.json`), on exit 3 or any
   question (a channel without a role, reason `layout_question`) and on a
-  `wellsNotMeasured` notice whose reason is in `WELL_REASONS_ASKED`
-  (`recordedTwice`, `missingPart`: a well left for a question, also
-  `layout_question`), deletes it only after exit 0 with no failed well and
+  `wellsNotMeasured` notice of any reason (a well left unmeasured, reason
+  `unmeasured_well`; the reason list is not consulted, so a reason added
+  later keeps too), deletes it only after exit 0 with no failed well and
   none of these, and leaves it on anything else; always BEFORE the terminal
   `status.json` write. The worker only WARNs when that write fails, which a
   full disk makes likely just when it matters, hence the second guard. The
