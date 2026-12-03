@@ -304,7 +304,8 @@ count too).
   by side. **Accept** or a save clears it.
 - Without a match, the edits move to **Orphaned edits**, where you attach them
   to the open microtubule (when it has no saved set on that channel) or delete
-  them. Orphaned edits are never exported.
+  them. Orphaned edits are never exported. An **Accept** of a set that moved
+  there after you opened it is refused and says so; nothing is accepted.
 - If their microtubule comes back later (its polylines restored, for example
   by an undo in the video editor), it cannot be saved on that channel until
   you attach those edits to it or delete them: a save says so and keeps your

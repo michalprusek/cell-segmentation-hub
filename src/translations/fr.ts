@@ -3492,6 +3492,8 @@ export default {
         'Quelqu’un les a modifiées ou supprimées après que cette page les a listées, ou elles ont retrouvé leur microtubule. Rechargez la liste pour les voir telles qu’elles sont maintenant ; le kymographe ouvert ici conserve ses modifications.',
       orphanHoldsTrack:
         'Des modifications antérieures de ce microtubule sur ce canal figurent dans Modifications orphelines. Rattachez-les ici (annulez d’abord vos modifications) ou supprimez-les, puis réessayez. Vos modifications non enregistrées sont conservées.',
+      orphanedMeanwhile:
+        'Non accepté : aucun microtubule de la vidéo ne correspond plus à ces trajectoires ; elles ont donc été déplacées dans Modifications orphelines. Depuis cette liste, rattachez-les à un microtubule ou supprimez-les.',
     },
     shortcuts: {
       categories: {

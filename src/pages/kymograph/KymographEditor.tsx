@@ -350,8 +350,12 @@ export default function KymographEditor() {
     { orphan = false } = {}
   ) => {
     invalidateKymographSet(qc, keys);
-    const code = (error as { response?: { data?: { code?: string } } } | null)
-      ?.response?.data?.code;
+    const response = (
+      error as {
+        response?: { status?: number; data?: { code?: string } };
+      } | null
+    )?.response;
+    const code = response?.data?.code;
     if (!stillHere()) {
       // No dialog could answer it any more, and a generic "your changes are
       // still here" would be untrue.
@@ -370,10 +374,21 @@ export default function KymographEditor() {
               : 'version',
         previousNonce: null,
       });
+    } else if (
+      code === KYMO_ERROR_CODES.setOrphaned &&
+      response?.status === 422
+    ) {
+      // Accept: the set itself was orphaned since it was loaded (a re-track
+      // matched it to no microtubule). Nothing was accepted, and there are no
+      // unsaved changes (Accept is disabled over them); the list (invalidated
+      // above) shows the set under Orphaned edits.
+      toast.error(String(t('kymographEditor.conflict.orphanedMeanwhile')), {
+        id: 'kymo-orphaned-meanwhile',
+      });
     } else if (code === KYMO_ERROR_CODES.setOrphaned) {
-      // Earlier edits of this microtubule, orphaned, hold its key on this
-      // channel: no reload answers that, and the work on screen stays. The
-      // list (invalidated above) shows them under Orphaned edits.
+      // A create (409): earlier edits of this microtubule, orphaned, hold its
+      // key on this channel. No reload answers that, and the work on screen
+      // stays. The list (invalidated above) shows them under Orphaned edits.
       toast.error(String(t('kymographEditor.conflict.orphanHoldsTrack')), {
         id: 'kymo-orphan-holds-track',
       });

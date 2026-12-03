@@ -3475,6 +3475,8 @@ export default {
         'Alguien las cambió o eliminó después de que esta página las listara, o volvieron a su microtúbulo. Vuelva a cargar la lista para verlas como están ahora; el kimógrafo abierto aquí conserva sus cambios.',
       orphanHoldsTrack:
         'Hay ediciones anteriores de este microtúbulo en este canal en Ediciones huérfanas. Asócielas aquí (primero deshaga sus cambios) o elimínelas y vuelva a intentarlo. Sus cambios sin guardar se conservan.',
+      orphanedMeanwhile:
+        'No aceptado: ningún microtúbulo del vídeo coincide ya con estas trayectorias, por lo que se han movido a Ediciones huérfanas. Asócielas allí a un microtúbulo o elimínelas.',
     },
     shortcuts: {
       categories: {

@@ -3433,6 +3433,8 @@ export default {
         'Někdo je po načtení tohoto seznamu změnil nebo smazal, nebo se vrátily ke svému mikrotubulu. Načtěte seznam znovu, abyste je viděli v aktuální podobě; kymograf otevřený zde si své změny ponechá.',
       orphanHoldsTrack:
         'Dřívější úpravy tohoto mikrotubulu na tomto kanálu jsou v seznamu Osiřelé úpravy. Připojte je sem (nejdřív vraťte své změny zpět), nebo je smažte, a zkuste to znovu. Vaše neuložené změny zůstávají.',
+      orphanedMeanwhile:
+        'Nepřijato: těmto trajektoriím už ve videu neodpovídá žádný mikrotubulus, proto byly přesunuty do seznamu Osiřelé úpravy. Tam je připojte k mikrotubulu, nebo je smažte.',
     },
     shortcuts: {
       categories: {

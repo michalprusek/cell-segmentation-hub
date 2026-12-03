@@ -3503,6 +3503,8 @@ export default {
         'Jemand hat sie geändert oder gelöscht, nachdem diese Seite sie aufgelistet hat, oder sie sind zu ihrem Mikrotubulus zurückgekehrt. Laden Sie die Liste neu, um sie im aktuellen Zustand zu sehen; der hier geöffnete Kymograph behält seine Änderungen.',
       orphanHoldsTrack:
         'Frühere Bearbeitungen dieses Mikrotubulus in diesem Kanal stehen unter Verwaiste Bearbeitungen. Hängen Sie sie hier an (machen Sie Ihre Änderungen zuerst rückgängig) oder löschen Sie sie, und versuchen Sie es dann erneut. Ihre ungespeicherten Änderungen bleiben erhalten.',
+      orphanedMeanwhile:
+        'Nicht übernommen: Kein Mikrotubulus im Video passt mehr zu diesen Trajektorien, daher stehen sie jetzt unter Verwaiste Bearbeitungen. Hängen Sie sie dort an einen Mikrotubulus an, oder löschen Sie sie.',
     },
     shortcuts: {
       categories: {

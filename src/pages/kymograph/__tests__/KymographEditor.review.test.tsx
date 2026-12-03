@@ -387,7 +387,9 @@ describe('KymographEditor: review', () => {
     expect(acceptKymographSet).toHaveBeenCalledTimes(1);
   });
 
-  it('an Accept of a set that was orphaned meanwhile points to Orphaned edits', async () => {
+  // Not the 409 of a create whose key an orphan holds: that toast speaks of
+  // attaching "here" and of unsaved changes, and Accept has neither.
+  it('an Accept of a set that was orphaned meanwhile says it moved to Orphaned edits', async () => {
     serveReviewForA();
     vi.mocked(acceptKymographSet).mockRejectedValueOnce(
       Object.assign(new Error('422'), {
@@ -402,11 +404,18 @@ describe('KymographEditor: review', () => {
     fireEvent.click(acceptButton());
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        enT('kymographEditor.conflict.orphanHoldsTrack'),
-        expect.objectContaining({ id: 'kymo-orphan-holds-track' })
+        enT('kymographEditor.conflict.orphanedMeanwhile'),
+        expect.objectContaining({ id: 'kymo-orphaned-meanwhile' })
       )
     );
+    expect(enT('kymographEditor.conflict.orphanedMeanwhile')).toMatch(
+      /^Not accepted: .*Orphaned edits/
+    );
     expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(toast.error).not.toHaveBeenCalledWith(
+      enT('kymographEditor.conflict.orphanHoldsTrack'),
+      expect.anything()
+    );
     expect(toast.error).not.toHaveBeenCalledWith(
       enT('kymographEditor.page.saveFailed')
     );

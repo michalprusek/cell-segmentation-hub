@@ -3487,6 +3487,8 @@ export default {
         'Someone changed or deleted them after this page listed them, or they returned to their microtubule. Reload the list to see them as they are now; the kymograph open here keeps its changes.',
       orphanHoldsTrack:
         'Earlier edits of this microtubule on this channel are under Orphaned edits. Attach them here (undo your changes first) or delete them, then try again. Your unsaved changes are kept.',
+      orphanedMeanwhile:
+        'Not accepted: no microtubule in the video matches these trajectories any more, so they have moved to Orphaned edits. Attach them to a microtubule there, or delete them.',
     },
     shortcuts: {
       categories: {
