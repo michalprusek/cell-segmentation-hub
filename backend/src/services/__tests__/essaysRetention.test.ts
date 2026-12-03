@@ -1468,7 +1468,7 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
   });
 });
 
-describe('the sweep and reruns never act on one input together', () => {
+describe('the sweep, finalize and reruns never act on one job together', () => {
   // The essay_jobs table: findMany, findFirst and updateMany evaluate their
   // where clauses against it, an update moves updatedAt as Postgres's
   // @updatedAt does, and every call answers on a later turn of the event
@@ -1506,6 +1506,7 @@ describe('the sweep and reruns never act on one input together', () => {
   afterEach(() => {
     prisma.essayJob.updateMany.mockReset();
     prisma.essayJob.findFirst.mockReset();
+    prisma.essayJob.findUnique.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -1733,6 +1734,76 @@ describe('the sweep and reruns never act on one input together', () => {
     expect(await readFile(statusFile, 'utf8')).toBe(queued);
     expect(markerStep).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledTimes(1);
+    expect(inputLocks().size).toBe(0);
+  });
+
+  it("a rerun clicked while finalize removes output/ keeps the new run's output", async () => {
+    // finalize marks the row completed and then removes output/. A rerun
+    // clicked in between found a finished run, claimed it and posted
+    // /process, and finalize then removed the output the new run had begun
+    // to write.
+    const id = 'fz1';
+    const dir = await makeJob(id, { results: true });
+    await writeFile(join(dir, 'status.json'), JSON.stringify({ state: 'completed', notices: [] }));
+    table = [{ ...row(id), status: 'running' }];
+    prisma.essayJob.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      await later();
+      const r = table.find((x) => x.id === where.id);
+      return r ? { ...r } : null;
+    });
+    let reached!: () => void;
+    const atUpdate = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The update to completed commits; finalize is held before its next step.
+    prisma.essayJob.update.mockImplementationOnce(
+      async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => {
+        await later();
+        Object.assign(table.find((r) => r.id === where.id)!, { updatedAt: new Date() }, data);
+        reached();
+        await held;
+        return {};
+      }
+    );
+    // The new run's worker starts writing its output.
+    const fresh = join(dir, 'output', 'new-run.csv');
+    http.post.mockImplementationOnce(async () => {
+      await writeFile(fresh, 'the new run');
+      return { data: {} };
+    });
+
+    const finalizing = svc.finalize(row(id), {
+      state: 'completed',
+      mtCount: 5,
+      error: null,
+      notices: [],
+    });
+    await atUpdate;
+    const holder = inputLocks().get(id);
+    const rerun = mod.EssaysService.getInstance().rerunJob('u1', id);
+    // The rerun goes as far as it can: to its dispatch, or into the queue
+    // behind a lock finalize holds. Waited for by state, not by a number of
+    // turns: the rerun's file operations finish on the thread pool, and a
+    // count of turns can run out before they do.
+    const settled = () =>
+      http.post.mock.calls.length > 0 ||
+      (holder !== undefined && inputLocks().get(id) !== holder);
+    for (let i = 0; !settled(); i++) {
+      if (i > 100_000) {
+        throw new Error('the rerun neither dispatched nor queued behind finalize');
+      }
+      await later();
+    }
+    release();
+    await finalizing;
+    await expect(rerun).resolves.toEqual({ ok: true });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(await readFile(fresh, 'utf8')).toBe('the new run');
+    expect(table[0].status).toBe('queued');
     expect(inputLocks().size).toBe(0);
   });
 });

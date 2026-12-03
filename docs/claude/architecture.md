@@ -440,7 +440,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   rerun's re-read makes two clicks exclusive: both read the finished row
   outside the lock, and the second, entering it after the first was
   dispatched, ran the marker step on and deleted the new run's `status.json`
-  before its compare-and-set failed. One backend process, so no column is needed. Notices have no column:
+  before its compare-and-set failed. `finalize` holds the same lock from its
+  update of the row to `completed` through its `rm` of `output/`: a rerun
+  claimed in between had its new output removed by that `rm`. One backend
+  process, so no column is needed. Notices have no column:
   `toJobDto` (enumerative, 16 keys) reads them from `status.json` for finished
   rows only, then adds an `unmeasured` notice for each channel the marker's
   `channels` names that the run did not: a rerun that measured nothing (lost

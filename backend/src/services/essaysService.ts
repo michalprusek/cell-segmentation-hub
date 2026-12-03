@@ -598,12 +598,14 @@ export class EssaysService {
   /**
    * Run `fn` while no other caller holds this job's input: the retention
    * sweep, for all it does to the job's input (its re-read of the row through
-   * the removal of input/), and a rerun, from its own re-read of the row to
-   * its compare-and-set. Without it a rerun could pass between the sweep's
-   * re-read and its removal and be dispatched onto an input that was then
-   * removed. The backend is one process and both run
-   * in this one instance (as `zipping` already assumes), so an in-process
-   * lock is mutual exclusion; callers queue in arrival order.
+   * the removal of input/), a rerun, from its own re-read of the row to its
+   * compare-and-set, and finalize, from its update of the row to completed
+   * through its removal of output/. Without it a rerun could pass between the
+   * sweep's re-read and its removal and be dispatched onto an input that was
+   * then removed, or claim a run finalize had just marked completed and have
+   * its new output removed by finalize. The backend is one process and all
+   * three run in this one instance (as `zipping` already assumes), so an
+   * in-process lock is mutual exclusion; callers queue in arrival order.
    */
   private async withInputLock<T>(
     jobId: string,
@@ -754,7 +756,8 @@ export class EssaysService {
    * emptied output/ over the good zip. The re-queue is a compare-and-set on
    * the finished status, so of two clicks only one dispatches. From a re-read
    * of the row to that compare-and-set the job's input lock is held, the one
-   * the retention sweep holds from its re-read to its removal of input/
+   * the retention sweep holds from its re-read to its removal of input/, and
+   * finalize from its update to completed to its removal of output/
    * (withInputLock). The
    * re-read is what makes two clicks exclusive: both can read the finished row
    * before either claims it, and the second, entering the lock after the first
@@ -1527,35 +1530,41 @@ export class EssaysService {
         await fs.rm(stagedZip, { force: true }).catch(() => {});
       }
 
-      await prisma.essayJob.update({
-        where: { id: job.id },
-        data: {
-          status: 'completed',
-          progress: 100,
-          mtCount: ws.mtCount ?? job.mtCount,
-          device: coerceDevice(ws.device, ws.deviceReason) ?? job.device,
-          // A completed run can still be partial: evaluate.py returns 0 even
-          // when wells failed to read or segment. Carrying `error` on the
-          // success path is what lets the UI say so without withholding the zip.
-          error: ws.error ?? null,
-          resultZipKey,
-          completedAt: new Date(),
-        },
-      });
-      logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
+      // From the update to the removal of output/ under the job's lock, the
+      // one a rerun takes for its claim. The update makes the run one a rerun
+      // may claim, and a rerun claimed in between would have its new output
+      // removed below; it waits instead, and empties output/ itself.
+      await this.withInputLock(job.id, async () => {
+        await prisma.essayJob.update({
+          where: { id: job.id },
+          data: {
+            status: 'completed',
+            progress: 100,
+            mtCount: ws.mtCount ?? job.mtCount,
+            device: coerceDevice(ws.device, ws.deviceReason) ?? job.device,
+            // A completed run can still be partial: evaluate.py returns 0
+            // even when wells failed to read or segment. Carrying `error` on
+            // the success path is what lets the UI say so without
+            // withholding the zip.
+            error: ws.error ?? null,
+            resultZipKey,
+            completedAt: new Date(),
+          },
+        });
+        logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
 
-      // The zip on the uploads volume is now the only copy of the output.
-      // The input is never removed here: sweepExpiredInputs drops it after the
-      // retention window, and never while keepsInput holds.
-      const removeAfterZip = outputDir;
-      await fs
-        .rm(removeAfterZip, { recursive: true, force: true })
-        .catch((e) =>
-          logger.warn(
-            `essays job ${job.id}: post-zip cleanup failed for ${removeAfterZip}: ${String(e)}`,
-            CTX
-          )
-        );
+        // The zip on the uploads volume is now the only copy of the output.
+        // The input is never removed here: sweepExpiredInputs drops it after
+        // the retention window, and never while keepsInput holds.
+        await fs
+          .rm(outputDir, { recursive: true, force: true })
+          .catch((e) =>
+            logger.warn(
+              `essays job ${job.id}: post-zip cleanup failed for ${outputDir}: ${String(e)}`,
+              CTX
+            )
+          );
+      });
       logger.info(
         ESSAYS_INPUT_RETENTION_DAYS > 0
           ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} or status.json says why it must stay`
