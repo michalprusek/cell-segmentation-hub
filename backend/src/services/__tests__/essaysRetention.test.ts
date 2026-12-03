@@ -1065,6 +1065,42 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
       },
       { reason: 'unmeasured_channel', channels: ['TIRF 640', '640 InSol'] },
     ],
+    // status.json is parsed with an unchecked cast, and a hand-edited or torn
+    // file can name a channel with anything. String() of an object whose
+    // toString is not callable throws, which refused every rerun of the job.
+    [
+      'only the channels named by a string or a number',
+      {
+        state: 'completed',
+        notices: [
+          { ...TIRF_640, params: { channel: { toString: 'bad' }, by: 'rule' } },
+          { ...TIRF_640, params: { channel: ['TIRF 488'], by: 'rule' } },
+          { ...TIRF_640, params: { channel: true, by: 'rule' } },
+          { ...TIRF_640, params: { channel: 640, by: 'rule' } },
+          TIRF_640,
+        ],
+      },
+      { reason: 'unmeasured_channel', channels: ['640', 'TIRF 640'] },
+    ],
+    [
+      'no channel when no unmeasured notice names one usably',
+      {
+        state: 'completed',
+        notices: [{ ...TIRF_640, params: { channel: { toString: 'bad' }, by: 'rule' } }],
+      },
+      { reason: 'unmeasured_channel', channels: [] },
+    ],
+    [
+      'no channel when no role question names one usably',
+      {
+        state: 'failed',
+        questions: [
+          { q: 'Q1', target: 'New', params: { name: { toString: 'bad' } } },
+          { q: 'Q1', target: 'AD', params: { name: {} } },
+        ],
+      },
+      { reason: 'layout_question', channels: [] },
+    ],
   ])('the marker it writes names %s, as the worker would', async (_what, status, expected) => {
     const id = `kr-${_what.replace(/\W+/g, '-').slice(0, 30)}`;
     await unmarkedRun(id, status);

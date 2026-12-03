@@ -435,7 +435,9 @@ would leave the input to expire. So when the marker is missing and
 `status.json` records a reason, the backend first writes `KEEP_INPUT.json` from
 it, by the same rules as the table (the `unmeasured` channels; else
 `layout_question` with the Q1 channels, sorted; a `status.json` it cannot parse
-becomes `layout_question` with no channel), atomically. When that write fails
+becomes `layout_question` with no channel; a channel named by anything but a
+string or a number is left out, and the reason is written with what remains,
+`[]` if nothing does), atomically. When that write fails
 the rerun is refused and nothing changes. The end of the rerun then decides
 the marker by the table above.
 `POST /process` resets `notices`, `questions`, `readouts`, `planMismatch` to

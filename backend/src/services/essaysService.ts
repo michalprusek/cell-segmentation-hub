@@ -275,6 +275,12 @@ interface KeepMarker {
  * that cannot be read records no reason, yet statusKeepsInput keeps for it; it
  * becomes a layout question naming no channel, which keeps the input and adds
  * no line to the card, as the unreadable file did.
+ *
+ * A channel is named by a non-empty string or a number; anything else (a
+ * hand-edited or torn status.json) is skipped. String() of an object whose
+ * toString is not callable throws, and that refused every rerun of the job.
+ * The reason stands without a usable name, with `channels: []`, so the input
+ * is still kept.
  */
 export function keepMarkerOf(ws: WorkerStatus | null): {
   reason: 'unmeasured_channel' | 'layout_question';
@@ -285,7 +291,7 @@ export function keepMarkerOf(ws: WorkerStatus | null): {
       ? (item as Record<string, unknown>)[key]
       : undefined;
   const named = (v: unknown): v is string | number =>
-    v !== undefined && v !== null && v !== '';
+    (typeof v === 'string' && v !== '') || typeof v === 'number';
   const notices = Array.isArray(ws?.notices) ? (ws.notices as unknown[]) : [];
   const unmeasured = notices
     .filter((n) => field(n, 'code') === 'unmeasured')
