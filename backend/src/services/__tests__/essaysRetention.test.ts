@@ -743,9 +743,9 @@ describe('sweepExpiredInputs', () => {
   });
 
   it('logs the low free space when the size of the kept inputs cannot be measured', async () => {
-    // A kept job deleted while the estimate lists its files makes a stat
-    // fail. The free space was already confirmed low, yet only "check
-    // failed" was logged, and the day's warning counted as given.
+    // A stat that fails (EIO on a failing disk) leaves the size unknown. The
+    // free space was already confirmed low, yet only "check failed" was
+    // logged, and the day's warning counted as given.
     await makeJob('d3', { marker: true });
     rows = [done('d3', '2026-11-30')];
     vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
@@ -753,9 +753,7 @@ describe('sweepExpiredInputs', () => {
     const realStat = fsp.stat.bind(fsp);
     const statSpy = vi.spyOn(fsp, 'stat').mockImplementation(async (p, opts) => {
       if (String(p).startsWith(inputOf('d3'))) {
-        throw Object.assign(new Error('ENOENT: no such file or directory, stat'), {
-          code: 'ENOENT',
-        });
+        throw Object.assign(new Error('EIO: i/o error, stat'), { code: 'EIO' });
       }
       return realStat(p, opts);
     });
@@ -763,7 +761,7 @@ describe('sweepExpiredInputs', () => {
       vi
         .mocked(logger.warn)
         .mock.calls.filter(([m]) =>
-          /150 GB free \(below 200 GB\); the size of the kept inputs is unavailable \(.*ENOENT.*\); nothing is deleted/.test(
+          /150 GB free \(below 200 GB\); the size of the kept inputs is unavailable \(.*EIO.*\); nothing is deleted/.test(
             m
           )
         );
@@ -780,6 +778,37 @@ describe('sweepExpiredInputs', () => {
     expect(
       vi.mocked(logger.warn).mock.calls.filter(([m]) => /150 GB free/.test(m))
     ).toHaveLength(2);
+  });
+
+  it('a kept file that goes while the estimate lists it counts as nothing, the rest is still summed', async () => {
+    // A kept job deleted, or its input moved aside, between the listing of its
+    // folder and the stat of a file in it: that file holds nothing any more.
+    // Failing the whole estimate for it hid the size of every other input.
+    await makeJob('d5', { marker: true });
+    await sized(join(inputOf('d5'), 'b.nd2'), 1.5e9);
+    await sized(join(inputOf('d5'), 'gone.nd2'), 2e9);
+    rows = [done('d5', '2026-11-30')];
+    vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
+    const gone = join(inputOf('d5'), 'gone.nd2');
+    const fsp = (await import('fs')).promises;
+    const realStat = fsp.stat.bind(fsp);
+    const statSpy = vi.spyOn(fsp, 'stat').mockImplementation(async (p, opts) => {
+      if (String(p) === gone) {
+        await rm(gone);
+      }
+      return realStat(p, opts);
+    });
+    try {
+      await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    } finally {
+      statSpy.mockRestore();
+    }
+    expect(existsSync(gone)).toBe(false);
+    expect(
+      vi
+        .mocked(logger.warn)
+        .mock.calls.filter(([m]) => /150 GB free.*; 1 kept input\(s\) hold 1\.5 GB;/.test(m))
+    ).toHaveLength(1);
   });
 
   it('the day between two low-disk lines starts at a line, not at a check', async () => {

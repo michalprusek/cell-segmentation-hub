@@ -64,7 +64,12 @@ type FinishedRow = Pick<
   'id' | 'userId' | 'status' | 'updatedAt' | 'completedAt'
 >;
 
-/** Bytes in the files under `dir`, or null when `dir` does not exist. */
+/**
+ * Bytes in the files under `dir`, or null when `dir` does not exist. A file or
+ * folder that goes between the listing and its stat (a job deleted, an input
+ * moved aside by the sweep) holds nothing any more and counts as 0; any other
+ * error is thrown.
+ */
 async function dirBytes(dir: string): Promise<number | null> {
   let entries;
   try {
@@ -81,7 +86,13 @@ async function dirBytes(dir: string): Promise<number | null> {
     if (entry.isDirectory()) {
       total += (await dirBytes(p)) ?? 0;
     } else if (entry.isFile()) {
-      total += (await fs.stat(p)).size;
+      try {
+        total += (await fs.stat(p)).size;
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'ENOENT') {
+          throw e;
+        }
+      }
     }
   }
   return total;
@@ -1795,9 +1806,10 @@ export class EssaysService {
    * never expire, so this line is how an operator learns what fills the disk.
    *
    * Low free space, once read, is always logged: when the size of the kept
-   * inputs cannot be measured (a kept job deleted while its files are listed
-   * fails a stat), the line says so instead. The day counts from a line that
-   * was logged, never from a check that logged nothing.
+   * inputs cannot be measured (a folder that cannot be listed, a stat that
+   * fails other than for a file that went), the line says so instead. The
+   * day counts from a line that was logged, never from a check that logged
+   * nothing.
    */
   private async warnIfDiskLow(now: Date): Promise<void> {
     if (now.getTime() - this.lastDiskWarnAt < DISK_WARN_EVERY_MS) {
