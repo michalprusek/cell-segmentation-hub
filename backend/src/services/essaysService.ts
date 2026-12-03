@@ -1737,39 +1737,58 @@ export class EssaysService {
    * Once a day while the uploads volume is below ESSAYS_DISK_WARN_GB free, log
    * how many inputs the sweep keeps (keepsInput) and how large they are. Those
    * never expire, so this line is how an operator learns what fills the disk.
+   *
+   * Low free space, once read, is always logged: when the size of the kept
+   * inputs cannot be measured (a kept job deleted while its files are listed
+   * fails a stat), the line says so instead. The day counts from a line that
+   * was logged, never from a check that logged nothing.
    */
   private async warnIfDiskLow(now: Date): Promise<void> {
     if (now.getTime() - this.lastDiskWarnAt < DISK_WARN_EVERY_MS) {
       return;
     }
+    let free: number;
     try {
-      const free = await this.diskFreeBytes();
-      if (free >= ESSAYS_DISK_WARN_GB * 1e9) {
-        return;
-      }
-      this.lastDiskWarnAt = now.getTime();
-      let count = 0;
-      let bytes = 0;
-      for await (const r of this.finishedRows()) {
-        if (!(await this.keepsInput(r.userId, r.id))) {
-          continue;
-        }
-        const size = await dirBytes(
-          path.join(this.jobDir(r.userId, r.id), 'input')
-        );
-        if (size !== null) {
-          count++;
-          bytes += size;
-        }
-      }
-      logger.warn(
-        `essays: uploads volume has ${Math.round(free / 1e9)} GB free (below ${ESSAYS_DISK_WARN_GB} GB); ` +
-          `${count} kept input(s) hold ${(bytes / 1e9).toFixed(1)} GB; nothing is deleted because of this`,
-        CTX
-      );
+      free = await this.diskFreeBytes();
     } catch (e) {
       logger.warn(`essays: low-disk check failed: ${String(e)}`, CTX);
+      return;
     }
+    if (free >= ESSAYS_DISK_WARN_GB * 1e9) {
+      return;
+    }
+    let kept: string;
+    try {
+      const { count, bytes } = await this.keptInputsSize();
+      kept = `${count} kept input(s) hold ${(bytes / 1e9).toFixed(1)} GB`;
+    } catch (e) {
+      kept = `the size of the kept inputs is unavailable (${String(e)})`;
+    }
+    logger.warn(
+      `essays: uploads volume has ${Math.round(free / 1e9)} GB free (below ${ESSAYS_DISK_WARN_GB} GB); ` +
+        `${kept}; nothing is deleted because of this`,
+      CTX
+    );
+    this.lastDiskWarnAt = now.getTime();
+  }
+
+  /** How many inputs the sweep keeps (keepsInput), and their bytes. */
+  private async keptInputsSize(): Promise<{ count: number; bytes: number }> {
+    let count = 0;
+    let bytes = 0;
+    for await (const r of this.finishedRows()) {
+      if (!(await this.keepsInput(r.userId, r.id))) {
+        continue;
+      }
+      const size = await dirBytes(
+        path.join(this.jobDir(r.userId, r.id), 'input')
+      );
+      if (size !== null) {
+        count++;
+        bytes += size;
+      }
+    }
+    return { count, bytes };
   }
 
   /** Free space on the uploads volume, as an unprivileged writer sees it. */

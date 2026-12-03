@@ -741,6 +741,66 @@ describe('sweepExpiredInputs', () => {
     expect(existsSync(join(inputOf('d1'), 'a.nd2'))).toBe(true);
     expect(existsSync(join(inputOf('d2'), 'a.nd2'))).toBe(true);
   });
+
+  it('logs the low free space when the size of the kept inputs cannot be measured', async () => {
+    // A kept job deleted while the estimate lists its files makes a stat
+    // fail. The free space was already confirmed low, yet only "check
+    // failed" was logged, and the day's warning counted as given.
+    await makeJob('d3', { marker: true });
+    rows = [done('d3', '2026-11-30')];
+    vi.spyOn(svc, 'diskFreeBytes').mockResolvedValue(150e9);
+    const fsp = (await import('fs')).promises;
+    const realStat = fsp.stat.bind(fsp);
+    const statSpy = vi.spyOn(fsp, 'stat').mockImplementation(async (p, opts) => {
+      if (String(p).startsWith(inputOf('d3'))) {
+        throw Object.assign(new Error('ENOENT: no such file or directory, stat'), {
+          code: 'ENOENT',
+        });
+      }
+      return realStat(p, opts);
+    });
+    const lowDisk = () =>
+      vi
+        .mocked(logger.warn)
+        .mock.calls.filter(([m]) =>
+          /150 GB free \(below 200 GB\); the size of the kept inputs is unavailable \(.*ENOENT.*\); nothing is deleted/.test(
+            m
+          )
+        );
+    const t0 = new Date('2026-12-02T00:00:00Z');
+    try {
+      await svc.sweepExpiredInputs(t0);
+      // The warning was given, so the next one is a day later.
+      await svc.sweepExpiredInputs(new Date(t0.getTime() + 60 * 60 * 1000));
+    } finally {
+      statSpy.mockRestore();
+    }
+    expect(lowDisk()).toHaveLength(1);
+    await svc.sweepExpiredInputs(new Date(t0.getTime() + 25 * 60 * 60 * 1000));
+    expect(
+      vi.mocked(logger.warn).mock.calls.filter(([m]) => /150 GB free/.test(m))
+    ).toHaveLength(2);
+  });
+
+  it('the day between two low-disk lines starts at a line, not at a check', async () => {
+    await makeJob('d4', { marker: true });
+    rows = [done('d4', '2026-11-30')];
+    const free = vi.spyOn(svc, 'diskFreeBytes');
+    const t0 = new Date('2026-12-02T00:00:00Z');
+    const hour = (n: number) => new Date(t0.getTime() + n * 60 * 60 * 1000);
+    const lines = () =>
+      vi.mocked(logger.warn).mock.calls.filter(([m]) => /GB free \(below/.test(m));
+    // Plenty of room: no line, so no day starts.
+    free.mockResolvedValue(10e12);
+    await svc.sweepExpiredInputs(t0);
+    // The free space cannot be read: no line either.
+    free.mockRejectedValue(new Error('EIO: statfs'));
+    await svc.sweepExpiredInputs(hour(1));
+    expect(lines()).toHaveLength(0);
+    free.mockResolvedValue(150e9);
+    await svc.sweepExpiredInputs(hour(2));
+    expect(lines()).toHaveLength(1);
+  });
 });
 
 describe('deleteJob', () => {

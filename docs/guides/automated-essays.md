@@ -298,8 +298,9 @@ A **Run again** and the sweep never act on one run's files at once: a click
 that lands while the sweep is deleting them waits for it and is told the
 files are no longer stored, and a run already queued again is skipped. When the
 uploads volume has less than 200 GB free, the backend logs once a day how many
-inputs are kept this way and how much space they take; nothing is deleted
-because of it.
+inputs are kept this way and how much space they take (or, when that cannot be
+measured, the free space alone and that the size is unavailable); nothing is
+deleted because of it.
 
 ---
 
