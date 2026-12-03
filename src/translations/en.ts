@@ -267,6 +267,7 @@ export default {
       uploadedTodayDesc: 'Microscopy images',
       storageUsed: 'Storage Used',
       totalSpaceUsed: 'Total space used',
+      averagePerImage: '~{{size}} MB per image',
       loadFailed:
         'Statistics could not be loaded. Reload the page to try again.',
     },

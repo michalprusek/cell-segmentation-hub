@@ -31,6 +31,7 @@ import {
   cleanup,
   fireEvent,
   act,
+  within,
 } from '@testing-library/react/pure';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -709,11 +710,14 @@ describe('Profile — image totals in one request', () => {
       },
       refreshProfile: mockRefreshProfile,
     });
-    mockGetProjects.mockImplementation((params: { limit?: number }) =>
-      Promise.resolve({
-        projects: projects.slice(0, params?.limit ?? 10),
-        total: projects.length,
-      })
+    // Page-aware, so a reintroduced page walk terminates and fails the
+    // assertions below instead of looping on the same first page forever.
+    mockGetProjects.mockImplementation(
+      ({ limit = 10, page = 1 }: { limit?: number; page?: number } = {}) =>
+        Promise.resolve({
+          projects: projects.slice((page - 1) * limit, page * limit),
+          total: projects.length,
+        })
     );
     mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
     mockGetDashboardStats.mockResolvedValue({
@@ -735,11 +739,23 @@ describe('Profile — image totals in one request', () => {
     resetMocks();
   });
 
-  it('asks the server once and shows its exact numbers', () => {
+  it('asks the server once and shows its exact numbers in their own places', () => {
     expect(mockGetDashboardStats).toHaveBeenCalledTimes(1);
     expect(mockGetDashboardStats.mock.calls[0][0]).toBeInstanceOf(Date);
+    // The processed box holds processedImageCount, and its rate divides by
+    // imageCount: swapping the two fields gives 1234 and 125 %.
+    const processedBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(processedBox.textContent).toContain('987');
+    expect(processedBox.textContent).toContain('80% completion rate');
     expect(screen.getByText('1234')).toBeInTheDocument();
-    expect(screen.getByText('987')).toBeInTheDocument();
+  });
+
+  it('never walks the project pages to count', () => {
+    for (const [params] of mockGetProjects.mock.calls) {
+      expect(params?.page).toBeUndefined();
+      expect(params?.limit ?? 10).toBeLessThanOrEqual(5);
+    }
   });
 
   it('no longer asks each project for its images to count them', () => {
@@ -749,5 +765,53 @@ describe('Profile — image totals in one request', () => {
     for (const [, params] of mockGetProjectImages.mock.calls) {
       expect(params).toEqual({ limit: 5 });
     }
+  });
+});
+
+// ===========================================================================
+// Render N+1 — the totals request fails: dashes and an error, never a 0
+// ===========================================================================
+describe('Profile — image totals fail to load', () => {
+  beforeAll(async () => {
+    currentAuth = Object.freeze({
+      user: {
+        id: 'u10',
+        email: 'dave@example.com',
+        created_at: '2025-03-01T00:00:00Z',
+      },
+      profile: {
+        username: 'Dave Down',
+        title: 'Researcher',
+        organization: 'Lab',
+        bio: 'bio',
+        location: 'Olomouc',
+        avatarUrl: null,
+      },
+      refreshProfile: mockRefreshProfile,
+    });
+    mockGetProjects.mockResolvedValue({ projects: [], total: 0 });
+    mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
+    mockGetDashboardStats.mockRejectedValue(new Error('503'));
+
+    renderProfile();
+    await waitFor(
+      () => expect(screen.queryByText('Dave Down')).toBeInTheDocument(),
+      { timeout: 15000 }
+    );
+  });
+
+  afterAll(() => {
+    cleanup();
+    resetMocks();
+  });
+
+  it('shows a dash and the error under the processed count', () => {
+    const processedBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(within(processedBox).getByText('—')).toBeInTheDocument();
+    expect(
+      within(processedBox).getByText('Error loading data')
+    ).toBeInTheDocument();
+    expect(within(processedBox).queryByText('0')).not.toBeInTheDocument();
   });
 });

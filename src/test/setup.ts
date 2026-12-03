@@ -367,7 +367,15 @@ vi.mock('@/lib/api', () => ({
     }),
     updateUserProfile: vi.fn(),
     changePassword: vi.fn(),
-    getUserStorageStats: vi.fn(),
+    getUserStorageStats: vi.fn(() =>
+      Promise.resolve({
+        totalStorageBytes: 0,
+        totalStorageMB: 0,
+        totalStorageGB: 0,
+        totalImages: 0,
+        averageImageSizeMB: 0,
+      })
+    ),
     getDashboardStats: vi.fn(() =>
       Promise.resolve({
         projectCount: 0,
@@ -442,7 +450,23 @@ vi.mock('@/lib/api', () => ({
     }),
     updateUserProfile: vi.fn(),
     changePassword: vi.fn(),
-    getUserStorageStats: vi.fn(),
+    getUserStorageStats: vi.fn(() =>
+      Promise.resolve({
+        totalStorageBytes: 0,
+        totalStorageMB: 0,
+        totalStorageGB: 0,
+        totalImages: 0,
+        averageImageSizeMB: 0,
+      })
+    ),
+    getDashboardStats: vi.fn(() =>
+      Promise.resolve({
+        projectCount: 0,
+        imageCount: 0,
+        processedImageCount: 0,
+        uploadedSinceCount: 0,
+      })
+    ),
     deleteAccount: vi.fn(),
     getProjects: vi.fn(() =>
       Promise.resolve({ projects: [], total: 0, page: 1, totalPages: 1 })

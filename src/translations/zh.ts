@@ -254,6 +254,7 @@ export default {
       uploadedTodayDesc: '显微图像',
       storageUsed: '已用存储',
       totalSpaceUsed: '总使用空间',
+      averagePerImage: '每张图像约 {{size}} MB',
       loadFailed: '无法加载统计数据。请刷新页面重试。',
     },
     completed: '已完成',

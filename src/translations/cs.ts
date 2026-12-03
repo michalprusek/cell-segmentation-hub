@@ -259,6 +259,7 @@ export default {
       uploadedTodayDesc: 'Mikroskopické snímky',
       storageUsed: 'Využité úložiště',
       totalSpaceUsed: 'Celkem využitého místa',
+      averagePerImage: '~{{size}} MB na obrázek',
       loadFailed:
         'Statistiky se nepodařilo načíst. Zkuste stránku načíst znovu.',
     },

@@ -261,6 +261,7 @@ export default {
       uploadedTodayDesc: 'Images de microscopie',
       storageUsed: 'Stockage utilisé',
       totalSpaceUsed: 'Espace total utilisé',
+      averagePerImage: '~{{size}} Mo par image',
       loadFailed:
         'Impossible de charger les statistiques. Rechargez la page pour réessayer.',
     },

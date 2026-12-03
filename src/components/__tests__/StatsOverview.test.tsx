@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { render } from '@/test/utils/test-utils';
 import StatsOverview from '@/components/StatsOverview';
 
@@ -132,12 +132,21 @@ describe('StatsOverview', () => {
     render(<StatsOverview />);
 
     await waitFor(() => expect(screen.getByText('361')).toBeInTheDocument());
-    expect(screen.getByText('700')).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
+    // Per tile, so two swapped fields fail rather than both still "appearing".
+    expect(
+      within(screen.getByTestId('stat-card-projects')).getByText('361')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('stat-card-processed')).getByText('700')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('stat-card-today')).getByText('12')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('stat-card-storage')).getByText('512 MB')
+    ).toBeInTheDocument();
     // imageCount is not a tile: it must not leak into one.
     expect(screen.queryByText('1000')).not.toBeInTheDocument();
-    expect(screen.getByText('Active studies')).toBeInTheDocument();
-    expect(screen.getByText('Successfully segmented')).toBeInTheDocument();
   });
 
   // The regression this component had: one request per project, all at once
@@ -151,17 +160,33 @@ describe('StatsOverview', () => {
     expect(mockApiClient.getProjects).not.toHaveBeenCalled();
   });
 
-  it("counts today's uploads from the browser's local midnight", async () => {
-    render(<StatsOverview />);
-
-    await waitFor(() =>
-      expect(mockApiClient.getDashboardStats).toHaveBeenCalled()
-    );
-    const since: Date = mockApiClient.getDashboardStats.mock.calls[0][0];
-    const midnight = new Date();
-    midnight.setHours(0, 0, 0, 0);
-    expect(since).toBeInstanceOf(Date);
-    expect(since.getTime()).toBe(midnight.getTime());
+  // Run in a zone that is not UTC (the suite runs in UTC, where local and UTC
+  // midnight coincide and a `setUTCHours` slip would pass unseen). Node
+  // re-reads the zone when process.env.TZ is assigned.
+  it("counts today's uploads from the browser's local midnight, not UTC's", async () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = 'Europe/Prague';
+    try {
+      render(<StatsOverview />);
+      await waitFor(() =>
+        expect(mockApiClient.getDashboardStats).toHaveBeenCalled()
+      );
+      const since: Date = mockApiClient.getDashboardStats.mock.calls[0][0];
+      const now = new Date();
+      const localMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      );
+      expect(since).toBeInstanceOf(Date);
+      expect(since.getTime()).toBe(localMidnight.getTime());
+      expect(since.getTime()).not.toBe(
+        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+      );
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
   });
 
   it('cancels both requests when the dashboard unmounts', async () => {
@@ -194,7 +219,12 @@ describe('StatsOverview', () => {
     await waitFor(() => {
       expect(screen.getByText('512 MB')).toBeInTheDocument();
     });
-    expect(screen.getByText('~2.5 MB per image')).toBeInTheDocument();
+    // Translated (`dashboard.stats.averagePerImage`), not a hard-coded string.
+    expect(
+      within(screen.getByTestId('stat-card-storage')).getByText(
+        '~2.5 MB per image'
+      )
+    ).toBeInTheDocument();
   });
 
   it('displays storage in GB when appropriate', async () => {
@@ -229,6 +259,23 @@ describe('StatsOverview', () => {
     expect(screen.queryByText('0')).not.toBeInTheDocument();
     // Storage came from its own request and still shows.
     expect(screen.getByText('512 MB')).toBeInTheDocument();
+  });
+
+  it('treats an empty answer as a failure instead of hanging on skeletons', async () => {
+    mockApiClient.getDashboardStats.mockResolvedValue(undefined);
+    mockApiClient.getUserStorageStats.mockResolvedValue(undefined);
+
+    render(<StatsOverview />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Statistics could not be loaded. Reload the page to try again.'
+        )
+      ).toBeInTheDocument()
+    );
+    expect(document.querySelectorAll('.animate-pulse')).toHaveLength(0);
+    expect(screen.getAllByText('—')).toHaveLength(4);
   });
 
   it('keeps the counts when only the storage request fails', async () => {
