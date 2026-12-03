@@ -369,7 +369,9 @@ reconciles on a 5-second timer. See
 `/health`'s `queued` counts jobs **waiting**, not the one running; `/status`
 answers from memory, so a restarted worker says `{"state": "unknown"}` about a
 job it lost. The backend's watchdog relies on that: it fails a job idle for an
-hour only when `/status` does not say `queued`, `waiting_gpu` or `running`.
+hour only when `/status` answers and does not say `queued`, `waiting_gpu` or
+`running`. A `/status` that does not answer within 5 s is asked again once a
+minute, and the job is failed only after 10 minutes without any answer.
 
 **Tagged lines.** `evaluate.py` prints three kinds of line for the worker,
 each one JSON object ASCII-escaped with sorted keys (`json_line` in

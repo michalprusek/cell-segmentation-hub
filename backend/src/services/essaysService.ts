@@ -32,15 +32,22 @@ import {
 const CTX = 'EssaysService';
 const RECONCILE_INTERVAL_MS = 5000;
 // After this long without a change to its row, the watchdog asks the worker
-// about a job. It fails the job only when /status does not report it as
-// queued, waiting_gpu or running (a crashed or redeployed worker). Comfortably
-// above the worker's 30-min GPU-wait ceiling.
+// about a job. It fails the job when /status answers and does not report it as
+// queued, waiting_gpu or running (a crashed or redeployed worker), or when the
+// worker has not answered at all for WATCHDOG_UNREACHABLE_GRACE_MS.
+// Comfortably above the worker's 30-min GPU-wait ceiling.
 const STALE_JOB_MS = 60 * 60 * 1000;
 // Before failing an idle row the watchdog asks the worker; these states mean
 // the worker still has the job (queued behind another run, waiting for the
 // GPU, or running).
 const HELD_STATES = new Set(['queued', 'waiting_gpu', 'running']);
 const WATCHDOG_STATUS_TIMEOUT_MS = 5000;
+// A probe that gets no answer proves nothing: a worker stalled past the 5 s
+// deadline still runs the job, and a failed row can be deleted or re-run
+// under it. Such a job is asked again once a minute and failed only after ten
+// minutes without any answer.
+const WATCHDOG_RETRY_MS = 60 * 1000;
+const WATCHDOG_UNREACHABLE_GRACE_MS = 10 * 60 * 1000;
 // Orphaned upload temp files (rejected filter, size trip, client abort) are
 // swept on this cadence once older than the max age.
 const STAGING_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
@@ -494,6 +501,13 @@ export class EssaysService {
   private http: AxiosInstance;
   private uploadDir: string;
   private zipping = new Set<string>(); // jobIds mid-zip — dedupe concurrent finalize
+  // Idle jobs whose worker did not answer the watchdog's probe: since when,
+  // when it was last asked, and the row's updatedAt then. Pruned every tick
+  // to the active rows, so it never holds more than one tick's 200.
+  private unreachable = new Map<
+    string,
+    { since: number; last: number; rowAt: number }
+  >();
   private lastDiskWarnAt = 0;
 
   private constructor() {
@@ -1188,6 +1202,13 @@ export class EssaysService {
       take: 200, // bound the per-tick work; a backlog can't unbound the loop
     });
     const now = Date.now();
+    // Only an active row can be waiting for an answer.
+    const ids = new Set(active.map((job) => job.id));
+    for (const id of [...this.unreachable.keys()]) {
+      if (!ids.has(id)) {
+        this.unreachable.delete(id);
+      }
+    }
     for (const job of active) {
       try {
         const changed = await this.reconcileJob(job);
@@ -1205,7 +1226,31 @@ export class EssaysService {
             status: job.status,
             updatedAt: job.updatedAt,
           };
-          if (await this.workerStillHolds(job.id)) {
+          // A worker that did not answer is asked again once a minute. The
+          // wait belongs to the row as it was: one that changed since (a
+          // touch after an answer, a rerun) starts a new one.
+          const rowAt = job.updatedAt.getTime();
+          const kept = this.unreachable.get(job.id);
+          const seen = kept?.rowAt === rowAt ? kept : undefined;
+          if (seen && now - seen.last < WATCHDOG_RETRY_MS) {
+            continue;
+          }
+          const verdict = await this.probeWorker(job.id);
+          if (verdict === 'unreachable') {
+            const since = seen?.since ?? now;
+            this.unreachable.set(job.id, { since, last: now, rowAt });
+            if (now - since < WATCHDOG_UNREACHABLE_GRACE_MS) {
+              logger.warn(
+                `essays job ${job.id} idle > ${STALE_JOB_MS}ms and the worker did not answer; kept, ` +
+                  `asking again in ${WATCHDOG_RETRY_MS / 1000} s, failed after ` +
+                  `${WATCHDOG_UNREACHABLE_GRACE_MS / 60000} min without an answer`,
+                CTX
+              );
+              continue;
+            }
+          }
+          this.unreachable.delete(job.id);
+          if (verdict === 'held') {
             await prisma.essayJob.updateMany({
               where: unchanged,
               data: { updatedAt: new Date() },
@@ -1224,8 +1269,12 @@ export class EssaysService {
             },
           });
           if (failed.count > 0) {
+            const why =
+              verdict === 'released'
+                ? 'the worker does not hold it'
+                : `the worker has not answered for ${WATCHDOG_UNREACHABLE_GRACE_MS / 60000} min`;
             logger.error(
-              `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) and the worker does not hold it — marked failed`,
+              `essays job ${job.id} timed out (idle > ${STALE_JOB_MS}ms) and ${why} — marked failed`,
               undefined,
               CTX
             );
@@ -1238,25 +1287,28 @@ export class EssaysService {
   }
 
   /**
-   * Whether the worker still has this job. Its /status answers from memory, so
-   * a restarted worker says 'unknown' about a job it lost. No answer within
-   * the timeout counts as not held, so an unreachable worker gets the same
-   * verdict as before the watchdog asked.
+   * What the worker says about this job. Its /status answers from memory, so
+   * a restarted worker says 'unknown' about a job it lost: 'released', like
+   * any state but queued, waiting_gpu or running. No answer within the
+   * timeout (a stall, a refused connection) is 'unreachable', which proves
+   * nothing about the job: a stalled worker still runs it.
    */
-  private async workerStillHolds(jobId: string): Promise<boolean> {
+  private async probeWorker(
+    jobId: string
+  ): Promise<'held' | 'released' | 'unreachable'> {
     try {
       const res = await this.http.get(`/status/${jobId}`, {
         timeout: WATCHDOG_STATUS_TIMEOUT_MS,
       });
       const data = res?.data as { state?: unknown } | undefined;
       const state = typeof data?.state === 'string' ? data.state : '';
-      return HELD_STATES.has(state);
+      return HELD_STATES.has(state) ? 'held' : 'released';
     } catch (e) {
       logger.warn(
         `essays watchdog: worker /status for ${jobId} did not answer: ${String(e)}`,
         CTX
       );
-      return false;
+      return 'unreachable';
     }
   }
 

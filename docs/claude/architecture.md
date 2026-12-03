@@ -425,9 +425,14 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   `updateMany` back to `queued`, then `POST /process`; the other order let a
   reconcile tick finalize the previous `completed` status into a zip of the
   emptied `output/`. **Watchdog:** a row idle > 1 h is
-  failed only when the worker's `/status` (5 s) does not report `queued`,
-  `waiting_gpu` or `running`, so a job queued behind a long run survives; a
-  subprocess that hangs while reported `running` is no longer failed from here.
+  failed only when the worker's `/status` (5 s) answers with something other
+  than `queued`, `waiting_gpu` or `running` (`probeWorker` → `released`), so a
+  job queued behind a long run survives; a subprocess that hangs while
+  reported `running` is no longer failed from here. No answer
+  (`unreachable`) is not a release: a stalled worker still runs the job, and
+  a failed row can be deleted or re-run under it. It is asked again once a
+  minute (`unreachable` map, in memory, pruned to the active rows each tick,
+  keyed to the row's `updatedAt`) and failed after 10 min without an answer.
 - **Every channel is measured (2026-12-02).** Until then `nd2_io` measured
   whichever `tirf` channel came first, so channel ORDER decided which of
   `TIRF 488` / `TIRF 640` was measured and the other was lost (the incident
