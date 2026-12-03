@@ -1105,9 +1105,12 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       })
     );
     fsAccess.mockResolvedValue(undefined);
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
     const dto = await svc().getJob(USER, 'a');
-    expect(prismaMock.essayJob.update).toHaveBeenCalledWith(
+    // A compare-and-set on the row finalize re-read.
+    expect(prismaMock.essayJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: { id: 'a', status: 'running', updatedAt: running.updatedAt },
         data: expect.objectContaining({ status: 'completed' }),
       })
     );

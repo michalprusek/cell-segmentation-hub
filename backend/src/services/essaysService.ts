@@ -1645,6 +1645,8 @@ export class EssaysService {
       return;
     }
     this.zipping.add(job.id);
+    // The row as this attempt re-read it, for the write in the catch below.
+    let asRead: { id: string; status: string; updatedAt: Date } | undefined;
     try {
       // Re-read inside the guard — the captured `job` is a snapshot and both the
       // timer and getJob can reach finalize; bail if another path already zipped.
@@ -1652,16 +1654,32 @@ export class EssaysService {
       if (!fresh || (fresh.status === 'completed' && fresh.resultZipKey)) {
         return;
       }
+      // Every write below is a compare-and-set on the row as read here
+      // (failure pattern 24). Packaging does not move updatedAt, so the
+      // watchdog can fail the row meanwhile and a rerun claim it and dispatch
+      // a new run; this attempt then writes nothing and leaves output/, which
+      // the new run owns, alone. A const, so no write here can see the
+      // undefined that an optional `where` would take as every row.
+      const unchanged = {
+        id: job.id,
+        status: fresh.status,
+        updatedAt: fresh.updatedAt,
+      };
+      asRead = unchanged;
 
       const outputDir = path.join(this.jobDir(job.userId, job.id), 'output');
       // No results.csv means the run wrote nothing worth packaging, or the
       // folder was emptied under it. Zipping it anyway gives a valid, empty
       // archive that the card would offer as this run's result.
       if (!(await this.outputHasResults(outputDir))) {
-        await prisma.essayJob.update({
-          where: { id: job.id },
+        const failed = await prisma.essayJob.updateMany({
+          where: unchanged,
           data: { status: 'failed', error: EMPTY_OUTPUT_ERROR },
         });
+        if (failed.count === 0) {
+          this.standDown(job.id);
+          return;
+        }
         logger.error(
           `essays job ${job.id}: output has no results.csv, nothing packaged; output/ kept for inspection`,
           undefined,
@@ -1692,10 +1710,12 @@ export class EssaysService {
       // From the update to the removal of output/ under the job's lock, the
       // one a rerun takes for its claim. The update makes the run one a rerun
       // may claim, and a rerun claimed in between would have its new output
-      // removed below; it waits instead, and empties output/ itself.
-      await this.withInputLock(job.id, async () => {
-        await prisma.essayJob.update({
-          where: { id: job.id },
+      // removed below; it waits instead, and empties output/ itself. The lock
+      // covers only this commit: a rerun that claimed the row while it was
+      // packaged is caught by the compare-and-set.
+      const committed = await this.withInputLock(job.id, async () => {
+        const done = await prisma.essayJob.updateMany({
+          where: unchanged,
           data: {
             status: 'completed',
             progress: 100,
@@ -1710,6 +1730,10 @@ export class EssaysService {
             completedAt: new Date(),
           },
         });
+        if (done.count === 0) {
+          this.standDown(job.id);
+          return false;
+        }
         logger.info(`essays job ${job.id} completed -> ${resultZipKey}`, CTX);
 
         // The zip on the uploads volume is now the only copy of the output.
@@ -1723,7 +1747,11 @@ export class EssaysService {
               CTX
             )
           );
+        return true;
       });
+      if (!committed) {
+        return;
+      }
       logger.info(
         ESSAYS_INPUT_RETENTION_DAYS > 0
           ? `essays job ${job.id}: input kept ${ESSAYS_INPUT_RETENTION_DAYS} d, or while ${KEEP_INPUT_FILE} or status.json says why it must stay`
@@ -1739,18 +1767,34 @@ export class EssaysService {
         undefined,
         CTX
       );
-      await prisma.essayJob
-        .update({
-          where: { id: job.id },
-          data: {
-            status: 'failed',
-            error: 'Results could not be packaged for download.',
-          },
-        })
-        .catch(() => {});
+      // Before the re-read there is no row version to compare against, and
+      // nothing to write: a row this finalize never read stays as it is.
+      if (asRead) {
+        const failed = await prisma.essayJob
+          .updateMany({
+            where: asRead,
+            data: {
+              status: 'failed',
+              error: 'Results could not be packaged for download.',
+            },
+          })
+          .catch(() => null);
+        if (failed?.count === 0) {
+          this.standDown(job.id);
+        }
+      }
     } finally {
       this.zipping.delete(job.id);
     }
+  }
+
+  /** A finalize whose row changed since it read it writes nothing more. */
+  private standDown(jobId: string): void {
+    logger.warn(
+      `essays job ${jobId}: the row changed while its output was packaged (the watchdog failed it, ` +
+        `or a rerun claimed it); this finalize stood down, leaving the row and output/ as they are`,
+      CTX
+    );
   }
 
   /** Whether the run wrote results.csv. Only "no such file" is a no; any other

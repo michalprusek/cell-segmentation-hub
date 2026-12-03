@@ -451,7 +451,15 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   dispatched, ran the marker step on and deleted the new run's `status.json`
   before its compare-and-set failed. `finalize` holds the same lock from its
   update of the row to `completed` through its `rm` of `output/`: a rerun
-  claimed in between had its new output removed by that `rm`. A delete whose
+  claimed in between had its new output removed by that `rm`. The lock covers
+  only that commit, and packaging does not move `updatedAt`, so the watchdog
+  could fail a row still being packaged and a rerun claim it; the old
+  finalize then wrote `completed` and its zip over the queued row by id. So
+  every write of `finalize` is a compare-and-set on the id, status and
+  `updatedAt` it re-read (pattern 24): when the row changed it writes
+  nothing, leaves `output/` alone and logs that it stood down. A row the
+  watchdog failed during packaging stays `failed` even when no rerun
+  followed; Re-run measures it again. A delete whose
   clean-up list could not be written (`deleteUnrecorded`) holds it from its
   re-read of the row through the removal of the files to its row delete. One
   backend process, so no column is needed. Notices have no column:

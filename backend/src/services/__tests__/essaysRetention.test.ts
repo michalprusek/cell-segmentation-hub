@@ -28,6 +28,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { logger } from '../../utils/logger';
 import { sweepPendingCleanups } from '../accountFiles';
+import { createZipArchive } from '../export/exportFileOperations';
 
 // The global test setup replaces `fs/promises` with a mock; this suite is
 // about what is really left on disk.
@@ -229,6 +230,16 @@ beforeEach(() => {
 });
 
 describe('finalize', () => {
+  // Every write of finalize is a compare-and-set on the row it re-read.
+  const asRead = (id: string) => ({
+    id,
+    status: 'running',
+    updatedAt: row(id).updatedAt,
+  });
+  beforeEach(() => {
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+  });
+
   it('keeps input/ after a clean run and removes only output/', async () => {
     const dir = await makeJob('j1', { results: true });
     prisma.essayJob.findUnique.mockResolvedValue({
@@ -245,9 +256,9 @@ describe('finalize', () => {
     expect(existsSync(join(dir, 'input', 'a.nd2'))).toBe(true);
     expect(existsSync(join(dir, 'output'))).toBe(false);
     expect(existsSync(join(ROOT, 'essays-results', 'j1.zip'))).toBe(true);
-    expect(prisma.essayJob.update).toHaveBeenCalledWith(
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'j1' },
+        where: asRead('j1'),
         data: expect.objectContaining({
           status: 'completed',
           resultZipKey: 'essays-results/j1.zip',
@@ -270,11 +281,12 @@ describe('finalize', () => {
       mtCount: 0,
       error: null,
     });
-    expect(prisma.essayJob.update).toHaveBeenCalledWith({
-      where: { id: 'j2' },
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith({
+      where: asRead('j2'),
       data: { status: 'failed', error: 'automatedEssays.error.emptyOutput' },
     });
-    expect(prisma.essayJob.update).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.update).not.toHaveBeenCalled();
     expect(existsSync(join(ROOT, 'essays-results', 'j2.zip'))).toBe(false);
     // Kept for inspection, and the input for a re-run.
     expect(existsSync(join(dir, 'output', 'failures.csv'))).toBe(true);
@@ -308,14 +320,14 @@ describe('finalize', () => {
     } finally {
       access.mockRestore();
     }
-    expect(prisma.essayJob.update).toHaveBeenCalledWith({
-      where: { id: 'j4' },
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith({
+      where: asRead('j4'),
       data: {
         status: 'failed',
         error: 'Results could not be packaged for download.',
       },
     });
-    expect(prisma.essayJob.update).not.toHaveBeenCalledWith(
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           error: 'automatedEssays.error.emptyOutput',
@@ -345,6 +357,7 @@ describe('finalize', () => {
       error: null,
     });
     expect(prisma.essayJob.update).not.toHaveBeenCalled();
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
     expect(await readFile(zip, 'utf8')).toBe('good');
     expect(existsSync(join(inputOf('j3'), 'a.nd2'))).toBe(true);
   });
@@ -1955,13 +1968,13 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       release = resolve;
     });
     // The update to completed commits; finalize is held before its next step.
-    prisma.essayJob.update.mockImplementationOnce(
-      async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => {
-        await later();
-        Object.assign(table.find((r) => r.id === where.id)!, { updatedAt: new Date() }, data);
+    const cas = prisma.essayJob.updateMany.getMockImplementation()!;
+    prisma.essayJob.updateMany.mockImplementationOnce(
+      async (a: { where: Where; data: Partial<Row> }) => {
+        const done = await cas(a);
         reached();
         await held;
-        return {};
+        return done;
       }
     );
     // The new run's worker starts writing its output.
@@ -2031,4 +2044,108 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     expect(table[0].status).toBe('queued');
     expect(inputLocks().size).toBe(0);
   });
+
+  it.each([
+    ['packages it', false],
+    ['cannot package it, its output/ emptied', true],
+  ])(
+    'a finalize whose run the watchdog failed and a rerun claimed while it %s leaves the new run alone',
+    async (_how, zipFails) => {
+      // The watchdog fails a row whose output is still being packaged:
+      // packaging does not move updatedAt, so its compare-and-set matches. A
+      // rerun then claims the failed row and dispatches a new run. The old
+      // finalize wrote its verdict over the queued row by id, completed with
+      // the old zip or failed when packaging broke on the output/ the rerun
+      // emptied, and removed output/, which the new run writes to.
+      const id = zipFails ? 'fz3' : 'fz2';
+      const dir = await makeJob(id, { results: true });
+      await writeFile(
+        join(dir, 'status.json'),
+        JSON.stringify({ state: 'completed', notices: [] })
+      );
+      table = [{ ...row(id), status: 'running' }];
+      prisma.essayJob.findUnique.mockImplementation(
+        async ({ where }: { where: { id: string } }) => {
+          await later();
+          const r = table.find((x) => x.id === where.id);
+          return r ? { ...r } : null;
+        }
+      );
+      // An update by id, as Postgres answers it.
+      prisma.essayJob.update.mockImplementation(
+        async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => {
+          await later();
+          const r = table.find((x) => x.id === where.id);
+          if (!r) {
+            throw new Error('No record was found for an update.');
+          }
+          Object.assign(r, { updatedAt: new Date() }, data);
+          return { ...r };
+        }
+      );
+      let packaging!: () => void;
+      const atZip = new Promise<void>((resolve) => {
+        packaging = resolve;
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.mocked(createZipArchive).mockImplementationOnce(
+        async (_dir: string, base: string) => {
+          packaging();
+          await held;
+          if (zipFails) {
+            throw Object.assign(new Error('ENOENT: no such file or directory'), {
+              code: 'ENOENT',
+            });
+          }
+          const zip = join(process.env.EXPORT_DIR as string, `${base}.zip`);
+          await writeFile(zip, 'the old run');
+          return zip;
+        }
+      );
+      const fresh = join(dir, 'output', 'new-run.csv');
+      http.post.mockImplementationOnce(async () => {
+        await writeFile(fresh, 'the new run');
+        return { data: {} };
+      });
+
+      const finalizing = svc.finalize(row(id), {
+        state: 'completed',
+        mtCount: 5,
+        error: null,
+        notices: [],
+      });
+      await atZip;
+      // The watchdog's compare-and-set, on the row as its tick read it.
+      const timedOut = await prisma.essayJob.updateMany({
+        where: { id, status: 'running', updatedAt: row(id).updatedAt },
+        data: {
+          status: 'failed',
+          error: 'Worker stopped reporting (job timed out).',
+        },
+      });
+      expect(timedOut.count).toBe(1);
+      await expect(
+        mod.EssaysService.getInstance().rerunJob('u1', id)
+      ).resolves.toEqual({ ok: true });
+      release();
+      await finalizing;
+
+      expect(table[0]).toMatchObject({
+        status: 'queued',
+        error: null,
+        resultZipKey: null,
+        completedAt: null,
+      });
+      expect(await readFile(fresh, 'utf8')).toBe('the new run');
+      expect(http.post).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('stood down'),
+        'EssaysService'
+      );
+      expect(inputLocks().size).toBe(0);
+    }
+  );
 });
