@@ -89,13 +89,30 @@ password change and no account deletion: those are `POST
 /api/auth/change-password` and `DELETE /api/auth/profile`. (Both used to exist
 here as stubs that answered success and did nothing; removed 2026-10-07.)
 
-| Method | Path                       | Purpose                                 |
-| ------ | -------------------------- | --------------------------------------- |
-| GET    | `/api/users/profile`       | Profile                                 |
-| PUT    | `/api/users/profile`       | Update profile                          |
-| GET    | `/api/users/settings`      | Preferences (language, theme, consents) |
-| GET    | `/api/users/storage-stats` | Storage usage                           |
-| GET    | `/api/users/activity`      | Recent activity, `limit` + `offset`     |
+| Method | Path                         | Purpose                                        |
+| ------ | ---------------------------- | ---------------------------------------------- |
+| GET    | `/api/users/profile`         | Profile                                        |
+| PUT    | `/api/users/profile`         | Update profile                                 |
+| GET    | `/api/users/settings`        | Preferences (language, theme, consents)        |
+| GET    | `/api/users/storage-stats`   | Storage usage                                  |
+| GET    | `/api/users/activity`        | Recent activity, `limit` + `offset`            |
+| GET    | `/api/users/dashboard-stats` | Dashboard and profile totals, `since` required |
+
+`GET /api/users/dashboard-stats?since=<ISO 8601 instant>` answers
+`{ projectCount, imageCount, processedImageCount, uploadedSinceCount }` over the
+projects the project list shows (owned plus accepted shares). Images are
+gallery rows: standalone images and video frames, never a video container.
+Processed means status `completed` or `segmented`. `uploadedSinceCount` counts
+rows created at or after `since`; the dashboard sends the browser's local
+midnight, because the server cannot know the browser's time zone. A missing or
+malformed `since` (a date without a time included) answers 400.
+
+The dashboard's statistics strip and the profile page make this ONE request.
+Until 2026-12-03 they counted on the client by asking every project for its
+images, all projects at once: one dashboard visit by a user with 361 projects
+sent over 2 000 requests in a minute, and nginx's per-address limit (30 r/s,
+burst 80) answered 1 715 of them with 503, together with the user's own
+project page requests.
 
 > `Profile.preferredModel` and `Profile.modelThreshold` were **dropped** on
 > 2026-09-20. Nothing read them: the model is a property of the project

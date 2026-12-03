@@ -1792,6 +1792,45 @@ describe('user profile', () => {
 
     const result = await c().getUserStorageStats();
     expect(result.totalImages).toBe(5);
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith('/auth/storage-stats', {
+      signal: undefined,
+    });
+  });
+
+  // The dashboard aborts this request when it unmounts; the signal has to
+  // reach axios, not stop at the component.
+  it('getUserStorageStats — forwards the abort signal to axios', async () => {
+    mockAxiosInstance.get.mockResolvedValue(ok({ totalImages: 0 }));
+    const ctrl = new AbortController();
+
+    await c().getUserStorageStats({ signal: ctrl.signal });
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith('/auth/storage-stats', {
+      signal: ctrl.signal,
+    });
+  });
+
+  it('getDashboardStats — GET /users/dashboard-stats with since as an ISO instant and the signal', async () => {
+    const stats = {
+      projectCount: 361,
+      imageCount: 2648,
+      processedImageCount: 2611,
+      uploadedSinceCount: 0,
+    };
+    mockAxiosInstance.get.mockResolvedValue(ok(stats));
+    const ctrl = new AbortController();
+
+    const result = await c().getDashboardStats(
+      new Date('2026-12-02T23:00:00.000Z'),
+      { signal: ctrl.signal }
+    );
+    // The envelope `{ success, data }` is unwrapped to the four totals.
+    expect(result).toEqual(stats);
+    // The backend's zod schema takes an ISO 8601 instant; toISOString() is
+    // what it parses back to the same instant.
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/users/dashboard-stats',
+      { params: { since: '2026-12-02T23:00:00.000Z' }, signal: ctrl.signal }
+    );
   });
 
   it('deleteAccount — propagates a DELETE error and still calls the endpoint', async () => {

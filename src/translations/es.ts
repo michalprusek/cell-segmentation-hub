@@ -260,8 +260,9 @@ export default {
       uploadedTodayDesc: 'Imágenes de microscopía',
       storageUsed: 'Almacenamiento usado',
       totalSpaceUsed: 'Espacio total usado',
-      incompleteWarning:
-        'Las estadísticas pueden estar incompletas — no se pudo cargar {{count}} proyecto(s)',
+      averagePerImage: '~{{size}} MB por imagen',
+      loadFailed:
+        'No se pudieron cargar las estadísticas. Recarga la página para intentarlo de nuevo.',
     },
     completed: 'Completado',
     processing: 'Procesando',
