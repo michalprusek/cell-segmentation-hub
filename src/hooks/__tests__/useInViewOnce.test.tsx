@@ -122,3 +122,60 @@ describe('useInViewOnce', () => {
     expect(instances).toHaveLength(0);
   });
 });
+
+function MarginProbe({ scrollMargin }: { scrollMargin?: string }) {
+  const [ref, inView] = useInViewOnce<HTMLDivElement>('0px', scrollMargin);
+  return (
+    <div ref={ref} data-testid="probe">
+      {String(inView)}
+    </div>
+  );
+}
+
+// The margin of the scroll containers around the element, not only of the
+// viewport: a list inside an overflow-y-auto box is clipped by that box.
+describe('useInViewOnce: scrollMargin', () => {
+  let original: typeof globalThis.IntersectionObserver | undefined;
+
+  beforeAll(() => {
+    original = globalThis.IntersectionObserver;
+  });
+
+  afterAll(() => {
+    globalThis.IntersectionObserver =
+      original as typeof globalThis.IntersectionObserver;
+  });
+
+  beforeEach(() => {
+    instances = [];
+    globalThis.IntersectionObserver =
+      FakeObserver as unknown as typeof globalThis.IntersectionObserver;
+  });
+
+  it('asks the observer for no scroll margin unless given one', () => {
+    render(<Probe />);
+    expect(last().options).toEqual({ rootMargin: '400px' });
+  });
+
+  it('gives the observer the scroll margin it is given', () => {
+    render(<MarginProbe scrollMargin="800px 0px" />);
+    expect(instances).toHaveLength(1);
+    expect(last().options).toEqual({
+      rootMargin: '0px',
+      scrollMargin: '800px 0px',
+    });
+    expect(last().observe).toHaveBeenCalledWith(screen.getByTestId('probe'));
+  });
+
+  it('watches with the new margin when the margin changes', () => {
+    const { rerender } = render(<MarginProbe scrollMargin="800px 0px" />);
+    rerender(<MarginProbe scrollMargin="200px 0px" />);
+    expect(live()).toHaveLength(1);
+    expect(live()[0].options).toEqual({
+      rootMargin: '0px',
+      scrollMargin: '200px 0px',
+    });
+    act(() => live()[0].callback([{ isIntersecting: true }]));
+    expect(text()).toBe('true');
+  });
+});

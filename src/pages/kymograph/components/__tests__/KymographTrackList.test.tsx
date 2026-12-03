@@ -1,5 +1,13 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import type {
   KymoChannelDto,
   KymoSetDto,
@@ -112,25 +120,86 @@ const FRAMES = Array.from({ length: 13 }, (_, i) => i);
 // left, and the video editor's counter reads 3 on it.
 const FRAMES_WITHOUT_2 = [0, 1, 3, 4];
 
+const props = (
+  over: Partial<KymographTrackListProps> = {}
+): KymographTrackListProps => ({
+  tracks: [TRACK_A, TRACK_B],
+  frames: FRAMES,
+  channel: 'GFP',
+  channels: CHANNELS,
+  activeTrackId: 'track_A',
+  transient: null,
+  orphans: [],
+  attachDisabled: false,
+  busy: false,
+  onSelectTrack: vi.fn(),
+  onAttachOrphan: vi.fn(),
+  onDeleteOrphan: vi.fn(),
+  ...over,
+});
+
 function setup(over: Partial<KymographTrackListProps> = {}) {
-  const p: KymographTrackListProps = {
-    tracks: [TRACK_A, TRACK_B],
-    frames: FRAMES,
-    channel: 'GFP',
-    channels: CHANNELS,
-    activeTrackId: 'track_A',
-    transient: null,
-    orphans: [],
-    attachDisabled: false,
-    busy: false,
-    onSelectTrack: vi.fn(),
-    onAttachOrphan: vi.fn(),
-    onDeleteOrphan: vi.fn(),
-    ...over,
-  };
+  const p = props(over);
   render(<KymographTrackList {...p} />);
   return p;
 }
+
+/** An IntersectionObserver that records what it was given; the test reports
+ *  the entries, as the browser would when a row comes near the list. */
+class FakeObserver {
+  targets: Element[] = [];
+  /** Everything it ever watched: a report also reaches a disconnected
+   *  observer, so a thumbnail that stays only while watched would fail. */
+  watched: Element[] = [];
+  readonly observe = vi.fn((target: Element) => {
+    this.targets.push(target);
+    this.watched.push(target);
+  });
+  readonly disconnect = vi.fn(() => {
+    this.targets = [];
+  });
+  readonly unobserve = vi.fn();
+  readonly takeRecords = vi.fn(() => []);
+
+  constructor(
+    readonly callback: (
+      entries: Array<{ target: Element; isIntersecting: boolean }>
+    ) => void,
+    readonly options?: IntersectionObserverInit & { scrollMargin?: string }
+  ) {
+    observers.push(this);
+  }
+}
+
+let observers: FakeObserver[] = [];
+let originalObserver: typeof globalThis.IntersectionObserver | undefined;
+
+beforeAll(() => {
+  originalObserver = globalThis.IntersectionObserver;
+});
+afterAll(() => {
+  globalThis.IntersectionObserver =
+    originalObserver as typeof globalThis.IntersectionObserver;
+});
+beforeEach(() => {
+  observers = [];
+  globalThis.IntersectionObserver =
+    FakeObserver as unknown as typeof globalThis.IntersectionObserver;
+});
+
+/** The browser reports that `row` came near the list (or left it). */
+function report(row: HTMLElement, isIntersecting: boolean) {
+  act(() => {
+    for (const o of observers) {
+      const mine = o.watched.filter(t => row.contains(t));
+      if (mine.length > 0) {
+        o.callback(mine.map(target => ({ target, isIntersecting })));
+      }
+    }
+  });
+}
+/** Elements an observer watches now. */
+const watchedNow = () => observers.flatMap(o => o.targets);
 
 const trackRows = () =>
   within(screen.getByRole('list', { name: 'Microtubules' })).getAllByRole(
@@ -228,16 +297,20 @@ describe('KymographTrackList: microtubules', () => {
         }),
       ],
     });
+    report(rowOf('T1'), true);
     const img = rowOf('T1').querySelector('img');
     expect(img).not.toBeNull();
     expect(img).toHaveAttribute('src', '/previews/track_A/GFP.png');
     expect(img).toHaveAttribute('loading', 'lazy');
 
+    // A preview not rendered yet is not watched: there is nothing to request.
     const pending = rowOf('T2');
+    report(pending, true);
     expect(pending.querySelector('img')).toBeNull();
     expect(
       within(pending).getByTitle('Preview not rendered yet')
     ).toBeInTheDocument();
+    expect(watchedNow().some(t => pending.contains(t))).toBe(false);
   });
 
   it('an untracked polyline is the active item, its frame counted from 1', () => {
@@ -247,6 +320,110 @@ describe('KymographTrackList: microtubules', () => {
     for (const row of trackRows()) {
       expect(row.querySelector('[aria-current="true"]')).toBeNull();
     }
+  });
+});
+
+// On F5 Chrome 152 ignored loading="lazy" and requested all 148 thumbnails of
+// a 148-row list at once; nginx's /api limit answered 10-21 of them with 503
+// (2026-12-03). A thumbnail is requested once its row comes near the list.
+describe('KymographTrackList: thumbnails load as their rows come near', () => {
+  const MANY = Array.from({ length: 148 }, (_, i) =>
+    makeTrack(`track_${i}`, `MT${i}`, { ordinal: i + 1 })
+  );
+  const imgs = () => Array.from(document.querySelectorAll('img'));
+  const rowsWithImg = () =>
+    trackRows()
+      .map((row, i) => (row.querySelector('img') ? i : -1))
+      .filter(i => i >= 0);
+
+  it('requests no thumbnail before its row comes near, and says nothing is pending', () => {
+    setup({ tracks: MANY, activeTrackId: 'track_0' });
+    expect(imgs()).toHaveLength(0);
+    // One watched box per row, each with the list's scroll margin.
+    expect(watchedNow()).toHaveLength(148);
+    trackRows().forEach(row =>
+      expect(watchedNow().filter(t => row.contains(t))).toHaveLength(1)
+    );
+    for (const o of observers) {
+      expect(o.options).toEqual({
+        rootMargin: '0px',
+        scrollMargin: '800px 0px',
+      });
+    }
+    // The empty box is not a pending preview.
+    expect(screen.queryAllByTitle('Preview not rendered yet')).toHaveLength(0);
+    expect(screen.queryAllByRole('img')).toHaveLength(0);
+    for (const box of watchedNow()) {
+      expect(box).toHaveAttribute('aria-hidden', 'true');
+      expect(box).toBeEmptyDOMElement();
+    }
+  });
+
+  it('shows the thumbnails of the rows reported near and keeps them', () => {
+    setup({ tracks: MANY, activeTrackId: 'track_0' });
+    const rows = trackRows();
+    for (let i = 0; i < 13; i++) report(rows[i], true);
+    expect(rowsWithImg()).toEqual(Array.from({ length: 13 }, (_, i) => i));
+    expect(rows[12].querySelector('img')).toHaveAttribute(
+      'src',
+      '/previews/track_12/GFP.png'
+    );
+
+    // Scrolled away again: what was shown stays.
+    for (let i = 0; i < 13; i++) report(rows[i], false);
+    expect(imgs()).toHaveLength(13);
+
+    report(rows[100], true);
+    expect(rowsWithImg()).toEqual([
+      ...Array.from({ length: 13 }, (_, i) => i),
+      100,
+    ]);
+  });
+
+  it('shows every thumbnail at once without IntersectionObserver', () => {
+    delete (globalThis as { IntersectionObserver?: unknown })
+      .IntersectionObserver;
+    setup({ tracks: MANY, activeTrackId: 'track_0' });
+    expect(imgs()).toHaveLength(148);
+    expect(rowsWithImg()).toHaveLength(148);
+  });
+
+  it('another channel waits until its rows come near again', () => {
+    const p = props({ tracks: MANY, activeTrackId: 'track_0' });
+    const { rerender } = render(<KymographTrackList {...p} />);
+    for (let i = 0; i < 3; i++) report(trackRows()[i], true);
+    expect(imgs()).toHaveLength(3);
+
+    rerender(<KymographTrackList {...p} channel="IRM" />);
+    expect(imgs()).toHaveLength(0);
+    report(trackRows()[1], true);
+    expect(rowsWithImg()).toEqual([1]);
+    expect(trackRows()[1].querySelector('img')).toHaveAttribute(
+      'src',
+      '/previews/track_1/IRM.png'
+    );
+  });
+
+  it('a preview that becomes ready waits until its row comes near', () => {
+    const pending = makeTrack('track_B', 'T2', {
+      previews: { GFP: { url: '/previews/track_B/GFP.png', ready: false } },
+    });
+    const p = props({ tracks: [TRACK_A, pending] });
+    const { rerender } = render(<KymographTrackList {...p} />);
+    report(rowOf('T1'), true);
+    report(rowOf('T2'), true);
+    expect(rowOf('T2').querySelector('img')).toBeNull();
+
+    rerender(<KymographTrackList {...p} tracks={[TRACK_A, TRACK_B]} />);
+    expect(rowOf('T2').querySelector('img')).toBeNull();
+    expect(
+      within(rowOf('T2')).queryByTitle('Preview not rendered yet')
+    ).toBeNull();
+    report(rowOf('T2'), true);
+    expect(rowOf('T2').querySelector('img')).toHaveAttribute(
+      'src',
+      '/previews/track_B/GFP.png'
+    );
   });
 });
 

@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/useLanguage';
+import { useInViewOnce } from '@/hooks/useInViewOnce';
 import { frameIndexToRow } from '@/lib/kymographGeometry';
 import type {
   KymoChannelDto,
@@ -67,6 +68,53 @@ const shownFrame = (
   return row < 0 ? null : row + 1;
 };
 
+// A kymograph is as tall as the video has frames and as wide as the
+// microtubule is long: contain it, never crop it.
+const THUMBNAIL_BOX =
+  'h-12 w-10 flex-shrink-0 rounded border border-gray-200 dark:border-gray-700';
+
+/**
+ * How near the visible part of the list a row must come before its thumbnail
+ * is requested: about one list height (the list is 797-838 px tall in a
+ * 1000 px window, a row 64 px). A scroll margin, because it must widen
+ * whichever box scrolls the list: the aside at lg width, the page column below
+ * it. Measured 2026-12-03 on a 148-row list, Chrome 152, 1600 / 900 px wide:
+ * this margin counts 26 / 25 rows as near. Rooted at the aside instead, with
+ * the same rootMargin, it counted 26 / 148: below lg the aside does not
+ * scroll, so it clips nothing.
+ */
+const NEAR_LIST = '800px 0px';
+
+/**
+ * A ready thumbnail, requested once its row first comes near and kept from
+ * then on. loading="lazy" alone did not bound it: on F5 Chrome 152 requested
+ * all 148 thumbnails of a 148-row list at once, and nginx's per-client /api
+ * limit (30 r/s, burst 80, as in production) answered 10-21 of them with 503
+ * in each of five reloads (throwaway stack, 2026-12-03). With this gate the
+ * same reload requests 26 (1600 x 1000 window).
+ */
+function NearThumbnail({ url }: { url: string }) {
+  const [ref, near] = useInViewOnce<HTMLSpanElement>('0px', NEAR_LIST);
+  if (near) {
+    return (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        className={`${THUMBNAIL_BOX} bg-black object-contain`}
+      />
+    );
+  }
+  // The preview is rendered, only not requested yet: no "not rendered" text.
+  return (
+    <span
+      ref={ref}
+      aria-hidden
+      className={`${THUMBNAIL_BOX} bg-gray-100 dark:bg-gray-800`}
+    />
+  );
+}
+
 function Thumbnail({
   preview,
   pendingText,
@@ -74,26 +122,18 @@ function Thumbnail({
   preview: KymoPreviewRef | undefined;
   pendingText: string;
 }) {
-  // A kymograph is as tall as the video has frames and as wide as the
-  // microtubule is long: contain it, never crop it.
-  const box =
-    'h-12 w-10 flex-shrink-0 rounded border border-gray-200 dark:border-gray-700';
   if (preview?.ready) {
-    return (
-      <img
-        src={preview.url}
-        alt=""
-        loading="lazy"
-        className={`${box} bg-black object-contain`}
-      />
-    );
+    // Keyed by URL: another channel's or a newer render's thumbnail waits
+    // until its row is near again, so a channel switch after scrolling the
+    // whole list does not request every thumbnail at once.
+    return <NearThumbnail key={preview.url} url={preview.url} />;
   }
   return (
     <span
       role="img"
       aria-label={pendingText}
       title={pendingText}
-      className={`${box} flex items-center justify-center bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500`}
+      className={`${THUMBNAIL_BOX} flex items-center justify-center bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500`}
     >
       <ImageOff className="h-4 w-4" aria-hidden />
     </span>

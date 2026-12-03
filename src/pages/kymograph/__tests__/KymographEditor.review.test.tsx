@@ -995,7 +995,41 @@ describe('KymographEditor: set changes that overlap', () => {
   });
 });
 
+/** An IntersectionObserver under which everything it watches is in view, as
+ *  for a short list: the list's thumbnails load once their row is near. */
+class AllInView {
+  private on = true;
+  constructor(
+    private readonly callback: (
+      entries: Array<{ target: Element; isIntersecting: boolean }>
+    ) => void
+  ) {}
+  observe(target: Element) {
+    // A browser reports after the next layout, never inside observe().
+    queueMicrotask(() => {
+      if (this.on) this.callback([{ target, isIntersecting: true }]);
+    });
+  }
+  disconnect() {
+    this.on = false;
+  }
+  unobserve() {}
+  takeRecords() {
+    return [];
+  }
+}
+
 describe('KymographEditor: previews', () => {
+  let originalObserver: typeof globalThis.IntersectionObserver;
+  beforeEach(() => {
+    originalObserver = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver =
+      AllInView as unknown as typeof globalThis.IntersectionObserver;
+  });
+  afterEach(() => {
+    globalThis.IntersectionObserver = originalObserver;
+  });
+
   it('asks once for the previews the channel is missing, and shows them as they arrive', async () => {
     const list = tracksResponse();
     list.tracks[1] = {
