@@ -387,8 +387,8 @@ The v5H entry's `expected_throughput` 0.22 img/s (p95 9 s) was not wrong when wr
 truth is exact: 16 of the 22 polylines are shorter than the v5H filter (44.74 at 1.5× =
 29.8 input px) and would have been dropped. **14 of those 16 lie 100 % on a true filament**;
 2 are false positives. Ground-truth length covered goes from **0.438 with the long ones only
-to 0.907 with all 22**. On a real production IRM frame (`denisa_test`, 1924×1476, the `IRM`
-channel of a 3-channel ND2) the stored v5H result has 142 polylines and SPARSE35 finds 160;
+to 0.907 with all 22**. On a real production IRM frame (1924×1476, the `IRM` channel of a
+3-channel ND2) the stored v5H result has 142 polylines and SPARSE35 finds 160;
 sampling background-flattened contrast along each centerline against the same curve
 translated elsewhere gives **−1.54 SD** overall and −1.18 SD for the 13 new short ones —
 negative is a real IRM microtubule, so they carry evidence.

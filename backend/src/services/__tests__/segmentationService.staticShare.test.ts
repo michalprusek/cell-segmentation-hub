@@ -54,7 +54,7 @@ vi.mock('../imageService');
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
-/** Denisa's container, verbatim: one IRM frame glued onto 300 fluorescent ones. */
+/** A production container, verbatim: one IRM frame glued onto 300 fluorescent ones. */
 const IRM_STATIC = {
   name: 'IRM',
   type: 'irm',

@@ -530,8 +530,7 @@ def _build_link_cost(
     counts here (mean 61.2/frame, p95 134, max 311) that is up to ~193 000
     calls whose FIXED per-call dispatch overhead dominates, not the O(K)
     distance math each one does. Measured end to end on two real adjacent
-    frames of a 15-frame production video (project
-    d567956b-145a-4fd2-8fa9-ee00c603bb23, 283/311/303 polylines):
+    frames of a 15-frame production video (283/311/303 polylines):
     283x311 pairs 2.10s -> 0.13s (16.5x), 311x303 pairs 3.54s -> 0.15s
     (24.0x) -- see ``tests/test_tracker_cost_equivalence.py``.
 
