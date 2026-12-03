@@ -5,10 +5,10 @@
   "_doNotEditByHand": true,
   "typescriptVersion": "5.9.3",
   "totals": {
-    "tsconfig.app.json": 345,
+    "tsconfig.app.json": 337,
     "tsconfig.node.json": 21,
-    "tsconfig.test.json": 820,
-    "all": 1186
+    "tsconfig.test.json": 807,
+    "all": 1165
   },
   "projects": {
     "tsconfig.app.json": {
@@ -35,9 +35,7 @@
         "TS2345: Argument of type 'Project[]' is not assignable to parameter of type 'SetStateAction<Project[]>'.": 1
       },
       "src/components/StatsOverview.tsx": {
-        "TS2322: Type '{loading: boolean; title: string | string[]; value: string; description: string | string[]; icon: Element; key: number; }' is not assignable to type 'StatCardProps'.": 1,
-        "TS2554: Expected 0 arguments, but got 1.": 1,
-        "TS2554: Expected 1-2 arguments, but got 3.": 1
+        "TS2322: Type '{loading: boolean; title: string | string[]; value: string; description: string | string[]; icon: Element; key: number; }' is not assignable to type 'StatCardProps'.": 1
       },
       "src/components/ThemeSwitcher.tsx": {
         "TS2322: Type '{children: Element; variant: \"ghost\"; size: \"sm\"; className: string; \"aria-label\": string | string[]; }' is not assignable to type 'ButtonProps'.": 1
@@ -441,9 +439,7 @@
         "TS2345: Argument of type 'Project[]' is not assignable to parameter of type 'SetStateAction<Project[]>'.": 1
       },
       "src/components/StatsOverview.tsx": {
-        "TS2322: Type '{loading: boolean; title: string | string[]; value: string; description: string | string[]; icon: Element; key: number; }' is not assignable to type 'StatCardProps'.": 1,
-        "TS2554: Expected 0 arguments, but got 1.": 1,
-        "TS2554: Expected 1-2 arguments, but got 3.": 1
+        "TS2322: Type '{loading: boolean; title: string | string[]; value: string; description: string | string[]; icon: Element; key: number; }' is not assignable to type 'StatCardProps'.": 1
       },
       "src/components/ThemeSwitcher.tsx": {
         "TS2322: Type '{children: Element; variant: \"ghost\"; size: \"sm\"; className: string; \"aria-label\": string | string[]; }' is not assignable to type 'ButtonProps'.": 1
@@ -759,11 +755,6 @@
         "TS2339: Property 'map' does not exist on type 'string | string[]'.": 10
       },
       "src/pages/Profile.tsx": {
-        "TS2322: Type '\"Failed to load completed count\"' is not assignable to type 'null'.": 1,
-        "TS2322: Type '\"Failed to load image count\"' is not assignable to type 'null'.": 1,
-        "TS2322: Type '\"Failed to load project count\"' is not assignable to type 'null'.": 1,
-        "TS2322: Type '\"Failed to load recent images\"' is not assignable to type 'null'.": 1,
-        "TS2322: Type '\"Failed to load recent projects\"' is not assignable to type 'null'.": 1,
         "TS2339: Property 'created_at' does not exist on type 'User'.": 2,
         "TS2339: Property 'title' does not exist on type 'Project'.": 1,
         "TS2345: Argument of type '(prev: ProfileData | null) => {avatar: string; name?: string | undefined; title?: string | undefined; organization?: string | undefined; bio?: string | undefined; email?: string | undefined; location?: string | undefined; joined?: string | undefined; projects?: number | undefined; analyses?: number | undefined; }' is not assignable to parameter of type 'SetStateAction<ProfileData | null>'.": 1,

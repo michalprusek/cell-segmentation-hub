@@ -77,19 +77,18 @@ const Profile = () => {
       try {
         // Get project count
         let projectCount = 0;
-        let projectError = null;
+        let projectError: string | null = null;
         try {
           const projectsResponse = await apiClient.getProjects({ limit: 1 });
           projectCount = projectsResponse.total || 0;
         } catch (error) {
           logger.error('Error fetching project count:', error);
           projectError = 'Failed to load project count';
-          setProjectCountError(projectError);
         }
 
         // Get recent projects for activity
         let recentProjects: Project[] = [];
-        let recentProjectsError = null;
+        let recentProjectsError: string | null = null;
         try {
           const recentProjectsResponse = await apiClient.getProjects({
             limit: 5,
@@ -98,89 +97,32 @@ const Profile = () => {
         } catch (error) {
           logger.error('Error fetching recent projects:', error);
           recentProjectsError = 'Failed to load recent projects';
-          setRecentActivityError(recentProjectsError);
         }
 
-        // Get image counts by aggregating from all projects
+        // Image totals in ONE request. This used to ask every project for its
+        // image count and then for a 50-image sample, two requests per
+        // project one after another, and it ESTIMATED the completed count
+        // from that sample. The server counts both exactly, over the same
+        // projects the project list shows.
         let imageCount = 0;
         let completedCount = 0;
-        let imageError = null;
-        let completedError = null;
+        let countsFailed = false;
         try {
-          // Fetch projects with pagination to avoid memory issues
-          const pageSize = 20; // Reasonable page size
-          let currentPage = 1;
-          let hasMoreProjects = true;
-
-          while (hasMoreProjects) {
-            const allProjectsResponse = await apiClient.getProjects({
-              limit: pageSize,
-              page: currentPage,
-            });
-            const projects = allProjectsResponse.projects || [];
-
-            if (projects.length === 0) {
-              break;
-            }
-
-            // For each project, just get the image count from pagination metadata
-            for (const project of projects) {
-              try {
-                // Fetch with limit: 1 to get just the count from pagination
-                const imagesResponse = await apiClient.getProjectImages(
-                  project.id,
-                  { limit: 1 }
-                );
-                // Use total from pagination instead of fetching all images
-                const totalImages = imagesResponse.total || 0;
-                imageCount += totalImages;
-
-                // For completed count, we need to fetch with a filter if API supports it
-                // Otherwise fetch a small batch to estimate
-                if (totalImages > 0) {
-                  const sampleResponse = await apiClient.getProjectImages(
-                    project.id,
-                    { limit: Math.min(50, totalImages) }
-                  );
-                  const sampleImages = sampleResponse.images || [];
-                  const completedInSample = sampleImages.filter(
-                    img => img.segmentation_status === 'completed'
-                  ).length;
-                  // Estimate based on sample
-                  const completionRate =
-                    sampleImages.length > 0
-                      ? completedInSample / sampleImages.length
-                      : 0;
-                  completedCount += Math.round(totalImages * completionRate);
-                }
-              } catch (error) {
-                logger.warn(
-                  `Error fetching images for project ${project.id}:`,
-                  error
-                );
-              }
-            }
-
-            // Check if there are more pages
-            if (projects.length < pageSize) {
-              hasMoreProjects = false;
-            } else {
-              currentPage++;
-            }
-          }
+          const startOfToday = new Date();
+          startOfToday.setHours(0, 0, 0, 0);
+          const stats = await apiClient.getDashboardStats(startOfToday);
+          imageCount = stats.imageCount;
+          completedCount = stats.processedImageCount;
         } catch (error) {
           logger.error('Error fetching image counts:', error);
-          imageError = 'Failed to load image count';
-          completedError = 'Failed to load completed count';
-          setImageCountError(imageError);
-          setCompletedCountError(completedError);
+          countsFailed = true;
         }
 
         // Get recent images for activity (from recent projects).
         // Convert DTOs to domain ProjectImage at the API seam — keeps
         // snake_case wire fields out of UI logic.
         let recentImages: ProjectImage[] = [];
-        let recentImagesError = null;
+        let recentImagesError: string | null = null;
         try {
           for (const project of recentProjects.slice(0, 3)) {
             // Limit to recent 3 projects
@@ -207,7 +149,6 @@ const Profile = () => {
         } catch (error) {
           logger.error('Error fetching recent images:', error);
           recentImagesError = 'Failed to load recent images';
-          setRecentActivityError(recentImagesError);
         }
 
         // Combined recent activity
@@ -269,7 +210,17 @@ const Profile = () => {
         const month = joinedDate.toLocaleString('default', { month: 'long' });
         const year = joinedDate.getFullYear();
 
-        // Update state with fetched data
+        // Update state with fetched data. Every error is set HERE, beside the
+        // value it qualifies, and cleared when its request succeeded: this
+        // effect runs again on a profile or language change, an earlier
+        // failure must not outlive a later success, and clearing one before
+        // its value is written showed the failed run's stale 0 for a moment.
+        setProjectCountError(projectError);
+        setRecentActivityError(recentProjectsError ?? recentImagesError);
+        setImageCountError(countsFailed ? 'Failed to load image count' : null);
+        setCompletedCountError(
+          countsFailed ? 'Failed to load completed count' : null
+        );
         setProjectCount(projectCount);
         setImageCount(imageCount);
         setCompletedImageCount(completedCount);

@@ -305,6 +305,18 @@ export interface QueueItem {
   error?: string;
 }
 
+/** `GET /users/dashboard-stats`: the dashboard's four totals. */
+export interface DashboardStats {
+  /** Owned projects plus accepted shares: the dashboard's project list. */
+  projectCount: number;
+  /** Gallery rows (images and video frames, never a video container). */
+  imageCount: number;
+  /** Of those, segmentation status `completed` or `segmented`. */
+  processedImageCount: number;
+  /** Of those, created at or after the `since` the caller sent. */
+  uploadedSinceCount: number;
+}
+
 export interface QueueStats {
   total: number;
   queued: number;
@@ -2645,14 +2657,37 @@ class ApiClient {
     return this.extractData(response);
   }
 
-  async getUserStorageStats(): Promise<{
+  async getUserStorageStats(config?: { signal?: AbortSignal }): Promise<{
     totalStorageBytes: number;
     totalStorageMB: number;
     totalStorageGB: number;
     totalImages: number;
     averageImageSizeMB: number;
   }> {
-    const response = await this.instance.get('/auth/storage-stats');
+    const response = await this.instance.get('/auth/storage-stats', {
+      signal: config?.signal,
+    });
+    return this.extractData(response);
+  }
+
+  /**
+   * The dashboard's totals in ONE request (`GET /users/dashboard-stats`).
+   * `since` is the start of "today" in the browser's time zone: the server
+   * counts uploads from that instant because it cannot know the zone.
+   *
+   * It replaced a walk over every project's images that sent one request per
+   * project at once; nginx's per-address limit answered most of them with
+   * 503 for a user with many projects (361 projects: 1 715 rejections in one
+   * minute, 2026-12-03).
+   */
+  async getDashboardStats(
+    since: Date,
+    config?: { signal?: AbortSignal }
+  ): Promise<DashboardStats> {
+    const response = await this.instance.get('/users/dashboard-stats', {
+      params: { since: since.toISOString() },
+      signal: config?.signal,
+    });
     return this.extractData(response);
   }
 
