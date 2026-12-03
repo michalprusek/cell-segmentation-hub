@@ -40,6 +40,8 @@ import {
   A2,
   autoResponse,
   DET_AUTO,
+  H1,
+  H2,
   imageResponse,
   J1,
   J2,
@@ -326,11 +328,87 @@ describe('KymographEditor: review', () => {
     fireEvent.click(acceptButton());
     await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
     expect(acceptKymographSet).toHaveBeenCalledTimes(1);
-    expect(acceptKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', 4);
+    // The version AND the geometry on screen: Accept confirms only that one.
+    expect(acceptKymographSet).toHaveBeenCalledWith(
+      'c1',
+      'track_A',
+      'GFP',
+      4,
+      H1
+    );
     expect(toast.success).toHaveBeenCalledWith('Marked as checked');
     expect(screen.queryAllByTestId('changed-frames')).toHaveLength(0);
     // The list is read again: its "Needs review" badge is gone there too.
     await waitFor(() => expect(lists()).toBe(listsBefore + 1));
+  });
+
+  it('Accept carries the geometry of the kymograph on screen, the reloaded one after a reload', async () => {
+    serve(trackId =>
+      trackId === 'track_B'
+        ? savedResponse(SET_B)
+        : savedResponse(REVIEW, { geometryHash: H2 })
+    );
+    renderPage();
+    await loaded();
+    fireEvent.click(acceptButton());
+    await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(acceptKymographSet).mock.calls[0][4]).toBe(H2);
+  });
+
+  // The microtubule changed again on a frame the review already lists: the
+  // server's version did not move, only the geometry check refuses.
+  it('an Accept refused because the microtubule changed says so, and Reload shows the current one', async () => {
+    serveReviewForA();
+    vi.mocked(acceptKymographSet).mockRejectedValueOnce(
+      new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
+        currentVersion: null,
+        set: null,
+        geometryChanged: true,
+      })
+    );
+    renderPage();
+    await loaded();
+    fireEvent.click(acceptButton());
+    expect(
+      await screen.findByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(enT('kymographEditor.conflict.body'))).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+    // Still to be reviewed: nothing was confirmed.
+    expect(screen.getByText(BANNER)).toBeInTheDocument();
+
+    const before = renders('saved', 'track_A').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() =>
+      expect(renders('saved', 'track_A')).toHaveLength(before + 1)
+    );
+    await loaded();
+    expect(acceptKymographSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Accept of a set that was orphaned meanwhile points to Orphaned edits', async () => {
+    serveReviewForA();
+    vi.mocked(acceptKymographSet).mockRejectedValueOnce(
+      Object.assign(new Error('422'), {
+        response: {
+          status: 422,
+          data: { success: false, code: 'KYMOGRAPH_SET_ORPHANED' },
+        },
+      })
+    );
+    renderPage();
+    await loaded();
+    fireEvent.click(acceptButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        enT('kymographEditor.conflict.orphanHoldsTrack'),
+        expect.objectContaining({ id: 'kymo-orphan-holds-track' })
+      )
+    );
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(toast.error).not.toHaveBeenCalledWith(
+      enT('kymographEditor.page.saveFailed')
+    );
   });
 
   it('Revert to automatic deletes the saved set and loads the detection', async () => {
@@ -683,6 +761,7 @@ describe('KymographEditor: orphaned edits', () => {
       new KymographSetConflictError('KYMOGRAPH_SET_EXISTS', {
         currentVersion: 1,
         set: null,
+        geometryChanged: false,
       })
     );
     renderPage();
@@ -732,6 +811,7 @@ describe('KymographEditor: orphaned edits', () => {
         new KymographSetConflictError('KYMOGRAPH_SET_EXISTS', {
           currentVersion: 1,
           set: null,
+          geometryChanged: false,
         })
       )
     );
@@ -764,6 +844,7 @@ describe('KymographEditor: orphaned edits', () => {
         new KymographSetConflictError('KYMOGRAPH_SET_EXISTS', {
           currentVersion: 1,
           set: null,
+          geometryChanged: false,
         })
       )
     );
@@ -788,6 +869,7 @@ describe('KymographEditor: orphaned edits', () => {
       new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
         currentVersion: 3,
         set: null,
+        geometryChanged: false,
       })
     );
     renderPage();
@@ -933,6 +1015,7 @@ describe('KymographEditor: set changes that overlap', () => {
         new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
           currentVersion: 6,
           set: null,
+          geometryChanged: false,
         })
       )
     );

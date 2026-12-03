@@ -156,6 +156,7 @@ function sendKymographError(res: Response, err: unknown): void {
         details: {
           currentVersion: err.current ? err.current.version : null,
           set: err.current ? toSetDto(err.current) : null,
+          geometryChanged: err.geometryChanged,
         },
       },
       409
@@ -204,6 +205,15 @@ const positiveVersionInBody = (): ValidationChain =>
 const positiveVersionInQuery = (): ValidationChain =>
   oneValue(query('expectedVersion')).isInt({ min: 1 }).toInt();
 
+/** A required key (null or 40 lowercase hex): the `geometryHash` of the render
+ *  a save or an Accept was made on. Both compare it with the current
+ *  geometry, so a client that left it out would write on geometry it never
+ *  saw. */
+const geometryHashInBody = (): ValidationChain =>
+  body('expectedGeometryHash').custom(
+    v => v === null || (typeof v === 'string' && GEOMETRY_HASH_RE.test(v))
+  );
+
 const renderBody = [
   channelValidator('body'),
   oneValue(body('mode')).isIn([...KYMO_RENDER_MODES]),
@@ -245,11 +255,7 @@ const saveBody = [
   body('detection')
     .custom(v => isValidDetection(v))
     .withMessage('detection must be null or a detection provenance'),
-  // A required key: a create compares it with the current geometry, so a
-  // client that left it out would create a set on geometry it never saw.
-  body('expectedGeometryHash').custom(
-    v => v === null || (typeof v === 'string' && GEOMETRY_HASH_RE.test(v))
-  ),
+  geometryHashInBody(),
 ];
 
 /** The fields of a render request, and nothing else the body carried. */
@@ -356,9 +362,9 @@ kymographRoutes.put(
       if (!container) {
         return;
       }
-      // Reconcile first: a geometry change that arrived after the render
-      // bumps the set's version, and the compare-and-set then refuses an
-      // update made on the old geometry.
+      // Reconcile first, and save against the index that was reconciled:
+      // the store compares the render's geometry with it, and the version
+      // with the set as that read left it.
       const { index } = await loadReconciledSets(container.id);
       const record = await saveSet({
         projectId: container.projectId,
@@ -417,6 +423,7 @@ kymographRoutes.post(
     trackIdParam(),
     channelValidator('param'),
     positiveVersionInBody(),
+    geometryHashInBody(),
   ],
   handleKymoValidation,
   async (req: Request, res: Response) => {
@@ -432,6 +439,7 @@ kymographRoutes.post(
         trackId,
         channel,
         expectedVersion: req.body.expectedVersion,
+        expectedGeometryHash: req.body.expectedGeometryHash,
         userId: req.user.id,
         index,
       });

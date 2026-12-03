@@ -209,15 +209,17 @@ describe('kymographApi', () => {
       });
     });
 
-    it('accepts the version the caller has seen', async () => {
+    it('accepts the version and the geometry the caller has seen', async () => {
       api.post.mockResolvedValue(ok(dto));
+      const hash = 'b'.repeat(40);
 
-      await expect(acceptKymographSet('c1', T, 'GFP_488', 3)).resolves.toBe(
-        dto
-      );
+      await expect(
+        acceptKymographSet('c1', T, 'GFP_488', 3, hash)
+      ).resolves.toBe(dto);
 
       expect(api.post).toHaveBeenCalledWith(`${SET_PATH}/accept`, {
         expectedVersion: 3,
+        expectedGeometryHash: hash,
       });
     });
 
@@ -245,13 +247,14 @@ describe('kymographApi', () => {
     it.each([
       ['save', () => saveKymographSet('c1', T, 'GFP_488', saveBody)],
       ['revert', () => deleteKymographSet('c1', T, 'GFP_488', 3)],
-      ['accept', () => acceptKymographSet('c1', T, 'GFP_488', 3)],
+      ['accept', () => acceptKymographSet('c1', T, 'GFP_488', 3, null)],
       ['attach', () => attachKymographSet('s1', T, 2)],
       ['delete by id', () => deleteKymographSetById('s1', 2)],
     ])('%s turns a 409 conflict into the conflict error', async (_n, call) => {
       const refused = http(409, 'KYMOGRAPH_SET_VERSION_CONFLICT', {
         currentVersion: 4,
         set: null,
+        geometryChanged: false,
       });
       Object.values(api).forEach(fn => fn.mockRejectedValue(refused));
 
@@ -261,13 +264,17 @@ describe('kymographApi', () => {
       expect(error).toMatchObject({
         name: 'KymographSetConflictError',
         code: 'KYMOGRAPH_SET_VERSION_CONFLICT',
-        details: { currentVersion: 4, set: null },
+        details: { currentVersion: 4, set: null, geometryChanged: false },
       });
     });
 
     it('names an existing set as its own conflict code', async () => {
       api.post.mockRejectedValue(
-        http(409, 'KYMOGRAPH_SET_EXISTS', { currentVersion: 1, set: null })
+        http(409, 'KYMOGRAPH_SET_EXISTS', {
+          currentVersion: 1,
+          set: null,
+          geometryChanged: false,
+        })
       );
 
       const error = await attachKymographSet('s1', T, 2).catch(
@@ -277,8 +284,22 @@ describe('kymographApi', () => {
       expect(error).toBeInstanceOf(KymographSetConflictError);
       expect(error).toMatchObject({
         code: 'KYMOGRAPH_SET_EXISTS',
-        details: { currentVersion: 1, set: null },
+        details: { currentVersion: 1, set: null, geometryChanged: false },
       });
+    });
+
+    it('carries a refusal of the geometry check as such', async () => {
+      api.put.mockRejectedValue(
+        http(409, 'KYMOGRAPH_SET_VERSION_CONFLICT', {
+          currentVersion: null,
+          set: null,
+          geometryChanged: true,
+        })
+      );
+
+      await expect(
+        saveKymographSet('c1', T, 'GFP_488', saveBody)
+      ).rejects.toMatchObject({ details: { geometryChanged: true } });
     });
 
     it('has details even when the server sent none', async () => {
@@ -288,11 +309,22 @@ describe('kymographApi', () => {
 
       await expect(
         saveKymographSet('c1', T, 'GFP_488', saveBody)
-      ).rejects.toMatchObject({ details: { currentVersion: null, set: null } });
+      ).rejects.toMatchObject({
+        details: { currentVersion: null, set: null, geometryChanged: false },
+      });
     });
 
     it.each([
       ['a 409 of another kind', http(409, 'CONFLICT', null)],
+      // An orphan holds the key: no reload answers it, the editor says so.
+      [
+        'a 409 KYMOGRAPH_SET_ORPHANED',
+        http(409, 'KYMOGRAPH_SET_ORPHANED', {
+          currentVersion: 6,
+          set: null,
+          geometryChanged: false,
+        }),
+      ],
       ['a 500', http(500, 'INTERNAL', null)],
       [
         'a conflict code on another status',

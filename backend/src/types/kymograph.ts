@@ -242,15 +242,29 @@ export interface KymoSaveSetRequest {
   expectedVersion: number | null;
   detection: KymoDetectionProvenance | null;
   /** REQUIRED key: the `geometryHash` of the render the edits were made on (null or 40 lowercase hex).
-   *  On a create (expectedVersion null) a mismatch with the current trackGeometryHash, null included,
-   *  answers 409 KYMOGRAPH_SET_VERSION_CONFLICT and creates nothing; on an update it is not compared
-   *  (`saveSet` in backend/src/services/kymographs/trajectorySetStore.ts). */
+   *  A mismatch with the current trackGeometryHash, null included, answers 409
+   *  KYMOGRAPH_SET_VERSION_CONFLICT with `geometryChanged: true` and writes nothing, on a create and on
+   *  an update alike: the version alone misses a second change on frames a review already lists
+   *  (`requireRenderedGeometry` in backend/src/services/kymographs/trajectorySetStore.ts). */
+  expectedGeometryHash: string | null;
+}
+
+/** Body of POST .../sets/:channel/accept. */
+export interface KymoAcceptSetRequest {
+  expectedVersion: number;
+  /** REQUIRED key, as KymoSaveSetRequest.expectedGeometryHash: Accept confirms only the geometry the
+   *  user looked at. */
   expectedGeometryHash: string | null;
 }
 
 export interface KymoConflictDetails {
+  /** null with `set` null: there is no set, or the refusal is the geometry check. */
   currentVersion: number | null;
+  /** The set as it is now; for KYMOGRAPH_SET_ORPHANED, the orphan that holds the key. */
   set: KymoSetDto | null;
+  /** true: the microtubule's geometry is no longer the one of the caller's render (`currentVersion`
+   *  and `set` are null then); reload it. */
+  geometryChanged: boolean;
 }
 
 export type KymoTrajectoryInvalidReason =

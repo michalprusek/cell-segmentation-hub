@@ -271,8 +271,8 @@ Editing:
   accepted the share see and edit the same set.
 - A save stores the state you saved; an edit or undo made while it runs stays unsaved, and a second save waits for the first.
 - If someone else saved the same kymograph after you opened it, or the
-  microtubule changed in the video, your save is refused and a dialog offers
-  **Reload** or **Keep editing**; nothing is overwritten. The dialog closes
+  microtubule changed in the video, your save or **Accept** is refused and a
+  dialog offers **Reload** or **Keep editing**; nothing is overwritten. The dialog closes
   when the reload has arrived. If the reload fails, the dialog stays open, and
   **Keep editing** gives you back your edits.
 - Switching microtubule or channel, or leaving the page (**Back to project**,
@@ -301,6 +301,10 @@ count too).
 - Without a match, the edits move to **Orphaned edits**, where you attach them
   to the open microtubule (when it has no saved set on that channel) or delete
   them. Orphaned edits are never exported.
+- If their microtubule comes back later (its polylines restored, for example
+  by an undo in the video editor), it cannot be saved on that channel until
+  you attach those edits to it or delete them: a save says so and keeps your
+  unsaved changes.
 
 While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed under Orphaned edits; they can be attached only once that has finished.
 They usually find their microtubule again by themselves: reload the page once

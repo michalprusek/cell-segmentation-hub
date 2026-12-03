@@ -2287,7 +2287,7 @@ export default {
         inFlight:
           'Un guardado almacena el estado que usted guardó. Una edición o un deshacer hechos mientras se guarda quedan sin guardar, y un segundo guardado espera al primero.',
         conflict:
-          'Si otra persona guardó el mismo kimógrafo después de que usted lo abriera, o el microtúbulo cambió en el vídeo, su guardado se rechaza y se le ofrece recargar; no se sobrescribe nada.',
+          'Si otra persona guardó el mismo kimógrafo después de que usted lo abriera, o el microtúbulo cambió en el vídeo, su guardado o Aceptar se rechaza y se le ofrece recargar; no se sobrescribe nada.',
         unsaved:
           'Cambiar de microtúbulo, de canal o de página con cambios sin guardar pregunta primero: Guardar y continuar, Descartar cambios o Cancelar; cerrar la pestaña también pregunta, incluso mientras un guardado aún no ha llegado al servidor.',
         revert:
@@ -2295,7 +2295,7 @@ export default {
       },
       reviewNote: 'Cuando cambia la segmentación',
       reviewNoteText:
-        'Cada ejecución del seguimiento da a cada microtúbulo un trackId nuevo, y una ejecución puede repetirse más tarde; cada vez, las ediciones guardadas siguen al microtúbulo cuyas polilíneas son idénticas en al menos el 90 % de los fotogramas. Si su geometría cambió en algunos fotogramas (también cuentan los fotogramas en los que faltaba), el conjunto se marca como Requiere revisión, los fotogramas cambiados se resaltan y las columnas se reescalan si cambió su longitud; Aceptar (o guardar) lo confirma. Sin coincidencia, las ediciones pasan a Ediciones huérfanas, donde puede asociarlas a un microtúbulo o eliminarlas. Mientras el vídeo se segmenta o se sigue, también aparecen allí las ediciones cuyo microtúbulo ha desaparecido por el momento: solo podrán asociarse cuando termine, y normalmente encuentran su microtúbulo por sí solas. Las ediciones que figuran en Ediciones huérfanas nunca se exportan.',
+        'Cada ejecución del seguimiento da a cada microtúbulo un trackId nuevo, y una ejecución puede repetirse más tarde; cada vez, las ediciones guardadas siguen al microtúbulo cuyas polilíneas son idénticas en al menos el 90 % de los fotogramas. Si su geometría cambió en algunos fotogramas (también cuentan los fotogramas en los que faltaba), el conjunto se marca como Requiere revisión, los fotogramas cambiados se resaltan y las columnas se reescalan si cambió su longitud; Aceptar (o guardar) lo confirma. Sin coincidencia, las ediciones pasan a Ediciones huérfanas, donde puede asociarlas a un microtúbulo o eliminarlas. Si su microtúbulo vuelve más tarde (se restauran sus polilíneas), no podrá guardarse en ese canal hasta que las asocie a él o las elimine. Mientras el vídeo se segmenta o se sigue, también aparecen allí las ediciones cuyo microtúbulo ha desaparecido por el momento: solo podrán asociarse cuando termine, y normalmente encuentran su microtúbulo por sí solas. Las ediciones que figuran en Ediciones huérfanas nunca se exportan.',
       projectPage: 'Kimógrafos en la página del proyecto',
       projectPageText:
         'Los proyectos de microtúbulos con al menos un vídeo seguido muestran un selector Fotogramas / Kimógrafos. La elección se guarda en la dirección y se recuerda por proyecto en este navegador. Cada vídeo tiene una sección con su número de fotogramas, de microtúbulos, de editados y de pendientes de revisión, y una tarjeta por microtúbulo, 30 cada vez (Mostrar más añade los 30 siguientes); el canal se elige una vez para todo el proyecto. Las miniaturas se generan en segundo plano la primera vez que se necesitan y aparecen sin recargar; las trayectorias guardadas se dibujan sobre ellas.',
@@ -3473,6 +3473,8 @@ export default {
       orphanTitle: 'Estas trayectorias huérfanas han cambiado',
       orphanBody:
         'Alguien las cambió o eliminó después de que esta página las listara, o volvieron a su microtúbulo. Vuelva a cargar la lista para verlas como están ahora; el kimógrafo abierto aquí conserva sus cambios.',
+      orphanHoldsTrack:
+        'Hay ediciones anteriores de este microtúbulo en este canal en Ediciones huérfanas. Asócielas aquí (primero deshaga sus cambios) o elimínelas y vuelva a intentarlo. Sus cambios sin guardar se conservan.',
     },
     shortcuts: {
       categories: {

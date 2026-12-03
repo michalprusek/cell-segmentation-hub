@@ -790,8 +790,49 @@ describe('saveSet', () => {
     expect((error as KymoSetConflictError).current).toEqual(
       expect.objectContaining({ id: 's7', version: 1 })
     );
+    expect((error as KymoSetConflictError).geometryChanged).toBe(false);
     expect(db.findUnique).toHaveBeenCalledWith(KEY_T2);
   });
+
+  // An orphan keeps its trackId, and so the key, also once that track is
+  // current again: the editor sees no set on the track and creates.
+  it.each(['needs_review', 'ok'] as const)(
+    'a create whose key an orphan of this (track, channel) holds answers KYMOGRAPH_SET_ORPHANED with it; a holder that is %s stays a version conflict',
+    async otherStatus => {
+      const orphan = row({
+        id: 's7',
+        trackId: 'T2',
+        status: 'orphaned',
+        version: 6,
+      });
+      db.create.mockRejectedValueOnce(uniqueViolation());
+      findUniqueAnswers({ byKey: orphan });
+
+      const error = await rejection(saveSet(saveInput()));
+
+      expect(error).toBeInstanceOf(KymoSetConflictError);
+      expect((error as KymoSetConflictError).code).toBe(
+        'KYMOGRAPH_SET_ORPHANED'
+      );
+      expect((error as KymoSetConflictError).current).toEqual(
+        expect.objectContaining({ id: 's7', status: 'orphaned', version: 6 })
+      );
+      expect((error as KymoSetConflictError).geometryChanged).toBe(false);
+      // The orphan holds the user's earlier edits: never replaced, never
+      // deleted.
+      expect(db.updateMany).not.toHaveBeenCalled();
+      expect(db.deleteMany).not.toHaveBeenCalled();
+
+      db.create.mockRejectedValueOnce(uniqueViolation());
+      findUniqueAnswers({
+        byKey: row({ id: 's8', trackId: 'T2', status: otherStatus }),
+      });
+      const other = await rejection(saveSet(saveInput()));
+      expect((other as KymoSetConflictError).code).toBe(
+        'KYMOGRAPH_SET_VERSION_CONFLICT'
+      );
+    }
+  );
 
   it('any other error of a create propagates', async () => {
     db.create.mockRejectedValueOnce(new Error('connection lost'));
@@ -799,32 +840,55 @@ describe('saveSet', () => {
   });
 
   it.each([
-    ['another geometry', 'f'.repeat(40)],
-    ['no geometry', null],
+    ['a create', 'another geometry', null, 'f'.repeat(40)],
+    ['a create', 'no geometry', null, null],
+    ['an update', 'another geometry', 3, 'f'.repeat(40)],
+    ['an update', 'no geometry', 3, null],
   ])(
-    'create against changed geometry -> 409, create not called (%s)',
-    async (_label, expectedGeometryHash) => {
-      // A create would succeed, so only the comparison can refuse it.
+    '%s against changed geometry -> 409 geometryChanged, nothing written (%s)',
+    async (_kind, _label, expectedVersion, expectedGeometryHash) => {
+      // Either write would succeed, so only the comparison can refuse it.
       db.create.mockResolvedValue(row({ id: 's9', trackId: 'T2', version: 1 }));
+      db.updateMany.mockResolvedValue({ count: 1 });
+      findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
       const error = await rejection(
-        saveSet(saveInput({ expectedGeometryHash }))
+        saveSet(saveInput({ expectedVersion, expectedGeometryHash }))
       );
       expect(error).toBeInstanceOf(KymoSetConflictError);
       expect((error as KymoSetConflictError).code).toBe(
         'KYMOGRAPH_SET_VERSION_CONFLICT'
       );
       expect((error as KymoSetConflictError).current).toBeNull();
+      expect((error as KymoSetConflictError).geometryChanged).toBe(true);
       expect(db.create).not.toHaveBeenCalled();
+      expect(db.updateMany).not.toHaveBeenCalled();
     }
   );
 
-  it('updates are not compared with the geometry', async () => {
-    db.updateMany.mockResolvedValueOnce({ count: 1 });
-    findUniqueAnswers({ byKey: row({ id: 's1', trackId: 'T2', version: 4 }) });
-
-    await saveSet(saveInput({ expectedVersion: 3, expectedGeometryHash: null }));
-
-    expect(db.updateMany).toHaveBeenCalledTimes(1);
+  it('the geometry is checked before the trajectories: points drawn on a wider kymograph are a geometry conflict, not invalid', async () => {
+    // Column 150 fits T3 (201 columns), drawn there; T2 has 101.
+    const drawnOnT3: KymoTrajectory[] = [
+      {
+        id: 'a1',
+        source: 'manual',
+        points: [
+          [0, 5],
+          [1, 150],
+        ],
+      },
+    ];
+    const error = await rejection(
+      saveSet(
+        saveInput({
+          trajectories: drawnOnT3,
+          expectedVersion: 3,
+          expectedGeometryHash: trackGeometryHash(IDX, 'T3'),
+        })
+      )
+    );
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).geometryChanged).toBe(true);
+    expect(db.updateMany).not.toHaveBeenCalled();
   });
 
   it('updates with a compare-and-set on the version, never an orphaned set, and answers the re-read set', async () => {
@@ -952,6 +1016,7 @@ describe('acceptSet', () => {
     trackId: 'T3',
     channel: 'GFP',
     expectedVersion: 5,
+    expectedGeometryHash: trackGeometryHash(IDX, 'T3'),
     userId: 'u2',
     index: IDX,
   };
@@ -1039,7 +1104,11 @@ describe('acceptSet', () => {
       byId: row({ id: 's1', trackId: 'T2', version: 6 }),
     });
     db.updateMany.mockResolvedValueOnce({ count: 1 });
-    await acceptSet({ ...input, trackId: 'T2' });
+    await acceptSet({
+      ...input,
+      trackId: 'T2',
+      expectedGeometryHash: trackGeometryHash(IDX, 'T2'),
+    });
     expect(db.updateMany.mock.calls[0][0].data).not.toHaveProperty(
       'trajectories'
     );
@@ -1057,6 +1126,47 @@ describe('acceptSet', () => {
       'KYMOGRAPH_SET_VERSION_CONFLICT'
     );
     expect((error as KymoSetConflictError).current.version).toBe(7);
+  });
+
+  it.each([
+    ['another geometry', 'f'.repeat(40)],
+    ['no geometry', null],
+  ])(
+    'Accept on another geometry than the render’s -> 409 geometryChanged, nothing written (%s)',
+    async (_label, expectedGeometryHash) => {
+      findUniqueAnswers({
+        byKey: row({
+          id: 's1',
+          trackId: 'T3',
+          status: 'needs_review',
+          changedFrames: [3],
+          version: 5,
+        }),
+      });
+      // The version is the current one and a write would succeed: only the
+      // comparison can refuse it.
+      db.updateMany.mockResolvedValue({ count: 1 });
+      const error = await rejection(
+        acceptSet({ ...input, expectedGeometryHash })
+      );
+      expect(error).toBeInstanceOf(KymoSetConflictError);
+      expect((error as KymoSetConflictError).code).toBe(
+        'KYMOGRAPH_SET_VERSION_CONFLICT'
+      );
+      expect((error as KymoSetConflictError).current).toBeNull();
+      expect((error as KymoSetConflictError).geometryChanged).toBe(true);
+      expect(db.updateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('an orphaned set is refused as orphaned whatever geometry the Accept carries', async () => {
+    findUniqueAnswers({
+      byKey: row({ id: 's1', trackId: 'T3', status: 'orphaned' }),
+    });
+    const error = await rejection(
+      acceptSet({ ...input, expectedGeometryHash: null })
+    );
+    expect((error as KymoSetStateError).code).toBe('KYMOGRAPH_SET_ORPHANED');
   });
 
   // The rescaled points come from the row that was read: written under a

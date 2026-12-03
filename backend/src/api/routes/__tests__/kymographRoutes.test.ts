@@ -461,7 +461,9 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
 
   it('accept and attach without a positive integer expectedVersion', async () => {
     await expect400(
-      await request(app).post(acceptUrl()).send({ expectedVersion: 0 }),
+      await request(app)
+        .post(acceptUrl())
+        .send({ expectedVersion: 0, expectedGeometryHash: HASH }),
       'expectedVersion'
     );
     await expect400(
@@ -469,7 +471,9 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
       'expectedVersion'
     );
     await expect400(
-      await request(app).post(acceptUrl()).send({ expectedVersion: [4] }),
+      await request(app)
+        .post(acceptUrl())
+        .send({ expectedVersion: [4], expectedGeometryHash: HASH }),
       'expectedVersion'
     );
     await expect400(
@@ -487,7 +491,7 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
   });
 });
 
-describe('expectedGeometryHash on PUT', () => {
+describe('expectedGeometryHash on PUT and accept', () => {
   it('is a required key', async () => {
     const body = saveBody();
     delete (body as Record<string, unknown>).expectedGeometryHash;
@@ -495,11 +499,18 @@ describe('expectedGeometryHash on PUT', () => {
     expect(res.body.code).toBe('VALIDATION_ERROR');
     expect(res.body.details).toHaveProperty('expectedGeometryHash');
     expect(save).not.toHaveBeenCalled();
+
+    const acceptRes = await request(app)
+      .post(acceptUrl())
+      .send({ expectedVersion: 4 })
+      .expect(400);
+    expect(acceptRes.body.code).toBe('VALIDATION_ERROR');
+    expect(acceptRes.body.details).toHaveProperty('expectedGeometryHash');
+    expect(accept).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
   });
 
   it('refuses anything but 40 lowercase hex', async () => {
-    // An update does not compare the hash, so an over-long one would pass
-    // without any other error.
     for (const value of [
       'G'.repeat(40),
       'A'.repeat(40),
@@ -512,8 +523,14 @@ describe('expectedGeometryHash on PUT', () => {
         .send(saveBody({ expectedGeometryHash: value }))
         .expect(400);
       expect(res.body.details).toHaveProperty('expectedGeometryHash');
+      const acceptRes = await request(app)
+        .post(acceptUrl())
+        .send({ expectedVersion: 4, expectedGeometryHash: value })
+        .expect(400);
+      expect(acceptRes.body.details).toHaveProperty('expectedGeometryHash');
     }
     expect(save).not.toHaveBeenCalled();
+    expect(accept).not.toHaveBeenCalled();
   });
 
   it('accepts null and forwards it', async () => {
@@ -527,6 +544,14 @@ describe('expectedGeometryHash on PUT', () => {
         expectedVersion: null,
         expectedGeometryHash: null,
       })
+    );
+    accept.mockResolvedValue(record({ version: 5 }));
+    await request(app)
+      .post(acceptUrl())
+      .send({ expectedVersion: 4, expectedGeometryHash: null })
+      .expect(200);
+    expect(accept).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedGeometryHash: null })
     );
   });
 });
@@ -581,7 +606,10 @@ describe('access', () => {
     ['DELETE set', () => request(app).delete(`${setUrl()}?expectedVersion=2`)],
     [
       'POST accept',
-      () => request(app).post(acceptUrl()).send({ expectedVersion: 2 }),
+      () =>
+        request(app)
+          .post(acceptUrl())
+          .send({ expectedVersion: 2, expectedGeometryHash: HASH }),
     ],
   ];
 
@@ -633,7 +661,9 @@ describe('access', () => {
     [
       'POST accept',
       channel =>
-        request(app).post(`${setUrl(channel)}/accept`).send({ expectedVersion: 2 }),
+        request(app)
+          .post(`${setUrl(channel)}/accept`)
+          .send({ expectedVersion: 2, expectedGeometryHash: HASH }),
     ],
   ];
 
@@ -864,6 +894,7 @@ describe('PUT set', () => {
     expect(res.body.details).toEqual({
       currentVersion: 4,
       set: JSON.parse(JSON.stringify(toSetDto(current))),
+      geometryChanged: false,
     });
   });
 
@@ -876,7 +907,51 @@ describe('PUT set', () => {
       .send(saveBody({ expectedVersion: null }))
       .expect(409);
     expect(res.body.code).toBe('KYMOGRAPH_SET_VERSION_CONFLICT');
-    expect(res.body.details).toEqual({ currentVersion: null, set: null });
+    expect(res.body.details).toEqual({
+      currentVersion: null,
+      set: null,
+      geometryChanged: false,
+    });
+  });
+
+  it.each([
+    ['a create', null],
+    ['an update', 3],
+  ])('%s refused by the geometry check is a 409 that says so', async (_l, expectedVersion) => {
+    save.mockRejectedValue(
+      new KymoSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', null, true)
+    );
+    const res = await request(app)
+      .put(setUrl())
+      .send(saveBody({ expectedVersion }))
+      .expect(409);
+    expect(res.body.code).toBe('KYMOGRAPH_SET_VERSION_CONFLICT');
+    expect(res.body.details).toEqual({
+      currentVersion: null,
+      set: null,
+      geometryChanged: true,
+    });
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedVersion, expectedGeometryHash: HASH })
+    );
+  });
+
+  it('a create whose key an orphan holds is a 409 KYMOGRAPH_SET_ORPHANED carrying the orphan', async () => {
+    const orphan = record({ version: 7, status: 'orphaned' });
+    save.mockRejectedValue(
+      new KymoSetConflictError('KYMOGRAPH_SET_ORPHANED', orphan)
+    );
+    const res = await request(app)
+      .put(setUrl())
+      .send(saveBody({ expectedVersion: null }))
+      .expect(409);
+    expect(res.body.code).toBe('KYMOGRAPH_SET_ORPHANED');
+    expect(res.body.details).toEqual({
+      currentVersion: 7,
+      set: JSON.parse(JSON.stringify(toSetDto(orphan))),
+      geometryChanged: false,
+    });
+    expect(res.body.details.set.id).toBe(S);
   });
 
   it('a track that is gone is a 404 KYMOGRAPH_TRACK_NOT_FOUND', async () => {
@@ -940,7 +1015,7 @@ describe('POST accept', () => {
     accept.mockResolvedValue(accepted);
     const res = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4 })
+      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
       .expect(200);
     expect(reconcile).toHaveBeenCalledWith(C);
     expect(reconcile.mock.invocationCallOrder[0]).toBeLessThan(
@@ -951,6 +1026,7 @@ describe('POST accept', () => {
       trackId: T,
       channel: 'GFP',
       expectedVersion: 4,
+      expectedGeometryHash: HASH,
       userId: 'test-user-id',
       index: INDEX,
     });
@@ -961,9 +1037,25 @@ describe('POST accept', () => {
     accept.mockRejectedValue(new KymoSetStateError('KYMOGRAPH_SET_ORPHANED'));
     const res = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4 })
+      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
       .expect(422);
     expect(res.body.code).toBe('KYMOGRAPH_SET_ORPHANED');
+  });
+
+  it('an Accept refused by the geometry check is a 409 that says so', async () => {
+    accept.mockRejectedValue(
+      new KymoSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', null, true)
+    );
+    const res = await request(app)
+      .post(acceptUrl())
+      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
+      .expect(409);
+    expect(res.body.code).toBe('KYMOGRAPH_SET_VERSION_CONFLICT');
+    expect(res.body.details).toEqual({
+      currentVersion: null,
+      set: null,
+      geometryChanged: true,
+    });
   });
 });
 

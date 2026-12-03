@@ -11,6 +11,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import apiClient from '@/lib/api';
 import {
   KYMO_ERROR_CODES,
+  type KymoAcceptSetRequest,
   type KymoConflictDetails,
   type KymoMeasuredTrajectory,
   type KymoPreviewRequestResult,
@@ -121,7 +122,9 @@ function isConflictCode(code: unknown): code is KymographConflictCode {
 }
 
 /** Matched by the machine code, never by the message, and never by the status
- *  alone: other refusals are 409 as well, and a reload would not answer them. */
+ *  alone: other refusals are 409 as well, and a reload would not answer them
+ *  (KYMOGRAPH_SET_ORPHANED: an orphan of the same microtubule holds the key,
+ *  and only attaching or deleting it does). */
 function rethrowConflict(err: unknown): never {
   const response = (
     err as {
@@ -135,7 +138,11 @@ function rethrowConflict(err: unknown): never {
   if (response?.status === 409 && isConflictCode(code)) {
     throw new KymographSetConflictError(
       code,
-      response.data?.details ?? { currentVersion: null, set: null }
+      response.data?.details ?? {
+        currentVersion: null,
+        set: null,
+        geometryChanged: false,
+      }
     );
   }
   throw err;
@@ -291,18 +298,20 @@ export async function deleteKymographSet(
     .catch(rethrowConflict);
 }
 
-/** Confirms a set whose microtubule changed under it. */
+/** Confirms a set whose microtubule changed under it, on the geometry of the
+ *  render the user looked at (`expectedGeometryHash`, that render's
+ *  `geometryHash`). */
 export async function acceptKymographSet(
   containerId: string,
   trackId: string,
   channel: string,
-  expectedVersion: number
+  expectedVersion: number,
+  expectedGeometryHash: string | null
 ): Promise<KymoSetDto> {
+  const body: KymoAcceptSetRequest = { expectedVersion, expectedGeometryHash };
   return unwrap(
     await apiClient
-      .post(`${setPath(containerId, trackId, channel)}/accept`, {
-        expectedVersion,
-      })
+      .post(`${setPath(containerId, trackId, channel)}/accept`, body)
       .catch(rethrowConflict)
   );
 }

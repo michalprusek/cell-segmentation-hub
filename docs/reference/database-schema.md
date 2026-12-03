@@ -292,8 +292,14 @@ the project or the video deletes its sets.
 
 - **Every write is compare-and-set on `version`**
   (`updateMany … where version = expected`, then `version + 1`); a write built
-  on an older version answers 409. A create carries no version, so it compares
-  the geometry hash of the render it was drawn on with the current one instead.
+  on an older version answers 409. A save (create or update) and an Accept
+  also compare the geometry hash of the render they were made on with the
+  current one: a read bumps the version only when the set's state changes, and
+  a `needs_review` set does not change when a frame it lists changes again.
+- **The unique key covers `orphaned` sets too.** An orphan keeps its
+  `trackId`; when that track is current again, a create on the same
+  (`trackId`, `channel`) answers 409 `KYMOGRAPH_SET_ORPHANED` with the orphan,
+  which stays until it is attached or deleted.
 - **Reconciled on read, never in the background**
   (`backend/src/services/kymographs/trajectorySetStore.ts`). When the
   microtubule's geometry changed, the set becomes `needs_review` with the

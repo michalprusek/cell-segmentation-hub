@@ -221,11 +221,30 @@ const holdPut = () => {
   vi.mocked(saveKymographSet).mockImplementationOnce(() => h.promise);
   return h;
 };
-const conflict = (currentVersion: number | null) =>
+const conflict = (currentVersion: number | null, geometryChanged = false) =>
   new KymographSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', {
     currentVersion,
     set: null,
+    geometryChanged,
   });
+/** The 409 of a create whose key an orphan of the same MT and channel holds,
+ *  as axios rejects it (the client passes it on as it is). */
+const orphanHoldsKey = () =>
+  Object.assign(new Error('409'), {
+    response: {
+      status: 409,
+      data: {
+        success: false,
+        code: 'KYMOGRAPH_SET_ORPHANED',
+        details: {
+          currentVersion: 6,
+          set: { ...SET, id: 's_orphan', status: 'orphaned', version: 6 },
+          geometryChanged: false,
+        },
+      },
+    },
+  });
+const ORPHAN_HOLDS = enT('kymographEditor.conflict.orphanHoldsTrack');
 
 const loaded = (id = J2.id) =>
   waitFor(() => expect(row(id)).toBeInTheDocument());
@@ -448,7 +467,7 @@ describe('KymographEditor: saving', () => {
 
   it('a create refused for changed geometry says so', async () => {
     serve(() => autoResponse());
-    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(null));
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(null, true));
     renderPage();
     await loaded(A2.id);
     await deleteRow(A2.id);
@@ -459,6 +478,85 @@ describe('KymographEditor: saving', () => {
     expect(enT('kymographEditor.conflict.geometryBody')).toMatch(
       /^The microtubule changed in the video/
     );
+  });
+
+  // The server compares the render's geometry on an update too: a second
+  // change on a frame a review already lists bumps no version.
+  it('an update refused for changed geometry says so too', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(null, true));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    expect(
+      await screen.findByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeInTheDocument();
+    expect(body(0)).toMatchObject({
+      expectedVersion: 4,
+      expectedGeometryHash: H1,
+    });
+  });
+
+  it('an update whose set is gone, with the geometry unchanged, is not called a geometry change', async () => {
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(conflict(null));
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    await ctrlS();
+    expect(
+      await screen.findByText(enT('kymographEditor.conflict.body'))
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeNull();
+  });
+
+  // An orphan of this MT and channel holds the key (its polylines came back
+  // after it was orphaned). A reload would show the same and fail the same:
+  // the editor points to Orphaned edits and keeps the work on screen.
+  it('a create refused by an orphan that holds the key points to Orphaned edits and keeps the work', async () => {
+    serve(() => autoResponse());
+    vi.mocked(saveKymographSet).mockRejectedValueOnce(orphanHoldsKey());
+    renderPage();
+    await loaded(A2.id);
+    await deleteRow(A2.id);
+    const savedRenders = renders('saved').length;
+    const lists = vi.mocked(getKymographTracks).mock.calls.length;
+    await ctrlS();
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        ORPHAN_HOLDS,
+        expect.objectContaining({ id: 'kymo-orphan-holds-track' })
+      )
+    );
+    // No reload dialog, no reload: the edit is still on screen, unsaved.
+    await pause(50);
+    expect(screen.queryByText(CONFLICT_TITLE)).toBeNull();
+    expect(
+      screen.queryByText(enT('kymographEditor.conflict.geometryBody'))
+    ).toBeNull();
+    expect(renders('saved')).toHaveLength(savedRenders);
+    expect(row(A2.id)).toBeNull();
+    expect(row(A1.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Unsaved changes');
+    expect(asksBeforeClosing()).toBe(true);
+    // The list is read again, so the orphan is there to attach or delete.
+    await waitFor(() =>
+      expect(vi.mocked(getKymographTracks).mock.calls.length).toBeGreaterThan(
+        lists
+      )
+    );
+
+    // Once the orphan is gone, the same work is saved by the next Ctrl+S.
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(1)).toEqual({
+      trajectories: [A1],
+      expectedVersion: null,
+      detection: DET_AUTO,
+      expectedGeometryHash: H1,
+    });
+    await waitFor(() => expect(saveState()).toBe('Saved'));
   });
 
   it('one save at a time; the second carries the version the first returned', async () => {

@@ -2283,7 +2283,7 @@ export default {
         inFlight:
           'A save stores the state you saved. An edit or undo made while it runs stays unsaved, and a second save waits for the first.',
         conflict:
-          'If someone else saved the same kymograph after you opened it, or the microtubule changed in the video, your save is refused and you are offered a reload; nothing is overwritten.',
+          'If someone else saved the same kymograph after you opened it, or the microtubule changed in the video, your save or Accept is refused and you are offered a reload; nothing is overwritten.',
         unsaved:
           'Switching microtubule, channel or page with unsaved edits asks first: Save and continue, Discard changes or Cancel; closing the tab asks too, also while a save has not reached the server yet.',
         revert:
@@ -2291,7 +2291,7 @@ export default {
       },
       reviewNote: 'When the segmentation changes',
       reviewNoteText:
-        'Every tracking run gives every microtubule a new trackId, and a run can repeat itself later; each time, saved edits follow the microtubule whose polylines are identical in at least 90% of the frames. If its geometry changed on some frames (frames where it was absent count too), the set is marked Needs review, the changed frames are highlighted and the columns are rescaled when its length changed; Accept (or saving) confirms it. Without a match the edits move to Orphaned edits, where you attach them to a microtubule or delete them. While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed there too: they can be attached only once that has finished, and usually find their microtubule again by themselves. Edits listed under Orphaned edits are never exported.',
+        'Every tracking run gives every microtubule a new trackId, and a run can repeat itself later; each time, saved edits follow the microtubule whose polylines are identical in at least 90% of the frames. If its geometry changed on some frames (frames where it was absent count too), the set is marked Needs review, the changed frames are highlighted and the columns are rescaled when its length changed; Accept (or saving) confirms it. Without a match the edits move to Orphaned edits, where you attach them to a microtubule or delete them. If their microtubule comes back later (its polylines restored), it cannot be saved on that channel until you attach them to it or delete them. While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed there too: they can be attached only once that has finished, and usually find their microtubule again by themselves. Edits listed under Orphaned edits are never exported.',
       projectPage: 'Kymographs on the project page',
       projectPageText:
         'Microtubule projects with at least one tracked video show a Frames / Kymographs switch. The choice is kept in the address and remembered per project in this browser. Each video has a section with its frame, microtubule, edited and needs-review counts and one card per microtubule, 30 at a time (Show more adds the next 30); the channel is chosen once for the whole project. Thumbnails are rendered in the background the first time they are needed and appear without a reload; saved trajectories are drawn on them.',
@@ -3485,6 +3485,8 @@ export default {
       orphanTitle: 'These orphaned trajectories have changed',
       orphanBody:
         'Someone changed or deleted them after this page listed them, or they returned to their microtubule. Reload the list to see them as they are now; the kymograph open here keeps its changes.',
+      orphanHoldsTrack:
+        'Earlier edits of this microtubule on this channel are under Orphaned edits. Attach them here (undo your changes first) or delete them, then try again. Your unsaved changes are kept.',
     },
     shortcuts: {
       categories: {

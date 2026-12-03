@@ -345,7 +345,7 @@ it, never on the message.
 | POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/render`                          | `KymoRenderRequest`                                                  | `KymoRenderResponse`                                                                                                                                                                                                        |
 | PUT    | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel`                   | `{ trajectories, expectedVersion, detection, expectedGeometryHash }` | `KymoSetDto`                                                                                                                                                                                                                |
 | DELETE | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel?expectedVersion=N` | —                                                                    | none; the microtubule goes back to automatic detection                                                                                                                                                                      |
-| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel/accept`            | `{ expectedVersion }`                                                | `KymoSetDto` (`ok`, the current geometry is the new baseline)                                                                                                                                                               |
+| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel/accept`            | `{ expectedVersion, expectedGeometryHash }`                          | `KymoSetDto` (`ok`, the current geometry is the new baseline)                                                                                                                                                               |
 | POST   | `/api/kymographs/sets/:setId/attach`                                                  | `{ trackId, expectedVersion }`                                       | `KymoSetDto` (`needs_review`, on the new track)                                                                                                                                                                             |
 | DELETE | `/api/kymographs/sets/:setId?expectedVersion=N`                                       | —                                                                    | none                                                                                                                                                                                                                        |
 | POST   | `/api/kymographs/videos/:containerId/previews`                                        | `{ channel }`                                                        | `{ queued, missing }`, 202 or 200 (below)                                                                                                                                                                                   |
@@ -377,20 +377,33 @@ not be measured), the filter counts, `velocityError` and `geometryHash`.
 
 **`geometryHash` and `expectedGeometryHash`.** Every render carries
 `geometryHash`, a hash of the microtubule's polyline on every row as the server
-read it before building the kymograph (40 hex). A PUT sends it back as
-`expectedGeometryHash`, a REQUIRED key (null or 40 lowercase hex). A create
-(`expectedVersion: null`) whose hash is not the current one, null included,
-answers 409 `KYMOGRAPH_SET_VERSION_CONFLICT` with
-`details: { currentVersion: null, set: null }` and creates nothing, so a set is
-never created on geometry its author did not see. An update compares the
-version instead.
+read it before building the kymograph (40 hex). A PUT and an accept send it
+back as `expectedGeometryHash`, a REQUIRED key (null or 40 lowercase hex). One
+whose hash is not the current one, null included, answers 409
+`KYMOGRAPH_SET_VERSION_CONFLICT` with
+`details: { currentVersion: null, set: null, geometryChanged: true }` and writes
+nothing, so a set is never saved, nor a review confirmed, on geometry its
+author did not see. This holds for a create, an update and an accept alike:
+the version alone does not cover it, because a read bumps it only when the
+set's state changes, and a set that already needs review does not change when
+a frame it lists changes again. The check comes before the trajectories are
+validated against the current geometry.
 
 **Every write is compare-and-set.** PUT with `expectedVersion: null` creates the
 set, with a number replaces the set of that version; DELETE, accept and attach
 take the version they were built on. A version that is no longer current
-answers 409 with `details: { currentVersion, set }`, the set as it is now, or
-null when there is none. Nothing is retried automatically. A save stores
-status `ok` and makes the current geometry the set's new baseline.
+answers 409 with `details: { currentVersion, set, geometryChanged: false }`,
+the set as it is now, or null when there is none. Nothing is retried
+automatically. A save stores status `ok` and makes the current geometry the
+set's new baseline.
+
+**An orphan keeps its key.** An `orphaned` set keeps its `trackId`, and the
+key (video, `trackId`, channel) with it, also once that track is current
+again (its polylines restored). It is listed under `orphans`, not on the
+track, so a client sees no set there and creates; that create answers 409
+`KYMOGRAPH_SET_ORPHANED` with the orphan in `details.set`. The orphan is
+never replaced or deleted by it: attach it to the track or delete it, then
+save.
 
 | Status                               | When                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -399,7 +412,8 @@ status `ok` and makes the current geometry the set's new baseline.
 | 403 `FORBIDDEN`                      | No access to the video's project (the thumbnail GET answers 404 instead)                                                                                                                                                                                                                                         |
 | 404 `NOT_FOUND`                      | No such project, video or set; DELETE or accept of a (track, channel) that has no set                                                                                                                                                                                                                            |
 | 404 `KYMOGRAPH_TRACK_NOT_FOUND`      | The trackId is not a current track of the video: render, PUT, the target of an attach, an accept of a set that is not attached to a current track                                                                                                                                                                |
-| 409 `KYMOGRAPH_SET_VERSION_CONFLICT` | A stale `expectedVersion`, a create when a set exists, or a create on changed geometry; `details: { currentVersion, set }`                                                                                                                                                                                       |
+| 409 `KYMOGRAPH_SET_VERSION_CONFLICT` | A stale `expectedVersion`, a create when a set exists, or a PUT or accept on changed geometry (`geometryChanged: true`); `details: { currentVersion, set, geometryChanged }`                                                                                                                                     |
+| 409 `KYMOGRAPH_SET_ORPHANED`         | A create whose (track, channel) an `orphaned` set still holds; `details.set` is that orphan, to attach or delete                                                                                                                                                                                                 |
 | 409 `KYMOGRAPH_SET_EXISTS`           | Attach: the target track already has a set on that channel; same `details`                                                                                                                                                                                                                                       |
 | 422 `KYMOGRAPH_TRAJECTORY_INVALID`   | PUT or render `measure`, `details: { trajectoryId, reason }`; reasons `not_an_array`, `too_many_trajectories` (over 500), `bad_id`, `duplicate_id`, `bad_source`, `too_few_points` (under 2), `too_many_points` (over 10 000), `bad_point`, `frame_not_in_video`, `frames_not_increasing`, `column_out_of_range` |
 | 422 `KYMOGRAPH_SET_ORPHANED`         | Accept of an orphaned set                                                                                                                                                                                                                                                                                        |

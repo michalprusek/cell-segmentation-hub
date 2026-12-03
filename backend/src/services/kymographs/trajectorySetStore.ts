@@ -86,9 +86,14 @@ export class KymoSetConflictError extends Error {
   constructor(
     readonly code:
       | typeof KYMO_ERROR_CODES.setVersionConflict
-      | typeof KYMO_ERROR_CODES.setExists,
-    /** The set as it is now, or null when none exists. */
-    readonly current: KymoSetRecord | null
+      | typeof KYMO_ERROR_CODES.setExists
+      | typeof KYMO_ERROR_CODES.setOrphaned,
+    /** The set as it is now, or null when none exists. For
+     *  KYMOGRAPH_SET_ORPHANED, the orphan that holds the key. */
+    readonly current: KymoSetRecord | null,
+    /** The refusal is the geometry check: the microtubule is no longer the
+     *  one the caller's render showed (`current` is null then). */
+    readonly geometryChanged = false
   ) {
     super(`Kymograph set conflict: ${code}`);
     this.name = 'KymoSetConflictError';
@@ -656,6 +661,35 @@ function requireTrack(index: TrackIndex, trackId: string): TrackEntry {
   return entry;
 }
 
+/**
+ * Spec §5 anti-goal 1: a stored trajectory must never land on another place of
+ * the kymograph than the one it was drawn on, and a review must never be
+ * confirmed on geometry nobody looked at. So every save and every Accept
+ * carries the `geometryHash` of the render it was made on, and it must be the
+ * current one, null included.
+ *
+ * The version alone is not enough: a read bumps it only when the set's state
+ * changes, and a set that is already `needs_review` does not change when one
+ * of the frames it lists changes AGAIN, or goes back to its baseline
+ * (`planReconcile`, rule 2). Found by the branch review (2026-12-03): a needs-
+ * review set at version V, frame k edited again in the video editor, then a
+ * Save or an Accept at V passed and re-baselined points drawn on the old
+ * polyline onto the new one, marking the set 'ok' for good.
+ */
+function requireRenderedGeometry(
+  index: TrackIndex,
+  trackId: string,
+  expectedGeometryHash: string | null
+): void {
+  if (expectedGeometryHash !== trackGeometryHash(index, trackId)) {
+    throw new KymoSetConflictError(
+      KYMO_ERROR_CODES.setVersionConflict,
+      null,
+      true
+    );
+  }
+}
+
 /** A write whose data is derived from the row read just before it is only
  *  safe on that very row: the client's version must be the one read. */
 function requireReadVersion(set: KymoSetRecord, expectedVersion: number): void {
@@ -689,9 +723,14 @@ async function afterWriteById(
  * replaces the set at that version, unless it is orphaned. Either way the set
  * is re-baselined on the current geometry and is 'ok' afterwards.
  *
- * Throws KymoSetStateError(KYMOGRAPH_TRACK_NOT_FOUND),
- * KymoTrajectoryInvalidError, or KymoSetConflictError carrying the set as it
- * is now (null when there is none); nothing is written then.
+ * Throws KymoSetStateError(KYMOGRAPH_TRACK_NOT_FOUND); KymoSetConflictError
+ * with `geometryChanged` when `expectedGeometryHash` is not the current
+ * geometry (checked before the trajectories: points drawn on a wider
+ * kymograph would otherwise read as out of range); KymoTrajectoryInvalidError;
+ * KymoSetConflictError(KYMOGRAPH_SET_ORPHANED) carrying the orphan when a
+ * create meets the key an orphan of this very (track, channel) still holds;
+ * or KymoSetConflictError(KYMOGRAPH_SET_VERSION_CONFLICT) carrying the set as
+ * it is now (null when there is none). Nothing is written then.
  */
 export async function saveSet(input: {
   projectId: string;
@@ -707,6 +746,7 @@ export async function saveSet(input: {
 }): Promise<KymoSetRecord> {
   const { projectId, containerId, trackId, channel, index } = input;
   const entry = requireTrack(index, trackId);
+  requireRenderedGeometry(index, trackId, input.expectedGeometryHash);
   const { value: trajectories, error } = validateTrajectories(
     input.trajectories,
     {
@@ -720,14 +760,6 @@ export async function saveSet(input: {
   const fingerprint = fingerprintFor(index, trackId);
 
   if (input.expectedVersion === null) {
-    // Spec §5 anti-goal 1: a stored trajectory must never land on another
-    // place of the kymograph than the one it was drawn on. An update is
-    // protected by its version, which every read bumps when the geometry
-    // changed; a create has no version, so the render's geometry is compared
-    // instead. Points drawn before a re-track are refused, not re-based.
-    if (input.expectedGeometryHash !== trackGeometryHash(index, trackId)) {
-      throw new KymoSetConflictError(KYMO_ERROR_CODES.setVersionConflict, null);
-    }
     try {
       const row = await prisma.kymographTrajectorySet.create({
         data: {
@@ -747,9 +779,20 @@ export async function saveSet(input: {
       return toRecord(row);
     } catch (createError) {
       if (isUniqueViolation(createError)) {
+        const holder = await findByKey(containerId, trackId, channel);
+        // An orphan keeps its trackId, and with it the key, also once that
+        // track is current again (its polylines restored, e.g. by an undo in
+        // the video editor). Neither the track list nor the render shows it
+        // on the track, so the editor creates, and a version conflict would
+        // be false: a reload shows the same state, and every later save
+        // fails the same way. The orphan holds the user's earlier edits: it
+        // is never replaced here; the user attaches or deletes it.
+        if (holder?.status === 'orphaned') {
+          throw new KymoSetConflictError(KYMO_ERROR_CODES.setOrphaned, holder);
+        }
         throw new KymoSetConflictError(
           KYMO_ERROR_CODES.setVersionConflict,
-          await findByKey(containerId, trackId, channel)
+          holder
         );
       }
       throw createError;
@@ -828,14 +871,17 @@ export async function deleteSetById(input: {
 
 /**
  * Takes the current geometry as the set's new baseline: the user has looked
- * at the changed frames and the points still fit. The points are rescaled
- * when the width changed after the read that asked for the review.
+ * at the changed frames and the points still fit. Only the geometry the
+ * user looked at: `expectedGeometryHash` (the render's) must be the current
+ * one (`requireRenderedGeometry`). The points are rescaled when the width
+ * changed after the read that asked for the review.
  */
 export async function acceptSet(input: {
   containerId: string;
   trackId: string;
   channel: string;
   expectedVersion: number;
+  expectedGeometryHash: string | null;
   userId: string;
   index: TrackIndex;
 }): Promise<KymoSetRecord> {
@@ -849,6 +895,7 @@ export async function acceptSet(input: {
   }
   // A set whose orphaning was held back while the video was unsettled.
   const entry = requireTrack(index, trackId);
+  requireRenderedGeometry(index, trackId, input.expectedGeometryHash);
   requireReadVersion(set, input.expectedVersion);
 
   const fromColumns = set.fingerprint.nColumns;

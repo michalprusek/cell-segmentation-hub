@@ -2296,7 +2296,7 @@ export default {
         inFlight:
           'Un enregistrement stocke l’état que vous avez enregistré. Une modification ou une annulation faite pendant qu’il s’exécute reste non enregistrée, et un second enregistrement attend le premier.',
         conflict:
-          'Si quelqu’un d’autre a enregistré le même kymographe après que vous l’avez ouvert, ou si le microtubule a changé dans la vidéo, votre enregistrement est refusé et un rechargement vous est proposé ; rien n’est écrasé.',
+          'Si quelqu’un d’autre a enregistré le même kymographe après que vous l’avez ouvert, ou si le microtubule a changé dans la vidéo, votre enregistrement ou Accepter est refusé et un rechargement vous est proposé ; rien n’est écrasé.',
         unsaved:
           'Changer de microtubule, de canal ou de page avec des modifications non enregistrées pose d’abord la question : Enregistrer et continuer, Abandonner les modifications ou Annuler ; fermer l’onglet la pose aussi, y compris tant qu’un enregistrement n’a pas encore atteint le serveur.',
         revert:
@@ -2304,7 +2304,7 @@ export default {
       },
       reviewNote: 'Quand la segmentation change',
       reviewNoteText:
-        'Chaque suivi donne à chaque microtubule un nouveau trackId, et un suivi peut se répéter plus tard ; à chaque fois, les modifications enregistrées suivent le microtubule dont les polylignes sont identiques sur au moins 90 % des images. Si sa géométrie a changé sur certaines images (les images où il était absent comptent aussi), le jeu est marqué À vérifier, les images modifiées sont mises en évidence et les colonnes sont remises à l’échelle si sa longueur a changé ; Accepter (ou enregistrer) le confirme. Sans correspondance, les modifications passent dans Modifications orphelines, où vous les rattachez à un microtubule ou les supprimez. Pendant que la vidéo est segmentée ou suivie, les modifications dont le microtubule a disparu pour le moment y figurent aussi : elles ne pourront être rattachées qu’une fois cela terminé, et retrouvent généralement leur microtubule d’elles-mêmes. Les modifications listées dans Modifications orphelines ne sont jamais exportées.',
+        'Chaque suivi donne à chaque microtubule un nouveau trackId, et un suivi peut se répéter plus tard ; à chaque fois, les modifications enregistrées suivent le microtubule dont les polylignes sont identiques sur au moins 90 % des images. Si sa géométrie a changé sur certaines images (les images où il était absent comptent aussi), le jeu est marqué À vérifier, les images modifiées sont mises en évidence et les colonnes sont remises à l’échelle si sa longueur a changé ; Accepter (ou enregistrer) le confirme. Sans correspondance, les modifications passent dans Modifications orphelines, où vous les rattachez à un microtubule ou les supprimez. Si leur microtubule revient plus tard (ses polylignes sont restaurées), il ne peut pas être enregistré sur ce canal tant que vous ne les y avez pas rattachées ou supprimées. Pendant que la vidéo est segmentée ou suivie, les modifications dont le microtubule a disparu pour le moment y figurent aussi : elles ne pourront être rattachées qu’une fois cela terminé, et retrouvent généralement leur microtubule d’elles-mêmes. Les modifications listées dans Modifications orphelines ne sont jamais exportées.',
       projectPage: 'Les kymographes sur la page du projet',
       projectPageText:
         'Les projets microtubules ayant au moins une vidéo suivie affichent un sélecteur Images / Kymographes. Le choix est conservé dans l’adresse et mémorisé par projet dans ce navigateur. Chaque vidéo a une section avec son nombre d’images, de microtubules, de microtubules modifiés et à vérifier, et une carte par microtubule, 30 à la fois (Afficher plus ajoute les 30 suivantes) ; le canal se choisit une fois pour tout le projet. Les vignettes sont générées en arrière-plan la première fois qu’elles sont nécessaires et apparaissent sans rechargement ; les trajectoires enregistrées y sont dessinées.',
@@ -3490,6 +3490,8 @@ export default {
       orphanTitle: 'Ces trajectoires orphelines ont changé',
       orphanBody:
         'Quelqu’un les a modifiées ou supprimées après que cette page les a listées, ou elles ont retrouvé leur microtubule. Rechargez la liste pour les voir telles qu’elles sont maintenant ; le kymographe ouvert ici conserve ses modifications.',
+      orphanHoldsTrack:
+        'Des modifications antérieures de ce microtubule sur ce canal figurent dans Modifications orphelines. Rattachez-les ici (annulez d’abord vos modifications) ou supprimez-les, puis réessayez. Vos modifications non enregistrées sont conservées.',
     },
     shortcuts: {
       categories: {

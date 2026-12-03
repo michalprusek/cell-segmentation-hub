@@ -2255,7 +2255,7 @@ export default {
         inFlight:
           'Uložení uloží ten stav, který jste ukládali. Úprava nebo krok zpět provedený během ukládání zůstane neuložený a druhé uložení počká na první.',
         conflict:
-          'Pokud stejný kymograf po vašem otevření uložil někdo jiný nebo se mikrotubul ve videu změnil, vaše uložení se odmítne a nabídne se nové načtení; nic se nepřepíše.',
+          'Pokud stejný kymograf po vašem otevření uložil někdo jiný nebo se mikrotubul ve videu změnil, vaše uložení nebo Přijmout se odmítne a nabídne se nové načtení; nic se nepřepíše.',
         unsaved:
           'Přepnutí mikrotubulu, kanálu nebo stránky s neuloženými úpravami se nejdřív zeptá: Uložit a pokračovat, Zahodit změny nebo Zrušit; zeptá se i zavření karty, a to i tehdy, když uložení ještě nedorazilo na server.',
         revert:
@@ -2263,7 +2263,7 @@ export default {
       },
       reviewNote: 'Když se segmentace změní',
       reviewNoteText:
-        'Každé sledování dá každému mikrotubulu nové trackId a může se později samo zopakovat; pokaždé uložené úpravy následují mikrotubul, jehož polylajny jsou shodné aspoň v 90 % snímků. Pokud se jeho geometrie na některých snímcích změnila (počítají se i snímky, kde chyběl), sada se označí Ke kontrole, změněné snímky se zvýrazní a sloupce se přeškálují, když se změnila jeho délka; Přijmout (nebo uložení) to potvrdí. Bez shody se úpravy přesunou do seznamu Osiřelé úpravy, kde je připojíte k mikrotubulu nebo smažete. Zatímco se video segmentuje nebo sleduje, jsou tam uvedeny i úpravy, jejichž mikrotubul dočasně chybí: připojit je půjde až po dokončení a obvykle svůj mikrotubul najdou samy. Úpravy v seznamu Osiřelé úpravy se nikdy neexportují.',
+        'Každé sledování dá každému mikrotubulu nové trackId a může se později samo zopakovat; pokaždé uložené úpravy následují mikrotubul, jehož polylajny jsou shodné aspoň v 90 % snímků. Pokud se jeho geometrie na některých snímcích změnila (počítají se i snímky, kde chyběl), sada se označí Ke kontrole, změněné snímky se zvýrazní a sloupce se přeškálují, když se změnila jeho délka; Přijmout (nebo uložení) to potvrdí. Bez shody se úpravy přesunou do seznamu Osiřelé úpravy, kde je připojíte k mikrotubulu nebo smažete. Pokud se jejich mikrotubul později vrátí (jeho polylajny se obnoví), nelze ho na tom kanálu uložit, dokud k němu úpravy nepřipojíte nebo je nesmažete. Zatímco se video segmentuje nebo sleduje, jsou tam uvedeny i úpravy, jejichž mikrotubul dočasně chybí: připojit je půjde až po dokončení a obvykle svůj mikrotubul najdou samy. Úpravy v seznamu Osiřelé úpravy se nikdy neexportují.',
       projectPage: 'Kymografy na stránce projektu',
       projectPageText:
         'Projekty s mikrotubuly, které mají aspoň jedno sledované video, nabízejí přepínač Snímky / Kymografy. Volba se drží v adrese a pro každý projekt se pamatuje v tomto prohlížeči. Každé video má sekci s počty snímků, mikrotubulů, upravených a ke kontrole a s kartou pro každý mikrotubul, 30 najednou (Zobrazit další přidá dalších 30); kanál se volí jednou pro celý projekt. Náhledy se vykreslí na pozadí, když jsou poprvé potřeba, a objeví se bez nového načtení; uložené trajektorie jsou do nich zakreslené.',
@@ -3431,6 +3431,8 @@ export default {
       orphanTitle: 'Tyto osiřelé trajektorie se změnily',
       orphanBody:
         'Někdo je po načtení tohoto seznamu změnil nebo smazal, nebo se vrátily ke svému mikrotubulu. Načtěte seznam znovu, abyste je viděli v aktuální podobě; kymograf otevřený zde si své změny ponechá.',
+      orphanHoldsTrack:
+        'Dřívější úpravy tohoto mikrotubulu na tomto kanálu jsou v seznamu Osiřelé úpravy. Připojte je sem (nejdřív vraťte své změny zpět), nebo je smažte, a zkuste to znovu. Vaše neuložené změny zůstávají.',
     },
     shortcuts: {
       categories: {

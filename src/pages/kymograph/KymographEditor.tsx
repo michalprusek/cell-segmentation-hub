@@ -98,8 +98,8 @@ interface Loaded {
   token: string;
   /** The settings the working set was loaded with. */
   settings: KymoMeasureSettings;
-  /** Sent back with every save of this working set: a create is refused when
-   *  the microtubule changed in the video since. */
+  /** Sent back with every save and Accept of this working set: either is
+   *  refused when the microtubule changed in the video since. */
   geometryHash: string | null;
 }
 
@@ -343,7 +343,7 @@ export default function KymographEditor() {
     error: unknown,
     stillHere: () => boolean,
     keys: SetKeys,
-    { isCreate = false, orphan = false } = {}
+    { orphan = false } = {}
   ) => {
     invalidateKymographSet(qc, keys);
     const code = (error as { response?: { data?: { code?: string } } } | null)
@@ -361,10 +361,17 @@ export default function KymographEditor() {
           ? 'orphan'
           : error.code === KYMO_ERROR_CODES.setExists
             ? 'exists'
-            : isCreate && error.details.currentVersion === null
+            : error.details.geometryChanged
               ? 'geometry'
               : 'version',
         previousNonce: null,
+      });
+    } else if (code === KYMO_ERROR_CODES.setOrphaned) {
+      // Earlier edits of this microtubule, orphaned, hold its key on this
+      // channel: no reload answers that, and the work on screen stays. The
+      // list (invalidated above) shows them under Orphaned edits.
+      toast.error(String(t('kymographEditor.conflict.orphanHoldsTrack')), {
+        id: 'kymo-orphan-holds-track',
       });
     } else if (code === KYMO_ERROR_CODES.trackNotFound) {
       toast.error(String(t('kymographEditor.page.trackGone')));
@@ -388,7 +395,6 @@ export default function KymographEditor() {
       containerId: videoId,
       trackId: target.trackId,
     };
-    const isCreate = currentSet === null;
     try {
       const dto = await saveKymographSet(videoId, target.trackId, channel, {
         trajectories: [...sent.trajectories],
@@ -406,7 +412,7 @@ export default function KymographEditor() {
       }
       return sent.seq;
     } catch (error) {
-      reportMutationError(error, stillHere, keys, { isCreate });
+      reportMutationError(error, stillHere, keys);
       return null;
     }
   };
@@ -671,19 +677,28 @@ export default function KymographEditor() {
   });
 
   const onAccept = () => {
-    if (!isLoaded || target?.kind !== 'track' || !channel || !currentSet) {
+    if (
+      !isLoaded ||
+      !loaded ||
+      target?.kind !== 'track' ||
+      !channel ||
+      !currentSet
+    ) {
       return;
     }
     const { trackId: acceptedTrack } = target;
     const keys = setKeys(acceptedTrack);
     const { version } = currentSet;
+    // Accept confirms the geometry on screen, and only that one.
+    const { geometryHash } = loaded;
     void mutations.run(async stillHere => {
       try {
         const dto = await acceptKymographSet(
           videoId,
           acceptedTrack,
           channel,
-          version
+          version,
+          geometryHash
         );
         invalidateKymographSet(qc, keys);
         if (stillHere()) {

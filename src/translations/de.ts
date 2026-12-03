@@ -2304,7 +2304,7 @@ export default {
         inFlight:
           'Speichern speichert den Stand, den Sie gespeichert haben. Eine Änderung oder ein Rückgängig während des Speicherns bleibt ungespeichert, und ein zweites Speichern wartet auf das erste.',
         conflict:
-          'Hat jemand anderes denselben Kymographen nach Ihrem Öffnen gespeichert oder hat sich der Mikrotubulus im Video geändert, wird Ihr Speichern abgelehnt und ein Neuladen angeboten; nichts wird überschrieben.',
+          'Hat jemand anderes denselben Kymographen nach Ihrem Öffnen gespeichert oder hat sich der Mikrotubulus im Video geändert, werden Ihr Speichern und Übernehmen abgelehnt und ein Neuladen angeboten; nichts wird überschrieben.',
         unsaved:
           'Ein Wechsel von Mikrotubulus, Kanal oder Seite mit ungespeicherten Änderungen fragt zuerst: Speichern und fortfahren, Änderungen verwerfen oder Abbrechen; auch das Schließen des Tabs fragt nach, auch solange ein Speichern den Server noch nicht erreicht hat.',
         revert:
@@ -2312,7 +2312,7 @@ export default {
       },
       reviewNote: 'Wenn sich die Segmentierung ändert',
       reviewNoteText:
-        'Jeder Tracking-Lauf gibt jedem Mikrotubulus eine neue trackId, und ein Lauf kann sich später wiederholen; jedes Mal folgen gespeicherte Bearbeitungen dem Mikrotubulus, dessen Polylinien in mindestens 90 % der Frames identisch sind. Hat sich seine Geometrie auf einigen Frames geändert (Frames, auf denen er fehlte, zählen mit), wird der Satz als Zu prüfen markiert, die geänderten Frames werden hervorgehoben und die Spalten neu skaliert, wenn sich seine Länge geändert hat; Übernehmen (oder Speichern) bestätigt das. Ohne Treffer wandern die Bearbeitungen in die Liste Verwaiste Bearbeitungen, wo Sie sie einem Mikrotubulus anhängen oder löschen. Während das Video segmentiert oder verfolgt wird, stehen dort auch Bearbeitungen, deren Mikrotubulus vorübergehend fehlt: Anhängen lassen sie sich erst, wenn das abgeschlossen ist, und meist finden sie ihren Mikrotubulus von selbst wieder. Bearbeitungen in der Liste Verwaiste Bearbeitungen werden nie exportiert.',
+        'Jeder Tracking-Lauf gibt jedem Mikrotubulus eine neue trackId, und ein Lauf kann sich später wiederholen; jedes Mal folgen gespeicherte Bearbeitungen dem Mikrotubulus, dessen Polylinien in mindestens 90 % der Frames identisch sind. Hat sich seine Geometrie auf einigen Frames geändert (Frames, auf denen er fehlte, zählen mit), wird der Satz als Zu prüfen markiert, die geänderten Frames werden hervorgehoben und die Spalten neu skaliert, wenn sich seine Länge geändert hat; Übernehmen (oder Speichern) bestätigt das. Ohne Treffer wandern die Bearbeitungen in die Liste Verwaiste Bearbeitungen, wo Sie sie einem Mikrotubulus anhängen oder löschen. Kehrt ihr Mikrotubulus später zurück (seine Polylinien werden wiederhergestellt), lässt er sich in diesem Kanal erst speichern, wenn Sie sie ihm anhängen oder löschen. Während das Video segmentiert oder verfolgt wird, stehen dort auch Bearbeitungen, deren Mikrotubulus vorübergehend fehlt: Anhängen lassen sie sich erst, wenn das abgeschlossen ist, und meist finden sie ihren Mikrotubulus von selbst wieder. Bearbeitungen in der Liste Verwaiste Bearbeitungen werden nie exportiert.',
       projectPage: 'Kymographen auf der Projektseite',
       projectPageText:
         'Mikrotubuli-Projekte mit mindestens einem verfolgten Video zeigen einen Umschalter Frames / Kymographen. Die Wahl steht in der Adresse und wird pro Projekt in diesem Browser gemerkt. Jedes Video hat einen Abschnitt mit der Zahl seiner Frames, Mikrotubuli, bearbeiteten und zu prüfenden Mikrotubuli und einer Karte je Mikrotubulus, 30 auf einmal (Mehr anzeigen fügt die nächsten 30 hinzu); der Kanal wird einmal für das ganze Projekt gewählt. Vorschaubilder werden im Hintergrund gerendert, wenn sie zum ersten Mal gebraucht werden, und erscheinen ohne Neuladen; gespeicherte Trajektorien sind darauf eingezeichnet.',
@@ -3501,6 +3501,8 @@ export default {
       orphanTitle: 'Diese verwaisten Trajektorien haben sich geändert',
       orphanBody:
         'Jemand hat sie geändert oder gelöscht, nachdem diese Seite sie aufgelistet hat, oder sie sind zu ihrem Mikrotubulus zurückgekehrt. Laden Sie die Liste neu, um sie im aktuellen Zustand zu sehen; der hier geöffnete Kymograph behält seine Änderungen.',
+      orphanHoldsTrack:
+        'Frühere Bearbeitungen dieses Mikrotubulus in diesem Kanal stehen unter Verwaiste Bearbeitungen. Hängen Sie sie hier an (machen Sie Ihre Änderungen zuerst rückgängig) oder löschen Sie sie, und versuchen Sie es dann erneut. Ihre ungespeicherten Änderungen bleiben erhalten.',
     },
     shortcuts: {
       categories: {
