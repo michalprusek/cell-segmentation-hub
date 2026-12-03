@@ -169,7 +169,14 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   run (`EssaysService.deleteJob`, owner kind `essayJob`: the job folder and
   its result zip) uses the same journal; it withdraws its list only when a
   rerun kept the row, never on a throw, which can come after the commit. An
-  owner kind the sweeper does not know is kept, never looked up as a user.
+  owner kind the sweeper does not know is never acted on and never looked up
+  as a user; like a list whose owner is alive, it is dropped after an hour
+  with its files untouched. **Rollback hazard:** a build from before the
+  `essayJob` kind reads every kind other than `project` as a user, so it
+  would delete a live run's folder for a leftover `essayJob-*.json` whose row
+  still exists. Before rolling the backend back past it, remove
+  `<UPLOAD_DIR>/.pending-cleanup/essayJob-*.json` (or wait an hour after the
+  last failed essay delete).
 - **`AuthContext.deleteAccount` must not touch the global `loading` flag.**
   `ProtectedRoute` renders a spinner in place of the page while it is set, which
   unmounted Settings and took the dialog and its error message with it. Found
