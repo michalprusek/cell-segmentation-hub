@@ -25,7 +25,7 @@ import {
 } from 'fs/promises';
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { basename, dirname, join } from 'path';
 import { logger } from '../../utils/logger';
 import { sweepPendingCleanups } from '../accountFiles';
 import { createZipArchive } from '../export/exportFileOperations';
@@ -873,13 +873,18 @@ describe('deleteJob', () => {
   // The journal entry a delete writes before the row goes (accountFiles).
   const manifestOf = (id: string) =>
     join(ROOT, '.pending-cleanup', `essayJob-${id}.json`);
+  // A write of that entry: it is written to a temporary file of its own,
+  // `.essayJob-<id>.json.<uuid>.tmp`, and renamed into place.
+  const writesManifestOf = (p: unknown, id: string) =>
+    dirname(String(p)) === dirname(manifestOf(id)) &&
+    basename(String(p)).startsWith(`.${basename(manifestOf(id))}.`);
   // The journal entry cannot be written, as on a full disk; every other
   // write goes through. Restored after each test.
   async function manifestWriteFails(id: string) {
     const fsp = (await import('fs')).promises;
     const realWrite = fsp.writeFile.bind(fsp);
     return vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, data, o) => {
-      if (String(p) === manifestOf(id)) {
+      if (writesManifestOf(p, id)) {
         throw Object.assign(new Error('ENOSPC: no space left on device'), {
           code: 'ENOSPC',
         });
@@ -1111,7 +1116,7 @@ describe('deleteJob', () => {
 
     expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({ ok: true });
 
-    expect(writes.mock.calls.filter(([p]) => String(p) === manifestOf(id))).toHaveLength(1);
+    expect(writes.mock.calls.filter(([p]) => writesManifestOf(p, id))).toHaveLength(1);
     expect(onDiskWhenRowWent).toEqual([false, false]);
     // By compare-and-set on the finished status, as on the journal path.
     expect(prisma.essayJob.deleteMany).toHaveBeenCalledTimes(1);
@@ -1138,7 +1143,7 @@ describe('deleteJob', () => {
         ok: false,
         reason: 'in_flight',
       });
-      expect(writes.mock.calls.filter(([p]) => String(p) === manifestOf(id))).toEqual([]);
+      expect(writes.mock.calls.filter(([p]) => writesManifestOf(p, id))).toEqual([]);
       expect(prisma.essayJob.deleteMany).not.toHaveBeenCalled();
       expect(table).toEqual([expect.objectContaining({ id, status })]);
       expect([existsSync(join(dir, 'input', 'a.nd2')), existsSync(join(dir, 'output'))]).toEqual([
@@ -1159,7 +1164,7 @@ describe('deleteJob', () => {
     const fsp = (await import('fs')).promises;
     const realWrite = fsp.writeFile.bind(fsp);
     vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, data, o) => {
-      if (String(p) === manifestOf(id)) {
+      if (writesManifestOf(p, id)) {
         await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
         throw Object.assign(new Error('ENOSPC: no space left on device'), {
           code: 'ENOSPC',

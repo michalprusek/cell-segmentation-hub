@@ -162,7 +162,15 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   rows and left every still image on disk. The file list is written to
   `<UPLOAD_DIR>/.pending-cleanup/` BEFORE the rows are deleted and removed
   only when every file went; `sweepPendingCleanups` (start-up and every 10
-  min) finishes what a restart interrupted. **The sweeper acts on a list only
+  min) finishes what a restart interrupted. A list is in place whole or not
+  at all (`recordPendingCleanup`, since 2026-12-03): it is written, flushed,
+  to a temporary file of its own (`.<kind>-<id>.json.<uuid>.tmp`) and renamed
+  over `<kind>-<id>.json`. Written straight to that name, a full disk left a
+  0-byte or cut-off list the sweeper logged as unreadable every sweep for
+  good, and two deletes of one owner could interleave into one list. A failed
+  write removes its temporary file; the sweeper never reads `*.tmp` and
+  removes one older than an hour (a process that died before the rename),
+  counted as discarded. **The sweeper acts on a list only
   when its owner ROW is gone** — a list can exist for a live project if the
   process died between writing it and deleting the rows, and acting on the
   list alone would delete that project's images. Deleting an Automated Essays
