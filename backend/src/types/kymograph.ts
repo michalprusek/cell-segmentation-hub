@@ -240,6 +240,11 @@ export interface KymoSaveSetRequest {
   trajectories: KymoTrajectory[];
   /** null = create (409 if a set exists) */
   expectedVersion: number | null;
+  /** REQUIRED key: the `id` of the set read together with `expectedVersion` (null iff that is null).
+   *  The version alone does not tell sets apart: one deleted and made again on the same (video,
+   *  microtubule, channel) starts at version 1 again, and a stale write at that version would land
+   *  on the new set. A set that is not this one answers 409 KYMOGRAPH_SET_VERSION_CONFLICT with it. */
+  expectedSetId: string | null;
   detection: KymoDetectionProvenance | null;
   /** REQUIRED key: the `geometryHash` of the render the edits were made on (null or 40 lowercase hex).
    *  A mismatch with the current trackGeometryHash, null included, answers 409
@@ -252,6 +257,9 @@ export interface KymoSaveSetRequest {
 /** Body of POST .../sets/:channel/accept. */
 export interface KymoAcceptSetRequest {
   expectedVersion: number;
+  /** REQUIRED, as KymoSaveSetRequest.expectedSetId: the set the user reviewed. The DELETE of a set by
+   *  (track, channel) takes it as `?expectedSetId=`. */
+  expectedSetId: string;
   /** REQUIRED key, as KymoSaveSetRequest.expectedGeometryHash: Accept confirms only the geometry the
    *  user looked at. */
   expectedGeometryHash: string | null;

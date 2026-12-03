@@ -408,6 +408,7 @@ describe('KymographEditor: saving', () => {
     expect(saveKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', {
       trajectories: [J1],
       expectedVersion: 4,
+      expectedSetId: 's1',
       detection: DET,
       expectedGeometryHash: H1,
     });
@@ -425,8 +426,39 @@ describe('KymographEditor: saving', () => {
     expect(body(0)).toEqual({
       trajectories: [A1],
       expectedVersion: null,
+      expectedSetId: null,
       detection: DET_AUTO,
       expectedGeometryHash: H1,
+    });
+  });
+
+  // The server tells a set from one made again on the same key (at version
+  // 1 again) by the id only, so the next save names the set the create made.
+  it('the save after a create names the created set by the id the server answered', async () => {
+    serve(() => autoResponse());
+    vi.mocked(saveKymographSet).mockImplementationOnce(
+      async (_c, _t, _ch, req) => ({
+        ...SET,
+        id: 's_created',
+        version: 1,
+        trajectories: req.trajectories,
+      })
+    );
+    renderPage();
+    await loaded(A2.id);
+    await deleteRow(A2.id);
+    await ctrlS();
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    await deleteRow(A1.id);
+    await ctrlS();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(body(0)).toMatchObject({
+      expectedVersion: null,
+      expectedSetId: null,
+    });
+    expect(body(1)).toMatchObject({
+      expectedVersion: 1,
+      expectedSetId: 's_created',
     });
   });
 
@@ -448,6 +480,7 @@ describe('KymographEditor: saving', () => {
     await waitFor(() => expect(saves()).toHaveLength(2));
     expect(body(1)).toMatchObject({
       expectedVersion: 5,
+      expectedSetId: 's1',
       expectedGeometryHash: H2,
     });
   });
@@ -497,6 +530,7 @@ describe('KymographEditor: saving', () => {
     ).toBeInTheDocument();
     expect(body(0)).toMatchObject({
       expectedVersion: 4,
+      expectedSetId: 's1',
       expectedGeometryHash: H1,
     });
   });
@@ -557,6 +591,7 @@ describe('KymographEditor: saving', () => {
     expect(body(1)).toEqual({
       trajectories: [A1],
       expectedVersion: null,
+      expectedSetId: null,
       detection: DET_AUTO,
       expectedGeometryHash: H1,
     });
@@ -584,6 +619,7 @@ describe('KymographEditor: saving', () => {
     expect(body(1)).toEqual({
       trajectories: [],
       expectedVersion: 5,
+      expectedSetId: 's1',
       detection: DET,
       expectedGeometryHash: H1,
     });
@@ -965,6 +1001,7 @@ describe('KymographEditor: leaving', () => {
     expect(body(1)).toEqual({
       trajectories: [],
       expectedVersion: 5,
+      expectedSetId: 's1',
       detection: DET,
       expectedGeometryHash: H1,
     });
@@ -1078,6 +1115,7 @@ describe('KymographEditor: leaving', () => {
     expect(body(1)).toEqual({
       trajectories: [J1, J2],
       expectedVersion: 5,
+      expectedSetId: 's1',
       detection: DET,
       expectedGeometryHash: H1,
     });

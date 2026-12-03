@@ -403,6 +403,8 @@ export default function KymographEditor() {
       const dto = await saveKymographSet(videoId, target.trackId, channel, {
         trajectories: [...sent.trajectories],
         expectedVersion: currentSet?.version ?? null,
+        // With the version: a set made again on this key starts at 1 again.
+        expectedSetId: currentSet?.id ?? null,
         detection: sent.detection,
         expectedGeometryHash: loaded.geometryHash,
       });
@@ -692,7 +694,7 @@ export default function KymographEditor() {
     }
     const { trackId: acceptedTrack } = target;
     const keys = setKeys(acceptedTrack);
-    const { version } = currentSet;
+    const seen = { id: currentSet.id, version: currentSet.version };
     // Accept confirms the geometry on screen, and only that one.
     const { geometryHash } = loaded;
     void mutations.run(async stillHere => {
@@ -701,7 +703,7 @@ export default function KymographEditor() {
           videoId,
           acceptedTrack,
           channel,
-          version,
+          seen,
           geometryHash
         );
         invalidateKymographSet(qc, keys);
@@ -723,10 +725,10 @@ export default function KymographEditor() {
     }
     const { trackId: revertedTrack } = target;
     const keys = setKeys(revertedTrack);
-    const { version } = currentSet;
+    const seen = { id: currentSet.id, version: currentSet.version };
     void mutations.run(async stillHere => {
       try {
-        await deleteKymographSet(videoId, revertedTrack, channel, version);
+        await deleteKymographSet(videoId, revertedTrack, channel, seen);
         invalidateKymographSet(qc, keys);
         if (stillHere()) {
           setCurrentSet(null);

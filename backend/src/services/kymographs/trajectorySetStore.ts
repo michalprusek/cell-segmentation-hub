@@ -690,6 +690,23 @@ function requireRenderedGeometry(
   }
 }
 
+/**
+ * A write by (container, track, channel) names the set it was built on by id
+ * AND version. The version alone does not tell two sets apart: a set deleted
+ * (Revert in another tab, by another user) and made again on the same key
+ * starts at version 1 again, so a client still holding the first set at
+ * version 1 passed every compare-and-set on the key and replaced, deleted or
+ * accepted the second one (CodeRabbit on #671, reproduced on the in-memory
+ * table of trajectorySetStore.lifecycle.test.ts, 2026-12-03). The answer is
+ * the version conflict carrying the set that holds the key now, so the editor
+ * offers its reload.
+ */
+function requireSameSet(set: KymoSetRecord, expectedSetId: string): void {
+  if (set.id !== expectedSetId) {
+    throw new KymoSetConflictError(KYMO_ERROR_CODES.setVersionConflict, set);
+  }
+}
+
 /** A write whose data is derived from the row read just before it is only
  *  safe on that very row: the client's version must be the one read. */
 function requireReadVersion(set: KymoSetRecord, expectedVersion: number): void {
@@ -720,8 +737,9 @@ async function afterWriteById(
 /**
  * Stores the user's trajectories of (container, track, channel), drawn on
  * the geometry of `index`. `expectedVersion` null creates the set; a number
- * replaces the set at that version, unless it is orphaned. Either way the set
- * is re-baselined on the current geometry and is 'ok' afterwards.
+ * replaces the set `expectedSetId` at that version (`requireSameSet`), unless
+ * it is orphaned. Either way the set is re-baselined on the current geometry
+ * and is 'ok' afterwards.
  *
  * Throws KymoSetStateError(KYMOGRAPH_TRACK_NOT_FOUND); KymoSetConflictError
  * with `geometryChanged` when `expectedGeometryHash` is not the current
@@ -740,6 +758,8 @@ export async function saveSet(input: {
   trajectories: KymoTrajectory[];
   detection: KymoDetectionProvenance | null;
   expectedVersion: number | null;
+  /** The set `expectedVersion` belongs to; null with it (a create). */
+  expectedSetId: string | null;
   expectedGeometryHash: string | null;
   userId: string;
   index: TrackIndex;
@@ -799,8 +819,15 @@ export async function saveSet(input: {
     }
   }
 
+  // The route refuses an update without a set id. Without one the where
+  // below would match any set on the key: the version alone is no guard.
+  if (input.expectedSetId === null) {
+    throw new Error('An update of a kymograph set needs expectedSetId');
+  }
   const { count } = await prisma.kymographTrajectorySet.updateMany({
     where: {
+      // The id too: see requireSameSet.
+      id: input.expectedSetId,
       containerId,
       trackId,
       channel,
@@ -846,16 +873,25 @@ async function deleteWhere(
   throw new KymoSetNotFoundError();
 }
 
-/** Deletes the set at that version; the MT is automatic again. */
+/** Deletes the set `expectedSetId` at that version, if it still holds the
+ *  key (`requireSameSet`); the MT is automatic again. */
 export async function deleteSetByTrack(input: {
   containerId: string;
   trackId: string;
   channel: string;
   expectedVersion: number;
+  expectedSetId: string;
 }): Promise<void> {
-  const { containerId, trackId, channel, expectedVersion } = input;
+  const { containerId, trackId, channel, expectedVersion, expectedSetId } =
+    input;
   await deleteWhere(
-    { containerId, trackId, channel, version: expectedVersion },
+    {
+      id: expectedSetId,
+      containerId,
+      trackId,
+      channel,
+      version: expectedVersion,
+    },
     () => findByKey(containerId, trackId, channel)
   );
 }
@@ -873,14 +909,16 @@ export async function deleteSetById(input: {
  * Takes the current geometry as the set's new baseline: the user has looked
  * at the changed frames and the points still fit. Only the geometry the
  * user looked at: `expectedGeometryHash` (the render's) must be the current
- * one (`requireRenderedGeometry`). The points are rescaled when the width
- * changed after the read that asked for the review.
+ * one (`requireRenderedGeometry`), and only the set the user reviewed
+ * (`requireSameSet`). The points are rescaled when the width changed after
+ * the read that asked for the review.
  */
 export async function acceptSet(input: {
   containerId: string;
   trackId: string;
   channel: string;
   expectedVersion: number;
+  expectedSetId: string;
   expectedGeometryHash: string | null;
   userId: string;
   index: TrackIndex;
@@ -890,6 +928,8 @@ export async function acceptSet(input: {
   if (!set) {
     throw new KymoSetNotFoundError();
   }
+  // Before the state checks: they would answer for a set the user never saw.
+  requireSameSet(set, input.expectedSetId);
   if (set.status === 'orphaned') {
     throw new KymoSetStateError(KYMO_ERROR_CODES.setOrphaned);
   }

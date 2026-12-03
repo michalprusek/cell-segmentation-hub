@@ -203,6 +203,8 @@ const setByIdUrl = (setId = S) => `${base}/sets/${setId}`;
 const saveBody = (over: Record<string, unknown> = {}) => ({
   trajectories: TRAJECTORIES,
   expectedVersion: 3,
+  // As the editor sends it: null with a create, the set's id with an update.
+  expectedSetId: over.expectedVersion === null ? null : S,
   detection: DETECTION,
   expectedGeometryHash: HASH,
   ...over,
@@ -463,7 +465,11 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     await expect400(
       await request(app)
         .post(acceptUrl())
-        .send({ expectedVersion: 0, expectedGeometryHash: HASH }),
+        .send({
+          expectedVersion: 0,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        }),
       'expectedVersion'
     );
     await expect400(
@@ -473,7 +479,11 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
     await expect400(
       await request(app)
         .post(acceptUrl())
-        .send({ expectedVersion: [4], expectedGeometryHash: HASH }),
+        .send({
+          expectedVersion: [4],
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        }),
       'expectedVersion'
     );
     await expect400(
@@ -489,6 +499,46 @@ describe('validation answers 400 VALIDATION_ERROR before any access check', () =
       'trackId'
     );
   });
+
+  // A write by (track, channel) names the set it was built on: a set made
+  // again on the same key starts at version 1 again (`requireSameSet`).
+  it.each([
+    ['an update without expectedSetId', { expectedSetId: undefined }],
+    ['an update with expectedSetId null', { expectedSetId: null }],
+    ['an update whose set id is not a UUID', { expectedSetId: 's1' }],
+    ['an update whose set id is a list', { expectedSetId: [S] }],
+    ['a create that names a set', { expectedVersion: null, expectedSetId: S }],
+  ])('PUT: %s', async (_label, over) => {
+    await expect400(
+      await request(app).put(setUrl()).send(saveBody(over)),
+      'expectedSetId'
+    );
+  });
+
+  it.each([undefined, null, 's1', [S]])(
+    'accept with expectedSetId %j',
+    async expectedSetId => {
+      await expect400(
+        await request(app).post(acceptUrl()).send({
+          expectedVersion: 4,
+          expectedSetId,
+          expectedGeometryHash: HASH,
+        }),
+        'expectedSetId'
+      );
+    }
+  );
+
+  // The last one is a repeated parameter, which Express parses as a list.
+  it.each(['', '&expectedSetId=s1', `&expectedSetId=${S}&expectedSetId=${S}`])(
+    'DELETE by track with ?expectedVersion=2%s',
+    async extra => {
+      await expect400(
+        await request(app).delete(`${setUrl()}?expectedVersion=2${extra}`),
+        'expectedSetId'
+      );
+    }
+  );
 });
 
 describe('expectedGeometryHash on PUT and accept', () => {
@@ -502,7 +552,7 @@ describe('expectedGeometryHash on PUT and accept', () => {
 
     const acceptRes = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4 })
+      .send({ expectedVersion: 4, expectedSetId: S })
       .expect(400);
     expect(acceptRes.body.code).toBe('VALIDATION_ERROR');
     expect(acceptRes.body.details).toHaveProperty('expectedGeometryHash');
@@ -525,7 +575,11 @@ describe('expectedGeometryHash on PUT and accept', () => {
       expect(res.body.details).toHaveProperty('expectedGeometryHash');
       const acceptRes = await request(app)
         .post(acceptUrl())
-        .send({ expectedVersion: 4, expectedGeometryHash: value })
+        .send({
+          expectedVersion: 4,
+          expectedSetId: S,
+          expectedGeometryHash: value,
+        })
         .expect(400);
       expect(acceptRes.body.details).toHaveProperty('expectedGeometryHash');
     }
@@ -542,13 +596,18 @@ describe('expectedGeometryHash on PUT and accept', () => {
     expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedVersion: null,
+        expectedSetId: null,
         expectedGeometryHash: null,
       })
     );
     accept.mockResolvedValue(record({ version: 5 }));
     await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4, expectedGeometryHash: null })
+      .send({
+          expectedVersion: 4,
+          expectedSetId: S,
+          expectedGeometryHash: null,
+        })
       .expect(200);
     expect(accept).toHaveBeenCalledWith(
       expect.objectContaining({ expectedGeometryHash: null })
@@ -603,13 +662,17 @@ describe('access', () => {
       () => request(app).post(renderUrl()).send({ channel: 'GFP', mode: 'auto' }),
     ],
     ['PUT set', () => request(app).put(setUrl()).send(saveBody())],
-    ['DELETE set', () => request(app).delete(`${setUrl()}?expectedVersion=2`)],
+    ['DELETE set', () => request(app).delete(`${setUrl()}?expectedVersion=2&expectedSetId=${S}`)],
     [
       'POST accept',
       () =>
         request(app)
           .post(acceptUrl())
-          .send({ expectedVersion: 2, expectedGeometryHash: HASH }),
+          .send({
+          expectedVersion: 2,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        }),
     ],
   ];
 
@@ -656,14 +719,21 @@ describe('access', () => {
     ['PUT set', channel => request(app).put(setUrl(channel)).send(saveBody())],
     [
       'DELETE set',
-      channel => request(app).delete(`${setUrl(channel)}?expectedVersion=2`),
+      channel =>
+        request(app).delete(
+          `${setUrl(channel)}?expectedVersion=2&expectedSetId=${S}`
+        ),
     ],
     [
       'POST accept',
       channel =>
         request(app)
           .post(`${setUrl(channel)}/accept`)
-          .send({ expectedVersion: 2, expectedGeometryHash: HASH }),
+          .send({
+          expectedVersion: 2,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        }),
     ],
   ];
 
@@ -854,6 +924,7 @@ describe('PUT set', () => {
       trajectories: TRAJECTORIES,
       detection: DETECTION,
       expectedVersion: 3,
+      expectedSetId: S,
       expectedGeometryHash: HASH,
       userId: 'test-user-id',
       index: INDEX,
@@ -979,13 +1050,14 @@ describe('DELETE set by track', () => {
   it('deletes at the given version and answers { success: true }', async () => {
     removeByTrack.mockResolvedValue(undefined);
     const res = await request(app)
-      .delete(`${setUrl()}?expectedVersion=2`)
+      .delete(`${setUrl()}?expectedVersion=2&expectedSetId=${S}`)
       .expect(200);
     expect(removeByTrack).toHaveBeenCalledWith({
       containerId: C,
       trackId: T,
       channel: 'GFP',
       expectedVersion: 2,
+      expectedSetId: S,
     });
     expect(res.body).toEqual({ success: true });
   });
@@ -993,7 +1065,7 @@ describe('DELETE set by track', () => {
   it('no such set is a 404 NOT_FOUND', async () => {
     removeByTrack.mockRejectedValue(new KymoSetNotFoundError());
     const res = await request(app)
-      .delete(`${setUrl()}?expectedVersion=2`)
+      .delete(`${setUrl()}?expectedVersion=2&expectedSetId=${S}`)
       .expect(404);
     expect(res.body.code).toBe('NOT_FOUND');
   });
@@ -1003,7 +1075,7 @@ describe('DELETE set by track', () => {
       new KymoSetConflictError('KYMOGRAPH_SET_VERSION_CONFLICT', record({ version: 5 }))
     );
     const res = await request(app)
-      .delete(`${setUrl()}?expectedVersion=2`)
+      .delete(`${setUrl()}?expectedVersion=2&expectedSetId=${S}`)
       .expect(409);
     expect(res.body.details.currentVersion).toBe(5);
   });
@@ -1015,7 +1087,11 @@ describe('POST accept', () => {
     accept.mockResolvedValue(accepted);
     const res = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
+      .send({
+          expectedVersion: 4,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        })
       .expect(200);
     expect(reconcile).toHaveBeenCalledWith(C);
     expect(reconcile.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1026,6 +1102,7 @@ describe('POST accept', () => {
       trackId: T,
       channel: 'GFP',
       expectedVersion: 4,
+      expectedSetId: S,
       expectedGeometryHash: HASH,
       userId: 'test-user-id',
       index: INDEX,
@@ -1037,7 +1114,11 @@ describe('POST accept', () => {
     accept.mockRejectedValue(new KymoSetStateError('KYMOGRAPH_SET_ORPHANED'));
     const res = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
+      .send({
+          expectedVersion: 4,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        })
       .expect(422);
     expect(res.body.code).toBe('KYMOGRAPH_SET_ORPHANED');
   });
@@ -1048,7 +1129,11 @@ describe('POST accept', () => {
     );
     const res = await request(app)
       .post(acceptUrl())
-      .send({ expectedVersion: 4, expectedGeometryHash: HASH })
+      .send({
+          expectedVersion: 4,
+          expectedSetId: S,
+          expectedGeometryHash: HASH,
+        })
       .expect(409);
     expect(res.body.code).toBe('KYMOGRAPH_SET_VERSION_CONFLICT');
     expect(res.body.details).toEqual({

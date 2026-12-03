@@ -4,8 +4,9 @@
  * unique key (containerId, trackId, channel) over every status, and the
  * compare-and-set of `updateMany … where version`. The unit tests in
  * trajectorySetStore.test.ts pin each function on mocked answers; these pin
- * what a sequence of reads and writes leaves behind, which is where the two
- * defects below lived (both found by the branch review of 2026-12-03).
+ * what a sequence of reads and writes leaves behind, which is where the
+ * defects below lived (the first two found by the branch review, the third by
+ * CodeRabbit on #671, all 2026-12-03).
  */
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,6 +143,7 @@ import {
   acceptSet,
   attachOrphan,
   deleteSetById,
+  deleteSetByTrack,
   loadReconciledSets,
   saveSet,
   type KymoSetRecord,
@@ -186,24 +188,31 @@ const DRAWN: KymoTrajectory[] = [
   },
 ];
 
-async function createOn(index: TrackIndex, trackId = 'T1') {
+async function createOn(
+  index: TrackIndex,
+  trackId = 'T1',
+  trajectories = DRAWN
+) {
   return saveSet({
     projectId: 'p1',
     containerId: 'c1',
     trackId,
     channel: 'GFP',
-    trajectories: DRAWN,
+    trajectories,
     detection: null,
     expectedVersion: null,
+    expectedSetId: null,
     expectedGeometryHash: trackGeometryHash(index, trackId),
     userId: 'u1',
     index,
   });
 }
 
-/** What a Save from the editor sends: the version it holds and the hash of
- *  the render it drew on, against the index the PUT reconciled. */
+/** What a Save from the editor sends: the set it holds (id and version, null
+ *  for none) and the hash of the render it drew on, against the index the PUT
+ *  reconciled. */
 async function saveFromEditor(o: {
+  setId: string | null;
   version: number | null;
   renderedOn: TrackIndex;
   now: TrackIndex;
@@ -217,6 +226,7 @@ async function saveFromEditor(o: {
     trajectories: DRAWN,
     detection: null,
     expectedVersion: o.version,
+    expectedSetId: o.setId,
     expectedGeometryHash: trackGeometryHash(o.renderedOn, 'T1'),
     userId: 'u1',
     index: o.now,
@@ -224,6 +234,7 @@ async function saveFromEditor(o: {
 }
 
 async function acceptFromEditor(o: {
+  setId: string;
   version: number;
   renderedOn: TrackIndex;
   now: TrackIndex;
@@ -234,6 +245,7 @@ async function acceptFromEditor(o: {
     trackId: 'T1',
     channel: 'GFP',
     expectedVersion: o.version,
+    expectedSetId: o.setId,
     expectedGeometryHash: trackGeometryHash(o.renderedOn, 'T1'),
     userId: 'u1',
     index: o.now,
@@ -286,7 +298,10 @@ describe('a review is confirmed only on the geometry the user looked at', () => 
     expect(sets[0].version).toBe(seen.version);
 
     const error = await rejection(
-      saveFromEditor({ version: seen.version, renderedOn: G1, now: G2 })
+      saveFromEditor({
+        setId: seen.id,
+        version: seen.version,
+        renderedOn: G1, now: G2 })
     );
     expect(error).toBeInstanceOf(KymoSetConflictError);
     expect((error as KymoSetConflictError).geometryChanged).toBe(true);
@@ -304,7 +319,10 @@ describe('a review is confirmed only on the geometry the user looked at', () => 
   it('frame 5 edited AGAIN: Accept is refused too', async () => {
     const seen = await reviewOpenOnG1();
     const error = await rejection(
-      acceptFromEditor({ version: seen.version, renderedOn: G1, now: G2 })
+      acceptFromEditor({
+        setId: seen.id,
+        version: seen.version,
+        renderedOn: G1, now: G2 })
     );
     expect(error).toBeInstanceOf(KymoSetConflictError);
     expect((error as KymoSetConflictError).geometryChanged).toBe(true);
@@ -318,8 +336,14 @@ describe('a review is confirmed only on the geometry the user looked at', () => 
     expect(sets[0]).toMatchObject({ status: 'needs_review', version: 2 });
 
     for (const attempt of [
-      () => saveFromEditor({ version: seen.version, renderedOn: G1, now: G0 }),
-      () => acceptFromEditor({ version: seen.version, renderedOn: G1, now: G0 }),
+      () => saveFromEditor({
+        setId: seen.id,
+        version: seen.version,
+        renderedOn: G1, now: G0 }),
+      () => acceptFromEditor({
+        setId: seen.id,
+        version: seen.version,
+        renderedOn: G1, now: G0 }),
     ]) {
       const error = await rejection(attempt());
       expect((error as KymoSetConflictError).geometryChanged).toBe(true);
@@ -331,6 +355,7 @@ describe('a review is confirmed only on the geometry the user looked at', () => 
     const seen = await reviewOpenOnG1();
     // Accept on what was rendered.
     const accepted = await acceptFromEditor({
+      setId: seen.id,
       version: seen.version,
       renderedOn: G1,
       now: G1,
@@ -341,6 +366,7 @@ describe('a review is confirmed only on the geometry the user looked at', () => 
     const { sets } = await loadReconciledSets('c1', G2);
     expect(sets[0]).toMatchObject({ status: 'needs_review', version: 4 });
     const saved = await saveFromEditor({
+      setId: sets[0].id,
       version: sets[0].version,
       renderedOn: G2,
       now: G2,
@@ -370,7 +396,12 @@ describe('an orphan whose own track is current again', () => {
     const orphan = await orphanOfRestoredT1();
 
     const error = await rejection(
-      saveFromEditor({ version: null, renderedOn: BOTH, now: BOTH })
+      saveFromEditor({
+        setId: null,
+        version: null,
+        renderedOn: BOTH,
+        now: BOTH,
+      })
     );
 
     expect(error).toBeInstanceOf(KymoSetConflictError);
@@ -392,7 +423,12 @@ describe('an orphan whose own track is current again', () => {
     const orphan = await orphanOfRestoredT1();
     for (let i = 0; i < 2; i++) {
       const error = await rejection(
-        saveFromEditor({ version: null, renderedOn: BOTH, now: BOTH })
+        saveFromEditor({
+        setId: null,
+        version: null,
+        renderedOn: BOTH,
+        now: BOTH,
+      })
       );
       expect((error as KymoSetConflictError).code).toBe(
         'KYMOGRAPH_SET_ORPHANED'
@@ -409,6 +445,7 @@ describe('an orphan whose own track is current again', () => {
     });
     expect(attached).toMatchObject({ trackId: 'T1', status: 'needs_review' });
     const saved = await saveFromEditor({
+      setId: attached.id,
       version: attached.version,
       renderedOn: BOTH,
       now: BOTH,
@@ -420,6 +457,7 @@ describe('an orphan whose own track is current again', () => {
     const orphan = await orphanOfRestoredT1();
     await deleteSetById({ setId: orphan.id, expectedVersion: orphan.version });
     const created = await saveFromEditor({
+      setId: null,
       version: null,
       renderedOn: BOTH,
       now: BOTH,
@@ -430,10 +468,124 @@ describe('an orphan whose own track is current again', () => {
   it('a set that is not orphaned still answers a create with a version conflict', async () => {
     await createOn(BOTH);
     const error = await rejection(
-      saveFromEditor({ version: null, renderedOn: BOTH, now: BOTH })
+      saveFromEditor({
+        setId: null,
+        version: null,
+        renderedOn: BOTH,
+        now: BOTH,
+      })
     );
     expect((error as KymoSetConflictError).code).toBe(
       'KYMOGRAPH_SET_VERSION_CONFLICT'
     );
+  });
+});
+
+describe('a set deleted and made again on the same key, at the same version', () => {
+  const G = geometry([{ trackId: 'T1' }]);
+  const REDRAWN: KymoTrajectory[] = [
+    {
+      id: 'm_0000beef',
+      source: 'manual',
+      points: [
+        [1, 30],
+        [6, 40],
+      ],
+    },
+  ];
+
+  /** Set A at version 1 is open in a stale tab. Another tab reverts it and
+   *  draws set B on the same (T1, GFP), which starts at version 1 as well. */
+  async function replacedAtSameVersion(): Promise<{
+    a: KymoSetRecord;
+    b: KymoSetRecord;
+  }> {
+    const a = await createOn(G);
+    await deleteSetByTrack({
+      containerId: 'c1',
+      trackId: 'T1',
+      channel: 'GFP',
+      expectedVersion: a.version,
+      expectedSetId: a.id,
+    });
+    const b = await createOn(G, 'T1', REDRAWN);
+    // The precondition of the defect: only the id tells them apart.
+    expect(b.id).not.toBe(a.id);
+    expect(b.version).toBe(a.version);
+    return { a, b };
+  }
+
+  /** The stale request is refused with B, and B is as it was. */
+  function refusedWithB(error: unknown, b: KymoSetRecord): void {
+    expect(error).toBeInstanceOf(KymoSetConflictError);
+    expect((error as KymoSetConflictError).code).toBe(
+      'KYMOGRAPH_SET_VERSION_CONFLICT'
+    );
+    expect((error as KymoSetConflictError).current).toMatchObject({
+      id: b.id,
+      version: b.version,
+    });
+    expect(only()).toMatchObject({
+      id: b.id,
+      version: b.version,
+      status: 'ok',
+      trajectories: REDRAWN,
+    });
+  }
+
+  it('a stale PUT of A does not replace the points of B', async () => {
+    const { a, b } = await replacedAtSameVersion();
+    const error = await rejection(
+      saveFromEditor({ setId: a.id, version: a.version, renderedOn: G, now: G })
+    );
+    refusedWithB(error, b);
+  });
+
+  it('a stale Accept of A does not accept B', async () => {
+    const { a, b } = await replacedAtSameVersion();
+    const error = await rejection(
+      acceptFromEditor({ setId: a.id, version: a.version, renderedOn: G, now: G })
+    );
+    refusedWithB(error, b);
+  });
+
+  it('a stale Revert (DELETE) of A does not delete B', async () => {
+    const { a, b } = await replacedAtSameVersion();
+    const error = await rejection(
+      deleteSetByTrack({
+        containerId: 'c1',
+        trackId: 'T1',
+        channel: 'GFP',
+        expectedVersion: a.version,
+        expectedSetId: a.id,
+      })
+    );
+    refusedWithB(error, b);
+  });
+
+  it('the tab that holds B still saves, accepts and reverts it', async () => {
+    const { b } = await replacedAtSameVersion();
+    const saved = await saveFromEditor({
+      setId: b.id,
+      version: b.version,
+      renderedOn: G,
+      now: G,
+    });
+    expect(saved).toMatchObject({ id: b.id, version: 2, trajectories: DRAWN });
+    const accepted = await acceptFromEditor({
+      setId: b.id,
+      version: saved.version,
+      renderedOn: G,
+      now: G,
+    });
+    expect(accepted).toMatchObject({ id: b.id, version: 3 });
+    await deleteSetByTrack({
+      containerId: 'c1',
+      trackId: 'T1',
+      channel: 'GFP',
+      expectedVersion: accepted.version,
+      expectedSetId: b.id,
+    });
+    expect(table.rows).toHaveLength(0);
   });
 });

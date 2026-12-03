@@ -328,12 +328,13 @@ describe('KymographEditor: review', () => {
     fireEvent.click(acceptButton());
     await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
     expect(acceptKymographSet).toHaveBeenCalledTimes(1);
-    // The version AND the geometry on screen: Accept confirms only that one.
+    // The set (id and version) AND the geometry on screen: Accept confirms
+    // only that one.
     expect(acceptKymographSet).toHaveBeenCalledWith(
       'c1',
       'track_A',
       'GFP',
-      4,
+      { id: 's1', version: 4 },
       H1
     );
     expect(toast.success).toHaveBeenCalledWith('Marked as checked');
@@ -423,8 +424,12 @@ describe('KymographEditor: review', () => {
       await screen.findByText('Revert to automatic detection?')
     ).toBeInTheDocument();
     await confirmWith('Revert to automatic');
+    // The set by id and version: one made again on this key starts at 1.
     await waitFor(() =>
-      expect(deleteKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', 4)
+      expect(deleteKymographSet).toHaveBeenCalledWith('c1', 'track_A', 'GFP', {
+        id: 's1',
+        version: 4,
+      })
     );
     await waitFor(() =>
       expect(renders('saved', 'track_A')).toHaveLength(before + 1)

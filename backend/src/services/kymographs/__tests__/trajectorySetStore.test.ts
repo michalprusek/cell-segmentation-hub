@@ -613,6 +613,13 @@ function saveInput(overrides: Partial<Parameters<typeof saveSet>[0]> = {}) {
     trajectories: TRAJECTORIES,
     detection: null,
     expectedVersion: null,
+    // As the route lets it through: null with a create, the set's id (the
+    // rows below are 's1') with an update.
+    expectedSetId:
+      overrides.expectedVersion === undefined ||
+      overrides.expectedVersion === null
+        ? null
+        : 's1',
     expectedGeometryHash: trackGeometryHash(IDX, 'T2'),
     userId: 'u1',
     index: IDX,
@@ -904,6 +911,7 @@ describe('saveSet', () => {
     expect(db.updateMany).toHaveBeenCalledTimes(1);
     const [{ where, data }] = db.updateMany.mock.calls[0];
     expect(where).toEqual({
+      id: 's1',
       containerId: 'c1',
       trackId: 'T2',
       channel: 'GFP',
@@ -958,6 +966,16 @@ describe('saveSet', () => {
     expect(error).toBeInstanceOf(KymoSetConflictError);
     expect((error as KymoSetConflictError).current).toBeNull();
   });
+
+  // Without the id the where would match any set on the key at that version.
+  it('an update without the set id is refused before anything is written', async () => {
+    db.updateMany.mockResolvedValue({ count: 1 });
+    await expect(
+      saveSet(saveInput({ expectedVersion: 3, expectedSetId: null }))
+    ).rejects.toThrow('needs expectedSetId');
+    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(db.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('deletes', () => {
@@ -970,8 +988,15 @@ describe('deletes', () => {
           trackId: 'T2',
           channel: 'GFP',
           expectedVersion: 2,
+          expectedSetId: 's1',
         }),
-      where: { containerId: 'c1', trackId: 'T2', channel: 'GFP', version: 2 },
+      where: {
+        id: 's1',
+        containerId: 'c1',
+        trackId: 'T2',
+        channel: 'GFP',
+        version: 2,
+      },
       reread: KEY_T2,
     },
     {
@@ -1016,6 +1041,7 @@ describe('acceptSet', () => {
     trackId: 'T3',
     channel: 'GFP',
     expectedVersion: 5,
+    expectedSetId: 's1',
     expectedGeometryHash: trackGeometryHash(IDX, 'T3'),
     userId: 'u2',
     index: IDX,
@@ -1186,6 +1212,29 @@ describe('acceptSet', () => {
     expect((error as KymoSetConflictError).current.version).toBe(4);
     expect(db.updateMany).not.toHaveBeenCalled();
   });
+
+  // Another set on the key at the very version expected: the one the user
+  // reviewed was deleted and the key taken again. Its state is not the
+  // user's business, so an orphan is a conflict here too, not a 422.
+  it.each(['needs_review', 'orphaned'])(
+    'another set on the key (%s) at the expected version is a conflict carrying it, and nothing is written',
+    async status => {
+      findUniqueAnswers({
+        byKey: row({ id: 's2', trackId: 'T3', status, version: 5 }),
+      });
+      db.updateMany.mockResolvedValue({ count: 1 });
+      const error = await rejection(acceptSet(input));
+      expect(error).toBeInstanceOf(KymoSetConflictError);
+      expect((error as KymoSetConflictError).code).toBe(
+        'KYMOGRAPH_SET_VERSION_CONFLICT'
+      );
+      expect((error as KymoSetConflictError).current).toMatchObject({
+        id: 's2',
+        version: 5,
+      });
+      expect(db.updateMany).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('attachOrphan', () => {

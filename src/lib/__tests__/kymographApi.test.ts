@@ -56,6 +56,7 @@ const saveBody: KymoSaveSetRequest = {
     },
   ],
   expectedVersion: 3,
+  expectedSetId: 's1',
   detection: null,
   expectedGeometryHash: 'a'.repeat(40),
 };
@@ -197,28 +198,29 @@ describe('kymographApi', () => {
       expect(api.delete.mock.calls[0][0]).toBe('/kymographs/sets/s%2F1');
     });
 
-    it('deletes the version the caller has seen', async () => {
+    it('deletes the set the caller has seen, by id and version', async () => {
       api.delete.mockResolvedValue({ data: { success: true } });
 
       await expect(
-        deleteKymographSet('c1', T, 'GFP_488', 3)
+        deleteKymographSet('c1', T, 'GFP_488', { id: 's1', version: 3 })
       ).resolves.toBeUndefined();
 
       expect(api.delete).toHaveBeenCalledWith(SET_PATH, {
-        params: { expectedVersion: 3 },
+        params: { expectedVersion: 3, expectedSetId: 's1' },
       });
     });
 
-    it('accepts the version and the geometry the caller has seen', async () => {
+    it('accepts the set (id and version) and the geometry the caller has seen', async () => {
       api.post.mockResolvedValue(ok(dto));
       const hash = 'b'.repeat(40);
 
       await expect(
-        acceptKymographSet('c1', T, 'GFP_488', 3, hash)
+        acceptKymographSet('c1', T, 'GFP_488', { id: 's1', version: 3 }, hash)
       ).resolves.toBe(dto);
 
       expect(api.post).toHaveBeenCalledWith(`${SET_PATH}/accept`, {
         expectedVersion: 3,
+        expectedSetId: 's1',
         expectedGeometryHash: hash,
       });
     });
@@ -246,8 +248,21 @@ describe('kymographApi', () => {
 
     it.each([
       ['save', () => saveKymographSet('c1', T, 'GFP_488', saveBody)],
-      ['revert', () => deleteKymographSet('c1', T, 'GFP_488', 3)],
-      ['accept', () => acceptKymographSet('c1', T, 'GFP_488', 3, null)],
+      [
+        'revert',
+        () => deleteKymographSet('c1', T, 'GFP_488', { id: 's1', version: 3 }),
+      ],
+      [
+        'accept',
+        () =>
+          acceptKymographSet(
+            'c1',
+            T,
+            'GFP_488',
+            { id: 's1', version: 3 },
+            null
+          ),
+      ],
       ['attach', () => attachKymographSet('s1', T, 2)],
       ['delete by id', () => deleteKymographSetById('s1', 2)],
     ])('%s turns a 409 conflict into the conflict error', async (_n, call) => {

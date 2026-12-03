@@ -16,6 +16,7 @@
  */
 import { Router, Request, Response } from 'express';
 import { body, param, query, ValidationChain } from 'express-validator';
+import validator from 'validator';
 import { authenticate } from '../../middleware/auth';
 import {
   KYMO_ERROR_CODES,
@@ -205,6 +206,16 @@ const positiveVersionInBody = (): ValidationChain =>
 const positiveVersionInQuery = (): ValidationChain =>
   oneValue(query('expectedVersion')).isInt({ min: 1 }).toInt();
 
+/** The id of the set a write by (track, channel) was built on, next to its
+ *  version: a set deleted and made again on the same key starts at version 1
+ *  again, so the version alone would let a stale write land on the new set
+ *  (`requireSameSet` in trajectorySetStore.ts). */
+const setIdInBody = (): ValidationChain =>
+  oneValue(body('expectedSetId')).isUUID();
+
+const setIdInQuery = (): ValidationChain =>
+  oneValue(query('expectedSetId')).isUUID();
+
 /** A required key (null or 40 lowercase hex): the `geometryHash` of the render
  *  a save or an Accept was made on. Both compare it with the current
  *  geometry, so a client that left it out would write on geometry it never
@@ -251,6 +262,12 @@ const saveBody = [
   // null = create.
   body('expectedVersion').custom(
     v => v === null || (Number.isInteger(v) && v >= 1)
+  ),
+  // A required key: null with a create, the set's id with an update.
+  body('expectedSetId').custom((v, { req }) =>
+    req.body.expectedVersion === null
+      ? v === null
+      : typeof v === 'string' && validator.isUUID(v)
   ),
   body('detection')
     .custom(v => isValidDetection(v))
@@ -374,6 +391,7 @@ kymographRoutes.put(
         trajectories: req.body.trajectories,
         detection: req.body.detection,
         expectedVersion: req.body.expectedVersion,
+        expectedSetId: req.body.expectedSetId,
         expectedGeometryHash: req.body.expectedGeometryHash,
         userId: req.user.id,
         index,
@@ -385,7 +403,7 @@ kymographRoutes.put(
   }
 );
 
-/** @route DELETE /api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel?expectedVersion=N */
+/** @route DELETE /api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel?expectedVersion=N&expectedSetId=<uuid> */
 kymographRoutes.delete(
   '/videos/:containerId/tracks/:trackId/sets/:channel',
   [
@@ -393,6 +411,7 @@ kymographRoutes.delete(
     trackIdParam(),
     channelValidator('param'),
     positiveVersionInQuery(),
+    setIdInQuery(),
   ],
   handleKymoValidation,
   async (req: Request, res: Response) => {
@@ -407,6 +426,7 @@ kymographRoutes.delete(
         trackId,
         channel,
         expectedVersion: req.query.expectedVersion as unknown as number,
+        expectedSetId: req.query.expectedSetId as string,
       });
       ResponseHelper.success(res);
     } catch (err) {
@@ -423,6 +443,7 @@ kymographRoutes.post(
     trackIdParam(),
     channelValidator('param'),
     positiveVersionInBody(),
+    setIdInBody(),
     geometryHashInBody(),
   ],
   handleKymoValidation,
@@ -439,6 +460,7 @@ kymographRoutes.post(
         trackId,
         channel,
         expectedVersion: req.body.expectedVersion,
+        expectedSetId: req.body.expectedSetId,
         expectedGeometryHash: req.body.expectedGeometryHash,
         userId: req.user.id,
         index,

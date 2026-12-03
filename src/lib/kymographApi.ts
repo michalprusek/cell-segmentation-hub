@@ -284,16 +284,21 @@ export async function saveKymographSet(
   );
 }
 
+/** The set a mutation by (track, channel) was built on. Its id goes with the
+ *  version: a set deleted and made again on the same key starts at version 1
+ *  again, and the server tells the two apart by the id only. */
+export type KymoSetSeen = Pick<KymoSetDto, 'id' | 'version'>;
+
 /** Reverts a microtubule to its automatic trajectories. */
 export async function deleteKymographSet(
   containerId: string,
   trackId: string,
   channel: string,
-  expectedVersion: number
+  seen: KymoSetSeen
 ): Promise<void> {
   await apiClient
     .delete(setPath(containerId, trackId, channel), {
-      params: { expectedVersion },
+      params: { expectedVersion: seen.version, expectedSetId: seen.id },
     })
     .catch(rethrowConflict);
 }
@@ -305,10 +310,14 @@ export async function acceptKymographSet(
   containerId: string,
   trackId: string,
   channel: string,
-  expectedVersion: number,
+  seen: KymoSetSeen,
   expectedGeometryHash: string | null
 ): Promise<KymoSetDto> {
-  const body: KymoAcceptSetRequest = { expectedVersion, expectedGeometryHash };
+  const body: KymoAcceptSetRequest = {
+    expectedVersion: seen.version,
+    expectedSetId: seen.id,
+    expectedGeometryHash,
+  };
   return unwrap(
     await apiClient
       .post(`${setPath(containerId, trackId, channel)}/accept`, body)
