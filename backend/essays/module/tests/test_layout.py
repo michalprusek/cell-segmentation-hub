@@ -570,6 +570,57 @@ def test_a_split_well_recorded_twice_pairs_its_files_by_time():
         ("2026-11-10T14:46:00Z", 5), ("2026-11-10T15:31:00Z", 5)]
 
 
+_SPLIT = (("IRM", "IRM"), ("TIRF_488", "TIRF 488"), ("488_InSol", "488 InSol"))
+
+
+def _recorded_twice(time_of):
+    """Well D05 recorded at 14:46 (Seq0000-0002) and again at 15:31 (Seq0003-0005), one
+    file per channel; ``time_of(kind, take)`` is each file's acquired_at."""
+    return [fakes.fh(f"WellD05_Channel{c}_Seq{3 * take + i:04d}.nd2", [n], acquired_at=time_of(c, take))
+            for take in (0, 1) for i, (c, n) in enumerate(_SPLIT)]
+
+
+_AT = ("2026-11-10T14:46:00Z", "2026-11-10T15:31:00Z")
+_LOCAL = {("IRM", 0): "11/10/2026  9:59:50", ("TIRF_488", 0): "11/10/2026  10:00:10",
+          ("488_InSol", 0): "11/10/2026  10:00:30", ("IRM", 1): "11/10/2026  10:30:00",
+          ("TIRF_488", 1): "11/10/2026  10:30:20", ("488_InSol", 1): "11/10/2026  10:30:40"}
+
+
+@pytest.mark.parametrize("time_of,untimed", [
+    # The IRM file of the second recording has no time: it sorted first and was
+    # paired with the TIRF file of the first recording.
+    (lambda c, take: None if (c, take) == ("IRM", 1) else _AT[take], ["WellD05_ChannelIRM_Seq0003.nd2"]),
+    (lambda c, take: None, [f"WellD05_Channel{c}_Seq{3 * t + i:04d}.nd2"
+                            for t in (0, 1) for i, (c, _n) in enumerate(_SPLIT)]),
+    # The PC's local date string is never parsed, and as text "9:59" sorts after "10:30".
+    (lambda c, take: _LOCAL[(c, take)], [f"WellD05_Channel{c}_Seq{3 * t + i:04d}.nd2"
+                                         for t in (0, 1) for i, (c, _n) in enumerate(_SPLIT)]),
+], ids=["one-file-untimed", "none-timed", "local-date-strings"])
+def test_a_split_well_recorded_twice_without_times_is_refused_not_paired(time_of, untimed):
+    hs = _recorded_twice(time_of)
+    lay = layout.resolve(hs)
+    (w,) = lay.wells
+    assert w.problem.startswith("well D05 cannot be assembled: it was recorded 2 times")
+    assert w.problem.endswith(": " + ", ".join(sorted(untimed)))
+    # One recording holding every file, as for any well that cannot be assembled,
+    # and no question: no answer can tell which files were recorded together.
+    assert [r.files for r in w.recordings] == [tuple(sorted(h.path for h in hs))]
+    assert lay.questions == ()
+    # The card groups it with the wells whose files do not fit together.
+    (lost,) = nd2_io.build_wells(lay, layout.headless_plan(lay, on_question="default"), Path("/data"))
+    assert (lost.problem_reason, lost.problem_stage, lost.problem) == ("filesDoNotFit", "layout", w.problem)
+
+
+def test_a_well_recorded_twice_in_one_file_each_needs_no_time_to_be_asked_about():
+    """Nothing to pair: each recording is one file, so a missing time only leaves Q5's time blank."""
+    a = fakes.fh("WellD05_a.nd2", ["IRM", "TIRF 488", "488 InSol"], acquired_at=None)
+    b = fakes.fh("WellD05_b.nd2", ["IRM", "TIRF 488", "488 InSol"], acquired_at="2026-11-10T14:46:00Z")
+    lay = layout.resolve([a, b])
+    (w,) = lay.wells
+    assert w.problem is None and [r.files for r in w.recordings] == [(a.path,), (b.path,)]
+    assert [q.q for q in lay.questions] == ["Q5"]
+
+
 def test_spellings_of_one_well_meet():
     hs = [fakes.fh("WellD4_ChannelIRM_Seq0000.nd2", ["IRM"]),
           fakes.fh("Well_D04_ChannelTIRF_488_Seq0001.nd2", ["TIRF 488"]),

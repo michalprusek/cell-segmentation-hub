@@ -615,9 +615,23 @@ def _recording(files: "Sequence[FileHeader]", number: int = 1) -> Recording:
                      max((h.positions for h in readable), default=0))
 
 
+#: ``acquired_at`` as read_acquisition_time gives it from the Julian day: an instant
+#: that sorts as text. The PC's local date string it falls back to does not.
+_UTC_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
 def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
                 ) -> "tuple[tuple[Recording, ...], str | None]":
-    """The recordings of one well, or one recording of all its files and a problem."""
+    """The recordings of one well, or one recording of all its files and a problem.
+
+    A well recorded more than once, with one file per kind, is split by pairing
+    the i-th file of each kind by acquisition time. That pairing needs a time on
+    every file: a file without one sorted first and joined the other recording's
+    files, and the PC's local date string sorts as text ("9:59" after "10:30").
+    Such a well is refused rather than paired by a rank that is no time; no answer
+    can tell which files were recorded together. One kind of file has nothing to
+    pair, so it stays a question (Q5) with or without times.
+    """
     bad = [h for h in files if h.error is not None]
     if bad:
         return (_recording(files),), "; ".join(f"file {h.path} could not be read: {h.error}" for h in bad)
@@ -629,6 +643,13 @@ def _recordings(well_id: str, files: "Sequence[FileHeader]", keys: "Mapping[tupl
         listed = ", ".join(f"{kid} x{n}" for kid, n in sorted(counts.items()))
         return (_recording(files),), (f"well {well_id} cannot be assembled: its kinds of file "
                                       f"occur unevenly ({listed})")
+    times = next(iter(counts.values()), 0)
+    if times > 1 and len(kinds) > 1:
+        untimed = sorted(h.path for h in files if not _UTC_INSTANT.fullmatch(h.acquired_at or ""))
+        if untimed:
+            return (_recording(files),), (f"well {well_id} cannot be assembled: it was recorded {times} times, "
+                                          "its files are paired into recordings by acquisition time, and "
+                                          f"these record none that can be compared: {', '.join(untimed)}")
     ranked = {kid: sorted(hs, key=lambda h: (h.acquired_at or "", h.path)) for kid, hs in kinds.items()}
     recordings = []
     for i in range(next(iter(counts.values()), 0)):

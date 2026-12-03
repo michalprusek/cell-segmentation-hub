@@ -342,7 +342,10 @@ stage says when the well was lost, and so where to look:
 - `layout`: the headers alone show that the well cannot be measured as it
   stands, for example recorded twice and nobody chose, a part other wells
   have is missing, its kinds of file occur unevenly, or its measured channels
-  hold different numbers of frames.
+  hold different numbers of frames. A well recorded twice with one file per
+  channel is split into its two recordings by each file's acquisition time;
+  when a file records none (or only the acquisition PC's local date string),
+  the well is refused as "cannot be assembled" rather than paired by a guess.
 - `segment`: one position raised; the well's other positions are measured.
 
 `wells.csv` has one row per recording of every well the run was given,
