@@ -656,6 +656,22 @@ describe('extending', () => {
     expect(s.draftFrom).toBeNull();
   });
 
+  it('an undo back across a re-detection takes the drawing with it', () => {
+    // m_B of the new detection is another trajectory than m_B of the old one,
+    // even where they happen to end on the same point.
+    const s = loaded(
+      { type: 'replaceAll', trajectories: [B], detection: DET2 },
+      select('m_B'),
+      setTool('draw'),
+      extendFrom('m_B', 'tail'),
+      draftPoint(35, 60),
+      UNDO
+    );
+    expect(selectPresent(s)!.detection).toBe(DET);
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+  });
+
   it('cancel, a tool change and a load end it', () => {
     const drawing = run(drawingB('tail'), draftPoint(35, 60));
     for (const s of [
