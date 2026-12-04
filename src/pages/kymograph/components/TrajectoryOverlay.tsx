@@ -302,6 +302,11 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
   const startDrag = (i: number, e: ReactMouseEvent) => {
     if (e.button !== 0 || !selected) return;
     e.stopPropagation();
+    // While a drawing is under way a left press here is its next point (see
+    // the handle's onClick), never a drag: an extension starts ON this
+    // trajectory's end, so its handle covers the next few rows, and a 3 px
+    // slip would move the end and drop the drawing without a word.
+    if (drawing) return;
     const at = anchorAt(i);
     if (!at) return;
     const d: Drag = {
@@ -475,13 +480,18 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
                     )
               }
               strokeWidth={HANDLE_STROKE / scale}
-              style={{ cursor: extend ? 'crosshair' : 'move' }}
-              // While a drawing is under way a press here is the next point
-              // of it, as on a line: an extension starts ON this trajectory's
-              // end, so its handle would otherwise swallow every short step
-              // and a 3 px slip would move the end and drop the drawing.
-              pointerEvents={drawing ? 'none' : undefined}
+              style={{ cursor: extend || drawing ? 'crosshair' : 'move' }}
               onMouseDown={e => startDrag(i, e)}
+              // Mid-drawing a click and a double click here do what they do
+              // on the kymograph; a right click still deletes the vertex,
+              // which is how room is made after a too_many_points refusal.
+              // A Ctrl+click is the macOS right click: not a point.
+              onClick={e => {
+                if (drawing && !e.ctrlKey) placeDraftPoint(e);
+              }}
+              onDoubleClick={() => {
+                if (drawing) props.onFinishDraft();
+              }}
               onContextMenu={e => {
                 e.preventDefault();
                 e.stopPropagation();

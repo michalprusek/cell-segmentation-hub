@@ -372,16 +372,66 @@ describe('TrajectoryOverlay', () => {
     expect(p.onStartExtension).not.toHaveBeenCalled();
   });
 
-  it('lets presses through the handles while a drawing is under way', () => {
-    // An extension starts ON the selected trajectory's end: its handle must
-    // not swallow the next point nor turn a slip into a move of the end.
-    const { rerender } = setup({ tool: 'draw', selectedId: 'm_1' });
-    const through = () => handles().map(h => h.getAttribute('pointer-events'));
-    expect(through()).toEqual([null, null, null]);
-    rerender({ tool: 'draw', selectedId: 'm_1', draft: [[12, 25]] });
-    expect(through()).toEqual(['none', 'none', 'none']);
-    rerender({ tool: 'select', selectedId: 'm_1', draft: [] });
-    expect(through()).toEqual([null, null, null]);
+  it('mid-drawing a handle takes the next point, never a drag, and a right click still deletes', () => {
+    // An extension starts ON the selected trajectory's end, so its handle
+    // covers the next few rows: a click there is the next point, a slip is
+    // not a move of the end, and a right click still makes room.
+    const { p } = setup({
+      tool: 'draw',
+      selectedId: 'm_1',
+      draft: [[12, 25]],
+    });
+    expect(handles()[2].style.cursor).toBe('crosshair');
+    // Still a target: jsdom does no hit testing, so say it outright. With
+    // pointer-events none the browser would deliver no right click here.
+    expect(handles().map(h => h.getAttribute('pointer-events'))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+
+    fireEvent.mouseDown(handles()[2], { button: 0, clientX: 26, clientY: 13 });
+    fireEvent.mouseMove(document, { clientX: 31, clientY: 16 });
+    fireEvent.mouseUp(document);
+    fireEvent.click(handles()[2], { clientX: 26, clientY: 13.2 });
+    expect(p.onCommand).not.toHaveBeenCalled();
+    expect(p.onDraftPoint).toHaveBeenCalledTimes(1);
+    expect(p.onDraftPoint).toHaveBeenCalledWith(13, 26);
+
+    // The second click of a double click adds nothing; the double click
+    // finishes, as on the kymograph.
+    fireEvent.click(handles()[2], { clientX: 26, clientY: 13, detail: 2 });
+    fireEvent.doubleClick(handles()[2], { clientX: 26, clientY: 13 });
+    expect(p.onDraftPoint).toHaveBeenCalledTimes(1);
+    expect(p.onFinishDraft).toHaveBeenCalledTimes(1);
+
+    // A macOS Ctrl+click is a right click, not a point.
+    fireEvent.click(handles()[1], { clientX: 20, clientY: 6, ctrlKey: true });
+    expect(p.onDraftPoint).toHaveBeenCalledTimes(1);
+
+    fireEvent.contextMenu(handles()[1]);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'deleteVertex',
+      id: 'm_1',
+      vertexIndex: 1,
+    });
+    expect(p.onStartExtension).not.toHaveBeenCalled();
+  });
+
+  it('without a drawing a click on a handle places nothing and a drag still moves it', () => {
+    const { p } = setup({ tool: 'draw', selectedId: 'm_1' });
+    fireEvent.click(handles()[1], { clientX: 20, clientY: 6 });
+    expect(p.onDraftPoint).not.toHaveBeenCalled();
+    fireEvent.mouseDown(handles()[1], { button: 0, clientX: 20, clientY: 6 });
+    fireEvent.mouseMove(document, { clientX: 24, clientY: 7 });
+    fireEvent.mouseUp(document);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'moveVertex',
+      id: 'm_1',
+      vertexIndex: 1,
+      row: 7,
+      column: 24,
+    });
   });
 
   it('a macOS Ctrl+click on an end deletes it and starts nothing', () => {
