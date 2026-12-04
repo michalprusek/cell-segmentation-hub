@@ -1244,7 +1244,10 @@ export default function KymographEditor() {
         </div>
       )}
       <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
-        <aside className="w-40 shrink-0 overflow-y-auto md:w-52 lg:w-64">
+        {/* Below sm (a phone) the two side panels would take more than the
+            whole width (160 + 224 px plus gaps in 390 px), so the list
+            narrows and the table steps aside: the kymograph keeps ~260 px. */}
+        <aside className="w-24 shrink-0 overflow-y-auto sm:w-40 md:w-52 lg:w-64">
           <KymographTrackList
             status={listStatus}
             tracks={list}
@@ -1268,7 +1271,7 @@ export default function KymographEditor() {
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">{centre}</main>
         {!noTracks && !tracks.isPending && (
-          <aside className="w-56 shrink-0 overflow-y-auto md:w-72 lg:w-[28rem]">
+          <aside className="hidden w-56 shrink-0 overflow-y-auto sm:block md:w-72 lg:w-[28rem]">
             <KymographMetricsTable
               trajectories={trajectories}
               frames={geometry?.frames ?? []}

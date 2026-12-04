@@ -193,6 +193,22 @@ describe('KymographViewer', () => {
     expect(content().style.transform).toBe('translate(0px, 100px) scale(1)');
   });
 
+  it('fits a kymograph more than 20 times taller than the viewport whole, and zooms out no further', () => {
+    // 10 000 rows in 300 px: Fit is 0.03, below the 5 % floor of the zoom.
+    render(<KymographViewer {...props({ nColumns: 200, nRows: 10000 })} />);
+    expect(content().style.transform).toBe('translate(197px, 0px) scale(0.03)');
+
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 210, clientY: 170 });
+    expect(content().style.transform).toBe('translate(197px, 0px) scale(0.03)');
+
+    // In and out again: back at Fit, not below it and not stuck at 5 %.
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 210, clientY: 170 });
+    expect(content().style.transform).toContain('scale(0.033');
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 210, clientY: 170 });
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 210, clientY: 170 });
+    expect(content().style.transform).toMatch(/scale\(0\.03\)$/);
+  });
+
   it('fits again on the Fit button', () => {
     render(<KymographViewer {...props()} />);
     fireEvent.wheel(viewport(), { deltaY: -1, clientX: 210, clientY: 170 });
