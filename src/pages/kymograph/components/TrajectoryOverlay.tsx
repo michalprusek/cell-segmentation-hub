@@ -20,6 +20,7 @@ import {
   editableAnchors,
   type KymoGeometry,
   type TrajectoryEditCommand,
+  type TrajectoryEnd,
 } from '../lib/trajectoryOps';
 import type { KymographViewerApi } from './KymographViewer';
 
@@ -44,6 +45,9 @@ export interface TrajectoryOverlayProps {
   onCommand(cmd: TrajectoryEditCommand): void;
   onDraftPoint(row: number, column: number): void;
   onFinishDraft(): void;
+  /** A click on an end of the selected trajectory with the Draw tool, before
+   *  anything is drawn: the drawing continues that trajectory from there. */
+  onStartExtension(id: string, end: TrajectoryEnd): void;
   onMergeFrom(node: { id: string; row: number } | null): void;
   onRowFocus(row: number): void;
 }
@@ -53,6 +57,8 @@ const LINE_WIDTH = 2;
 const ACTIVE_LINE_WIDTH = 3.5;
 const HIT_WIDTH = 10;
 const HANDLE_RADIUS = 4;
+/** An end the Draw tool can continue: bigger, and in the draft's colour. */
+const EXTEND_HANDLE_RADIUS = 6;
 const HANDLE_STROKE = 1.5;
 const MERGE_MARK_RADIUS = 6;
 const DRAFT_DASH = '4 3';
@@ -84,6 +90,9 @@ interface Drag {
   moved: boolean;
   row: number;
   column: number;
+  /** The end a click (a press that does not move) continues; null when a
+   *  click on this vertex does nothing. */
+  extend: TrajectoryEnd | null;
 }
 
 /**
@@ -123,9 +132,17 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
   };
 
   // The window listeners of a drag outlive the render that started it.
-  const latest = useRef({ pointer, onCommand: props.onCommand });
+  const latest = useRef({
+    pointer,
+    onCommand: props.onCommand,
+    onStartExtension: props.onStartExtension,
+  });
   useLayoutEffect(() => {
-    latest.current = { pointer, onCommand: props.onCommand };
+    latest.current = {
+      pointer,
+      onCommand: props.onCommand,
+      onStartExtension: props.onStartExtension,
+    };
   });
 
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -158,6 +175,10 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
           row: d.row,
           column: d.column,
         });
+      } else if (d?.extend) {
+        // A drag of an end still moves it, with any tool; only a click on it
+        // with the Draw tool starts an extension.
+        latest.current.onStartExtension(d.id, d.extend);
       }
     };
     window.addEventListener('mousemove', onMove);
@@ -269,9 +290,23 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     if (e.button === 0) e.stopPropagation();
   };
 
+  /** The end of the selected trajectory that vertex `i` is, when a click on
+   *  it starts an extension: Draw tool, nothing drawn yet. */
+  const drawing = tool === 'draw' && draft.length > 0;
+  const extendableEnd = (i: number): TrajectoryEnd | null => {
+    if (tool !== 'draw' || drawing) return null;
+    if (i === 0) return 'head';
+    return i === anchors.length - 1 ? 'tail' : null;
+  };
+
   const startDrag = (i: number, e: ReactMouseEvent) => {
     if (e.button !== 0 || !selected) return;
     e.stopPropagation();
+    // While a drawing is under way a left press here is its next point (see
+    // the handle's onClick), never a drag: an extension starts ON this
+    // trajectory's end, so its handle covers the next few rows, and a 3 px
+    // slip would move the end and drop the drawing without a word.
+    if (drawing) return;
     const at = anchorAt(i);
     if (!at) return;
     const d: Drag = {
@@ -281,6 +316,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       y: e.clientY,
       moved: false,
       ...at,
+      extend: extendableEnd(i),
     };
     dragRef.current = d;
     setDrag(d);
@@ -423,33 +459,59 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         anchors.map((_, i) => {
           const at = anchorAt(i);
           if (!at) return null;
+          const extend = extendableEnd(i);
           return (
             <circle
               key={i}
               data-testid="vertex-handle"
               data-index={i}
+              data-extend={extend ?? undefined}
               cx={at.column}
               cy={at.row}
-              r={HANDLE_RADIUS / scale}
+              r={(extend ? EXTEND_HANDLE_RADIUS : HANDLE_RADIUS) / scale}
               fill="white"
-              stroke={trajectoryColor(
-                selected.points,
-                frames,
-                netById?.get(selected.id)
-              )}
+              stroke={
+                extend
+                  ? DRAFT_COLOUR
+                  : trajectoryColor(
+                      selected.points,
+                      frames,
+                      netById?.get(selected.id)
+                    )
+              }
               strokeWidth={HANDLE_STROKE / scale}
-              style={{ cursor: 'move' }}
+              style={{ cursor: extend || drawing ? 'crosshair' : 'move' }}
               onMouseDown={e => startDrag(i, e)}
+              // Mid-drawing a click and a double click here do what they do
+              // on the kymograph; a right click still deletes the vertex,
+              // which is how room is made after a too_many_points refusal.
+              // A Ctrl+click is the macOS right click: not a point.
+              onClick={e => {
+                if (drawing && !e.ctrlKey) placeDraftPoint(e);
+              }}
+              onDoubleClick={() => {
+                if (drawing) props.onFinishDraft();
+              }}
               onContextMenu={e => {
                 e.preventDefault();
                 e.stopPropagation();
+                // The press that opened the menu ends here. On macOS a
+                // Ctrl+click is a right click that arrives as a left press
+                // (button 0), so its release must not start an extension
+                // from the end it is about to delete, nor move anything.
+                dragRef.current = null;
+                setDrag(null);
                 props.onCommand({
                   type: 'deleteVertex',
                   id: selected.id,
                   vertexIndex: i,
                 });
               }}
-            />
+            >
+              {extend && (
+                <title>{t('kymographEditor.overlay.extendFromEnd')}</title>
+              )}
+            </circle>
           );
         })}
     </g>

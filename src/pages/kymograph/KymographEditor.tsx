@@ -158,6 +158,7 @@ export default function KymographEditor() {
     redo,
     addDraftPoint,
     finishDraft,
+    startExtension,
     cancelDraft,
     setMergeFrom,
     replaceAll,
@@ -1126,6 +1127,7 @@ export default function KymographEditor() {
               onCommand={apply}
               onDraftPoint={addDraftPoint}
               onFinishDraft={finishDraft}
+              onStartExtension={startExtension}
               onMergeFrom={setMergeFrom}
               onRowFocus={row => setRowFocus({ token, row })}
             />
@@ -1136,7 +1138,12 @@ export default function KymographEditor() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
+    // The page never scrolls, at any window size (as in the segmentation
+    // editor): the editor fills the window (dvh: on a phone, vh is taller than
+    // what is visible) and only the panels scroll inside. Below `lg` it used to
+    // stack, which put the kymograph under the whole list of microtubules
+    // (9 700 px down with 148 of them).
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <KymographEditorHeader
         videoName={tracks.data?.videoName ?? ''}
         trackLabel={trackLabel}
@@ -1236,8 +1243,11 @@ export default function KymographEditor() {
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 lg:flex-row lg:overflow-hidden">
-        <aside className="w-full shrink-0 overflow-y-auto lg:w-64">
+      <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
+        {/* Below sm (a phone) the two side panels would take more than the
+            whole width (160 + 224 px plus gaps in 390 px), so the list
+            narrows and the table steps aside: the kymograph keeps ~260 px. */}
+        <aside className="w-24 shrink-0 overflow-y-auto sm:w-40 md:w-52 lg:w-64">
           <KymographTrackList
             status={listStatus}
             tracks={list}
@@ -1259,11 +1269,9 @@ export default function KymographEditor() {
             onDeleteOrphan={onDeleteOrphan}
           />
         </aside>
-        <main className="flex min-h-[300px] min-w-0 flex-1 flex-col">
-          {centre}
-        </main>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">{centre}</main>
         {!noTracks && !tracks.isPending && (
-          <aside className="w-full shrink-0 overflow-y-auto lg:w-[28rem]">
+          <aside className="hidden w-56 shrink-0 overflow-y-auto sm:block md:w-72 lg:w-[28rem]">
             <KymographMetricsTable
               trajectories={trajectories}
               frames={geometry?.frames ?? []}

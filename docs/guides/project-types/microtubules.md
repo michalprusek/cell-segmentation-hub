@@ -228,7 +228,10 @@ gives a drawn polyline its track.
 | **Header** | **Back to project**, the video name and the microtubule's label, previous / next microtubule, **Video editor** (the frame of the row you last pointed at, otherwise the microtubule's first frame), the save state, **Save**, **Revert to automatic** (once a set is saved), **Source channel**, **Line width** and **Across width**, **Detection** (**Intensity width**, **Min. intensity**, **Re-detect**), the trajectory tools, undo / redo, and the downloads: **PNG**, **Intensity CSV**, **Velocity CSV** |
 | **Left**   | The microtubule list with thumbnails, the **Edited** and **Needs review** badges, and **Orphaned edits**                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Centre** | The kymograph with the editable trajectories on top. Scroll to zoom; drag empty space with the Select tool, or drag with the middle button, to pan                                                                                                                                                                                                                                                                                                                                                               |
-| **Right**  | The metrics table, one row per trajectory, with its **Source** (Auto, Edited, Manual)                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| **Right**  | The metrics table, one row per trajectory, with its **Source** (Auto, Edited, Manual). In a window narrower than 640 px it is hidden so that the kymograph keeps its width                                                                                                                                                                                                                                                                                                                                       |
+
+The editor always fills the window and the page itself never scrolls; only
+the microtubule list and the table scroll inside their panels.
 
 Editing:
 
@@ -238,6 +241,13 @@ Editing:
   trajectories: click a point on one and a point on the other, in either
   order; the earlier one is kept up to its point and the later one from its
   point on, so no frame ever holds two points.
+- **Extending a trajectory:** select it, switch to <kbd>D</kbd> and click its
+  first or last point (with the Draw tool its two ends are drawn bigger, in
+  yellow). Every further click adds a point beyond that end, later in time
+  below the last point, earlier above the first; double-click or
+  <kbd>Enter</kbd> adds them to the trajectory as one step you can undo, and
+  <kbd>Esc</kbd> drops them. Dragging an end still moves it. A detected
+  trajectory becomes **edited**, as with any edit.
 - Drag a vertex of the selected trajectory to move it, right-click it to
   delete it, and <kbd>Shift</kbd>+click a segment of the selected trajectory
   to insert one. All keys and gestures:

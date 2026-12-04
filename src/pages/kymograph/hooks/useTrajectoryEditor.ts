@@ -10,13 +10,16 @@ import {
   columnAtRow,
   deleteTrajectory,
   deleteVertex,
+  extendTrajectory,
   insertVertex,
   mergeTrajectories,
   mintTrajectoryId,
   moveVertex,
   splitTrajectory,
+  trajectoryEndPoint,
   type KymoGeometry,
   type TrajectoryEditCommand,
+  type TrajectoryEnd,
   type TrajectoryOpRefusal,
   type TrajectoryOpResult,
 } from '../lib/trajectoryOps';
@@ -49,6 +52,10 @@ export interface TrajectoryEditorState {
   selectedId: string | null;
   /** The trajectory being drawn. Not part of the history. */
   draft: KymoPoint[];
+  /** What the draft continues: null for a new trajectory. Otherwise the
+   *  draft's first point is that end of that trajectory, and finishing adds
+   *  the rest to it. */
+  draftFrom: { id: string; end: TrajectoryEnd } | null;
   /** The first node of a merge, waiting for the second. */
   mergeFrom: { id: string; row: number } | null;
   /** The page watches `nonce`, so that the same refusal twice is told twice. */
@@ -77,6 +84,7 @@ export type TrajectoryEditorAction =
   | { type: 'markSaved'; seq: number }
   | { type: 'setTool'; tool: KymoTool }
   | { type: 'select'; id: string | null }
+  | { type: 'startExtension'; id: string; end: TrajectoryEnd }
   | { type: 'addDraftPoint'; row: number; column: number }
   | { type: 'finishDraft'; newId: string }
   | { type: 'cancelDraft' }
@@ -93,6 +101,7 @@ export const initialTrajectoryEditorState: TrajectoryEditorState = {
   tool: 'select',
   selectedId: null,
   draft: [],
+  draftFrom: null,
   mergeFrom: null,
   lastRefusal: null,
 };
@@ -115,6 +124,7 @@ export const selectCanRedo = (s: TrajectoryEditorState): boolean =>
 const EDITS: ReadonlySet<TrajectoryEditorAction['type']> = new Set([
   'apply',
   'replaceAll',
+  'startExtension',
   'addDraftPoint',
   'finishDraft',
   'cancelDraft',
@@ -154,23 +164,38 @@ const told = (
   lastRefusal: { code, nonce: (s.lastRefusal?.nonce ?? 0) + 1 },
 });
 
-/** The selection and the first node of a merge, as far as they still name
- *  something of `list`. A node needs its row too: an undo can shorten the
- *  trajectory, and every merge from that node would then be refused. */
+/** The selection, the first node of a merge and an extension being drawn, as
+ *  far as they still name something of `list`. A node needs its row too: an
+ *  undo can shorten the trajectory, and every merge from that node would then
+ *  be refused. An extension needs its end where the draft starts: a drawing
+ *  left hanging off a point that moved would be added somewhere else. */
 function stillThere(
   s: TrajectoryEditorState,
   list: readonly KymoTrajectory[]
-): Pick<TrajectoryEditorState, 'selectedId' | 'mergeFrom'> {
-  const { selectedId, mergeFrom, geometry } = s;
+): Pick<
+  TrajectoryEditorState,
+  'selectedId' | 'mergeFrom' | 'draft' | 'draftFrom'
+> {
+  const { selectedId, mergeFrom, geometry, draft, draftFrom } = s;
   const start = list.find(t => t.id === mergeFrom?.id);
   const onLine =
     mergeFrom !== null &&
     start !== undefined &&
     geometry !== null &&
     columnAtRow(start, mergeFrom.row, geometry) !== null;
+  const extended = list.find(t => t.id === draftFrom?.id);
+  const end =
+    draftFrom && extended && geometry
+      ? trajectoryEndPoint(extended, draftFrom.end, geometry)
+      : null;
+  const anchored =
+    draftFrom === null ||
+    (end !== null && end[0] === draft[0]?.[0] && end[1] === draft[0]?.[1]);
   return {
     selectedId: list.some(t => t.id === selectedId) ? selectedId : null,
     mergeFrom: onLine ? mergeFrom : null,
+    draft: anchored ? draft : [],
+    draftFrom: anchored ? draftFrom : null,
   };
 }
 
@@ -204,7 +229,11 @@ function movedTo(
     index,
     ...(from.detection === to.detection
       ? stillThere(s, to.trajectories)
-      : { selectedId: null, mergeFrom: null }),
+      : {
+          selectedId: null,
+          mergeFrom: null,
+          ...(s.draftFrom ? { draft: [], draftFrom: null } : {}),
+        }),
   };
 }
 
@@ -238,6 +267,7 @@ export function trajectoryEditorReducer(
         tool: a.readOnly ? 'select' : s.tool,
         selectedId: null,
         draft: [],
+        draftFrom: null,
         mergeFrom: null,
       };
 
@@ -266,6 +296,7 @@ export function trajectoryEditorReducer(
         ...pushed(s, a.trajectories, a.detection),
         selectedId: null,
         mergeFrom: null,
+        ...(s.draftFrom ? { draft: [], draftFrom: null } : {}),
       };
 
     case 'undo':
@@ -281,19 +312,72 @@ export function trajectoryEditorReducer(
 
     case 'setTool':
       if (s.readOnly && a.tool !== 'select') return s;
-      return { ...s, tool: a.tool, draft: [], mergeFrom: null };
+      return {
+        ...s,
+        tool: a.tool,
+        draft: [],
+        draftFrom: null,
+        mergeFrom: null,
+      };
 
     case 'select':
       return { ...s, selectedId: a.id };
 
+    case 'startExtension': {
+      // Only from the Draw tool, and not over a drawing already started: the
+      // overlay offers it on the ends of the selected trajectory only then.
+      if (!present || !s.geometry || s.tool !== 'draw' || s.draft.length > 0) {
+        return s;
+      }
+      const t = present.trajectories.find(tr => tr.id === a.id);
+      if (!t) return told(s, 'not_found');
+      return {
+        ...s,
+        selectedId: a.id,
+        draft: [trajectoryEndPoint(t, a.end, s.geometry)],
+        draftFrom: { id: a.id, end: a.end },
+      };
+    }
+
     case 'addDraftPoint': {
       if (!s.geometry) return s;
-      const draft = appendDraftPoint(s.draft, a, s.geometry);
-      return draft ? { ...s, draft } : told(s, 'not_increasing');
+      const earlier = s.draftFrom?.end === 'head';
+      const draft = appendDraftPoint(
+        s.draft,
+        a,
+        s.geometry,
+        earlier ? 'earlier' : 'later'
+      );
+      if (draft) return { ...s, draft };
+      return told(s, earlier ? 'not_earlier' : 'not_increasing');
     }
 
     case 'finishDraft': {
       if (!present || !s.geometry || s.draft.length === 0) return s;
+      if (s.draftFrom) {
+        // Only the end itself: nothing was drawn, so there is nothing to add.
+        if (s.draft.length === 1) return { ...s, draft: [], draftFrom: null };
+        const result = extendTrajectory(
+          present.trajectories,
+          s.draftFrom.id,
+          s.draftFrom.end,
+          s.draft.slice(1),
+          s.geometry
+        );
+        if (!result.ok) {
+          const keep = result.refusal !== 'not_found';
+          return told(
+            keep ? s : { ...s, draft: [], draftFrom: null },
+            result.refusal
+          );
+        }
+        return {
+          ...pushed(s, result.trajectories, present.detection),
+          selectedId: result.selectId,
+          draft: [],
+          draftFrom: null,
+        };
+      }
       const result = addDrawnTrajectory(
         present.trajectories,
         s.draft,
@@ -314,7 +398,7 @@ export function trajectoryEditorReducer(
     }
 
     case 'cancelDraft':
-      return s.draft.length === 0 ? s : { ...s, draft: [] };
+      return s.draft.length === 0 ? s : { ...s, draft: [], draftFrom: null };
 
     case 'setMergeFrom':
       return { ...s, mergeFrom: a.node };
@@ -341,6 +425,8 @@ export interface TrajectoryEditor {
   markSaved(seq: number): void;
   setTool(t: KymoTool): void;
   select(id: string | null): void;
+  /** Starts a drawing that continues `end` of trajectory `id`. */
+  startExtension(id: string, end: TrajectoryEnd): void;
   addDraftPoint(row: number, column: number): void;
   finishDraft(): void;
   cancelDraft(): void;
@@ -382,6 +468,8 @@ export function useTrajectoryEditor(): TrajectoryEditor {
       markSaved: seq => dispatch({ type: 'markSaved', seq }),
       setTool: tool => dispatch({ type: 'setTool', tool }),
       select: id => dispatch({ type: 'select', id }),
+      startExtension: (id, end) =>
+        dispatch({ type: 'startExtension', id, end }),
       addDraftPoint: (row, column) =>
         dispatch({ type: 'addDraftPoint', row, column }),
       finishDraft: () => dispatch({ type: 'finishDraft', newId: mint('m') }),

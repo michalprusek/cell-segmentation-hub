@@ -2242,7 +2242,7 @@ export default {
       editing: 'Editing trajectories',
       editingList: {
         tools:
-          'Tools: V selects, D draws (click to add points, double-click or Enter to finish, Esc to cancel), S splits a trajectory where you click, M merges two trajectories.',
+          'Tools: V selects, D draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, M merges two trajectories.',
         vertices:
           'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
         firstEdit:
@@ -2263,7 +2263,7 @@ export default {
       },
       shortcutsList: {
         select: 'Select',
-        draw: 'Draw a trajectory',
+        draw: 'Draw or extend a trajectory',
         split: 'Split',
         merge: 'Merge',
         deleteTrajectory: 'Delete the selected trajectory',
@@ -3428,6 +3428,7 @@ export default {
     overlay: {
       trajectoryTitle: 'Trajectory {{n}} ({{source}})',
       changedFrame: 'The microtubule changed on this frame',
+      extendFromEnd: 'Click to extend the trajectory from this end',
     },
     metrics: {
       title: 'Trajectories',
@@ -3498,7 +3499,7 @@ export default {
         navigation: 'Navigation',
       },
       select: 'Select trajectories and vertices',
-      draw: 'Draw a trajectory: click to add points, double-click or Enter to finish',
+      draw: 'Draw a trajectory: click to add points, double-click or Enter to finish. Start on an end of the selected trajectory to extend it',
       split: 'Split a trajectory where you click',
       merge: 'Merge: click a point on one trajectory, then on another',
       deleteTrajectory: 'Delete the selected trajectory',
@@ -3509,7 +3510,7 @@ export default {
       save: 'Save',
       prevTrack: 'Previous microtubule',
       nextTrack: 'Next microtubule',
-      finishDraft: 'Finish the trajectory being drawn',
+      finishDraft: 'Finish the trajectory or extension being drawn',
       cancel: 'Cancel drawing or merging',
       rightClickVertex: 'Right-click a vertex',
       shiftClickSegment: 'Shift+click a segment',
@@ -3567,6 +3568,8 @@ export default {
     refusal: {
       min_vertices: 'A trajectory needs at least 2 points.',
       not_increasing: 'Each point must be later in time than the previous one.',
+      not_earlier:
+        'When extending the start of a trajectory, each point must be earlier in time than the previous one.',
       duplicate_row: 'There is already a point on this frame.',
       outside_span:
         'Shift-click between two points of the selected trajectory.',

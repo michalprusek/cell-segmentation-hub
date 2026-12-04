@@ -46,8 +46,14 @@ interface View {
   ty: number;
 }
 
-/** 5 % to 2000 %, as in the video editor's kymograph. */
-const clampScale = (s: number) => Math.min(Math.max(s, 0.05), 20);
+/** 5 % to 2000 %, as in the video editor's kymograph. The floor gives way to
+ *  Fit: a kymograph more than 20 times taller (or wider) than the viewport, a
+ *  video of 6 000 frames in a 300 px viewer, would otherwise be cut off at
+ *  Fit, and zooming out could not show it whole either. */
+const MIN_SCALE = 0.05;
+const MAX_SCALE = 20;
+const clampScale = (s: number, floor = MIN_SCALE) =>
+  Math.min(Math.max(s, Math.min(floor, MIN_SCALE)), MAX_SCALE);
 const WHEEL_STEP = 1.1;
 const BUTTON_STEP = 1.3;
 const MIDDLE_BUTTON = 1;
@@ -85,6 +91,9 @@ export function KymographViewer({
   const [panning, setPanning] = useState(false);
   const panRef = useRef<{ x: number; y: number; tx: number; ty: number }>();
   const fittedSizeRef = useRef<string | null>(null);
+  /** The scale of the last Fit, when it was below MIN_SCALE: zooming out stops
+   *  there instead. */
+  const fitFloorRef = useRef(MIN_SCALE);
   const hasSize = nColumns > 0 && nRows > 0;
 
   const scale = view?.scale ?? 1;
@@ -95,7 +104,9 @@ export function KymographViewer({
     const vp = viewportRef.current;
     if (!vp || !hasSize) return;
     const raw = Math.min(vp.clientWidth / nColumns, vp.clientHeight / nRows);
-    const s = clampScale(Number.isFinite(raw) && raw > 0 ? raw : 1);
+    const fitted = Number.isFinite(raw) && raw > 0 ? raw : 1;
+    fitFloorRef.current = fitted;
+    const s = clampScale(fitted, fitted);
     setView({
       scale: s,
       tx: (vp.clientWidth - nColumns * s) / 2,
@@ -127,7 +138,7 @@ export function KymographViewer({
   const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
     setView(prev => {
       const cur = prev ?? { scale: 1, tx: 0, ty: 0 };
-      const next = clampScale(cur.scale * factor);
+      const next = clampScale(cur.scale * factor, fitFloorRef.current);
       const ratio = next / cur.scale;
       return {
         scale: next,
@@ -268,7 +279,7 @@ export function KymographViewer({
           <div
             ref={viewportRef}
             data-testid="kymograph-viewport"
-            className="relative h-full min-h-[300px] w-full select-none overflow-hidden rounded border bg-black/20"
+            className="relative h-full min-h-0 w-full select-none overflow-hidden rounded border bg-black/20"
             style={{ cursor }}
             onMouseDownCapture={onMouseDownCapture}
             onMouseDown={onMouseDown}

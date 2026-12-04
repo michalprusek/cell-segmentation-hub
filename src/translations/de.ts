@@ -2263,7 +2263,7 @@ export default {
       editing: 'Trajektorien bearbeiten',
       editingList: {
         tools:
-          'Werkzeuge: V wählt aus, D zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab), S teilt eine Trajektorie an der angeklickten Stelle, M verbindet zwei Trajektorien.',
+          'Werkzeuge: V wählt aus, D zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, M verbindet zwei Trajektorien.',
         vertices:
           'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
         firstEdit:
@@ -2284,7 +2284,7 @@ export default {
       },
       shortcutsList: {
         select: 'Auswählen',
-        draw: 'Trajektorie zeichnen',
+        draw: 'Trajektorie zeichnen oder verlängern',
         split: 'Teilen',
         merge: 'Verbinden',
         deleteTrajectory: 'Ausgewählte Trajektorie löschen',
@@ -3441,6 +3441,8 @@ export default {
     overlay: {
       trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
       changedFrame: 'Der Mikrotubulus hat sich in diesem Frame verändert',
+      extendFromEnd:
+        'Klicken, um die Trajektorie von diesem Ende aus zu verlängern',
     },
     metrics: {
       title: 'Trajektorien',
@@ -3514,7 +3516,7 @@ export default {
         navigation: 'Navigation',
       },
       select: 'Trajektorien und Stützpunkte auswählen',
-      draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie',
+      draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie. Beginnen Sie an einem Ende der ausgewählten Trajektorie, um sie zu verlängern',
       split: 'Trajektorie an der angeklickten Stelle teilen',
       merge:
         'Verbinden: einen Punkt auf einer Trajektorie anklicken, dann auf einer anderen',
@@ -3526,7 +3528,7 @@ export default {
       save: 'Speichern',
       prevTrack: 'Vorheriger Mikrotubulus',
       nextTrack: 'Nächster Mikrotubulus',
-      finishDraft: 'Gezeichnete Trajektorie abschließen',
+      finishDraft: 'Gezeichnete Trajektorie oder Verlängerung abschließen',
       cancel: 'Zeichnen oder Verbinden abbrechen',
       rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
       shiftClickSegment: 'Umschalt+Klick auf ein Segment',
@@ -3587,6 +3589,8 @@ export default {
     refusal: {
       min_vertices: 'Eine Trajektorie braucht mindestens 2 Punkte.',
       not_increasing: 'Jeder Punkt muss zeitlich nach dem vorherigen liegen.',
+      not_earlier:
+        'Beim Verlängern des Anfangs einer Trajektorie muss jeder Punkt zeitlich vor dem vorherigen liegen.',
       duplicate_row: 'Auf diesem Frame gibt es bereits einen Punkt.',
       outside_span:
         'Klicken Sie mit gedrückter Umschalttaste zwischen zwei Punkte der ausgewählten Trajektorie.',

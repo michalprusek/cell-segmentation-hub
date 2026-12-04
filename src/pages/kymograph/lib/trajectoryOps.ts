@@ -27,6 +27,7 @@ export interface KymoGeometry {
 export type TrajectoryOpRefusal =
   | 'min_vertices'
   | 'not_increasing'
+  | 'not_earlier'
   | 'duplicate_row'
   | 'outside_span'
   | 'too_many_points'
@@ -233,17 +234,78 @@ export function deleteTrajectory(
   };
 }
 
-/** The draft with one more point, or null when its row is not after the last
- *  one: a segment must take time (KymoAnalyzer forbids the other kind too). */
+/** The first (earliest) or the last point of a trajectory. */
+export type TrajectoryEnd = 'head' | 'tail';
+
+/** The anchor at `end`, the one the editor draws a handle on. */
+export function trajectoryEndPoint(
+  t: KymoTrajectory,
+  end: TrajectoryEnd,
+  g: KymoGeometry
+): KymoPoint {
+  const anchors = editableAnchors(t, g);
+  return end === 'head' ? anchors[0] : anchors[anchors.length - 1];
+}
+
+/**
+ * The draft with one more point, or null when its row does not go on in the
+ * draft's direction: a segment must take time (KymoAnalyzer forbids the other
+ * kind too). A new trajectory and the extension of a tail are drawn `'later'`;
+ * the extension of a head is drawn away from it, `'earlier'`.
+ */
 export function appendDraftPoint(
   draft: readonly KymoPoint[],
   target: { row: number; column: number },
-  g: KymoGeometry
+  g: KymoGeometry,
+  direction: 'later' | 'earlier' = 'later'
 ): KymoPoint[] | null {
   const row = clamp(target.row, 0, g.frames.length - 1);
   const last = draft[draft.length - 1];
-  if (last && row <= rowOf(last, g)) return null;
+  if (last) {
+    const lastRow = rowOf(last, g);
+    if (direction === 'later' ? row <= lastRow : row >= lastRow) return null;
+  }
   return [...draft, [g.frames[row], clampColumn(target.column, g)]];
+}
+
+/**
+ * Continues a trajectory at one end with the points drawn away from it: later
+ * in time from the tail, earlier from the head, in the order they were drawn.
+ * The trajectory keeps its id and its slot; a detected one becomes its anchors
+ * and `'edited'`, as with every first edit.
+ *
+ * pylake's widget (lumicks/pylake, nb_widgets/kymotracker_widgets.py) has no
+ * such edit: its tracks only grow by Connect, which is the merge here, or by
+ * tracking again. The gesture is the classic editor's, where a microtubule is
+ * extended from one of its ends by clicking further points
+ * (useAdvancedInteractions, Add Points on a polyline), made to fit time: every
+ * drawn point goes on in the direction of its end.
+ */
+export function extendTrajectory(
+  list: readonly KymoTrajectory[],
+  id: string,
+  end: TrajectoryEnd,
+  drawn: readonly KymoPoint[],
+  g: KymoGeometry
+): TrajectoryOpResult {
+  const found = list.find(t => t.id === id);
+  if (!found) return refuse('not_found');
+  if (drawn.length === 0) return refuse('min_vertices');
+  const t = ensureEditable(found, g);
+  const points =
+    end === 'tail'
+      ? [...t.points, ...drawn]
+      : [...[...drawn].reverse(), ...t.points];
+  if (points.length > KYMO_LIMITS.maxPointsPerTrajectory) {
+    return refuse('too_many_points');
+  }
+  let lastRow = -1;
+  for (const point of points) {
+    const row = rowOf(point, g);
+    if (row <= lastRow) return refuse('not_increasing');
+    lastRow = row;
+  }
+  return replaced(list, { ...t, points });
 }
 
 /** Adds a drawn trajectory at the end of the list. */
