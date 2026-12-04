@@ -341,6 +341,7 @@ describe('KymographViewer with the trajectory overlay: pixel centres', () => {
             onCommand={vi.fn()}
             onDraftPoint={onDraftPoint}
             onFinishDraft={vi.fn()}
+            onStartExtension={vi.fn()}
             onMergeFrom={vi.fn()}
             onRowFocus={vi.fn()}
           />

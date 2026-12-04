@@ -2214,7 +2214,7 @@ export default {
       editing: 'Úpravy trajektorií',
       editingList: {
         tools:
-          'Nástroje: V vybírá, D kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší), S rozdělí trajektorii v místě kliknutí, M spojí dvě trajektorie.',
+          'Nástroje: V vybírá, D kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii v místě kliknutí, M spojí dvě trajektorie.',
         vertices:
           'Vrchol vybrané trajektorie přesunete tažením a smažete kliknutím pravým tlačítkem; Shift+kliknutím na úsek vybrané trajektorie vrchol vložíte.',
         firstEdit:
@@ -2235,7 +2235,7 @@ export default {
       },
       shortcutsList: {
         select: 'Výběr',
-        draw: 'Kreslit trajektorii',
+        draw: 'Kreslit nebo prodloužit trajektorii',
         split: 'Rozdělit',
         merge: 'Spojit',
         deleteTrajectory: 'Smazat vybranou trajektorii',
@@ -3373,6 +3373,7 @@ export default {
     overlay: {
       trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
       changedFrame: 'Mikrotubulus se na tomto snímku změnil',
+      extendFromEnd: 'Kliknutím trajektorii od tohoto konce prodloužíte',
     },
     metrics: {
       title: 'Trajektorie',
@@ -3444,7 +3445,7 @@ export default {
         navigation: 'Navigace',
       },
       select: 'Vybrat trajektorie a vrcholy',
-      draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte',
+      draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte. Začnete-li na konci vybrané trajektorie, prodloužíte ji',
       split: 'Rozdělit trajektorii v místě kliknutí',
       merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
       deleteTrajectory: 'Smazat vybranou trajektorii',
@@ -3455,7 +3456,7 @@ export default {
       save: 'Uložit',
       prevTrack: 'Předchozí mikrotubulus',
       nextTrack: 'Další mikrotubulus',
-      finishDraft: 'Dokončit kreslenou trajektorii',
+      finishDraft: 'Dokončit kreslenou trajektorii nebo prodloužení',
       cancel: 'Zrušit kreslení nebo slučování',
       rightClickVertex: 'Pravé kliknutí na vrchol',
       shiftClickSegment: 'Shift+kliknutí na úsek',
@@ -3513,6 +3514,8 @@ export default {
     refusal: {
       min_vertices: 'Trajektorie potřebuje alespoň 2 body.',
       not_increasing: 'Každý bod musí být časově později než předchozí.',
+      not_earlier:
+        'Při prodlužování začátku trajektorie musí být každý bod časově dříve než předchozí.',
       duplicate_row: 'Na tomto snímku už bod je.',
       outside_span: 'Klikněte se Shiftem mezi dva body vybrané trajektorie.',
       too_many_points:

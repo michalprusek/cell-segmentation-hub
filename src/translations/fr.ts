@@ -2255,7 +2255,7 @@ export default {
       editing: 'Modifier les trajectoires',
       editingList: {
         tools:
-          'Outils : V sélectionne, D dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler), S coupe une trajectoire là où vous cliquez, M fusionne deux trajectoires.',
+          'Outils : V sélectionne, D dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, M fusionne deux trajectoires.',
         vertices:
           'Faites glisser un sommet de la trajectoire sélectionnée pour le déplacer et cliquez droit dessus pour le supprimer ; Maj+clic sur un segment de la trajectoire sélectionnée en insère un.',
         firstEdit:
@@ -2276,7 +2276,7 @@ export default {
       },
       shortcutsList: {
         select: 'Sélectionner',
-        draw: 'Dessiner une trajectoire',
+        draw: 'Dessiner ou prolonger une trajectoire',
         split: 'Couper',
         merge: 'Fusionner',
         deleteTrajectory: 'Supprimer la trajectoire sélectionnée',
@@ -3431,6 +3431,8 @@ export default {
     overlay: {
       trajectoryTitle: 'Trajectoire {{n}} ({{source}})',
       changedFrame: 'Le microtubule a changé sur cette image',
+      extendFromEnd:
+        'Cliquez pour prolonger la trajectoire depuis cette extrémité',
     },
     metrics: {
       title: 'Trajectoires',
@@ -3503,7 +3505,7 @@ export default {
         navigation: 'Navigation',
       },
       select: 'Sélectionner des trajectoires et des sommets',
-      draw: 'Dessiner une trajectoire : cliquez pour ajouter des points, double-cliquez ou appuyez sur Entrée pour terminer',
+      draw: 'Dessiner une trajectoire : cliquez pour ajouter des points, double-cliquez ou appuyez sur Entrée pour terminer. Commencez sur une extrémité de la trajectoire sélectionnée pour la prolonger',
       split: 'Couper une trajectoire à l’endroit du clic',
       merge:
         'Fusionner : cliquez sur un point d’une trajectoire, puis sur une autre',
@@ -3515,7 +3517,8 @@ export default {
       save: 'Enregistrer',
       prevTrack: 'Microtubule précédent',
       nextTrack: 'Microtubule suivant',
-      finishDraft: 'Terminer la trajectoire en cours de dessin',
+      finishDraft:
+        'Terminer la trajectoire ou le prolongement en cours de dessin',
       cancel: 'Annuler le dessin ou la fusion',
       rightClickVertex: 'Clic droit sur un sommet',
       shiftClickSegment: 'Maj+clic sur un segment',
@@ -3576,6 +3579,8 @@ export default {
     refusal: {
       min_vertices: 'Une trajectoire doit comporter au moins 2 points.',
       not_increasing: 'Chaque point doit être postérieur au précédent.',
+      not_earlier:
+        'Pour prolonger le début d’une trajectoire, chaque point doit être antérieur au précédent.',
       duplicate_row: 'Il y a déjà un point sur cette image.',
       outside_span:
         'Cliquez avec Maj entre deux points de la trajectoire sélectionnée.',

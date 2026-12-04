@@ -1558,6 +1558,57 @@ describe('KymographEditor: the rest of the page', () => {
     expect(saves()).toHaveLength(0);
   });
 
+  // The wiring: overlay handle -> editor -> history -> what is measured. J2 is
+  // rows 0..1 of the 4 rows, so its tail can go on to row 3.
+  it('extends the selected trajectory from its end with the Draw tool', async () => {
+    renderPage();
+    await loaded();
+    const rows = () =>
+      document.querySelectorAll('[data-testid^="metrics-row-"]').length;
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+    await user.keyboard('d');
+    const handles = await screen.findAllByTestId('vertex-handle');
+    expect(handles.map(h => h.getAttribute('data-extend'))).toEqual([
+      'head',
+      'tail',
+    ]);
+    fireEvent.mouseDown(handles[1], { button: 0, clientX: 4, clientY: 1 });
+    fireEvent.mouseUp(document);
+    // The drawing leaves from the end itself.
+    await waitFor(() =>
+      expect(screen.getByTestId('draft').getAttribute('points')).toBe('4,1')
+    );
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 7,
+      clientY: 3,
+    });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByTestId('draft')).toBeNull());
+
+    const extended: KymoTrajectory = {
+      ...J2,
+      points: [
+        [0, 3],
+        [1, 4],
+        [3, 7],
+      ],
+    };
+    // Still two trajectories: J2 grew, nothing new was drawn.
+    expect(rows()).toBe(2);
+    expect(saveState()).toBe('Unsaved changes');
+    await waitFor(() =>
+      expect(renders('measure', 'track_A').at(-1)?.[2].trajectories).toEqual([
+        J1,
+        extended,
+      ])
+    );
+
+    // One step: one undo is back where it was loaded.
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(saveState()).toBe('Saved'));
+    expect(rows()).toBe(2);
+  });
+
   // An edit keeps the trajectory's id (here a moved vertex), and until it is
   // measured the table shows the numbers of the points before: a file written
   // then would pair those numbers with the new points.

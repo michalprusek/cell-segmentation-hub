@@ -238,6 +238,13 @@ Editing:
   trajectories: click a point on one and a point on the other, in either
   order; the earlier one is kept up to its point and the later one from its
   point on, so no frame ever holds two points.
+- **Extending a trajectory:** select it, switch to <kbd>D</kbd> and click its
+  first or last point (with the Draw tool its two ends are drawn bigger, in
+  yellow). Every further click adds a point beyond that end, later in time
+  below the last point, earlier above the first; double-click or
+  <kbd>Enter</kbd> adds them to the trajectory as one step you can undo, and
+  <kbd>Esc</kbd> drops them. Dragging an end still moves it. A detected
+  trajectory becomes **edited**, as with any edit.
 - Drag a vertex of the selected trajectory to move it, right-click it to
   delete it, and <kbd>Shift</kbd>+click a segment of the selected trajectory
   to insert one. All keys and gestures:

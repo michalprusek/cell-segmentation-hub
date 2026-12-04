@@ -2246,7 +2246,7 @@ export default {
       editing: 'Edición de trayectorias',
       editingList: {
         tools:
-          'Herramientas: V selecciona, D dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar), S divide una trayectoria donde hace clic, M une dos trayectorias.',
+          'Herramientas: V selecciona, D dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, M une dos trayectorias.',
         vertices:
           'Arrastre un vértice de la trayectoria seleccionada para moverlo y haga clic derecho en él para eliminarlo; Mayús+clic en un segmento de la trayectoria seleccionada inserta uno.',
         firstEdit:
@@ -2267,7 +2267,7 @@ export default {
       },
       shortcutsList: {
         select: 'Seleccionar',
-        draw: 'Dibujar una trayectoria',
+        draw: 'Dibujar o alargar una trayectoria',
         split: 'Dividir',
         merge: 'Unir',
         deleteTrajectory: 'Eliminar la trayectoria seleccionada',
@@ -3416,6 +3416,7 @@ export default {
     overlay: {
       trajectoryTitle: 'Trayectoria {{n}} ({{source}})',
       changedFrame: 'El microtúbulo cambió en este fotograma',
+      extendFromEnd: 'Haga clic para alargar la trayectoria desde este extremo',
     },
     metrics: {
       title: 'Trayectorias',
@@ -3486,7 +3487,7 @@ export default {
         navigation: 'Navegación',
       },
       select: 'Seleccionar trayectorias y vértices',
-      draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar',
+      draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar. Empiece en un extremo de la trayectoria seleccionada para alargarla',
       split: 'Dividir una trayectoria donde hace clic',
       merge: 'Unir: haga clic en un punto de una trayectoria y luego en otra',
       deleteTrajectory: 'Eliminar la trayectoria seleccionada',
@@ -3497,7 +3498,8 @@ export default {
       save: 'Guardar',
       prevTrack: 'Microtúbulo anterior',
       nextTrack: 'Microtúbulo siguiente',
-      finishDraft: 'Terminar la trayectoria que se está dibujando',
+      finishDraft:
+        'Terminar la trayectoria o la prolongación que se está dibujando',
       cancel: 'Cancelar el dibujo o la unión',
       rightClickVertex: 'Clic derecho en un vértice',
       shiftClickSegment: 'Mayús+clic en un segmento',
@@ -3556,6 +3558,8 @@ export default {
     refusal: {
       min_vertices: 'Una trayectoria necesita al menos 2 puntos.',
       not_increasing: 'Cada punto debe ser posterior en el tiempo al anterior.',
+      not_earlier:
+        'Al alargar el inicio de una trayectoria, cada punto debe ser anterior en el tiempo al punto previo.',
       duplicate_row: 'Ya hay un punto en este fotograma.',
       outside_span:
         'Haga clic con Mayús entre dos puntos de la trayectoria seleccionada.',

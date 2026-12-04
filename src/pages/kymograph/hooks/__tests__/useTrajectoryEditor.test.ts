@@ -500,6 +500,202 @@ describe('drawing', () => {
   });
 });
 
+const extendFrom = (
+  id: string,
+  end: 'head' | 'tail'
+): TrajectoryEditorAction => ({ type: 'startExtension', id, end });
+
+describe('extending', () => {
+  // B is rows 20..30, so it can be extended both ways.
+  const drawingB = (end: 'head' | 'tail') =>
+    loaded(select('m_B'), setTool('draw'), extendFrom('m_B', end));
+
+  it('starts a drawing on the end, selects the trajectory and draws nothing else yet', () => {
+    const tail = drawingB('tail');
+    expect(tail.draft).toEqual([[30, 50]]);
+    expect(tail.draftFrom).toEqual({ id: 'm_B', end: 'tail' });
+    expect(tail.selectedId).toBe('m_B');
+    expect(tail.history).toHaveLength(1);
+    expect(drawingB('head').draft).toEqual([[20, 40]]);
+  });
+
+  it('adds what was drawn from the tail as ONE step that undo takes back', () => {
+    const s = run(
+      drawingB('tail'),
+      draftPoint(35, 60),
+      draftPoint(42, 70),
+      FINISH
+    );
+    expect(selectPresent(s)!.trajectories).toEqual([
+      A,
+      {
+        ...B,
+        points: [
+          [20, 40],
+          [30, 50],
+          [35, 60],
+          [42, 70],
+        ],
+      },
+    ]);
+    // Extended, not drawn as a new trajectory.
+    expect(idsOf(s)).toEqual(['m_A', 'm_B']);
+    expect(s.history).toHaveLength(2);
+    expect(selectIsDirty(s)).toBe(true);
+    expect(s.selectedId).toBe('m_B');
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+    expect(s.tool).toBe('draw');
+    expect(selectPresent(run(s, UNDO))!.trajectories[1]).toBe(B);
+  });
+
+  it('draws from the head earlier in time and refuses a point that is not', () => {
+    const one = run(drawingB('head'), draftPoint(25, 1));
+    expect(one.draft).toEqual([[20, 40]]);
+    expect(one.lastRefusal!.code).toBe('not_earlier');
+
+    const s = run(one, draftPoint(14, 30), draftPoint(8, 25), FINISH);
+    expect(selectPresent(s)!.trajectories[1].points).toEqual([
+      [8, 25],
+      [14, 30],
+      [20, 40],
+      [30, 50],
+    ]);
+    expect(s.history).toHaveLength(2);
+  });
+
+  it('refuses a point before the tail as not later', () => {
+    const s = run(drawingB('tail'), draftPoint(29, 1));
+    expect(s.draft).toEqual([[30, 50]]);
+    expect(s.lastRefusal!.code).toBe('not_increasing');
+  });
+
+  it('finishing with only the end clears the drawing without a step or a message', () => {
+    const s = run(drawingB('tail'), FINISH);
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+    expect(s.history).toHaveLength(1);
+    expect(s.lastRefusal).toBeNull();
+  });
+
+  it('a trajectory that is gone takes the drawing with it', () => {
+    const s = run(
+      drawingB('tail'),
+      draftPoint(35, 60),
+      apply({ type: 'deleteTrajectory', id: 'm_B' })
+    );
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+    // Finishing now draws nothing new from the leftover points.
+    expect(run(s, FINISH).history).toHaveLength(s.history.length);
+  });
+
+  it('an end that moved takes the drawing with it; another edit does not', () => {
+    const drawing = run(drawingB('tail'), draftPoint(35, 60));
+    const moved = run(
+      drawing,
+      apply({
+        type: 'moveVertex',
+        id: 'm_B',
+        vertexIndex: 1,
+        row: 33,
+        column: 50,
+      })
+    );
+    expect(moved.draft).toEqual([]);
+    expect(moved.draftFrom).toBeNull();
+
+    const head = run(
+      drawing,
+      apply({
+        type: 'moveVertex',
+        id: 'm_B',
+        vertexIndex: 0,
+        row: 22,
+        column: 41,
+      })
+    );
+    expect(head.draft).toEqual([
+      [30, 50],
+      [35, 60],
+    ]);
+    expect(head.draftFrom).toEqual({ id: 'm_B', end: 'tail' });
+  });
+
+  it('an undo that moves the end takes the drawing with it', () => {
+    const shortened = loaded(
+      apply({
+        type: 'moveVertex',
+        id: 'm_B',
+        vertexIndex: 1,
+        row: 26,
+        column: 45,
+      }),
+      select('m_B'),
+      setTool('draw'),
+      extendFrom('m_B', 'tail'),
+      draftPoint(28, 47)
+    );
+    expect(shortened.draft).toEqual([
+      [26, 45],
+      [28, 47],
+    ]);
+    const s = run(shortened, UNDO);
+    // The tail is back on row 30: the drawing would now go back in time.
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+  });
+
+  it('a re-detection takes the drawing with it', () => {
+    const s = run(drawingB('tail'), draftPoint(35, 60), {
+      type: 'replaceAll',
+      trajectories: [B],
+      detection: DET2,
+    });
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+  });
+
+  it('cancel, a tool change and a load end it', () => {
+    const drawing = run(drawingB('tail'), draftPoint(35, 60));
+    for (const s of [
+      run(drawing, { type: 'cancelDraft' }),
+      run(drawing, setTool('select')),
+      run(drawing, LOAD),
+    ]) {
+      expect(s.draft).toEqual([]);
+      expect(s.draftFrom).toBeNull();
+    }
+  });
+
+  it('starts only with the Draw tool and nothing drawn yet', () => {
+    const selecting = loaded(select('m_B'));
+    expect(run(selecting, extendFrom('m_B', 'tail'))).toBe(selecting);
+
+    const drawing = loaded(setTool('draw'), draftPoint(40, 5));
+    expect(run(drawing, extendFrom('m_B', 'tail'))).toBe(drawing);
+  });
+
+  it('tells about a trajectory that is not there', () => {
+    const s = loaded(setTool('draw'), extendFrom('m_x', 'tail'));
+    expect(s.draft).toEqual([]);
+    expect(s.draftFrom).toBeNull();
+    expect(s.lastRefusal!.code).toBe('not_found');
+  });
+
+  it('a new trajectory is still drawn later in time and added, not extended', () => {
+    const s = loaded(
+      select('m_B'),
+      setTool('draw'),
+      draftPoint(40, 5),
+      draftPoint(45, 6),
+      FINISH
+    );
+    expect(idsOf(s)).toEqual(['m_A', 'm_B', 'm_80000000']);
+    expect(selectPresent(s)!.trajectories[1]).toBe(B);
+  });
+});
+
 describe('tools', () => {
   const node = { id: 'm_A', row: 5 };
 
@@ -639,6 +835,7 @@ describe('read only', () => {
   it.each<[string, TrajectoryEditorAction]>([
     ['apply', MOVE],
     ['replaceAll', { type: 'replaceAll', trajectories: [B], detection: DET2 }],
+    ['startExtension', { type: 'startExtension', id: 'm_B', end: 'tail' }],
     ['addDraftPoint', draftPoint(40, 5)],
     ['finishDraft', FINISH],
     ['cancelDraft', { type: 'cancelDraft' }],
@@ -789,6 +986,10 @@ describe('useTrajectoryEditor', () => {
     expect(editor.current.state.draft).toEqual([[40, 5]]);
     act(() => editor.current.cancelDraft());
     expect(editor.current.state.draft).toEqual([]);
+    act(() => editor.current.startExtension('m_B', 'tail'));
+    expect(editor.current.state.draft).toEqual([[30, 50]]);
+    expect(editor.current.state.draftFrom).toEqual({ id: 'm_B', end: 'tail' });
+    act(() => editor.current.cancelDraft());
     act(() =>
       editor.current.replaceAll({ trajectories: [B], detection: DET2 })
     );

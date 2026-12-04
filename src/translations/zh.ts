@@ -2090,7 +2090,7 @@ export default {
       editing: '编辑轨迹',
       editingList: {
         tools:
-          '工具：V 选择，D 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消），S 在单击处拆分轨迹，M 合并两条轨迹。',
+          '工具：V 选择，D 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 在单击处拆分轨迹，M 合并两条轨迹。',
         vertices:
           '拖动选中轨迹的顶点可移动它，右键点击顶点可删除它；按住 Shift 点击选中轨迹的某一段可插入一个顶点。',
         firstEdit:
@@ -2111,7 +2111,7 @@ export default {
       },
       shortcutsList: {
         select: '选择',
-        draw: '绘制轨迹',
+        draw: '绘制或延长轨迹',
         split: '拆分',
         merge: '合并',
         deleteTrajectory: '删除选中的轨迹',
@@ -3203,6 +3203,7 @@ export default {
     overlay: {
       trajectoryTitle: '轨迹 {{n}}（{{source}}）',
       changedFrame: '微管在此帧发生了变化',
+      extendFromEnd: '单击以从此端点延长轨迹',
     },
     metrics: {
       title: '轨迹',
@@ -3269,7 +3270,7 @@ export default {
         navigation: '导航',
       },
       select: '选择轨迹和顶点',
-      draw: '绘制轨迹：单击添加点，双击或按 Enter 完成',
+      draw: '绘制轨迹：单击添加点，双击或按 Enter 完成。从所选轨迹的端点开始即可延长该轨迹',
       split: '在单击处拆分轨迹',
       merge: '合并：先单击一条轨迹上的点，再单击另一条',
       deleteTrajectory: '删除选中的轨迹',
@@ -3280,7 +3281,7 @@ export default {
       save: '保存',
       prevTrack: '上一根微管',
       nextTrack: '下一根微管',
-      finishDraft: '完成正在绘制的轨迹',
+      finishDraft: '完成正在绘制的轨迹或延长',
       cancel: '取消绘制或合并',
       rightClickVertex: '右键单击顶点',
       shiftClickSegment: 'Shift+单击线段',
@@ -3334,6 +3335,7 @@ export default {
     refusal: {
       min_vertices: '轨迹至少需要 2 个点。',
       not_increasing: '每个点在时间上必须晚于前一个点。',
+      not_earlier: '延长轨迹起点时，每个点在时间上必须早于前一个点。',
       duplicate_row: '此帧上已有一个点。',
       outside_span: '请按住 Shift 在所选轨迹的两个点之间单击。',
       too_many_points: '此轨迹的点数已达上限（{{max}}）。',

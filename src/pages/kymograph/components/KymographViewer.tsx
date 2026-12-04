@@ -268,7 +268,7 @@ export function KymographViewer({
           <div
             ref={viewportRef}
             data-testid="kymograph-viewport"
-            className="relative h-full min-h-[300px] w-full select-none overflow-hidden rounded border bg-black/20"
+            className="relative h-full min-h-0 w-full select-none overflow-hidden rounded border bg-black/20"
             style={{ cursor }}
             onMouseDownCapture={onMouseDownCapture}
             onMouseDown={onMouseDown}

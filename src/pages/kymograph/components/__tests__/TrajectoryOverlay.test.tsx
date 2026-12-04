@@ -67,6 +67,7 @@ function setup(over: Partial<TrajectoryOverlayProps> = {}) {
     onCommand: vi.fn(),
     onDraftPoint: vi.fn(),
     onFinishDraft: vi.fn(),
+    onStartExtension: vi.fn(),
     onMergeFrom: vi.fn(),
     onRowFocus: vi.fn(),
     ...over,
@@ -101,6 +102,7 @@ const edits = (p: TrajectoryOverlayProps) => [
   p.onCommand,
   p.onDraftPoint,
   p.onFinishDraft,
+  p.onStartExtension,
   p.onMergeFrom,
 ];
 
@@ -301,6 +303,73 @@ describe('TrajectoryOverlay', () => {
     // Dashed, 4 px on and 3 px off, 2 px wide on screen: each / scale.
     expect(drawn.getAttribute('stroke-dasharray')).toBe('2 1.5');
     expect(drawn.getAttribute('stroke-width')).toBe('1');
+  });
+
+  it('offers the ends of the selected trajectory to extend with the Draw tool', () => {
+    const { rerender } = setup({ tool: 'draw', selectedId: 'm_1' });
+    const ends = () => handles().map(h => h.getAttribute('data-extend'));
+    expect(ends()).toEqual(['head', null, 'tail']);
+    // Bigger and in the draft's colour, with a tooltip that says what a
+    // click does.
+    expect(handles()[2].getAttribute('r')).toBe('3');
+    expect(handles()[1].getAttribute('r')).toBe('2');
+    expect(handles()[2].getAttribute('stroke')).toBe('#facc15');
+    expect(handles()[2].textContent).toBe(
+      'Click to extend the trajectory from this end'
+    );
+    expect(handles()[1].textContent).toBe('');
+
+    // Not with another tool, and not once a drawing has started.
+    rerender({ tool: 'select' });
+    expect(ends()).toEqual([null, null, null]);
+    rerender({ tool: 'draw', draft: [[30, 5]] });
+    expect(ends()).toEqual([null, null, null]);
+  });
+
+  it('a click on an end with the Draw tool starts an extension, a drag still moves it', () => {
+    const { p, outerMouseDown } = setup({ tool: 'draw', selectedId: 'm_1' });
+
+    fireEvent.mouseDown(handles()[2], { button: 0, clientX: 25, clientY: 12 });
+    expect(outerMouseDown).not.toHaveBeenCalled();
+    fireEvent.mouseUp(document);
+    expect(p.onStartExtension).toHaveBeenCalledTimes(1);
+    expect(p.onStartExtension).toHaveBeenCalledWith('m_1', 'tail');
+    expect(p.onDraftPoint).not.toHaveBeenCalled();
+    expect(p.onCommand).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(handles()[0], { button: 0, clientX: 10, clientY: 2 });
+    fireEvent.mouseUp(document);
+    expect(p.onStartExtension).toHaveBeenLastCalledWith('m_1', 'head');
+
+    // A middle vertex: nothing.
+    fireEvent.mouseDown(handles()[1], { button: 0, clientX: 20, clientY: 6 });
+    fireEvent.mouseUp(document);
+    expect(p.onStartExtension).toHaveBeenCalledTimes(2);
+
+    // A drag of an end moves it and starts nothing.
+    fireEvent.mouseDown(handles()[2], { button: 0, clientX: 25, clientY: 12 });
+    fireEvent.mouseMove(document, { clientX: 31, clientY: 14 });
+    fireEvent.mouseUp(document);
+    expect(p.onStartExtension).toHaveBeenCalledTimes(2);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'moveVertex',
+      id: 'm_1',
+      vertexIndex: 2,
+      row: 14,
+      column: 31,
+    });
+  });
+
+  it('a click on an end with another tool, or while drawing, starts nothing', () => {
+    const { p, rerender } = setup({ tool: 'select', selectedId: 'm_1' });
+    fireEvent.mouseDown(handles()[2], { button: 0, clientX: 25, clientY: 12 });
+    fireEvent.mouseUp(document);
+
+    rerender({ tool: 'draw', draft: [[30, 5]] });
+    fireEvent.mouseDown(handles()[2], { button: 0, clientX: 25, clientY: 12 });
+    fireEvent.mouseUp(document);
+
+    expect(p.onStartExtension).not.toHaveBeenCalled();
   });
 
   it('splits with the Split tool', () => {
