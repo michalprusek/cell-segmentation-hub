@@ -78,7 +78,14 @@ export const KYMO_PREVIEW_MAX_PX = 256;
  * pixel budget (`kymographService.ts`, `ML_BATCH_MAX_OUTPUT_PIXELS`), so
  * ceil(N/60) is the floor, not the ceiling. 60 is the export's chunk
  * (`KYMOGRAPH_BATCH_MAX_ITEMS`), so both paths decode the same.
- * Measured <MEASURED-PE>.
+ * Measured 2026-12-03 in production on the E2E clone (300 frames, 148 tracked
+ * MTs, channel 488 nm): one (container, channel) job took 32 923 ms
+ * (`elapsedMs`), 148 rendered, 0 failed, mlChunks 3 but 5 ML requests (49 + 11,
+ * 49 + 11 and 28 items: each 60-item chunk was split once by the pixel
+ * budget), so each of the 300 frames was decoded 5 times (1 500 decodes).
+ * The same job on the throwaway stack (CPU-only ML, 2 CPUs): 38 269 ms, the
+ * same 5 requests: the job runs no KymoButler (image mode), and the GPU of
+ * the production ML made it only 14 % faster.
  */
 export const KYMO_PREVIEW_BATCH_ITEMS = 60;
 

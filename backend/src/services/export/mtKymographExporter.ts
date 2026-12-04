@@ -117,7 +117,14 @@ const MAX_MT_PER_CONTAINER = 60;
  *  100 s. Each frame is decoded at least ceil(N/60) times per (video, channel),
  *  the same chunking as the thumbnails (`KYMO_PREVIEW_BATCH_ITEMS`). Anything
  *  dropped is logged.
- *  Measured <MEASURED-PE>. */
+ *  Measured 2026-12-03 in production on the E2E clone (one video, 300 frames,
+ *  148 tracked MTs, 2 fluorescent channels and IRM, 2 saved sets): one export
+ *  rendered 297 kymographs (148 × 2 fluorescent channels + 1 saved-set MT on
+ *  IRM) in 145.3 s (`elapsedMs` 145 322) with 11 ML requests. The 13.2 s per
+ *  60 MTs above predicts about 65 s for 297; the measured time is 2.2 times
+ *  that, although every 488 nm row came from the ML's row cache (a thumbnail
+ *  job had filled it about 16 minutes earlier), so frames were decoded only
+ *  for 640 nm (5 requests × 300) and IRM (1 × 300). */
 const MAX_TRACKED_MT_PER_CONTAINER = 300;
 
 /** How many (microtubule × channel) kymographs this file hands to ONE

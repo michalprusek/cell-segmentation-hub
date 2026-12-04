@@ -404,7 +404,16 @@ const LOG_CONTEXT = 'KymographTrackIndex';
  * guarantee. The stamp changes on every segmentation write only because of the
  * `segmentations_updated_at_monotonic` trigger.
  *
- * Cold build time and polyline direction-flip rate: <MEASURED>
+ * Cold build time and polyline direction-flip rate, measured 2026-12-03 in
+ * production on the E2E clone (one video, 300 frames, 148 tracked MTs): the
+ * build (`loadKymographContainerContext` plus this pass, the `buildMs` of the
+ * 'Kymograph track index built' record) took 2 953 ms, and 2 793 ms the second
+ * time, after the 1800 s TTL had run out. A cold `GET .../tracks` took 3.02 s
+ * and 2.87 s in the backend (nginx `upstream_response_time`), a warm one
+ * 0.037-0.093 s (median 0.054 s, 15 requests). 0 direction flips in 44 252
+ * consecutive frame pairs (148 MTs × 299), so a tracked polyline keeps its
+ * direction from frame to frame; the throwaway stack measured the same clone
+ * at 2 909 ms and 0 of 44 252.
  */
 export const TRACK_INDEX_CACHE_NAMESPACE = 'kymograph-index';
 const TRACK_INDEX_CACHE_TTL_SECONDS = CacheService.TTL_PRESETS.MEDIUM;
