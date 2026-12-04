@@ -517,6 +517,11 @@ describe('extending', () => {
     expect(tail.selectedId).toBe('m_B');
     expect(tail.history).toHaveLength(1);
     expect(drawingB('head').draft).toEqual([[20, 40]]);
+    // The trajectory it continues is selected, whatever was before.
+    expect(
+      loaded(select('m_A'), setTool('draw'), extendFrom('m_B', 'tail'))
+        .selectedId
+    ).toBe('m_B');
   });
 
   it('adds what was drawn from the tail as ONE step that undo takes back', () => {
@@ -605,6 +610,20 @@ describe('extending', () => {
     expect(moved.draft).toEqual([]);
     expect(moved.draftFrom).toBeNull();
 
+    // On its own row, only the column changed: still another point.
+    const sideways = run(
+      drawing,
+      apply({
+        type: 'moveVertex',
+        id: 'm_B',
+        vertexIndex: 1,
+        row: 30,
+        column: 20,
+      })
+    );
+    expect(sideways.draft).toEqual([]);
+    expect(sideways.draftFrom).toBeNull();
+
     const head = run(
       drawing,
       apply({
@@ -670,6 +689,54 @@ describe('extending', () => {
     expect(selectPresent(s)!.detection).toBe(DET);
     expect(s.draft).toEqual([]);
     expect(s.draftFrom).toBeNull();
+  });
+
+  it('an extension there is no room for is not lost', () => {
+    const max = KYMO_LIMITS.maxPointsPerTrajectory;
+    const long: KymoGeometry = {
+      frames: Array.from({ length: max + 10 }, (_, i) => i),
+      nColumns: 50,
+    };
+    const full: KymoTrajectory = {
+      id: 'm_F',
+      source: 'manual',
+      points: Array.from({ length: max - 1 }, (_, i): KymoPoint => [i, 1]),
+    };
+    const s = run(
+      initialTrajectoryEditorState,
+      {
+        type: 'load',
+        trajectories: [full],
+        detection: DET,
+        geometry: long,
+        readOnly: false,
+      },
+      select('m_F'),
+      setTool('draw'),
+      extendFrom('m_F', 'tail'),
+      draftPoint(max + 1, 2),
+      draftPoint(max + 3, 3),
+      FINISH
+    );
+    expect(s.lastRefusal!.code).toBe('too_many_points');
+    expect(s.history).toHaveLength(1);
+    expect(s.draft).toHaveLength(3);
+    expect(s.draftFrom).toEqual({ id: 'm_F', end: 'tail' });
+
+    // Room made elsewhere on it (the end stays where it was): it finishes.
+    const made = run(
+      s,
+      apply({ type: 'deleteVertex', id: 'm_F', vertexIndex: 5 }),
+      apply({ type: 'deleteVertex', id: 'm_F', vertexIndex: 5 }),
+      FINISH
+    );
+    expect(made.draft).toEqual([]);
+    const points = selectPresent(made)!.trajectories[0].points;
+    expect(points).toHaveLength(max - 1);
+    expect(points.slice(-2)).toEqual([
+      [max + 1, 2],
+      [max + 3, 3],
+    ]);
   });
 
   it('cancel, a tool change and a load end it', () => {

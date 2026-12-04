@@ -292,8 +292,9 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
 
   /** The end of the selected trajectory that vertex `i` is, when a click on
    *  it starts an extension: Draw tool, nothing drawn yet. */
+  const drawing = tool === 'draw' && draft.length > 0;
   const extendableEnd = (i: number): TrajectoryEnd | null => {
-    if (tool !== 'draw' || draft.length > 0) return null;
+    if (tool !== 'draw' || drawing) return null;
     if (i === 0) return 'head';
     return i === anchors.length - 1 ? 'tail' : null;
   };
@@ -475,10 +476,21 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
               }
               strokeWidth={HANDLE_STROKE / scale}
               style={{ cursor: extend ? 'crosshair' : 'move' }}
+              // While a drawing is under way a press here is the next point
+              // of it, as on a line: an extension starts ON this trajectory's
+              // end, so its handle would otherwise swallow every short step
+              // and a 3 px slip would move the end and drop the drawing.
+              pointerEvents={drawing ? 'none' : undefined}
               onMouseDown={e => startDrag(i, e)}
               onContextMenu={e => {
                 e.preventDefault();
                 e.stopPropagation();
+                // The press that opened the menu ends here. On macOS a
+                // Ctrl+click is a right click that arrives as a left press
+                // (button 0), so its release must not start an extension
+                // from the end it is about to delete, nor move anything.
+                dragRef.current = null;
+                setDrag(null);
                 props.onCommand({
                   type: 'deleteVertex',
                   id: selected.id,

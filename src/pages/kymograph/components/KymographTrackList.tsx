@@ -80,12 +80,12 @@ const THUMBNAIL_BOX =
 /**
  * How near the visible part of the list a row must come before its thumbnail
  * is requested: about one list height (the list is 797-838 px tall in a
- * 1000 px window, a row 64 px). A scroll margin, because it must widen
- * whichever box scrolls the list: the aside at lg width, the page column below
- * it. Measured 2026-12-03 on a 148-row list, Chrome 152, 1600 / 900 px wide:
- * this margin counts 26 / 25 rows as near. Rooted at the aside instead, with
- * the same rootMargin, it counted 26 / 148: below lg the aside does not
- * scroll, so it clips nothing.
+ * 1000 px window, a row 64 px). A scroll margin, because it widens the box
+ * that scrolls the list, whichever that is; since the editor stopped stacking
+ * below lg (#678) it is the aside at every width. Measured 2026-12-04 on a
+ * 148-row list, production bundle, headless Chrome: on load it requests 26 /
+ * 22 / 24 / 17 / 15 thumbnails in a 1600x1000 / 1000x800 / 900x900 / 600x900
+ * / 390x844 window (the narrow list wraps its rows, so fewer fit).
  */
 const NEAR_LIST = '800px 0px';
 

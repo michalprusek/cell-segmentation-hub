@@ -372,6 +372,40 @@ describe('TrajectoryOverlay', () => {
     expect(p.onStartExtension).not.toHaveBeenCalled();
   });
 
+  it('lets presses through the handles while a drawing is under way', () => {
+    // An extension starts ON the selected trajectory's end: its handle must
+    // not swallow the next point nor turn a slip into a move of the end.
+    const { rerender } = setup({ tool: 'draw', selectedId: 'm_1' });
+    const through = () => handles().map(h => h.getAttribute('pointer-events'));
+    expect(through()).toEqual([null, null, null]);
+    rerender({ tool: 'draw', selectedId: 'm_1', draft: [[12, 25]] });
+    expect(through()).toEqual(['none', 'none', 'none']);
+    rerender({ tool: 'select', selectedId: 'm_1', draft: [] });
+    expect(through()).toEqual([null, null, null]);
+  });
+
+  it('a macOS Ctrl+click on an end deletes it and starts nothing', () => {
+    // Chrome and Safari on macOS: mousedown with button 0 and ctrlKey, then
+    // contextmenu, then mouseup.
+    const { p } = setup({ tool: 'draw', selectedId: 'm_1' });
+    fireEvent.mouseDown(handles()[2], {
+      button: 0,
+      ctrlKey: true,
+      clientX: 25,
+      clientY: 12,
+    });
+    fireEvent.contextMenu(handles()[2]);
+    fireEvent.mouseMove(document, { clientX: 31, clientY: 14 });
+    fireEvent.mouseUp(document);
+    expect(p.onStartExtension).not.toHaveBeenCalled();
+    expect(p.onCommand).toHaveBeenCalledTimes(1);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'deleteVertex',
+      id: 'm_1',
+      vertexIndex: 2,
+    });
+  });
+
   it('splits with the Split tool', () => {
     const { p } = setup({ tool: 'split' });
 
