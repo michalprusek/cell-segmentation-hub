@@ -460,11 +460,12 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
   detected and saved trajectories alike, so it is not comparable with exports
   made before the kymograph editor.
 
-Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3). Measured: 32.9 s per channel, in production on 2026-12-03, on a 300-frame video with 148 tracked microtubules.
+Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3) when the ML has none of those kymograph rows cached. Rows the ML still holds from an earlier request (its row cache, 64 MB by default) are not decoded again. Measured for one thumbnail job (channel 488 nm): 32.9 s, in production on 2026-12-03, on a 300-frame video with 148 tracked microtubules.
 ceil(N/60) is a lower bound: a chunk whose kymographs are too large together
-is split further. On that 148-microtubule test video, one channel's thumbnails
+is split further. On that 148-microtubule test video, the 488 nm thumbnails
 took 5 ML requests (in production and also on a CPU-only test server, where
-the same job took 38 s).
+the same job took 38 s). The export that followed about 16 minutes later found
+every 488 nm row in the ML's cache and decoded no 488 nm frame.
 
 ### Where microtubule intensity comes from
 
