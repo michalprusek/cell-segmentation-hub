@@ -103,13 +103,73 @@ See [GPU configuration](../GPU-CONFIGURATION.md) and
 
 ## Concurrency
 
-The service runs a **single uvicorn worker**. Concurrent requests queue rather
-than parallelise, which is why the export path serialises its ML calls behind
-one semaphore. Microtubule inference is additionally serialised behind its own
-lock.
+The service runs a **single uvicorn worker**, and every inference in it goes
+through **one slot**: `_INFERENCE_EXECUTOR` in `api/routes.py`, a one-thread
+executor, together with `_inference_lock`, one lock held around every model
+branch of every route that runs a model. Concurrent requests queue rather than
+parallelise, which is why the export path serialises its ML calls behind one
+semaphore.
 
-Sync FastAPI routes execute on uvicorn's worker thread pool, so blocking inside
-one blocks that thread, not the event loop.
+- `/segment`, `/batch-segment` and `/microtubule/temporal-vote` are `async def`
+  and hand their work to that executor, so the event loop, and with it
+  `GET /health`, stays free while a frame runs. The executor's one thread runs
+  them first in, first out.
+- `/frap/targets` is a plain `def`, which Starlette runs on its own threadpool;
+  it takes the same lock, waiting at most 120 s before answering 503.
+- The kymograph, microtubule-metrics and neurite-metrics routes have one-thread
+  executors of their own and do not wait for the slot.
+
+A request therefore waits for everything queued before it, and the backend
+gives up on `/segment` after 300 s (longer only for frames over 75 Mpx).
+
+**A request whose client has gone is dropped** (`/segment`, since
+2026-12-05). The route races its job against the client's `http.disconnect`.
+If the client leaves first, a job that has not started is cancelled and never
+runs; one that is already running cannot be stopped and finishes unobserved.
+One INFO line records which:
+
+    Client left before <file> (model <model>) finished: dropped from the queue, never ran
+    Client left before <file> (model <model>) finished: already running, left to finish unobserved
+
+Before this, abandoned requests kept their place in the queue. In the sperm
+backlog of 2026-12-04 (14:50-17:45 UTC), 54 requests outlived their client; 53
+were computed anyway, 3,144 s of the slot's 9,117 s, and 50 of them had not
+started when the client left. Four more were answered 200 long after the
+backend's timeout, so uvicorn never saw those clients close; the cause is not
+known, and a departure uvicorn does not see cannot be acted on.
+`/batch-segment` and the temporal vote do not drop abandoned work.
+
+**Sperm graph assembly is CPU work inside the slot.** Since 2026-12-05 it runs
+on bounding boxes instead of the whole frame, with identical output: on the
+four slowest frames of 2026-12-04 it took 4.7, 6.7, 3.4 and 5.2 s instead of
+113, 156, 67 and 122 s. `sperm_final/inference/graph_assembly.py` explains why
+each crop is exact.
+
+**numpy's huge-page hint is left on, measured.** numpy 1.26 asks the kernel for
+transparent huge pages on every large array unless `NUMPY_MADVISE_HUGEPAGE=0`,
+and with this host's `defrag=madvise` a request the kernel cannot serve at once
+stalls in memory compaction. Measured 2026-12-05 in CPU containers on this host,
+three rounds per setting in alternating order, repo fixtures and synthetic input
+only; seconds per run, median, with the one round in which the hint stalled
+shown apart:
+
+| CPU-side work | hint on (default) | hint off |
+|---|---|---|
+| sperm instance splitting, 120 synthetic 1084x2048 masks | 11.9 (11.2-15.0) | 4.38 |
+| microtubule instancer, the `mt_v16` fixture map tiled to 3072² | 1.36, stalled round 19.0 | 1.61 |
+| neurite/soma classical, synthetic 3072² | 12.4, stalled round 32.7 | 13.2 |
+| mask-to-polygons (hrnet, cbam, unet ...), synthetic 2048² | 2.24 | 2.42 |
+
+The hint costs most when the host's memory is fragmented and helps a little
+when it is not, so turning it off would trade the stalls for a steady 6-18 %
+on the microtubule, neurite and polygon paths. It was not changed: the bar was
+that no model gets more than 10 % slower, and the microtubule instancer does.
+Production does stall (the `ml` container has spent 685 s stalled on memory
+pressure since it started on 2026-12-04, read on 2026-12-05). The other lever
+is the host's `transparent_hugepage/defrag`: per the kernel's `transhuge.rst`,
+`defer` compacts in the background even for `madvise`d memory, where
+`madvise` and `defer+madvise` stall the allocating thread. That setting is
+host-wide and outside this repository.
 
 ---
 
