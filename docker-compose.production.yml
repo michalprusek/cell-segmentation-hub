@@ -54,7 +54,9 @@ services:
       # root disk, so every upload was copied in full across disks (EXDEV).
       # Same value as the code default (config/videoUploadTmpDir.ts); set here
       # because ~/.claude/spheroseg-prod-activity.sh reads this variable to
-      # find uploads still streaming in.
+      # find uploads still streaming in. It is inside the tree nginx serves as
+      # /uploads/, so nginx.production.conf refuses /uploads/videos/_staging/;
+      # change both together (uploadStagingNotServed.test.ts reads both).
       - VIDEO_UPLOAD_TMP_DIR=/app/uploads/videos/_staging
       - ENABLE_TRACING=false
       # V8 old-space ceiling. NOT the same limit as `deploy.resources.limits.

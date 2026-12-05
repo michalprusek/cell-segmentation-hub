@@ -83,8 +83,15 @@ Canvas ABI: host Node 22 vs container 20.
 ```bash
 docker run --rm --user root --entrypoint /bin/sh \
   -v $PWD/backend:/app -v /app/node_modules -w /app \
+  -v $PWD:/repo:ro -e REPO_ROOT=/repo \
   cell-segmentation-hub-backend -c "npx vitest run <path>"
 ```
+
+`-v $PWD:/repo:ro -e REPO_ROOT=/repo` is for the one test that reads files
+outside `backend/`: `config/__tests__/uploadStagingNotServed.test.ts` checks
+`docker-compose.production.yml` and `docker/nginx/nginx.production.conf`.
+Without it that test fails and says so; CI needs nothing, it runs from a full
+checkout.
 
 `--user root` is needed to read `.env`; `-v /app/node_modules` keeps the image's
 modules instead of the host's. Bind-mounting the whole `backend` dir is what

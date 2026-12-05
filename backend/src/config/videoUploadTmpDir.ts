@@ -16,7 +16,16 @@ import * as path from 'path';
  *  landing on a root disk with less free space (89 GB on 2026-12-05) than the
  *  100 GB the video multer accepts. `videos/_staging` is swept by the storage
  *  GC like `feedback/_staging`, so a file a crash orphans does not stay.
- *  `VIDEO_UPLOAD_TMP_DIR` still overrides it. */
+ *  `VIDEO_UPLOAD_TMP_DIR` still overrides it.
+ *
+ *  PRIVATE, and that is nginx's job: nginx serves UPLOAD_DIR as `/uploads/`,
+ *  so `location ^~ /uploads/videos/_staging/` refuses this dir (without it a
+ *  file was downloadable by name while it streamed in). It cannot move out of
+ *  the served tree instead: the backend's bind mount IS `backend/uploads/blue`,
+ *  so a sibling dir would be a second mount, and rename(2) across two mounts
+ *  is EXDEV even on one filesystem (measured in the backend image), i.e. the
+ *  full copy again. `config/__tests__/uploadStagingNotServed.test.ts` checks
+ *  this dir against the real nginx and compose files. */
 export const VIDEO_UPLOAD_TMP_DIR =
   process.env.VIDEO_UPLOAD_TMP_DIR ??
   path.join(process.env.UPLOAD_DIR || os.tmpdir(), 'videos', '_staging');
