@@ -37,6 +37,7 @@ import { startStorageGc, stopStorageGc } from './services/maintenance/storageGc'
 import { WebSocketService } from './services/websocketService';
 import { initializeStorageDirectories } from './utils/initializeStorage';
 import { initializeRedis, closeRedis, redisHealthCheck } from './config/redis';
+import { applyHttpServerTimeouts } from './config/httpServerTimeouts';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
 // BigInt (PostgreSQL BIGINT) to support files > 2 GB (ND2 stacks).
@@ -375,17 +376,12 @@ const startServer = async (): Promise<void> => {
       // Don't exit - health checks can fail gracefully
     }
 
-    // Create HTTP server
+    // Create HTTP server. Its timeouts (4 h request, 70 s headers, 65 s
+    // keep-alive) and the rule that ties keep-alive to nginx's upstream
+    // keepalive_timeout live in config/httpServerTimeouts.ts. They must be set
+    // before listen().
     const server = createServer(app);
-
-    // Node's default requestTimeout (300s) aborts the ENTIRE request — including
-    // a slow body — after 5 minutes, which killed large uploads (a folder of
-    // .nd2 wells or a multi-GB video) with a bare "Request aborted"/408 even
-    // though nginx allows up to 4h. Raise the ceiling to match the nginx
-    // video/essays upload timeout so long uploads can finish; keep headersTimeout
-    // short so slowloris on the header phase is still bounded.
-    server.requestTimeout = 4 * 60 * 60 * 1000; // 4h — matches nginx upload cap
-    server.headersTimeout = 70 * 1000;
+    applyHttpServerTimeouts(server);
 
     // Initialize WebSocket service
     const websocketService = WebSocketService.getInstance(server, prisma);
