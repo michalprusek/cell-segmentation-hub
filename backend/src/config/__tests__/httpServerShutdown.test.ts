@@ -13,8 +13,19 @@
  * sockets are real. Nothing here asserts on wall-clock time: each case
  * checks which path closed the server and that the socket is still open
  * right before the timer that is supposed to close it.
+ *
+ * A response that has ENDED is not yet DELIVERED: `res.end(16 MB)` to a
+ * client that is not reading leaves about 14 MB queued in the server's
+ * socket. Node's `closeIdleConnections` counts such a connection as idle
+ * (`res.finished`), and destroying it drops the queue; the cases with a
+ * paused client hold `protectUnflushedResponses` to that.
  */
-import { createServer, type Server, type IncomingMessage } from 'http';
+import {
+  createServer,
+  type Server,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'http';
 import { connect, type AddressInfo, type Socket } from 'net';
 import { once } from 'events';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -22,6 +33,7 @@ import {
   HTTP_SHUTDOWN,
   applyHttpServerTimeouts,
   closeHttpServer,
+  protectUnflushedResponses,
 } from '../httpServerTimeouts';
 
 // Captured before any test installs fake timers.
@@ -89,26 +101,118 @@ async function connectClient(server: Server): Promise<RawClient> {
   };
 }
 
-/** A server whose handler waits until the test lets it answer. */
+/** A client that does not read: what it is sent stays in the kernel's
+ *  buffers and in the server socket's queue until `resume()`. Counts the
+ *  body bytes instead of keeping them. */
+interface PausedClient {
+  bodyBytes: () => number;
+  isClosed: () => boolean;
+  closed: Promise<void>;
+  resume: () => void;
+  destroy: () => void;
+  /** Resolves once `n` body bytes have arrived or the socket has closed. */
+  bodyOrClose: (n: number) => Promise<void>;
+}
+
+async function connectPausedClient(
+  server: Server,
+  request: string
+): Promise<PausedClient> {
+  const { port } = server.address() as AddressInfo;
+  const socket: Socket = connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  // Paused before a 'data' listener exists, so adding one does not resume it.
+  socket.pause();
+  clients.push(socket);
+  let head = Buffer.alloc(0);
+  let inBody = false;
+  let body = 0;
+  let closed = false;
+  const waiters: Array<() => void> = [];
+  const wake = (): void => waiters.splice(0).forEach(w => w());
+  socket.on('data', (chunk: Buffer) => {
+    if (inBody) {
+      body += chunk.length;
+    } else {
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf('\r\n\r\n');
+      if (end >= 0) {
+        inBody = true;
+        body += head.length - (end + 4);
+      }
+    }
+    wake();
+  });
+  socket.on('error', () => undefined);
+  const closedPromise = new Promise<void>(resolve =>
+    socket.once('close', () => {
+      closed = true;
+      wake();
+      resolve();
+    })
+  );
+  socket.write(request);
+  return {
+    bodyBytes: () => body,
+    isClosed: () => closed,
+    closed: closedPromise,
+    resume: () => void socket.resume(),
+    destroy: () => void socket.destroy(),
+    bodyOrClose: async n => {
+      while (body < n && !closed) {
+        await new Promise<void>(resolve => waiters.push(resolve));
+      }
+    },
+  };
+}
+
+/** A server whose handler waits until the test lets it answer, except for
+ *  `GET /quick`, answered at once. */
 async function startServer(): Promise<{
   server: Server;
   arrived: Promise<IncomingMessage>;
-  answer: (body: string) => void;
+  answer: (body: string | Buffer) => void;
+  /** The pending request's response, once it has arrived. */
+  response: () => ServerResponse;
+  /** The server's side of every connection, in the order they connected. */
+  serverSockets: Socket[];
+  /** The sockets `protectUnflushedResponses` is watching. */
+  tracked: ReadonlySet<Socket>;
 }> {
   let onArrive!: (req: IncomingMessage) => void;
   const arrived = new Promise<IncomingMessage>(r => (onArrive = r));
-  let answer!: (body: string) => void;
+  let pending: ServerResponse | undefined;
   const server = createServer((req, res) => {
-    answer = body => res.end(body);
+    if (req.url === '/quick') {
+      res.end('quick');
+      return;
+    }
+    pending = res;
     onArrive(req);
   });
-  // The production timeouts: Node by itself would keep an idle socket 66 s.
+  // The production set-up: Node by itself would keep an idle socket 66 s,
+  // and close a connection whose response is still being sent.
   applyHttpServerTimeouts(server);
+  const tracked = protectUnflushedResponses(server);
+  const serverSockets: Socket[] = [];
+  server.on('connection', (socket: Socket) => serverSockets.push(socket));
   servers.push(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { server, arrived, answer: body => answer(body) };
+  return {
+    server,
+    arrived,
+    answer: body => {
+      pending!.setHeader('Content-Length', Buffer.byteLength(body));
+      pending!.end(body);
+    },
+    response: () => pending!,
+    serverSockets,
+    tracked,
+  };
 }
+
+const MB16 = 16 * 1024 * 1024;
 
 const servers: Server[] = [];
 const clients: Socket[] = [];
@@ -210,5 +314,178 @@ describe('closeHttpServer', () => {
     await vi.advanceTimersByTimeAsync(0);
     await expect(within3s(outcome)).resolves.toBe('forced');
     await client.closed;
+  });
+
+  it('closes a connection that goes idle on the next poll while another request is still unanswered', async () => {
+    const { server, arrived, serverSockets } = await startServer();
+    const busy = await connectClient(server);
+    busy.write('GET /never-answered HTTP/1.1\r\nHost: t\r\n\r\n');
+    await arrived;
+    const idle = await connectClient(server);
+
+    fakeTheHelpersTimers();
+    const deadline = Date.now() + 7_000;
+    const outcome = closeHttpServer(server, deadline);
+    // A request on a kept-alive connection after the close began, as nginx
+    // sends one: answered, and the connection goes idle.
+    idle.write('GET /quick HTTP/1.1\r\nHost: t\r\n\r\n');
+    await idle.until(/quick$/);
+    expect(serverSockets[1].destroyed).toBe(false);
+
+    // Only an ENDED response holds the poll back, not one still pending.
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs);
+    expect(serverSockets[1].destroyed).toBe(true);
+    expect(serverSockets[0].destroyed).toBe(false);
+    await idle.closed;
+
+    await vi.advanceTimersByTimeAsync(deadline - Date.now());
+    await expect(within3s(outcome)).resolves.toBe('forced');
+    await busy.closed;
+  });
+
+  it('delivers all 16 MB of a response that ended but had not flushed, when its client reads before the deadline', async () => {
+    const { server, arrived, answer, response, serverSockets } =
+      await startServer();
+    const client = await connectPausedClient(
+      server,
+      'GET /export.zip HTTP/1.1\r\nHost: t\r\n\r\n'
+    );
+    await arrived;
+
+    fakeTheHelpersTimers();
+    const outcome = closeHttpServer(server, Date.now() + 7_000);
+    answer(Buffer.alloc(MB16, 7));
+    // The window: end() has been called, most of the body is still queued.
+    expect(response().writableEnded).toBe(true);
+    expect(response().writableFinished).toBe(false);
+
+    // Two seconds of polls while the client is not reading.
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs * 8);
+    expect(serverSockets[0].destroyed).toBe(false);
+
+    client.resume();
+    await within3s(client.bodyOrClose(MB16));
+    expect(client.bodyBytes()).toBe(MB16);
+    expect(serverSockets[0].destroyed).toBe(false);
+
+    // Flushed now: the next poll closes it like any idle connection.
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs);
+    await expect(within3s(outcome)).resolves.toBe('drained');
+    await client.closed;
+  });
+
+  it("delivers it too when the close starts after end(): Node's own close() sweeps first, as socket.io's io.close() does at the signal", async () => {
+    const { server, arrived, answer } = await startServer();
+    const client = await connectPausedClient(
+      server,
+      'GET /export.zip HTTP/1.1\r\nHost: t\r\n\r\n'
+    );
+    await arrived;
+    answer(Buffer.alloc(MB16, 7));
+
+    fakeTheHelpersTimers();
+    // websocketService.shutdown() -> io.close() -> server.close(), which
+    // calls closeIdleConnections() before closeHttpServer runs at all.
+    server.close();
+    const outcome = closeHttpServer(server, Date.now() + 7_000);
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs * 4);
+
+    client.resume();
+    await within3s(client.bodyOrClose(MB16));
+    expect(client.bodyBytes()).toBe(MB16);
+
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs);
+    await expect(within3s(outcome)).resolves.toBe('drained');
+  });
+
+  it('closes an idle keep-alive connection on the first poll after the unflushed response next to it is gone', async () => {
+    const { server, arrived, answer, serverSockets } = await startServer();
+    const download = await connectPausedClient(
+      server,
+      'GET /export.zip HTTP/1.1\r\nHost: t\r\n\r\n'
+    );
+    await arrived;
+    answer(Buffer.alloc(MB16, 7));
+    const idle = await connectClient(server);
+    idle.write('GET /quick HTTP/1.1\r\nHost: t\r\n\r\n');
+    await idle.until(/quick$/);
+
+    fakeTheHelpersTimers();
+    const outcome = closeHttpServer(server, Date.now() + 7_000);
+    // closeIdleConnections is all-or-nothing, so the idle connection waits
+    // while the download is unflushed (at most until the deadline).
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs * 4);
+    expect(serverSockets[1].destroyed).toBe(false);
+
+    // The downloading client goes away with the body still queued (the
+    // server side sees a reset; events.once would reject on that 'error').
+    const downloadServerSide = new Promise(resolve =>
+      serverSockets[0].once('close', resolve)
+    );
+    download.destroy();
+    await within3s(downloadServerSide);
+
+    await vi.advanceTimersByTimeAsync(HTTP_SHUTDOWN.idlePollMs);
+    await expect(within3s(outcome)).resolves.toBe('drained');
+    await idle.closed;
+  });
+
+  it('destroys an ended response whose client never reads at the deadline, and not before', async () => {
+    const { server, arrived, answer, serverSockets } = await startServer();
+    await connectPausedClient(
+      server,
+      'GET /export.zip HTTP/1.1\r\nHost: t\r\n\r\n'
+    );
+    await arrived;
+
+    fakeTheHelpersTimers();
+    const deadline = Date.now() + 7_000;
+    const outcome = closeHttpServer(server, deadline);
+    answer(Buffer.alloc(MB16, 7));
+
+    await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+    // A paused client sees no close, so look at the server's side.
+    expect(serverSockets[0].destroyed).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(within3s(outcome)).resolves.toBe('forced');
+    expect(serverSockets[0].destroyed).toBe(true);
+  });
+});
+
+describe('protectUnflushedResponses', () => {
+  it('lets closeIdleConnections close a connection whose ended response is already in the kernel, and its client still gets all of it', async () => {
+    const { server, arrived, answer, response, serverSockets } =
+      await startServer();
+    const client = await connectClient(server);
+    client.write('GET /small HTTP/1.1\r\nHost: t\r\n\r\n');
+    await arrived;
+
+    answer('done');
+    // A small write is taken by the kernel at once; 'finish' (which detaches
+    // the response) is still a tick away, so the response is attached,
+    // ended, and flushed: the guard must not hold it back.
+    expect(response().writableEnded).toBe(true);
+    expect(response().writableFinished).toBe(true);
+    server.closeIdleConnections();
+    expect(serverSockets[0].destroyed).toBe(true);
+
+    await expect(client.until(/done$/)).resolves.toMatch(/^HTTP\/1\.1 200 OK/);
+    await client.closed;
+  });
+
+  it('forgets a connection once it has closed', async () => {
+    const { server, serverSockets, tracked } = await startServer();
+    const client = await connectClient(server);
+    client.write('GET /quick HTTP/1.1\r\nHost: t\r\n\r\n');
+    await client.until(/quick$/);
+    expect([...tracked]).toEqual([serverSockets[0]]);
+
+    const serverSide = new Promise(resolve =>
+      serverSockets[0].once('close', resolve)
+    );
+    client.write('GET /quick HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n');
+    await serverSide;
+    expect(tracked.size).toBe(0);
   });
 });

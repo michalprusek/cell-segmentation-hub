@@ -1,4 +1,5 @@
-import type { Server } from 'http';
+import type { Server, ServerResponse } from 'http';
+import type { Socket } from 'net';
 
 /**
  * The timeouts of the backend's one HTTP server. `startServer` (server.ts)
@@ -64,6 +65,69 @@ export function applyHttpServerTimeouts(server: Server): void {
   server.keepAliveTimeout = HTTP_SERVER_TIMEOUTS.keepAliveTimeout;
 }
 
+/** A server-side socket as Node's http server keeps it: `_httpMessage` is
+ *  the response being written on it (`ServerResponse.assignSocket`), set back
+ *  to null on that response's 'finish' (`resOnFinish` -> `detachSocket`).
+ *  Undocumented, but it is the field `closeIdleConnections` itself reads. */
+type HttpServerSocket = Socket & { _httpMessage?: ServerResponse | null };
+
+/**
+ * Makes `server.closeIdleConnections()` close nothing while any response on
+ * the server has ended but is not yet flushed. `startServer` (server.ts)
+ * applies it before `listen`: sockets are tracked from 'connection', so one
+ * accepted earlier would be invisible to the check.
+ *
+ * Node 22's closeIdleConnections (lib/_http_server.js) destroys every
+ * connection whose request has been read in full, with no next one begun
+ * (measured: one that has sent nothing or half its headers is kept), unless
+ * `socket._httpMessage` is a response with `finished === false`. `finished`
+ * turns true inside `res.end()`, before the data has left the process; the
+ * response is detached only on 'finish', when its last write has been
+ * handed to the kernel. In between, a client that reads slowly or not at
+ * all still has megabytes queued in the server's socket, and destroy()
+ * drops them. Measured 2026-12-05 on the backend image (Node 22.23.5): a
+ * 16 MB `res.end` to a client that began reading 1.5 s later arrived as
+ * 2 613 950 of 16 777 216 bytes when the close ran in that window, through
+ * `closeHttpServer`'s poll or a bare `server.close()` alike; with this
+ * guard all of it arrived. `stoppable` 1.1.0 (ends a socket on its
+ * response's 'finish') and `http-terminator` 3.2.0 (a socket with an
+ * `_httpMessage` is busy) both wait for the flush; Node's method does not.
+ *
+ * The method is replaced on the instance because three callers reach it:
+ * `closeHttpServer`'s poll, and `server.close()`, which calls
+ * `this.closeIdleConnections()` first (`httpServerPreClose`), both from
+ * `closeHttpServer` and from socket.io's `io.close()` at the signal.
+ * `writableEnded` is the public name of `finished`; `writableFinished` is
+ * `finished` with nothing left in the response or the socket
+ * (`outputSize === 0`, `socket.writableLength === 0`).
+ *
+ * All or nothing, because Node's method is: while one response is
+ * flushing, idle connections stay open too, until it has flushed (the next
+ * poll closes them) or until `closeHttpServer`'s deadline.
+ *
+ * Returns the live set of tracked sockets, read-only, so a test can prove a
+ * closed connection leaves it (otherwise it would hold every socket the
+ * server ever accepted).
+ */
+export function protectUnflushedResponses(server: Server): ReadonlySet<Socket> {
+  const sockets = new Set<HttpServerSocket>();
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  const closeIdleConnections = server.closeIdleConnections;
+  server.closeIdleConnections = (): void => {
+    for (const socket of sockets) {
+      const res = socket._httpMessage;
+      if (res?.writableEnded && !res.writableFinished) {
+        return;
+      }
+    }
+    closeIdleConnections.call(server);
+  };
+  return sockets;
+}
+
 /**
  * Closing the server on SIGTERM (`gracefulShutdown`, server.ts).
  *
@@ -78,13 +142,16 @@ export function applyHttpServerTimeouts(server: Server): void {
  *
  * `closeHttpServer` does what `stoppable` and `http-terminator` do, with
  * Node's own connection tracking: it closes each connection as soon as its
- * last response has ended (`closeIdleConnections`, polled every
- * `idlePollMs`; it never touches a connection whose response is still
- * pending), destroys whatever is left at a deadline counted from the SIGNAL
- * (`closeAllConnections`), and stops waiting `abandonAfterForceMs` later for
- * the one kind of socket that call cannot reach: an upgraded one (a
- * WebSocket whose peer never answers socket.io's close frame keeps its TCP
- * connection up to ws's 30 s close timeout).
+ * last response has been flushed (`closeIdleConnections`, polled every
+ * `idlePollMs`: Node skips a connection whose response has not ended, and
+ * `protectUnflushedResponses` skips the whole poll while any response has
+ * ended but not flushed), destroys whatever is left at a deadline counted
+ * from the SIGNAL (`closeAllConnections`, which cuts a response still being
+ * sent), and stops waiting `abandonAfterForceMs` later for the one kind of
+ * socket that call cannot reach: an upgraded one (a WebSocket whose peer
+ * never answers socket.io's close frame keeps its TCP connection up to ws's
+ * 30 s close timeout). It relies on `protectUnflushedResponses` having been
+ * applied to the server before `listen`.
  *
  * Budget, measured 2026-12-05 over 30 `docker stop`s of the backend image
  * against a real Postgres and Redis: the WebSocket shutdown takes its fixed
@@ -98,7 +165,7 @@ export function applyHttpServerTimeouts(server: Server): void {
  * the compose file's `stop_grace_period` (none: Docker's 10 s).
  */
 export const HTTP_SHUTDOWN = {
-  /** How often connections whose response has ended are closed. */
+  /** How often connections whose response has been flushed are closed. */
   idlePollMs: 250,
   /** From the signal: connections still open are destroyed. Leaves time
    *  for the request in flight at SIGTERM (an upload chunk, an export

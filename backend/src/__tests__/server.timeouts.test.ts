@@ -1,8 +1,9 @@
 /**
- * WIRING: `startServer` (server.ts) must apply HTTP_SERVER_TIMEOUTS to the
- * server it creates, and before `listen`. The values themselves are tested in
- * config/__tests__/httpServerTimeouts.test.ts; this file proves they reach the
- * one server production runs. A helper that is right while nothing calls it
+ * WIRING: `startServer` (server.ts) must apply HTTP_SERVER_TIMEOUTS and
+ * `protectUnflushedResponses` to the server it creates, and before `listen`
+ * (the guard tracks sockets from 'connection'). Both are tested in
+ * config/__tests__/; this file proves they reach the one server production
+ * runs. A helper that is right while nothing calls it
  * is exactly how the keep-alive 502s would come back.
  *
  * The same goes for the shutdown: `gracefulShutdown` must close that server
@@ -23,6 +24,8 @@ const { listenCalls, createdServers, order, wsShutdown } = vi.hoisted(() => ({
     keepAliveTimeout: number;
     headersTimeout: number;
     requestTimeout: number;
+    /** `protectUnflushedResponses` replaced Node's closeIdleConnections. */
+    closeIdleGuarded: boolean;
   }>,
   createdServers: [] as unknown[],
   /** The shutdown steps, in the order they ran. */
@@ -40,6 +43,9 @@ vi.mock('http', async importOriginal => {
         keepAliveTimeout: server.keepAliveTimeout,
         headersTimeout: server.headersTimeout,
         requestTimeout: server.requestTimeout,
+        closeIdleGuarded:
+          server.closeIdleConnections !==
+          actual.Server.prototype.closeIdleConnections,
       });
       return server;
     }) as typeof server.listen;
@@ -183,7 +189,7 @@ async function started(): Promise<void> {
 }
 
 describe('server.ts startServer', () => {
-  it('applies the keep-alive, header and request timeouts before listen()', async () => {
+  it('applies the keep-alive, header and request timeouts and the unflushed-response guard before listen()', async () => {
     await started();
 
     expect(exit).not.toHaveBeenCalled();
@@ -191,6 +197,7 @@ describe('server.ts startServer', () => {
       keepAliveTimeout: 65_000,
       headersTimeout: 70_000,
       requestTimeout: 4 * 60 * 60 * 1000,
+      closeIdleGuarded: true,
     });
   });
 });

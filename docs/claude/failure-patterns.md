@@ -177,6 +177,11 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     and then for its kept-alive socket, 66 s, so Docker SIGKILLed the
     backend at 10 s (exit 137, Redis and Prisma never closed);
     `gracefulShutdown` now closes through `closeHttpServer` (same file).
+    Its idle sweep is Node's `closeIdleConnections`, which treats a response
+    as done at `res.end()`, not when it is flushed: polled during shutdown
+    it cut a 16 MB response to a slow client at 2.6 MB, and `server.close()`
+    calls it too. `protectUnflushedResponses` (applied before `listen`)
+    makes it close nothing while any response is still being sent.
     Do **not** add
     `proxy_next_upstream non_idempotent`: nginx cannot tell a reset before
     the request was read from one after the handler ran, so it would re-send

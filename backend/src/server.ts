@@ -41,6 +41,7 @@ import {
   HTTP_SHUTDOWN,
   applyHttpServerTimeouts,
   closeHttpServer,
+  protectUnflushedResponses,
 } from './config/httpServerTimeouts';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
@@ -383,9 +384,11 @@ const startServer = async (): Promise<void> => {
     // Create HTTP server. Its timeouts (4 h request, 70 s headers, 65 s
     // keep-alive) and the rule that ties keep-alive to nginx's upstream
     // keepalive_timeout live in config/httpServerTimeouts.ts. They must be set
-    // before listen().
+    // before listen(), and so must the guard that keeps the shutdown from
+    // cutting a response that has ended but is still being sent.
     const server = createServer(app);
     applyHttpServerTimeouts(server);
+    protectUnflushedResponses(server);
 
     // Initialize WebSocket service
     const websocketService = WebSocketService.getInstance(server, prisma);

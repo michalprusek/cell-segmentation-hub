@@ -300,8 +300,11 @@ double delivery. Full event list: [WebSocket events](../api/websocket.md).
   then for its kept-alive socket, past Docker's SIGKILL 10 s later.
   `gracefulShutdown` (server.ts) closes the server through `closeHttpServer`
   (same file as the timeouts): each connection as soon as its response has
-  ended, the rest 7 s after the signal, then Redis and Prisma, inside the
-  10 s grace.
+  been flushed, the rest 7 s after the signal, then Redis and Prisma, inside
+  the 10 s grace. Flushed, not just ended: Node's `closeIdleConnections`
+  (which `server.close()` also calls) would cut a response whose `res.end()`
+  has run while a slow client is still reading it, so
+  `protectUnflushedResponses` holds it back until the data is in the kernel.
 
 ## Related
 
