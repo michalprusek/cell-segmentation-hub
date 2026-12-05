@@ -43,11 +43,15 @@ The system implements automatic performance monitoring with the following thresh
 
 ### Rendering Time Limits
 
-| Level       | Render Time    | System Response     |
-| ----------- | -------------- | ------------------- |
-| **Normal**  | < 5 seconds    | Normal operation    |
-| **Warning** | 5 - 30 seconds | Slow render warning |
-| **Error**   | > 30 seconds   | Timeout error       |
+Render time is the render's own work: time spent waiting for an event-loop
+turn or a PNG encode slot behind other renders is not counted. Neither level
+fails a render; the check runs after the file is written.
+
+| Level          | Render Time    | System Response                     |
+| -------------- | -------------- | ----------------------------------- |
+| **Normal**     | < 5 seconds    | Normal operation                    |
+| **Warning**    | 5 - 30 seconds | Slow render warning                 |
+| **Over limit** | > 30 seconds   | Warning; the file is kept (SUCCESS) |
 
 ### Metrics Calculation Limits
 

@@ -135,16 +135,21 @@ export function resolvePolygonColor(
 export const PNG_ENCODE_CONCURRENCY = 2;
 const pngEncodeGate = new Semaphore(PNG_ENCODE_CONCURRENCY);
 
-export function encodePngOffLoop(canvas: Canvas): Promise<Buffer> {
-  return pngEncodeGate.run(
-    () =>
-      new Promise<Buffer>((resolve, reject) => {
-        canvas.toBuffer(
-          (error, buffer) => (error ? reject(error) : resolve(buffer)),
-          'image/png'
-        );
-      })
-  );
+/** `onSlot` runs when this encode gets one of the PNG_ENCODE_CONCURRENCY
+ *  slots, i.e. when the waiting behind other renders' encodes ends. */
+export function encodePngOffLoop(
+  canvas: Canvas,
+  onSlot?: () => void
+): Promise<Buffer> {
+  return pngEncodeGate.run(() => {
+    onSlot?.();
+    return new Promise<Buffer>((resolve, reject) => {
+      canvas.toBuffer(
+        (error, buffer) => (error ? reject(error) : resolve(buffer)),
+        'image/png'
+      );
+    });
+  });
 }
 
 /**
@@ -201,8 +206,20 @@ export class VisualizationGenerator {
   // Performance thresholds
   private readonly WARN_POLYGON_COUNT = 1000;
   private readonly ERROR_POLYGON_COUNT = 5000;
+  /**
+   * Render-time thresholds, on the render's OWN work only: the time it
+   * spends waiting for a loop turn (other renders' decodes and drawing, every
+   * request in between) or for an encode slot (other exports' encodes) is
+   * subtracted, so one user's export cannot push another's over the limit.
+   * Both only log. The check runs after the file is written and stops
+   * nothing, and an ERROR here made exportService report the image as
+   * "absent from the export archive" while its complete PNG was zipped
+   * anyway. Measured 2026-12-05 with elapsed time instead: 28 concurrent
+   * 4104x2174 renders (about 3.5 exports) returned 6 ERRORs, each with its
+   * full PNG on disk.
+   */
   private readonly WARN_RENDER_TIME_MS = 5000;
-  private readonly ERROR_RENDER_TIME_MS = 30000;
+  private readonly RENDER_TIME_LIMIT_MS = 30000;
 
   constructor() {
     // Using standard font rendering for better clarity and consistency
@@ -220,6 +237,13 @@ export class VisualizationGenerator {
   ): Promise<VisualizationResult> {
     const mergedOptions = { ...this.defaultOptions, ...options };
     const startTime = Date.now();
+    // Time spent waiting behind other work, excluded from the render time.
+    let waitedMs = 0;
+    const waitForTurn = async (): Promise<void> => {
+      const queuedAt = Date.now();
+      await nextTurn();
+      waitedMs += Date.now() - queuedAt;
+    };
     const metrics: PerformanceMetrics = {
       totalPolygons: polygons.length,
       renderTime: 0,
@@ -282,14 +306,14 @@ export class VisualizationGenerator {
       }
 
       // Load the image (decoded synchronously, on the event loop)
-      await nextTurn();
+      await waitForTurn();
       const image = await loadImage(imageToLoad);
       const canvas = createCanvas(image.width, image.height);
       const ctx = canvas.getContext('2d');
 
       // Draw the original image
       ctx.drawImage(image, 0, 0);
-      await nextTurn();
+      await waitForTurn();
 
       // Reset any transformations before drawing polygons
       ctx.resetTransform();
@@ -301,7 +325,7 @@ export class VisualizationGenerator {
       let drawnSinceYield = 0;
       for (const polygon of polygons) {
         if (++drawnSinceYield > POLYGONS_PER_YIELD) {
-          await nextTurn();
+          await waitForTurn();
           drawnSinceYield = 1;
         }
         if (polygon.geometry === 'polyline') {
@@ -362,7 +386,10 @@ export class VisualizationGenerator {
       }
 
       // Save the canvas to file
-      const buffer = await encodePngOffLoop(canvas);
+      const encodeQueuedAt = Date.now();
+      const buffer = await encodePngOffLoop(canvas, () => {
+        waitedMs += Date.now() - encodeQueuedAt;
+      });
       await writeFile(outputPath, buffer);
 
       // Clean up temp PNG file if it was created for TIFF conversion
@@ -381,30 +408,28 @@ export class VisualizationGenerator {
         }
       }
 
-      // Calculate final metrics
-      metrics.renderTime = Date.now() - startTime;
+      // Calculate final metrics: the render's own work (see
+      // RENDER_TIME_LIMIT_MS)
+      metrics.renderTime = Date.now() - startTime - waitedMs;
       metrics.cacheHitRate = 0; // No longer using cache since we're using native font rendering
 
-      // Check render time thresholds
-      if (metrics.renderTime > this.ERROR_RENDER_TIME_MS) {
-        logger.error(
-          `Render time (${metrics.renderTime}ms) exceeds error threshold (${this.ERROR_RENDER_TIME_MS}ms)`,
-          new Error('Render timeout'),
+      // Check render time thresholds. The file is complete and written, so
+      // either one is a performance signal, never a failed render.
+      if (metrics.renderTime > this.RENDER_TIME_LIMIT_MS) {
+        logger.warn(
+          `Render of ${outputPath} took ${metrics.renderTime}ms of its own work for ${polygons.length} polygons, over the ${this.RENDER_TIME_LIMIT_MS}ms limit (plus ${waitedMs}ms waiting for loop turns and an encode slot); the file is complete and kept`,
           'VisualizationGenerator'
-        );
-        throw new Error(
-          `Render timeout: renderTime ${metrics.renderTime}ms exceeds threshold ${this.ERROR_RENDER_TIME_MS}ms`
         );
       } else if (metrics.renderTime > this.WARN_RENDER_TIME_MS) {
         logger.warn(
-          `Slow render detected: ${metrics.renderTime}ms for ${polygons.length} polygons`,
+          `Slow render of ${outputPath}: ${metrics.renderTime}ms of its own work for ${polygons.length} polygons (plus ${waitedMs}ms waiting)`,
           'VisualizationGenerator'
         );
       }
 
       // Log performance metrics
       logger.info(
-        `Visualization generated: ${outputPath} | Metrics: ${polygons.length} polygons in ${metrics.renderTime}ms`,
+        `Visualization generated: ${outputPath} | Metrics: ${polygons.length} polygons in ${metrics.renderTime}ms (plus ${waitedMs}ms waiting)`,
         'VisualizationGenerator'
       );
 

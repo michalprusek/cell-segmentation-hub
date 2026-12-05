@@ -9,6 +9,10 @@
  * `canvas` is faked so each encode is released by hand; nothing here measures
  * time. Byte identity with the synchronous encoder is proven on a REAL canvas
  * in visualizationGenerator.pngIdentity.test.ts.
+ *
+ * The render-time limit is tested here too, with only `Date` faked: a jump
+ * of the clock stands for 31 s of the render's own work (its decode, its
+ * encode) or of waiting behind other renders (a loop turn, an encode slot).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -76,6 +80,7 @@ vi.mock('../../../utils/logger', () => ({
 }));
 
 import { loadImage } from 'canvas';
+import { logger } from '../../../utils/logger';
 import {
   VisualizationGenerator,
   VisualizationResult,
@@ -241,5 +246,90 @@ describe('VisualizationGenerator PNG encode', () => {
       expect(drawn).toBeLessThanOrEqual(POLYGONS_PER_YIELD);
       expect(decoded > 0 && drawn > 0).toBe(false);
     }
+  });
+});
+
+describe('VisualizationGenerator render-time limit', () => {
+  let gen: VisualizationGenerator;
+  const OVER_LIMIT_MS = 31_000;
+
+  /** Warnings about one output file's render time. */
+  const timeWarnings = (outputPath: string): string[] =>
+    vi
+      .mocked(logger.warn)
+      .mock.calls.map(c => String(c[0]))
+      .filter(m => m.includes(outputPath) && /render/i.test(m));
+
+  beforeEach(() => {
+    canvases = [];
+    mockWriteFile.mockClear();
+    vi.mocked(logger.warn).mockClear();
+    vi.mocked(logger.error).mockClear();
+    vi.mocked(loadImage).mockClear();
+    gen = new VisualizationGenerator();
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await releaseAll();
+  });
+
+  it('keeps a render whose own work passed the limit after its file was written: SUCCESS and a warning', async () => {
+    const done = gen.generateVisualization('/img/a.png', [triangle(0)], '/out/slow.png');
+    await settle();
+    // The encode is this render's own work, running on the pool.
+    vi.setSystemTime(Date.now() + OVER_LIMIT_MS);
+    canvases[0]!.pending.shift()!(null, Buffer.from('PNG'));
+
+    // exportService reports an ERROR as "absent from the export archive"
+    // while the written PNG is zipped all the same.
+    await expect(done).resolves.toBe(VisualizationResult.SUCCESS);
+    expect(mockWriteFile).toHaveBeenCalledWith('/out/slow.png', Buffer.from('PNG'));
+    expect(logger.error).not.toHaveBeenCalled();
+    const warnings = timeWarnings('/out/slow.png');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/limit/);
+  });
+
+  it('does not count the time a render waits for an encode slot', async () => {
+    const renders = [0, 1, 2].map(i =>
+      gen.generateVisualization('/img/a.png', [triangle(i)], `/out/${i}.png`)
+    );
+    await settle();
+    const encoding = () => canvases.filter(c => c.toBuffer.mock.calls.length > 0);
+    expect(encoding()).toHaveLength(PNG_ENCODE_CONCURRENCY); // render 2 waits
+
+    // Renders 0 and 1 encode for 31 s; render 2 spends them in the queue.
+    vi.setSystemTime(Date.now() + OVER_LIMIT_MS);
+    await releaseAll();
+
+    await expect(Promise.all(renders)).resolves.toEqual(
+      Array(3).fill(VisualizationResult.SUCCESS)
+    );
+    // Control: the same 31 s IS counted where it was the render's own work.
+    expect(timeWarnings('/out/0.png')).toHaveLength(1);
+    expect(timeWarnings('/out/1.png')).toHaveLength(1);
+    expect(timeWarnings('/out/2.png')).toEqual([]);
+  });
+
+  it("does not count the time a render waits for its loop turn behind another render's decode", async () => {
+    // Render A's decode (synchronous, its own work) takes 31 s; render B,
+    // started in the same tick, waits for its turn meanwhile.
+    vi.mocked(loadImage).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + OVER_LIMIT_MS);
+      return { width: 100, height: 100 } as never;
+    });
+    const a = gen.generateVisualization('/img/a.png', [triangle(0)], '/out/a.png');
+    const b = gen.generateVisualization('/img/b.png', [triangle(1)], '/out/b.png');
+    await settle();
+    await releaseAll();
+
+    await expect(Promise.all([a, b])).resolves.toEqual([
+      VisualizationResult.SUCCESS,
+      VisualizationResult.SUCCESS,
+    ]);
+    expect(timeWarnings('/out/a.png')).toHaveLength(1);
+    expect(timeWarnings('/out/b.png')).toEqual([]);
   });
 });
