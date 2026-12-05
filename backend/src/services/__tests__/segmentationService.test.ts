@@ -78,7 +78,11 @@ vi.mock('axios', () => ({
   default: { create: vi.fn(() => mockHttpClient) },
 }));
 
-import { SegmentationService } from '../segmentationService';
+import {
+  MlRequestRejectedError,
+  SegmentationService,
+  mlDetailText,
+} from '../segmentationService';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
 import type { SegmentationPolygon } from '../segmentationService';
 import { ImageService } from '../imageService';
@@ -1690,29 +1694,104 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
     ).rejects.toThrow('ML service not responding');
   });
 
-  it('throws "Invalid image" for HTTP 400', async () => {
+  // The ML judged the REQUEST: the same image gets the same answer every
+  // time, so the queue must not retry it, and the reason the user sees is the
+  // ML's own detail, verbatim.
+  it.each([
+    [
+      400,
+      'The file could not be decoded as an image: OSError',
+      'The file could not be decoded as an image: OSError',
+    ],
+    [
+      413,
+      {
+        error: 'image_too_large',
+        width: 9000,
+        height: 8000,
+        pixels: 72_000_000,
+        max_pixels: 64_000_000,
+      },
+      'The image is 9000 x 8000 px, more than the 64000000 px this model accepts',
+    ],
+    [415, 'Unsupported media type', 'Unsupported media type'],
+    [
+      422,
+      [{ loc: ['body', 'file'], msg: 'Field required', type: 'missing' }],
+      'body.file: Field required',
+    ],
+  ])(
+    'throws MlRequestRejectedError carrying the ML detail for HTTP %i',
+    async (status, detail, message) => {
+      const { svc, imageService, prisma } = makeService();
+      imageService.getImageById.mockResolvedValueOnce(makeImage());
+      prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+      mockHttpClientPost.mockRejectedValueOnce(
+        axiosErr({
+          message: `Request failed with status code ${status}`,
+          response: { status, statusText: 'refused', data: { detail } },
+        })
+      );
+      const error = await svc
+        .requestSegmentation({
+          imageId: 'img-1',
+          model: 'hrnet',
+          threshold: 0.5,
+          userId: 'user-1',
+        })
+        .catch(e => e);
+      expect(error).toBeInstanceOf(MlRequestRejectedError);
+      expect(error.status).toBe(status);
+      expect(error.message).toBe(message);
+    }
+  );
+
+  it('names the status when the ML refuses without a detail', async () => {
     const { svc, imageService, prisma } = makeService();
     imageService.getImageById.mockResolvedValueOnce(makeImage());
     prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
     mockHttpClientPost.mockRejectedValueOnce(
-      axiosErr({
-        message: 'bad request',
-        response: {
-          status: 400,
-          statusText: 'Bad Request',
-          data: { detail: 'bad image format' },
-        },
-      })
+      axiosErr({ response: { status: 400, data: {} } })
     );
-    await expect(
-      svc.requestSegmentation({
+    const error = await svc
+      .requestSegmentation({
         imageId: 'img-1',
         model: 'hrnet',
         threshold: 0.5,
         userId: 'user-1',
       })
-    ).rejects.toThrow('Invalid image or segmentation parameters');
+      .catch(e => e);
+    expect(error).toBeInstanceOf(MlRequestRejectedError);
+    expect(error.message).toBe('The ML service refused the image (HTTP 400)');
   });
+
+  it.each([
+    ['a 500', { response: { status: 500, data: { detail: 'oops' } } }],
+    ['a 503', { response: { status: 503, data: {} } }],
+    [
+      'a timeout',
+      { code: 'ECONNABORTED', message: 'timeout of 300000ms exceeded' },
+    ],
+    ['a refused connection', { code: 'ECONNREFUSED' }],
+  ])(
+    'does NOT call %s a refusal: it may pass on retry',
+    async (_label, failure) => {
+      const { svc, imageService, prisma } = makeService();
+      imageService.getImageById.mockResolvedValueOnce(makeImage());
+      prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+      mockHttpClientPost.mockRejectedValueOnce(axiosErr(failure));
+      const error = await svc
+        .requestSegmentation({
+          imageId: 'img-1',
+          model: 'hrnet',
+          threshold: 0.5,
+          userId: 'user-1',
+        })
+        .catch(e => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(MlRequestRejectedError);
+    }
+  );
 
   it('throws "Segmentation service error" for HTTP 500', async () => {
     const { svc, imageService, prisma } = makeService();
@@ -2711,5 +2790,27 @@ describe('polygon-field SSOT round-trip', () => {
     expect(result.trackId).toBe('keep-me');
     expect(result.arbitraryJunk).toBeUndefined();
     expect(result._embedding).toBeUndefined();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// mlDetailText — the ML's `detail`, in the three shapes it comes in
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('mlDetailText', () => {
+  it('reads the 500 envelope instead of printing [object Object]', () => {
+    expect(
+      mlDetailText({ error: 'Inference failed', message: 'CUDA out of memory' })
+    ).toBe('Inference failed: CUDA out of memory');
+  });
+
+  it('keeps a string, and has nothing to say for an empty one or none', () => {
+    expect(mlDetailText('Unknown model')).toBe('Unknown model');
+    expect(mlDetailText('  ')).toBeNull();
+    expect(mlDetailText(undefined)).toBeNull();
+  });
+
+  it('falls back to JSON for an object it does not know', () => {
+    expect(mlDetailText({ reason: 'x' })).toBe('{"reason":"x"}');
   });
 });

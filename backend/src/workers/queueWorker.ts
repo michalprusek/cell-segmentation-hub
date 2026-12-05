@@ -3,11 +3,23 @@ import { logger } from '../utils/logger';
 import { QueueService } from '../services/queueService';
 import { SegmentationService } from '../services/segmentationService';
 import { ImageService } from '../services/imageService';
+import { mlInferenceSlots } from '../services/mlInferenceSlots';
+import type { SemaphorePermit } from '../utils/concurrency';
 
-// Force-reset `isProcessing` if a cycle exceeds this — kept conservatively
-// above the 5-minute ML axios timeout so normal long batches never trip it.
-// Without this, an ML container recreation during an in-flight POST can
-// leave the await hanging forever and freeze the queue (production-bug #10).
+// Force-reset `isProcessing` once a cycle has held its ML slot this long.
+// Without it, an ML container recreation during an in-flight POST can leave
+// the await hanging and freeze the queue (production-bug #10).
+//
+// The clock starts when the cycle HOLDS its slot, not when it starts waiting
+// for one: waiting behind the editor's Resegment, the temporal vote or the
+// public API is not being stuck, and no row is claimed while it lasts. The
+// cycle ends when the ML has answered. What the clock measures is therefore
+// one item at the ML, bounded by that item's axios timeout,
+// `segmentationTimeoutMs`: 5 min up to 75 Mpx, which this sits above, but up
+// to 45 min for larger frames. A frame over ~150 Mpx can therefore outlast
+// this while still running; the reset then puts its row back to 'queued', and
+// the next cycle sends it again once the slot is free — after the original,
+// never beside it.
 const MAX_PROCESSING_MS = 10 * 60 * 1000;
 
 export class QueueWorker {
@@ -20,6 +32,8 @@ export class QueueWorker {
   private processingStartedAt: number | null = null;
   private immediateProcessTimer: NodeJS.Immediate | null = null;
   private queueService: QueueService;
+  /** Dispatched batches whose results are still being saved. */
+  private readonly unfinished = new Set<Promise<void>>();
   private imageService: ImageService;
   private segmentationService: SegmentationService;
 
@@ -132,8 +146,26 @@ export class QueueWorker {
   }
 
   /**
-   * Process the queue with concurrent batch dispatching for better performance.
-   * Note: BATCH_LIMITS=1 means single-image processing; concurrency is at queue level.
+   * One dispatch cycle: take as many ML slots as are free (waiting for the
+   * first), then claim at most one batch per slot.
+   *
+   * Slot first, claim second, so a row on 'processing' is one that is being
+   * sent to the ML service at that moment — never one waiting in this process
+   * for another caller to finish, where the 5-minute stuck sweep
+   * (`resetStuckItems(5)` in `performHealthCheck`) would put it back to
+   * 'queued' while it still ran. The cycle used to claim 4 rows at once for
+   * an ML service that runs one inference at a time.
+   *
+   * The cycle ends when the ML has ANSWERED (its slots are back), not when
+   * the results are saved, and the next one starts at once: the next image
+   * is claimed and sent while this one is written to the database. Ending at
+   * the save would leave the ML idle for the backend's own work between two
+   * images, measured in the 2026-12-04 logs at p50 27 ms (requestSegmentation's
+   * save) + 35 ms (the queue's save and row delete) + 60 ms (gap to the next
+   * cycle, mostly the 100 ms tick) + 17 ms (the next request's preparation),
+   * about 140 ms: 3 % of a 5 s sperm image, but most of a ~0.2 s spheroid one.
+   * At most `capacity + 1` batches are in progress, so saving cannot fall
+   * behind without bound.
    */
   private async processQueue(): Promise<void> {
     // Prevent overlapping executions, but detect and break deadlocks where
@@ -164,12 +196,39 @@ export class QueueWorker {
       }
     }
 
+    // Every slot's batch answered and one more still saving: wait for that
+    // save, which triggers the next cycle when it ends.
+    if (this.unfinished.size > mlInferenceSlots.capacity) {
+      return;
+    }
+
     this.isProcessing = true;
-    this.processingStartedAt = Date.now();
+    // Not yet: the watchdog clock starts once a slot is held (see above).
+    this.processingStartedAt = null;
+    let slots: SemaphorePermit[] = [];
+    let dispatched = false;
 
     try {
-      // Try to get multiple batches for parallel processing
-      const batches = await this.queueService.getMultipleBatches(4);
+      // An idle queue must not take a slot from anybody.
+      if (!(await this.queueService.hasQueuedItems())) {
+        return;
+      }
+      slots = [await mlInferenceSlots.acquire()];
+      while (slots.length < mlInferenceSlots.capacity) {
+        const extra = mlInferenceSlots.tryAcquire();
+        if (!extra) {
+          break;
+        }
+        slots.push(extra);
+      }
+      this.processingStartedAt = Date.now();
+
+      const batches = await this.queueService.getMultipleBatches(slots.length);
+      batches.forEach((batch, i) => {
+        batch.slot = slots[i];
+      });
+      // Slots no batch was found for go straight back.
+      slots.slice(batches.length).forEach(slot => slot.release());
 
       if (batches.length === 0) {
         return; // Nothing to process
@@ -194,39 +253,46 @@ export class QueueWorker {
         }
       );
 
-      // Process batches in parallel using Promise.allSettled
-      try {
-        await this.queueService.processMultipleBatches(batches);
+      const totalItems = batches.reduce(
+        (sum, batch) => sum + batch.items.length,
+        0
+      );
+      const work = this.queueService.processMultipleBatches(batches).then(
+        () => {
+          logger.info(
+            'Parallel batch processing completed successfully',
+            'QueueWorker',
+            {
+              batchCount: batches.length,
+              totalItems,
+              models: [...new Set(batches.map(batch => batch.model))],
+            }
+          );
+        },
+        error => {
+          // Error handling is done within processMultipleBatches: every
+          // item is retried or failed there.
+          logger.error(
+            'Failed to process parallel batches',
+            error instanceof Error ? error : undefined,
+            'QueueWorker',
+            { batchCount: batches.length, totalItems }
+          );
+        }
+      );
+      this.unfinished.add(work);
+      void work.finally(() => {
+        this.unfinished.delete(work);
+        this.triggerImmediateProcessing();
+      });
+      dispatched = true;
 
-        logger.info(
-          'Parallel batch processing completed successfully',
-          'QueueWorker',
-          {
-            batchCount: batches.length,
-            totalItems: batches.reduce(
-              (sum, batch) => sum + batch.items.length,
-              0
-            ),
-            models: [...new Set(batches.map(batch => batch.model))],
-          }
-        );
-      } catch (error) {
-        logger.error(
-          'Failed to process parallel batches',
-          error instanceof Error ? error : undefined,
-          'QueueWorker',
-          {
-            batchCount: batches.length,
-            totalItems: batches.reduce(
-              (sum, batch) => sum + batch.items.length,
-              0
-            ),
-          }
-        );
-
-        // Error handling is done within processMultipleBatches method
-        // Individual batches and items are marked for retry or failure as appropriate
-      }
+      // Until the ML has answered every batch (each releases its slot right
+      // after the response), or the batches ended without reaching it.
+      await Promise.race([
+        Promise.all(batches.map(batch => batch.slot?.whenReleased)),
+        work,
+      ]);
     } catch (error) {
       logger.error(
         'Failed to process queue',
@@ -234,8 +300,15 @@ export class QueueWorker {
         'QueueWorker'
       );
     } finally {
+      // Each batch gives its slot back when its ML call ends; this covers a
+      // cycle that failed before handing them out. Releasing twice is a no-op.
+      slots.forEach(slot => slot.release());
       this.isProcessing = false;
       this.processingStartedAt = null;
+      if (dispatched) {
+        // The next image goes to the ML now, not on the next tick.
+        this.triggerImmediateProcessing();
+      }
     }
   }
 

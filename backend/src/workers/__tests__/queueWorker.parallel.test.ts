@@ -3,10 +3,11 @@ import { QueueService, QueueBatch } from '../../services/queueService';
 import { SegmentationService as _SegmentationService } from '../../services/segmentationService';
 import { ImageService as _ImageService } from '../../services/imageService';
 import { PrismaClient, SegmentationQueue } from '@prisma/client';
+import { mlInferenceSlots } from '../../services/mlInferenceSlots';
 
 // Helper to flush all pending promises (multiple microtask ticks)
 const flushPromises = async () => {
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 50; i++) {
     await Promise.resolve();
   }
 };
@@ -123,24 +124,9 @@ describe('QueueWorker - Parallel Processing', () => {
     },
   ];
 
-  const mockBatches: QueueBatch[] = [
-    {
-      id: 'batch1',
-      items: [mockQueueItems[0]],
-      model: 'hrnet',
-      threshold: 0.5,
-      priority: 0,
-      estimatedProcessingTime: 1000,
-    },
-    {
-      id: 'batch2',
-      items: [mockQueueItems[1]],
-      model: 'cbam_resunet',
-      threshold: 0.5,
-      priority: 0,
-      estimatedProcessingTime: 2000,
-    },
-  ];
+  // One batch: the worker asks for one per ML slot, and the gate has one
+  // (`ML_INFERENCE_CONCURRENCY` is unset here, so its default).
+  let mockBatches: QueueBatch[];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -152,8 +138,20 @@ describe('QueueWorker - Parallel Processing', () => {
     // Setup mock implementations
     mockPrisma = {} as any;
 
+    mockBatches = [
+      {
+        id: 'batch1',
+        items: [mockQueueItems[0]],
+        model: 'hrnet',
+        threshold: 0.5,
+        priority: 0,
+        estimatedProcessingTime: 1000,
+      },
+    ];
+
     // Mock QueueService.getInstance to return a mock
     mockQueueService = {
+      hasQueuedItems: vi.fn().mockResolvedValue(true),
       getMultipleBatches: vi.fn().mockResolvedValue([]),
       processMultipleBatches: vi.fn().mockResolvedValue(undefined),
       setQueueWorker: vi.fn(),
@@ -174,11 +172,12 @@ describe('QueueWorker - Parallel Processing', () => {
   });
 
   afterEach(() => {
+    queueWorker.stop();
     vi.useRealTimers();
   });
 
   describe('Parallel Queue Processing', () => {
-    it('should process multiple batches concurrently', async () => {
+    it('should dispatch one batch per ML slot', async () => {
       mockQueueService.getMultipleBatches.mockResolvedValue(mockBatches);
       mockQueueService.processMultipleBatches.mockResolvedValue(undefined);
 
@@ -193,7 +192,8 @@ describe('QueueWorker - Parallel Processing', () => {
       // Wait for async operations
       await flushPromises();
 
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(4);
+      expect(mlInferenceSlots.capacity).toBe(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledWith(
         mockBatches
       );
@@ -210,7 +210,7 @@ describe('QueueWorker - Parallel Processing', () => {
       vi.advanceTimersByTime(100);
       await flushPromises();
 
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(4);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
       expect(mockQueueService.processMultipleBatches).not.toHaveBeenCalled();
 
       queueWorker.stop();
@@ -283,7 +283,7 @@ describe('QueueWorker - Parallel Processing', () => {
       // Should process immediately, not wait for interval
       await flushPromises();
 
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(4);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledWith(
         mockBatches
       );
@@ -548,14 +548,6 @@ describe('QueueWorker - Parallel Processing', () => {
     it('should process different batch configurations efficiently', async () => {
       const diverseBatches: QueueBatch[] = [
         {
-          id: 'batch1',
-          items: [mockQueueItems[0]],
-          model: 'hrnet',
-          threshold: 0.5,
-          priority: 1,
-          estimatedProcessingTime: 500,
-        },
-        {
           id: 'batch2',
           items: [mockQueueItems[1]],
           model: 'cbam_resunet',
@@ -578,6 +570,123 @@ describe('QueueWorker - Parallel Processing', () => {
       );
 
       queueWorker.stop();
+    });
+  });
+
+  // The cycle takes its ML slot BEFORE it claims a row, so a 'processing' row
+  // is always one being sent — never one waiting in this process behind
+  // another caller, where the 5-minute stuck sweep would re-queue it.
+  describe('ML slot before claim', () => {
+    it('claims nothing while another caller holds the ML slot, then claims one batch for the slot it got', async () => {
+      const resegment = await mlInferenceSlots.acquire(); // the editor, say
+      mockQueueService.getMultipleBatches.mockResolvedValue(mockBatches);
+      let slotAtDispatch: unknown;
+      mockQueueService.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          slotAtDispatch = batches[0].slot;
+          expect(batches[0].slot?.released).toBe(false);
+        }
+      );
+
+      queueWorker.start();
+      await flushPromises();
+
+      expect(mockQueueService.hasQueuedItems).toHaveBeenCalled();
+      expect(mlInferenceSlots.waiting).toBe(1); // the worker, in line
+      expect(mockQueueService.getMultipleBatches).not.toHaveBeenCalled();
+      expect(mockQueueService.processMultipleBatches).not.toHaveBeenCalled();
+
+      resegment.release();
+      await flushPromises();
+
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledTimes(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
+      expect(mockQueueService.processMultipleBatches).toHaveBeenCalledTimes(1);
+      expect(slotAtDispatch).toBeDefined();
+      // ...and the cycle gave it back.
+      expect(mlInferenceSlots.inUse).toBe(0);
+    });
+
+    it('takes no slot for an idle queue, even while the slot is busy', async () => {
+      mockQueueService.hasQueuedItems.mockResolvedValue(false);
+      const other = await mlInferenceSlots.acquire();
+
+      queueWorker.start();
+      await flushPromises();
+
+      expect(mlInferenceSlots.waiting).toBe(0);
+      expect(mockQueueService.getMultipleBatches).not.toHaveBeenCalled();
+      other.release();
+      expect(mlInferenceSlots.inUse).toBe(0);
+    });
+
+    it('gives the slot back when claiming fails or finds nothing', async () => {
+      mockQueueService.getMultipleBatches
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockResolvedValueOnce([]);
+
+      queueWorker.start();
+      await flushPromises();
+      expect(mlInferenceSlots.inUse).toBe(0);
+
+      vi.advanceTimersByTime(100);
+      await flushPromises();
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledTimes(2);
+      expect(mlInferenceSlots.inUse).toBe(0);
+    });
+
+    it('sends the next image once the ML has answered, while the previous one is still being saved — two in progress at most', async () => {
+      // Ending the cycle only after the save left the ML idle for the
+      // backend's own work between images (~140 ms p50, 2026-12-04 logs).
+      let saved!: () => void;
+      const saving = new Promise<void>(resolve => (saved = resolve));
+      let dispatches = 0;
+      mockQueueService.getMultipleBatches.mockImplementation(async () => [
+        { ...mockBatches[0], id: `b${dispatches}` },
+      ]);
+      mockQueueService.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatches += 1;
+          batches[0].slot!.release(); // the ML answered
+          await saving; // ...and the result is still being written
+        }
+      );
+
+      queueWorker.start();
+      for (let i = 0; i < 5; i++) {
+        await flushPromises();
+        vi.advanceTimersByTime(1); // setImmediate: the next cycle
+      }
+
+      expect(dispatches).toBe(2);
+      expect(mlInferenceSlots.inUse).toBe(0);
+
+      saved();
+      for (let i = 0; i < 3; i++) {
+        await flushPromises();
+        vi.advanceTimersByTime(1);
+      }
+      expect(dispatches).toBeGreaterThan(2);
+      queueWorker.stop();
+      await flushPromises();
+    });
+
+    it('does not count a wait for the slot as being stuck', async () => {
+      // A long Resegment holds the slot for 11 minutes; the worker waits. The
+      // watchdog must not fire: no row is claimed, and resetStuckItems(0)
+      // would re-queue rows that are genuinely at the ML.
+      const longCall = await mlInferenceSlots.acquire();
+      queueWorker.start();
+      await flushPromises();
+
+      vi.advanceTimersByTime(11 * 60 * 1000);
+      await flushPromises();
+
+      expect(mockQueueService.resetStuckItems).not.toHaveBeenCalledWith(0);
+      expect(mockQueueService.getMultipleBatches).not.toHaveBeenCalled();
+      longCall.release();
+      await flushPromises();
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledTimes(1);
     });
   });
 

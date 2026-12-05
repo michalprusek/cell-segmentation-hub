@@ -3,6 +3,7 @@ import {
   createKeyedQueue,
   mapWithConcurrency,
   Semaphore,
+  SemaphoreWaitTimeoutError,
   runGated,
 } from '../concurrency';
 
@@ -166,6 +167,107 @@ describe('Semaphore', () => {
     await expect(gate.run(async () => ({ a: 1 }))).resolves.toEqual({ a: 1 });
     const err = new Error('specific');
     await expect(gate.run(async () => Promise.reject(err))).rejects.toBe(err);
+  });
+});
+
+/**
+ * Permits taken ahead of the work. The segmentation queue takes the ML slot
+ * BEFORE it claims a row and hands it to the request later
+ * (`services/mlInferenceSlots.ts`); the public API gives up waiting after a
+ * while. Each property below is one that path depends on.
+ */
+describe('Semaphore permits', () => {
+  it('runs a task under a permit already held, without taking a second one', async () => {
+    const gate = new Semaphore(1);
+    const permit = await gate.acquire();
+    // With capacity 1, taking another here would wait forever.
+    await expect(gate.run(async () => gate.inUse, permit)).resolves.toBe(1);
+    expect(permit.released).toBe(true);
+    expect(gate.inUse).toBe(0);
+  });
+
+  it('refuses a permit that was already released', async () => {
+    const gate = new Semaphore(1);
+    const permit = await gate.acquire();
+    permit.release();
+    const task = vi.fn(async () => 'ran');
+    await expect(gate.run(task, permit)).rejects.toThrow(/already released/);
+    expect(task).not.toHaveBeenCalled();
+  });
+
+  it('counts a second release of the same permit as nothing', async () => {
+    const gate = new Semaphore(2);
+    const a = await gate.acquire();
+    const b = await gate.acquire();
+    a.release();
+    a.release();
+    expect(gate.inUse).toBe(1);
+    b.release();
+    expect(gate.inUse).toBe(0);
+  });
+
+  it('tryAcquire never takes a permit from a waiting caller', async () => {
+    const gate = new Semaphore(1);
+    const first = gate.tryAcquire();
+    expect(first).not.toBeNull();
+    expect(gate.tryAcquire()).toBeNull();
+
+    const waiter = gate.acquire();
+    first!.release(); // handed straight to the waiter
+    expect(gate.tryAcquire()).toBeNull();
+    const second = await waiter;
+    expect(gate.inUse).toBe(1);
+    second.release();
+    expect(gate.tryAcquire()).not.toBeNull();
+  });
+
+  it('gives up after maxWaitMs, leaves the queue, and the permit goes to the next', async () => {
+    const gate = new Semaphore(1);
+    const holder = await gate.acquire();
+    const impatient = gate.acquire({ maxWaitMs: 10 });
+    const patient = gate.acquire();
+    expect(gate.waiting).toBe(2);
+
+    await expect(impatient).rejects.toBeInstanceOf(SemaphoreWaitTimeoutError);
+    expect(gate.waiting).toBe(1);
+
+    holder.release();
+    const next = await patient;
+    expect(gate.inUse).toBe(1);
+    next.release();
+    expect(gate.inUse).toBe(0);
+  });
+
+  it('lets the timer of a waiter granted in time harm nobody queued after it', async () => {
+    // Two defences, each enough on its own: the grant clears the timer, and a
+    // timer that fires anyway finds its waiter gone from the queue
+    // (indexOf -1) and touches nothing — without that check it would
+    // splice(-1) the LAST waiter out. Removing one of them alone is an
+    // equivalent mutation; removing both turns this red.
+    vi.useFakeTimers();
+    try {
+      const gate = new Semaphore(1);
+      const holder = await gate.acquire();
+      const impatient = gate.acquire({ maxWaitMs: 50 });
+      const patient = gate.acquire();
+      holder.release();
+      const granted = await impatient;
+      vi.advanceTimersByTime(100);
+      expect(gate.waiting).toBe(1); // `patient` is still in line
+      granted.release();
+      const last = await patient;
+      expect(gate.inUse).toBe(1);
+      last.release();
+      expect(gate.inUse).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('floors a missing or NaN capacity at 1', () => {
+    expect(new Semaphore(undefined as unknown as number).capacity).toBe(1);
+    expect(new Semaphore(Number.NaN).capacity).toBe(1);
+    expect(new Semaphore(3).capacity).toBe(3);
   });
 });
 

@@ -42,6 +42,8 @@ import {
   MAX_CONCURRENT_PER_KEY,
   MAX_IN_FLIGHT_TOTAL,
   SYNC_MAX_PIXELS,
+  SYNC_SLOT_WAIT_MS,
+  SYNC_TIMEOUT_MS,
   contentDisposition,
   safeBasename,
   sniffImageExtension,
@@ -168,7 +170,11 @@ describe('the happy path', () => {
       detectHoles: false,
       page: 2,
       maxPixels: SYNC_MAX_PIXELS,
+      // The wait for the ML slot is bounded too, so that wait + inference
+      // stays under nginx's 600 s for /api.
+      maxSlotWaitMs: SYNC_SLOT_WAIT_MS,
     });
+    expect(SYNC_SLOT_WAIT_MS + SYNC_TIMEOUT_MS).toBeLessThan(600_000);
   });
 
   it('sends neither threshold nor detect_holes to a model that reads neither', async () => {

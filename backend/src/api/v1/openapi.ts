@@ -10,7 +10,12 @@ import {
   MAX_ACTIVE_JOBS_PER_USER,
 } from './jobs/limits';
 import { PROBLEM_TYPES, PROBLEM_TYPE_BASE, type ProblemCode } from './problem';
-import { MAX_CONCURRENT_PER_KEY, SYNC_MAX_BYTES } from './segment';
+import {
+  MAX_CONCURRENT_PER_KEY,
+  SYNC_MAX_BYTES,
+  SYNC_SLOT_WAIT_MS,
+  SYNC_TIMEOUT_MS,
+} from './segment';
 
 /**
  * The OpenAPI 3.1 description of `/api/v1`, built from the constants the
@@ -119,7 +124,7 @@ export function buildOpenApi(): Record<string, unknown> {
         '',
         '**Errors.** Every error is an RFC 9457 problem document (`application/problem+json`) with a stable `code`.',
         '',
-        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others.`,
+        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others: up to ${SYNC_SLOT_WAIT_MS / 1000} s for its turn (then \`503 server-busy\`), and ${SYNC_TIMEOUT_MS / 1000} s to run (then \`504 segmentation-timeout\`).`,
         '',
         '**Versioning.** `v1` changes only additively: new endpoints, new optional fields, new response fields. Ignore fields you do not know.',
       ].join('\n'),

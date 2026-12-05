@@ -38,7 +38,8 @@ import { previewService } from './previews/previewService';
 import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
-import { mapWithConcurrency } from '../utils/concurrency';
+import { mapWithConcurrency, type SemaphorePermit } from '../utils/concurrency';
+import { mlInferenceSlots } from './mlInferenceSlots';
 import { inContainerOrder } from './containerOrder';
 import {
   findStaticChannel,
@@ -362,6 +363,75 @@ export class SegmentationConflictError extends Error {
 
 /** Another writer holds rows that a propagate is about to write. */
 class RowsInUseError extends SegmentationConflictError {}
+
+/**
+ * HTTP statuses with which the ML service judges the REQUEST itself — the
+ * file, the model or a parameter — rather than its own state: the same image
+ * gets the same answer on every attempt. 400 is a file that will not decode
+ * (`input_depth.decode_or_400`), an unknown model or a refused field; 413 a
+ * frame over a model's pixel ceiling; 415 a media type it does not take; 422
+ * FastAPI's request validation. Timeouts, 5xx and connection errors are not
+ * here: those can pass.
+ */
+const DETERMINISTIC_ML_STATUSES: ReadonlySet<number> = new Set([
+  400, 413, 415, 422,
+]);
+
+/**
+ * The ML service refused the request (a status in `DETERMINISTIC_ML_STATUSES`).
+ * The message is the ML service's own `detail`, so it is what the user sees as
+ * the reason; the queue fails such an item at once instead of retrying it. On
+ * 2026-12-04 seven JPEGs that PIL refuses ("The file could not be decoded as
+ * an image: OSError") were each sent four times.
+ */
+export class MlRequestRejectedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'MlRequestRejectedError';
+  }
+}
+
+/**
+ * The ML service's `detail` as one readable line, or null for none. It comes
+ * in three shapes: a string (`HTTPException(detail="…")`), an object (the 413
+ * ceiling, the 500/504 envelopes with `error` and `message`) and FastAPI's
+ * validation list of `{ loc, msg }`.
+ */
+export function mlDetailText(detail: unknown): string | null {
+  if (typeof detail === 'string') {
+    return detail.trim() || null;
+  }
+  if (Array.isArray(detail)) {
+    const parts = detail.map(entry => {
+      const { loc, msg } = (entry ?? {}) as { loc?: unknown; msg?: unknown };
+      if (typeof msg !== 'string') {
+        return JSON.stringify(entry);
+      }
+      return Array.isArray(loc) ? `${loc.join('.')}: ${msg}` : msg;
+    });
+    return parts.join('; ') || null;
+  }
+  if (detail && typeof detail === 'object') {
+    const d = detail as Record<string, unknown>;
+    if (
+      typeof d.width === 'number' &&
+      typeof d.height === 'number' &&
+      typeof d.max_pixels === 'number'
+    ) {
+      return `The image is ${d.width} x ${d.height} px, more than the ${d.max_pixels} px this model accepts`;
+    }
+    if (typeof d.message === 'string') {
+      return typeof d.error === 'string'
+        ? `${d.error}: ${d.message}`
+        : d.message;
+    }
+    return JSON.stringify(detail);
+  }
+  return null;
+}
 
 /** One sibling write of a cross-frame propagation: the new polygons, plus the
  *  `updatedAt` the propagation READ them at, so the write can be
@@ -1052,12 +1122,44 @@ const isLockNotAvailable = (err: unknown): boolean =>
 
 const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
 
+/** Options of one ML call that are not part of what is asked. */
+export interface MlCallOptions {
+  /** A slot of `mlInferenceSlots` the caller already holds: the queue takes
+   *  it before it claims a row. The call runs under it, and releases it once
+   *  the ML service has answered. Without it the call waits for a slot. */
+  slot?: SemaphorePermit;
+}
+
+/**
+ * ONE keep-alive pool to the ML service for the whole process, shared by every
+ * `SegmentationService` (the queue worker, both controllers and server.ts each
+ * build one). No socket cap: `mlInferenceSlots` bounds the inference requests
+ * in flight, and a cap here would only be a second, unlogged queue — until
+ * 2026-12 every instance had 4 sockets of its own.
+ */
+const mlAgentOptions = {
+  keepAlive: true,
+  maxFreeSockets: 2,
+  timeout: 60000,
+  keepAliveMsecs: 1000,
+};
+const ML_HTTP_AGENT = new HttpAgent(mlAgentOptions);
+const ML_HTTPS_AGENT = new HttpsAgent(mlAgentOptions);
+
+/**
+ * The liveness probe (`checkServiceHealth`) gets connections of its own and a
+ * short timeout. On 2026-12-04 it shared the 4-socket inference pool and 144 of
+ * 167 probes waited more than 5 s for a socket, the longest about 523 s, behind
+ * segmentation requests: the probe measured the queue, not the service.
+ */
+const ML_PROBE_HTTP_AGENT = new HttpAgent({ keepAlive: false });
+const ML_PROBE_HTTPS_AGENT = new HttpsAgent({ keepAlive: false });
+const ML_PROBE_TIMEOUT_MS = 5000;
+
 export class SegmentationService {
   private httpClient: AxiosInstance;
+  private probeClient: AxiosInstance;
   private pythonServiceUrl: string;
-  private concurrentRequestsPool: Map<string, Promise<SegmentationResponse>> =
-    new Map(); // Track concurrent requests
-  private maxConcurrentRequests = 4; // Limit concurrent ML service requests
 
   constructor(
     private prisma: PrismaClient,
@@ -1066,32 +1168,28 @@ export class SegmentationService {
     // Python microservice URL - can be configured via environment
     this.pythonServiceUrl = config.SEGMENTATION_SERVICE_URL;
 
-    // Configure HTTP client for Python microservice with connection pooling
+    // Inference and other work. Every inference request passes
+    // `mlInferenceSlots` first; each sets its own timeout.
     this.httpClient = axios.create({
       baseURL: this.pythonServiceUrl,
-      timeout: 300000, // 5 minutes timeout for segmentation
+      timeout: 300000, // 5 minutes, for a call that sets none
       headers: {
         Accept: 'application/json',
       },
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
-      // Enable connection pooling for concurrent requests
       maxRedirects: 5,
       decompress: true,
-      httpAgent: new HttpAgent({
-        keepAlive: true,
-        maxSockets: 4, // Support up to 4 concurrent connections
-        maxFreeSockets: 2,
-        timeout: 60000, // 60 seconds
-        keepAliveMsecs: 1000,
-      }),
-      httpsAgent: new HttpsAgent({
-        keepAlive: true,
-        maxSockets: 4,
-        maxFreeSockets: 2,
-        timeout: 60000,
-        keepAliveMsecs: 1000,
-      }),
+      httpAgent: ML_HTTP_AGENT,
+      httpsAgent: ML_HTTPS_AGENT,
+    });
+
+    this.probeClient = axios.create({
+      baseURL: this.pythonServiceUrl,
+      timeout: ML_PROBE_TIMEOUT_MS,
+      headers: { Accept: 'application/json' },
+      httpAgent: ML_PROBE_HTTP_AGENT,
+      httpsAgent: ML_PROBE_HTTPS_AGENT,
     });
 
     // Add request/response interceptors for logging (only if httpClient is properly initialized)
@@ -1185,7 +1283,7 @@ export class SegmentationService {
    */
   async checkServiceHealth(): Promise<boolean> {
     try {
-      const response = await this.httpClient.get('/api/v1/health');
+      const response = await this.probeClient.get('/api/v1/health');
       return response.data.status === 'healthy';
     } catch (error) {
       logger.error(
@@ -1216,78 +1314,6 @@ export class SegmentationService {
     }
   }
 
-  /**
-   * Manage concurrent ML requests to prevent overloading the service
-   */
-  private async manageConcurrentRequest<T>(
-    requestId: string,
-    requestFn: () => Promise<T>
-  ): Promise<T> {
-    // Check if we're at the concurrent request limit
-    if (this.concurrentRequestsPool.size >= this.maxConcurrentRequests) {
-      logger.warn(
-        'ML service concurrent request limit reached, waiting for slot',
-        'SegmentationService',
-        {
-          currentRequests: this.concurrentRequestsPool.size,
-          maxConcurrentRequests: this.maxConcurrentRequests,
-          requestId,
-        }
-      );
-
-      // Wait for an available slot by monitoring the pool
-      while (this.concurrentRequestsPool.size >= this.maxConcurrentRequests) {
-        await new Promise(resolve => setTimeout(resolve, 100)); // Check every 100ms
-      }
-    }
-
-    // Create and track the request
-    const requestPromise = requestFn().finally(() => {
-      // Clean up when request completes
-      this.concurrentRequestsPool.delete(requestId);
-    });
-
-    this.concurrentRequestsPool.set(
-      requestId,
-      requestPromise as Promise<SegmentationResponse>
-    );
-
-    logger.debug('ML service request started', 'SegmentationService', {
-      requestId,
-      activeRequests: this.concurrentRequestsPool.size,
-      maxConcurrentRequests: this.maxConcurrentRequests,
-    });
-
-    return requestPromise;
-  }
-
-  /**
-   * Get current concurrent request metrics
-   */
-  getConcurrentRequestMetrics(): {
-    activeRequests: number;
-    maxConcurrentRequests: number;
-    utilizationPercentage: number;
-  } {
-    const activeRequests = this.concurrentRequestsPool.size;
-    return {
-      activeRequests,
-      maxConcurrentRequests: this.maxConcurrentRequests,
-      utilizationPercentage:
-        (activeRequests / this.maxConcurrentRequests) * 100,
-    };
-  }
-
-  /**
-   * Check if ML service has available capacity for new requests
-   */
-  hasAvailableCapacity(): boolean {
-    return this.concurrentRequestsPool.size < this.maxConcurrentRequests;
-  }
-
-  /**
-   * Request segmentation for an image
-   */
   /**
    * Storage keys of the channels to merge for one image, in the order asked.
    *
@@ -1330,8 +1356,16 @@ export class SegmentationService {
     return paths;
   }
 
+  /**
+   * Segment one image through `POST /api/v1/segment` and store the result.
+   *
+   * The request waits for a slot of `mlInferenceSlots` (or runs under
+   * `options.slot`), and only then is it built and sent, so its timeout
+   * covers its own upload and inference and never another caller's.
+   */
   async requestSegmentation(
-    request: SegmentationRequest
+    request: SegmentationRequest,
+    options: MlCallOptions = {}
   ): Promise<SegmentationResponse> {
     const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
 
@@ -1497,11 +1531,11 @@ export class SegmentationService {
         }
       );
 
-      // Use concurrent request management for ML service calls
-      const response = await this.manageConcurrentRequest(
-        requestId,
-        async () => {
-          return await this.httpClient.post('/api/v1/segment', formData, {
+      // `post()` is CALLED inside the slot: axios arms the timeout only then
+      // (see mlInferenceSlots.ts), so waiting for the slot costs no budget.
+      const response = await mlInferenceSlots.run(
+        () =>
+          this.httpClient.post('/api/v1/segment', formData, {
             headers: {
               ...formData.getHeaders(),
               'x-request-id': requestId,
@@ -1511,8 +1545,8 @@ export class SegmentationService {
             maxBodyLength: Infinity,
             maxContentLength: Infinity,
             timeout: segmentationTimeoutMs(image.width, image.height),
-          });
-        }
+          }),
+        options.slot
       );
 
       // Validate response data exists before assignment
@@ -1637,13 +1671,19 @@ export class SegmentationService {
         }
       );
 
-      if (axiosError.response?.status === 400) {
-        throw new Error(
-          `Invalid image or segmentation parameters: ${(axiosError.response?.data as Record<string, unknown>)?.detail || 'Unknown error'}`
+      const status = axiosError.response?.status;
+      const detail = mlDetailText(
+        (axiosError.response?.data as { detail?: unknown } | undefined)?.detail
+      );
+      if (status !== undefined && DETERMINISTIC_ML_STATUSES.has(status)) {
+        // The ML's own words are the reason the user is shown.
+        throw new MlRequestRejectedError(
+          status,
+          detail ?? `The ML service refused the image (HTTP ${status})`
         );
-      } else if (axiosError.response?.status === 500) {
+      } else if (status === 500) {
         throw new Error(
-          `Segmentation service error: ${(axiosError.response?.data as Record<string, unknown>)?.detail || 'Internal ML service error'}`
+          `Segmentation service error: ${detail ?? 'Internal ML service error'}`
         );
       } else if (axiosError.code === 'ECONNREFUSED') {
         throw new Error('ML service unavailable - connection refused');
@@ -1985,7 +2025,8 @@ export class SegmentationService {
     images: ImageForSegmentation[],
     model = 'hrnet',
     threshold = 0.5,
-    detectHoles = true
+    detectHoles = true,
+    options: MlCallOptions = {}
   ): Promise<SegmentationResponse[]> {
     logger.info('Starting batch segmentation request', 'SegmentationService', {
       batchSize: images.length,
@@ -2041,18 +2082,19 @@ export class SegmentationService {
         }
       );
 
-      // Send request to ML service batch endpoint
-      const response = await this.httpClient.post(
-        '/api/v1/batch-segment',
-        formData,
-        {
-          headers: {
-            ...formData.getHeaders(),
-          },
-          timeout: 300000, // 5 minute timeout for batch processing
-          maxBodyLength: 100 * 1024 * 1024, // 100MB
-          maxContentLength: 100 * 1024 * 1024,
-        }
+      // Send request to ML service batch endpoint, inside the inference slot
+      // like every request that occupies it (mlInferenceSlots.ts).
+      const response = await mlInferenceSlots.run(
+        () =>
+          this.httpClient.post('/api/v1/batch-segment', formData, {
+            headers: {
+              ...formData.getHeaders(),
+            },
+            timeout: 300000, // 5 minute timeout for batch processing
+            maxBodyLength: 100 * 1024 * 1024, // 100MB
+            maxContentLength: 100 * 1024 * 1024,
+          }),
+        options.slot
       );
 
       if (!response.data || !response.data.results) {

@@ -1,6 +1,11 @@
 import axios, { AxiosError } from 'axios';
 import FormData from 'form-data';
 import { config } from '../../utils/config';
+import { mlInferenceSlots } from '../../services/mlInferenceSlots';
+import {
+  SemaphoreWaitTimeoutError,
+  type SemaphorePermit,
+} from '../../utils/concurrency';
 import type { MlItem } from './objects';
 
 /**
@@ -10,12 +15,13 @@ import type { MlItem } from './objects';
  * method is welded to an `Image` row in a project (it loads one, checks the
  * project type, writes status and results), and a stateless request has none.
  *
- * ONE inference at a time, process-wide, with a short queue. The ML service
- * already serialises everything behind its own lock, so more parallelism here
- * would not finish anything sooner — it would only let this API put several
- * requests ahead of the app's own queue worker. A full queue is refused with
- * `MlBusyError` rather than left to pile up behind connections that nginx
- * will cut at 600 s anyway.
+ * It takes its turn at the ML through the same process-wide gate as the app's
+ * queue, the editor and the temporal vote (`services/mlInferenceSlots.ts`):
+ * the ML service runs one inference at a time, so a slot of its own would only
+ * let these requests wait inside the ML with their timeout running. At most
+ * `ML_QUEUE_LIMIT` of its requests wait for a slot; one more is refused with
+ * `MlBusyError` rather than left to pile up behind connections that nginx will
+ * cut at 600 s anyway.
  */
 export const ML_QUEUE_LIMIT = 8;
 
@@ -28,6 +34,10 @@ export interface MlSegmentRequest {
   page: number;
   maxPixels: number;
   timeoutMs: number;
+  /** How long to wait for the ML slot before answering `MlBusyError`; no
+   *  limit when absent. A synchronous request sets it so that the wait plus
+   *  `timeoutMs` stays under nginx's 600 s for `/api`. */
+  maxSlotWaitMs?: number;
 }
 
 export interface MlSegmentResponse {
@@ -63,37 +73,35 @@ export class MlRejectedError extends Error {
   }
 }
 
-let active = 0;
-const waiting: Array<() => void> = [];
+/** This API's requests waiting for an ML slot. */
+let waiting = 0;
 
-async function withSlot<T>(run: () => Promise<T>): Promise<T> {
-  if (active >= 1) {
-    if (waiting.length >= ML_QUEUE_LIMIT) {
+async function withSlot<T>(
+  run: () => Promise<T>,
+  maxWaitMs: number | undefined
+): Promise<T> {
+  let slot: SemaphorePermit | null = mlInferenceSlots.tryAcquire();
+  if (!slot) {
+    if (waiting >= ML_QUEUE_LIMIT) {
       throw new MlBusyError('Too many segmentation requests are waiting');
     }
-    // The finishing request HANDS its slot over: `active` stays 1 across the
-    // hand-off and already counts us when we wake.
-    await new Promise<void>(resolve => waiting.push(resolve));
-  } else {
-    active++;
-  }
-  try {
-    return await run();
-  } finally {
-    // Not `active--` followed by waking a waiter: the waiter resumes a
-    // microtask later, and a call arriving in between would see the slot
-    // free, skip the queue and run alongside it.
-    const next = waiting.shift();
-    if (next) {
-      next();
-    } else {
-      active--;
+    waiting++;
+    try {
+      slot = await mlInferenceSlots.acquire({ maxWaitMs });
+    } catch (error) {
+      if (error instanceof SemaphoreWaitTimeoutError) {
+        throw new MlBusyError('The ML service stayed busy');
+      }
+      throw error;
+    } finally {
+      waiting--;
     }
   }
+  return mlInferenceSlots.run(run, slot);
 }
 
-/** Requests waiting for the slot. For tests and diagnostics. */
-export const mlQueueDepth = (): number => waiting.length;
+/** This API's requests waiting for an ML slot. For tests and diagnostics. */
+export const mlQueueDepth = (): number => waiting;
 
 export async function segmentWithMl(
   request: MlSegmentRequest
@@ -141,5 +149,5 @@ export async function segmentWithMl(
           : `ML service answered ${status}`
       );
     }
-  });
+  }, request.maxSlotWaitMs);
 }

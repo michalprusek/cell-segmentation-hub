@@ -16,6 +16,7 @@ import {
   mlQueueDepth,
   segmentWithMl,
 } from '../mlClient';
+import { mlInferenceSlots } from '../../../services/mlInferenceSlots';
 
 const request = (overrides = {}) => ({
   image: Buffer.from('bytes'),
@@ -187,5 +188,38 @@ describe('one inference at a time', () => {
     gate.resolve({ data: {} });
     await Promise.all([running, ...queued]);
     expect(post).toHaveBeenCalledTimes(1 + ML_QUEUE_LIMIT);
+  });
+});
+
+describe('one ML slot shared with the rest of the backend', () => {
+  it('waits while the app holds the slot, and posts only once it is free', async () => {
+    // The queue, the editor and the temporal vote take the same slot: the ML
+    // runs one inference at a time, and a request posted beside theirs would
+    // wait inside the ML with its timeout running.
+    const app = await mlInferenceSlots.acquire();
+    post.mockResolvedValue({ data: { ok: true } });
+
+    const call = segmentWithMl(request());
+    await vi.waitFor(() => expect(mlQueueDepth()).toBe(1));
+    expect(post).not.toHaveBeenCalled();
+
+    app.release();
+    expect(await call).toEqual({ ok: true });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(mlInferenceSlots.inUse).toBe(0);
+  });
+
+  it('answers busy when the slot stays taken past maxSlotWaitMs, without posting', async () => {
+    const app = await mlInferenceSlots.acquire();
+
+    await expect(
+      segmentWithMl(request({ maxSlotWaitMs: 20 }))
+    ).rejects.toBeInstanceOf(MlBusyError);
+    expect(post).not.toHaveBeenCalled();
+    expect(mlQueueDepth()).toBe(0);
+    expect(mlInferenceSlots.waiting).toBe(0);
+
+    app.release();
+    expect(mlInferenceSlots.inUse).toBe(0);
   });
 });
