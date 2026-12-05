@@ -28,6 +28,7 @@ vi.mock('../../../utils/logger', () => ({
 import {
   planStorageGc,
   runStorageGc,
+  deletionBreaker,
   emptySnapshot,
   normaliseKey,
   GRACE_MS,
@@ -253,6 +254,8 @@ describe('planStorageGc — derived data', () => {
     await put('temp/temp_viz_1.png');
     await put('temp/fresh.png', NOW - 60_000);
     await put('feedback/_staging/upload.bin');
+    await put('videos/_staging/mq1x-abc.nd2');
+    await put('videos/_staging/in-flight.nd2', NOW - 60_000);
     await put('COS26-1.zip', NOW - 3 * DAY, exportsDir);
     await put('COS26-2.zip', NOW - 60_000, exportsDir);
 
@@ -261,6 +264,10 @@ describe('planStorageGc — derived data', () => {
     expect(c.get('temp/temp_viz_1.png')?.reason).toBe('temp');
     expect(c.has('temp/fresh.png')).toBe(false);
     expect(c.get('feedback/_staging/upload.bin')?.reason).toBe('staging');
+    // The video multer stages on the uploads volume (videoUploadTmpDir.ts):
+    // an orphan goes, an upload still being written does not.
+    expect(c.get('videos/_staging/mq1x-abc.nd2')?.reason).toBe('staging');
+    expect(c.has('videos/_staging/in-flight.nd2')).toBe(false);
     expect(c.get('COS26-1.zip')).toMatchObject({ reason: 'export-expired', root: 'exports' });
     expect(c.has('COS26-2.zip')).toBe(false);
   });
@@ -510,6 +517,121 @@ describe('runStorageGc', () => {
     expect(summary.aborted).toMatch(/scanned bytes/);
     expect(summary.deletedFiles).toBe(0);
     expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
+  it('does not let a stale staged upload trip the breaker or hide a wrong plan', async () => {
+    const big = async (rel: string, bytes: number): Promise<void> => {
+      await put(rel);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), OLD / 1000, OLD / 1000);
+    };
+    // A 50 kB orphaned ND2 in staging next to 10 kB of live data and a 2 kB dead
+    // project: staging is 80 % of the tree, the user-data plan 2/12 of the rest.
+    await big(`${U}/${P}/originals/a.jpg`, 10_000);
+    await big('videos/_staging/orphan.nd2', 50_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 2_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toBeUndefined();
+    expect(await exists('videos/_staging/orphan.nd2')).toBe(false);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(false);
+    expect(await exists(`${U}/${P}/originals/a.jpg`)).toBe(true);
+  });
+
+  it('still aborts a wrong plan when a big staged upload would dilute the ratio', async () => {
+    const big = async (rel: string, bytes: number): Promise<void> => {
+      await put(rel);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), OLD / 1000, OLD / 1000);
+    };
+    // Staging 50 kB, live 2 kB, dead project 10 kB: over the whole tree the
+    // plan is 10/62 (would pass); over user data it is 10/12 and must abort.
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/orphan.nd2', 50_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toMatch(/staging excluded/);
+    expect(summary.deletedFiles).toBe(0);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
+  it('does not let an upload still being written dilute the ratio either', async () => {
+    const big = async (rel: string, bytes: number, mtimeMs = OLD): Promise<void> => {
+      await put(rel, mtimeMs);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), mtimeMs / 1000, mtimeMs / 1000);
+    };
+    // A FRESH 50 kB upload in staging (not a candidate, still scanned), live
+    // 2 kB, dead project 10 kB: 10/62 over the tree, 10/12 over user data.
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/in-flight.nd2', 50_000, NOW - 60_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toMatch(/staging excluded/);
+    expect(summary.deletedFiles).toBe(0);
+    expect(await exists('videos/_staging/in-flight.nd2')).toBe(true);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
+  it('stays closed when an upload grows between the tree walk and the staging scan', async () => {
+    const big = async (rel: string, bytes: number, mtimeMs = OLD): Promise<void> => {
+      await put(rel, mtimeMs);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), mtimeMs / 1000, mtimeMs / 1000);
+    };
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/in-flight.nd2', 50_000, NOW - 60_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+    // The upload keeps growing: every later look at it sees 13 kB more.
+    const inFlight = path.join(uploads, 'videos/_staging/in-flight.nd2');
+    const realLstat = fs.lstat.bind(fs);
+    let looks = 0;
+    const spy = vi.spyOn(fs, 'lstat').mockImplementation((async (p: string) => {
+      const st = await realLstat(p);
+      if (p !== inFlight) return st;
+      looks += 1;
+      return Object.assign(Object.create(Object.getPrototypeOf(st)), st, {
+        size: st.size + (looks - 1) * 13_000,
+      });
+    }) as typeof fs.lstat);
+
+    try {
+      const summary = await runStorageGc('delete', {
+        uploadDir: uploads,
+        exportDir: exportsDir,
+        now: () => NOW,
+      });
+      expect(summary.aborted).toMatch(/staging excluded/);
+      expect(summary.deletedFiles).toBe(0);
+      expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('aborts a plan it cannot weigh (nothing scanned)', () => {
+    expect(deletionBreaker(10, 0)).toMatch(/staging excluded/);
+    expect(deletionBreaker(10, -3)).toMatch(/staging excluded/);
+    expect(deletionBreaker(0, 0)).toBeUndefined();
+    expect(deletionBreaker(5, 10)).toBeUndefined();
+    expect(deletionBreaker(6, 10)).toMatch(/6 of 10/);
   });
 
   it('computes the preview version the listing hands out', async () => {

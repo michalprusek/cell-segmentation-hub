@@ -23,6 +23,14 @@ axis:
 
 Stdout protocol: ``PROGRESS <0..1> <done> <total>`` lines during the loop, then
 a single result-JSON object on its own line.
+
+Memory: both modes read the file ONE TIMEPOINT AT A TIME through
+:class:`Nd2Frames` (``ND2File.read_frame``), so peak ANONYMOUS memory does not
+grow with the number of frames or positions. RSS does: nd2 mmaps the file, and
+the pages of every frame read stay resident as clean, reclaimable page cache
+that is still charged to the backend's cgroup (6.88 GiB RSS, 127 MiB of it
+anonymous, on a real 7 GB ND2; docs/architecture/backend.md). See
+:class:`Nd2Frames` for why this does not go through dask.
 """
 from __future__ import annotations
 
@@ -34,6 +42,7 @@ import sys
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -133,7 +142,8 @@ def _to_png_dtype(arr: np.ndarray) -> np.ndarray:
 
 
 def _save_png(arr: np.ndarray, path: Path) -> None:
-    # Materialise any lazy (dask) slice before PIL, which needs a real ndarray.
+    # PIL needs a real ndarray; a plane of a frame already is one, so this is a
+    # no-op there and only matters for an array-like a caller hands in.
     save_frame_png(_to_png_dtype(np.asarray(arr)), path)
 
 
@@ -286,6 +296,140 @@ def select_position(arr: np.ndarray, axes: str, position: int):
         )
     sub = np.take(arr, position, axis=i)
     return sub, axes[:i] + axes[i + 1 :]
+
+
+# The axes ``nd2`` stores INSIDE one frame (its ``AXIS.frame_coords()``: channel,
+# Y, X and the RGB sample axis ``S``). Every other axis of ``ND2File.sizes`` is
+# a loop (T, P, Z, ...) the file is a sequence of frames over, and ``sizes``
+# always lists the loops first, in acquisition order, then the frame axes.
+_ND2_FRAME_AXES = frozenset("CYXS")
+
+
+class Nd2Frames:
+    """Lazy ``(T, C, Y, X)`` view of one position of an open ``nd2.ND2File``.
+
+    ``frames[t]`` reads from the file ONLY the raw frames timepoint ``t`` needs
+    (one, or one per Z plane) and returns that timepoint's ``(C, Y, X)`` array;
+    nothing else is ever held. ``_write_frames`` and ``_save_position_tiff``
+    consume it one timepoint at a time, so peak anonymous memory is a few frames
+    whatever the length of the video or the number of positions (RSS also holds
+    the pages nd2 has mmapped, which grow with the file; see the module doc).
+
+    WHY NOT DASK (``f.to_dask()``) OR ``f.asarray()``
+    ------------------------------------------------
+    This replaced both. Measured 2026-12-05 on the production backend image:
+
+    * ``f.to_dask()`` RAISES there. ``import dask`` dies with ``No module named
+      'packaging.version'``: the image's build dependency ``pango-dev`` pulls
+      in ``glib-dev`` -> Alpine's ``py3-packaging``, which overwrites the
+      ``packaging`` pip installed for dask, and ``apk del .build-deps`` then
+      deletes those files, leaving only ``ranges.py``. The extractor then took its "no dask" fallback,
+      ``f.asarray()`` — the WHOLE file decoded into memory, every position at
+      once — on every ND2 upload, single- and multi-position alike, and the
+      warning that said so was cut off the 500-character stderr tail the backend
+      logs.
+    * Even with dask working, the multi-position path did
+      ``np.asarray(darr[position])``: one whole position in memory, which at
+      3 x 2048x2048 uint16 is 24 MiB per timepoint and fills the 12 GiB backend
+      cgroup at a few hundred frames.
+
+    Reading the frames directly removes the dependency instead of repairing it,
+    so it cannot silently fall back again. It is ``nd2``'s own recipe, not a
+    reinvention: ``ND2File.asarray(position=...)`` and the dask chunk reader
+    ``_dask_block`` both map loop coordinates to a sequence index with
+    ``np.ravel_multi_index(coords, coord_shape)`` over the non-frame axes of
+    ``sizes`` and call ``read_frame`` on it, and ``asarray`` reshapes the
+    stacked frames to ``sizes`` — exactly what ``__getitem__`` does for the
+    frames of one timepoint.
+
+    The pixels are then put through the SAME ``select_position`` and
+    ``normalize_to_tcyx`` the whole array used to go through, applied to a
+    block holding just timepoint ``t`` (``T`` kept, length 1). Both are
+    per-timepoint operations (position slice, Z max-projection, squeeze,
+    axis insert, transpose), so the result is identical, and every layout rule
+    and its error message still lives in one place. The first timepoint is read
+    in the constructor, which is what validates the layout (an unsupported loop
+    axis raises ``UnsupportedND2`` before any file is written) and gives
+    ``shape`` / ``dtype``.
+
+    ``position`` is an index into the position axis (``P``, or ``S`` — see
+    ``_POSITION_AXES``); ``None`` for a single-position file.
+    """
+
+    def __init__(self, f, position: int | None = None) -> None:
+        sizes = {str(k): int(v) for k, v in dict(f.sizes).items()}
+        self._f = f
+        self._axes = "".join(sizes)
+        self._loop_axes = tuple(a for a in sizes if a not in _ND2_FRAME_AXES)
+        self._loop_shape = tuple(sizes[a] for a in self._loop_axes)
+        self._frame_shape = tuple(
+            sizes[a] for a in sizes if a in _ND2_FRAME_AXES
+        )
+        self._position = position
+        self._pos_axis = None
+        if position is not None:
+            self._pos_axis = position_axis(self._axes)
+            if self._pos_axis is None:
+                raise UnsupportedND2(
+                    f"select_position called but axes '{self._axes}' have no "
+                    f"P/S axis."
+                )
+            n = sizes[self._pos_axis]
+            if not 0 <= position < n:
+                raise UnsupportedND2(
+                    f"position {position} out of range 0..{n - 1} for axis "
+                    f"'{self._pos_axis}'."
+                )
+        # normalize_to_tcyx never resizes T: it keeps the axis or inserts a
+        # length-1 one, so the frame count is the T loop's size (or 1).
+        self._t_count = sizes.get("T", 1)
+        first = self[0]
+        self.shape = (self._t_count, *(int(s) for s in first.shape))
+        self.dtype = first.dtype
+
+    def __len__(self) -> int:
+        return self._t_count
+
+    def __getitem__(self, t) -> np.ndarray:
+        t = int(t)
+        if not 0 <= t < self._t_count:
+            raise IndexError(f"timepoint {t} out of range 0..{self._t_count - 1}")
+        ranges: list = []
+        for axis, n in zip(self._loop_axes, self._loop_shape):
+            if axis == "T":
+                ranges.append((t,))
+            elif axis == self._pos_axis:
+                ranges.append((self._position,))
+            else:
+                ranges.append(range(n))
+        if self._loop_shape:
+            seqs = [
+                int(np.ravel_multi_index(c, self._loop_shape))
+                for c in product(*ranges)
+            ]
+        else:
+            seqs = [0]  # a single-frame file: nd2 reads it as sequence 0
+
+        # Filled frame by frame so only one raw frame is alive besides the block.
+        block = None
+        for i, seq in enumerate(seqs):
+            raw = np.asarray(self._f.read_frame(seq)).reshape(self._frame_shape)
+            if block is None:
+                block = np.empty((len(seqs), *self._frame_shape), dtype=raw.dtype)
+            block[i] = raw
+            del raw
+        block = block.reshape(
+            tuple(len(r) for r in ranges) + self._frame_shape
+        )
+
+        axes = self._axes
+        if self._pos_axis is not None:
+            # A loop position axis was already narrowed to this position by the
+            # read above (length 1 -> index 0); the RGB ``S`` axis lives inside
+            # the frame and is picked here, as the whole-array slice did.
+            idx = 0 if self._pos_axis in self._loop_axes else self._position
+            block, axes = select_position(block, axes, idx)
+        return np.ascontiguousarray(normalize_to_tcyx(block, axes)[0])
 
 
 def _build_channel_meta(f, count: int) -> list[dict]:
@@ -455,24 +599,54 @@ def _position_interval_ms(
     return _median_interval_ms([timestamps_s[i] for i in idx])
 
 
-def _save_position_tiff(arr_tcyx: np.ndarray, path: Path) -> None:
-    """Write one position's normalized ``(T, C, Y, X)`` array as a
-    self-contained single-position OME-TIFF (16-bit preserved, zlib-
-    compressed).
+# How much raw image data tifffile may hold while it compresses strips in
+# parallel. Its default is 2 x 256 MiB, and with an iterator as input every
+# buffered strip is a view that keeps its whole plane alive — 512 MiB of planes,
+# more than the rest of the extract needs at 2048x2048. 64 MiB is eight such
+# planes, still a full batch for its two encoder threads on this host. It
+# changes only how strips are batched, never their bytes (tifffile encodes each
+# strip on its own; pinned by tests/test_extract_nd2_streaming.py).
+_TIFF_BUFFER_BYTES = 64 * 2**20
+
+
+def _save_position_tiff(frames_tcyx, path: Path) -> None:
+    """Write one position's ``(T, C, Y, X)`` frames as a self-contained
+    single-position OME-TIFF (16-bit preserved, zlib-compressed).
 
     This is the per-position *original* that downstream readers (the MT
     metrics ML endpoint) load instead of the multi-position source ND2 —
     which they can't index by position and would mis-read or crash on. The
     canonical ``TCYX`` axes tag is what ``_normalize_axes_tiff`` keys on, so
     each position round-trips back to exactly its own ``(T, C, Y, X)``.
+
+    ``frames_tcyx`` is an :class:`Nd2Frames` (or anything with ``shape``,
+    ``dtype`` and ``[t]``). It is STREAMED: tifffile is given a generator of
+    planes plus the shape, and writes page by page, so the position is never
+    held whole. tifffile turns an ndarray into exactly this page iterator
+    (``iter_images``) before encoding, so the file is the one the old
+    whole-array call wrote — same tags, same strips, same compressed bytes; only
+    the random OME UUID differs, as it does between any two writes.
     """
     import tifffile
+
+    shape = tuple(int(s) for s in frames_tcyx.shape)
+    T, C = shape[0], shape[1]
+
+    def planes():
+        for t in range(T):
+            frame = np.asarray(frames_tcyx[t])
+            for c in range(C):
+                yield frame[c]
+
     tifffile.imwrite(
         str(path),
-        arr_tcyx,
+        planes(),
+        shape=shape,
+        dtype=frames_tcyx.dtype,
         ome=True,
         metadata={"axes": "TCYX"},
         compression="zlib",
+        buffersize=_TIFF_BUFFER_BYTES,
     )
 
 
@@ -482,12 +656,12 @@ def _write_frames(
 ) -> tuple[dict[int, list], dict[int, list[str]], dict[int, list[bool]]]:
     """Write one PNG per (frame, channel) under ``frames_root/<TTTT>/``.
 
-    ``arr_tcyx`` is a dask OR numpy ``(T, C, Y, X)`` array. Frames are streamed
-    with a BOUNDED number in flight so peak memory is a small constant,
-    independent of ``T`` (the dask path stays lazy until here), and the
-    CPU-bound PNG encoding is fanned across a thread pool (PIL releases the GIL
-    during zlib). Frames are materialised SEQUENTIALLY in the calling thread —
-    one dask compute at a time, since the nd2-backed reader is not assumed
+    ``arr_tcyx`` is an :class:`Nd2Frames` (or a numpy ``(T, C, Y, X)`` array).
+    Frames are streamed with a BOUNDED number in flight so peak memory is a
+    small constant, independent of ``T`` (an ``Nd2Frames`` reads nothing until
+    indexed here), and the CPU-bound PNG encoding is fanned across a thread pool
+    (PIL releases the GIL during zlib). Frames are materialised SEQUENTIALLY in
+    the calling thread — one read at a time, since the nd2 reader is not assumed
     thread-safe — then their PNGs are encoded in parallel. ``on_frame()`` is
     called once per written frame, in ascending frame order, for progress
     accounting.
@@ -703,36 +877,12 @@ def main() -> int:
         pixel_size_um = _read_pixel_size_um(f)
         timestamps = _event_timestamps_s(f)
 
-        # Lazy access keeps peak memory to one position at a time for big
-        # multipoint files (the decoded array is P× one position's size).
-        # Fall back to a full in-RAM array if dask isn't available — this
-        # materializes the whole P×T×C×Y×X array, so log at warn with the
-        # position count so an OOM on a large multipoint file is diagnosable
-        # rather than a bare "python helper exited" downstream.
-        try:
-            darr = f.to_dask()
-            use_dask = True
-        except Exception as exc:
-            sys.stderr.write(
-                f"WARNING: ND2 to_dask failed ({exc}); falling back to a full "
-                f"in-RAM asarray for {p_count} position(s) — may OOM on large "
-                f"multipoint files\n"
-            )
-            darr = None
-            use_dask = False
-
         # ---- Single-position path (historical contract, unchanged) -------
         if p_count <= 1:
-            # Keep the array LAZY (dask) through normalisation so _write_frames
-            # streams it frame-by-frame instead of materialising the whole
-            # T×C×Y×X stack (multi-GB for a long 2048² video). Falls back to a
-            # full in-RAM array only when dask was unavailable. normalize_to_tcyx
-            # uses only dask-supported ops (transpose / squeeze / expand_dims /
-            # max), so it stays lazy on a dask input.
-            src = darr if use_dask else f.asarray()
-            arr = normalize_to_tcyx(src, axes)
-            T, _C, H, W = (int(arr.shape[0]), int(arr.shape[1]),
-                           int(arr.shape[2]), int(arr.shape[3]))
+            # Read one timepoint at a time (see Nd2Frames); _write_frames
+            # streams it, so a long 2048² video is never held whole.
+            arr = Nd2Frames(f)
+            T, _C, H, W = arr.shape
 
             done = 0
             def _tick():
@@ -780,11 +930,6 @@ def main() -> int:
         pos_meta = _read_position_meta(f, p_count)
         time_outer = _time_is_outer(f)
         t_count = int(sizes.get("T", 1) or 1)
-        p_axis_idx = axes.index(pos_axis)
-        sub_axes = axes[:p_axis_idx] + axes[p_axis_idx + 1 :]
-
-        # Pre-load once for the non-dask fallback (avoid re-reading per pos).
-        full_arr = None if use_dask else f.asarray()
 
         # Estimate total frame-writes for a monotonic progress fraction.
         total_writes = max(1, p_count * max(1, t_count))
@@ -792,16 +937,14 @@ def main() -> int:
         positions_out = []
 
         for p in range(p_count):
-            if use_dask:
-                idx = tuple(
-                    p if k == p_axis_idx else slice(None) for k in range(len(axes))
-                )
-                sub = np.asarray(darr[idx])
-            else:
-                sub = np.take(full_arr, p, axis=p_axis_idx)
-            norm = normalize_to_tcyx(sub, sub_axes)
-            T, _C, H, W = (int(norm.shape[0]), int(norm.shape[1]),
-                           int(norm.shape[2]), int(norm.shape[3]))
+            # One timepoint of position p at a time — never the whole position,
+            # let alone the whole file (see Nd2Frames). Each timepoint is read
+            # twice, once for the PNGs and once for original.tif, instead of the
+            # position being held between the two passes. A read is ~8 ms for a
+            # 2-channel 2048x2048 timepoint (measured 2026-12-05 on a real
+            # uncompressed ND2) against ~0.6 s to register and encode it.
+            norm = Nd2Frames(f, p)
+            T, _C, H, W = norm.shape
 
             subdir = f"pos_{p:04d}"
 

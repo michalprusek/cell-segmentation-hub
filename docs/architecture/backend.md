@@ -201,6 +201,48 @@ measurement.
 A multi-position ND2 fans out into one container per position, each with its own
 self-contained single-position OME-TIFF; the uploaded `.nd2` is then deleted.
 
+**Memory.** `extract_nd2.py` reads the file one timepoint at a time
+(`Nd2Frames`, over `ND2File.read_frame`) — for the PNGs and again for each
+position's `original.tif`, which tifffile writes from a page generator — so its
+ANONYMOUS memory does not grow with the frame count or the number of positions.
+Until 2026-12-05 it did: dask does not import in the backend image (an Alpine
+build dependency half-deletes the `packaging` it needs), so every ND2 fell back
+to `f.asarray()`, the whole file in memory. Measured on real ND2 files in the
+backend image: an 837 MB acquisition (T19 x P7 x C3, 1024x1024) took 1.84 GiB
+of anonymous memory and 109 s with the old extractor, and 97-148 MiB and
+31-45 s with the new one (registration off and on), with byte-identical output;
+a 7 GB one (T174 x P4 x C3, 1300x1300) took 127 MiB.
+
+**RSS is not flat.** nd2 memory-maps the file, so the pages of every frame read
+stay resident: the 7 GB file ended at 6.88 GiB RSS, 6.75 GiB of it the mapping.
+They are clean page cache, which the kernel reclaims under pressure instead of
+killing anything, but they are charged to the backend's memory cgroup (as is the
+page cache from writing the frames), so `docker stats` and `memory.current`
+grow with the file. The figures this section first gave, 530 MB at 20 frames
+and 536 MB at 200, came from a fake reader with no mmap; the flat-memory test in
+`tests/test_extract_nd2_streaming.py` measures traced Python allocations, not RSS.
+
+Every Python helper is spawned with `NUMPY_MADVISE_HUGEPAGE=0`
+(`services/video/pythonHelperEnv.ts`, which carries the measurements): numpy's
+transparent-huge-page request turns each large allocation into synchronous
+memory compaction on a fragmented host, which is what stalled the host on
+2026-12-04 (36 s per frame instead of 0.6 s). It costs about 0.2 s per
+timepoint when huge pages are free.
+
+Video uploads are staged in `<UPLOAD_DIR>/videos/_staging`
+(`config/videoUploadTmpDir.ts`), on the same volume as their destination, so
+persisting one is a rename. Staged in the container's `/tmp` (the default until
+2026-12-05), every upload was copied in full across disks (EXDEV). The storage
+GC sweeps files left there for over a day. The dir is inside the tree nginx
+serves as `/uploads/`, so `nginx.production.conf` refuses
+`/uploads/videos/_staging/` with a `^~` location, as it does
+`/uploads/essays/_staging/` (the Automated Essays upload) and all of
+`/uploads/feedback/`; `^~` because a plain prefix loses to any matching regex
+location. A staging dir cannot move to a sibling of `blue` instead, because that
+would be a second bind mount in the backend container and a rename across two
+mounts is EXDEV even on one filesystem. `config/__tests__/uploadStagingNotServed.test.ts`
+checks every staging dir against the real compose and nginx files.
+
 ---
 
 ## Export

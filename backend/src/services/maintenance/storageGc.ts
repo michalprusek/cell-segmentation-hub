@@ -171,6 +171,10 @@ export interface GcCandidate {
   newestMtimeMs: number;
 }
 
+/** Upload staging dirs under UPLOAD_DIR: feedback attachments and video uploads
+ *  while multer writes them (config/videoUploadTmpDir.ts). */
+const STAGING_DIRS = ['feedback/_staging', 'videos/_staging'] as const;
+
 export interface GcPlan {
   candidates: GcCandidate[];
   scannedBytes: number;
@@ -297,8 +301,10 @@ async function list(abs: string): Promise<Entry[]> {
  * the grace period out. Only an empty subtree falls back to its own mtime.
  */
 async function measure(
-  abs: string
+  abs: string,
+  skip?: ReadonlySet<string>
 ): Promise<{ bytes: number; files: number; newestMtimeMs: number }> {
+  if (skip?.has(abs)) {return { bytes: 0, files: 0, newestMtimeMs: 0 };}
   let st;
   try {
     st = await fs.lstat(abs);
@@ -312,7 +318,7 @@ async function measure(
   let files = 0;
   let newestFileMtimeMs = 0;
   for (const entry of await list(abs)) {
-    const m = await measure(path.join(abs, entry.name));
+    const m = await measure(path.join(abs, entry.name), skip);
     bytes += m.bytes;
     files += m.files;
     if (m.files > 0) {
@@ -362,8 +368,13 @@ class Planner {
     this.candidates.push({ key, root, kind, reason, ...m });
   }
 
+  /** The bytes the deletion breaker weighs a plan against. Upload staging is
+   *  never user data and is skipped HERE, in the same walk, rather than
+   *  measured separately and subtracted: an upload that grows between two
+   *  measurements would make the difference wrong, even negative. */
   async tally(key: string): Promise<void> {
-    const m = await measure(this.abs(key));
+    const staging = new Set(STAGING_DIRS.map(k => this.abs(k)));
+    const m = await measure(this.abs(key), staging);
     this.scannedBytes += m.bytes;
     this.scannedFiles += m.files;
   }
@@ -619,7 +630,11 @@ export async function planStorageGc(options: {
   await planner.projectsTree();
   await planner.converted();
   await planner.scratch('temp', 'temp');
-  await planner.scratch(path.posix.join('feedback', '_staging'), 'staging');
+  await planner.scratch(STAGING_DIRS[0], 'staging');
+  // The video multer's own staging dir (config/videoUploadTmpDir.ts): a file
+  // there is renamed away the moment its upload finishes, so one older than
+  // the grace period is an upload a crash or a restart orphaned.
+  await planner.scratch(STAGING_DIRS[1], 'staging');
 
   if (exportDir) {
     for (const entry of await list(exportDir)) {
@@ -710,6 +725,20 @@ export interface GcSummary {
 
 /** Above this fraction of the scanned bytes, a plan is assumed to be wrong. */
 const MAX_DELETE_FRACTION = 0.5;
+
+/**
+ * Why a plan must not run, or undefined. `scannedBytes` already excludes
+ * upload staging (`Planner.tally`), and the staging candidates are not in
+ * `plannedBytes`. Fail closed: a plan that deletes something while the bytes
+ * it is weighed against are zero or less cannot be checked, so it aborts.
+ */
+export function deletionBreaker(plannedBytes: number, scannedBytes: number): string | undefined {
+  if (plannedBytes <= 0) {return undefined;}
+  if (scannedBytes <= 0 || plannedBytes / scannedBytes > MAX_DELETE_FRACTION) {
+    return `plan would delete ${plannedBytes} of ${scannedBytes} scanned bytes (upload staging excluded)`;
+  }
+  return undefined;
+}
 const REPORTS_KEPT = 30;
 
 function reportDir(): string {
@@ -775,18 +804,22 @@ export async function runStorageGc(
   const plan = await planStorageGc({ uploadDir, exportDir, snapshot, now: started });
   summary.scannedFiles = plan.scannedFiles;
   summary.scannedBytes = plan.scannedBytes;
+  // The breaker guards user data against a wrong plan (a broken snapshot makes
+  // everything look orphaned). Upload staging (multer files, finished or still
+  // being written) is never user data, so it is left out of BOTH sides of the
+  // ratio: in the numerator one orphaned multi-GB ND2 could trip the breaker
+  // and block every run; in the denominator a big staged file, stale OR fresh,
+  // would dilute the ratio and let a wrong plan delete user data underneath it.
   let plannedBytes = 0;
   for (const c of plan.candidates) {
     const bucket = (summary.planned[c.reason] ??= { count: 0, files: 0, bytes: 0 });
     bucket.count++;
     bucket.files += c.files;
     bucket.bytes += c.bytes;
-    if (c.root === 'uploads') {plannedBytes += c.bytes;}
+    if (c.root === 'uploads' && c.reason !== 'staging') {plannedBytes += c.bytes;}
   }
 
-  if (plan.scannedBytes > 0 && plannedBytes / plan.scannedBytes > MAX_DELETE_FRACTION) {
-    summary.aborted = `plan would delete ${plannedBytes} of ${plan.scannedBytes} scanned bytes`;
-  }
+  summary.aborted = deletionBreaker(plannedBytes, plan.scannedBytes);
 
   if (mode === 'delete' && !summary.aborted) {
     for (const c of plan.candidates) {

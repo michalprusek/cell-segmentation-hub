@@ -159,6 +159,63 @@ describe('pythonExtractor', () => {
     });
   });
 
+  // ── Child environment ─────────────────────────────────────────────────────
+
+  describe('helper environment', () => {
+    // numpy's transparent-huge-page madvise made every frame of an ND2 extract
+    // compact memory synchronously on a fragmented host: 36 s per frame and a
+    // host-wide memory stall on 2026-12-04 (numbers in pythonHelperEnv.ts).
+    // The helper must never be spawned without the opt-out, whichever entry
+    // point reaches runHelper.
+    const entryPoints: Array<[string, () => Promise<unknown>]> = [
+      ['extractNd2', () => extractNd2('/data/file.nd2', '/dest', undefined, true)],
+      ['extractTiffStack', () => extractTiffStack('/a', '/b')],
+      ['classifyTiff', () => classifyTiff('/tmp/upload.tif')],
+      [
+        'correctDriftInContainer',
+        () => correctDriftInContainer('/dest/c1', ['IRM'], 'IRM'),
+      ],
+    ];
+
+    it.each(entryPoints)(
+      '%s spawns its helper with NUMPY_MADVISE_HUGEPAGE=0 and the backend env',
+      async (_name, call) => {
+        delete process.env.NUMPY_MADVISE_HUGEPAGE;
+        process.env.SPHEROSEG_TEST_PASSTHROUGH = 'kept';
+        const fake = makeFakeChild();
+        setupSpawn(fake);
+        resolveWith(fake, [JSON.stringify(makePythonResult())]);
+
+        try {
+          await call();
+        } finally {
+          delete process.env.SPHEROSEG_TEST_PASSTHROUGH;
+        }
+
+        const options = mockSpawn.mock.calls[0][2];
+        expect(options?.env?.NUMPY_MADVISE_HUGEPAGE).toBe('0');
+        // The opt-out is ADDED to the backend's environment, not a replacement
+        // for it: PATH and everything else the backend runs with must survive.
+        expect(options?.env?.SPHEROSEG_TEST_PASSTHROUGH).toBe('kept');
+      }
+    );
+
+    it('leaves an operator-set NUMPY_MADVISE_HUGEPAGE alone', async () => {
+      process.env.NUMPY_MADVISE_HUGEPAGE = '1';
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      resolveWith(fake, [JSON.stringify(makePythonResult())]);
+
+      try {
+        await extractNd2('/data/file.nd2', '/dest');
+      } finally {
+        delete process.env.NUMPY_MADVISE_HUGEPAGE;
+      }
+
+      expect(mockSpawn.mock.calls[0][2]?.env?.NUMPY_MADVISE_HUGEPAGE).toBe('1');
+    });
+  });
+
   describe('classifyTiff', () => {
     it('runs the extractor in --classify mode on the source alone, and returns its verdict', async () => {
       const fake = makeFakeChild();

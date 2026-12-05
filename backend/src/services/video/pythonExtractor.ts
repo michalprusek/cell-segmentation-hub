@@ -13,6 +13,7 @@ import { spawn } from 'child_process';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { logger } from '../../utils/logger';
+import { pythonHelperEnv } from './pythonHelperEnv';
 import {
   ChannelMeta,
   defaultColorForWavelength,
@@ -77,7 +78,10 @@ async function runHelper<T = PythonResult>(
   const scriptPath = path.join(HELPERS_DIR, scriptName);
 
   return new Promise<T>((resolve, reject) => {
-    const child = spawn(interpreter, [scriptPath, ...args]);
+    // No transparent huge pages for numpy: see pythonHelperEnv for the numbers.
+    const child = spawn(interpreter, [scriptPath, ...args], {
+      env: pythonHelperEnv(),
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => {

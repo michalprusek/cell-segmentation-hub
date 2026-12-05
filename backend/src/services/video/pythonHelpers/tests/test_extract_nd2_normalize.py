@@ -246,23 +246,6 @@ def test_write_frames_byte_identical_to_sequential():
     assert _digest(par) == _digest(seq), "parallel write changed the PNG bytes"
 
 
-def test_write_frames_streams_dask_input_identically():
-    # The single-position path now hands _write_frames a LAZY dask array; it must
-    # produce the same bytes as the equivalent numpy array. Skip if dask absent.
-    try:
-        import dask.array as da
-    except ImportError:
-        return
-    rng = np.random.RandomState(5)
-    arr = (rng.rand(9, 1, 20, 20) * 5000).astype(np.uint16)
-    darr = da.from_array(arr, chunks=(1, 1, 20, 20))
-    a = Path(tempfile.mkdtemp())
-    b = Path(tempfile.mkdtemp())
-    _write_frames(darr, a, ["c0"])  # dask (streamed)
-    _write_frames(arr, b, ["c0"])  # numpy
-    assert _digest(a) == _digest(b)
-
-
 def test_write_frames_single_frame_and_workers():
     # T=1 (the single-frame IRM case) must not divide-by-zero on worker sizing.
     arr = np.full((1, 1, 16, 16), 300, np.uint16)
