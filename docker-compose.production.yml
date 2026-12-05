@@ -105,6 +105,13 @@ services:
       - ./backend/data:/app/data
       - ./logs/backend:/app/logs
     restart: always
+    # RAM + swap together (Compose: swap.max = memswap_limit - memory), so this
+    # allows 2 GiB of swap. Unset, Docker gives a container as much swap as RAM:
+    # 12 GiB here and 12 GiB for ml, each more than the host's whole 8 GiB swap.
+    # The backend's anonymous memory is small (~150 MB idle, the ND2 helper
+    # 97-148 MiB since it streams); its swap peak was 0.29 GiB over 2026-12-03..05.
+    # See docs/claude/deploy-gotchas.md ("Swap").
+    memswap_limit: 14G
     deploy:
       resources:
         limits:
@@ -291,6 +298,12 @@ services:
       - ./backend/segmentation/sperm_final/best_model.pth:/app/sperm_final/best_model.pth:ro
       - ./backend/uploads/blue:/app/uploads
     restart: always
+    # RAM + swap together, so 4 GiB of swap (see the backend's note). The ML
+    # parks idle model weights in swap under host pressure: its swap peak was
+    # 2.16 GiB over 2026-12-04..05, and on 2026-10-23 a runaway request held
+    # 8.23 GiB, the host's whole swap. 4 GiB covers the normal peak twice and
+    # keeps ml + backend to 6 of the host's 8 GiB.
+    memswap_limit: 16G
     deploy:
       resources:
         limits:
