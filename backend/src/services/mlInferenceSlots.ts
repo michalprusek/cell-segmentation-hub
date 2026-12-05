@@ -25,8 +25,8 @@ import { Semaphore, type SemaphorePermit } from '../utils/concurrency';
  * timed out after waiting up to 1 371 s in the ML for 1-5 s of work each, the
  * ML still computed every one of them (3 567 s, 39 % of its busy time), and 29
  * retries reached the ML while the abandoned first attempt of the same image
- * was still there. Waiting HERE instead costs nothing: no timer runs, and
- * nothing is computed for a caller that has gone.
+ * was still there. Waiting HERE instead costs nothing: no timer runs while a
+ * request waits for the slot, and the ML computes nothing for it meanwhile.
  *
  * A CLIENT TIMEOUT DOES NOT FREE THE ML. The request's caller has gone, but
  * the ML still computes what it was sent; handing the slot on at that moment
@@ -43,7 +43,8 @@ import { Semaphore, type SemaphorePermit } from '../utils/concurrency';
  * the adapter, i.e. when `post()` is called; with `maxRedirects` != 0 (axios'
  * default) the transport is follow-redirects 1.16, which starts that timer
  * when the request is given a socket (`index.js:217-270`). So every caller must
- * CALL `post()` inside `run()`, never build the request promise first.
+ * CALL `post()` inside `runMlInference`, never build the request promise
+ * first.
  *
  * Every inference request goes through `runMlInference`, which must be given
  * that request's timeout: a holder that never settles would hold the slot,

@@ -24,7 +24,7 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
 
 9. **Docker compose without `--env-file`**. Env vars (e.g. `PG_PASSWORD`, `JWT_SECRET`) silently empty in the container. Check: `docker exec ... env | grep <VAR>` after recreate.
 
-10. **Queue worker stuck on `isProcessing=true`**. ML recreate during an in-flight axios POST leaves the backend in a deadlock state. Check: tail backend logs after deploy; if no progress, restart backend.
+10. **Queue worker stuck on `isProcessing=true`**. ML recreate during an in-flight axios POST leaves the backend in a deadlock state. Check: tail backend logs after deploy; if no progress, restart backend. One mechanism, reproduced 2026-12-05 (#681): the interceptor retried a refused connection with the form-data stream the first attempt had drained, so the retry sent no body and hung until its axios timeout (5-45 min) holding the ML slot; the body is now bytes. Since #681 the 10-minute watchdog also releases the slot of a cycle hung before its request.
 
 11. **TDZ on useCallback referencing a later `const`**. New `useCallback` / `useMemo` / `useEffect` placed BEFORE a `const x = ...` it captures in its deps array (or body) throws `Cannot access '<single letter>' before initialization` at runtime — TS doesn't catch it because the component body looks like a flat scope. Production minified bundle shows the error as a single letter (`'A'`, `'b'`). Check: when reordering hooks in `SegmentationEditor.tsx`, ensure any hook that touches `video.*`, `editor.*`, `selectedImage.*` is placed AFTER the corresponding `const video = ...`, etc.
 

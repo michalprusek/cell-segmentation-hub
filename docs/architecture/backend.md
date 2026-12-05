@@ -72,7 +72,25 @@ The worker:
    in progress than there are slots). Until
    2026-12 the worker sent 4 at a time and the editor 4 more; on 2026-12-04
    58 requests timed out after waiting up to 1 371 s inside the ML for 1-5 s
-   of work, and the ML computed every one of them anyway;
+   of work, and the ML computed every one of them anyway.
+   **A request that timed out keeps the slot** until the ML has finished the
+   work it left there (`runMlInference`): the backend polls
+   `GET /api/v1/status` every 2 s until `inference_busy` is false, the field
+   is missing (an older ML), three reads in a row fail (the ML is down), or
+   as long again as the request's own timeout has passed. The error reaches
+   the caller after that, so the queue cycle counts the request as in flight
+   until then;
+   **An image is never sent twice at once.** The 5-minute stuck sweep puts a
+   `processing` row back to `queued` by age, also one whose inference runs
+   past 5 minutes: the worker does not pick an image whose dispatch is still
+   at the ML or being saved, and the claim is compare-and-set (only a row
+   still `queued` becomes the batch's);
+   **The 10-minute watchdog** takes over a cycle that has held its slot that
+   long with no inference request in it (a database or storage await that
+   never returned): it releases the slot, which every ML caller waits for,
+   puts the rows back to `queued` and starts a fresh cycle. A slot that
+   carries a request is left to that request's own timeout (up to 45 min for
+   a huge frame) and the drain after it;
 2. selects the item, **deprioritising users who were recently served** so one
    200-frame video cannot monopolise the GPU;
 3. **enforces model/project-type compatibility here**, not at enqueue. The
@@ -87,7 +105,11 @@ The worker:
 6. emits WebSocket events.
 
 **Retries.** A timeout, a 5xx or a refused connection puts the item back up
-to `MAX_QUEUE_RETRIES` (3) times. An image the ML service refuses — 400, 413,
+to `MAX_QUEUE_RETRIES` (3) times. Before that, the HTTP client itself retries
+a refused connection after 2, 4 and 8 s with the same body: the multipart body
+is sent as bytes, because the form-data stream the first attempt drained went
+out empty and hung until the axios timeout (the normal course of an ML
+restart, fixed 2026-12-05). An image the ML service refuses — 400, 413,
 415 or 422, e.g. "The file could not be decoded as an image: OSError" — fails
 at once (`MlRequestRejectedError`): the same bytes get the same answer. The
 ML's own `detail` is the failure reason the `segmentationUpdate` event carries

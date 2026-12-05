@@ -122,8 +122,10 @@ Limits for this synchronous endpoint:
 - inference is serial across the whole service (one GPU), so a request can
   wait behind others — up to **3 minutes** for its turn, after which it is
   answered `503 server-busy` with `Retry-After`; once it runs it has 3 minutes
-  to finish (`504 segmentation-timeout`). Allow a client timeout of about 7
-  minutes. A job waits for its turn as long as it takes.
+  to finish (`504 segmentation-timeout`). The service keeps computing an
+  inference that ran out of time, so the 504 is sent once it has finished, at
+  most 3 minutes later. Allow a client timeout of about 10 minutes. A job
+  waits for its turn as long as it takes.
 
 ## Jobs: larger images and batches
 

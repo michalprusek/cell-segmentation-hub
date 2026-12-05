@@ -30,8 +30,12 @@ export {
  *  - SYNC_SLOT_WAIT_MS: 180 s — the longest wait for the ML slot, which the
  *    app's queue, the editor and the temporal vote take turns on too. Before
  *    that wait moved out of the ML (2026-12) it ran inside SYNC_TIMEOUT_MS;
- *    now the two are separate, and together still under nginx's 600 s. A wait
- *    that runs out answers 503 `server-busy`, as a full queue does.
+ *    now the two are separate. A wait that runs out answers 503
+ *    `server-busy`, as a full queue does.
+ *  - A request that times out keeps the slot until the ML has finished the
+ *    abandoned work, at most SYNC_TIMEOUT_MS again plus one status read
+ *    (`runMlInference`), and only then answers 504. Wait + run + drain stay
+ *    under nginx's 600 s for `/api`: 180 + 180 + 185 s.
  */
 export const SYNC_MAX_BYTES = 64 * 1024 * 1024;
 export const SYNC_TIMEOUT_MS = 180_000;
