@@ -112,8 +112,8 @@ export async function segmentWithMl(
 ): Promise<MlSegmentResponse> {
   const slot = await takeSlot(request.maxSlotWaitMs);
   try {
-    // A timeout keeps the slot until the ML has finished the abandoned work
-    // (runMlInference), so the error below arrives after that drain.
+    // A timeout keeps the slot while the ML is busy with the abandoned work
+    // (runMlInference's bounded drain), so the error below arrives after it.
     const response = await runMlInference(
       () => {
         const form = new FormData();

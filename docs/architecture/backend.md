@@ -73,13 +73,19 @@ The worker:
    2026-12 the worker sent 4 at a time and the editor 4 more; on 2026-12-04
    58 requests timed out after waiting up to 1 371 s inside the ML for 1-5 s
    of work, and the ML computed every one of them anyway.
-   **A request that timed out keeps the slot** until the ML has finished the
+   **A request that timed out keeps the slot** while the ML is busy with the
    work it left there (`runMlInference`): the backend polls
    `GET /api/v1/status` every 2 s until `inference_busy` is false, the field
    is missing (an older ML), three reads in a row fail (the ML is down), or
    as long again as the request's own timeout has passed. The error reaches
    the caller after that, so the queue cycle counts the request as in flight
-   until then;
+   until then. The drain is bounded, not a confirmation: only
+   `inference_busy: false` says the ML is free.
+   **Deploy dependency:** `inference_busy` comes from the ML of PR #680, so
+   that ML is deployed BEFORE this backend. Against an ML without the field
+   the drain ends at its first read (`no_busy_field`) and hands the slot on
+   while the abandoned inference still runs, which is the overlap the gate
+   is there to prevent;
    **An image is never sent twice at once.** The 5-minute stuck sweep puts a
    `processing` row back to `queued` by age, also one whose inference runs
    past 5 minutes: the worker does not pick an image whose dispatch is still
@@ -90,7 +96,15 @@ The worker:
    never returned): it releases the slot, which every ML caller waits for,
    puts the rows back to `queued` and starts a fresh cycle. A slot that
    carries a request is left to that request's own timeout (up to 45 min for
-   a huge frame) and the drain after it;
+   a huge frame) and the drain after it. **An attempt taken over writes
+   nothing** when it wakes: its released slot is refused
+   (`PermitRevokedError`) before any image status or queue-row write, and a
+   failure is settled only on a row that still carries the attempt's claim
+   (`status 'processing'`, the claim's `startedAt` and `retryCount`,
+   compare-and-set), so a newer attempt's row and image are never touched.
+   The cycle's first queue read (`hasQueuedItems`, before any slot) has a
+   1-minute bound of its own; a cycle that is stopped, or whose read was
+   given up on, takes no slot and claims nothing;
 2. selects the item, **deprioritising users who were recently served** so one
    200-frame video cannot monopolise the GPU;
 3. **enforces model/project-type compatibility here**, not at enqueue. The

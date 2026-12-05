@@ -32,10 +32,13 @@ export {
  *    that wait moved out of the ML (2026-12) it ran inside SYNC_TIMEOUT_MS;
  *    now the two are separate. A wait that runs out answers 503
  *    `server-busy`, as a full queue does.
- *  - A request that times out keeps the slot until the ML has finished the
- *    abandoned work, at most SYNC_TIMEOUT_MS again plus one status read
- *    (`runMlInference`), and only then answers 504. Wait + run + drain stay
- *    under nginx's 600 s for `/api`: 180 + 180 + 185 s.
+ *  - A request that times out keeps the slot while the ML is busy with the
+ *    abandoned work (`runMlInference`'s drain), and only then answers 504.
+ *    The drain is bounded, not a confirmation: it ends at SYNC_TIMEOUT_MS
+ *    again (plus one status read), after three failed status reads, or at
+ *    once against an ML without `inference_busy`, and the ML may still be
+ *    computing when the 504 goes out. Wait + run + drain stay under nginx's
+ *    600 s for `/api`: 180 + 180 + 185 s.
  */
 export const SYNC_MAX_BYTES = 64 * 1024 * 1024;
 export const SYNC_TIMEOUT_MS = 180_000;

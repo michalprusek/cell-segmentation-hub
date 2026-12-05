@@ -124,7 +124,7 @@ export function buildOpenApi(): Record<string, unknown> {
         '',
         '**Errors.** Every error is an RFC 9457 problem document (`application/problem+json`) with a stable `code`.',
         '',
-        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others: up to ${SYNC_SLOT_WAIT_MS / 1000} s for its turn (then \`503 server-busy\`), and ${SYNC_TIMEOUT_MS / 1000} s to run (then \`504 segmentation-timeout\`, sent once the service has finished the work that ran out of time: at most another ${SYNC_TIMEOUT_MS / 1000} s).`,
+        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others: up to ${SYNC_SLOT_WAIT_MS / 1000} s for its turn (then \`503 server-busy\`), and ${SYNC_TIMEOUT_MS / 1000} s to run (then \`504 segmentation-timeout\`). Before a 504 the API waits up to another ${SYNC_TIMEOUT_MS / 1000} s for the service to finish the work that ran out of time; at that limit, or if the service stops answering, the 504 is sent while it may still be busy, so a 504 does not mean the service is idle.`,
         '',
         '**Versioning.** `v1` changes only additively: new endpoints, new optional fields, new response fields. Ignore fields you do not know.',
       ].join('\n'),
