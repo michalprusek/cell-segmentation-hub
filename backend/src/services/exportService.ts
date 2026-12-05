@@ -994,7 +994,8 @@ export class ExportService {
       // Check for cancellation before creating ZIP
       checkCancellation();
 
-      // Create ZIP archive (no compression)
+      // Create ZIP archive (deflate level 6, see createZipArchive; zlib runs
+      // on the libuv pool, so it does not block the event loop)
       const zipPath = await createZipArchive(exportDir, project.title);
 
       // Check for cancellation after ZIP creation
@@ -1243,8 +1244,12 @@ export class ExportService {
     let processedCount = 0;
     let skippedCount = 0;
 
-    // Use optimal concurrency based on system resources
-    // Typically 4-8 concurrent operations work well for I/O bound tasks
+    // How many renders are in flight at once. Rendering is CPU work, not
+    // I/O: the image decode and the drawing run on the event loop (each
+    // render yields between chunks), and the PNG encode runs on the libuv
+    // pool, at most PNG_ENCODE_CONCURRENCY at a time whatever this is
+    // (visualizationGenerator.ts). Above that, a higher value mostly adds
+    // decoded canvases held in memory while they wait for the encoder.
     const concurrency = Math.min(
       8,
       Math.max(4, Math.floor(images.length / 10))

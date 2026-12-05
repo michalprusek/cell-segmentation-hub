@@ -287,6 +287,24 @@ double delivery. Full event list: [WebSocket events](../api/websocket.md).
   — not the container's memory limit — was the real cause of a "stuck" export.
 - **After recreating the backend container, restart nginx**: its upstream DNS
   cache pins the old container IP and you get 502s otherwise.
+- **Keep-alive must outlast nginx's.** The HTTP server's timeouts live in
+  `backend/src/config/httpServerTimeouts.ts`: `keepAliveTimeout` 65 s (+1 s
+  Node buffer) against nginx's upstream `keepalive_timeout` 15 s. The
+  difference must exceed the longest event-loop stall, or nginx sends requests
+  down sockets Node is closing and every POST among them is a 502
+  (`recv() failed (104)`). So keep CPU work off the event loop: the export's
+  synchronous canvas PNG encode stalled it up to 8.8 s until it moved to the
+  thread pool. Details: [failure pattern 27](../claude/failure-patterns.md).
+- **Shutdown closes connections itself.** With a 66 s idle timeout a bare
+  `server.close()` waits for a request in flight at SIGTERM to finish and
+  then for its kept-alive socket, past Docker's SIGKILL 10 s later.
+  `gracefulShutdown` (server.ts) closes the server through `closeHttpServer`
+  (same file as the timeouts): each connection as soon as its response has
+  been flushed, the rest 7 s after the signal, then Redis and Prisma, inside
+  the 10 s grace. Flushed, not just ended: Node's `closeIdleConnections`
+  (which `server.close()` also calls) would cut a response whose `res.end()`
+  has run while a slow client is still reading it, so
+  `protectUnflushedResponses` holds it back until the data is in the kernel.
 
 ## Related
 
