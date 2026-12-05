@@ -56,8 +56,9 @@ describe('applyHttpServerTimeouts', () => {
 });
 
 // backend/src/config/__tests__ → repository root. Present in CI (full
-// checkout); absent when only backend/ is mounted into the container.
-const repoRoot = path.resolve(__dirname, '../../../..');
+// checkout); when only backend/ is mounted into the container, mount the repo
+// and set REPO_ROOT as docs/claude/test-suite.md shows, or these skip.
+const repoRoot = process.env.REPO_ROOT ?? path.resolve(__dirname, '../../../..');
 const confPath = path.join(repoRoot, 'docker/nginx/nginx.production.conf');
 const composePath = path.join(repoRoot, 'docker-compose.production.yml');
 const frontendDockerfile = path.join(
