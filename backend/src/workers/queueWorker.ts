@@ -3,23 +3,32 @@ import { logger } from '../utils/logger';
 import { QueueService } from '../services/queueService';
 import { SegmentationService } from '../services/segmentationService';
 import { ImageService } from '../services/imageService';
-import { mlInferenceSlots } from '../services/mlInferenceSlots';
+import {
+  isCarryingMlRequest,
+  mlInferenceSlots,
+} from '../services/mlInferenceSlots';
 import type { SemaphorePermit } from '../utils/concurrency';
 
-// Force-reset `isProcessing` once a cycle has held its ML slot this long.
-// Without it, an ML container recreation during an in-flight POST can leave
-// the await hanging and freeze the queue (production-bug #10).
+// The watchdog: a cycle that has held its ML slots this long WITHOUT an
+// inference request in them is taken as hung. Its slots are released (the
+// process-wide gate would otherwise stay shut for the queue, Resegment, the
+// public API and the temporal vote alike), its rows go back to 'queued'
+// (`resetStuckItems(0)`) and a fresh cycle starts. Without it, an await
+// before the POST that never settles (a database or storage call; no timeout
+// bounds those) would freeze every ML caller until a restart
+// (production-bug #10 was such a hang).
 //
 // The clock starts when the cycle HOLDS its slot, not when it starts waiting
 // for one: waiting behind the editor's Resegment, the temporal vote or the
-// public API is not being stuck, and no row is claimed while it lasts. The
-// cycle ends when the ML has answered. What the clock measures is therefore
-// one item at the ML, bounded by that item's axios timeout,
-// `segmentationTimeoutMs`: 5 min up to 75 Mpx, which this sits above, but up
-// to 45 min for larger frames. A frame over ~150 Mpx can therefore outlast
-// this while still running; the reset then puts its row back to 'queued', and
-// the next cycle sends it again once the slot is free — after the original,
-// never beside it.
+// public API is not being stuck, and no row is claimed while it lasts.
+//
+// A slot that carries an inference request is left alone, however long it
+// takes (`isCarryingMlRequest`): the request is bounded by its own axios
+// timeout, `segmentationTimeoutMs` (5 min up to 75 Mpx, up to 45 min for
+// larger frames), and its drain after a timeout by the same again
+// (`runMlInference`). Taking that slot would send the next request into an
+// ML that is still busy, and a frame over ~150 Mpx legitimately runs past
+// 10 minutes.
 const MAX_PROCESSING_MS = 10 * 60 * 1000;
 
 export class QueueWorker {
@@ -30,6 +39,12 @@ export class QueueWorker {
   private isRunning = false;
   private isProcessing = false;
   private processingStartedAt: number | null = null;
+  /** Which cycle owns `isProcessing` and the watchdog clock: bumped when a
+   *  cycle starts and when the watchdog takes one over, so the `finally` of
+   *  a cycle taken over cannot clear the state of the cycle after it. */
+  private cycleGen = 0;
+  /** The current cycle's ML slots, for the watchdog to release. */
+  private cycleSlots: SemaphorePermit[] = [];
   private immediateProcessTimer: NodeJS.Immediate | null = null;
   private queueService: QueueService;
   /** Dispatched batches not finished yet (the ML's answer still being
@@ -169,32 +184,10 @@ export class QueueWorker {
    * behind without bound.
    */
   private async processQueue(): Promise<void> {
-    // Prevent overlapping executions, but detect and break deadlocks where
-    // a previous cycle's await hangs forever (e.g. ML container recreated
-    // mid-flight). Force-reset after MAX_PROCESSING_MS and unstick DB items.
-    if (this.isProcessing) {
-      const elapsed = this.processingStartedAt
-        ? Date.now() - this.processingStartedAt
-        : 0;
-      if (elapsed > MAX_PROCESSING_MS) {
-        logger.error(
-          'Queue worker stuck — force-resetting after timeout',
-          new Error(`isProcessing held for ${elapsed}ms`),
-          'QueueWorker',
-          { elapsedMs: elapsed }
-        );
-        this.isProcessing = false;
-        this.processingStartedAt = null;
-        this.queueService.resetStuckItems(0).catch(err => {
-          logger.error(
-            'Failed to reset stuck items after worker timeout',
-            err instanceof Error ? err : new Error(String(err)),
-            'QueueWorker'
-          );
-        });
-      } else {
-        return;
-      }
+    // One cycle at a time, unless the current one is hung (the watchdog,
+    // see MAX_PROCESSING_MS).
+    if (this.isProcessing && !this.takeOverHungCycle()) {
+      return;
     }
 
     // Every slot's batch answered and one more still saving: wait for that
@@ -210,9 +203,11 @@ export class QueueWorker {
       return;
     }
 
+    const gen = ++this.cycleGen;
     this.isProcessing = true;
     // Not yet: the watchdog clock starts once a slot is held (see above).
     this.processingStartedAt = null;
+    this.cycleSlots = [];
     let slots: SemaphorePermit[] = [];
     let dispatched = false;
 
@@ -229,9 +224,15 @@ export class QueueWorker {
         }
         slots.push(extra);
       }
+      this.cycleSlots = slots;
       this.processingStartedAt = Date.now();
 
       const batches = await this.queueService.getMultipleBatches(slots.length);
+      if (gen !== this.cycleGen) {
+        // The watchdog took this cycle over while it read the queue and gave
+        // its slots away: what it read is the next cycle's to send.
+        return;
+      }
       batches.forEach((batch, i) => {
         batch.slot = slots[i];
       });
@@ -311,13 +312,54 @@ export class QueueWorker {
       // Each batch gives its slot back when its ML call ends; this covers a
       // cycle that failed before handing them out. Releasing twice is a no-op.
       slots.forEach(slot => slot.release());
-      this.isProcessing = false;
-      this.processingStartedAt = null;
+      if (gen === this.cycleGen) {
+        this.isProcessing = false;
+        this.processingStartedAt = null;
+        this.cycleSlots = [];
+      }
       if (dispatched) {
         // The next image goes to the ML now, not on the next tick.
         this.triggerImmediateProcessing();
       }
     }
+  }
+
+  /**
+   * The watchdog (see MAX_PROCESSING_MS). True when it took the current
+   * cycle over and a fresh one may start.
+   */
+  private takeOverHungCycle(): boolean {
+    const elapsed = this.processingStartedAt
+      ? Date.now() - this.processingStartedAt
+      : 0;
+    if (elapsed <= MAX_PROCESSING_MS) {
+      return false;
+    }
+    if (this.cycleSlots.some(isCarryingMlRequest)) {
+      return false; // bounded by the request's own timeout and drain
+    }
+    logger.error(
+      'Queue worker stuck — releasing its ML slots and starting over',
+      new Error(`isProcessing held for ${elapsed}ms`),
+      'QueueWorker',
+      { elapsedMs: elapsed, slots: this.cycleSlots.length }
+    );
+    // The hung cycle no longer owns the flags. A batch of it that wakes up
+    // later finds its slot released and fails without reaching the ML
+    // (`runMlInference` refuses a released slot); its row is retried.
+    this.cycleGen += 1;
+    this.cycleSlots.forEach(slot => slot.release());
+    this.cycleSlots = [];
+    this.isProcessing = false;
+    this.processingStartedAt = null;
+    this.queueService.resetStuckItems(0).catch(err => {
+      logger.error(
+        'Failed to reset stuck items after worker timeout',
+        err instanceof Error ? err : new Error(String(err)),
+        'QueueWorker'
+      );
+    });
+    return true;
   }
 
   /**
