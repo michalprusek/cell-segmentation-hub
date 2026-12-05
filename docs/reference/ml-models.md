@@ -296,9 +296,11 @@ See [Sperm projects](../guides/project-types/sperm.md) for the editor and export
 behaviour built on those fields.
 
 **A fragment with a spur is not merged with its neighbours.** To keep crossing
-sperm apart, the graph assembly refuses to merge two same-class fragments when
-the skeleton of the two together branches. A branch inside one fragment alone
-(a spur) counts too. On the four slowest production frames of 2026-12-04
+sperm apart, the graph assembly refuses to merge two same-class *elongated*
+fragments when the skeleton of their union has a branch point (`merge_cost`
+skips this test for blob classes, i.e. the head in the three-part scheme). A
+branch inside one fragment alone (a spur) counts too, as long as it survives in
+the skeleton of the union; a neighbour overlapping the spur can thin it away. On the four slowest production frames of 2026-12-04
 (this model, three parts), `merge_cost` reached that test 5-20 times per frame
 and it refused 2-9 merges, 20 in all. 18 of the 20 were masks at least 2 px
 apart, which cannot cross. 19 had a fragment whose own skeleton branches. 17
