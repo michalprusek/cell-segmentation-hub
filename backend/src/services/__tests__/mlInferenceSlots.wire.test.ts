@@ -185,6 +185,7 @@ function makePrisma() {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       update: vi.fn().mockResolvedValue({}),
       delete: vi.fn().mockResolvedValue({}),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       count: vi.fn().mockResolvedValue(0),
     },
   };
@@ -371,7 +372,17 @@ describe('ML slot, end to end over a socket', () => {
       await queue.processBatch([item as never], slot);
       expect(slot.released).toBe(true);
       expect(mlInferenceSlots.inUse).toBe(0);
-      return { prisma, imageService, ws };
+      // The row as this attempt claimed it: what its settlement is fenced on.
+      const claimed = prisma.segmentationQueue.updateMany.mock.calls[0]![0] as {
+        data: { startedAt: Date };
+      };
+      const claim = {
+        id: 'qe-1',
+        status: 'processing',
+        startedAt: claimed.data.startedAt,
+        retryCount,
+      };
+      return { prisma, imageService, ws, claim };
     };
 
     it('fails at once, and the user is shown the ML detail', async () => {
@@ -380,12 +391,13 @@ describe('ML slot, end to end over a socket', () => {
       answer.body = { detail };
       const before = ml.arrived.length;
 
-      const { prisma, imageService, ws } = await run();
+      const { prisma, imageService, ws, claim } = await run();
 
       expect(ml.arrived.length - before).toBe(1);
-      expect(prisma.segmentationQueue.update).not.toHaveBeenCalled(); // no retry
-      expect(prisma.segmentationQueue.delete).toHaveBeenCalledWith({
-        where: { id: 'qe-1' },
+      // No retry: the claim is the only queue-row update.
+      expect(prisma.segmentationQueue.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.segmentationQueue.deleteMany).toHaveBeenCalledWith({
+        where: claim,
       });
       expect(imageService.updateSegmentationStatus).toHaveBeenLastCalledWith(
         'img-1',
@@ -402,19 +414,17 @@ describe('ML slot, end to end over a socket', () => {
       answer.status = 500;
       answer.body = { detail: { error: 'Inference failed', message: 'OOM' } };
 
-      const { prisma } = await run();
+      const { prisma, claim } = await run();
 
-      expect(prisma.segmentationQueue.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'qe-1' },
-          data: expect.objectContaining({
-            status: 'queued',
-            retryCount: 1,
-            error: 'Segmentation service error: Inference failed: OOM',
-          }),
-        })
-      );
-      expect(prisma.segmentationQueue.delete).not.toHaveBeenCalled();
+      expect(prisma.segmentationQueue.updateMany).toHaveBeenLastCalledWith({
+        where: claim,
+        data: expect.objectContaining({
+          status: 'queued',
+          retryCount: 1,
+          error: 'Segmentation service error: Inference failed: OOM',
+        }),
+      });
+      expect(prisma.segmentationQueue.deleteMany).not.toHaveBeenCalled();
     });
   });
 });

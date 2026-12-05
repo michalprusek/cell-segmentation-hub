@@ -6,7 +6,11 @@ import {
   SegmentationService,
   SegmentationResponse,
 } from './segmentationService';
-import { mlInferenceSlots } from './mlInferenceSlots';
+import {
+  PermitRevokedError,
+  assertSlotHeld,
+  mlInferenceSlots,
+} from './mlInferenceSlots';
 import type { SemaphorePermit } from '../utils/concurrency';
 import { ImageService } from './imageService';
 import { WebSocketService } from './websocketService';
@@ -1016,6 +1020,13 @@ export class QueueService {
       // dispatch since it was read (or cancelled), and sending it would put
       // the same image on the ML twice; it is not this batch's to settle
       // either. (Every model's batch limit is 1, so this is one query.)
+      //
+      // What the claim writes, `startedAt` with the row's `retryCount`, is
+      // this attempt's identity from here on: its failure is settled only on
+      // a row that still carries it (`settleFailedItem`).
+      //
+      // A batch whose slot the watchdog has already taken claims nothing.
+      assertSlotHeld(slot);
       const startedAt = new Date();
       for (const item of candidates) {
         const { count } = await this.prisma.segmentationQueue.updateMany({
@@ -1023,16 +1034,17 @@ export class QueueService {
           data: { status: 'processing', startedAt },
         });
         if (count > 0) {
-          batch.push(item);
+          batch.push({ ...item, status: 'processing', startedAt });
         }
       }
       if (batch.length < candidates.length) {
+        const claimed = new Set(batch.map(item => item.id));
         logger.warn(
           'Queue rows were no longer queued when claimed; not sending them',
           'QueueService',
           {
             notClaimed: candidates
-              .filter(item => !batch.includes(item))
+              .filter(item => !claimed.has(item.id))
               .map(item => item.id),
           }
         );
@@ -1041,6 +1053,10 @@ export class QueueService {
       if (!firstItem) {
         return;
       }
+      // Taken while the claim ran: the watchdog has put these rows back
+      // already, or will find them 'processing' at the 5-minute sweep. Either
+      // way nothing more is written for them here.
+      assertSlotHeld(slot);
       const imageIds = batch.map(item => item.imageId);
 
       // Batch update image statuses
@@ -1462,17 +1478,27 @@ export class QueueService {
         );
       }
     } catch (error) {
-      logger.error(
-        'Batch processing failed',
-        error instanceof Error ? error : undefined,
-        'QueueService',
-        {
-          batchSize: batch.length,
-          model,
-          threshold,
-          itemIds: batch.map(item => item.id),
-        }
-      );
+      const batchLog = {
+        batchSize: batch.length,
+        model,
+        threshold,
+        itemIds: batch.map(item => item.id),
+      };
+      if (error instanceof PermitRevokedError) {
+        // The watchdog's own error line already reported the hang.
+        logger.warn(
+          'Batch superseded: its ML slot was revoked',
+          'QueueService',
+          batchLog
+        );
+      } else {
+        logger.error(
+          'Batch processing failed',
+          error instanceof Error ? error : undefined,
+          'QueueService',
+          batchLog
+        );
+      }
 
       // The batch as a whole failed (before or around the per-item loop).
       // Settle every item that has not already reached a terminal state —
@@ -1518,11 +1544,29 @@ export class QueueService {
    * Prisma P2025 thrown out of here used to abort the caller's recovery loop
    * and strand the remaining items of the batch in 'processing' forever — the
    * exact symptom this method exists to prevent.
+   *
+   * Only the attempt that still holds the row settles it. `item` is the row
+   * as this attempt claimed it (`runBatch`), and the write is compare-and-set
+   * on that claim: 'processing' with the claim's `startedAt` and
+   * `retryCount`. A row that exists without it was put back to 'queued' (the
+   * watchdog, the 5-minute sweep) or claimed again by a newer attempt, and
+   * that attempt's row and image are not this one's to write: settling here
+   * once put a newer attempt's 'processing' row back to 'queued' with this
+   * attempt's retry count and marked its image failed. An attempt whose slot
+   * was revoked (`PermitRevokedError`) writes nothing at all.
    */
   private async settleFailedItem(
     item: SegmentationQueue,
     error: unknown
   ): Promise<void> {
+    if (error instanceof PermitRevokedError) {
+      logger.warn(
+        'Queue attempt superseded after its ML slot was revoked; leaving its row and image alone',
+        'QueueService',
+        { queueId: item.id, imageId: item.imageId }
+      );
+      return;
+    }
     const message =
       error instanceof Error ? error.message : 'Processing failed';
     const refusedByMl = error instanceof MlRequestRejectedError;
@@ -1540,24 +1584,42 @@ export class QueueService {
       );
     }
 
+    // This attempt's claim (see above).
+    const claim = {
+      id: item.id,
+      status: 'processing',
+      startedAt: item.startedAt,
+      retryCount: item.retryCount,
+    };
     let queueRowSettled = true;
     try {
-      if (canRetry) {
-        await this.prisma.segmentationQueue.update({
+      const { count } = canRetry
+        ? await this.prisma.segmentationQueue.updateMany({
+            where: claim,
+            data: {
+              status: 'queued',
+              retryCount: item.retryCount + 1, // INCREMENT RETRY COUNT
+              error: message,
+              startedAt: null,
+              completedAt: null,
+            },
+          })
+        : // Max retries exceeded - remove from queue
+          await this.prisma.segmentationQueue.deleteMany({ where: claim });
+      if (count === 0) {
+        queueRowSettled = false;
+        const row = await this.prisma.segmentationQueue.findFirst({
           where: { id: item.id },
-          data: {
-            status: 'queued',
-            retryCount: item.retryCount + 1, // INCREMENT RETRY COUNT
-            error: message,
-            startedAt: null,
-            completedAt: null,
-          },
+          select: { id: true },
         });
-      } else {
-        // Max retries exceeded - remove from queue
-        await this.prisma.segmentationQueue.delete({
-          where: { id: item.id },
-        });
+        if (row) {
+          logger.warn(
+            'Queue row no longer carries this attempt; leaving it and its image to the attempt that holds it',
+            'QueueService',
+            { queueId: item.id, imageId: item.imageId, canRetry }
+          );
+          return;
+        }
       }
     } catch (dbError) {
       queueRowSettled = false;

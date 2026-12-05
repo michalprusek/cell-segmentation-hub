@@ -44,6 +44,8 @@ import {
   ML_PROBE_HTTP_AGENT,
   ML_PROBE_HTTPS_AGENT,
   ML_PROBE_TIMEOUT_MS,
+  PermitRevokedError,
+  assertSlotHeld,
   runMlInference,
 } from './mlInferenceSlots';
 import { inContainerOrder } from './containerOrder';
@@ -1133,7 +1135,9 @@ export interface MlCallOptions {
   /** A slot of `mlInferenceSlots` the caller already holds: the queue takes
    *  it before it claims a row. The call runs under it, and releases it once
    *  the ML service has answered, or after a client timeout once the ML is
-   *  free again (`runMlInference`). Without it the call waits for a slot. */
+   *  free again (`runMlInference`). Without it the call waits for a slot.
+   *  A slot released before it is used was revoked by the queue's watchdog:
+   *  the call then writes nothing and throws `PermitRevokedError`. */
   slot?: SemaphorePermit;
 }
 
@@ -1424,6 +1428,10 @@ export class SegmentationService {
         );
       }
 
+      // Nothing is written for an attempt whose slot was taken from it: the
+      // image is the newer attempt's now (`PermitRevokedError`).
+      assertSlotHeld(options.slot);
+
       // Update image status to processing
       await this.imageService.updateSegmentationStatus(
         imageId,
@@ -1635,6 +1643,18 @@ export class SegmentationService {
 
       return segmentationResult;
     } catch (error) {
+      if (error instanceof PermitRevokedError) {
+        // Superseded, not failed: the queue's watchdog took this attempt's
+        // slot and put its row back, and a newer attempt may be segmenting
+        // the image right now. Writing 'failed' here would overwrite that
+        // attempt's 'processing'. Rethrown as it is, so the queue knows too.
+        logger.warn(
+          'Segmentation attempt superseded; its image is left to the newer attempt',
+          'SegmentationService',
+          { imageId, userId, requestId }
+        );
+        throw error;
+      }
       const totalDuration = Date.now() - startTime;
       const axiosError = error as AxiosError;
 
@@ -2251,6 +2271,11 @@ export class SegmentationService {
 
       return results;
     } catch (error) {
+      if (error instanceof PermitRevokedError) {
+        // Not a failure of these images: the attempt was superseded, and
+        // the queue must see that to leave their rows alone.
+        throw error;
+      }
       // Enhanced error logging for debugging ML service issues
       const axiosError = error as AxiosError;
       if (axiosError.isAxiosError) {

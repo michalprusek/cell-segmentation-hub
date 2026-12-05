@@ -84,7 +84,9 @@ export type DrainOutcome =
   /** `inference_busy` is false: nothing runs or waits in the ML. */
   | 'idle'
   /** The ML does not report `inference_busy` (an ML from before PR #680):
-   *  nothing to wait on, so as before, the slot is handed on at once. */
+   *  nothing to wait on, so as before, the slot is handed on at once, while
+   *  the abandoned inference may still run. The drain protects nothing
+   *  against such an ML, which is why that ML deploys BEFORE this backend. */
   | 'no_busy_field'
   /** `DRAIN_MAX_STATUS_FAILURES` status reads in a row failed: the ML is
    *  down or restarting, and computes nothing that anybody would wait for. */
@@ -104,6 +106,30 @@ const carrying = new WeakSet<SemaphorePermit>();
 export const isCarryingMlRequest = (permit: SemaphorePermit): boolean =>
   carrying.has(permit);
 
+/**
+ * The slot an attempt was handed is no longer its own: it was released
+ * before the attempt used it. In the queue only the worker's watchdog does
+ * that (`takeOverHungCycle`), and it puts the attempt's rows back to 'queued'
+ * at the same moment, where a newer attempt may already have claimed them.
+ * So the attempt it reaches is SUPERSEDED and must write nothing: not the
+ * image's status (`SegmentationService.requestSegmentation`) and not its
+ * queue row (`QueueService.settleFailedItem`). A new error class, because
+ * every other failure of an attempt is the attempt's own to settle.
+ */
+export class PermitRevokedError extends Error {
+  constructor() {
+    super('The ML slot of this attempt was revoked; a newer attempt owns it');
+    this.name = 'PermitRevokedError';
+  }
+}
+
+/** Throw `PermitRevokedError` when the caller's slot has been released. */
+export function assertSlotHeld(slot: SemaphorePermit | undefined): void {
+  if (slot?.released) {
+    throw new PermitRevokedError();
+  }
+}
+
 /** axios gave up waiting for the answer: its own timeout (ECONNABORTED, or
  *  ETIMEDOUT with `transitional.clarifyTimeoutError`), or a socket timeout. */
 export const isClientTimeout = (error: unknown): boolean => {
@@ -121,14 +147,15 @@ export const isClientTimeout = (error: unknown): boolean => {
  * only once `drainAbandonedInference` says the ML is free: the error reaches
  * the caller after the drain, so a queue cycle keeps counting the request as
  * in flight until then.
+ *
+ * A slot released before this call is refused with `PermitRevokedError`,
+ * before anything is sent.
  */
 export async function runMlInference<T>(
   request: () => Promise<T>,
   options: { slot?: SemaphorePermit; timeoutMs: number }
 ): Promise<T> {
-  if (options.slot?.released) {
-    throw new Error('runMlInference was handed a slot already released');
-  }
+  assertSlotHeld(options.slot);
   const permit = options.slot ?? (await mlInferenceSlots.acquire());
   return mlInferenceSlots.run(async () => {
     carrying.add(permit);
@@ -169,12 +196,13 @@ async function readInferenceBusy(): Promise<BusyReading> {
 }
 
 /**
- * Wait, holding the caller's slot, until the ML has finished the work a
+ * Wait, holding the caller's slot, while the ML is busy with the work a
  * timed-out request left there: poll GET /api/v1/status every
  * `DRAIN_POLL_MS` until `inference_busy` is false, or the field is absent (an
  * ML without it), or `DRAIN_MAX_STATUS_FAILURES` reads in a row fail (the ML
  * is down), or `ceilingMs` (the abandoned request's own timeout) has passed.
- * Logs one line with the outcome and how long it took.
+ * Logs one line with the outcome and how long it took. Only 'idle' says the
+ * ML is free; after any other outcome it may still be computing.
  *
  * The ML never cancels an inference that is running when its client leaves.
  * Before this, the slot went to the next caller at the timeout, and on

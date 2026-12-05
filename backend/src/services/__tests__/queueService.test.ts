@@ -130,7 +130,7 @@ const wsServiceMock = {
 
 import { QueueService } from '../queueService';
 import { MlRequestRejectedError } from '../segmentationService';
-import { mlInferenceSlots } from '../mlInferenceSlots';
+import { PermitRevokedError, mlInferenceSlots } from '../mlInferenceSlots';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
 import { noteFreshFrame } from '../tracking/temporalVote';
 import { projectStaticChannelResult } from '../staticChannelProjectionService';
@@ -175,6 +175,36 @@ function makeQueueEntry(
     ...overrides,
   } as SegmentationQueue;
 }
+
+/** The claim `processBatch` wrote for `item` (its compare-and-set on
+ *  'queued'): the identity every later write of that attempt is fenced on. */
+function claimOf(item: SegmentationQueue) {
+  const claim = updateManyArgs().find(
+    arg => arg.where.id === item.id && arg.where.status === 'queued'
+  );
+  if (!claim) {
+    throw new Error(`no claim was written for ${item.id}`);
+  }
+  return {
+    id: item.id,
+    status: 'processing',
+    startedAt: claim.data.startedAt as Date,
+    retryCount: item.retryCount,
+  };
+}
+
+type UpdateManyArg = {
+  where: { id?: string; status?: string };
+  data: Record<string, unknown>;
+};
+const updateManyArgs = (): UpdateManyArg[] =>
+  prismaMock.segmentationQueue.updateMany.mock.calls.map(
+    call => call[0] as UpdateManyArg
+  );
+
+/** The settlement writes: compare-and-set on a claimed ('processing') row. */
+const settleUpdates = (): UpdateManyArg[] =>
+  updateManyArgs().filter(arg => arg.where.status === 'processing');
 
 // Every stateful mock fn used across tests. We `mockReset()` each one in
 // beforeEach because this project's vitest config uses Jest-style
@@ -1212,21 +1242,16 @@ describe('processBatch', () => {
     segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
       new Error('ML timeout')
     );
-    prismaMock.segmentationQueue.update.mockResolvedValueOnce({
-      ...item,
-      retryCount: 1,
-      status: 'queued',
-    });
+    prismaMock.segmentationQueue.updateMany.mockResolvedValueOnce({ count: 1 });
     imageServiceMock.updateSegmentationStatus.mockResolvedValueOnce(undefined);
 
     await service.processBatch([item]);
 
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'qe-1' },
-        data: expect.objectContaining({ status: 'queued', retryCount: 1 }),
-      })
-    );
+    // Only on the row as this attempt claimed it.
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith({
+      where: claimOf(item),
+      data: expect.objectContaining({ status: 'queued', retryCount: 1 }),
+    });
     // 'queued', not 'no_segmentation': the row really is queued again, and the
     // WS event next to this update already said 'queued'. Reporting "no
     // segmentation" made a pending retry look like a finished, empty run.
@@ -1251,13 +1276,13 @@ describe('processBatch', () => {
     segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
       new Error('persistent failure')
     );
-    prismaMock.segmentationQueue.delete.mockResolvedValueOnce(item);
+    prismaMock.segmentationQueue.deleteMany.mockResolvedValueOnce({ count: 1 });
     imageServiceMock.updateSegmentationStatus.mockResolvedValueOnce(undefined);
 
     await service.processBatch([item]);
 
-    expect(prismaMock.segmentationQueue.delete).toHaveBeenCalledWith({
-      where: { id: 'qe-1' },
+    expect(prismaMock.segmentationQueue.deleteMany).toHaveBeenCalledWith({
+      where: claimOf(item),
     });
     expect(imageServiceMock.updateSegmentationStatus).toHaveBeenCalledWith(
       'img-1',
@@ -1287,22 +1312,23 @@ describe('processBatch — retry policy', () => {
     prismaMock.image.updateMany.mockResolvedValueOnce({ count: 1 });
     prismaMock.segmentationQueue.count.mockResolvedValue(1);
     segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(error);
-    prismaMock.segmentationQueue.update.mockResolvedValueOnce(item);
-    prismaMock.segmentationQueue.delete.mockResolvedValueOnce(item);
+    prismaMock.segmentationQueue.updateMany.mockResolvedValueOnce({ count: 1 });
+    prismaMock.segmentationQueue.deleteMany.mockResolvedValueOnce({ count: 1 });
     imageServiceMock.updateSegmentationStatus.mockResolvedValue(undefined);
     await service.processBatch([item]);
+    return item;
   };
 
   it.each([400, 413, 415, 422])(
     'fails an image the ML refused with %i at once, with the ML detail as the reason',
     async status => {
       const detail = 'The file could not be decoded as an image: OSError';
-      await failWith(new MlRequestRejectedError(status, detail));
+      const item = await failWith(new MlRequestRejectedError(status, detail));
 
       // No second attempt: the row is gone, not put back with retryCount 1.
-      expect(prismaMock.segmentationQueue.update).not.toHaveBeenCalled();
-      expect(prismaMock.segmentationQueue.delete).toHaveBeenCalledWith({
-        where: { id: 'qe-1' },
+      expect(settleUpdates()).toEqual([]);
+      expect(prismaMock.segmentationQueue.deleteMany).toHaveBeenCalledWith({
+        where: claimOf(item),
       });
       expect(
         imageServiceMock.updateSegmentationStatus
@@ -1326,19 +1352,17 @@ describe('processBatch — retry policy', () => {
       new Error('ML service unavailable - connection refused'),
     ],
   ])('retries %s, which can pass', async (_label, error) => {
-    await failWith(error);
+    const item = await failWith(error);
 
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'qe-1' },
-        data: expect.objectContaining({
-          status: 'queued',
-          retryCount: 1,
-          error: error.message,
-        }),
-      })
-    );
-    expect(prismaMock.segmentationQueue.delete).not.toHaveBeenCalled();
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith({
+      where: claimOf(item),
+      data: expect.objectContaining({
+        status: 'queued',
+        retryCount: 1,
+        error: error.message,
+      }),
+    });
+    expect(prismaMock.segmentationQueue.deleteMany).not.toHaveBeenCalled();
   });
 });
 
@@ -1420,7 +1444,6 @@ describe('processBatch — the ML slot', () => {
     segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
       new Error('ML down')
     );
-    prismaMock.segmentationQueue.update.mockResolvedValueOnce(b);
     prismaMock.segmentationQueue.count.mockResolvedValue(0);
 
     await service.processBatch([a, b]);
@@ -1434,10 +1457,9 @@ describe('processBatch — the ML slot', () => {
       data: { segmentationStatus: 'processing' },
     });
     // The failure is settled for the row it claimed, and only for that one.
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledTimes(1);
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'qe-b' } })
-    );
+    expect(settleUpdates()).toEqual([
+      expect.objectContaining({ where: claimOf(b) }),
+    ]);
   });
 
   it('hands each batch its own slot in processMultipleBatches', async () => {
@@ -1459,6 +1481,170 @@ describe('processBatch — the ML slot', () => {
 
     expect(spy).toHaveBeenCalledWith([item], slot);
     slot.release();
+  });
+});
+
+// An attempt is the row as it claimed it. The watchdog can revoke a stalled
+// attempt's slot and put its row back, and the 5-minute sweep puts back a
+// row whose inference runs long; a newer attempt may then claim the row. The
+// older one, waking up, must not settle that row or write that image.
+describe('processBatch — an attempt writes only what it still owns', () => {
+  /** One queue row, read and written by the `where` the service sends. */
+  const oneRow = (item: SegmentationQueue) => {
+    const row: Record<string, unknown> = { ...item };
+    let present = true;
+    const same = (value: unknown, want: unknown) =>
+      want instanceof Date
+        ? value instanceof Date && value.getTime() === want.getTime()
+        : value === want;
+    const hit = (where: Record<string, unknown>) =>
+      present && Object.entries(where).every(([k, w]) => same(row[k], w));
+    prismaMock.segmentationQueue.updateMany.mockImplementation(
+      async ({ where, data }: UpdateManyArg) => {
+        if (!hit(where)) {
+          return { count: 0 };
+        }
+        Object.assign(row, data);
+        return { count: 1 };
+      }
+    );
+    prismaMock.segmentationQueue.deleteMany.mockImplementation(
+      async ({ where }: { where: Record<string, unknown> }) => {
+        if (!hit(where)) {
+          return { count: 0 };
+        }
+        present = false;
+        return { count: 1 };
+      }
+    );
+    prismaMock.segmentationQueue.findFirst.mockImplementation(
+      async ({ where }: { where: Record<string, unknown> }) =>
+        hit(where) ? { id: row.id } : null
+    );
+    return row;
+  };
+
+  beforeEach(() => {
+    imageServiceMock.getImageById.mockResolvedValue({ id: 'img-1' });
+    imageServiceMock.updateSegmentationStatus.mockResolvedValue(undefined);
+    prismaMock.image.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.segmentationQueue.count.mockResolvedValue(0);
+  });
+
+  /** Status events other than the claim's own 'processing'. */
+  const settlementEvents = () =>
+    wsServiceMock.emitSegmentationUpdate.mock.calls.filter(
+      (call: unknown[]) =>
+        (call[1] as { status: string }).status !== 'processing'
+    );
+
+  it('claims nothing with a slot the watchdog already revoked', async () => {
+    const item = makeQueueEntry();
+    const row = oneRow(item);
+    const slot = await mlInferenceSlots.acquire();
+    slot.release(); // the watchdog
+
+    await service.processBatch([item], slot);
+
+    expect(row.status).toBe('queued');
+    expect(prismaMock.segmentationQueue.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.image.updateMany).not.toHaveBeenCalled();
+    expect(segmentationServiceMock.requestSegmentation).not.toHaveBeenCalled();
+    expect(imageServiceMock.updateSegmentationStatus).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing after a claim during which its slot was revoked', async () => {
+    const item = makeQueueEntry();
+    const row = oneRow(item);
+    const slot = await mlInferenceSlots.acquire();
+    const write =
+      prismaMock.segmentationQueue.updateMany.getMockImplementation()!;
+    prismaMock.segmentationQueue.updateMany.mockImplementationOnce(
+      async (arg: UpdateManyArg) => {
+        slot.release(); // the watchdog, while the claim was in flight
+        return write(arg);
+      }
+    );
+
+    await service.processBatch([item], slot);
+
+    // The claim landed; the 5-minute sweep is what puts the row back.
+    expect(row.status).toBe('processing');
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.segmentationQueue.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.image.updateMany).not.toHaveBeenCalled();
+    expect(segmentationServiceMock.requestSegmentation).not.toHaveBeenCalled();
+    expect(imageServiceMock.updateSegmentationStatus).not.toHaveBeenCalled();
+    expect(wsServiceMock.emitSegmentationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('settles nothing when the request finds its slot revoked, not even its own claim', async () => {
+    const item = makeQueueEntry();
+    const row = oneRow(item);
+    segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
+      new PermitRevokedError()
+    );
+
+    await service.processBatch([item]);
+
+    // The watchdog's resetStuckItems(0) puts the row back; a newer attempt
+    // may hold it by the time this one hears of the revocation.
+    expect(row).toMatchObject({ status: 'processing', retryCount: 0 });
+    expect(settleUpdates()).toEqual([]);
+    expect(prismaMock.segmentationQueue.deleteMany).not.toHaveBeenCalled();
+    expect(imageServiceMock.updateSegmentationStatus).not.toHaveBeenCalled();
+    expect(settlementEvents()).toEqual([]);
+  });
+
+  it('leaves a row that a newer attempt claimed meanwhile, and its image, alone', async () => {
+    const item = makeQueueEntry();
+    const row = oneRow(item);
+    const newer = new Date(Date.now() + 6 * 60_000);
+    segmentationServiceMock.requestSegmentation.mockImplementationOnce(
+      async () => {
+        // The inference ran past 5 minutes: the sweep put the row back, and
+        // a newer attempt has claimed it. Then this request times out.
+        Object.assign(row, {
+          status: 'processing',
+          retryCount: 1,
+          startedAt: newer,
+        });
+        throw new Error('Segmentation error: timeout of 300000ms exceeded');
+      }
+    );
+
+    await service.processBatch([item]);
+
+    expect(row).toMatchObject({
+      status: 'processing',
+      retryCount: 1,
+      startedAt: newer,
+    });
+    expect(imageServiceMock.updateSegmentationStatus).not.toHaveBeenCalled();
+    // The claim's own 'processing', and no correction of the newer one's.
+    expect(prismaMock.image.updateMany).toHaveBeenCalledTimes(1);
+    expect(settlementEvents()).toEqual([]);
+  });
+
+  it('still settles a row it holds: an ordinary timeout is retried', async () => {
+    const item = makeQueueEntry();
+    const row = oneRow(item);
+    segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
+      new Error('Segmentation error: timeout of 300000ms exceeded')
+    );
+
+    await service.processBatch([item]);
+
+    expect(row).toMatchObject({
+      status: 'queued',
+      retryCount: 1,
+      startedAt: null,
+    });
+    expect(imageServiceMock.updateSegmentationStatus).toHaveBeenCalledWith(
+      'img-1',
+      'queued',
+      'user-id'
+    );
   });
 });
 
@@ -1605,7 +1791,7 @@ describe("processBatch — nothing may stall in 'processing'", () => {
     prismaMock.image.updateMany.mockResolvedValue({ count: 2 });
     prismaMock.segmentationQueue.count.mockResolvedValue(0);
     prismaMock.segmentationQueue.delete.mockResolvedValue(undefined);
-    prismaMock.segmentationQueue.update.mockResolvedValue(undefined);
+    prismaMock.segmentationQueue.deleteMany.mockResolvedValue({ count: 1 });
     prismaMock.image.findUnique.mockResolvedValue({ parentVideoId: null });
   };
 
@@ -1627,12 +1813,10 @@ describe("processBatch — nothing may stall in 'processing'", () => {
     expect(statusesFor('img-1')).toContain('segmented');
     // img-2 must not be abandoned: it used to be skipped with a log line and
     // no status write at all, leaving both rows on 'processing' forever.
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'qe-2' },
-        data: expect.objectContaining({ status: 'queued', retryCount: 1 }),
-      })
-    );
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith({
+      where: claimOf(item2()),
+      data: expect.objectContaining({ status: 'queued', retryCount: 1 }),
+    });
     expect(statusesFor('img-2')).toContain('queued');
   });
 
@@ -1677,7 +1861,7 @@ describe("processBatch — nothing may stall in 'processing'", () => {
     // to requeue them, overwriting a saved result with 'no_segmentation'.
     expect(statusesFor('img-1')).toEqual(['segmented']);
     expect(statusesFor('img-2')).toEqual(['segmented']);
-    expect(prismaMock.segmentationQueue.update).not.toHaveBeenCalled();
+    expect(settleUpdates()).toEqual([]);
   });
 
   it('recovers every item even when one queue row is already gone', async () => {
@@ -1685,21 +1869,22 @@ describe("processBatch — nothing may stall in 'processing'", () => {
     segmentationServiceMock.requestBatchSegmentation.mockRejectedValueOnce(
       new Error('ML service unavailable')
     );
-    // Prisma P2025 for the first row — it vanished under a concurrent cancel.
-    prismaMock.segmentationQueue.update
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Record to update not found'), {
-          code: 'P2025',
-        })
-      )
-      .mockResolvedValue(undefined);
+    // The first row vanished under a concurrent cancel: its settlement
+    // matches nothing, and the row is not there any more.
+    prismaMock.segmentationQueue.updateMany.mockImplementation(
+      async ({ where }: { where: { id: string; status: string } }) => ({
+        count: where.status === 'processing' && where.id === 'qe-1' ? 0 : 1,
+      })
+    );
+    prismaMock.segmentationQueue.findFirst.mockResolvedValue(null);
 
     await service.processBatch([item1(), item2()]);
 
-    // The P2025 used to escape the recovery loop, so every item after the
-    // first stayed on 'processing'.
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'qe-2' } })
+    // A failure to settle the first item (a P2025, before the claim fence)
+    // used to escape the recovery loop, so every item after it stayed on
+    // 'processing'.
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: claimOf(item2()) })
     );
     expect(statusesFor('img-2')).toContain('queued');
 
@@ -1736,15 +1921,13 @@ describe("processBatch — nothing may stall in 'processing'", () => {
     // the queue row, so the image was never retried.
     expect(statusesFor('img-1')).not.toContain('no_segmentation');
     expect(statusesFor('img-1')).toContain('queued');
-    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'qe-1' },
-        data: expect.objectContaining({
-          status: 'queued',
-          error: 'Image skipped or invalid',
-        }),
-      })
-    );
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith({
+      where: claimOf(item1()),
+      data: expect.objectContaining({
+        status: 'queued',
+        error: 'Image skipped or invalid',
+      }),
+    });
     expect(statusesFor('img-2')).toContain('segmented');
   });
 

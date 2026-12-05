@@ -34,6 +34,7 @@ vi.mock('../../utils/logger', () => ({
 
 import {
   DRAIN_MAX_STATUS_FAILURES,
+  PermitRevokedError,
   drainAbandonedInference,
   isCarryingMlRequest,
   mlInferenceSlots,
@@ -269,13 +270,16 @@ describe('runMlInference', () => {
     }
   });
 
-  it('refuses a slot that was already released', async () => {
+  it('refuses a slot that was already released, as revoked', async () => {
+    // Only the queue's watchdog releases a slot before its holder used it;
+    // the attempt is superseded, and its callers tell that from a failure
+    // by the class (requestSegmentation, settleFailedItem).
     const slot = await mlInferenceSlots.acquire();
     slot.release();
     const request = vi.fn();
     await expect(
       runMlInference(request, { slot, timeoutMs: 1000 })
-    ).rejects.toThrow('already released');
+    ).rejects.toBeInstanceOf(PermitRevokedError);
     expect(request).not.toHaveBeenCalled();
   });
 });

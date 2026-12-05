@@ -89,6 +89,8 @@ import {
   mlDetailText,
 } from '../segmentationService';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
+import { PermitRevokedError, mlInferenceSlots } from '../mlInferenceSlots';
+import { getStorageProvider } from '../../storage/index';
 import type { SegmentationPolygon } from '../segmentationService';
 import { ImageService } from '../imageService';
 import { logger } from '../../utils/logger';
@@ -1879,6 +1881,78 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
 // ═══════════════════════════════════════════════════════════════════════════
 // requestBatchSegmentation — result-index alignment + error branches
 // ═══════════════════════════════════════════════════════════════════════════
+
+// The queue's watchdog revokes the slot of an attempt that stalled before its
+// ML request, and a newer attempt may then hold the image. The old attempt,
+// waking up, must not write the image's status over the newer one's.
+describe('SegmentationService — an attempt whose ML slot was revoked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const request = {
+    imageId: 'img-1',
+    model: 'hrnet' as const,
+    threshold: 0.5,
+    userId: 'user-1',
+  };
+
+  it('requestSegmentation writes nothing and sends nothing', async () => {
+    const { svc, imageService, prisma } = makeService();
+    imageService.getImageById.mockResolvedValueOnce(makeImage());
+    prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+    const slot = await mlInferenceSlots.acquire();
+    slot.release(); // the watchdog
+
+    await expect(
+      svc.requestSegmentation(request, { slot })
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+
+  it('requestSegmentation revoked while it read the file: no "failed" over the newer attempt', async () => {
+    const { svc, imageService, prisma } = makeService();
+    imageService.getImageById.mockResolvedValueOnce(makeImage());
+    prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+    const slot = await mlInferenceSlots.acquire();
+    vi.mocked(getStorageProvider).mockReturnValueOnce({
+      getBuffer: vi.fn(async () => {
+        slot.release(); // the watchdog, while storage was slow
+        return Buffer.from('fake-image-data');
+      }),
+    } as never);
+
+    await expect(
+      svc.requestSegmentation(request, { slot })
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    // Its 'processing' was written while it still held the slot; nothing
+    // after the revocation.
+    expect(imageService.updateSegmentationStatus.mock.calls).toEqual([
+      ['img-1', 'processing', 'user-1'],
+    ]);
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+
+  it('requestBatchSegmentation passes the revocation on instead of failing the images', async () => {
+    const { svc } = makeService();
+    const slot = await mlInferenceSlots.acquire();
+    slot.release();
+
+    await expect(
+      svc.requestBatchSegmentation(
+        [makeImage()] as never,
+        'hrnet',
+        0.5,
+        false,
+        {
+          slot,
+        }
+      )
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+});
 
 describe('SegmentationService — requestBatchSegmentation', () => {
   let svc: SegmentationService;
