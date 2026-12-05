@@ -155,12 +155,29 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `keepalive_timeout` by MORE than the longest event-loop stall — the usual
     "Node 65 s vs nginx 60 s" leaves 6 s and would still have failed 21
     measured stalls. Fixed (PR "keep-alive 502s") on both sides: an explicit
-    `keepalive_timeout 15s` in every upstream block, Node `keepAliveTimeout`
-    65 s (`backend/src/config/httpServerTimeouts.ts`, applied before
-    `listen`), 51 s of margin; and the export render encodes on the libuv
-    pool (`encodePngOffLoop`, at most 2 at once) and gives the loop back
-    between the decode and every chunk of drawing (`nextTurn`), so the stall
-    itself is down to 54-73 ms. Do **not** add
+    `keepalive_timeout 15s` in the three SpheroSeg upstream blocks
+    (`backend`, `ml_service`, `frontend`; a test holds each below its
+    server's idle timeout), Node `keepAliveTimeout` 65 s
+    (`backend/src/config/httpServerTimeouts.ts`, applied before `listen`),
+    51 s of margin; and the export render encodes on the libuv pool
+    (`encodePngOffLoop`, at most 2 at once) and gives the loop back between
+    the decode and every chunk of drawing (`nextTurn`). The longest stall a
+    render causes is now its decode plus the full-frame `drawImage`, one
+    turn that grows with the frame, about 8-11 ms per Mpx (backend image,
+    2 CPUs; 7.5 on a 4104x2174 micrograph-like JPEG, 10.4-10.8 on pure
+    noise): 67-97 ms at 8.9 Mpx, 0.38-0.51 s at 48 Mpx, 0.83-1.13 s at
+    108 Mpx, extrapolated 4-5.5 s for the 498 Mpx frame seen in production;
+    a chunk of 100 polygons is ~24 ms. All far inside the 51 s margin, but
+    not a fixed bound. The `maptimize_*` upstreams in the same file set no
+    `keepalive_timeout`: `maptimize_api` and `maptimize_mcp` keep idle
+    connections 60 s against uvicorn's default 5 s, the same inversion,
+    latent (92 resets to maptimize-backend 2026-07-08 → 08-27, none since)
+    and the Maptimize owner's to fix. Raising Node's idle timeout also
+    changed shutdown: `server.close()` waits for a request in flight to end
+    and then for its kept-alive socket, 66 s, so Docker SIGKILLed the
+    backend at 10 s (exit 137, Redis and Prisma never closed);
+    `gracefulShutdown` now closes through `closeHttpServer` (same file).
+    Do **not** add
     `proxy_next_upstream non_idempotent`: nginx cannot tell a reset before
     the request was read from one after the handler ran, so it would re-send
     a POST that may have run. Check: a `recv() failed (104)` in

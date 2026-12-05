@@ -305,7 +305,11 @@ export class VisualizationGenerator {
         );
       }
 
-      // Load the image (decoded synchronously, on the event loop)
+      // Load the image (decoded synchronously, on the event loop). The
+      // decode and the full-frame drawImage share one turn, the longest of a
+      // render, and it grows with the frame: about 8-11 ms per Mpx (backend
+      // image, 2 CPUs, 2026-12-05), e.g. 67-97 ms at 8.9 Mpx, 0.4-0.5 s at
+      // 48 Mpx, 0.8-1.1 s at 108 Mpx.
       await waitForTurn();
       const image = await loadImage(imageToLoad);
       const canvas = createCanvas(image.width, image.height);

@@ -2,8 +2,14 @@ import type { Server } from 'http';
 
 /**
  * The timeouts of the backend's one HTTP server. `startServer` (server.ts)
- * applies them before `listen`; Node reads `keepAliveTimeout` when a
- * connection is accepted, so a value set later would not reach every socket.
+ * applies them before `listen`, so they hold from the very first request.
+ * Node 22 does not copy `keepAliveTimeout` into a socket when it accepts the
+ * connection: it reads `server.keepAliveTimeout` for every request
+ * (`parserOnIncoming`, for the `Keep-Alive: timeout=` header) and again when
+ * each response ends (`resOnFinish`, which arms the idle timer with it plus
+ * `keepAliveTimeoutBuffer`). A later assignment therefore reaches every open
+ * socket from its next response on (measured: lowered to 300 ms on a live
+ * connection, the socket closed 1.3 s after its next response).
  */
 export const HTTP_SERVER_TIMEOUTS = {
   /**

@@ -79,9 +79,14 @@ one.
 **The nginx image floats on `nginx:alpine`.** A recreate can change nginx's
 defaults with no diff here: 1.29.7 made upstream keep-alive the default, which
 against the backend's old 6 s idle timeout turned export stalls into POST 502s.
-Every upstream block now sets `keepalive_timeout` explicitly; read the nginx
-CHANGES before a recreate that moves the version
-([deploy gotchas](../claude/deploy-gotchas.md)).
+The three SpheroSeg upstream blocks (`backend`, `ml_service`, `frontend`) now
+set `keepalive_timeout` explicitly, below each server's own idle timeout (a
+test checks all three); read the nginx CHANGES before a recreate that moves
+the version ([deploy gotchas](../claude/deploy-gotchas.md)). The `maptimize_*`
+upstreams in the same file set none: `maptimize_api` and `maptimize_mcp` keep
+idle connections nginx's default 60 s against uvicorn's default 5 s, a latent
+inversion for the Maptimize owner (no reset since 2026-08-27), left unchanged
+here.
 
 **GPU access comes from `device_cgroup_rules`, not `devices:`.** A running
 container can silently lose its GPU when any cgroup rewrite happens —
