@@ -755,12 +755,19 @@ export class QueueService {
   }
 
   /**
-   * Whether anything waits in the queue. The worker asks this before it takes
-   * an ML slot, so an idle queue never holds one: one indexed lookup per tick.
+   * Whether anything waits in the queue, images in `excludeImageIds` aside.
+   * The worker asks this before it takes an ML slot, so an idle queue never
+   * holds one: one indexed lookup per tick.
    */
-  async hasQueuedItems(): Promise<boolean> {
+  async hasQueuedItems(
+    excludeImageIds: Iterable<string> = []
+  ): Promise<boolean> {
+    const exclude = [...excludeImageIds];
     const item = await this.prisma.segmentationQueue.findFirst({
-      where: { status: 'queued' },
+      where: {
+        status: 'queued',
+        ...(exclude.length > 0 ? { imageId: { notIn: exclude } } : {}),
+      },
       select: { id: true },
     });
     return item !== null;
@@ -771,10 +778,18 @@ export class QueueService {
    * only: `processBatch` claims the rows. There is no per-model cap any more —
    * one batch per slot is what keeps microtubule and neurite inferences from
    * sharing the card (see mlInferenceSlots.ts for #156).
+   *
+   * Never an image of `excludeImageIds`: the worker passes the images of its
+   * batches still in progress. Such a row can be back on 'queued' while its
+   * first dispatch still runs or saves (the 5-minute stuck sweep re-queues by
+   * age), and sending it again would cost the ML the whole inference twice.
    */
-  async getMultipleBatches(maxBatches = 1): Promise<QueueBatch[]> {
+  async getMultipleBatches(
+    maxBatches = 1,
+    excludeImageIds: Iterable<string> = []
+  ): Promise<QueueBatch[]> {
     const batches: QueueBatch[] = [];
-    const processedImageIds = new Set<string>();
+    const processedImageIds = new Set<string>(excludeImageIds);
 
     for (let i = 0; i < maxBatches; i++) {
       const batchItems = await this.getNextBatchExcluding(processedImageIds);
@@ -962,25 +977,23 @@ export class QueueService {
   }
 
   private async runBatch(
-    batch: SegmentationQueue[],
+    candidates: SegmentationQueue[],
     slot: SemaphorePermit | undefined
   ): Promise<void> {
-    if (batch.length === 0) {
+    const lead = candidates[0];
+    if (!lead) {
       return;
     }
-
-    const firstItem = batch[0];
-    if (!firstItem) {
-      return; // Should never happen due to length check above
-    }
-    const model = firstItem.model;
-    const threshold = firstItem.threshold;
+    // Every row of a batch has the same model, threshold and priority
+    // (getNextBatchExcluding).
+    const model = lead.model;
+    const threshold = lead.threshold;
 
     logger.info('Starting batch processing', 'QueueService', {
-      batchSize: batch.length,
+      batchSize: candidates.length,
       model,
       threshold,
-      itemIds: batch.map(item => item.id),
+      itemIds: candidates.map(item => item.id),
     });
 
     // Queue-item ids that have already reached a terminal state. The
@@ -990,24 +1003,45 @@ export class QueueService {
     // 'processing'.
     const settledItemIds = new Set<string>();
 
+    // The rows this batch claimed: the only ones it may send, or settle.
+    const batch: SegmentationQueue[] = [];
+
     // The try starts HERE, above the claim, and not after it. The claim is what
     // writes 'processing' to both tables; a throw in it (or in the WebSocket
     // fan-out right after) used to escape with no recovery at all, which is the
     // very stall this method is guarding against.
     try {
-      // Batch update all items to processing status
-      const batchIds = batch.map(item => item.id);
-      const imageIds = batch.map(item => item.imageId);
+      // The claim is compare-and-set, row by row: only a row still 'queued'
+      // becomes this batch's. One that is not was claimed by another
+      // dispatch since it was read (or cancelled), and sending it would put
+      // the same image on the ML twice; it is not this batch's to settle
+      // either. (Every model's batch limit is 1, so this is one query.)
       const startedAt = new Date();
-
-      // Use batch update for better performance
-      await this.prisma.segmentationQueue.updateMany({
-        where: { id: { in: batchIds } },
-        data: {
-          status: 'processing',
-          startedAt: startedAt,
-        },
-      });
+      for (const item of candidates) {
+        const { count } = await this.prisma.segmentationQueue.updateMany({
+          where: { id: item.id, status: 'queued' },
+          data: { status: 'processing', startedAt },
+        });
+        if (count > 0) {
+          batch.push(item);
+        }
+      }
+      if (batch.length < candidates.length) {
+        logger.warn(
+          'Queue rows were no longer queued when claimed; not sending them',
+          'QueueService',
+          {
+            notClaimed: candidates
+              .filter(item => !batch.includes(item))
+              .map(item => item.id),
+          }
+        );
+      }
+      const firstItem = batch[0];
+      if (!firstItem) {
+        return;
+      }
+      const imageIds = batch.map(item => item.imageId);
 
       // Batch update image statuses
       await this.prisma.image.updateMany({

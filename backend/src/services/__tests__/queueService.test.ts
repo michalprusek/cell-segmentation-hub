@@ -840,6 +840,23 @@ describe('getMultipleBatches — fairness & dispatch', () => {
     expect(prismaMock.segmentationQueue.updateMany).not.toHaveBeenCalled();
   });
 
+  it('never picks an image whose dispatch is still in progress', async () => {
+    // The 5-minute sweep puts a row back to 'queued' by age, also one whose
+    // inference still runs or whose answer is being saved. The worker
+    // passes those images; no query may return one of them.
+    prismaMock.segmentationQueue.findMany.mockResolvedValueOnce([]); // window
+    prismaMock.segmentationQueue.findFirst.mockResolvedValueOnce(null);
+
+    const batches = await service.getMultipleBatches(1, new Set(['img-R']));
+
+    expect(batches).toHaveLength(0);
+    expect(prismaMock.segmentationQueue.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { status: 'queued', imageId: { notIn: ['img-R'] } },
+      })
+    );
+  });
+
   it('has no per-model cap: a microtubule batch is not special any more', async () => {
     // SERIAL_DISPATCH_MODELS used to stop the round after a microtubule pick
     // (#156, GPU OOM). One batch per ML slot does that for every model now.
@@ -899,6 +916,15 @@ describe('hasQueuedItems', () => {
 
     prismaMock.segmentationQueue.findFirst.mockResolvedValueOnce(null);
     expect(await service.hasQueuedItems()).toBe(false);
+  });
+
+  it('does not count the images whose dispatch is still in progress', async () => {
+    prismaMock.segmentationQueue.findFirst.mockResolvedValueOnce(null);
+    expect(await service.hasQueuedItems(new Set(['img-R']))).toBe(false);
+    expect(prismaMock.segmentationQueue.findFirst).toHaveBeenCalledWith({
+      where: { status: 'queued', imageId: { notIn: ['img-R'] } },
+      select: { id: true },
+    });
   });
 });
 
@@ -1352,6 +1378,66 @@ describe('processBatch — the ML slot', () => {
     expect(segmentationServiceMock.requestSegmentation).not.toHaveBeenCalled();
     expect(slot.released).toBe(true);
     expect(mlInferenceSlots.inUse).toBe(0);
+  });
+
+  it('claims a row only while it is still queued, and sends nothing it did not claim', async () => {
+    // Read as 'queued', then claimed by another dispatch (or cancelled)
+    // before this claim: the row is not this batch's to send or settle.
+    const item = makeQueueEntry();
+    const slot = await mlInferenceSlots.acquire();
+    const row = { status: 'processing' };
+    prismaMock.segmentationQueue.updateMany.mockImplementation(
+      async ({ where }: { where: { status?: string } }) => ({
+        count:
+          where.status === undefined || where.status === row.status ? 1 : 0,
+      })
+    );
+
+    await service.processBatch([item], slot);
+
+    expect(segmentationServiceMock.requestSegmentation).not.toHaveBeenCalled();
+    expect(prismaMock.image.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.segmentationQueue.updateMany).toHaveBeenCalledWith({
+      where: { id: item.id, status: 'queued' },
+      data: { status: 'processing', startedAt: expect.any(Date) },
+    });
+    expect(prismaMock.segmentationQueue.update).not.toHaveBeenCalled();
+    expect(prismaMock.segmentationQueue.delete).not.toHaveBeenCalled();
+    expect(imageServiceMock.updateSegmentationStatus).not.toHaveBeenCalled();
+    expect(slot.released).toBe(true);
+  });
+
+  it('sends only the rows of a batch it claimed', async () => {
+    const a = makeQueueEntry({ id: 'qe-a', imageId: 'img-a' });
+    const b = makeQueueEntry({ id: 'qe-b', imageId: 'img-b' });
+    prismaMock.segmentationQueue.updateMany.mockImplementation(
+      async ({ where }: { where: { id?: string } }) => ({
+        count: where.id === 'qe-a' ? 0 : 1, // qe-a: taken by another dispatch
+      })
+    );
+    prismaMock.image.updateMany.mockResolvedValueOnce({ count: 1 });
+    imageServiceMock.getImageById.mockResolvedValueOnce({ id: 'img-b' });
+    segmentationServiceMock.requestSegmentation.mockRejectedValueOnce(
+      new Error('ML down')
+    );
+    prismaMock.segmentationQueue.update.mockResolvedValueOnce(b);
+    prismaMock.segmentationQueue.count.mockResolvedValue(0);
+
+    await service.processBatch([a, b]);
+
+    expect(segmentationServiceMock.requestSegmentation).toHaveBeenCalledWith(
+      expect.objectContaining({ imageId: 'img-b' }),
+      { slot: undefined }
+    );
+    expect(prismaMock.image.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['img-b'] } },
+      data: { segmentationStatus: 'processing' },
+    });
+    // The failure is settled for the row it claimed, and only for that one.
+    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.segmentationQueue.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'qe-b' } })
+    );
   });
 
   it('hands each batch its own slot in processMultipleBatches', async () => {

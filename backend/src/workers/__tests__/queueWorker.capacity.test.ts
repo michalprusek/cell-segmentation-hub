@@ -67,7 +67,7 @@ describe('QueueWorker with two ML slots', () => {
       expect(queue.processMultipleBatches).toHaveBeenCalled()
     );
 
-    expect(queue.getMultipleBatches).toHaveBeenCalledWith(2);
+    expect(queue.getMultipleBatches).toHaveBeenCalledWith(2, new Set());
     expect(slots).toHaveLength(2);
     expect(slots[0]).toBeDefined();
     expect(slots[0]).not.toBe(slots[1]);
@@ -78,7 +78,7 @@ describe('QueueWorker with two ML slots', () => {
     const editor = await mlInferenceSlots.acquire();
     worker.start();
     await vi.waitFor(() =>
-      expect(queue.getMultipleBatches).toHaveBeenCalledWith(1)
+      expect(queue.getMultipleBatches).toHaveBeenCalledWith(1, new Set())
     );
     editor.release();
     await vi.waitFor(() => expect(mlInferenceSlots.inUse).toBe(0));

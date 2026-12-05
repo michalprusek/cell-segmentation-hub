@@ -193,7 +193,10 @@ describe('QueueWorker - Parallel Processing', () => {
       await flushPromises();
 
       expect(mlInferenceSlots.capacity).toBe(1);
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(
+        1,
+        new Set()
+      );
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledWith(
         mockBatches
       );
@@ -210,7 +213,10 @@ describe('QueueWorker - Parallel Processing', () => {
       vi.advanceTimersByTime(100);
       await flushPromises();
 
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(
+        1,
+        new Set()
+      );
       expect(mockQueueService.processMultipleBatches).not.toHaveBeenCalled();
 
       queueWorker.stop();
@@ -283,7 +289,10 @@ describe('QueueWorker - Parallel Processing', () => {
       // Should process immediately, not wait for interval
       await flushPromises();
 
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(
+        1,
+        new Set()
+      );
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledWith(
         mockBatches
       );
@@ -600,7 +609,10 @@ describe('QueueWorker - Parallel Processing', () => {
       await flushPromises();
 
       expect(mockQueueService.getMultipleBatches).toHaveBeenCalledTimes(1);
-      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(1);
+      expect(mockQueueService.getMultipleBatches).toHaveBeenCalledWith(
+        1,
+        new Set()
+      );
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledTimes(1);
       expect(slotAtDispatch).toBeDefined();
       // ...and the cycle gave it back.

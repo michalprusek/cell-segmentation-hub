@@ -31,6 +31,16 @@ import type { SemaphorePermit } from '../utils/concurrency';
 // 10 minutes.
 const MAX_PROCESSING_MS = 10 * 60 * 1000;
 
+/** Work a cycle dispatched (its batches), until it has finished. */
+interface UnfinishedWork {
+  /** The images it sends: no other cycle picks one of them meanwhile. */
+  imageIds: string[];
+  /** When the ML answered every batch of it; null while one is at the ML. */
+  answeredAt: number | null;
+  /** Taken over by the watchdog: its rows are the next cycle's to send. */
+  abandoned: boolean;
+}
+
 export class QueueWorker {
   private static instance: QueueWorker;
   private intervalId: NodeJS.Timeout | null = null;
@@ -45,11 +55,13 @@ export class QueueWorker {
   private cycleGen = 0;
   /** The current cycle's ML slots, for the watchdog to release. */
   private cycleSlots: SemaphorePermit[] = [];
+  /** The current cycle's dispatched work, for the watchdog to abandon. */
+  private cycleWork: Promise<void> | null = null;
   private immediateProcessTimer: NodeJS.Immediate | null = null;
   private queueService: QueueService;
-  /** Dispatched batches not finished yet (the ML's answer still being
-   *  saved), and when each was dispatched. */
-  private readonly unfinished = new Map<Promise<void>, number>();
+  /** Dispatched work not finished yet: at the ML, or its answer still
+   *  being saved. See `liveWork`. */
+  private readonly unfinished = new Map<Promise<void>, UnfinishedWork>();
   private imageService: ImageService;
   private segmentationService: SegmentationService;
 
@@ -170,7 +182,10 @@ export class QueueWorker {
    * for another caller to finish, where the 5-minute stuck sweep
    * (`resetStuckItems(5)` in `performHealthCheck`) would put it back to
    * 'queued' while it still ran. The cycle used to claim 4 rows at once for
-   * an ML service that runs one inference at a time.
+   * an ML service that runs one inference at a time. The sweep does put back
+   * a row whose inference runs past 5 minutes; the next cycle never picks
+   * the images of work still in progress (`inProgressImages`), and the claim
+   * itself is compare-and-set (`QueueService.runBatch`).
    *
    * The cycle ends when the ML has ANSWERED (its slots are back), not when
    * the results are saved, and the next one starts at once: the next image
@@ -191,15 +206,8 @@ export class QueueWorker {
     }
 
     // Every slot's batch answered and one more still saving: wait for that
-    // save, which triggers the next cycle when it ends. A batch dispatched
-    // MAX_PROCESSING_MS ago and still unfinished is taken as hung and no
-    // longer holds the queue up — what the watchdog did for it while the
-    // cycle awaited the save; its row is the 5-minute stuck sweep's.
-    const now = Date.now();
-    const saving = [...this.unfinished.values()].filter(
-      since => now - since < MAX_PROCESSING_MS
-    ).length;
-    if (saving > mlInferenceSlots.capacity) {
+    // save, which triggers the next cycle when it ends.
+    if (this.liveWork().length > mlInferenceSlots.capacity) {
       return;
     }
 
@@ -208,12 +216,16 @@ export class QueueWorker {
     // Not yet: the watchdog clock starts once a slot is held (see above).
     this.processingStartedAt = null;
     this.cycleSlots = [];
+    this.cycleWork = null;
     let slots: SemaphorePermit[] = [];
     let dispatched = false;
 
     try {
-      // An idle queue must not take a slot from anybody.
-      if (!(await this.queueService.hasQueuedItems())) {
+      // An idle queue must not take a slot from anybody. Images whose
+      // dispatch is still in progress do not count, and are never picked
+      // again meanwhile: the 5-minute sweep re-queues a row by age, also one
+      // whose inference is still running or whose answer is being saved.
+      if (!(await this.queueService.hasQueuedItems(this.inProgressImages()))) {
         return;
       }
       slots = [await mlInferenceSlots.acquire()];
@@ -227,7 +239,10 @@ export class QueueWorker {
       this.cycleSlots = slots;
       this.processingStartedAt = Date.now();
 
-      const batches = await this.queueService.getMultipleBatches(slots.length);
+      const batches = await this.queueService.getMultipleBatches(
+        slots.length,
+        this.inProgressImages()
+      );
       if (gen !== this.cycleGen) {
         // The watchdog took this cycle over while it read the queue and gave
         // its slots away: what it read is the next cycle's to send.
@@ -289,11 +304,22 @@ export class QueueWorker {
           );
         }
       );
-      this.unfinished.set(work, Date.now());
+      const entry: UnfinishedWork = {
+        imageIds: batches.flatMap(batch => batch.items.map(i => i.imageId)),
+        answeredAt: null,
+        abandoned: false,
+      };
+      this.unfinished.set(work, entry);
+      this.cycleWork = work;
       void work.finally(() => {
         this.unfinished.delete(work);
         this.triggerImmediateProcessing();
       });
+      void Promise.all(batches.map(batch => batch.slot?.whenReleased)).then(
+        () => {
+          entry.answeredAt = Date.now();
+        }
+      );
       dispatched = true;
 
       // Until the ML has answered every batch (each releases its slot right
@@ -316,12 +342,32 @@ export class QueueWorker {
         this.isProcessing = false;
         this.processingStartedAt = null;
         this.cycleSlots = [];
+        this.cycleWork = null;
       }
       if (dispatched) {
         // The next image goes to the ML now, not on the next tick.
         this.triggerImmediateProcessing();
       }
     }
+  }
+
+  /**
+   * Unfinished work that still holds the queue up: at the ML, or saving the
+   * ML's answer. Not work the watchdog took over, and not a save still
+   * unfinished MAX_PROCESSING_MS after the answer: that one is hung, and
+   * its row is the 5-minute stuck sweep's to put back.
+   */
+  private liveWork(now = Date.now()): UnfinishedWork[] {
+    return [...this.unfinished.values()].filter(
+      work =>
+        !work.abandoned &&
+        (work.answeredAt === null || now - work.answeredAt < MAX_PROCESSING_MS)
+    );
+  }
+
+  /** The images of `liveWork`: no cycle picks one of them again. */
+  private inProgressImages(): Set<string> {
+    return new Set(this.liveWork().flatMap(work => work.imageIds));
   }
 
   /**
@@ -347,9 +393,19 @@ export class QueueWorker {
     // The hung cycle no longer owns the flags. A batch of it that wakes up
     // later finds its slot released and fails without reaching the ML
     // (`runMlInference` refuses a released slot); its row is retried.
+    // processQueue starts a cycle right after this, which bumps the
+    // generation as well, so removing this line changes nothing today (a
+    // mutation test confirms it survives); it stays so that taking a cycle
+    // over does not depend on a new one starting.
     this.cycleGen += 1;
     this.cycleSlots.forEach(slot => slot.release());
     this.cycleSlots = [];
+    // Its rows go back to 'queued' below, for the next cycle to send.
+    const hung = this.cycleWork && this.unfinished.get(this.cycleWork);
+    if (hung) {
+      hung.abandoned = true;
+    }
+    this.cycleWork = null;
     this.isProcessing = false;
     this.processingStartedAt = null;
     this.queueService.resetStuckItems(0).catch(err => {

@@ -48,7 +48,7 @@ const ticks = async (n = 5) => {
 
 const batch = (id: string): QueueBatch => ({
   id,
-  items: [],
+  items: [{ imageId: `img-${id}` } as QueueBatch['items'][number]],
   model: 'hrnet',
   threshold: 0.5,
   priority: 0,
@@ -128,6 +128,9 @@ describe('QueueWorker watchdog', () => {
     expect(dispatched[0]!.slot!.released).toBe(true);
     expect(dispatched.length).toBeGreaterThan(1);
     expect(dispatched[1]!.slot).not.toBe(dispatched[0]!.slot);
+    // Its image was put back to 'queued' to be sent again, so the next
+    // claim does not keep it out as work in progress.
+    expect(queue.getMultipleBatches.mock.calls[1]).toEqual([1, new Set()]);
     // The slot is free again for everybody else.
     worker.stop();
     await flush();
@@ -190,6 +193,41 @@ describe('QueueWorker watchdog', () => {
     read.resolve();
     await ticks();
     expect(dispatched.map(b => b.id)).not.toContain('stale');
+  });
+
+  it('keeps the image of a batch still saving out of the next claim, until that save is 10 minutes past the answer', async () => {
+    // The ML answered; the save goes on (here: forever). The 5-minute sweep
+    // may put its row back to 'queued' meanwhile; it must not be sent again.
+    queue.processMultipleBatches.mockImplementationOnce(
+      async (batches: QueueBatch[]) => {
+        dispatched.push(...batches);
+        batches[0]!.slot!.release();
+        await new Promise(() => undefined);
+      }
+    );
+    queue.processMultipleBatches.mockImplementation(
+      async (batches: QueueBatch[]) => {
+        dispatched.push(...batches);
+        batches[0]!.slot!.release();
+      }
+    );
+
+    worker.start();
+    await ticks();
+    expect(queue.getMultipleBatches.mock.calls[0]).toEqual([1, new Set()]);
+    expect(queue.hasQueuedItems.mock.calls.at(-1)).toEqual([
+      new Set(['img-b0']),
+    ]);
+    expect(queue.getMultipleBatches.mock.calls[1]).toEqual([
+      1,
+      new Set(['img-b0']),
+    ]);
+
+    // A save that has not ended 10 minutes after the answer is hung: its
+    // row is the sweep's, and the next claim may take it again.
+    vi.advanceTimersByTime(10 * MINUTE + 200);
+    await ticks();
+    expect(queue.getMultipleBatches.mock.calls.at(-1)).toEqual([1, new Set()]);
   });
 
   it('leaves a slot alone while it carries an ML request, however long it runs', async () => {
