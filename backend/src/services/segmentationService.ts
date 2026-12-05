@@ -1147,6 +1147,25 @@ const ML_HTTP_AGENT = new HttpAgent(mlAgentOptions);
 const ML_HTTPS_AGENT = new HttpsAgent(mlAgentOptions);
 
 /**
+ * The bytes of a multipart form, for a request that may be SENT TWICE.
+ *
+ * The response interceptor in the constructor retries a refused connection
+ * (ECONNREFUSED / ENOTFOUND / ETIMEDOUT) with the same axios config. A
+ * form-data object is a stream that the first, refused attempt has already
+ * drained, and axios sends it again with its original Content-Length and no
+ * body: the retry hangs until its axios timeout (300 s to 45 min) while it
+ * holds the process-wide ML slot, and that happens on almost every ML restart
+ * (reproduced 2026-12-05 against a port that refused once and then listened:
+ * the retry ended in 'timeout of 8000ms exceeded', the ML never saw it).
+ * Bytes are replayed as they are.
+ *
+ * Every part these requests append is a Buffer or a string, which is what
+ * `getBuffer()` needs. It copies the body once, so callers make it inside the
+ * slot, where one request at a time holds the copy.
+ */
+const multipartBody = (form: FormData): Buffer => form.getBuffer();
+
+/**
  * The liveness probe (`checkServiceHealth`) gets connections of its own and a
  * short timeout. On 2026-12-04 it shared the 4-socket inference pool and 144 of
  * 167 probes waited more than 5 s for a socket, the longest about 523 s, behind
@@ -1533,9 +1552,10 @@ export class SegmentationService {
 
       // `post()` is CALLED inside the slot: axios arms the timeout only then
       // (see mlInferenceSlots.ts), so waiting for the slot costs no budget.
+      // The body is BYTES, not the form-data stream: see `multipartBody`.
       const response = await mlInferenceSlots.run(
         () =>
-          this.httpClient.post('/api/v1/segment', formData, {
+          this.httpClient.post('/api/v1/segment', multipartBody(formData), {
             headers: {
               ...formData.getHeaders(),
               'x-request-id': requestId,
@@ -2086,7 +2106,7 @@ export class SegmentationService {
       // like every request that occupies it (mlInferenceSlots.ts).
       const response = await mlInferenceSlots.run(
         () =>
-          this.httpClient.post('/api/v1/batch-segment', formData, {
+          this.httpClient.post('/api/v1/batch-segment', multipartBody(formData), {
             headers: {
               ...formData.getHeaders(),
             },
