@@ -375,6 +375,16 @@ not a shortage of training data. On the one dense tangle that was checked it
 returned a single clean sperm where the previous checkpoint returned seven,
 most of them fragments.
 
+**A fragment with a spur is not merged with its neighbours.** The test that
+keeps crossing sperm apart refuses a same-class merge whenever the skeleton of
+the two fragments together branches, and that includes a branch inside one
+fragment alone. On the four slowest production frames of 2026-12-04 it refused
+69-95 of the 115-210 elongated pairs per frame. All but two of those were
+masks at least 2 px apart, which cannot cross, and each of them had a fragment
+whose own skeleton branches (measured 2026-12-05). It is left as it is on purpose: fixing it changes which
+sperm are assembled and needs its own validation (`_skeletons_cross` in
+`sperm_final/inference/graph_assembly.py`).
+
 It is **out of domain** for sperm that are measured in three parts (a long
 midpiece): use `sperm` there.
 
