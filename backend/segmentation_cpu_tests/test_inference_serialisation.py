@@ -377,11 +377,12 @@ class _Records(logging.Handler):
 
 
 class _LiveServer:
-    def __init__(self, port, loader, routes_log, access_log):
+    def __init__(self, port, loader, routes_log, access_log, all_log):
         self.port = port
         self.loader = loader
         self.routes_log = routes_log
         self.access_log = access_log
+        self.all_log = all_log  # every logger, uvicorn's own included
 
     def post(self, name, width, path='/api/v1/segment', field='file'):
         """Send a /segment request (or, with `path` and `field`, a
@@ -445,11 +446,13 @@ def live_server():
 
     routes_logger = logging.getLogger('api.routes')
     access_logger = logging.getLogger('uvicorn.access')
-    routes_log, access_log = _Records(), _Records()
+    routes_log, access_log, all_log = _Records(), _Records(), _Records()
+    root_logger = logging.getLogger()
     saved_level = routes_logger.level
     routes_logger.setLevel(logging.INFO)
     routes_logger.addHandler(routes_log)
     access_logger.addHandler(access_log)
+    root_logger.addHandler(all_log)
 
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
@@ -466,7 +469,7 @@ def live_server():
         time.sleep(0.05)
     assert server.started, 'uvicorn did not start'
     try:
-        yield _LiveServer(listener.getsockname()[1], loader, routes_log, access_log)
+        yield _LiveServer(listener.getsockname()[1], loader, routes_log, access_log, all_log)
     finally:
         for event in loader.release.values():
             event.set()
@@ -476,6 +479,7 @@ def live_server():
         routes_logger.removeHandler(routes_log)
         routes_logger.setLevel(saved_level)
         access_logger.removeHandler(access_log)
+        root_logger.removeHandler(all_log)
 
 
 def test_a_client_that_leaves_while_queued_is_never_computed(live_server):
@@ -503,9 +507,13 @@ def test_a_client_that_leaves_while_queued_is_never_computed(live_server):
 
     assert ('start', 12) not in srv.loader.events, 'the abandoned job was computed'
     assert srv.access_lines_for(queued_port) == []
-    # Departure is not a failure: nothing at ERROR for it. And a job that never
-    # ran has no outcome to report.
-    assert not [r for r in srv.routes_log.records if r.levelno >= logging.ERROR]
+    # Departure is not a failure: nothing at ERROR for it, from any logger
+    # (concurrent.futures' "exception calling callback" included: a done
+    # callback that fails is logged there, not by api.routes). And a job that
+    # never ran has no outcome to report.
+    assert not [r for r in srv.all_log.records if r.levelno >= logging.ERROR], [
+        r.getMessage() for r in srv.all_log.records if r.levelno >= logging.ERROR
+    ]
     assert not srv.routes_log.wait_for('Unobserved queued.png', timeout=0.1)
 
 

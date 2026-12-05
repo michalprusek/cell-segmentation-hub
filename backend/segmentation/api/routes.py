@@ -118,9 +118,20 @@ class _CountingExecutor(ThreadPoolExecutor):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._pending = 0
-        # `+=` on an attribute is a read, an add and a write, and two threads
-        # update it: whoever submits (the event loop, a test) and the
-        # inference thread, whose done callbacks decrement it.
+        # Two threads update the count: whoever submits (the event loop) and
+        # the inference thread, whose done callbacks decrement it.
+        #
+        # Removing this lock is an EQUIVALENT mutation on the CPython 3.10
+        # that the ml image (3.10.22) and CI run, measured 2026-12-05: with a
+        # 1 us switch interval, 10 runs of 16,000 submits from 8 threads
+        # ended at 0 with and without it, and even a bare `obj.x += 1` from 8
+        # threads x 1e6 lost nothing. In 3.10's ceval.c the instructions of
+        # `self._pending += 1` (LOAD_ATTR, INPLACE_ADD, STORE_ATTR) hand over
+        # to the next with DISPATCH(), which does not look for a pending
+        # thread switch, so no other thread runs between the read and the
+        # write. That is an implementation detail, not a promise (a
+        # free-threaded build has no GIL at all), so the lock stays, and the
+        # race test cannot go red without it on this interpreter.
         self._pending_guard = threading.Lock()
 
     @property
