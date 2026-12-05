@@ -72,6 +72,7 @@ Each shipped to production at least once in 2026. Code comments cite these numbe
 24. A write built from an earlier read must be compare-and-set (`updateMany … where updatedAt`); a stale editor save deleted re-tracked MTs from every frame.
 25. An event kept in state is delivered again: an effect whose own action flips one of its deps loops on the same event; consume it once.
 26. A per-frame polygon id kept across an `await` names another microtubule: resolve to `trackId` first, write back only in the same visit.
+27. nginx upstream keep-alive (default since 1.29.7) + a blocked Node loop = POST 502 `recv() failed (104)`: server idle timeout − nginx `keepalive_timeout` must exceed the longest stall; keep canvas encodes off the loop.
 
 ## Documentation is part of the change, not a follow-up
 

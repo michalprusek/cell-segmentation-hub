@@ -287,6 +287,14 @@ double delivery. Full event list: [WebSocket events](../api/websocket.md).
   — not the container's memory limit — was the real cause of a "stuck" export.
 - **After recreating the backend container, restart nginx**: its upstream DNS
   cache pins the old container IP and you get 502s otherwise.
+- **Keep-alive must outlast nginx's.** The HTTP server's timeouts live in
+  `backend/src/config/httpServerTimeouts.ts`: `keepAliveTimeout` 65 s (+1 s
+  Node buffer) against nginx's upstream `keepalive_timeout` 15 s. The
+  difference must exceed the longest event-loop stall, or nginx sends requests
+  down sockets Node is closing and every POST among them is a 502
+  (`recv() failed (104)`). So keep CPU work off the event loop: the export's
+  synchronous canvas PNG encode stalled it up to 8.8 s until it moved to the
+  thread pool. Details: [failure pattern 27](../claude/failure-patterns.md).
 
 ## Related
 

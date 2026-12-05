@@ -127,3 +127,45 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     Test it by swapping the polygons for ones with the SAME ids and other
     trackIds while the request is held; a fixture with distinct ids passes
     against the bug.
+
+27. **A blocked event loop turns nginx's upstream keep-alive into POST 502s.**
+    nginx 1.29.7 (March 2026) made upstream keep-alive the default — HTTP/1.1,
+    no `Connection: close`, idle connections kept 60 s — and our image floats
+    on `nginx:alpine`, so the `keepalive 32` that had sat inert in
+    `upstream backend` came alive without an edit. Node closed idle sockets
+    after 6 s (`keepAliveTimeout` 5 s + 1 s buffer), so nginx held connections
+    the backend was about to close: the classic inversion. It turned frequent
+    because exports blocked the loop for seconds (synchronous canvas PNG
+    encodes, 2.4 s per 4104x2174 image, 4 renders = one 9.7 s stall). While
+    the loop is blocked Node cannot close anything, nginx keeps sending
+    requests down those sockets, and when the stall ends libuv runs the
+    timers BEFORE it polls, so every socket idle ≥ 6 s is destroyed with
+    nginx's request unread and the kernel answers with a reset. nginx logs
+    `recv() failed (104: Connection reset by peer)` while reading the
+    response header, retries a GET/PUT/DELETE on a fresh connection (the
+    user sees a slow 200) and returns 502 for a POST, which is never
+    retried. Measured
+    2026-11-21 → 12-05: 495 resets, all to the backend, 7 user-visible POST
+    502s (refresh-token, export, propagate, kymograph render, folder items);
+    the longest stall was 8.77 s. The backend's kernel confirms the
+    mechanism: `TCPAbortOnClose` (a close with unread data, answered by RST)
+    counted 85 in the 33 h after its last recreate, against 62 resets in
+    nginx's log.
+    **The rule:** the server's idle timeout must exceed nginx's upstream
+    `keepalive_timeout` by MORE than the longest event-loop stall — the usual
+    "Node 65 s vs nginx 60 s" leaves 6 s and would still have failed 21
+    measured stalls. Fixed (PR "keep-alive 502s") on both sides: an explicit
+    `keepalive_timeout 15s` in every upstream block, Node `keepAliveTimeout`
+    65 s (`backend/src/config/httpServerTimeouts.ts`, applied before
+    `listen`), 51 s of margin; and the export render encodes on the libuv
+    pool (`encodePngOffLoop`, at most 2 at once) and gives the loop back
+    between the decode and every chunk of drawing (`nextTurn`), so the stall
+    itself is down to 54-73 ms. Do **not** add
+    `proxy_next_upstream non_idempotent`: nginx cannot tell a reset before
+    the request was read from one after the handler ran, so it would re-send
+    a POST that may have run. Check: a `recv() failed (104)` in
+    `logs/nginx/error.log` with `uht="-"` means a socket the upstream had
+    already given up on; look for an event-loop stall in
+    `nodejs_eventloop_lag_max_seconds` just before it. The isolated repro
+    (internal docker network, nginx 1.31.9 + the backend image's Node, a 7.5 s
+    stall in a `setImmediate`): POST 502 before, 200 after.

@@ -76,6 +76,13 @@ old container's IP and every request 502s.
 in-place `sed` rewrites the inode; the running container still holds the old
 one.
 
+**The nginx image floats on `nginx:alpine`.** A recreate can change nginx's
+defaults with no diff here: 1.29.7 made upstream keep-alive the default, which
+against the backend's old 6 s idle timeout turned export stalls into POST 502s.
+Every upstream block now sets `keepalive_timeout` explicitly; read the nginx
+CHANGES before a recreate that moves the version
+([deploy gotchas](../claude/deploy-gotchas.md)).
+
 **GPU access comes from `device_cgroup_rules`, not `devices:`.** A running
 container can silently lose its GPU when any cgroup rewrite happens —
 `torch.cuda.is_available()` keeps saying `True` while every new process gets the
