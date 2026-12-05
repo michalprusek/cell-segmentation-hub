@@ -51,9 +51,18 @@ vi.mock('../../constants/imageLimits', async importOriginal => ({
   segmentationTimeoutMs: () => 8000,
 }));
 
+// The real helper, watched: the body must be the bytes IT built (one copy of
+// the parts, not form.getBuffer()'s one per part), built once for both sends.
+vi.mock('../../utils/multipartBody', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../utils/multipartBody')>();
+  return { multipartBody: vi.fn(actual.multipartBody) };
+});
+
 import { SegmentationService } from '../segmentationService';
 import { mlInferenceSlots } from '../mlInferenceSlots';
 import { logger } from '../../utils/logger';
+import { multipartBody } from '../../utils/multipartBody';
 
 const polygon = {
   id: 'p1',
@@ -148,6 +157,14 @@ function startMl(port: number, seen: Seen[]): Promise<http.Server> {
   );
 }
 
+/** The ML received exactly the bytes `multipartBody` built, and the body was
+ *  built once although the request went out twice. */
+function expectBodyFromMultipartBody(seen: Seen[]): void {
+  expect(multipartBody).toHaveBeenCalledTimes(1);
+  const built = vi.mocked(multipartBody).mock.results[0]?.value as Buffer;
+  expect(seen[0]?.received.equals(built)).toBe(true);
+}
+
 /** Nothing listens at first; the ML comes up once the first attempt was
  *  refused and its retry is waiting out the backoff. */
 async function refusedThenUp(
@@ -179,6 +196,7 @@ async function refusedThenUp(
 describe('a request retried after a refused connection', () => {
   beforeEach(() => {
     vi.mocked(logger.warn).mockClear();
+    vi.mocked(multipartBody).mockClear();
   });
 
   afterEach(() => {
@@ -201,6 +219,7 @@ describe('a request retried after a refused connection', () => {
     expect(seen[0]?.ended).toBe(true);
     expect(seen[0]?.received.length).toBe(seen[0]?.declaredLength);
     expect(seen[0]?.received.includes(IMAGE)).toBe(true);
+    expectBodyFromMultipartBody(seen);
   }, 20000);
 
   it('/batch-segment: the retry carries the whole body and is answered', async () => {
@@ -218,6 +237,7 @@ describe('a request retried after a refused connection', () => {
     expect(seen[0]?.ended).toBe(true);
     expect(seen[0]?.received.length).toBe(seen[0]?.declaredLength);
     expect(seen[0]?.received.includes(IMAGE)).toBe(true);
+    expectBodyFromMultipartBody(seen);
     // The batch request's own timeout is 5 min: what used to hang here would
     // fail on the test's 20 s limit instead.
   }, 20000);
