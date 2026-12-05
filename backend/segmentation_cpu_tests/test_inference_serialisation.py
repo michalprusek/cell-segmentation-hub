@@ -12,9 +12,10 @@ Measured on production 2026-09-10: 359 and 335 `Exceeded concurrency limit` in
 single minutes, and a container marked unhealthy, while one frame ran.
 
 The serialisation half: hopping to a threadpool without a lock is worse than
-the stall. The queue worker dispatches up to four concurrent /segment calls, so
-real concurrency would sum GPU peaks instead of maxing them, on a card shared
-with the essays worker and Maptimize.
+the stall. The queue worker used to dispatch up to four concurrent /segment
+calls; the backend sends one at a time since 2026-12, but the lock must not
+count on any caller. Real concurrency would sum GPU peaks instead of maxing
+them, on a card shared with the essays worker and Maptimize.
 
 These import the REAL `api.routes`, so a change to the dispatch is what these
 tests see — not a copy of it living here.

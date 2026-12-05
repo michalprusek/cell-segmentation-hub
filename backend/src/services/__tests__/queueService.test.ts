@@ -2192,6 +2192,10 @@ describe('getQueueHealthStatus', () => {
       failed: 0,
       stuck: 0,
     });
+    // The same capacity the healthy path reports: the ML gate's.
+    expect(status.parallelStats.maxConcurrentStreams).toBe(
+      mlInferenceSlots.capacity
+    );
   });
 });
 

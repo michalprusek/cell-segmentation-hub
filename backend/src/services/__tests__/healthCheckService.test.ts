@@ -58,6 +58,7 @@ vi.mock('../emailService', () => ({
 }));
 
 import { HealthCheckService } from '../healthCheckService';
+import { mlInferenceSlots } from '../mlInferenceSlots';
 import * as fs from 'fs/promises';
 import { PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
@@ -128,6 +129,10 @@ describe('HealthCheckService', () => {
       expect(result.checks).toHaveProperty('redis');
       expect(result.checks).toHaveProperty('mlService');
       expect(result.timestamp).toBeDefined();
+      // What the backend sends the ML at once: the one process-wide gate.
+      expect(result.checks.parallelProcessing?.details).toMatchObject({
+        maxConcurrentStreams: mlInferenceSlots.capacity,
+      });
     });
 
     it('returns degraded when non-critical service (ML) fails', async () => {

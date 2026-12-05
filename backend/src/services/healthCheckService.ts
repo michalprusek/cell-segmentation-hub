@@ -11,6 +11,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Server as SocketIOServer } from 'socket.io';
 import { logger } from '../utils/logger';
+import { mlInferenceSlots } from './mlInferenceSlots';
 
 export interface HealthStatus {
   status: 'healthy' | 'degraded' | 'unhealthy';
@@ -699,7 +700,7 @@ export class HealthCheckService {
           responseTime,
           details: {
             memoryUsedPercent: Math.round(memoryUsedPercent),
-            maxConcurrentStreams: 4,
+            maxConcurrentStreams: mlInferenceSlots.capacity,
             systemCapacity: 'adequate',
           },
           lastCheck: new Date(),
@@ -711,7 +712,7 @@ export class HealthCheckService {
           responseTime,
           details: {
             memoryUsedPercent: Math.round(memoryUsedPercent),
-            maxConcurrentStreams: 4,
+            maxConcurrentStreams: mlInferenceSlots.capacity,
             systemCapacity: 'limited',
           },
           lastCheck: new Date(),

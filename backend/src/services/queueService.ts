@@ -1909,7 +1909,7 @@ export class QueueService {
         },
         parallelStats: {
           activeStreams: 0,
-          maxConcurrentStreams: 4,
+          maxConcurrentStreams: mlInferenceSlots.capacity,
           totalProcessingCapacity: 0,
           currentThroughput: 0,
           averageProcessingTime: 0,
