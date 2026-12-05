@@ -230,6 +230,139 @@ describe('QueueWorker watchdog', () => {
     expect(queue.getMultipleBatches.mock.calls.at(-1)).toEqual([1, new Set()]);
   });
 
+  describe('the first queue read (PREFLIGHT_MAX_MS, 1 minute)', () => {
+    const dispatchAndAnswer = () =>
+      queue.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatched.push(...batches);
+          batches[0]!.slot!.release();
+        }
+      );
+
+    it('starts over when the read never answers, and the next cycle dispatches', async () => {
+      queue.hasQueuedItems.mockImplementationOnce(
+        () => new Promise(() => undefined) // a connection gone silent
+      );
+      dispatchAndAnswer();
+
+      worker.start();
+      await ticks();
+      expect(queue.hasQueuedItems).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(MINUTE - 2000); // 59 s in, after the ticks
+      await ticks();
+      // Not before the minute is up: a slow read is not a dead one.
+      expect(queue.hasQueuedItems).toHaveBeenCalledTimes(1);
+      expect(dispatched).toHaveLength(0);
+
+      vi.advanceTimersByTime(2000);
+      await ticks();
+      expect(queue.hasQueuedItems.mock.calls.length).toBeGreaterThan(1);
+      expect(dispatched.length).toBeGreaterThan(0);
+      // Nothing was claimed by the hung cycle, so nothing is reset.
+      expect(watchdogFirings()).toBe(0);
+    });
+
+    it('turns the late answer of a read it gave up on away: no slot, no claim', async () => {
+      let lateAnswer!: (queued: boolean) => void;
+      queue.hasQueuedItems.mockImplementationOnce(
+        () => new Promise<boolean>(resolve => (lateAnswer = resolve))
+      );
+      // The cycle after it dispatches and its batch holds the slot.
+      queue.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatched.push(...batches);
+          await new Promise(() => undefined);
+        }
+      );
+
+      worker.start();
+      await ticks();
+      vi.advanceTimersByTime(MINUTE + 200);
+      await ticks();
+      expect(dispatched).toHaveLength(1);
+      expect(queue.getMultipleBatches).toHaveBeenCalledTimes(1);
+
+      lateAnswer(true);
+      await ticks();
+      // It would wait in line for the slot, and then claim and send.
+      expect(mlInferenceSlots.waiting).toBe(0);
+      expect(queue.getMultipleBatches).toHaveBeenCalledTimes(1);
+      expect(dispatched).toHaveLength(1);
+    });
+  });
+
+  describe('stop()', () => {
+    it('a cycle waiting for the slot when the worker stops claims nothing when it gets it', async () => {
+      const editor = await mlInferenceSlots.acquire(); // Resegment, say
+      worker.start();
+      await ticks();
+      expect(mlInferenceSlots.waiting).toBe(1); // the worker, in line
+
+      worker.stop();
+      editor.release();
+      await ticks();
+
+      expect(queue.getMultipleBatches).not.toHaveBeenCalled();
+      expect(queue.processMultipleBatches).not.toHaveBeenCalled();
+      expect(mlInferenceSlots.inUse).toBe(0); // handed straight back
+    });
+
+    it('a claim read that answers after the stop is not sent, and its slot goes back', async () => {
+      const read = deferred();
+      queue.getMultipleBatches.mockImplementationOnce(async () => {
+        await read.promise;
+        return [batch('after-stop')];
+      });
+      queue.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatched.push(...batches);
+          batches[0]!.slot!.release();
+        }
+      );
+      worker.start();
+      await ticks();
+      expect(mlInferenceSlots.inUse).toBe(1); // held while it reads
+
+      worker.stop();
+      read.resolve();
+      await ticks();
+
+      expect(dispatched).toHaveLength(0);
+      expect(mlInferenceSlots.inUse).toBe(0);
+    });
+
+    it('nor after a restart: only a cycle of the new run claims', async () => {
+      // How many queue reads had been made when each claim ran: the cycle
+      // that waited through the restart made read 1.
+      const readsAtClaim: number[] = [];
+      let n = 0;
+      queue.getMultipleBatches.mockImplementation(async () => {
+        readsAtClaim.push(queue.hasQueuedItems.mock.calls.length);
+        return [batch(`r${n++}`)];
+      });
+      queue.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatched.push(...batches);
+          batches[0]!.slot!.release();
+        }
+      );
+      const editor = await mlInferenceSlots.acquire();
+      worker.start();
+      await ticks();
+      expect(queue.hasQueuedItems).toHaveBeenCalledTimes(1);
+      expect(mlInferenceSlots.waiting).toBe(1);
+
+      worker.stop();
+      worker.start();
+      editor.release();
+      await ticks();
+
+      expect(dispatched.length).toBeGreaterThan(0); // the new run works
+      expect(readsAtClaim[0]).toBeGreaterThan(1); // ...after a read of its own
+    });
+  });
+
   it('leaves a slot alone while it carries an ML request, however long it runs', async () => {
     // A 498 Mpx frame can run past 10 minutes; its POST has a 45-minute
     // timeout. The slot is the request's until the ML answers.

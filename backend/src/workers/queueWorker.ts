@@ -31,6 +31,18 @@ import type { SemaphorePermit } from '../utils/concurrency';
 // 10 minutes.
 const MAX_PROCESSING_MS = 10 * 60 * 1000;
 
+// The cycle's first read, `hasQueuedItems`, gets a bound of its own: the
+// watchdog's clock starts only once a slot is held, so a read that never
+// returns would otherwise stop the queue until a restart. A cycle whose read
+// has not answered in this long is taken over (`takeOverHungCycle`) and a
+// fresh one starts; the late answer finds its cycle gone and takes no slot.
+// The read is one indexed `findFirst`, and a query still waiting for one of
+// Prisma's pooled connections gives up by itself after the pool timeout
+// (10 s by default), so a minute is a connection gone silent, not a slow
+// database. The wait for the slot after it is NOT bounded: waiting behind
+// another ML caller is not being stuck.
+const PREFLIGHT_MAX_MS = 60 * 1000;
+
 /** Work a cycle dispatched (its batches), until it has finished. */
 interface UnfinishedWork {
   /** The images it sends: no other cycle picks one of them meanwhile. */
@@ -49,10 +61,17 @@ export class QueueWorker {
   private isRunning = false;
   private isProcessing = false;
   private processingStartedAt: number | null = null;
+  /** When the current cycle's first queue read started; null once it has
+   *  answered. See PREFLIGHT_MAX_MS. */
+  private preflightStartedAt: number | null = null;
   /** Which cycle owns `isProcessing` and the watchdog clock: bumped when a
    *  cycle starts and when the watchdog takes one over, so the `finally` of
    *  a cycle taken over cannot clear the state of the cycle after it. */
   private cycleGen = 0;
+  /** Bumped by `stop()`: a cycle begun before a stop claims nothing (it may
+   *  still be waiting for a slot when the worker stops, and get it after,
+   *  even after a restart). */
+  private runGen = 0;
   /** The current cycle's ML slots, for the watchdog to release. */
   private cycleSlots: SemaphorePermit[] = [];
   /** The current cycle's dispatched work, for the watchdog to abandon. */
@@ -153,6 +172,8 @@ export class QueueWorker {
     }
 
     this.isRunning = false;
+    // A cycle still waiting for its slot or reading the queue sends nothing.
+    this.runGen += 1;
     logger.info('🛑 Queue worker stopped', 'QueueWorker');
   }
 
@@ -200,7 +221,8 @@ export class QueueWorker {
    */
   private async processQueue(): Promise<void> {
     // One cycle at a time, unless the current one is hung (the watchdog,
-    // see MAX_PROCESSING_MS).
+    // see MAX_PROCESSING_MS, and the bound on its first read,
+    // PREFLIGHT_MAX_MS).
     if (this.isProcessing && !this.takeOverHungCycle()) {
       return;
     }
@@ -212,9 +234,15 @@ export class QueueWorker {
     }
 
     const gen = ++this.cycleGen;
+    const run = this.runGen;
+    // Taken over by the watchdog or the preflight bound, or the worker was
+    // stopped (or stopped and started) since this cycle began.
+    const superseded = (): boolean =>
+      gen !== this.cycleGen || run !== this.runGen;
     this.isProcessing = true;
     // Not yet: the watchdog clock starts once a slot is held (see above).
     this.processingStartedAt = null;
+    this.preflightStartedAt = Date.now();
     this.cycleSlots = [];
     this.cycleWork = null;
     let slots: SemaphorePermit[] = [];
@@ -225,10 +253,24 @@ export class QueueWorker {
       // dispatch is still in progress do not count, and are never picked
       // again meanwhile: the 5-minute sweep re-queues a row by age, also one
       // whose inference is still running or whose answer is being saved.
-      if (!(await this.queueService.hasQueuedItems(this.inProgressImages()))) {
+      const queued = await this.queueService.hasQueuedItems(
+        this.inProgressImages()
+      );
+      if (superseded()) {
+        return; // a late answer (PREFLIGHT_MAX_MS), or a stopped worker
+      }
+      this.preflightStartedAt = null;
+      if (!queued) {
         return;
       }
-      slots = [await mlInferenceSlots.acquire()];
+      const first = await mlInferenceSlots.acquire();
+      if (superseded()) {
+        // The worker stopped while this cycle waited: hand the slot on
+        // without claiming anything.
+        first.release();
+        return;
+      }
+      slots = [first];
       while (slots.length < mlInferenceSlots.capacity) {
         const extra = mlInferenceSlots.tryAcquire();
         if (!extra) {
@@ -243,9 +285,10 @@ export class QueueWorker {
         slots.length,
         this.inProgressImages()
       );
-      if (gen !== this.cycleGen) {
+      if (superseded()) {
         // The watchdog took this cycle over while it read the queue and gave
-        // its slots away: what it read is the next cycle's to send.
+        // its slots away, or the worker stopped: what it read is the next
+        // cycle's to send. (`finally` gives back any slot still held.)
         return;
       }
       batches.forEach((batch, i) => {
@@ -341,6 +384,7 @@ export class QueueWorker {
       if (gen === this.cycleGen) {
         this.isProcessing = false;
         this.processingStartedAt = null;
+        this.preflightStartedAt = null;
         this.cycleSlots = [];
         this.cycleWork = null;
       }
@@ -371,10 +415,34 @@ export class QueueWorker {
   }
 
   /**
-   * The watchdog (see MAX_PROCESSING_MS). True when it took the current
-   * cycle over and a fresh one may start.
+   * The watchdog (see MAX_PROCESSING_MS), and the bound on a cycle's first
+   * queue read (PREFLIGHT_MAX_MS). True when it took the current cycle over
+   * and a fresh one may start.
    */
   private takeOverHungCycle(): boolean {
+    if (this.preflightStartedAt !== null) {
+      const waited = Date.now() - this.preflightStartedAt;
+      if (waited <= PREFLIGHT_MAX_MS) {
+        return false;
+      }
+      logger.error(
+        'Queue worker: the queue read before taking an ML slot did not answer; starting over',
+        new Error(`hasQueuedItems pending for ${waited}ms`),
+        'QueueWorker',
+        { waitedMs: waited }
+      );
+      // The cycle holds no slot and has claimed nothing: only its flags
+      // move. The generation is what turns its late answer away. Removing
+      // this line changes nothing today (a mutation test confirms it
+      // survives): the cycle began with at most `capacity` batches live and
+      // none can start during its read, so processQueue starts the next
+      // cycle right after this, and that bumps the generation as well. It
+      // stays so that giving up on a read does not depend on that.
+      this.cycleGen += 1;
+      this.isProcessing = false;
+      this.preflightStartedAt = null;
+      return true;
+    }
     const elapsed = this.processingStartedAt
       ? Date.now() - this.processingStartedAt
       : 0;
@@ -391,8 +459,9 @@ export class QueueWorker {
       { elapsedMs: elapsed, slots: this.cycleSlots.length }
     );
     // The hung cycle no longer owns the flags. A batch of it that wakes up
-    // later finds its slot released and fails without reaching the ML
-    // (`runMlInference` refuses a released slot); its row is retried.
+    // later finds its slot released and stops without reaching the ML or
+    // writing anything (`PermitRevokedError`): its rows are put back below,
+    // and a newer attempt may hold them by then.
     // processQueue starts a cycle right after this, which bumps the
     // generation as well, so removing this line changes nothing today (a
     // mutation test confirms it survives); it stays so that taking a cycle

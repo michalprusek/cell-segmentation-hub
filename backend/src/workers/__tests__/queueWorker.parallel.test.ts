@@ -728,6 +728,10 @@ describe('QueueWorker - Parallel Processing', () => {
 
       expect(mockQueueService.resetStuckItems).not.toHaveBeenCalledWith(0);
       expect(mockQueueService.getMultipleBatches).not.toHaveBeenCalled();
+      // Nor does the 1-minute bound of the queue read reach into the wait:
+      // the one cycle is still the one waiting.
+      expect(mockQueueService.hasQueuedItems).toHaveBeenCalledTimes(1);
+      expect(mlInferenceSlots.waiting).toBe(1);
       longCall.release();
       await flushPromises();
       expect(mockQueueService.getMultipleBatches).toHaveBeenCalledTimes(1);
