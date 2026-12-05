@@ -310,6 +310,44 @@ describe('SegmentationService - Concurrent Request Handling', () => {
       expect(mlInferenceSlots.inUse).toBe(0);
     });
 
+    it("gives the caller's slot back when the ML has answered, while the result is still being saved", async () => {
+      // The queue's cycle ends when this slot is released, and the next image
+      // goes to the ML then. Held through the save, the ML would sit idle for
+      // the backend's own work between images (~140 ms p50, 2026-12-04 logs).
+      const ml = controlledMl();
+      let finishSave!: () => void;
+      (mockPrisma.segmentation.upsert as Mock).mockImplementation(
+        () =>
+          new Promise(resolve => {
+            finishSave = () => resolve({ id: 'seg-1' });
+          })
+      );
+      const slot = await mlInferenceSlots.acquire();
+      let settled = false;
+      const call = segmentationService
+        .requestSegmentation(req('img1'), { slot })
+        .finally(() => {
+          settled = true;
+        });
+
+      await vi.waitFor(() => expect(ml.calls).toBe(1));
+      expect(slot.released).toBe(false);
+
+      ml.answerNext();
+      await vi.waitFor(() =>
+        expect(mockPrisma.segmentation.upsert).toHaveBeenCalled()
+      );
+      // The save has started and not finished...
+      expect(settled).toBe(false);
+      // ...and the slot is already back.
+      expect(slot.released).toBe(true);
+      await slot.whenReleased;
+      expect(mlInferenceSlots.inUse).toBe(0);
+
+      finishSave();
+      await expect(call).resolves.toMatchObject({ success: true });
+    });
+
     it('frees the slot when the ML call fails', async () => {
       mockAxios.post.mockRejectedValueOnce(new Error('ML service error'));
       await expect(
