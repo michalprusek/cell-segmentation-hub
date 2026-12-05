@@ -1,6 +1,7 @@
 /**
- * The backend's HTTP server timeouts, and the keep-alive rule that ties them
- * to nginx (docker/nginx/nginx.production.conf, `upstream backend`).
+ * The backend's HTTP server timeouts, and the keep-alive rule that ties each
+ * SpheroSeg upstream in docker/nginx/nginx.production.conf (`backend`,
+ * `ml_service`, `frontend`) to the idle timeout of the server behind it.
  *
  * The wiring — `startServer` applying these to the real server before
  * `listen`, and `gracefulShutdown` closing it through `closeHttpServer` — is
@@ -54,40 +55,34 @@ describe('applyHttpServerTimeouts', () => {
   });
 });
 
-describe('keep-alive rule against nginx', () => {
-  // backend/src/config/__tests__ → repository root. Present in CI (full
-  // checkout); absent when only backend/ is mounted into the container.
-  const confPath = path.resolve(
-    __dirname,
-    '../../../../docker/nginx/nginx.production.conf'
-  );
-
-  it.skipIf(!existsSync(confPath))(
-    "Node's idle timeout outlasts nginx's upstream keepalive_timeout by more than the longest stall",
-    () => {
-      const conf = readFileSync(confPath, 'utf8');
-      const block = /^upstream backend \{([^}]*)\}/m.exec(conf);
-      expect(block, 'upstream backend block').not.toBeNull();
-      const timeout = /^\s*keepalive_timeout\s+(\d+)s;/m.exec(block![1]!);
-      // Without the directive nginx keeps idle upstream connections for 60 s
-      // (its default since keep-alive became the default in 1.29.7).
-      expect(timeout, 'explicit keepalive_timeout in upstream backend').not.toBeNull();
-      const nginxIdleMs = Number(timeout![1]) * 1000;
-
-      const nodeIdleMs =
-        HTTP_SERVER_TIMEOUTS.keepAliveTimeout + keepAliveTimeoutBuffer();
-      expect(nodeIdleMs - nginxIdleMs).toBeGreaterThan(
-        LONGEST_MEASURED_STALL_MS
-      );
-    }
-  );
-});
-
-// backend/src/config/__tests__ → repository root (CI: full checkout).
-const composePath = path.resolve(
-  __dirname,
-  '../../../../docker-compose.production.yml'
+// backend/src/config/__tests__ → repository root. Present in CI (full
+// checkout); absent when only backend/ is mounted into the container.
+const repoRoot = path.resolve(__dirname, '../../../..');
+const confPath = path.join(repoRoot, 'docker/nginx/nginx.production.conf');
+const composePath = path.join(repoRoot, 'docker-compose.production.yml');
+const frontendDockerfile = path.join(
+  repoRoot,
+  'docker/frontend.optimized.Dockerfile'
 );
+
+/** uvicorn's own `Config.timeout_keep_alive` default (uvicorn 0.54 in the ml
+ *  image), which applies when the command does not pass the flag. */
+const UVICORN_DEFAULT_KEEP_ALIVE_S = 5;
+/** nginx:alpine's stock /etc/nginx/nginx.conf has `keepalive_timeout 65;`
+ *  (read in cell-segmentation-hub-frontend, nginx 1.31.9, 2026-12-05). The
+ *  frontend image only adds conf.d/default.conf, in its Dockerfile. */
+const NGINX_ALPINE_STOCK_KEEPALIVE_S = 65;
+
+/** nginx's idle keep-alive for one upstream. Without the directive nginx
+ *  keeps idle upstream connections 60 s (its default since keep-alive became
+ *  the default in 1.29.7), so an explicit value is required. */
+function upstreamKeepaliveMs(conf: string, name: string): number {
+  const block = new RegExp(`^upstream ${name} \\{([^}]*)\\}`, 'm').exec(conf);
+  expect(block, `upstream ${name} block`).not.toBeNull();
+  const timeout = /^\s*keepalive_timeout\s+(\d+)s;/m.exec(block![1]!);
+  expect(timeout, `explicit keepalive_timeout in upstream ${name}`).not.toBeNull();
+  return Number(timeout![1]) * 1000;
+}
 
 /** One service's block of docker-compose.production.yml (its indented lines). */
 function composeService(compose: string, name: string): string {
@@ -95,6 +90,65 @@ function composeService(compose: string, name: string): string {
   expect(block, `service ${name} in docker-compose.production.yml`).not.toBeNull();
   return block![1]!;
 }
+
+/** `--timeout-keep-alive N` in a compose list, a JSON CMD or a shell string. */
+function uvicornKeepAliveFlag(text: string): number | null {
+  const m = /['"]?--timeout-keep-alive['"]?(?:\s*,\s*|[\s=]+)['"]?(\d+)/.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+/** The idle keep-alive the ML service runs with: the compose `command:` if the
+ *  service has one (it replaces the image's CMD), else the Dockerfile CMD. */
+function mlKeepAliveMs(compose: string): number {
+  const ml = composeService(compose, 'ml');
+  let source = ml;
+  if (!/^\s*command:/m.test(ml)) {
+    const dockerfile = /^\s*dockerfile:\s*(\S+)/m.exec(ml);
+    expect(dockerfile, 'ml build.dockerfile').not.toBeNull();
+    const text = readFileSync(path.join(repoRoot, dockerfile![1]!), 'utf8');
+    source = text.split('\n').filter(l => /^CMD\b/.test(l)).at(-1) ?? '';
+  }
+  return (uvicornKeepAliveFlag(source) ?? UVICORN_DEFAULT_KEEP_ALIVE_S) * 1000;
+}
+
+describe('keep-alive rule against nginx', () => {
+  // THE RULE (httpServerTimeouts.ts, nginx.production.conf): nginx, which
+  // reuses idle connections, must drop each one before the server does.
+
+  it.skipIf(!existsSync(confPath))(
+    "backend: Node's idle timeout outlasts nginx's upstream keepalive_timeout by more than the longest stall",
+    () => {
+      const nginxIdleMs = upstreamKeepaliveMs(readFileSync(confPath, 'utf8'), 'backend');
+      const nodeIdleMs =
+        HTTP_SERVER_TIMEOUTS.keepAliveTimeout + keepAliveTimeoutBuffer();
+      expect(nodeIdleMs - nginxIdleMs).toBeGreaterThan(
+        LONGEST_MEASURED_STALL_MS
+      );
+    }
+  );
+
+  it.skipIf(!existsSync(confPath) || !existsSync(composePath))(
+    "ml_service: nginx drops an idle connection before uvicorn's --timeout-keep-alive",
+    () => {
+      const nginxIdleMs = upstreamKeepaliveMs(readFileSync(confPath, 'utf8'), 'ml_service');
+      const uvicornIdleMs = mlKeepAliveMs(readFileSync(composePath, 'utf8'));
+      expect(nginxIdleMs).toBeLessThan(uvicornIdleMs);
+    }
+  );
+
+  it.skipIf(!existsSync(confPath) || !existsSync(frontendDockerfile))(
+    "frontend: nginx drops an idle connection before the frontend container's nginx does",
+    () => {
+      const nginxIdleMs = upstreamKeepaliveMs(readFileSync(confPath, 'utf8'), 'frontend');
+      const own = /^\s*keepalive_timeout\s+(\d+)s?;/m.exec(
+        readFileSync(frontendDockerfile, 'utf8')
+      );
+      const frontendIdleMs =
+        (own ? Number(own[1]) : NGINX_ALPINE_STOCK_KEEPALIVE_S) * 1000;
+      expect(nginxIdleMs).toBeLessThan(frontendIdleMs);
+    }
+  );
+});
 
 describe('shutdown budget', () => {
   it('HTTP_SHUTDOWN has the values the budget below was measured with', () => {
