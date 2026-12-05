@@ -259,6 +259,7 @@ describe('an attempt whose ML slot the watchdog revoked', () => {
   const T0 = Date.parse('2026-12-05T10:00:00.000Z');
   let worker: QueueWorker;
   let releaseFirstRead!: () => void;
+  let rejectFirstRead!: (error: Error) => void;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -267,7 +268,10 @@ describe('an attempt whose ML slot the watchdog revoked', () => {
     imageUpdates.length = 0;
     h.imageReads = 0;
     h.statusWrites.length = 0;
-    h.firstRead = new Promise<void>(resolve => (releaseFirstRead = resolve));
+    h.firstRead = new Promise<void>((resolve, reject) => {
+      releaseFirstRead = resolve;
+      rejectFirstRead = reject;
+    });
     segmentRequests = 0;
     rows.set('R', {
       id: 'R',
@@ -356,5 +360,34 @@ describe('an attempt whose ML slot the watchdog revoked', () => {
       ['imgR', 'failed'], // requestSegmentation's own catch
       ['imgR', 'queued'], // the queue's retry
     ]);
+  }, 20_000);
+  it('writes nothing when the stuck read of a revoked attempt fails instead of answering', async () => {
+    const dispatches = vi.spyOn(
+      QueueService.prototype,
+      'processMultipleBatches'
+    );
+    worker.start();
+
+    await vi.waitFor(() => expect(h.imageReads).toBe(1));
+    vi.setSystemTime(T0 + 11 * MINUTE);
+    await vi.waitFor(() => expect(segmentRequests).toBe(1), {
+      timeout: 5000,
+    });
+    const claimedByB = { ...rows.get('R')! };
+    expect(claimedByB).toMatchObject({ status: 'processing', retryCount: 1 });
+    const statusWritesBeforeA = h.statusWrites.length;
+    const imageUpdatesBeforeA = imageUpdates.length;
+
+    // A's stuck image read now REJECTS (an ordinary error, not
+    // PermitRevokedError): A must still write nothing, because its slot was
+    // taken before it reached the ML.
+    rejectFirstRead(new Error('connection to the database lost'));
+    expect(dispatches).toHaveBeenCalledTimes(2);
+    await dispatches.mock.results[0]!.value;
+
+    expect(rows.get('R')).toEqual(claimedByB);
+    expect(h.statusWrites.slice(statusWritesBeforeA)).toEqual([]);
+    expect(imageUpdates.slice(imageUpdatesBeforeA)).toEqual([]);
+    expect(segmentRequests).toBe(1);
   }, 20_000);
 });

@@ -1393,6 +1393,11 @@ export class SegmentationService {
       channels,
     } = request;
     const startTime = Date.now();
+    // Whether this attempt got as far as its ML request. A failure before that
+    // with a slot that is no longer held means the watchdog took the attempt
+    // over while it was stuck (`PermitRevokedError`'s case): its 'failed'
+    // would land on an image a newer attempt has claimed.
+    let mlPhaseStarted = false;
 
     try {
       logger.info('Starting segmentation request', 'SegmentationService', {
@@ -1543,6 +1548,7 @@ export class SegmentationService {
       // The body is BYTES, not the form-data stream, built inside the slot so
       // only the request being sent holds it (utils/multipartBody.ts).
       const timeoutMs = segmentationTimeoutMs(image.width, image.height);
+      mlPhaseStarted = true;
       const response = await runMlInference(
         () =>
           this.httpClient.post('/api/v1/segment', multipartBody(formData), {
@@ -1642,7 +1648,30 @@ export class SegmentationService {
       );
 
       return segmentationResult;
-    } catch (error) {
+    } catch (caught) {
+      let error = caught;
+      if (
+        !(error instanceof PermitRevokedError) &&
+        !mlPhaseStarted &&
+        options.slot?.released
+      ) {
+        // Failed BEFORE its ML request (an image or project read that
+        // rejected late) after the watchdog had already revoked the slot:
+        // superseded as well. After the ML phase the slot is released by
+        // the request itself (an ordinary timeout among them), which stays
+        // this attempt's own failure to settle and retry.
+        logger.warn(
+          'Segmentation attempt failed after its slot was revoked; superseded',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            requestId,
+            cause: caught instanceof Error ? caught.message : String(caught),
+          }
+        );
+        error = new PermitRevokedError();
+      }
       if (error instanceof PermitRevokedError) {
         // Superseded, not failed: the queue's watchdog took this attempt's
         // slot and put its row back, and a newer attempt may be segmenting
