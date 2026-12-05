@@ -59,18 +59,43 @@ forced to `true` outside `spheroid`/`wound`.
 
 The worker:
 
-1. selects a batch, **deprioritising users who were recently served** so one
+1. **takes the ML slot first, then claims**. Every backend request that
+   occupies the ML service's single inference slot — the queue, the editor's
+   Resegment, the public API, `/batch-segment` and the temporal vote — passes
+   one process-wide gate, `services/mlInferenceSlots.ts`
+   (`ML_INFERENCE_CONCURRENCY`, default 1, the ML's own slot count). A cycle
+   waits for a slot, and only then claims one item per slot it holds, so a
+   row on `processing` is one being sent, never one waiting in the backend.
+   A request's axios timeout starts only once it holds the slot. The cycle
+   ends when the ML has answered, so the next item is claimed and sent while
+   the previous one's results are still being saved (at most one more batch
+   in progress than there are slots). Until
+   2026-12 the worker sent 4 at a time and the editor 4 more; on 2026-12-04
+   58 requests timed out after waiting up to 1 371 s inside the ML for 1-5 s
+   of work, and the ML computed every one of them anyway;
+2. selects the item, **deprioritising users who were recently served** so one
    200-frame video cannot monopolise the GPU;
-2. **enforces model/project-type compatibility here**, not at enqueue. The
+3. **enforces model/project-type compatibility here**, not at enqueue. The
    enqueue endpoints answer `200` as soon as the row exists, which confirms
    queueing and nothing more: the worker can still fail the item, retry it or
    reject it. Since 2026-09-20 the interface cannot produce a mismatch — the
    model is resolved FROM the project's type — so this particular rejection is
    defence in depth for direct API callers rather than a failure mode users
    meet;
-3. rewrites the frame's path when a channel override is set;
-4. POSTs to the ML service and stores the result;
-5. emits WebSocket events.
+4. rewrites the frame's path when a channel override is set;
+5. POSTs to the ML service and stores the result;
+6. emits WebSocket events.
+
+**Retries.** A timeout, a 5xx or a refused connection puts the item back up
+to `MAX_QUEUE_RETRIES` (3) times. An image the ML service refuses — 400, 413,
+415 or 422, e.g. "The file could not be decoded as an image: OSError" — fails
+at once (`MlRequestRejectedError`): the same bytes get the same answer. The
+ML's own `detail` is the failure reason the `segmentationUpdate` event carries
+to the browser.
+
+The ML health probe in the queue's health check (`GET /api/v1/health`) runs on
+connections of its own with a 5 s timeout; it used to share the inference
+pool and waited up to ~523 s behind segmentation requests.
 
 Two behaviours worth knowing:
 

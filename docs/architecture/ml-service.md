@@ -109,7 +109,14 @@ inference in it (`/segment`, `/batch-segment`, the temporal vote and
 `api/routes.py`, a one-thread executor, together with `_inference_lock`, one
 lock held around every model branch of those routes. Concurrent requests queue
 rather than parallelise, which is why the export path serialises its ML calls
-behind one semaphore.
+behind one semaphore. A request that arrives while the slot is busy waits in
+the executor's queue with its client's timeout running; a queued `/segment`
+whose client leaves is dropped, but a running one is computed to the end. So
+the backend sends one inference at a time
+(`backend/src/services/mlInferenceSlots.ts`, `ML_INFERENCE_CONCURRENCY`, default
+1) and, after a client timeout, holds that slot until `/api/v1/status` reports
+`inference_busy: false`: raising one without the other brings back the
+2026-12-04 timeouts.
 
 - `/segment`, `/batch-segment` and `/microtubule/temporal-vote` are `async def`
   and hand their work to that executor, so the event loop, and with it

@@ -76,9 +76,10 @@ its figure is a CPU measurement.
 > **Images are dispatched one at a time.** The registry carries a `batchSize`
 > hint per model, but the queue's `BATCH_LIMITS` pins every model to **1** —
 > and an unlisted model falls back to 1 as well. Multi-image batching is
-> therefore not active anywhere today; concurrency lives at the queue level
-> instead. Do not read the registry's `batchSize` as a description of runtime
-> behaviour.
+> therefore not active anywhere today. Nor is concurrency: the ML service runs
+> one inference at a time, and the backend sends one at a time, all callers
+> together (`backend/src/services/mlInferenceSlots.ts`). Do not read the
+> registry's `batchSize` as a description of runtime behaviour.
 
 ### Compatibility matrix
 
@@ -659,7 +660,7 @@ shows when several channels are taken together.
   0.599 (an upper bound: the annotations started from its output), a fine-tuned
   Cellpose-SAM 0.835 / 0.883. Cellpose-SAM is a tie within noise and was not
   chosen because this path already existed.
-- Runtime: ~2.6 s at 1024² on an A5000. Serialised in the queue like `neurite_soma`.
+- Runtime: ~2.6 s at 1024² on an A5000. One at a time, like every model.
 
 ### Known limits
 

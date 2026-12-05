@@ -103,6 +103,7 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
 
 - API routes: `/backend/src/api/routes/`, Swagger at `:3001/api-docs`
 - Queue: `SegmentationQueue` model, controller `queueController.ts`, supports 10 000 imgs/batch
+- **One ML inference slot per backend process** (2026-12-05): `services/mlInferenceSlots.ts` is the ONE gate in front of every request that occupies the ML's single inference slot (`routes.py` `_inference_lock` + one-worker `_INFERENCE_EXECUTOR`): `requestSegmentation` (queue AND the editor's Resegment, whatever `SegmentationService` instance), `requestBatchSegmentation`, the public API (`api/v1/mlClient.ts`) and the temporal vote. `ML_INFERENCE_CONCURRENCY`, default 1; raise it only with the ML's executor. Call `post()` INSIDE `mlInferenceSlots.run()`: axios arms the timeout in `post()` and follow-redirects starts it at socket assignment, so the wait for the slot costs no budget. The queue worker takes the slot BEFORE it claims (`hasQueuedItems` → `acquire` → `getMultipleBatches(slots)`; the slot rides on `QueueBatch.slot`), so a `processing` row is one being sent and the 5-min stuck sweep never re-queues one waiting in the backend; the watchdog clock starts when the slot is held. A cycle ends when the ML has answered (`permit.whenReleased`), not when the results are saved, and triggers the next one at once, with at most `capacity + 1` batches in progress (`unfinished`): ending at the save left the ML idle ~140 ms p50 per image (12-04 logs), most of a ~0.2 s spheroid inference. `SERIAL_DISPATCH_MODELS` (#156) is gone: one batch per slot covers it. Why: on 2026-12-04 the worker sent 4 and the editor 4 more, 58 requests timed out after up to 1 371 s waiting inside the ML for 1-5 s of work, the ML computed all of them anyway (39 % of its busy time), and 29 retries met their own abandoned first attempt there. An ML refusal (400/413/415/422 → `MlRequestRejectedError`, message = the ML `detail`) fails the queue item at once; timeouts, 5xx and connection errors keep `MAX_QUEUE_RETRIES`. `checkServiceHealth` has its own non-keep-alive client (5 s): it shared the 4-socket pool and waited up to ~523 s.
 - Export: COCO / YOLO / JSON in `/backend/src/services/export/`
 - **Admin + impersonation** (2026-09-04): `users.isAdmin`, an append-only `impersonation_logs` table, `requireAdmin` middleware, and `GET /api/admin/users` + `POST /api/admin/impersonate/:userId` + `/impersonate/stop`. Three things about it are load-bearing and non-obvious:
   - **The impersonation lives on the Redis refresh record beside `family`, NOT in the JWT.** `authService.refreshToken()` rebuilds the payload from the DB row, and the frontend refreshes every 13 minutes — so a token-only claim is silently dropped and the admin is ejected mid-session.
@@ -235,9 +236,12 @@ Bearer sseg_…` only. A key in the query string is refused with 400 rather
 - **`POST /api/v1/segment` is stateless** — one image in, one result out, no
   `Image` row, no project. It therefore cannot use
   `SegmentationService.requestSegmentation` (welded to an `Image` row) and has
-  its own `mlClient.ts`: ONE inference at a time process-wide with a bounded
-  queue, because the ML service serialises everything anyway and more
-  parallelism here would only let the API jump the app's own queue.
+  its own `mlClient.ts`, which takes its turn on the same process-wide ML slot
+  as the app (`services/mlInferenceSlots.ts`) with a bounded queue of its own
+  (`ML_QUEUE_LIMIT` waiters, then 503). A synchronous request waits at most
+  `SYNC_SLOT_WAIT_MS` (180 s) for the slot and then answers 503 `server-busy`,
+  so wait + `SYNC_TIMEOUT_MS` stays under nginx's 600 s; a job waits as long
+  as it takes.
 - **A parameter a model does not read is REFUSED (422), never dropped.**
   `v1/models.ts` records, per model, what
   `segmentation/api/routes.py::_dispatch_inference` does with `threshold` and
@@ -646,7 +650,7 @@ Where the pieces live. The user's view is `docs/guides/project-types/microtubule
 - Storage: `projects/<pid>/images/<videoId>/{original.ext, thumbnail.jpg, frames/NNNN/<channel>.png, ...}`.
 - Channels: ND2 + TIFF expose per-channel PNGs. IRM auto-detected by name (IRM / BF / DIC / TL). Segmentation uses the channel marked `isSegmentationSource=true`.
 - Cross-frame MT tracking: auto-triggers when all frames reach `'segmented'`. `trackerService.ts` POSTs to ML `/track`, patches `trackId` into `Segmentation.polygons`. Every completed pass re-mints every `trackId`: one visible re-track can re-mint more than once, and a re-run may come much later (it waits for queued frames); see `MAX_CONSECUTIVE_TRACKER_RERUNS` and `MAX_TRACKER_BATCH_WAITS` in `trackerService.ts`. Until the last pass a video can hold old and new ids side by side (a frame the pass skipped keeps the old one). Kymograph sets follow by geometry, on read: `trajectorySetStore.ts` re-attaches a set whose trackId is gone (see the kymograph section above).
-- Queue fairness: `getBatchItems` deprioritizes users recently processed so a 200-frame video can't monopolize.
+- Queue fairness: `getNextBatchExcluding` (via `getMultipleBatches`) deprioritizes users recently processed so a 200-frame video can't monopolize.
 
 ### Key shared libraries (`/src/lib/`)
 
