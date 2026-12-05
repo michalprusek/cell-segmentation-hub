@@ -37,7 +37,11 @@ import { startStorageGc, stopStorageGc } from './services/maintenance/storageGc'
 import { WebSocketService } from './services/websocketService';
 import { initializeStorageDirectories } from './utils/initializeStorage';
 import { initializeRedis, closeRedis, redisHealthCheck } from './config/redis';
-import { applyHttpServerTimeouts } from './config/httpServerTimeouts';
+import {
+  HTTP_SHUTDOWN,
+  applyHttpServerTimeouts,
+  closeHttpServer,
+} from './config/httpServerTimeouts';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
 // BigInt (PostgreSQL BIGINT) to support files > 2 GB (ND2 stacks).
@@ -450,7 +454,23 @@ const startServer = async (): Promise<void> => {
     });
 
     // Graceful shutdown
+    let shuttingDown = false;
     const gracefulShutdown = async (signal: string): Promise<void> => {
+      // Once. dumb-init signals the whole process group and tsx relays the
+      // signal to this process too, so SIGTERM arrives 2-3 times within
+      // ~30 ms (measured 2026-12-05, backend image). Two sequences ran every
+      // step twice; when both waited for the same HTTP close, their
+      // concurrent closeRedis() crashed node-redis ("Cannot destructure
+      // property 'resolve'", uncaught) and the process exited 1 with the
+      // database still connected.
+      if (shuttingDown) {
+        logger.info(`${signal} received again; already shutting down`);
+        return;
+      }
+      shuttingDown = true;
+      // Docker sends SIGKILL 10 s after SIGTERM; the HTTP close below forces
+      // its connections at a deadline counted from here (HTTP_SHUTDOWN).
+      const signalAt = Date.now();
       logger.info(`${signal} received, shutting down gracefully`);
 
       // Shutdown WebSocket service first
@@ -473,23 +493,32 @@ const startServer = async (): Promise<void> => {
         logger.error('Error stopping health check service:', error as Error);
       }
 
-      server.close(async () => {
+      // Not a bare server.close(): it would wait for a request in flight
+      // to go idle and then for its keep-alive (66 s), past the SIGKILL.
+      const httpClose = await closeHttpServer(
+        server,
+        signalAt + HTTP_SHUTDOWN.forceCloseAfterSignalMs
+      );
+      if (httpClose === 'drained') {
         logger.info('HTTP server closed');
+      } else {
+        logger.warn(
+          `HTTP server closed (${httpClose}): connections were still open ${HTTP_SHUTDOWN.forceCloseAfterSignalMs} ms after ${signal}`
+        );
+      }
 
+      // Close Redis connection
+      try {
+        await closeRedis();
+        logger.info('Redis connection closed');
+      } catch (error) {
+        logger.error('Error closing Redis connection:', error as Error);
+      }
 
-        // Close Redis connection
-        try {
-          await closeRedis();
-          logger.info('Redis connection closed');
-        } catch (error) {
-          logger.error('Error closing Redis connection:', error as Error);
-        }
+      // Close database connections, queues, etc.
+      await disconnectDatabase();
 
-        // Close database connections, queues, etc.
-        await disconnectDatabase();
-
-        process.exit(0);
-      });
+      process.exit(0);
     };
 
     // Handle shutdown signals

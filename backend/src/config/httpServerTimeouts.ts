@@ -57,3 +57,93 @@ export function applyHttpServerTimeouts(server: Server): void {
   server.headersTimeout = HTTP_SERVER_TIMEOUTS.headersTimeout;
   server.keepAliveTimeout = HTTP_SERVER_TIMEOUTS.keepAliveTimeout;
 }
+
+/**
+ * Closing the server on SIGTERM (`gracefulShutdown`, server.ts).
+ *
+ * `server.close()` stops accepting and closes the connections idle at that
+ * moment, nothing more. A request in flight is still answered with
+ * `Connection: keep-alive`, and its socket then idles until Node's own
+ * timeout (`keepAliveTimeout` 65 s + 1 s) or nginx's 15 s, whichever is
+ * first. close() waits for it, and Docker sends SIGKILL 10 s after SIGTERM:
+ * Redis and Prisma were never closed, the exit code was 137, and every stop
+ * took the full 10 s. (With Node's old 5 s keep-alive the same socket closed
+ * after about 7 s, inside the grace, which is why it did not show before.)
+ *
+ * `closeHttpServer` does what `stoppable` and `http-terminator` do, with
+ * Node's own connection tracking: it closes each connection as soon as its
+ * last response has ended (`closeIdleConnections`, polled every
+ * `idlePollMs`; it never touches a connection whose response is still
+ * pending), destroys whatever is left at a deadline counted from the SIGNAL
+ * (`closeAllConnections`), and stops waiting `abandonAfterForceMs` later for
+ * the one kind of socket that call cannot reach: an upgraded one (a
+ * WebSocket whose peer never answers socket.io's close frame keeps its TCP
+ * connection up to ws's 30 s close timeout).
+ *
+ * Budget, measured 2026-12-05 over 30 `docker stop`s of the backend image
+ * against a real Postgres and Redis: the WebSocket shutdown takes its fixed
+ * 1.000-1.005 s and the health-check clean-up at most 2 ms; the HTTP close
+ * then ends at 1.01 s with nothing in flight, 2.51 s with a request answered
+ * at 2.5 s, and 7.00 s (forced) with one never answered; Redis + Prisma take
+ * `MEASURED_SHUTDOWN_TAIL_MS`, and Docker plus process teardown another
+ * 0.13-0.25 s. Every stop exited 0 (`docker stop`: 1.15-1.27 s, 2.64-2.71 s,
+ * 7.14-7.17 s), against 10.2 s and exit 137 for the last two before. 7 s +
+ * 1 s + the tail stays inside the 10 s grace; a test holds the sum against
+ * the compose file's `stop_grace_period` (none: Docker's 10 s).
+ */
+export const HTTP_SHUTDOWN = {
+  /** How often connections whose response has ended are closed. */
+  idlePollMs: 250,
+  /** From the signal: connections still open are destroyed. Leaves time
+   *  for the request in flight at SIGTERM (an upload chunk, an export
+   *  download) without risking the SIGKILL. */
+  forceCloseAfterSignalMs: 7_000,
+  /** After the forced close: stop waiting for sockets it cannot reach. */
+  abandonAfterForceMs: 1_000,
+} as const;
+
+/** Docker's SIGTERM-to-SIGKILL grace when compose sets no `stop_grace_period`. */
+export const DOCKER_DEFAULT_STOP_GRACE_MS = 10_000;
+
+/** From "HTTP server closed" to the database closed (`closeRedis()` +
+ *  `disconnectDatabase()`): 6-12 ms over the 30 stops above. */
+export const MEASURED_SHUTDOWN_TAIL_MS = 12;
+
+/** How the server's connections ended: all of them by themselves before the
+ *  deadline, by `closeAllConnections` at the deadline, or not at all (an
+ *  upgraded socket outlived the forced close; the caller exits anyway). */
+export type HttpCloseOutcome = 'drained' | 'forced' | 'abandoned';
+
+export function closeHttpServer(
+  server: Server,
+  forceCloseAt: number
+): Promise<HttpCloseOutcome> {
+  return new Promise(resolve => {
+    let forced = false;
+    let abandon: ReturnType<typeof setTimeout> | undefined;
+    const idlePoll = setInterval(
+      () => server.closeIdleConnections(),
+      HTTP_SHUTDOWN.idlePollMs
+    );
+    const force = setTimeout(
+      () => {
+        forced = true;
+        server.closeAllConnections();
+        abandon = setTimeout(
+          () => finish('abandoned'),
+          HTTP_SHUTDOWN.abandonAfterForceMs
+        );
+      },
+      Math.max(0, forceCloseAt - Date.now())
+    );
+    function finish(outcome: HttpCloseOutcome): void {
+      clearInterval(idlePoll);
+      clearTimeout(force);
+      clearTimeout(abandon);
+      resolve(outcome);
+    }
+    // socket.io's io.close() has already closed the listener by now; a
+    // second close() still calls back once the last connection is gone.
+    server.close(() => finish(forced ? 'forced' : 'drained'));
+  });
+}

@@ -295,6 +295,13 @@ double delivery. Full event list: [WebSocket events](../api/websocket.md).
   (`recv() failed (104)`). So keep CPU work off the event loop: the export's
   synchronous canvas PNG encode stalled it up to 8.8 s until it moved to the
   thread pool. Details: [failure pattern 27](../claude/failure-patterns.md).
+- **Shutdown closes connections itself.** With a 66 s idle timeout a bare
+  `server.close()` waits for a request in flight at SIGTERM to finish and
+  then for its kept-alive socket, past Docker's SIGKILL 10 s later.
+  `gracefulShutdown` (server.ts) closes the server through `closeHttpServer`
+  (same file as the timeouts): each connection as soon as its response has
+  ended, the rest 7 s after the signal, then Redis and Prisma, inside the
+  10 s grace.
 
 ## Related
 
