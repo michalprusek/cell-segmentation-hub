@@ -565,6 +565,30 @@ describe('runStorageGc', () => {
     expect(await exists(`projects/${DEAD_P}`)).toBe(true);
   });
 
+  it('does not let an upload still being written dilute the ratio either', async () => {
+    const big = async (rel: string, bytes: number, mtimeMs = OLD): Promise<void> => {
+      await put(rel, mtimeMs);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), mtimeMs / 1000, mtimeMs / 1000);
+    };
+    // A FRESH 50 kB upload in staging (not a candidate, still scanned), live
+    // 2 kB, dead project 10 kB: 10/62 over the tree, 10/12 over user data.
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/in-flight.nd2', 50_000, NOW - 60_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toMatch(/staging excluded/);
+    expect(summary.deletedFiles).toBe(0);
+    expect(await exists('videos/_staging/in-flight.nd2')).toBe(true);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
   it('computes the preview version the listing hands out', async () => {
     const at = new Date('2026-10-24T10:00:00.000Z');
     prismaMock.$transaction.mockImplementation(async () => {

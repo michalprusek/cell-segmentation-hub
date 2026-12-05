@@ -175,6 +175,9 @@ export interface GcPlan {
   candidates: GcCandidate[];
   scannedBytes: number;
   scannedFiles: number;
+  /** Every byte under the upload staging dirs, fresh (an upload still being
+   *  written) and stale alike: part of `scannedBytes`, never user data. */
+  stagingBytes: number;
 }
 
 /** Storage keys have been written as `a/b`, `/a/b`, `uploads/a/b` and an
@@ -330,6 +333,7 @@ class Planner {
   readonly candidates: GcCandidate[] = [];
   scannedBytes = 0;
   scannedFiles = 0;
+  stagingBytes = 0;
 
   constructor(
     private readonly uploadDir: string,
@@ -354,10 +358,11 @@ class Planner {
     kind: 'file' | 'dir',
     reason: GcReason,
     root: 'uploads' | 'exports' = 'uploads',
-    absOverride?: string
+    absOverride?: string,
+    measured?: Awaited<ReturnType<typeof measure>>
   ): Promise<void> {
     if (root === 'uploads' && this.protectedKey(key, kind)) {return;}
-    const m = await measure(absOverride ?? this.abs(key));
+    const m = measured ?? (await measure(absOverride ?? this.abs(key)));
     if (this.now - m.newestMtimeMs < GRACE_MS[reason]) {return;}
     this.candidates.push({ key, root, kind, reason, ...m });
   }
@@ -580,11 +585,12 @@ class Planner {
   /** Every file directly or indirectly under `dirKey`, past its grace. */
   async scratch(dirKey: string, reason: GcReason): Promise<void> {
     for (const entry of await list(this.abs(dirKey))) {
-      await this.consider(
-        path.posix.join(dirKey, entry.name),
-        entry.isDir ? 'dir' : 'file',
-        reason
-      );
+      const key = path.posix.join(dirKey, entry.name);
+      const m = await measure(this.abs(key));
+      // Counted whether or not it is past its grace: an upload still being
+      // written is in `scannedBytes` too, and must not dilute the breaker.
+      if (reason === 'staging') {this.stagingBytes += m.bytes;}
+      await this.consider(key, entry.isDir ? 'dir' : 'file', reason, 'uploads', undefined, m);
     }
   }
 }
@@ -641,6 +647,7 @@ export async function planStorageGc(options: {
     candidates: planner.candidates,
     scannedBytes: planner.scannedBytes,
     scannedFiles: planner.scannedFiles,
+    stagingBytes: planner.stagingBytes,
   };
 }
 
@@ -780,23 +787,21 @@ export async function runStorageGc(
   summary.scannedFiles = plan.scannedFiles;
   summary.scannedBytes = plan.scannedBytes;
   // The breaker guards user data against a wrong plan (a broken snapshot makes
-  // everything look orphaned). Stale upload staging ('staging': half-written
-  // multer files over a day old) is never user data, so it is left out of BOTH
-  // sides of the ratio: in the numerator one orphaned multi-GB ND2 could trip the
-  // breaker and block every run; in the denominator it would dilute the ratio
-  // and let a wrong plan delete user data underneath it.
+  // everything look orphaned). Upload staging (multer files, finished or still
+  // being written) is never user data, so it is left out of BOTH sides of the
+  // ratio: in the numerator one orphaned multi-GB ND2 could trip the breaker
+  // and block every run; in the denominator a big staged file, stale OR fresh,
+  // would dilute the ratio and let a wrong plan delete user data underneath it.
   let plannedBytes = 0;
-  let stagingBytes = 0;
   for (const c of plan.candidates) {
     const bucket = (summary.planned[c.reason] ??= { count: 0, files: 0, bytes: 0 });
     bucket.count++;
     bucket.files += c.files;
     bucket.bytes += c.bytes;
-    if (c.root !== 'uploads') {continue;}
-    if (c.reason === 'staging') {stagingBytes += c.bytes;} else {plannedBytes += c.bytes;}
+    if (c.root === 'uploads' && c.reason !== 'staging') {plannedBytes += c.bytes;}
   }
 
-  const guardedBytes = plan.scannedBytes - stagingBytes;
+  const guardedBytes = plan.scannedBytes - plan.stagingBytes;
   if (guardedBytes > 0 && plannedBytes / guardedBytes > MAX_DELETE_FRACTION) {
     summary.aborted = `plan would delete ${plannedBytes} of ${guardedBytes} scanned bytes (upload staging excluded)`;
   }
