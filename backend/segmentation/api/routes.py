@@ -4,6 +4,7 @@ import time
 from typing import Any, List, Optional, Sequence
 import logging
 import asyncio
+import functools
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
@@ -238,8 +239,16 @@ async def _inference_unless_client_left(
         # awaited by nobody from here on, on either path out of this function.
         if not dropped:
             abandoned_at = time.monotonic()
+            # functools.partial, not a lambda: CodeQL reads a lambda's implicit
+            # return inside `finally` as py/exit-from-finally (alert 592).
             job.add_done_callback(
-                lambda done: _log_unobserved(done, image_name, model, queued_at, abandoned_at)
+                functools.partial(
+                    _log_unobserved,
+                    image_name=image_name,
+                    model=model,
+                    queued_at=queued_at,
+                    abandoned_at=abandoned_at,
+                )
             )
     raise ClientLeft()
 
