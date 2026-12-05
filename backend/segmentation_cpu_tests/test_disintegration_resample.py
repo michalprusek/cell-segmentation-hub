@@ -599,10 +599,19 @@ def test_dispatch_hands_the_pixel_size_to_the_disintegration_model_only():
     assert "um_per_px" not in loader.calls[-1][2]
 
 
+class _StaysConnected:
+    """The request `segment_image` watches for its client leaving; this
+    client never does."""
+
+    async def receive(self):
+        await asyncio.Event().wait()
+
+
 def _segment(loader, model: str, pixel_size_um, max_pixels=None):
     from fastapi import UploadFile
 
     return routes.segment_image(
+        request=_StaysConnected(),
         file=UploadFile(file=io.BytesIO(_png()), filename="frame.png"),
         model=model,
         threshold=0.5,

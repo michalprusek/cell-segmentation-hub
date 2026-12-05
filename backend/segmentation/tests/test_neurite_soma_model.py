@@ -27,6 +27,7 @@ Four layers, in increasing cost:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
@@ -264,7 +265,15 @@ async def test_segment_route_dispatches_neurite_soma_to_its_own_predictor():
                 "neurite_soma fell through to the generic ImageNet predict path"
             )
 
+    class _StaysConnected:
+        """The request `segment_image` watches for its client leaving; this
+        client never does."""
+
+        async def receive(self):
+            await asyncio.Event().wait()
+
     result = await routes.segment_image(
+        request=_StaysConnected(),
         file=UploadFile(file=buf, filename="frame.png"),
         model="neurite_soma",
         threshold=0.5,

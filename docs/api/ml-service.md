@@ -13,14 +13,23 @@ documents it for people debugging the pipeline or extending it.
 
 ## Root and health
 
-| Method | Path             | Purpose                                               |
-| ------ | ---------------- | ----------------------------------------------------- |
-| GET    | `/`              | Service name, version, status                         |
-| GET    | `/health`        | Health check, including a **live GPU probe**          |
-| GET    | `/api/v1/health` | Health with model-loading detail                      |
-| GET    | `/api/v1/status` | Loaded models, current processing state, queue length |
-| GET    | `/api/v1/models` | The available model catalogue                         |
-| GET    | `/metrics`       | Prometheus metrics                                    |
+| Method | Path             | Purpose                                            |
+| ------ | ---------------- | -------------------------------------------------- |
+| GET    | `/`              | Service name, version, status                      |
+| GET    | `/health`        | Health check, including a **live GPU probe**       |
+| GET    | `/api/v1/health` | Health with model-loading detail                   |
+| GET    | `/api/v1/status` | Processing state, queue length, the inference slot |
+| GET    | `/api/v1/models` | The available model catalogue                      |
+| GET    | `/metrics`       | Prometheus metrics                                 |
+
+`/api/v1/status` reports the inference slot in two fields. `inference_pending`
+(int) is the number of jobs in the slot's executor that are not done: the
+running one plus the queue, from `/segment`, `/batch-segment` and the temporal
+vote alike. `inference_busy` (bool) is true while that number is above 0, or
+while `/frap/targets` holds the inference lock, which it takes without the
+executor. Both are read without any I/O, so the endpoint can be polled while
+a frame runs. See
+[ML service: concurrency](../architecture/ml-service.md#concurrency).
 
 > The health check does more than call `torch.cuda.is_available()` — it also
 > opens `/dev/nvidiactl`. Once a CUDA context exists in the process,

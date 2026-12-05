@@ -1,17 +1,19 @@
 """API routes for segmentation microservice"""
 
 import time
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 import logging
 import asyncio
+import functools
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Response
 import numpy as np
 import torch
 
 from ._errors import internal_error
+from ._log_safe import scrub
 from .input_depth import decode_or_400, open_image_page, prepare_for_model
 from .mt_geometry_cost import align_neighbours
 from .mt_temporal_vote import parse_curves, verdict
@@ -96,11 +98,200 @@ CLASSICAL_MAX_PIXELS = 64_000_000
 # The executor frees the loop; `_inference_lock` above is what keeps the work
 # serialised. Both are needed — see that comment for why the lock cannot be
 # replaced by this executor's single slot.
-_INFERENCE_EXECUTOR = ThreadPoolExecutor(
+class _CountingExecutor(ThreadPoolExecutor):
+    """A `ThreadPoolExecutor` that knows how many of its jobs are not done.
+
+    `pending` counts a job from `submit` until it is done: finished, failed or
+    cancelled, including the jobs a shutdown cancels. That is the running job
+    plus the queue. GET /status reports it as `inference_pending`, for the
+    backend's queue to read before it dispatches.
+
+    The count lives here, not in the routes, because `loop.run_in_executor`
+    also goes through `submit`: /batch-segment and the temporal vote are
+    counted without doing anything themselves.
+
+    It drops in the job's FIRST done callback. concurrent.futures runs done
+    callbacks in the order they were added, and the one `asyncio.wrap_future`
+    (or `run_in_executor`) adds to resume the awaiting route comes later. So
+    a route that has its result in hand never sees its own job still counted.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._pending = 0
+        # Two threads update the count: whoever submits (the event loop) and
+        # the inference thread, whose done callbacks decrement it.
+        #
+        # Removing this lock is an EQUIVALENT mutation on the CPython 3.10
+        # that the ml image (3.10.22) and CI run, measured 2026-12-05: with a
+        # 1 us switch interval, 10 runs of 16,000 submits from 8 threads
+        # ended at 0 with and without it, and even a bare `obj.x += 1` from 8
+        # threads x 1e6 lost nothing. In 3.10's ceval.c the instructions of
+        # `self._pending += 1` (LOAD_ATTR, INPLACE_ADD, STORE_ATTR) hand over
+        # to the next with DISPATCH(), which does not look for a pending
+        # thread switch, so no other thread runs between the read and the
+        # write. That is an implementation detail, not a promise (a
+        # free-threaded build has no GIL at all), so the lock stays, and the
+        # race test cannot go red without it on this interpreter.
+        self._pending_guard = threading.Lock()
+
+    @property
+    def pending(self) -> int:
+        """Jobs submitted and not yet done: the running one plus the queue."""
+        with self._pending_guard:
+            return self._pending
+
+    def submit(self, fn, /, *args: Any, **kwargs: Any) -> Future:
+        with self._pending_guard:
+            self._pending += 1
+        try:
+            job = super().submit(fn, *args, **kwargs)
+        except BaseException:
+            # Refused (the executor is shut down): it never entered the slot.
+            self._job_done()
+            raise
+        # Called at once if the job is already done; either way exactly once.
+        job.add_done_callback(self._job_done)
+        return job
+
+    def _job_done(self, _job: Optional[Future] = None) -> None:
+        with self._pending_guard:
+            self._pending -= 1
+
+
+_INFERENCE_EXECUTOR = _CountingExecutor(
     max_workers=1, thread_name_prefix="inference"
 )
 
 from fastapi import Request
+
+
+class ClientLeft(Exception):
+    """The client disconnected before its inference finished."""
+
+
+async def _wait_for_disconnect(request: Request) -> None:
+    """Return once the client has closed the connection.
+
+    A route body runs after FastAPI has read the whole request, so the next
+    ASGI message is `http.disconnect`: uvicorn sends it when the socket closes
+    (or once the response is out, and by then nobody waits on this). Under
+    uvicorn's h11 protocol nothing else can arrive here, which is why a
+    version without the loop passes every test too; the loop is for any other
+    server, where a stray `http.request` must not pass for a departure.
+    """
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _inference_unless_client_left(
+    request: Request, job: Future, image_name: Optional[str], model: str
+) -> Any:
+    """The result of `job`, an `_INFERENCE_EXECUTOR` future, unless the client
+    leaves first; then the job is dropped if it has not started, and
+    `ClientLeft` is raised.
+
+    Why: nothing else notices a client that gave up. uvicorn only marks the
+    request disconnected, the single slot runs its queue first-in first-out,
+    and an abandoned job used to keep its place and be computed for nobody.
+    In the 2026-12-04 sperm backlog (14:50-17:45 UTC) 54 requests outlived
+    their client's 300 s timeout; 53 were computed anyway, 3,144 s of the
+    slot's 9,117 s, and 50 of them had not even started when their client
+    left. Each later wave then waited behind work nobody would read.
+
+    A job that has not started is skipped outright (`Future.cancel()`; the
+    executor never calls it). One that is running cannot be stopped and is
+    left to finish; its result is discarded, but its outcome is logged when it
+    ends (`_log_unobserved`), because nothing else will: the handler that used
+    to await it and log a failure has returned. Either way the client is gone,
+    so nothing can be sent: the 499 below is never written, and uvicorn logs
+    no access line for it, as it never did for an abandoned request.
+
+    `image_name` and `model` come from the client, so every line that carries
+    them goes through `scrub` (CWE-117).
+    """
+    queued_at = time.monotonic()
+    outcome = asyncio.wrap_future(job)
+    watcher = asyncio.ensure_future(_wait_for_disconnect(request))
+    dropped = False
+    try:
+        await asyncio.wait((outcome, watcher), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # Also reached if this handler is cancelled: the job is then dropped
+        # exactly as the plain `await` on it used to drop it.
+        watcher.cancel()
+        if not outcome.done():
+            dropped = job.cancel()
+            outcome.cancel()
+    if not outcome.cancelled():
+        return outcome.result()
+    try:
+        watcher.result()  # a failed watch is a server fault, not a departure: raise it
+        logger.info(
+            "Client left before %s (model %s) finished: %s",
+            scrub(image_name),
+            scrub(model),
+            "dropped from the queue, never ran" if dropped
+            else "already running, left to finish unobserved",
+        )
+    finally:
+        # A job that was not dropped is running (or has just finished) and is
+        # awaited by nobody from here on, on either path out of this function.
+        if not dropped:
+            abandoned_at = time.monotonic()
+            # functools.partial, not a lambda: CodeQL reads a lambda's implicit
+            # return inside `finally` as py/exit-from-finally (alert 592).
+            job.add_done_callback(
+                functools.partial(
+                    _log_unobserved,
+                    image_name=image_name,
+                    model=model,
+                    queued_at=queued_at,
+                    abandoned_at=abandoned_at,
+                )
+            )
+    raise ClientLeft()
+
+
+def _log_unobserved(
+    job: Future,
+    image_name: Optional[str],
+    model: str,
+    queued_at: float,
+    abandoned_at: float,
+) -> None:
+    """Log how a job nobody awaits any more ended: its done callback.
+
+    Without it the outcome is lost. Cancelling the asyncio wrapper does not
+    stop the thread, and concurrent.futures never logs an exception nobody
+    retrieved. `predict_microtubule`, `predict_neurite_classical` and the
+    decode before the lock do not log their own failures, so a CUDA OOM in an
+    abandoned frame would leave no first cause for the failures after it. The
+    success line replaces the "Segmentation completed" line the route no
+    longer writes, which is what the 2026-12-04 backlog's time spent for
+    nobody was counted from.
+
+    Runs on the inference thread when the job ends, or at once on the loop if
+    it already has; `logging` is thread-safe. The job is never a cancelled
+    one: it is attached only when `job.cancel()` failed, so the job was
+    running or done, and neither can be cancelled any more.
+    """
+    now = time.monotonic()
+    error = job.exception()
+    if error is None:
+        logger.info(
+            "Unobserved %s (model %s) finished %.2fs after it was queued, "
+            "%.2fs after it was abandoned",
+            scrub(image_name), scrub(model), now - queued_at, now - abandoned_at,
+        )
+    else:
+        logger.error(
+            "Unobserved %s (model %s) failed %.2fs after it was queued, "
+            "%.2fs after it was abandoned: %s",
+            scrub(image_name), scrub(model), now - queued_at, now - abandoned_at,
+            scrub(error),
+            exc_info=error,
+        )
 
 def get_model_loader(request: Request):
     """Dependency to get the global model loader"""
@@ -167,13 +358,23 @@ async def get_status(loader = Depends(get_model_loader)):
         is_processing = hasattr(loader, 'is_processing') and loader.is_processing
         current_model = getattr(loader, 'current_model', None)
         queue_length = getattr(loader, 'queue_length', 0)
-        
+        # The inference slot, for the backend's queue to read before it
+        # dispatches. `inference_pending` is every job in `_INFERENCE_EXECUTOR`
+        # (running + queued, from any route); `inference_busy` is also true
+        # while anyone holds `_inference_lock`, which `/frap/targets` takes
+        # without the executor. Two reads, no I/O: this stays cheap enough to
+        # poll, on the event loop, while a frame runs.
+        inference_pending = _INFERENCE_EXECUTOR.pending
+        inference_busy = inference_pending > 0 or _inference_lock.locked()
+
         return {
             "status": "processing" if is_processing else "idle",
             "is_processing": is_processing,
             "current_model": current_model,
             "queue_length": queue_length,
             "available": not is_processing,
+            "inference_busy": inference_busy,
+            "inference_pending": inference_pending,
             "timestamp": datetime.now().isoformat()
         }
         
@@ -354,6 +555,7 @@ def _dispatch_batch_inference(
 
 @router.post("/segment")
 async def segment_image(
+    request: Request,
     file: UploadFile = File(...),
     model: str = Form("hrnet", description="Model to use for segmentation"),
     threshold: float = Form(
@@ -494,9 +696,10 @@ async def segment_image(
         
         # Perform segmentation with timing
         inference_start = time.time()
-        # Off the event loop, and serialised — see `_inference_lock`.
-        result = await asyncio.get_running_loop().run_in_executor(
-            _INFERENCE_EXECUTOR,
+        # Off the event loop, and serialised — see `_inference_lock`. No
+        # `await` between the log line above and this submit, so the log
+        # order is the queue order.
+        job = _INFERENCE_EXECUTOR.submit(
             _dispatch_inference,
             loader,
             model,
@@ -507,6 +710,9 @@ async def segment_image(
             pixel_size_um,
             max_pixels,
         )
+        # A client that gives up while this waits in the queue takes its job
+        # out of the queue with it — see `_inference_unless_client_left`.
+        result = await _inference_unless_client_left(request, job, file.filename, model)
         inference_time = time.time() - inference_start
         
         processing_time = time.time() - start_time
@@ -538,6 +744,10 @@ async def segment_image(
         
     except HTTPException:
         raise
+    except ClientLeft:
+        # Never written: the connection is closed. 499 is nginx's "client
+        # closed request", for anything that reads the status in-process.
+        return Response(status_code=499)
     except (InferenceTimeoutError, TimeoutError) as e:
         # Handle timeout errors with detailed information
         processing_time = time.time() - start_time
