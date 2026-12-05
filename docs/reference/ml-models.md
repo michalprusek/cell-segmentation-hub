@@ -295,6 +295,20 @@ geometry.
 See [Sperm projects](../guides/project-types/sperm.md) for the editor and export
 behaviour built on those fields.
 
+**A fragment with a spur is not merged with its neighbours.** To keep crossing
+sperm apart, the graph assembly refuses to merge two same-class fragments when
+the skeleton of the two together branches. A branch inside one fragment alone
+(a spur) counts too. On the four slowest production frames of 2026-12-04
+(this model, three parts), `merge_cost` reached that test 5-20 times per frame
+and it refused 2-9 merges, 20 in all. 18 of the 20 were masks at least 2 px
+apart, which cannot cross. 19 had a fragment whose own skeleton branches. 17
+would otherwise have been merge edges offered to the solver (measured
+2026-12-05, spying on the test inside `assemble_sperm_graph`). It is left as
+it is on purpose: fixing it changes which sperm are assembled, and that needs
+its own validation (`_skeletons_cross` in
+`sperm_final/inference/graph_assembly.py`). `sperm_2part` runs the same
+assembly and the same test.
+
 ---
 
 ## `sperm_2part` — Sperm Morphology (head + tail)
@@ -374,16 +388,6 @@ although that image was in its training set, so this is the graph assembly and
 not a shortage of training data. On the one dense tangle that was checked it
 returned a single clean sperm where the previous checkpoint returned seven,
 most of them fragments.
-
-**A fragment with a spur is not merged with its neighbours.** The test that
-keeps crossing sperm apart refuses a same-class merge whenever the skeleton of
-the two fragments together branches, and that includes a branch inside one
-fragment alone. On the four slowest production frames of 2026-12-04 it refused
-69-95 of the 115-210 elongated pairs per frame. All but two of those were
-masks at least 2 px apart, which cannot cross, and each of them had a fragment
-whose own skeleton branches (measured 2026-12-05). It is left as it is on purpose: fixing it changes which
-sperm are assembled and needs its own validation (`_skeletons_cross` in
-`sperm_final/inference/graph_assembly.py`).
 
 It is **out of domain** for sperm that are measured in three parts (a long
 midpiece): use `sperm` there.

@@ -338,12 +338,16 @@ def _skeletons_cross(feat_a: Dict, feat_b: Dict) -> bool:
     KNOWN ISSUE, LEFT UNCHANGED ON PURPOSE: a junction anywhere in the union
     counts, including one inside a single instance's OWN skeleton (a spur). So
     this answers "either instance has a branch point" as often as "these two
-    cross". On four production frames of 2026-12-04 it flagged 77/160, 95/115,
-    70/210 and 69/160 elongated same-class pairs; 77, 94, 69 and 69 of those
-    are masks at least 2 px apart, every one explained by a junction in one
-    instance's own skeleton (6-10 instances per frame have one). Fixing it
-    changes which merge edges exist, and with them the assembled sperm, so it
-    needs its own validation; the bbox restriction keeps it exactly as it was.
+    cross". What that costs where it is reached, from `merge_cost` inside
+    `assemble_sperm_graph` (after the cap, the bbox prune, the per-axis early
+    return and the orientation guards), measured 2026-12-05 by spying on this
+    function on the four slowest frames of 2026-12-04 (THREE_PART, the
+    `sperm` model): reached 20, 13, 5 and 10 times, it refused 2, 9, 5 and 4
+    merges. 18 of those 20 are masks at least 2 px apart, which cannot cross.
+    19 have an instance whose own skeleton branches. 17 would have been merge
+    edges without this test. Fixing it changes which merge edges exist, and
+    with them the assembled sperm, so it needs its own validation. The bbox
+    restriction keeps it exactly as it was.
     """
     bx_a, bx_b = feat_a["bbox"], feat_b["bbox"]
     union_bbox = (min(bx_a[0], bx_b[0]), min(bx_a[1], bx_b[1]),
