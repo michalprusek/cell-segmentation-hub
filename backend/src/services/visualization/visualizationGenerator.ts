@@ -4,11 +4,17 @@ import {
   isMembranePolygon,
   MEMBRANE_COLOR,
 } from '../microcapsuleMembrane';
-import { createCanvas, loadImage, CanvasRenderingContext2D } from 'canvas';
+import {
+  createCanvas,
+  loadImage,
+  CanvasRenderingContext2D,
+  type Canvas,
+} from 'canvas';
 import { writeFile, readFile, mkdir, unlink } from 'fs/promises';
 import sharp from 'sharp';
 import path from 'path';
 import { logger } from '../../utils/logger';
+import { Semaphore } from '../../utils/concurrency';
 import type { PolygonPartClass } from '../../utils/polygonValidation';
 import type { BasePolygon } from '../../types/polygon';
 import {
@@ -101,6 +107,71 @@ export function resolvePolygonColor(
               ? polygonColors?.external || '#00FF00'
               : polygonColors?.internal || '#FF0000'));
 }
+
+/**
+ * PNG encoding runs on the libuv thread pool, never on the event loop.
+ *
+ * The synchronous `canvas.toBuffer('image/png')` this replaces blocked the
+ * whole backend for the length of the encode: 2.4 s for one 4104x2174 image,
+ * and the renders of an export batch ran back to back, so 4 at once were ONE
+ * 9.7 s stall (backend image, --cpus 2, 2026-12-05; production's
+ * `nodejs_eventloop_lag_max_seconds` peaked at 8.8 s during exports). While
+ * the loop is stalled Node cannot close idle keep-alive sockets on time, which
+ * is what turned exports into nginx 502s (config/httpServerTimeouts.ts). The
+ * callback form of `toBuffer` runs the SAME encoder with the same defaults
+ * (`canvas_write_to_png_stream`, zlib level 6, all filters; node-canvas
+ * 2.11.2 Canvas.cc) through `uv_queue_work`; the files are byte-identical
+ * (md5 of the old and new renderer on a 4104x2174 JPEG and a 2048x2048 BMP
+ * with 600 polygons). Now: 4 such renders stall the loop 57 ms at most.
+ *
+ * At most PNG_ENCODE_CONCURRENCY encodes run at once. The pool has 4 threads
+ * (UV_THREADPOOL_SIZE is not set) and fs, sharp, zlib and dns.lookup queue on
+ * the same 4. Measured during 4 concurrent 4104x2174 renders: with 4 encodes
+ * in flight a 1 MB `fs.readFile` took up to 4.9 s and a small sharp resize
+ * 4.9 s; with 2, 18 ms and 13 ms (p95), and the batch took 5.7 s; with 1 it
+ * took 10.0 s for no gain in latency. The backend has 2 CPUs, so two encodes
+ * already use what a third would want.
+ */
+export const PNG_ENCODE_CONCURRENCY = 2;
+const pngEncodeGate = new Semaphore(PNG_ENCODE_CONCURRENCY);
+
+export function encodePngOffLoop(canvas: Canvas): Promise<Buffer> {
+  return pngEncodeGate.run(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        canvas.toBuffer(
+          (error, buffer) => (error ? reject(error) : resolve(buffer)),
+          'image/png'
+        );
+      })
+  );
+}
+
+/**
+ * Waits for this render's turn to run its next synchronous part (the image
+ * decode, the drawing). Turns are handed out ONE PER EVENT-LOOP ITERATION,
+ * across all renders, so the loop polls I/O and serves requests between any
+ * two parts. A bare `setImmediate` per render is not enough: an export starts
+ * its batch in one tick, every render that yields in the same iteration
+ * resumes in the same check phase, and their parts run back to back. 8
+ * concurrent renders (the export's maximum) stalled the loop 457 ms that way
+ * at 4104x2174 and 584 ms at 2048x2048 with 600 polygons; with turns 71 ms
+ * and 73 ms, i.e. one decode or one chunk. Without the turn before the
+ * decode, 4 renders decoded back to back: 232 ms.
+ */
+let lastTurn: Promise<void> = Promise.resolve();
+function nextTurn(): Promise<void> {
+  const turn = lastTurn.then(
+    () => new Promise<void>(resolve => setImmediate(resolve))
+  );
+  lastTurn = turn;
+  return turn;
+}
+
+/** Polygons drawn per turn. Drawn without a break, 600 polygons with 31 k
+ *  vertices per image stalled the loop 1.16 s at 4 concurrent renders; a
+ *  chunk of 100 is ~24 ms (587 production polygons drew in 138 ms). */
+export const POLYGONS_PER_YIELD = 100;
 
 export enum VisualizationResult {
   SUCCESS = 'success',
@@ -210,13 +281,15 @@ export class VisualizationGenerator {
         );
       }
 
-      // Load the image
+      // Load the image (decoded synchronously, on the event loop)
+      await nextTurn();
       const image = await loadImage(imageToLoad);
       const canvas = createCanvas(image.width, image.height);
       const ctx = canvas.getContext('2d');
 
       // Draw the original image
       ctx.drawImage(image, 0, 0);
+      await nextTurn();
 
       // Reset any transformations before drawing polygons
       ctx.resetTransform();
@@ -225,7 +298,12 @@ export class VisualizationGenerator {
       let polygonNumber = 1;
       const spermInstances = new Map<string, { midpoints: { x: number; y: number }[] }>();
 
+      let drawnSinceYield = 0;
       for (const polygon of polygons) {
+        if (++drawnSinceYield > POLYGONS_PER_YIELD) {
+          await nextTurn();
+          drawnSinceYield = 1;
+        }
         if (polygon.geometry === 'polyline') {
           await this.drawPolygon(ctx, polygon, mergedOptions);
           // Collect per-polyline center points (by array index) for label positioning
@@ -284,7 +362,7 @@ export class VisualizationGenerator {
       }
 
       // Save the canvas to file
-      const buffer = canvas.toBuffer('image/png');
+      const buffer = await encodePngOffLoop(canvas);
       await writeFile(outputPath, buffer);
 
       // Clean up temp PNG file if it was created for TIFF conversion

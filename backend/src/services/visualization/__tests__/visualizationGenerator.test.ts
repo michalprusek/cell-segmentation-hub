@@ -93,10 +93,19 @@ function makeCtxProxy(): Record<string, unknown> {
   });
 }
 
+// The renderer encodes with the callback (thread-pool) form of toBuffer; a
+// synchronous call would block the event loop, so the fake refuses it.
+function callbackToBuffer(cb?: unknown): void {
+  if (typeof cb !== 'function') {
+    throw new Error('synchronous canvas.toBuffer() blocks the event loop');
+  }
+  (cb as (e: Error | null, b: Buffer) => void)(null, Buffer.from('PNG_BYTES'));
+}
+
 let fakeCtx = makeCtxProxy();
 let fakeCanvas = {
   getContext: () => fakeCtx,
-  toBuffer: vi.fn(() => Buffer.from('PNG_BYTES')),
+  toBuffer: vi.fn(callbackToBuffer),
   width: 200,
   height: 200,
 };
@@ -230,7 +239,7 @@ describe('VisualizationGenerator', () => {
     fakeCtx = makeCtxProxy();
     fakeCanvas = {
       getContext: () => fakeCtx,
-      toBuffer: vi.fn(() => Buffer.from('PNG_BYTES')),
+      toBuffer: vi.fn(callbackToBuffer),
       width: 200,
       height: 200,
     };
