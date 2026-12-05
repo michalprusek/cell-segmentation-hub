@@ -186,8 +186,12 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `proxy_next_upstream non_idempotent`: nginx cannot tell a reset before
     the request was read from one after the handler ran, so it would re-send
     a POST that may have run. Check: a `recv() failed (104)` in
-    `logs/nginx/error.log` with `uht="-"` means a socket the upstream had
-    already given up on; look for an event-loop stall in
+    `logs/nginx/error.log`, then the matching line (same time, same request)
+    in `logs/nginx/access.log`: there a 502 with `uht="-"` (the
+    `access_audit` format's `$upstream_header_time`) only says that no
+    response header came back. That is equally true of an idle socket the
+    upstream had closed and of a request reset mid-handling, so it does not
+    prove the race on its own: correlate it with an event-loop stall in
     `nodejs_eventloop_lag_max_seconds` just before it. The isolated repro
     (internal docker network, nginx 1.31.9 + the backend image's Node, a 7.5 s
     stall in a `setImmediate`): POST 502 before, 200 after.
