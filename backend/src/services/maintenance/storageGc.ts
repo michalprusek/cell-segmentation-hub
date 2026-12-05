@@ -779,17 +779,26 @@ export async function runStorageGc(
   const plan = await planStorageGc({ uploadDir, exportDir, snapshot, now: started });
   summary.scannedFiles = plan.scannedFiles;
   summary.scannedBytes = plan.scannedBytes;
+  // The breaker guards user data against a wrong plan (a broken snapshot makes
+  // everything look orphaned). Stale upload staging ('staging': half-written
+  // multer files over a day old) is never user data, so it is left out of BOTH
+  // sides of the ratio: in the numerator one orphaned multi-GB ND2 could trip the
+  // breaker and block every run; in the denominator it would dilute the ratio
+  // and let a wrong plan delete user data underneath it.
   let plannedBytes = 0;
+  let stagingBytes = 0;
   for (const c of plan.candidates) {
     const bucket = (summary.planned[c.reason] ??= { count: 0, files: 0, bytes: 0 });
     bucket.count++;
     bucket.files += c.files;
     bucket.bytes += c.bytes;
-    if (c.root === 'uploads') {plannedBytes += c.bytes;}
+    if (c.root !== 'uploads') {continue;}
+    if (c.reason === 'staging') {stagingBytes += c.bytes;} else {plannedBytes += c.bytes;}
   }
 
-  if (plan.scannedBytes > 0 && plannedBytes / plan.scannedBytes > MAX_DELETE_FRACTION) {
-    summary.aborted = `plan would delete ${plannedBytes} of ${plan.scannedBytes} scanned bytes`;
+  const guardedBytes = plan.scannedBytes - stagingBytes;
+  if (guardedBytes > 0 && plannedBytes / guardedBytes > MAX_DELETE_FRACTION) {
+    summary.aborted = `plan would delete ${plannedBytes} of ${guardedBytes} scanned bytes (upload staging excluded)`;
   }
 
   if (mode === 'delete' && !summary.aborted) {

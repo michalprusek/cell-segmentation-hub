@@ -518,6 +518,53 @@ describe('runStorageGc', () => {
     expect(await exists(`projects/${DEAD_P}`)).toBe(true);
   });
 
+  it('does not let a stale staged upload trip the breaker or hide a wrong plan', async () => {
+    const big = async (rel: string, bytes: number): Promise<void> => {
+      await put(rel);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), OLD / 1000, OLD / 1000);
+    };
+    // A 50 kB orphaned ND2 in staging next to 10 kB of live data and a 2 kB dead
+    // project: staging is 80 % of the tree, the user-data plan 2/12 of the rest.
+    await big(`${U}/${P}/originals/a.jpg`, 10_000);
+    await big('videos/_staging/orphan.nd2', 50_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 2_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toBeUndefined();
+    expect(await exists('videos/_staging/orphan.nd2')).toBe(false);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(false);
+    expect(await exists(`${U}/${P}/originals/a.jpg`)).toBe(true);
+  });
+
+  it('still aborts a wrong plan when a big staged upload would dilute the ratio', async () => {
+    const big = async (rel: string, bytes: number): Promise<void> => {
+      await put(rel);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), OLD / 1000, OLD / 1000);
+    };
+    // Staging 50 kB, live 2 kB, dead project 10 kB: over the whole tree the
+    // plan is 10/62 (would pass); over user data it is 10/12 and must abort.
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/orphan.nd2', 50_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+
+    const summary = await runStorageGc('delete', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    expect(summary.aborted).toMatch(/staging excluded/);
+    expect(summary.deletedFiles).toBe(0);
+    expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
   it('computes the preview version the listing hands out', async () => {
     const at = new Date('2026-10-24T10:00:00.000Z');
     prismaMock.$transaction.mockImplementation(async () => {
