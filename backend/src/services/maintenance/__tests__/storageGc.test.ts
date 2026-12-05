@@ -28,6 +28,7 @@ vi.mock('../../../utils/logger', () => ({
 import {
   planStorageGc,
   runStorageGc,
+  deletionBreaker,
   emptySnapshot,
   normaliseKey,
   GRACE_MS,
@@ -587,6 +588,50 @@ describe('runStorageGc', () => {
     expect(summary.deletedFiles).toBe(0);
     expect(await exists('videos/_staging/in-flight.nd2')).toBe(true);
     expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+  });
+
+  it('stays closed when an upload grows between the tree walk and the staging scan', async () => {
+    const big = async (rel: string, bytes: number, mtimeMs = OLD): Promise<void> => {
+      await put(rel, mtimeMs);
+      await fs.writeFile(path.join(uploads, rel), 'x'.repeat(bytes));
+      await fs.utimes(path.join(uploads, rel), mtimeMs / 1000, mtimeMs / 1000);
+    };
+    await big(`${U}/${P}/originals/a.jpg`, 2_000);
+    await big('videos/_staging/in-flight.nd2', 50_000, NOW - 60_000);
+    await big(`projects/${DEAD_P}/images/${DEAD_C}/original.nd2`, 10_000);
+    // The upload keeps growing: every later look at it sees 13 kB more.
+    const inFlight = path.join(uploads, 'videos/_staging/in-flight.nd2');
+    const realLstat = fs.lstat.bind(fs);
+    let looks = 0;
+    const spy = vi.spyOn(fs, 'lstat').mockImplementation((async (p: string) => {
+      const st = await realLstat(p);
+      if (p !== inFlight) return st;
+      looks += 1;
+      return Object.assign(Object.create(Object.getPrototypeOf(st)), st, {
+        size: st.size + (looks - 1) * 13_000,
+      });
+    }) as typeof fs.lstat);
+
+    try {
+      const summary = await runStorageGc('delete', {
+        uploadDir: uploads,
+        exportDir: exportsDir,
+        now: () => NOW,
+      });
+      expect(summary.aborted).toMatch(/staging excluded/);
+      expect(summary.deletedFiles).toBe(0);
+      expect(await exists(`projects/${DEAD_P}`)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('aborts a plan it cannot weigh (nothing scanned)', () => {
+    expect(deletionBreaker(10, 0)).toMatch(/staging excluded/);
+    expect(deletionBreaker(10, -3)).toMatch(/staging excluded/);
+    expect(deletionBreaker(0, 0)).toBeUndefined();
+    expect(deletionBreaker(5, 10)).toBeUndefined();
+    expect(deletionBreaker(6, 10)).toMatch(/6 of 10/);
   });
 
   it('computes the preview version the listing hands out', async () => {
