@@ -170,12 +170,24 @@ describe('drainAbandonedInference: how it ends', () => {
     );
   });
 
-  it('ends at the ceiling when the ML stays busy', async () => {
+  it('ends at the ceiling when the ML stays busy, not before', async () => {
+    // The drain's clock is faked (Date only; the poll timer and the sockets
+    // stay real): the endpoint moves it on at each read, so the result does
+    // not depend on how fast a read is. Reads 1-3 land 0, 30 and 59.999 s
+    // into a 60 s ceiling; read 4 at 60 s is the last.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = new Date('2026-12-05T10:00:00.000Z').getTime();
+    vi.setSystemTime(t0);
+    const at = [0, 30_000, 59_999, 60_000, 90_000];
     const { server, polls } = await startStatus([{ busy: true }]);
+    server.prependListener('request', () => {
+      vi.setSystemTime(t0 + (at[polls.length] ?? 90_000));
+    });
     try {
-      await expect(drainAbandonedInference(40, 5)).resolves.toBe('ceiling');
-      expect(polls.length).toBeGreaterThan(1);
+      await expect(drainAbandonedInference(60_000, 5)).resolves.toBe('ceiling');
+      expect(polls).toHaveLength(4);
     } finally {
+      vi.useRealTimers();
       await close(server);
     }
   });

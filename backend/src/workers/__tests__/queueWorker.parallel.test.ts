@@ -590,10 +590,13 @@ describe('QueueWorker - Parallel Processing', () => {
       const resegment = await mlInferenceSlots.acquire(); // the editor, say
       mockQueueService.getMultipleBatches.mockResolvedValue(mockBatches);
       let slotAtDispatch: unknown;
+      // Recorded here, asserted below: an assertion inside the callback
+      // would reject processMultipleBatches, which the worker handles.
+      let releasedAtDispatch: boolean | undefined;
       mockQueueService.processMultipleBatches.mockImplementation(
         async (batches: QueueBatch[]) => {
           slotAtDispatch = batches[0].slot;
-          expect(batches[0].slot?.released).toBe(false);
+          releasedAtDispatch = batches[0].slot?.released;
         }
       );
 
@@ -615,6 +618,7 @@ describe('QueueWorker - Parallel Processing', () => {
       );
       expect(mockQueueService.processMultipleBatches).toHaveBeenCalledTimes(1);
       expect(slotAtDispatch).toBeDefined();
+      expect(releasedAtDispatch).toBe(false); // a live slot went out with it
       // ...and the cycle gave it back.
       expect(mlInferenceSlots.inUse).toBe(0);
     });
@@ -653,12 +657,27 @@ describe('QueueWorker - Parallel Processing', () => {
       let saved!: () => void;
       const saving = new Promise<void>(resolve => (saved = resolve));
       let dispatches = 0;
-      mockQueueService.getMultipleBatches.mockImplementation(async () => [
-        { ...mockBatches[0], id: `b${dispatches}` },
-      ]);
+      // A distinct image per dispatch, the next one the queue would pick
+      // outside what the worker says is still in progress.
+      const images = ['img1', 'img2', 'img3', 'img4', 'img5', 'img6'];
+      mockQueueService.getMultipleBatches.mockImplementation(
+        async (_max: number, exclude: Iterable<string> = []) => {
+          const taken = new Set(exclude);
+          const imageId = images.find(id => !taken.has(id))!;
+          return [
+            {
+              ...mockBatches[0],
+              id: `b-${imageId}`,
+              items: [{ ...mockQueueItems[0], imageId }],
+            },
+          ];
+        }
+      );
+      const sent: string[] = [];
       mockQueueService.processMultipleBatches.mockImplementation(
         async (batches: QueueBatch[]) => {
           dispatches += 1;
+          sent.push(batches[0].items[0].imageId);
           batches[0].slot!.release(); // the ML answered
           await saving; // ...and the result is still being written
         }
@@ -671,6 +690,13 @@ describe('QueueWorker - Parallel Processing', () => {
       }
 
       expect(dispatches).toBe(2);
+      // The second dispatch is the NEXT image: the first, still saving, was
+      // kept out of the claim.
+      expect(sent).toEqual(['img1', 'img2']);
+      expect(mockQueueService.getMultipleBatches.mock.calls[1]).toEqual([
+        1,
+        new Set(['img1']),
+      ]);
       expect(mlInferenceSlots.inUse).toBe(0);
 
       saved();
