@@ -253,6 +253,8 @@ describe('planStorageGc — derived data', () => {
     await put('temp/temp_viz_1.png');
     await put('temp/fresh.png', NOW - 60_000);
     await put('feedback/_staging/upload.bin');
+    await put('videos/_staging/mq1x-abc.nd2');
+    await put('videos/_staging/in-flight.nd2', NOW - 60_000);
     await put('COS26-1.zip', NOW - 3 * DAY, exportsDir);
     await put('COS26-2.zip', NOW - 60_000, exportsDir);
 
@@ -261,6 +263,10 @@ describe('planStorageGc — derived data', () => {
     expect(c.get('temp/temp_viz_1.png')?.reason).toBe('temp');
     expect(c.has('temp/fresh.png')).toBe(false);
     expect(c.get('feedback/_staging/upload.bin')?.reason).toBe('staging');
+    // The video multer stages on the uploads volume (videoUploadTmpDir.ts):
+    // an orphan goes, an upload still being written does not.
+    expect(c.get('videos/_staging/mq1x-abc.nd2')?.reason).toBe('staging');
+    expect(c.has('videos/_staging/in-flight.nd2')).toBe(false);
     expect(c.get('COS26-1.zip')).toMatchObject({ reason: 'export-expired', root: 'exports' });
     expect(c.has('COS26-2.zip')).toBe(false);
   });

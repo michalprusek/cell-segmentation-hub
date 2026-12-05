@@ -620,6 +620,10 @@ export async function planStorageGc(options: {
   await planner.converted();
   await planner.scratch('temp', 'temp');
   await planner.scratch(path.posix.join('feedback', '_staging'), 'staging');
+  // The video multer's own staging dir (config/videoUploadTmpDir.ts): a file
+  // there is renamed away the moment its upload finishes, so one older than
+  // the grace period is an upload a crash or a restart orphaned.
+  await planner.scratch(path.posix.join('videos', '_staging'), 'staging');
 
   if (exportDir) {
     for (const entry of await list(exportDir)) {
