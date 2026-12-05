@@ -32,8 +32,9 @@ export class QueueWorker {
   private processingStartedAt: number | null = null;
   private immediateProcessTimer: NodeJS.Immediate | null = null;
   private queueService: QueueService;
-  /** Dispatched batches whose results are still being saved. */
-  private readonly unfinished = new Set<Promise<void>>();
+  /** Dispatched batches not finished yet (the ML's answer still being
+   *  saved), and when each was dispatched. */
+  private readonly unfinished = new Map<Promise<void>, number>();
   private imageService: ImageService;
   private segmentationService: SegmentationService;
 
@@ -197,8 +198,15 @@ export class QueueWorker {
     }
 
     // Every slot's batch answered and one more still saving: wait for that
-    // save, which triggers the next cycle when it ends.
-    if (this.unfinished.size > mlInferenceSlots.capacity) {
+    // save, which triggers the next cycle when it ends. A batch dispatched
+    // MAX_PROCESSING_MS ago and still unfinished is taken as hung and no
+    // longer holds the queue up — what the watchdog did for it while the
+    // cycle awaited the save; its row is the 5-minute stuck sweep's.
+    const now = Date.now();
+    const saving = [...this.unfinished.values()].filter(
+      since => now - since < MAX_PROCESSING_MS
+    ).length;
+    if (saving > mlInferenceSlots.capacity) {
       return;
     }
 
@@ -280,7 +288,7 @@ export class QueueWorker {
           );
         }
       );
-      this.unfinished.add(work);
+      this.unfinished.set(work, Date.now());
       void work.finally(() => {
         this.unfinished.delete(work);
         this.triggerImmediateProcessing();

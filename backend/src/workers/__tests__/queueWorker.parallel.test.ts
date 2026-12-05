@@ -671,6 +671,38 @@ describe('QueueWorker - Parallel Processing', () => {
       await flushPromises();
     });
 
+    it('does not let saves that hang hold the queue up for good', async () => {
+      // Two saves that never end fill the `capacity + 1` seats. While the
+      // cycle awaited the save, the 10-minute watchdog broke such a hang;
+      // a save that old must stop counting, or the queue stops for good.
+      let dispatches = 0;
+      mockQueueService.getMultipleBatches.mockImplementation(async () => [
+        { ...mockBatches[0], id: `b${dispatches}` },
+      ]);
+      mockQueueService.processMultipleBatches.mockImplementation(
+        async (batches: QueueBatch[]) => {
+          dispatches += 1;
+          batches[0].slot!.release();
+          await new Promise(() => undefined); // the save hangs
+        }
+      );
+
+      queueWorker.start();
+      for (let i = 0; i < 5; i++) {
+        await flushPromises();
+        vi.advanceTimersByTime(1);
+      }
+      expect(dispatches).toBe(2);
+
+      vi.advanceTimersByTime(10 * 60 * 1000);
+      for (let i = 0; i < 3; i++) {
+        await flushPromises();
+        vi.advanceTimersByTime(1);
+      }
+      expect(dispatches).toBeGreaterThan(2);
+      queueWorker.stop();
+    });
+
     it('does not count a wait for the slot as being stuck', async () => {
       // A long Resegment holds the slot for 11 minutes; the worker waits. The
       // watchdog must not fire: no row is claimed, and resetStuckItems(0)
