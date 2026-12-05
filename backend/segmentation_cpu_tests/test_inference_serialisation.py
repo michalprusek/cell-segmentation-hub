@@ -303,6 +303,7 @@ import http.client
 import io
 import json
 import logging
+import re
 import socket
 
 
@@ -494,8 +495,10 @@ def test_a_client_that_leaves_while_queued_is_never_computed(live_server):
 
     assert ('start', 12) not in srv.loader.events, 'the abandoned job was computed'
     assert srv.access_lines_for(queued_port) == []
-    # Departure is not a failure: nothing at ERROR for it.
+    # Departure is not a failure: nothing at ERROR for it. And a job that never
+    # ran has no outcome to report.
     assert not [r for r in srv.routes_log.records if r.levelno >= logging.ERROR]
+    assert not srv.routes_log.wait_for('Unobserved queued.png', timeout=0.1)
 
 
 def test_a_running_job_whose_client_left_still_completes(live_server):
@@ -524,6 +527,50 @@ def test_a_running_job_whose_client_left_still_completes(live_server):
     assert srv.loader.max_running == 1
     assert srv.access_lines_for(left_port) == []
     assert [r.args[4] for r in srv.access_lines_for(following_port)] == [200]
+
+    # Nobody awaits the job any more, so its completion has a line of its own:
+    # the "Segmentation completed" line the route would have written is gone,
+    # and these lines are what the time spent for nobody is counted from.
+    finished = [r for r in srv.routes_log.records
+                if 'Unobserved left-running.png' in r.getMessage()]
+    assert [r.levelno for r in finished] == [logging.INFO]
+    assert re.search(
+        r'\(model hrnet\) finished \d+\.\d\ds after it was queued, '
+        r'\d+\.\d\ds after it was abandoned$',
+        finished[0].getMessage(),
+    ), finished[0].getMessage()
+
+
+def test_a_running_job_that_fails_after_its_client_left_is_logged(live_server):
+    """The failure of a job nobody awaits any more still reaches the log.
+
+    Before the watch, the handler was still awaiting the job, and its
+    `except Exception` logged the traceback. After a departure nothing awaits
+    it: cancelling the asyncio wrapper does not stop the thread, and
+    concurrent.futures never logs an exception nobody retrieved. Several
+    predictors (microtubule, neurite classical, the decode before the lock) do
+    not log their own failures, so without a line here a CUDA OOM in an
+    abandoned frame would leave no first cause for the failures after it.
+    """
+    srv = live_server
+    leaving = srv.post('fails-unobserved.png', _GatedLoader.RAISES)
+    assert srv.loader.started[_GatedLoader.RAISES].wait(20)
+    leaving.close()
+    left = srv.routes_log.wait_for('Client left before fails-unobserved.png')
+    assert left is not None and 'already running' in left
+
+    srv.loader.release[_GatedLoader.RAISES].set()
+    srv.drain()
+    line = srv.routes_log.wait_for('Unobserved fails-unobserved.png')
+    assert line is not None, 'the failure of a job nobody awaits was never logged'
+    [record] = [r for r in srv.routes_log.records
+                if 'Unobserved fails-unobserved.png' in r.getMessage()]
+    assert record.levelno == logging.ERROR
+    assert '(model hrnet) failed' in line and line.endswith(': prediction failed')
+    # With its traceback, as the route's own handler logged it.
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], RuntimeError)
+    assert record.exc_info[2] is not None
 
 
 def test_requests_whose_client_stays_are_answered_as_before(live_server):
@@ -610,3 +657,61 @@ def test_a_cancelled_handler_still_drops_its_queued_job():
     routes._INFERENCE_EXECUTOR.submit(lambda: None).result(timeout=30)
     assert cancelled and ran == []
     assert pending == []
+
+
+class _LeavesAtOnce:
+    """A request whose client has already gone."""
+
+    async def receive(self):
+        return {'type': 'http.disconnect'}
+
+
+@pytest.fixture
+def routes_records():
+    """Every record `api.routes` writes during the test, at INFO and above."""
+    routes_logger = logging.getLogger('api.routes')
+    records, saved_level = _Records(), routes_logger.level
+    routes_logger.setLevel(logging.INFO)
+    routes_logger.addHandler(records)
+    try:
+        yield records
+    finally:
+        routes_logger.removeHandler(records)
+        routes_logger.setLevel(saved_level)
+
+
+def test_a_departure_logs_the_filename_and_model_on_one_line(routes_records):
+    """Both lines a departure writes carry the client's filename and model
+    name, and each stays one line whatever the client put in them (CWE-117,
+    CodeQL py/log-injection): a newline in an upload's name must not forge a
+    record of its own."""
+    gate, started = threading.Event(), threading.Event()
+    name = 'frame.png\n2026-12-05 ERROR forged'
+    model = 'hrnet\r\nINFO forged'
+
+    def running_job():
+        started.set()
+        gate.wait(30)
+        return {'ok': True}
+
+    async def scenario():
+        job = routes._INFERENCE_EXECUTOR.submit(running_job)
+        assert await asyncio.get_running_loop().run_in_executor(None, started.wait, 20)
+        with pytest.raises(routes.ClientLeft):
+            await routes._inference_unless_client_left(_LeavesAtOnce(), job, name, model)
+        gate.set()
+        await asyncio.wrap_future(job)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        gate.set()
+    assert routes_records.wait_for('Unobserved frame.png')
+    lines = [r.getMessage() for r in routes_records.records
+             if 'frame.png' in r.getMessage()]
+    assert len(lines) == 2, lines
+    for line in lines:
+        assert '\n' not in line and '\r' not in line, line
+        assert 'frame.png\\n2026-12-05 ERROR forged' in line
+        assert 'hrnet\\r\\nINFO forged' in line
+

@@ -12,6 +12,7 @@ import numpy as np
 import torch
 
 from ._errors import internal_error
+from ._log_safe import scrub
 from .input_depth import decode_or_400, open_image_page, prepare_for_model
 from .mt_geometry_cost import align_neighbours
 from .mt_temporal_vote import parse_curves, verdict
@@ -138,10 +139,16 @@ async def _inference_unless_client_left(
 
     A job that has not started is skipped outright (`Future.cancel()`; the
     executor never calls it). One that is running cannot be stopped and is
-    left to finish; its result is discarded. Either way the client is gone,
+    left to finish; its result is discarded, but its outcome is logged when it
+    ends (`_log_unobserved`), because nothing else will: the handler that used
+    to await it and log a failure has returned. Either way the client is gone,
     so nothing can be sent: the 499 below is never written, and uvicorn logs
     no access line for it, as it never did for an abandoned request.
+
+    `image_name` and `model` come from the client, so every line that carries
+    them goes through `scrub` (CWE-117).
     """
+    queued_at = time.monotonic()
     outcome = asyncio.wrap_future(job)
     watcher = asyncio.ensure_future(_wait_for_disconnect(request))
     dropped = False
@@ -156,15 +163,65 @@ async def _inference_unless_client_left(
             outcome.cancel()
     if not outcome.cancelled():
         return outcome.result()
-    watcher.result()  # a failed watch is a server fault, not a departure: raise it
-    logger.info(
-        "Client left before %s (model %s) finished: %s",
-        image_name,
-        model,
-        "dropped from the queue, never ran" if dropped
-        else "already running, left to finish unobserved",
-    )
+    try:
+        watcher.result()  # a failed watch is a server fault, not a departure: raise it
+        logger.info(
+            "Client left before %s (model %s) finished: %s",
+            scrub(image_name),
+            scrub(model),
+            "dropped from the queue, never ran" if dropped
+            else "already running, left to finish unobserved",
+        )
+    finally:
+        # A job that was not dropped is running (or has just finished) and is
+        # awaited by nobody from here on, on either path out of this function.
+        if not dropped:
+            abandoned_at = time.monotonic()
+            job.add_done_callback(
+                lambda done: _log_unobserved(done, image_name, model, queued_at, abandoned_at)
+            )
     raise ClientLeft()
+
+
+def _log_unobserved(
+    job: Future,
+    image_name: Optional[str],
+    model: str,
+    queued_at: float,
+    abandoned_at: float,
+) -> None:
+    """Log how a job nobody awaits any more ended: its done callback.
+
+    Without it the outcome is lost. Cancelling the asyncio wrapper does not
+    stop the thread, and concurrent.futures never logs an exception nobody
+    retrieved. `predict_microtubule`, `predict_neurite_classical` and the
+    decode before the lock do not log their own failures, so a CUDA OOM in an
+    abandoned frame would leave no first cause for the failures after it. The
+    success line replaces the "Segmentation completed" line the route no
+    longer writes, which is what the 2026-12-04 backlog's time spent for
+    nobody was counted from.
+
+    Runs on the inference thread when the job ends, or at once on the loop if
+    it already has; `logging` is thread-safe. The job is never a cancelled
+    one: it is attached only when `job.cancel()` failed, so the job was
+    running or done, and neither can be cancelled any more.
+    """
+    now = time.monotonic()
+    error = job.exception()
+    if error is None:
+        logger.info(
+            "Unobserved %s (model %s) finished %.2fs after it was queued, "
+            "%.2fs after it was abandoned",
+            scrub(image_name), scrub(model), now - queued_at, now - abandoned_at,
+        )
+    else:
+        logger.error(
+            "Unobserved %s (model %s) failed %.2fs after it was queued, "
+            "%.2fs after it was abandoned: %s",
+            scrub(image_name), scrub(model), now - queued_at, now - abandoned_at,
+            scrub(error),
+            exc_info=error,
+        )
 
 def get_model_loader(request: Request):
     """Dependency to get the global model loader"""
