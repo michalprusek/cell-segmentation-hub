@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   imageReads: 0,
   /** Released by the test: the first image read waits for it. */
   firstRead: Promise.resolve() as Promise<void>,
+  /** Which `getImageById` call stalls on `firstRead`: 1 is the queue's own
+   *  read, 2 is the one inside `requestSegmentation`. */
+  stallOnRead: 1,
   /** Every `updateSegmentationStatus(imageId, status)`, in order. */
   statusWrites: [] as Array<[string, string]>,
 }));
@@ -66,7 +69,7 @@ vi.mock('../../services/imageService', () => ({
   ImageService: class {
     async getImageById(id: string) {
       h.imageReads += 1;
-      if (h.imageReads === 1) {
+      if (h.imageReads === h.stallOnRead) {
         await h.firstRead;
       }
       return {
@@ -267,6 +270,7 @@ describe('an attempt whose ML slot the watchdog revoked', () => {
     rows.clear();
     imageUpdates.length = 0;
     h.imageReads = 0;
+    h.stallOnRead = 1;
     h.statusWrites.length = 0;
     h.firstRead = new Promise<void>((resolve, reject) => {
       releaseFirstRead = resolve;
@@ -362,13 +366,17 @@ describe('an attempt whose ML slot the watchdog revoked', () => {
     ]);
   }, 20_000);
   it('writes nothing when the stuck read of a revoked attempt fails instead of answering', async () => {
+    // A stalls in requestSegmentation's OWN image read (the queue's read has
+    // answered), so the late rejection reaches requestSegmentation's catch,
+    // not the queue's.
+    h.stallOnRead = 2;
     const dispatches = vi.spyOn(
       QueueService.prototype,
       'processMultipleBatches'
     );
     worker.start();
 
-    await vi.waitFor(() => expect(h.imageReads).toBe(1));
+    await vi.waitFor(() => expect(h.imageReads).toBe(2));
     vi.setSystemTime(T0 + 11 * MINUTE);
     await vi.waitFor(() => expect(segmentRequests).toBe(1), {
       timeout: 5000,
