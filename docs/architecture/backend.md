@@ -59,18 +59,79 @@ forced to `true` outside `spheroid`/`wound`.
 
 The worker:
 
-1. selects a batch, **deprioritising users who were recently served** so one
+1. **takes the ML slot first, then claims**. Every backend request that
+   occupies the ML service's single inference slot — the queue, the editor's
+   Resegment, the public API, `/batch-segment` and the temporal vote — passes
+   one process-wide gate, `services/mlInferenceSlots.ts`
+   (`ML_INFERENCE_CONCURRENCY`, default 1, the ML's own slot count). A cycle
+   waits for a slot, and only then claims one item per slot it holds, so a
+   row on `processing` is one being sent, never one waiting in the backend.
+   A request's axios timeout starts only once it holds the slot. The cycle
+   ends when the ML has answered, so the next item is claimed and sent while
+   the previous one's results are still being saved (at most one more batch
+   in progress than there are slots). Until
+   2026-12 the worker sent 4 at a time and the editor 4 more; on 2026-12-04
+   58 requests timed out after waiting up to 1 371 s inside the ML for 1-5 s
+   of work, and the ML computed every one of them anyway.
+   **A request that timed out keeps the slot** while the ML is busy with the
+   work it left there (`runMlInference`): the backend polls
+   `GET /api/v1/status` every 2 s until `inference_busy` is false, the field
+   is missing (an older ML), three reads in a row fail (the ML is down), or
+   as long again as the request's own timeout has passed. The error reaches
+   the caller after that, so the queue cycle counts the request as in flight
+   until then. The drain is bounded, not a confirmation: only
+   `inference_busy: false` says the ML is free.
+   **Deploy dependency:** `inference_busy` comes from the ML of PR #680, so
+   that ML is deployed BEFORE this backend. Against an ML without the field
+   the drain ends at its first read (`no_busy_field`) and hands the slot on
+   while the abandoned inference still runs, which is the overlap the gate
+   is there to prevent;
+   **An image is never sent twice at once.** The 5-minute stuck sweep puts a
+   `processing` row back to `queued` by age, also one whose inference runs
+   past 5 minutes: the worker does not pick an image whose dispatch is still
+   at the ML or being saved, and the claim is compare-and-set (only a row
+   still `queued` becomes the batch's);
+   **The 10-minute watchdog** takes over a cycle that has held its slot that
+   long with no inference request in it (a database or storage await that
+   never returned): it releases the slot, which every ML caller waits for,
+   puts the rows back to `queued` and starts a fresh cycle. A slot that
+   carries a request is left to that request's own timeout (up to 45 min for
+   a huge frame) and the drain after it. **An attempt taken over writes
+   nothing** when it wakes: its released slot is refused
+   (`PermitRevokedError`) before any image status or queue-row write, and a
+   failure is settled only on a row that still carries the attempt's claim
+   (`status 'processing'`, the claim's `startedAt` and `retryCount`,
+   compare-and-set), so a newer attempt's row and image are never touched.
+   The cycle's first queue read (`hasQueuedItems`, before any slot) has a
+   1-minute bound of its own; a cycle that is stopped, or whose read was
+   given up on, takes no slot and claims nothing;
+2. selects the item, **deprioritising users who were recently served** so one
    200-frame video cannot monopolise the GPU;
-2. **enforces model/project-type compatibility here**, not at enqueue. The
+3. **enforces model/project-type compatibility here**, not at enqueue. The
    enqueue endpoints answer `200` as soon as the row exists, which confirms
    queueing and nothing more: the worker can still fail the item, retry it or
    reject it. Since 2026-09-20 the interface cannot produce a mismatch — the
    model is resolved FROM the project's type — so this particular rejection is
    defence in depth for direct API callers rather than a failure mode users
    meet;
-3. rewrites the frame's path when a channel override is set;
-4. POSTs to the ML service and stores the result;
-5. emits WebSocket events.
+4. rewrites the frame's path when a channel override is set;
+5. POSTs to the ML service and stores the result;
+6. emits WebSocket events.
+
+**Retries.** A timeout, a 5xx or a refused connection puts the item back up
+to `MAX_QUEUE_RETRIES` (3) times. Before that, the HTTP client itself retries
+a refused connection after 2, 4 and 8 s with the same body: the multipart body
+is sent as bytes, because the form-data stream the first attempt drained went
+out empty and hung until the axios timeout (the normal course of an ML
+restart, fixed 2026-12-05). An image the ML service refuses — 400, 413,
+415 or 422, e.g. "The file could not be decoded as an image: OSError" — fails
+at once (`MlRequestRejectedError`): the same bytes get the same answer. The
+ML's own `detail` is the failure reason the `segmentationUpdate` event carries
+to the browser.
+
+The ML health probe in the queue's health check (`GET /api/v1/health`) runs on
+connections of its own with a 5 s timeout; it used to share the inference
+pool and waited up to ~523 s behind segmentation requests.
 
 Two behaviours worth knowing:
 

@@ -7,6 +7,8 @@ import { ImageService } from '../imageService';
 import { PrismaClient } from '@prisma/client';
 import axios, { AxiosInstance } from 'axios';
 import { getStorageProvider } from '../../storage/index';
+import { mlInferenceSlots } from '../mlInferenceSlots';
+import { segmentationTimeoutMs } from '../../constants/imageLimits';
 
 // vi.hoisted so the @prisma/client factory below can reference these.
 const { mockPrismaInstance } = vi.hoisted(() => ({
@@ -87,6 +89,11 @@ vi.mock('../../storage/index', () => ({
   })),
 }));
 
+/**
+ * How requests reach the ML service: one process-wide slot
+ * (`mlInferenceSlots`), one shared inference connection pool, and a health
+ * probe on connections of its own.
+ */
 describe('SegmentationService - Concurrent Request Handling', () => {
   let segmentationService: SegmentationService;
   let mockPrisma: Mocked<PrismaClient>;
@@ -185,156 +192,197 @@ describe('SegmentationService - Concurrent Request Handling', () => {
     segmentationService = new SegmentationService(mockPrisma, mockImageService);
   });
 
-  describe('Concurrent Request Management', () => {
-    it('should handle multiple concurrent requests efficiently', async () => {
-      // Mock successful ML service response
-      mockAxios.post.mockResolvedValue({
+  /** A post that answers only when the test says so, counting what is in
+   *  flight at the "ML" at any moment. */
+  const controlledMl = () => {
+    let inFlight = 0;
+    let peak = 0;
+    const pending: Array<() => void> = [];
+    mockAxios.post.mockImplementation(() => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      return new Promise(resolve => {
+        pending.push(() => {
+          inFlight -= 1;
+          resolve({ status: 200, data: mockSegmentationResponse });
+        });
+      });
+    });
+    return {
+      get peak() {
+        return peak;
+      },
+      get calls() {
+        return mockAxios.post.mock.calls.length;
+      },
+      answerNext: () => pending.shift()?.(),
+    };
+  };
+
+  /** Until `n` callers wait for the slot: from then on none of them can
+   *  have called post(). */
+  const waitingForSlot = (n: number) =>
+    vi.waitFor(() => expect(mlInferenceSlots.waiting).toBe(n));
+
+  const req = (imageId: string): SegmentationRequest => ({
+    imageId,
+    model: 'hrnet',
+    threshold: 0.5,
+    userId: 'user1',
+  });
+
+  afterEach(() => {
+    // A test that left the process-wide slot held would hang the next one.
+    expect(mlInferenceSlots.inUse).toBe(0);
+  });
+
+  describe('One ML slot for the whole process', () => {
+    it('lets no more than one request reach the ML across two instances (the queue worker and the editor each have one)', async () => {
+      const ml = controlledMl();
+      const editor = new SegmentationService(mockPrisma, mockImageService);
+
+      const calls = [
+        segmentationService.requestSegmentation(req('img1')),
+        editor.requestSegmentation(req('img2')),
+        segmentationService.requestSegmentation(req('img3')),
+      ];
+      await waitingForSlot(2);
+      expect(ml.calls).toBe(1);
+
+      ml.answerNext();
+      await waitingForSlot(1);
+      await vi.waitFor(() => expect(ml.calls).toBe(2));
+
+      ml.answerNext();
+      await waitingForSlot(0);
+      await vi.waitFor(() => expect(ml.calls).toBe(3));
+
+      ml.answerNext();
+      const results = await Promise.all(calls);
+      expect(results.every(r => r.success)).toBe(true);
+      expect(ml.peak).toBe(1);
+    });
+
+    it('builds the request, and so arms its timeout, only once the slot is granted', async () => {
+      // axios arms the timeout inside post(); follow-redirects starts it when
+      // the request gets a socket. A post() not yet called has no timer.
+      const ml = controlledMl();
+      const other = await mlInferenceSlots.acquire(); // e.g. the temporal vote
+
+      const call = segmentationService.requestSegmentation(req('img1'));
+      await waitingForSlot(1);
+      expect(ml.calls).toBe(0);
+      // It waits after its own preparation, not before it.
+      expect(mockImageService.updateSegmentationStatus).toHaveBeenCalledWith(
+        'img1',
+        'processing',
+        'user1'
+      );
+
+      other.release();
+      await vi.waitFor(() => expect(ml.calls).toBe(1));
+      expect(mockAxios.post.mock.calls[0][0]).toBe('/api/v1/segment');
+      expect(mockAxios.post.mock.calls[0][2]).toHaveProperty(
+        'timeout',
+        segmentationTimeoutMs(mockImage.width, mockImage.height)
+      );
+
+      ml.answerNext();
+      await call;
+    });
+
+    it('runs under a slot the caller already holds, without taking a second, and gives it back', async () => {
+      // The queue takes the slot before it claims a row. Waiting for another
+      // here, with capacity 1, would deadlock.
+      const ml = controlledMl();
+      const slot = await mlInferenceSlots.acquire();
+
+      const call = segmentationService.requestSegmentation(req('img1'), {
+        slot,
+      });
+      await vi.waitFor(() => expect(ml.calls).toBe(1));
+      expect(mlInferenceSlots.inUse).toBe(1);
+      expect(mlInferenceSlots.waiting).toBe(0);
+
+      ml.answerNext();
+      await call;
+      expect(slot.released).toBe(true);
+      expect(mlInferenceSlots.inUse).toBe(0);
+    });
+
+    it("gives the caller's slot back when the ML has answered, while the result is still being saved", async () => {
+      // The queue's cycle ends when this slot is released, and the next image
+      // goes to the ML then. Held through the save, the ML would sit idle for
+      // the backend's own work between images (~140 ms p50, 2026-12-04 logs).
+      const ml = controlledMl();
+      let finishSave!: () => void;
+      (mockPrisma.segmentation.upsert as Mock).mockImplementation(
+        () =>
+          new Promise(resolve => {
+            finishSave = () => resolve({ id: 'seg-1' });
+          })
+      );
+      const slot = await mlInferenceSlots.acquire();
+      let settled = false;
+      const call = segmentationService
+        .requestSegmentation(req('img1'), { slot })
+        .finally(() => {
+          settled = true;
+        });
+
+      await vi.waitFor(() => expect(ml.calls).toBe(1));
+      expect(slot.released).toBe(false);
+
+      ml.answerNext();
+      await vi.waitFor(() =>
+        expect(mockPrisma.segmentation.upsert).toHaveBeenCalled()
+      );
+      // The save has started and not finished...
+      expect(settled).toBe(false);
+      // ...and the slot is already back.
+      expect(slot.released).toBe(true);
+      await slot.whenReleased;
+      expect(mlInferenceSlots.inUse).toBe(0);
+
+      finishSave();
+      await expect(call).resolves.toMatchObject({ success: true });
+    });
+
+    it('frees the slot when the ML call fails', async () => {
+      mockAxios.post.mockRejectedValueOnce(new Error('ML service error'));
+      await expect(
+        segmentationService.requestSegmentation(req('img1'))
+      ).rejects.toThrow('ML service error');
+      expect(mlInferenceSlots.inUse).toBe(0);
+
+      mockAxios.post.mockResolvedValueOnce({
         status: 200,
         data: mockSegmentationResponse,
       });
+      await expect(
+        segmentationService.requestSegmentation(req('img2'))
+      ).resolves.toMatchObject({ success: true });
+    });
 
-      const requests: SegmentationRequest[] = [
-        { imageId: 'img1', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img2', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        {
-          imageId: 'img3',
-          model: 'cbam_resunet',
-          threshold: 0.6,
-          userId: 'user2',
-        },
-        { imageId: 'img4', model: 'hrnet', threshold: 0.7, userId: 'user2' },
-      ];
-
-      // Process requests concurrently
-      const startTime = Date.now();
-      const promises = requests.map(request =>
-        segmentationService.requestSegmentation(request)
-      );
-
-      const results = await Promise.all(promises);
-      const duration = Date.now() - startTime;
-
-      // All requests should succeed
-      expect(results).toHaveLength(4);
-      results.forEach(result => {
-        expect(result.success).toBe(true);
-        expect(result.polygons).toHaveLength(1);
+    it('sends batch-segment through the same slot', async () => {
+      const other = await mlInferenceSlots.acquire();
+      mockAxios.post.mockResolvedValue({
+        status: 200,
+        data: { results: [mockSegmentationResponse] },
       });
 
-      // Should complete faster than processing sequentially
-      expect(duration).toBeLessThan(6000); // Less than 4 * 1.5s
-
-      // Verify ML service was called for each request
-      expect(mockAxios.post).toHaveBeenCalledTimes(4);
-    });
-
-    it('should respect concurrent request limits', async () => {
-      // Mock ML service to respond with delay
-      mockAxios.post.mockImplementation(
-        () =>
-          new Promise(resolve =>
-            setTimeout(
-              () =>
-                resolve({
-                  status: 200,
-                  data: mockSegmentationResponse,
-                }),
-              1000
-            )
-          )
+      const call = segmentationService.requestBatchSegmentation(
+        [mockImage as never],
+        'hrnet',
+        0.5,
+        true
       );
+      await waitingForSlot(1);
+      expect(mockAxios.post).not.toHaveBeenCalled();
 
-      // Create more requests than the concurrent limit (4)
-      const requests: SegmentationRequest[] = Array.from(
-        { length: 6 },
-        (_, i) => ({
-          imageId: `img${i + 1}`,
-          model: 'hrnet',
-          threshold: 0.5,
-          userId: 'user1',
-        })
-      );
-
-      const startTime = Date.now();
-      const promises = requests.map(request =>
-        segmentationService.requestSegmentation(request)
-      );
-
-      const results = await Promise.all(promises);
-      const duration = Date.now() - startTime;
-
-      // All requests should succeed
-      expect(results).toHaveLength(6);
-
-      // Should take longer than the concurrent limit would suggest
-      // (indicating requests were queued)
-      expect(duration).toBeGreaterThan(1500); // More than 1 batch worth
-      expect(duration).toBeLessThan(3000); // But not 6 sequential requests
-
-      expect(mockAxios.post).toHaveBeenCalledTimes(6);
-    });
-
-    it('should provide concurrent request metrics', () => {
-      const metrics = segmentationService.getConcurrentRequestMetrics();
-
-      expect(metrics).toHaveProperty('activeRequests');
-      expect(metrics).toHaveProperty('maxConcurrentRequests');
-      expect(metrics).toHaveProperty('utilizationPercentage');
-
-      expect(metrics.maxConcurrentRequests).toBe(4);
-      expect(metrics.activeRequests).toBe(0); // No active requests initially
-      expect(metrics.utilizationPercentage).toBe(0);
-    });
-
-    it('should check available capacity correctly', () => {
-      // Initially should have full capacity
-      expect(segmentationService.hasAvailableCapacity()).toBe(true);
-
-      // Fill the pool to the max — capacity must then read false (the `<`
-      // comparison's false branch).
-      const pool = segmentationService as unknown as {
-        concurrentRequestsPool: Map<string, unknown>;
-        maxConcurrentRequests: number;
-      };
-      for (let i = 0; i < pool.maxConcurrentRequests; i++) {
-        pool.concurrentRequestsPool.set(`req-${i}`, Promise.resolve());
-      }
-      expect(segmentationService.hasAvailableCapacity()).toBe(false);
-    });
-
-    it('should handle individual request failures in concurrent processing', async () => {
-      // Mock mixed success/failure responses
-      let callCount = 0;
-      mockAxios.post.mockImplementation(() => {
-        callCount++;
-        if (callCount % 2 === 0) {
-          return Promise.reject(new Error('ML service error'));
-        }
-        return Promise.resolve({
-          status: 200,
-          data: mockSegmentationResponse,
-        });
-      });
-
-      const requests: SegmentationRequest[] = [
-        { imageId: 'img1', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img2', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img3', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img4', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-      ];
-
-      const promises = requests.map(request =>
-        segmentationService.requestSegmentation(request).catch(error => error)
-      );
-
-      const results = await Promise.all(promises);
-
-      // Should have mix of successful responses and errors
-      const successes = results.filter(r => r.success === true);
-      const errors = results.filter(r => r instanceof Error);
-
-      expect(successes.length).toBe(2);
-      expect(errors.length).toBe(2);
+      other.release();
+      await call;
+      expect(mockAxios.post.mock.calls[0][0]).toBe('/api/v1/batch-segment');
     });
   });
 
@@ -352,30 +400,63 @@ describe('SegmentationService - Concurrent Request Handling', () => {
       );
     });
 
+    it('shares one inference connection pool across instances, with no socket cap of its own', () => {
+      vi.mocked(axios.create).mockClear();
+      new SegmentationService(mockPrisma, mockImageService);
+      new SegmentationService(mockPrisma, mockImageService);
+      const inference = vi
+        .mocked(axios.create)
+        .mock.calls.map(([options]) => options!)
+        .filter(options => options.timeout === 300000);
+      expect(inference).toHaveLength(2);
+      expect(inference[0].httpAgent).toBe(inference[1].httpAgent);
+      // The slot bounds what is in flight; a socket cap would be a second,
+      // unlogged queue (4 per instance until 2026-12).
+      expect(
+        (inference[0].httpAgent as { maxSockets: number }).maxSockets
+      ).toBe(Infinity);
+    });
+
+    it('probes ML health on connections of its own, with a short timeout', async () => {
+      // On 2026-12-04 the probe shared the inference pool and waited up to
+      // ~523 s for a socket behind segmentation requests.
+      const inferenceClient = { ...mockAxios, get: vi.fn() } as any;
+      const probeClient = {
+        ...mockAxios,
+        get: vi
+          .fn()
+          .mockResolvedValue({ status: 200, data: { status: 'healthy' } }),
+      } as any;
+      vi.mocked(axios.create)
+        .mockClear()
+        .mockReturnValueOnce(inferenceClient)
+        .mockReturnValueOnce(probeClient);
+      const svc = new SegmentationService(mockPrisma, mockImageService);
+      const [[inferenceOptions], [probeOptions]] = vi.mocked(axios.create).mock
+        .calls as Array<[Record<string, any>]>;
+
+      expect(await svc.checkServiceHealth()).toBe(true);
+      expect(probeClient.get).toHaveBeenCalledWith('/api/v1/health');
+      expect(inferenceClient.get).not.toHaveBeenCalled();
+      expect(probeOptions.httpAgent).not.toBe(inferenceOptions.httpAgent);
+      expect(probeOptions.httpAgent.keepAlive).toBe(false);
+      expect(probeOptions.timeout).toBeLessThanOrEqual(5000);
+    });
+
     it('should reuse connections for multiple requests', async () => {
       mockAxios.post.mockResolvedValue({
         status: 200,
         data: mockSegmentationResponse,
       });
 
-      const requests: SegmentationRequest[] = [
-        { imageId: 'img1', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img2', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-      ];
-
-      // Process multiple requests
       await Promise.all(
-        requests.map(request =>
+        [req('img1'), req('img2')].map(request =>
           segmentationService.requestSegmentation(request)
         )
       );
 
-      // Both requests should use the same HTTP client instance
       expect(mockAxios.post).toHaveBeenCalledTimes(2);
-
-      // Verify connection pooling headers and configuration
-      const callArgs = mockAxios.post.mock.calls;
-      callArgs.forEach(args => {
+      mockAxios.post.mock.calls.forEach(args => {
         const config = args[2]; // Third argument is the config
         expect(config).toHaveProperty('maxBodyLength', Infinity);
         expect(config).toHaveProperty('maxContentLength', Infinity);
@@ -383,156 +464,13 @@ describe('SegmentationService - Concurrent Request Handling', () => {
     });
   });
 
-  describe('Request Queue Management', () => {
-    it('should queue requests when at capacity limit', async () => {
-      const _resolveCount = 0;
-      const resolvers: Array<(value: any) => void> = [];
-
-      // Mock ML service to respond only when we trigger it
-      mockAxios.post.mockImplementation(
-        () =>
-          new Promise(resolve => {
-            resolvers.push(resolve);
-          })
-      );
-
-      // Start 6 requests (more than the 4 concurrent limit)
-      const requests: SegmentationRequest[] = Array.from(
-        { length: 6 },
-        (_, i) => ({
-          imageId: `img${i + 1}`,
-          model: 'hrnet',
-          threshold: 0.5,
-          userId: 'user1',
-        })
-      );
-
-      const promises = requests.map(request =>
-        segmentationService.requestSegmentation(request)
-      );
-
-      // Wait a moment for all requests to be initiated
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      // Should have 4 requests in progress (at the limit)
-      expect(resolvers.length).toBe(4);
-
-      // Resolve first 2 requests
-      resolvers[0]({ status: 200, data: mockSegmentationResponse });
-      resolvers[1]({ status: 200, data: mockSegmentationResponse });
-
-      // Wait for more requests to be processed
-      await new Promise(resolve => setTimeout(resolve, 200));
-
-      // Should now have started the queued requests
-      expect(resolvers.length).toBe(6);
-
-      // Resolve remaining requests
-      for (let i = 2; i < 6; i++) {
-        resolvers[i]({ status: 200, data: mockSegmentationResponse });
-      }
-
-      const results = await Promise.all(promises);
-      expect(results).toHaveLength(6);
-      results.forEach(result => expect(result.success).toBe(true));
-    });
-
-    it('should handle request timeout during queuing', async () => {
-      // Mock ML service to never respond (timeout scenario)
-      mockAxios.post.mockImplementation(
-        () =>
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('Request timeout')), 100)
-          )
-      );
-
-      const request: SegmentationRequest = {
-        imageId: 'img1',
-        model: 'hrnet',
-        threshold: 0.5,
-        userId: 'user1',
-      };
-
-      await expect(
-        segmentationService.requestSegmentation(request)
-      ).rejects.toThrow('Request timeout');
-    });
-  });
-
-  describe('Performance Optimization', () => {
-    it('should handle burst of requests efficiently', async () => {
-      mockAxios.post.mockResolvedValue({
-        status: 200,
-        data: mockSegmentationResponse,
-      });
-
-      // Simulate burst of 20 requests
-      const requests: SegmentationRequest[] = Array.from(
-        { length: 20 },
-        (_, i) => ({
-          imageId: `img${i + 1}`,
-          model: 'hrnet',
-          threshold: 0.5,
-          userId: `user${(i % 4) + 1}`, // 4 different users
-        })
-      );
-
-      const startTime = Date.now();
-      const results = await Promise.all(
-        requests.map(request =>
-          segmentationService.requestSegmentation(request)
-        )
-      );
-      const duration = Date.now() - startTime;
-
-      expect(results).toHaveLength(20);
-      results.forEach(result => expect(result.success).toBe(true));
-
-      // Should complete much faster than sequential processing
-      expect(duration).toBeLessThan(10000); // Less than 20 * 0.5s sequential
-    });
-
-    it('should maintain performance under mixed model requests', async () => {
-      mockAxios.post.mockResolvedValue({
-        status: 200,
-        data: mockSegmentationResponse,
-      });
-
-      const models = ['hrnet', 'cbam_resunet', 'unet_spherohq'];
-      const requests: SegmentationRequest[] = Array.from(
-        { length: 12 },
-        (_, i) => ({
-          imageId: `img${i + 1}`,
-          model: models[i % 3] as any,
-          threshold: 0.5,
-          userId: 'user1',
-        })
-      );
-
-      const results = await Promise.all(
-        requests.map(request =>
-          segmentationService.requestSegmentation(request)
-        )
-      );
-
-      expect(results).toHaveLength(12);
-      results.forEach(result => expect(result.success).toBe(true));
-
-      // Should have made requests for all different models
-      const uniqueEndpoints = new Set(
-        mockAxios.post.mock.calls.map(call => call[0])
-      );
-      expect(uniqueEndpoints.size).toBe(1); // All use /api/v1/segment endpoint
-    });
-  });
-
   describe('Error Handling and Recovery', () => {
-    it('should recover from ML service temporary failures', async () => {
+    it('should handle individual request failures in concurrent processing', async () => {
       let callCount = 0;
       mockAxios.post.mockImplementation(() => {
         callCount++;
-        if (callCount <= 2) {
-          return Promise.reject(new Error('Service temporarily unavailable'));
+        if (callCount % 2 === 0) {
+          return Promise.reject(new Error('ML service error'));
         }
         return Promise.resolve({
           status: 200,
@@ -540,36 +478,21 @@ describe('SegmentationService - Concurrent Request Handling', () => {
         });
       });
 
-      const requests: SegmentationRequest[] = [
-        { imageId: 'img1', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img2', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-        { imageId: 'img3', model: 'hrnet', threshold: 0.5, userId: 'user1' },
-      ];
-
-      const results = await Promise.allSettled(
-        requests.map(request =>
-          segmentationService.requestSegmentation(request)
+      const results = await Promise.all(
+        ['img1', 'img2', 'img3', 'img4'].map(id =>
+          segmentationService.requestSegmentation(req(id)).catch(error => error)
         )
       );
 
-      // First two should fail, third should succeed
-      expect(results[0].status).toBe('rejected');
-      expect(results[1].status).toBe('rejected');
-      expect(results[2].status).toBe('fulfilled');
+      expect(results.filter(r => r.success === true)).toHaveLength(2);
+      expect(results.filter(r => r instanceof Error)).toHaveLength(2);
     });
 
     it('should handle network errors gracefully', async () => {
       mockAxios.post.mockRejectedValue(new Error('Network error'));
 
-      const request: SegmentationRequest = {
-        imageId: 'img1',
-        model: 'hrnet',
-        threshold: 0.5,
-        userId: 'user1',
-      };
-
       await expect(
-        segmentationService.requestSegmentation(request)
+        segmentationService.requestSegmentation(req('img1'))
       ).rejects.toThrow('Network error');
 
       // Should update image status even on failure
@@ -586,74 +509,9 @@ describe('SegmentationService - Concurrent Request Handling', () => {
         data: null, // Invalid response
       });
 
-      const request: SegmentationRequest = {
-        imageId: 'img1',
-        model: 'hrnet',
-        threshold: 0.5,
-        userId: 'user1',
-      };
-
       await expect(
-        segmentationService.requestSegmentation(request)
+        segmentationService.requestSegmentation(req('img1'))
       ).rejects.toThrow('Invalid response from ML service');
-    });
-  });
-
-  describe('Resource Management', () => {
-    it('should clean up resources after request completion', async () => {
-      mockAxios.post.mockResolvedValue({
-        status: 200,
-        data: mockSegmentationResponse,
-      });
-
-      const request: SegmentationRequest = {
-        imageId: 'img1',
-        model: 'hrnet',
-        threshold: 0.5,
-        userId: 'user1',
-      };
-
-      const initialMetrics = segmentationService.getConcurrentRequestMetrics();
-      expect(initialMetrics.activeRequests).toBe(0);
-
-      await segmentationService.requestSegmentation(request);
-
-      const finalMetrics = segmentationService.getConcurrentRequestMetrics();
-      expect(finalMetrics.activeRequests).toBe(0); // Should be cleaned up
-    });
-
-    it('should track active requests correctly during processing', async () => {
-      let resolveRequest: (value: any) => void;
-      mockAxios.post.mockImplementation(
-        () =>
-          new Promise(resolve => {
-            resolveRequest = resolve;
-          })
-      );
-
-      const request: SegmentationRequest = {
-        imageId: 'img1',
-        model: 'hrnet',
-        threshold: 0.5,
-        userId: 'user1',
-      };
-
-      // Start request but don't wait for completion
-      const promise = segmentationService.requestSegmentation(request);
-
-      // Wait a moment for request to be tracked
-      await new Promise(resolve => setTimeout(resolve, 50));
-
-      const metrics = segmentationService.getConcurrentRequestMetrics();
-      expect(metrics.activeRequests).toBe(1);
-      expect(metrics.utilizationPercentage).toBe(25); // 1/4 * 100
-
-      // Complete the request
-      resolveRequest!({ status: 200, data: mockSegmentationResponse });
-      await promise;
-
-      const finalMetrics = segmentationService.getConcurrentRequestMetrics();
-      expect(finalMetrics.activeRequests).toBe(0);
     });
   });
 });

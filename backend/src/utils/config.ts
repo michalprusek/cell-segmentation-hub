@@ -102,6 +102,11 @@ const configSchema = z
         ? z.string().url()
         : z.string().url().default('http://localhost:8000'),
 
+    // Requests the backend lets occupy the ML's inference slot at once, all
+    // callers together (services/mlInferenceSlots.ts). 1 = the ML's own slot
+    // count; raise it only together with the ML's executor.
+    ML_INFERENCE_CONCURRENCY: z.coerce.number().int().min(1).default(1),
+
     // Microtubule temporal vote before tracking (services/tracking/temporalVote.ts).
     // `off` keeps every video frame's per-frame curves, without a rebuild.
     MT_TEMPORAL_VOTE: z.enum(['on', 'off']).default('on'),

@@ -503,9 +503,9 @@ def _dispatch_inference(
             #
             # Hopping only THIS branch would have been worse than leaving it:
             # the loop was what serialised inference across models, and the
-            # queue worker dispatches up to FOUR concurrent /segment calls
-            # (queueService.getMultipleBatches — the SERIAL_DISPATCH_MODELS cap
-            # only applies when a serial model is picked FIRST). Real
+            # queue worker dispatched up to FOUR concurrent /segment calls then
+            # (the backend has sent one at a time since 2026-12, through
+            # services/mlInferenceSlots.ts; this lock does not count on it). Real
             # concurrency would sum GPU peaks instead of maxing them, on a card
             # shared with the essays worker and Maptimize, and would let two
             # threads race `loader.is_processing` / `current_model` so

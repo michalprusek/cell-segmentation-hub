@@ -2,9 +2,16 @@ import { previewService } from './previews/previewService';
 import { PrismaClient, SegmentationQueue, Prisma } from '@prisma/client';
 import { logger } from '../utils/logger';
 import {
+  MlRequestRejectedError,
   SegmentationService,
   SegmentationResponse,
 } from './segmentationService';
+import {
+  PermitRevokedError,
+  assertSlotHeld,
+  mlInferenceSlots,
+} from './mlInferenceSlots';
+import type { SemaphorePermit } from '../utils/concurrency';
 import { ImageService } from './imageService';
 import { WebSocketService } from './websocketService';
 import { batchProcessor } from '../utils/batchProcessor';
@@ -44,6 +51,10 @@ export interface QueueBatch {
   threshold: number;
   priority: number;
   estimatedProcessingTime: number;
+  /** The ML slot this batch is sent under, taken before its rows were
+   *  claimed (queueWorker). Released once the ML service has answered, or
+   *  when the batch ends without reaching it. */
+  slot?: SemaphorePermit;
 }
 
 export interface BatchConfig {
@@ -54,7 +65,9 @@ export interface BatchConfig {
 /**
  * Retries a queue item gets before it is declared permanently failed — so 4
  * attempts in total. Was an inline `item.retryCount < 3` in two places that
- * had to agree.
+ * had to agree. Only for failures that can pass (a timeout, a 5xx, a refused
+ * connection): an image the ML service refused (`MlRequestRejectedError`)
+ * fails at once.
  */
 const MAX_QUEUE_RETRIES = 3;
 
@@ -62,7 +75,10 @@ const MAX_QUEUE_RETRIES = 3;
  * How long an image must have been sitting on 'processing' with no queue row
  * before the stuck-item sweep declares it dead. Sized above the worst-case
  * POST /segmentation/batch run, which segments without a queue row: 50 images
- * (the controller's cap) x ~4.5 s for microtubule is under four minutes.
+ * (the controller's cap) x ~4.5 s for microtubule is under four minutes. Each
+ * of those images is marked 'processing' before it waits for the ML slot
+ * (`mlInferenceSlots`), so one that waits behind a long run past this age is
+ * shown 'failed' until its own result lands and marks it 'segmented'.
  */
 const ORPHAN_IMAGE_MIN_AGE_MS = 5 * 60 * 1000;
 
@@ -90,11 +106,11 @@ export class QueueService {
   };
   private websocketService: WebSocketService | null = null;
   private queueWorkerInstance: unknown = null; // Reference to QueueWorker for triggering
-  private maxConcurrentBatches = 4; // Max concurrent batches (each batch=1 image due to BATCH_LIMITS)
   private activeBatches: Map<string, Date> = new Map(); // Track active batch processing
   private processingStats: ParallelProcessingStats = {
     activeStreams: 0,
-    maxConcurrentStreams: 4,
+    // As many batches as the ML has slots: the worker takes a slot per batch.
+    maxConcurrentStreams: mlInferenceSlots.capacity,
     totalProcessingCapacity: 0,
     currentThroughput: 0,
     averageProcessingTime: 0,
@@ -743,23 +759,41 @@ export class QueueService {
   }
 
   /**
-   * Get multiple batches for parallel processing
-   * Returns up to maxBatches for concurrent execution
+   * Whether anything waits in the queue, images in `excludeImageIds` aside.
+   * The worker asks this before it takes an ML slot, so an idle queue never
+   * holds one: one indexed lookup per tick.
    */
-  async getMultipleBatches(maxBatches = 4): Promise<QueueBatch[]> {
-    const batches: QueueBatch[] = [];
-    const processedImageIds = new Set<string>();
+  async hasQueuedItems(
+    excludeImageIds: Iterable<string> = []
+  ): Promise<boolean> {
+    const exclude = [...excludeImageIds];
+    const item = await this.prisma.segmentationQueue.findFirst({
+      where: {
+        status: 'queued',
+        ...(exclude.length > 0 ? { imageId: { notIn: exclude } } : {}),
+      },
+      select: { id: true },
+    });
+    return item !== null;
+  }
 
-    // Heavy models that need the full GPU memory budget per inference must run
-    // strictly serial — the queue worker would otherwise dispatch up to 4
-    // concurrent /api/v1/segment requests which OOM the ML container.  When the
-    // first batch we picked is one of these, cap the dispatch to a single
-    // batch and let the next tick pick up the rest.
-    const SERIAL_DISPATCH_MODELS = new Set([
-      'microtubule',
-      'neurite_soma',
-      'neurite_soma_merged',
-    ]);
+  /**
+   * Pick up to `maxBatches` batches, one per ML slot the worker holds. Reads
+   * only: `processBatch` claims the rows. There is no per-model cap any more —
+   * one batch per slot is what keeps microtubule and neurite inferences from
+   * sharing the card (see mlInferenceSlots.ts for #156).
+   *
+   * Never an image of `excludeImageIds`: the worker passes the images of its
+   * batches still in progress. Such a row can be back on 'queued' while its
+   * first dispatch still runs or saves (the 5-minute stuck sweep re-queues by
+   * age), and sending it again would cost the ML the whole inference twice.
+   */
+  async getMultipleBatches(
+    maxBatches = 1,
+    excludeImageIds: Iterable<string> = []
+  ): Promise<QueueBatch[]> {
+    const batches: QueueBatch[] = [];
+    const processedImageIds = new Set<string>(excludeImageIds);
 
     for (let i = 0; i < maxBatches; i++) {
       const batchItems = await this.getNextBatchExcluding(processedImageIds);
@@ -784,15 +818,6 @@ export class QueueService {
 
       // Mark these images as being processed to avoid duplicates
       batchItems.forEach(item => processedImageIds.add(item.imageId));
-
-      if (SERIAL_DISPATCH_MODELS.has(firstItem.model)) {
-        logger.info(
-          'Serial-dispatch model picked — capping at 1 concurrent batch',
-          'QueueService',
-          { model: firstItem.model, batchId }
-        );
-        break;
-      }
     }
 
     // Only log when there are actually batches to process (avoid spam when queue is empty)
@@ -937,25 +962,42 @@ export class QueueService {
   }
 
   /**
-   * Process a batch of queue items using ML service batch endpoint
+   * Process a batch of queue items using ML service batch endpoint.
+   *
+   * `slot` is the ML slot the worker took for this batch before choosing it.
+   * The ML call spends it; the `finally` gives it back when the batch ended
+   * before reaching that call (an image gone, a model the project refuses),
+   * so a failure can never keep the slot from everybody else.
    */
-  async processBatch(batch: SegmentationQueue[]): Promise<void> {
-    if (batch.length === 0) {
+  async processBatch(
+    batch: SegmentationQueue[],
+    slot?: SemaphorePermit
+  ): Promise<void> {
+    try {
+      await this.runBatch(batch, slot);
+    } finally {
+      slot?.release();
+    }
+  }
+
+  private async runBatch(
+    candidates: SegmentationQueue[],
+    slot: SemaphorePermit | undefined
+  ): Promise<void> {
+    const lead = candidates[0];
+    if (!lead) {
       return;
     }
-
-    const firstItem = batch[0];
-    if (!firstItem) {
-      return; // Should never happen due to length check above
-    }
-    const model = firstItem.model;
-    const threshold = firstItem.threshold;
+    // Every row of a batch has the same model, threshold and priority
+    // (getNextBatchExcluding).
+    const model = lead.model;
+    const threshold = lead.threshold;
 
     logger.info('Starting batch processing', 'QueueService', {
-      batchSize: batch.length,
+      batchSize: candidates.length,
       model,
       threshold,
-      itemIds: batch.map(item => item.id),
+      itemIds: candidates.map(item => item.id),
     });
 
     // Queue-item ids that have already reached a terminal state. The
@@ -965,24 +1007,57 @@ export class QueueService {
     // 'processing'.
     const settledItemIds = new Set<string>();
 
+    // The rows this batch claimed: the only ones it may send, or settle.
+    const batch: SegmentationQueue[] = [];
+
     // The try starts HERE, above the claim, and not after it. The claim is what
     // writes 'processing' to both tables; a throw in it (or in the WebSocket
     // fan-out right after) used to escape with no recovery at all, which is the
     // very stall this method is guarding against.
     try {
-      // Batch update all items to processing status
-      const batchIds = batch.map(item => item.id);
-      const imageIds = batch.map(item => item.imageId);
+      // The claim is compare-and-set, row by row: only a row still 'queued'
+      // becomes this batch's. One that is not was claimed by another
+      // dispatch since it was read (or cancelled), and sending it would put
+      // the same image on the ML twice; it is not this batch's to settle
+      // either. (Every model's batch limit is 1, so this is one query.)
+      //
+      // What the claim writes, `startedAt` with the row's `retryCount`, is
+      // this attempt's identity from here on: its failure is settled only on
+      // a row that still carries it (`settleFailedItem`).
+      //
+      // A batch whose slot the watchdog has already taken claims nothing.
+      assertSlotHeld(slot);
       const startedAt = new Date();
-
-      // Use batch update for better performance
-      await this.prisma.segmentationQueue.updateMany({
-        where: { id: { in: batchIds } },
-        data: {
-          status: 'processing',
-          startedAt: startedAt,
-        },
-      });
+      for (const item of candidates) {
+        const { count } = await this.prisma.segmentationQueue.updateMany({
+          where: { id: item.id, status: 'queued' },
+          data: { status: 'processing', startedAt },
+        });
+        if (count > 0) {
+          batch.push({ ...item, status: 'processing', startedAt });
+        }
+      }
+      if (batch.length < candidates.length) {
+        const claimed = new Set(batch.map(item => item.id));
+        logger.warn(
+          'Queue rows were no longer queued when claimed; not sending them',
+          'QueueService',
+          {
+            notClaimed: candidates
+              .filter(item => !claimed.has(item.id))
+              .map(item => item.id),
+          }
+        );
+      }
+      const firstItem = batch[0];
+      if (!firstItem) {
+        return;
+      }
+      // Taken while the claim ran: the watchdog has put these rows back
+      // already, or will find them 'processing' at the 5-minute sweep. Either
+      // way nothing more is written for them here.
+      assertSlotHeld(slot);
+      const imageIds = batch.map(item => item.imageId);
 
       // Batch update image statuses
       await this.prisma.image.updateMany({
@@ -1055,7 +1130,8 @@ export class QueueService {
             channels: firstItem.mergeChannels?.length
               ? firstItem.mergeChannels
               : undefined,
-          }
+          },
+          { slot }
         );
         results = [singleResult];
       } else {
@@ -1064,7 +1140,8 @@ export class QueueService {
           imageData,
           model,
           threshold,
-          firstItem.detectHoles ?? false
+          firstItem.detectHoles ?? false,
+          { slot }
         );
       }
 
@@ -1401,17 +1478,27 @@ export class QueueService {
         );
       }
     } catch (error) {
-      logger.error(
-        'Batch processing failed',
-        error instanceof Error ? error : undefined,
-        'QueueService',
-        {
-          batchSize: batch.length,
-          model,
-          threshold,
-          itemIds: batch.map(item => item.id),
-        }
-      );
+      const batchLog = {
+        batchSize: batch.length,
+        model,
+        threshold,
+        itemIds: batch.map(item => item.id),
+      };
+      if (error instanceof PermitRevokedError) {
+        // The watchdog's own error line already reported the hang.
+        logger.warn(
+          'Batch superseded: its ML slot was revoked',
+          'QueueService',
+          batchLog
+        );
+      } else {
+        logger.error(
+          'Batch processing failed',
+          error instanceof Error ? error : undefined,
+          'QueueService',
+          batchLog
+        );
+      }
 
       // The batch as a whole failed (before or around the per-item loop).
       // Settle every item that has not already reached a terminal state —
@@ -1445,38 +1532,94 @@ export class QueueService {
    * for another attempt, or mark it permanently failed once the attempts run
    * out. Either way the item stops being 'processing'.
    *
+   * An image the ML service refused (`MlRequestRejectedError`: 400, 413, 415,
+   * 422) fails on the spot, with the ML's own detail as its error: another
+   * attempt would send the same bytes and get the same answer. On 2026-12-04
+   * each of seven undecodable JPEGs took four attempts, and as the ML decodes
+   * inside its single inference slot, each attempt first waited its turn there
+   * (0.1-275 s end to end for ~0.04 s of work).
+   *
    * Every DB call is guarded individually and on purpose. The row may already
    * be gone (deleted by the success path, or by a concurrent cancel), and a
    * Prisma P2025 thrown out of here used to abort the caller's recovery loop
    * and strand the remaining items of the batch in 'processing' forever — the
    * exact symptom this method exists to prevent.
+   *
+   * Only the attempt that still holds the row settles it. `item` is the row
+   * as this attempt claimed it (`runBatch`), and the write is compare-and-set
+   * on that claim: 'processing' with the claim's `startedAt` and
+   * `retryCount`. A row that exists without it was put back to 'queued' (the
+   * watchdog, the 5-minute sweep) or claimed again by a newer attempt, and
+   * that attempt's row and image are not this one's to write: settling here
+   * once put a newer attempt's 'processing' row back to 'queued' with this
+   * attempt's retry count and marked its image failed. An attempt whose slot
+   * was revoked (`PermitRevokedError`) writes nothing at all.
    */
   private async settleFailedItem(
     item: SegmentationQueue,
     error: unknown
   ): Promise<void> {
+    if (error instanceof PermitRevokedError) {
+      logger.warn(
+        'Queue attempt superseded after its ML slot was revoked; leaving its row and image alone',
+        'QueueService',
+        { queueId: item.id, imageId: item.imageId }
+      );
+      return;
+    }
     const message =
       error instanceof Error ? error.message : 'Processing failed';
-    const canRetry = item.retryCount < MAX_QUEUE_RETRIES;
+    const refusedByMl = error instanceof MlRequestRejectedError;
+    const canRetry = !refusedByMl && item.retryCount < MAX_QUEUE_RETRIES;
+    if (refusedByMl) {
+      logger.warn(
+        'The ML service refused the image; failing it without a retry',
+        'QueueService',
+        {
+          queueId: item.id,
+          imageId: item.imageId,
+          status: error.status,
+          reason: message,
+        }
+      );
+    }
 
+    // This attempt's claim (see above).
+    const claim = {
+      id: item.id,
+      status: 'processing',
+      startedAt: item.startedAt,
+      retryCount: item.retryCount,
+    };
     let queueRowSettled = true;
     try {
-      if (canRetry) {
-        await this.prisma.segmentationQueue.update({
+      const { count } = canRetry
+        ? await this.prisma.segmentationQueue.updateMany({
+            where: claim,
+            data: {
+              status: 'queued',
+              retryCount: item.retryCount + 1, // INCREMENT RETRY COUNT
+              error: message,
+              startedAt: null,
+              completedAt: null,
+            },
+          })
+        : // Max retries exceeded - remove from queue
+          await this.prisma.segmentationQueue.deleteMany({ where: claim });
+      if (count === 0) {
+        queueRowSettled = false;
+        const row = await this.prisma.segmentationQueue.findFirst({
           where: { id: item.id },
-          data: {
-            status: 'queued',
-            retryCount: item.retryCount + 1, // INCREMENT RETRY COUNT
-            error: message,
-            startedAt: null,
-            completedAt: null,
-          },
+          select: { id: true },
         });
-      } else {
-        // Max retries exceeded - remove from queue
-        await this.prisma.segmentationQueue.delete({
-          where: { id: item.id },
-        });
+        if (row) {
+          logger.warn(
+            'Queue row no longer carries this attempt; leaving it and its image to the attempt that holds it',
+            'QueueService',
+            { queueId: item.id, imageId: item.imageId, canRetry }
+          );
+          return;
+        }
       }
     } catch (dbError) {
       queueRowSettled = false;
@@ -1570,9 +1713,9 @@ export class QueueService {
       this.activeBatches.set(batch.id, startTime);
     });
 
-    // Process batches concurrently
+    // Process batches concurrently, each under the ML slot it was given
     const batchPromises = batches.map(batch =>
-      this.processSingleBatch(batch.items).catch(error => {
+      this.processSingleBatch(batch.items, batch.slot).catch(error => {
         logger.error(
           'Batch processing failed',
           error instanceof Error ? error : undefined,
@@ -1626,29 +1769,14 @@ export class QueueService {
   }
 
   /**
-   * Process a single batch (extracted from original processBatch method)
+   * Process a single batch. `processBatch` logs it, handles an empty one and
+   * gives the slot back whatever happens.
    */
-  async processSingleBatch(batch: SegmentationQueue[]): Promise<void> {
-    if (batch.length === 0) {
-      return;
-    }
-
-    const firstItem = batch[0];
-    if (!firstItem) {
-      return; // Should never happen due to length check above
-    }
-    const model = firstItem.model;
-    const threshold = firstItem.threshold;
-
-    logger.info('Starting batch processing', 'QueueService', {
-      batchSize: batch.length,
-      model,
-      threshold,
-      itemIds: batch.map(item => item.id),
-    });
-
-    // Call the main processBatch method which contains the full logic
-    return this.processBatch(batch);
+  async processSingleBatch(
+    batch: SegmentationQueue[],
+    slot?: SemaphorePermit
+  ): Promise<void> {
+    return this.processBatch(batch, slot);
   }
 
   /**
@@ -1686,7 +1814,7 @@ export class QueueService {
       ...this.processingStats,
       // Add real-time metrics
       activeStreams: this.activeBatches.size,
-      maxConcurrentStreams: this.maxConcurrentBatches,
+      maxConcurrentStreams: mlInferenceSlots.capacity,
     };
   }
 
@@ -1843,7 +1971,7 @@ export class QueueService {
         },
         parallelStats: {
           activeStreams: 0,
-          maxConcurrentStreams: 4,
+          maxConcurrentStreams: mlInferenceSlots.capacity,
           totalProcessingCapacity: 0,
           currentThroughput: 0,
           averageProcessingTime: 0,

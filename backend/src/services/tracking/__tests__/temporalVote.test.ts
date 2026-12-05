@@ -11,6 +11,7 @@ const {
   imageFindMany,
   segmentationUpdateMany,
   axiosPost,
+  axiosGet,
   getBuffer,
   notifyChanged,
   configMock,
@@ -18,6 +19,8 @@ const {
   imageFindMany: vi.fn(),
   segmentationUpdateMany: vi.fn(),
   axiosPost: vi.fn(),
+  // GET /api/v1/status, read after a timed-out vote (mlInferenceSlots.ts).
+  axiosGet: vi.fn(),
   getBuffer: vi.fn(),
   notifyChanged: vi.fn(),
   configMock: {
@@ -32,7 +35,7 @@ vi.mock('../../../db/prismaClient', () => ({
     segmentation: { updateMany: segmentationUpdateMany },
   },
 }));
-vi.mock('axios', () => ({ default: { post: axiosPost } }));
+vi.mock('axios', () => ({ default: { post: axiosPost, get: axiosGet } }));
 vi.mock('../../../utils/config', () => ({ config: configMock }));
 vi.mock('../../../utils/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -49,6 +52,7 @@ import {
   noteFreshFrame,
   runTemporalVote,
 } from '../temporalVote';
+import { mlInferenceSlots } from '../../mlInferenceSlots';
 
 const WRITTEN = new Date('2026-11-04T20:00:00.000Z');
 
@@ -314,10 +318,70 @@ describe('runTemporalVote', () => {
 
     const summary = await runTemporalVote('vid');
 
-    // at most the two calls already in flight when the first 404 came back
-    expect(axiosPost.mock.calls.length).toBeLessThanOrEqual(2);
+    // one call at a time, so the first 404 is the only call
+    expect(axiosPost).toHaveBeenCalledTimes(1);
     expect(summary?.skipped.route_missing).toBeGreaterThanOrEqual(5);
     expect(segmentationUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('takes the ML inference slot for every call, one call at a time', async () => {
+    // The vote runs on the ML's single inference slot like /segment. Sent
+    // while the slot is busy it would wait inside the ML with its timeout
+    // running, and make the queue's next request wait behind it there.
+    const frames = [0, 1, 2, 3, 4].map(i => frame(i));
+    imageFindMany.mockResolvedValue(frames);
+    noteAll(frames);
+    let inFlight = 0;
+    let peak = 0;
+    axiosPost.mockImplementation(async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      expect(mlInferenceSlots.inUse).toBe(1);
+      await new Promise(r => setImmediate(r));
+      inFlight -= 1;
+      return voted(false);
+    });
+    const queueRequest = await mlInferenceSlots.acquire();
+
+    const pass = runTemporalVote('vid');
+    await vi.waitFor(() => expect(mlInferenceSlots.waiting).toBe(1));
+    expect(axiosPost).not.toHaveBeenCalled();
+
+    queueRequest.release();
+    const summary = await pass;
+
+    expect(axiosPost).toHaveBeenCalledTimes(3);
+    expect(peak).toBe(1);
+    expect(summary?.requested).toBe(3);
+    expect(mlInferenceSlots.inUse).toBe(0);
+  });
+
+  it('keeps the slot after a timed-out vote until the ML is free again', async () => {
+    // The ML computes the vote its client gave up on; the next caller must
+    // not be sent into it meanwhile.
+    const frames = [0, 1, 2].map(i => frame(i));
+    imageFindMany.mockResolvedValue(frames);
+    noteAll(frames);
+    axiosPost.mockRejectedValueOnce(
+      Object.assign(new Error('timeout of 300000ms exceeded'), {
+        code: 'ECONNABORTED',
+      })
+    );
+    let releasedWhenAsked: boolean | undefined;
+    axiosGet.mockImplementationOnce(async () => {
+      releasedWhenAsked = mlInferenceSlots.inUse === 0;
+      return { data: { inference_busy: false } };
+    });
+
+    const summary = await runTemporalVote('vid');
+
+    expect(axiosGet).toHaveBeenCalledWith(
+      'http://ml:8000/api/v1/status',
+      expect.objectContaining({ timeout: 5000 })
+    );
+    expect(releasedWhenAsked).toBe(false);
+    expect(summary?.skipped).toMatchObject({ error: 1 });
+    expect(mlInferenceSlots.inUse).toBe(0);
   });
 
   it('keeps the per-frame curves of a frame whose call fails, and goes on', async () => {

@@ -89,45 +89,139 @@ export const mapWithConcurrency = async <T>(
  *
  * A single `Semaphore` instance shared across all of a job's ML-bound stages
  * makes the limit apply to the WHOLE job rather than per-stage.
+ *
+ * A permit can also be taken ahead of the work (`acquire`, `tryAcquire`) and
+ * handed to `run` later. The segmentation queue needs that: it takes the ML
+ * slot BEFORE it claims a row, so a row it marks 'processing' is one that can
+ * be sent at once (`services/mlInferenceSlots.ts`).
  */
 export class Semaphore {
+  /** The number of permits; a bad value (0, negative, NaN) is floored at 1. */
+  readonly capacity: number;
   private available: number;
-  private readonly queue: Array<() => void> = [];
+  private readonly queue: Array<(permit: SemaphorePermit) => void> = [];
 
   constructor(concurrency: number) {
-    this.available = Math.max(1, Math.floor(concurrency));
+    this.capacity = Number.isFinite(concurrency)
+      ? Math.max(1, Math.floor(concurrency))
+      : 1;
+    this.available = this.capacity;
   }
 
   /** Run `task`, waiting for a free permit first and releasing it afterwards
-   *  (success or failure) — never leaks a permit on a thrown error. */
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.acquire();
+   *  (success or failure) — never leaks a permit on a thrown error.
+   *
+   *  With `permit`, the task runs under that permit instead of a new one
+   *  (taking a second would deadlock a caller that already holds the only
+   *  one), and it is released when the task ends. */
+  async run<T>(task: () => Promise<T>, permit?: SemaphorePermit): Promise<T> {
+    if (permit?.released) {
+      throw new Error('Semaphore.run was handed a permit already released');
+    }
+    const held = permit ?? (await this.acquire());
     try {
       return await task();
     } finally {
-      this.release();
+      held.release();
     }
   }
 
-  private acquire(): Promise<void> {
-    if (this.available > 0) {
-      this.available -= 1;
-      return Promise.resolve();
+  /** A permit now, or null when none is free. Never jumps the queue: when
+   *  callers are waiting, no permit is free. */
+  tryAcquire(): SemaphorePermit | null {
+    if (this.available === 0) {
+      return null;
     }
-    return new Promise<void>(resolve => {
-      this.queue.push(resolve);
+    this.available -= 1;
+    return this.permit();
+  }
+
+  /** Wait for a permit, in FIFO order. With `maxWaitMs`, give up after that
+   *  long with `SemaphoreWaitTimeoutError` and leave the queue. */
+  acquire(options: { maxWaitMs?: number } = {}): Promise<SemaphorePermit> {
+    const free = this.tryAcquire();
+    if (free) {
+      return Promise.resolve(free);
+    }
+    return new Promise<SemaphorePermit>((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined;
+      const grant = (permit: SemaphorePermit): void => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        resolve(permit);
+      };
+      this.queue.push(grant);
+      const { maxWaitMs } = options;
+      if (maxWaitMs !== undefined) {
+        timer = setTimeout(() => {
+          const at = this.queue.indexOf(grant);
+          if (at !== -1) {
+            this.queue.splice(at, 1);
+            reject(new SemaphoreWaitTimeoutError(maxWaitMs));
+          }
+        }, maxWaitMs);
+      }
     });
   }
 
-  private release(): void {
-    const next = this.queue.shift();
-    if (next) {
-      // Hand the permit straight to the next waiter rather than incrementing
-      // `available` — keeps FIFO ordering exact under contention.
-      next();
-    } else {
-      this.available += 1;
-    }
+  /** Permits held right now. */
+  get inUse(): number {
+    return this.capacity - this.available;
+  }
+
+  /** Callers waiting for a permit right now. */
+  get waiting(): number {
+    return this.queue.length;
+  }
+
+  private permit(): SemaphorePermit {
+    let released = false;
+    let markReleased: () => void = () => undefined;
+    const whenReleased = new Promise<void>(resolve => {
+      markReleased = resolve;
+    });
+    return {
+      get released(): boolean {
+        return released;
+      },
+      whenReleased,
+      release: (): void => {
+        if (released) {
+          return;
+        }
+        released = true;
+        markReleased();
+        const next = this.queue.shift();
+        if (next) {
+          // Hand the permit straight to the next waiter rather than
+          // incrementing `available` — keeps FIFO ordering exact under
+          // contention, and leaves no gap in which a newcomer's tryAcquire
+          // could take it first.
+          next(this.permit());
+        } else {
+          this.available += 1;
+        }
+      },
+    };
+  }
+}
+
+/** One permit of a `Semaphore`. */
+export interface SemaphorePermit {
+  /** Give the permit back. Calling it again does nothing. */
+  release(): void;
+  /** True once released; a released permit cannot be handed to `run`. */
+  readonly released: boolean;
+  /** Settles when the permit is released, by whoever holds it. */
+  readonly whenReleased: Promise<void>;
+}
+
+/** `Semaphore.acquire({ maxWaitMs })` found no free permit in time. */
+export class SemaphoreWaitTimeoutError extends Error {
+  constructor(readonly maxWaitMs: number) {
+    super(`No permit became free within ${maxWaitMs} ms`);
+    this.name = 'SemaphoreWaitTimeoutError';
   }
 }
 

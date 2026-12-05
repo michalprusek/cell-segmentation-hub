@@ -53,9 +53,10 @@ describe('SegmentationService — channels to merge', () => {
   let getBuffer: Mock;
   let findContainer: Mock;
 
-  /** The multipart body that was posted, as text. */
+  /** The multipart body that was posted, as text: its bytes, so that a
+   *  retry can send them again (utils/multipartBody.ts). */
   const postedBody = (): string =>
-    (post.mock.calls[0]?.[1] as { getBuffer(): Buffer }).getBuffer().toString();
+    (post.mock.calls[0]?.[1] as Buffer).toString();
   const parts = (name: string): number =>
     postedBody().split(`name="${name}"`).length - 1;
 
