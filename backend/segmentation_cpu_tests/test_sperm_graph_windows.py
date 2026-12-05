@@ -103,6 +103,39 @@ def test_reach_is_exact_at_the_kernels_edge(gap):
     assert ga.merge_cost(a, beyond, cfg, ALL_BLOB) is None  # the early return, at gap + 1
 
 
+@pytest.mark.parametrize('gap', [5, 20])
+def test_merge_cost_reach_off_both_axes_follows_the_ellipse(gap):
+    """B's first pixel is off A's last by (dx, dy), both non-zero, at and just
+    past the kernel's edge on every row it spans: merge_cost must find a cost
+    exactly where a full-frame dilate reaches B.
+
+    This pins the per-axis early return in merge_cost. A Euclidean version
+    (`hypot(gap_x, gap_y) > gap`) reads like a tightening and is wrong: the
+    elliptical kernel's half-width on row dy is round(sqrt(gap^2 - dy^2)), so
+    it reaches (gap, 1) although hypot(gap, 1) > gap, and that merge would be
+    lost. The full-frame graph test cannot see such a change, because its
+    reference runs the same early return.
+    """
+    shape = (80, 200)
+    a = _features(_segment(shape, (10, 30), (40, 30)))
+    cfg = GraphAssemblyConfig(max_merge_gap=float(gap), bbox_prune_gap=float(4 * gap))
+    beyond_the_radius = inside_the_box = 0
+    for dy in range(1, gap):
+        edge = int(round(np.sqrt(gap * gap - dy * dy)))
+        for dx in (edge, edge + 1):
+            b = _features(_segment(shape, (40 + dx, 30 + dy), (70 + dx, 30 + dy)))
+            assert ga._bbox_gaps(a['bbox'], b['bbox']) == (dx, dy)
+            reach = _full_frame_reach(a, b, gap)
+            assert (ga.merge_cost(a, b, cfg, ALL_BLOB) is not None) is reach, (dx, dy)
+            assert (ga.merge_cost(b, a, cfg, ALL_BLOB) is not None) is reach, (dx, dy)
+            beyond_the_radius += reach and np.hypot(dx, dy) > gap
+            inside_the_box += not reach and dx <= gap
+    # The fixture discriminates: some reached pairs are beyond the radius (the
+    # Euclidean early return refuses them), and some pairs within the box on
+    # both axes are out of reach (only the kernel can refuse them).
+    assert beyond_the_radius and inside_the_box, (beyond_the_radius, inside_the_box)
+
+
 def test_reach_on_a_diagonal_follows_the_ellipse_not_the_box():
     """Per-axis gaps both within reach, so only the kernel's shape decides."""
     shape, gap = (120, 120), 20
