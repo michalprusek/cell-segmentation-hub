@@ -387,6 +387,16 @@ class _RouteLoader(_RecordingLoader):
     device = "cpu"
 
 
+class _StaysConnected:
+    """The request `segment_image` watches for its client leaving; this
+    client never does."""
+
+    async def receive(self):
+        import asyncio
+
+        await asyncio.Event().wait()
+
+
 def _segment(loader, data, **form):
     import asyncio
 
@@ -403,7 +413,9 @@ def _segment(loader, data, **form):
     }
     params.update(form)
     return asyncio.run(
-        routes.segment_image(file=_Upload(data), loader=loader, **params)
+        routes.segment_image(
+            request=_StaysConnected(), file=_Upload(data), loader=loader, **params
+        )
     )
 
 

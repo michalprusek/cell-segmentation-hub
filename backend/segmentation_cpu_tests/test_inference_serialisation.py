@@ -284,3 +284,329 @@ def test_frap_releases_the_lock_when_inference_raises():
     assert 'finally:' in tail and '_inference_lock.release()' in tail, (
         'the release is not on a finally, so a raising predict would keep it'
     )
+
+
+# ---------------------------------------------------------------------------
+# A client that leaves takes its queued job with it
+#
+# The slot runs its queue first-in first-out, and nothing used to notice a
+# client that gave up: on 2026-12-04 the backend timed out 54 /segment calls
+# after 300 s, and 53 were computed anyway, a third of the slot's busy time.
+# These run the REAL router under uvicorn's h11 protocol, behind an
+# `@app.middleware("http")` like api/main.py's, and a client that closes its
+# socket like axios does on a timeout: the departure has to travel through the
+# same layers it does in production for the route to see it.
+# ---------------------------------------------------------------------------
+
+import collections
+import http.client
+import io
+import json
+import logging
+import socket
+
+
+class _GatedLoader:
+    """A loader whose predictions start and finish when the test says so.
+
+    Each request is told apart by its image's WIDTH: `started[w]` is set when
+    that frame's prediction begins, and it does not return until `release[w]`
+    is set. `events` records the order of starts and ends.
+    """
+
+    AVAILABLE_MODELS = {'hrnet': {}}
+    device = 'cpu'
+    last_batch_size = 1
+    RAISES = 99  # a frame this wide makes the prediction raise
+
+    def __init__(self):
+        self.started = collections.defaultdict(threading.Event)
+        self.release = collections.defaultdict(threading.Event)
+        self.events = []
+        self.running = 0
+        self.max_running = 0
+        self._guard = threading.Lock()
+
+    def predict(self, image, model, threshold, detect_holes):
+        width = image.size[0]
+        with self._guard:
+            self.running += 1
+            self.max_running = max(self.max_running, self.running)
+        self.events.append(('start', width))
+        self.started[width].set()
+        try:
+            if not self.release[width].wait(30):
+                raise RuntimeError(f'test never released the {width} px frame')
+            if width == self.RAISES:
+                raise RuntimeError('prediction failed')
+        finally:
+            with self._guard:
+                self.running -= 1
+        self.events.append(('end', width))
+        return {'polygons': [], 'polylines': [], 'model_used': model,
+                'threshold_used': threshold}
+
+
+class _Records(logging.Handler):
+    """Collects log records; `wait_for(text)` blocks until one contains it."""
+
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.records = []
+        self._changed = threading.Condition()
+
+    def emit(self, record):
+        with self._changed:
+            self.records.append(record)
+            self._changed.notify_all()
+
+    def wait_for(self, text, timeout=20.0):
+        def found():
+            return next((r.getMessage() for r in self.records if text in r.getMessage()), None)
+        with self._changed:
+            self._changed.wait_for(found, timeout)
+            return found()
+
+
+class _LiveServer:
+    def __init__(self, port, loader, routes_log, access_log):
+        self.port = port
+        self.loader = loader
+        self.routes_log = routes_log
+        self.access_log = access_log
+
+    def post(self, name, width):
+        """Send a /segment request and return the open connection, unread."""
+        buffer = io.BytesIO()
+        from PIL import Image
+        Image.new('RGB', (width, 8), (40, 80, 120)).save(buffer, 'PNG')
+        boundary = 'cpu-test-boundary'
+        body = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="{name}"\r\nContent-Type: image/png\r\n\r\n'
+        ).encode() + buffer.getvalue() + (
+            f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="model"'
+            f'\r\n\r\nhrnet\r\n--{boundary}--\r\n'
+        ).encode()
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        connection.request(
+            'POST', '/api/v1/segment', body=body,
+            headers={'Content-Type': f'multipart/form-data; boundary={boundary}'},
+        )
+        return connection
+
+    def get(self, path):
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        connection.request('GET', path)
+        response = connection.getresponse()
+        body = json.loads(response.read())
+        connection.close()
+        return body
+
+    def access_lines_for(self, client_port):
+        """uvicorn's access line(s) for the connection from `client_port`."""
+        return [r for r in self.access_log.records if r.args and r.args[0].endswith(f':{client_port}')]
+
+    def drain(self):
+        """Wait until everything queued before now has left the slot."""
+        routes._INFERENCE_EXECUTOR.submit(lambda: None).result(timeout=30)
+
+
+@pytest.fixture
+def live_server():
+    import uvicorn
+    from fastapi import FastAPI
+
+    loader = _GatedLoader()
+    app = FastAPI()
+
+    @app.middleware('http')
+    async def passthrough(request, call_next):  # the kind of middleware api/main.py installs
+        return await call_next(request)
+
+    app.include_router(routes.router, prefix='/api/v1')
+    app.state.model_loader = loader
+
+    @app.get('/_pending_watchers')
+    async def pending_watchers():
+        return {'pending': sum(
+            1 for task in asyncio.all_tasks()
+            if not task.done() and task.get_coro().__qualname__ == '_wait_for_disconnect'
+        )}
+
+    routes_logger = logging.getLogger('api.routes')
+    access_logger = logging.getLogger('uvicorn.access')
+    routes_log, access_log = _Records(), _Records()
+    saved_level = routes_logger.level
+    routes_logger.setLevel(logging.INFO)
+    routes_logger.addHandler(routes_log)
+    access_logger.addHandler(access_log)
+
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+    server = uvicorn.Server(uvicorn.Config(
+        app, http='h11', loop='asyncio', lifespan='off', log_config=None,
+        log_level='info', access_log=True,
+    ))
+    thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(0.05)
+    assert server.started, 'uvicorn did not start'
+    try:
+        yield _LiveServer(listener.getsockname()[1], loader, routes_log, access_log)
+    finally:
+        for event in loader.release.values():
+            event.set()
+        server.should_exit = True
+        thread.join(30)
+        listener.close()
+        routes_logger.removeHandler(routes_log)
+        routes_logger.setLevel(saved_level)
+        access_logger.removeHandler(access_log)
+
+
+def test_a_client_that_leaves_while_queued_is_never_computed(live_server):
+    srv = live_server
+    srv.loader.release[12].set()  # if it ever ran, it would not hang the test
+
+    running = srv.post('running.png', 11)
+    assert srv.loader.started[11].wait(20)
+    queued = srv.post('queued.png', 12)
+    # Logged just before the submit, with no await in between: it is queued.
+    assert srv.routes_log.wait_for('Processing image: queued.png')
+    queued_port = queued.sock.getsockname()[1]
+    queued.close()  # what axios does when its timeout fires
+
+    left = srv.routes_log.wait_for('Client left before queued.png')
+    assert left is not None, 'the route never noticed the client leave'
+    assert 'dropped from the queue, never ran' in left
+    assert 'hrnet' in left
+
+    srv.loader.release[11].set()
+    response = running.getresponse()
+    assert response.status == 200
+    assert json.loads(response.read())['success'] is True
+    srv.drain()
+
+    assert ('start', 12) not in srv.loader.events, 'the abandoned job was computed'
+    assert srv.access_lines_for(queued_port) == []
+    # Departure is not a failure: nothing at ERROR for it.
+    assert not [r for r in srv.routes_log.records if r.levelno >= logging.ERROR]
+
+
+def test_a_running_job_whose_client_left_still_completes(live_server):
+    srv = live_server
+    srv.loader.release[14].set()
+
+    left_running = srv.post('left-running.png', 13)
+    assert srv.loader.started[13].wait(20)
+    left_port = left_running.sock.getsockname()[1]
+    left_running.close()
+    left = srv.routes_log.wait_for('Client left before left-running.png')
+    assert left is not None and 'already running, left to finish' in left
+
+    following = srv.post('following.png', 14)
+    following_port = following.sock.getsockname()[1]
+    assert srv.routes_log.wait_for('Processing image: following.png')
+    # The departure does not free the slot: the job is still running.
+    assert ('start', 14) not in srv.loader.events
+
+    srv.loader.release[13].set()
+    response = following.getresponse()
+    assert response.status == 200
+    response.read()
+
+    assert srv.loader.events == [('start', 13), ('end', 13), ('start', 14), ('end', 14)]
+    assert srv.loader.max_running == 1
+    assert srv.access_lines_for(left_port) == []
+    assert [r.args[4] for r in srv.access_lines_for(following_port)] == [200]
+
+
+def test_requests_whose_client_stays_are_answered_as_before(live_server):
+    srv = live_server
+    srv.loader.release[16].set()
+    srv.loader.release[_GatedLoader.RAISES].set()
+
+    stays = srv.post('stays.png', 16)
+    stays_port = stays.sock.getsockname()[1]
+    response = stays.getresponse()
+    assert response.status == 200
+    body = json.loads(response.read())
+    assert set(body) == {
+        'polygons', 'polylines', 'model_used', 'threshold_used',
+        'processing_time', 'inference_time', 'preprocessing_time', 'device',
+        'gpu_enabled', 'batch_size_used', 'success', 'page', 'page_count', 'warning',
+    }
+    assert (body['success'], body['page'], body['page_count'], body['device']) == (True, 0, 1, 'cpu')
+    assert [r.args[4] for r in srv.access_lines_for(stays_port)] == [200]
+
+    # A prediction that raises still reaches the route's own error handling,
+    # through the watch, and is answered 500 as before.
+    fails = srv.post('fails.png', _GatedLoader.RAISES)
+    fails_port = fails.sock.getsockname()[1]
+    response = fails.getresponse()
+    assert response.status == 500
+    assert 'detail' in json.loads(response.read())
+    assert [r.args[4] for r in srv.access_lines_for(fails_port)] == [500]
+    assert [r for r in srv.routes_log.records
+            if r.levelno >= logging.ERROR and 'prediction failed' in r.getMessage()]
+
+    assert not srv.routes_log.wait_for('Client left', timeout=0.1)
+    assert srv.get('/_pending_watchers') == {'pending': 0}
+
+
+class _NeverDisconnects:
+    """A request whose client never leaves: `receive()` never returns."""
+
+    async def receive(self):
+        await asyncio.Event().wait()
+
+
+def test_the_watch_ends_with_the_job():
+    """No watcher outlives its request.
+
+    Here `receive()` never returns, unlike uvicorn's, which answers
+    `http.disconnect` once the response is out and so would end an orphaned
+    watcher by itself; only the explicit cancel can pass this.
+    """
+    async def scenario():
+        job = routes._INFERENCE_EXECUTOR.submit(lambda: {'ok': True})
+        result = await routes._inference_unless_client_left(_NeverDisconnects(), job, 'x.png', 'hrnet')
+        await asyncio.sleep(0)  # let the cancelled watcher unwind
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        return result, pending
+
+    result, pending = asyncio.run(scenario())
+    assert result == {'ok': True}
+    assert pending == []
+
+
+def test_a_cancelled_handler_still_drops_its_queued_job():
+    """What the plain `await` on the job did when its handler was cancelled
+    (a server shutting down): a queued job is dropped, not run for nobody."""
+    gate = threading.Event()
+    ran = []
+
+    async def scenario():
+        busy = routes._INFERENCE_EXECUTOR.submit(gate.wait, 30)
+        queued = routes._INFERENCE_EXECUTOR.submit(ran.append, 'queued')
+        handler = asyncio.ensure_future(
+            routes._inference_unless_client_left(_NeverDisconnects(), queued, 'q.png', 'hrnet')
+        )
+        for _ in range(3):  # let it reach its wait; not a timing assumption
+            await asyncio.sleep(0)
+        handler.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await handler
+        gate.set()
+        await asyncio.wrap_future(busy)
+        return queued.cancelled(), [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    cancelled, pending = asyncio.run(scenario())
+    routes._INFERENCE_EXECUTOR.submit(lambda: None).result(timeout=30)
+    assert cancelled and ran == []
+    assert pending == []

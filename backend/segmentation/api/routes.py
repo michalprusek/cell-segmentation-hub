@@ -1,13 +1,13 @@
 """API routes for segmentation microservice"""
 
 import time
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 import logging
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Response
 import numpy as np
 import torch
 
@@ -101,6 +101,70 @@ _INFERENCE_EXECUTOR = ThreadPoolExecutor(
 )
 
 from fastapi import Request
+
+
+class ClientLeft(Exception):
+    """The client disconnected before its inference finished."""
+
+
+async def _wait_for_disconnect(request: Request) -> None:
+    """Return once the client has closed the connection.
+
+    A route body runs after FastAPI has read the whole request, so the next
+    ASGI message is `http.disconnect`: uvicorn sends it when the socket closes
+    (or once the response is out, and by then nobody waits on this). Under
+    uvicorn's h11 protocol nothing else can arrive here, which is why a
+    version without the loop passes every test too; the loop is for any other
+    server, where a stray `http.request` must not pass for a departure.
+    """
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _inference_unless_client_left(
+    request: Request, job: Future, image_name: Optional[str], model: str
+) -> Any:
+    """The result of `job`, an `_INFERENCE_EXECUTOR` future, unless the client
+    leaves first; then the job is dropped if it has not started, and
+    `ClientLeft` is raised.
+
+    Why: nothing else notices a client that gave up. uvicorn only marks the
+    request disconnected, the single slot runs its queue first-in first-out,
+    and an abandoned job used to keep its place and be computed for nobody.
+    In the 2026-12-04 sperm backlog (14:50-17:45 UTC) 54 requests outlived
+    their client's 300 s timeout; 53 were computed anyway, 3,144 s of the
+    slot's 9,117 s, and 50 of them had not even started when their client
+    left. Each later wave then waited behind work nobody would read.
+
+    A job that has not started is skipped outright (`Future.cancel()`; the
+    executor never calls it). One that is running cannot be stopped and is
+    left to finish; its result is discarded. Either way the client is gone,
+    so nothing can be sent: the 499 below is never written, and uvicorn logs
+    no access line for it, as it never did for an abandoned request.
+    """
+    outcome = asyncio.wrap_future(job)
+    watcher = asyncio.ensure_future(_wait_for_disconnect(request))
+    dropped = False
+    try:
+        await asyncio.wait((outcome, watcher), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # Also reached if this handler is cancelled: the job is then dropped
+        # exactly as the plain `await` on it used to drop it.
+        watcher.cancel()
+        if not outcome.done():
+            dropped = job.cancel()
+            outcome.cancel()
+    if not outcome.cancelled():
+        return outcome.result()
+    watcher.result()  # a failed watch is a server fault, not a departure: raise it
+    logger.info(
+        "Client left before %s (model %s) finished: %s",
+        image_name,
+        model,
+        "dropped from the queue, never ran" if dropped
+        else "already running, left to finish unobserved",
+    )
+    raise ClientLeft()
 
 def get_model_loader(request: Request):
     """Dependency to get the global model loader"""
@@ -354,6 +418,7 @@ def _dispatch_batch_inference(
 
 @router.post("/segment")
 async def segment_image(
+    request: Request,
     file: UploadFile = File(...),
     model: str = Form("hrnet", description="Model to use for segmentation"),
     threshold: float = Form(
@@ -494,9 +559,10 @@ async def segment_image(
         
         # Perform segmentation with timing
         inference_start = time.time()
-        # Off the event loop, and serialised — see `_inference_lock`.
-        result = await asyncio.get_running_loop().run_in_executor(
-            _INFERENCE_EXECUTOR,
+        # Off the event loop, and serialised — see `_inference_lock`. No
+        # `await` between the log line above and this submit, so the log
+        # order is the queue order.
+        job = _INFERENCE_EXECUTOR.submit(
             _dispatch_inference,
             loader,
             model,
@@ -507,6 +573,9 @@ async def segment_image(
             pixel_size_um,
             max_pixels,
         )
+        # A client that gives up while this waits in the queue takes its job
+        # out of the queue with it — see `_inference_unless_client_left`.
+        result = await _inference_unless_client_left(request, job, file.filename, model)
         inference_time = time.time() - inference_start
         
         processing_time = time.time() - start_time
@@ -538,6 +607,10 @@ async def segment_image(
         
     except HTTPException:
         raise
+    except ClientLeft:
+        # Never written: the connection is closed. 499 is nginx's "client
+        # closed request", for anything that reads the status in-process.
+        return Response(status_code=499)
     except (InferenceTimeoutError, TimeoutError) as e:
         # Handle timeout errors with detailed information
         processing_time = time.time() - start_time

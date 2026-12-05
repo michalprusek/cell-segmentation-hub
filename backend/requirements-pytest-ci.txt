@@ -81,6 +81,13 @@ opencv-python-headless
 # without it. It is a test-only dependency here; the ml image already has it.
 python-multipart
 
+# The same file serves `/segment` from a real uvicorn and closes the client's
+# socket, because a client that leaves is only visible through the server: an
+# `http.disconnect` from uvicorn's h11 protocol, through the http middleware
+# api/main.py installs. Pinned to the ml image's version, like fastapi above;
+# no extras, so h11 is the protocol, as it is there (httptools is not installed).
+uvicorn==0.54.0
+
 # `segmentation_cpu_tests/test_mt_temporal_vote.py` runs the microtubule
 # instancer (L+H and its temporal vote) from a committed probability map, so
 # the decoder's identity with the research path is checked in CI and not only
