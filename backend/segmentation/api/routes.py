@@ -97,7 +97,57 @@ CLASSICAL_MAX_PIXELS = 64_000_000
 # The executor frees the loop; `_inference_lock` above is what keeps the work
 # serialised. Both are needed — see that comment for why the lock cannot be
 # replaced by this executor's single slot.
-_INFERENCE_EXECUTOR = ThreadPoolExecutor(
+class _CountingExecutor(ThreadPoolExecutor):
+    """A `ThreadPoolExecutor` that knows how many of its jobs are not done.
+
+    `pending` counts a job from `submit` until it is done: finished, failed or
+    cancelled, including the jobs a shutdown cancels. That is the running job
+    plus the queue. GET /status reports it as `inference_pending`, for the
+    backend's queue to read before it dispatches.
+
+    The count lives here, not in the routes, because `loop.run_in_executor`
+    also goes through `submit`: /batch-segment and the temporal vote are
+    counted without doing anything themselves.
+
+    It drops in the job's FIRST done callback. concurrent.futures runs done
+    callbacks in the order they were added, and the one `asyncio.wrap_future`
+    (or `run_in_executor`) adds to resume the awaiting route comes later. So
+    a route that has its result in hand never sees its own job still counted.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._pending = 0
+        # `+=` on an attribute is a read, an add and a write, and two threads
+        # update it: whoever submits (the event loop, a test) and the
+        # inference thread, whose done callbacks decrement it.
+        self._pending_guard = threading.Lock()
+
+    @property
+    def pending(self) -> int:
+        """Jobs submitted and not yet done: the running one plus the queue."""
+        with self._pending_guard:
+            return self._pending
+
+    def submit(self, fn, /, *args: Any, **kwargs: Any) -> Future:
+        with self._pending_guard:
+            self._pending += 1
+        try:
+            job = super().submit(fn, *args, **kwargs)
+        except BaseException:
+            # Refused (the executor is shut down): it never entered the slot.
+            self._job_done()
+            raise
+        # Called at once if the job is already done; either way exactly once.
+        job.add_done_callback(self._job_done)
+        return job
+
+    def _job_done(self, _job: Optional[Future] = None) -> None:
+        with self._pending_guard:
+            self._pending -= 1
+
+
+_INFERENCE_EXECUTOR = _CountingExecutor(
     max_workers=1, thread_name_prefix="inference"
 )
 
@@ -288,13 +338,23 @@ async def get_status(loader = Depends(get_model_loader)):
         is_processing = hasattr(loader, 'is_processing') and loader.is_processing
         current_model = getattr(loader, 'current_model', None)
         queue_length = getattr(loader, 'queue_length', 0)
-        
+        # The inference slot, for the backend's queue to read before it
+        # dispatches. `inference_pending` is every job in `_INFERENCE_EXECUTOR`
+        # (running + queued, from any route); `inference_busy` is also true
+        # while anyone holds `_inference_lock`, which `/frap/targets` takes
+        # without the executor. Two reads, no I/O: this stays cheap enough to
+        # poll, on the event loop, while a frame runs.
+        inference_pending = _INFERENCE_EXECUTOR.pending
+        inference_busy = inference_pending > 0 or _inference_lock.locked()
+
         return {
             "status": "processing" if is_processing else "idle",
             "is_processing": is_processing,
             "current_model": current_model,
             "queue_length": queue_length,
             "available": not is_processing,
+            "inference_busy": inference_busy,
+            "inference_pending": inference_pending,
             "timestamp": datetime.now().isoformat()
         }
         
