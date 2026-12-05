@@ -254,7 +254,7 @@ export const uploadFeedbackAttachment = feedbackUpload.single('attachment');
 // uploading; handleEssaysUploadError answers it with a code.
 const ESSAYS_UPLOAD_MAX_BYTES = 100 * 1024 * 1024 * 1024;
 
-const ESSAYS_UPLOAD_TMP_DIR =
+export const ESSAYS_UPLOAD_TMP_DIR =
   process.env.ESSAYS_TMP_DIR ??
   path.join(process.env.UPLOAD_DIR || os.tmpdir(), 'essays', '_staging');
 

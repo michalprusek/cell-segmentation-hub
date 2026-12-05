@@ -325,6 +325,7 @@ const PROBES = [
 const OVERRIDES = {
   video: 'VIDEO_UPLOAD_TMP_DIR',
   feedback: 'FEEDBACK_TMP_DIR',
+  essays: 'ESSAYS_TMP_DIR',
 } as const;
 type Kind = keyof typeof OVERRIDES;
 
@@ -347,6 +348,7 @@ async function codeDefaults(): Promise<Record<Kind, string>> {
     return {
       video: rel(VIDEO_UPLOAD_TMP_DIR, 'video'),
       feedback: rel(upload.FEEDBACK_ATTACHMENT_TMP_DIR, 'feedback'),
+      essays: rel(upload.ESSAYS_UPLOAD_TMP_DIR, 'essays'),
     };
   } finally {
     for (const [k, v] of Object.entries(saved)) {
@@ -410,7 +412,7 @@ describe('upload staging dirs are never served by nginx', () => {
     expect(exposures(frame).length).toBeGreaterThan(0);
   });
 
-  it.each(['video', 'feedback'] as Kind[])('%s staging is refused', (kind) => {
+  it.each(['video', 'feedback', 'essays'] as Kind[])('%s staging is refused', (kind) => {
     for (const dir of stagingDirs(kind)) {
       expect(exposures(dir), dir).toEqual([]);
     }

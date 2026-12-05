@@ -226,10 +226,12 @@ persisting one is a rename. Staged in the container's `/tmp` (the default until
 2026-12-05), every upload was copied in full across disks (EXDEV). The storage
 GC sweeps files left there for over a day. The dir is inside the tree nginx
 serves as `/uploads/`, so `nginx.production.conf` refuses
-`/uploads/videos/_staging/` with a `^~` location, as it does `/uploads/feedback/`;
-it cannot move to a sibling of `blue` instead, because that would be a second
-bind mount in the backend container and a rename across two mounts is EXDEV
-even on one filesystem. `config/__tests__/uploadStagingNotServed.test.ts`
+`/uploads/videos/_staging/` with a `^~` location, as it does
+`/uploads/essays/_staging/` (the Automated Essays upload) and all of
+`/uploads/feedback/`; `^~` because a plain prefix loses to any matching regex
+location. A staging dir cannot move to a sibling of `blue` instead, because that
+would be a second bind mount in the backend container and a rename across two
+mounts is EXDEV even on one filesystem. `config/__tests__/uploadStagingNotServed.test.ts`
 checks every staging dir against the real compose and nginx files.
 
 ---
