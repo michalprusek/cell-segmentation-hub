@@ -201,6 +201,31 @@ measurement.
 A multi-position ND2 fans out into one container per position, each with its own
 self-contained single-position OME-TIFF; the uploaded `.nd2` is then deleted.
 
+**Memory.** `extract_nd2.py` reads the file one timepoint at a time
+(`Nd2Frames`, over `ND2File.read_frame`) — for the PNGs and again for each
+position's `original.tif`, which tifffile writes from a page generator — so its
+peak does not grow with the frame count or the number of positions. Until
+2026-12-05 it did: dask does not import in the backend image (an Alpine build
+dependency half-deletes the `packaging` it needs), so every ND2 fell back to
+`f.asarray()`, the whole file in memory. Measured on the backend image with
+2 positions x 3 x 2048x2048 frames and registration on: the old extractor's
+peak RSS was 2.0 GB at 20 frames per position and 3.9 GB at 40 (it would have
+filled the 12 GiB cgroup at about 125 frames per position); the new one's is 530 MB at 20 frames and
+536 MB at 200, with byte-identical output.
+
+Every Python helper is spawned with `NUMPY_MADVISE_HUGEPAGE=0`
+(`services/video/pythonHelperEnv.ts`, which carries the measurements): numpy's
+transparent-huge-page request turns each large allocation into synchronous
+memory compaction on a fragmented host, which is what stalled the host on
+2026-12-04 (36 s per frame instead of 0.6 s). It costs about 0.2 s per
+timepoint when huge pages are free.
+
+Video uploads are staged in `<UPLOAD_DIR>/videos/_staging`
+(`config/videoUploadTmpDir.ts`), on the same volume as their destination, so
+persisting one is a rename. Staged in the container's `/tmp` (the default until
+2026-12-05), every upload was copied in full across disks (EXDEV). The storage
+GC sweeps files left there for over a day.
+
 ---
 
 ## Export

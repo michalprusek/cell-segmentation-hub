@@ -49,6 +49,13 @@ services:
       - HOST=0.0.0.0
       - PORT=3001
       - UPLOAD_DIR=/app/uploads
+      # Video uploads stream here, on the uploads volume, so moving one into its
+      # project is a rename. The container's /tmp (the old default) is on the
+      # root disk, so every upload was copied in full across disks (EXDEV).
+      # Same value as the code default (config/videoUploadTmpDir.ts); set here
+      # because ~/.claude/spheroseg-prod-activity.sh reads this variable to
+      # find uploads still streaming in.
+      - VIDEO_UPLOAD_TMP_DIR=/app/uploads/videos/_staging
       - ENABLE_TRACING=false
       # V8 old-space ceiling. NOT the same limit as `deploy.resources.limits.
       # memory` below: the cgroup bounds RSS (native buffers, Cairo canvases,
@@ -108,10 +115,13 @@ services:
           # service's 12G because a decode's working set scales with the user's
           # file, not with anything we control.
           #
-          # This is HEADROOM, not the fix. The extractor is supposed to stream
-          # frames rather than hold a stack, and a limit is not a substitute for
-          # that — it only decides how large a file has to be before the same
-          # failure returns.
+          # This is HEADROOM, not the fix. Until 2026-12-05 the extractor did
+          # hold the whole file (dask could not import in this image, and the
+          # fallback was f.asarray()): 2.0 GB at 20 frames per position, 3.9 GB
+          # at 40, ~12 GiB at ~125. It now reads one timepoint at a time — 530
+          # MB at 20 frames, 536 MB at 200 (3 x 2048x2048, registration on).
+          # The rest of the 12G is page cache from writing the frames, which
+          # the kernel reclaims; see docs/architecture/backend.md.
           memory: 12G
           cpus: '2.0'
         reservations:
