@@ -204,14 +204,23 @@ self-contained single-position OME-TIFF; the uploaded `.nd2` is then deleted.
 **Memory.** `extract_nd2.py` reads the file one timepoint at a time
 (`Nd2Frames`, over `ND2File.read_frame`) — for the PNGs and again for each
 position's `original.tif`, which tifffile writes from a page generator — so its
-peak does not grow with the frame count or the number of positions. Until
-2026-12-05 it did: dask does not import in the backend image (an Alpine build
-dependency half-deletes the `packaging` it needs), so every ND2 fell back to
-`f.asarray()`, the whole file in memory. Measured on the backend image with
-2 positions x 3 x 2048x2048 frames and registration on: the old extractor's
-peak RSS was 2.0 GB at 20 frames per position and 3.9 GB at 40 (it would have
-filled the 12 GiB cgroup at about 125 frames per position); the new one's is 530 MB at 20 frames and
-536 MB at 200, with byte-identical output.
+ANONYMOUS memory does not grow with the frame count or the number of positions.
+Until 2026-12-05 it did: dask does not import in the backend image (an Alpine
+build dependency half-deletes the `packaging` it needs), so every ND2 fell back
+to `f.asarray()`, the whole file in memory. Measured on real ND2 files in the
+backend image: an 837 MB acquisition (T19 x P7 x C3, 1024x1024) took 1.84 GiB
+of anonymous memory and 109 s with the old extractor, and 97-148 MiB and
+31-45 s with the new one (registration off and on), with byte-identical output;
+a 7 GB one (T174 x P4 x C3, 1300x1300) took 127 MiB.
+
+**RSS is not flat.** nd2 memory-maps the file, so the pages of every frame read
+stay resident: the 7 GB file ended at 6.88 GiB RSS, 6.75 GiB of it the mapping.
+They are clean page cache, which the kernel reclaims under pressure instead of
+killing anything, but they are charged to the backend's memory cgroup (as is the
+page cache from writing the frames), so `docker stats` and `memory.current`
+grow with the file. The figures this section first gave, 530 MB at 20 frames
+and 536 MB at 200, came from a fake reader with no mmap; the flat-memory test in
+`tests/test_extract_nd2_streaming.py` measures traced Python allocations, not RSS.
 
 Every Python helper is spawned with `NUMPY_MADVISE_HUGEPAGE=0`
 (`services/video/pythonHelperEnv.ts`, which carries the measurements): numpy's

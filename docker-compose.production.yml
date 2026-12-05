@@ -119,11 +119,15 @@ services:
           #
           # This is HEADROOM, not the fix. Until 2026-12-05 the extractor did
           # hold the whole file (dask could not import in this image, and the
-          # fallback was f.asarray()): 2.0 GB at 20 frames per position, 3.9 GB
-          # at 40, ~12 GiB at ~125. It now reads one timepoint at a time — 530
-          # MB at 20 frames, 536 MB at 200 (3 x 2048x2048, registration on).
-          # The rest of the 12G is page cache from writing the frames, which
-          # the kernel reclaims; see docs/architecture/backend.md.
+          # fallback was f.asarray()). It now reads one timepoint at a time, so
+          # its ANONYMOUS memory is flat: on a real 837 MB ND2 (T19 x P7 x C3,
+          # 1024x1024) 1.84 GiB and 109 s before, 97-148 MiB and 31-45 s after
+          # (registration off/on); 127 MiB on a real 7 GB file. Its RSS still
+          # grows with the file, because nd2 mmaps it: 6.88 GiB on that 7 GB
+          # file, 6.75 GiB of it the mapping. Those pages are clean page cache
+          # the kernel can reclaim, but they ARE charged to this cgroup, as is
+          # the page cache from writing the frames; see
+          # docs/architecture/backend.md.
           memory: 12G
           cpus: '2.0'
         reservations:

@@ -25,9 +25,12 @@ Stdout protocol: ``PROGRESS <0..1> <done> <total>`` lines during the loop, then
 a single result-JSON object on its own line.
 
 Memory: both modes read the file ONE TIMEPOINT AT A TIME through
-:class:`Nd2Frames` (``ND2File.read_frame``), so peak memory does not grow with
-the number of frames or positions. See :class:`Nd2Frames` for why this does
-not go through dask.
+:class:`Nd2Frames` (``ND2File.read_frame``), so peak ANONYMOUS memory does not
+grow with the number of frames or positions. RSS does: nd2 mmaps the file, and
+the pages of every frame read stay resident as clean, reclaimable page cache
+that is still charged to the backend's cgroup (6.88 GiB RSS, 127 MiB of it
+anonymous, on a real 7 GB ND2; docs/architecture/backend.md). See
+:class:`Nd2Frames` for why this does not go through dask.
 """
 from __future__ import annotations
 
@@ -308,8 +311,9 @@ class Nd2Frames:
     ``frames[t]`` reads from the file ONLY the raw frames timepoint ``t`` needs
     (one, or one per Z plane) and returns that timepoint's ``(C, Y, X)`` array;
     nothing else is ever held. ``_write_frames`` and ``_save_position_tiff``
-    consume it one timepoint at a time, so peak memory is a few frames whatever
-    the length of the video or the number of positions.
+    consume it one timepoint at a time, so peak anonymous memory is a few frames
+    whatever the length of the video or the number of positions (RSS also holds
+    the pages nd2 has mmapped, which grow with the file; see the module doc).
 
     WHY NOT DASK (``f.to_dask()``) OR ``f.asarray()``
     ------------------------------------------------
