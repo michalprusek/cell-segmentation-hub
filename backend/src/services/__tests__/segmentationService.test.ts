@@ -60,10 +60,15 @@ vi.mock('../tracking/trackerService', () => ({
 
 // Single hoisted axios client for the HTTP-touching paths (requestSegmentation,
 // requestBatchSegmentation, batchProcess, checkServiceHealth).
-const { mockHttpClientPost, mockHttpClientGet } = vi.hoisted(() => ({
-  mockHttpClientPost: vi.fn(),
-  mockHttpClientGet: vi.fn(),
-}));
+const { mockHttpClientPost, mockHttpClientGet, mockMlStatusGet } = vi.hoisted(
+  () => ({
+    mockHttpClientPost: vi.fn(),
+    mockHttpClientGet: vi.fn(),
+    // GET /api/v1/status, which a client timeout polls before it gives the
+    // ML slot back (mlInferenceSlots.ts `drainAbandonedInference`).
+    mockMlStatusGet: vi.fn(),
+  })
+);
 
 const mockHttpClient = {
   get: mockHttpClientGet,
@@ -75,7 +80,7 @@ const mockHttpClient = {
 };
 
 vi.mock('axios', () => ({
-  default: { create: vi.fn(() => mockHttpClient) },
+  default: { create: vi.fn(() => mockHttpClient), get: mockMlStatusGet },
 }));
 
 import {
@@ -1623,6 +1628,9 @@ describe('SegmentationService — getProjectSegmentationStats', () => {
 describe('SegmentationService — requestSegmentation HTTP error branches', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The ML is free when a timed-out request asks.
+    mockMlStatusGet.mockReset();
+    mockMlStatusGet.mockResolvedValue({ data: { inference_busy: false } });
   });
 
   const axiosErr = (extra: Record<string, unknown>) =>
@@ -1677,7 +1685,7 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
     ).rejects.toThrow('ML service unavailable');
   });
 
-  it('throws "ML service not responding" on ETIMEDOUT', async () => {
+  it('throws "ML service not responding" on ETIMEDOUT, once the ML is free', async () => {
     const { svc, imageService, prisma } = makeService();
     imageService.getImageById.mockResolvedValueOnce(makeImage());
     prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
@@ -1692,6 +1700,10 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
         userId: 'user-1',
       })
     ).rejects.toThrow('ML service not responding');
+    expect(mockMlStatusGet).toHaveBeenCalledTimes(1);
+    expect(mockMlStatusGet.mock.calls[0]?.[0]).toBe(
+      'http://localhost:8000/api/v1/status'
+    );
   });
 
   // The ML judged the REQUEST: the same image gets the same answer every

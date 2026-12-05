@@ -39,7 +39,12 @@ import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
 import { mapWithConcurrency, type SemaphorePermit } from '../utils/concurrency';
-import { mlInferenceSlots } from './mlInferenceSlots';
+import {
+  ML_PROBE_HTTP_AGENT,
+  ML_PROBE_HTTPS_AGENT,
+  ML_PROBE_TIMEOUT_MS,
+  runMlInference,
+} from './mlInferenceSlots';
 import { inContainerOrder } from './containerOrder';
 import {
   findStaticChannel,
@@ -1126,7 +1131,8 @@ const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
 export interface MlCallOptions {
   /** A slot of `mlInferenceSlots` the caller already holds: the queue takes
    *  it before it claims a row. The call runs under it, and releases it once
-   *  the ML service has answered. Without it the call waits for a slot. */
+   *  the ML service has answered, or after a client timeout once the ML is
+   *  free again (`runMlInference`). Without it the call waits for a slot. */
   slot?: SemaphorePermit;
 }
 
@@ -1165,16 +1171,6 @@ const ML_HTTPS_AGENT = new HttpsAgent(mlAgentOptions);
  */
 const multipartBody = (form: FormData): Buffer => form.getBuffer();
 
-/**
- * The liveness probe (`checkServiceHealth`) gets connections of its own and a
- * short timeout. On 2026-12-04 it shared the 4-socket inference pool and 144 of
- * 167 probes waited more than 5 s for a socket, the longest about 523 s, behind
- * segmentation requests: the probe measured the queue, not the service.
- */
-const ML_PROBE_HTTP_AGENT = new HttpAgent({ keepAlive: false });
-const ML_PROBE_HTTPS_AGENT = new HttpsAgent({ keepAlive: false });
-const ML_PROBE_TIMEOUT_MS = 5000;
-
 export class SegmentationService {
   private httpClient: AxiosInstance;
   private probeClient: AxiosInstance;
@@ -1203,6 +1199,8 @@ export class SegmentationService {
       httpsAgent: ML_HTTPS_AGENT,
     });
 
+    // The liveness probe: connections of its own, a short timeout
+    // (mlInferenceSlots.ts ML_PROBE_*).
     this.probeClient = axios.create({
       baseURL: this.pythonServiceUrl,
       timeout: ML_PROBE_TIMEOUT_MS,
@@ -1553,7 +1551,8 @@ export class SegmentationService {
       // `post()` is CALLED inside the slot: axios arms the timeout only then
       // (see mlInferenceSlots.ts), so waiting for the slot costs no budget.
       // The body is BYTES, not the form-data stream: see `multipartBody`.
-      const response = await mlInferenceSlots.run(
+      const timeoutMs = segmentationTimeoutMs(image.width, image.height);
+      const response = await runMlInference(
         () =>
           this.httpClient.post('/api/v1/segment', multipartBody(formData), {
             headers: {
@@ -1564,9 +1563,9 @@ export class SegmentationService {
             },
             maxBodyLength: Infinity,
             maxContentLength: Infinity,
-            timeout: segmentationTimeoutMs(image.width, image.height),
+            timeout: timeoutMs,
           }),
-        options.slot
+        { slot: options.slot, timeoutMs }
       );
 
       // Validate response data exists before assignment
@@ -2104,17 +2103,22 @@ export class SegmentationService {
 
       // Send request to ML service batch endpoint, inside the inference slot
       // like every request that occupies it (mlInferenceSlots.ts).
-      const response = await mlInferenceSlots.run(
+      const timeoutMs = 300000; // 5 minute timeout for batch processing
+      const response = await runMlInference(
         () =>
-          this.httpClient.post('/api/v1/batch-segment', multipartBody(formData), {
-            headers: {
-              ...formData.getHeaders(),
-            },
-            timeout: 300000, // 5 minute timeout for batch processing
-            maxBodyLength: 100 * 1024 * 1024, // 100MB
-            maxContentLength: 100 * 1024 * 1024,
-          }),
-        options.slot
+          this.httpClient.post(
+            '/api/v1/batch-segment',
+            multipartBody(formData),
+            {
+              headers: {
+                ...formData.getHeaders(),
+              },
+              timeout: timeoutMs,
+              maxBodyLength: 100 * 1024 * 1024, // 100MB
+              maxContentLength: 100 * 1024 * 1024,
+            }
+          ),
+        { slot: options.slot, timeoutMs }
       );
 
       if (!response.data || !response.data.results) {

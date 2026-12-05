@@ -49,7 +49,7 @@ import { resolveChannelPath } from '../../utils/channelPath';
 import { safeMlFilename } from '../../utils/mlFilename';
 import { mapWithConcurrency } from '../../utils/concurrency';
 import { segmentationTimeoutMs } from '../../constants/imageLimits';
-import { mlInferenceSlots } from '../mlInferenceSlots';
+import { runMlInference } from '../mlInferenceSlots';
 import { toStoredPolygon } from '../../utils/storedPolygon';
 import { previewService } from '../previews/previewService';
 import type { SegmentationPolygon } from '../segmentationService';
@@ -263,17 +263,20 @@ export async function runTemporalVote(
         }
         summary.requested++;
         // `post()` is called inside the slot, so its timeout starts there.
-        const res = await mlInferenceSlots.run(() =>
-          axios.post(
-            `${config.SEGMENTATION_SERVICE_URL}/api/v1/microtubule/temporal-vote`,
-            form,
-            {
-              headers: form.getHeaders(),
-              maxBodyLength: Infinity,
-              maxContentLength: Infinity,
-              timeout: segmentationTimeoutMs(f.width, f.height),
-            }
-          )
+        const timeoutMs = segmentationTimeoutMs(f.width, f.height);
+        const res = await runMlInference(
+          () =>
+            axios.post(
+              `${config.SEGMENTATION_SERVICE_URL}/api/v1/microtubule/temporal-vote`,
+              form,
+              {
+                headers: form.getHeaders(),
+                maxBodyLength: Infinity,
+                maxContentLength: Infinity,
+                timeout: timeoutMs,
+              }
+            ),
+          { timeoutMs }
         );
         consecutiveErrors = 0;
         const out = res.data ?? {};

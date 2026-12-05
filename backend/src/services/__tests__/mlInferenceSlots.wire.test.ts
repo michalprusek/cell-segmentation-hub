@@ -1,19 +1,22 @@
 /**
  * The ML slot against a real socket.
  *
- * The server below behaves like the ML service where it matters: it computes
- * one request at a time, in arrival order, and it finishes a request whose
- * client has left (uvicorn on h11 never cancels one). Three different callers
- * — two `SegmentationService` instances (the queue worker's and the editor's)
- * and the public API client — send at once, each with a timeout shorter than
- * two requests' work.
+ * The server below behaves like the ML service where it matters: it holds
+ * every request it was sent until it has computed it, and it computes a
+ * request whose client has left (uvicorn on h11 never cancels one). Here
+ * "computed" is the test's word: each request waits at the server until the
+ * test answers it, so nothing below depends on how long anything takes.
  *
- * With the slot, the server never holds more than one request and every
- * request gets its whole timeout for its own work. Without it (the 2026-12-04
- * dispatch), the second and third requests time out while waiting in the
- * server, which then computes them anyway.
+ * Three different callers — two `SegmentationService` instances (the queue
+ * worker's and the editor's) and the public API client — must reach the
+ * server one at a time, in the order they asked. Without the slot (the
+ * 2026-12-04 dispatch) the second and third arrive while the first is still
+ * held, and wait inside the ML with their timers running.
  *
- * The second part sends a queue item through the real `QueueService` and
+ * A request whose client timed out keeps the slot until the ML reports that
+ * it has finished the abandoned work (GET /api/v1/status `inference_busy`).
+ *
+ * The last part sends a queue item through the real `QueueService` and
  * `SegmentationService` to the same server answering the way the ML does for
  * a file it cannot decode, and for a crash: the first must fail at once with
  * the ML's words, the second must be retried.
@@ -21,16 +24,15 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
 
-const WORK_MS = 1500;
-// Longer than one request's work, shorter than two: a request that waited at
-// the server for another one times out, one that waited here does not.
-const TIMEOUT_MS = 2250;
+// A request is answered by the test, not by a clock; the timeout only has to
+// be one that nothing reaches, except where a test shortens it on purpose.
+const NEVER_MS = 60_000;
 
 // src/test/setup.ts mocks axios for every file; this one needs the real
 // client, follow-redirects and its timer.
 vi.unmock('axios');
 
-const h = vi.hoisted(() => ({ url: '' }));
+const h = vi.hoisted(() => ({ url: '', timeoutMs: 60_000 }));
 
 vi.mock('../../utils/config', () => ({
   config: {
@@ -63,7 +65,7 @@ vi.mock('../staticChannelProjectionService', () => ({
 }));
 vi.mock('../../constants/imageLimits', async importOriginal => ({
   ...(await importOriginal<typeof import('../../constants/imageLimits')>()),
-  segmentationTimeoutMs: () => TIMEOUT_MS,
+  segmentationTimeoutMs: () => h.timeoutMs,
 }));
 
 import { SegmentationService } from '../segmentationService';
@@ -93,35 +95,77 @@ const mlAnswer = {
 /** What the fake ML answers next: status and JSON body. */
 const answer = { status: 200, body: mlAnswer as unknown };
 
-/** One slot, FIFO, and abandoned requests are still computed. */
-function startFakeMl(): Promise<{
+type FakeMl = {
   server: http.Server;
-  stats: { arrived: number; computed: number; peakHeld: number };
-}> {
-  const stats = { arrived: 0, computed: 0, peakHeld: 0 };
-  let held = 0;
-  let slot: Promise<void> = Promise.resolve();
+  /** File names of the requests, in the order they reached the server. */
+  arrived: string[];
+  /** Requests whose client closed the connection before the answer. */
+  abandoned: string[];
+  /** Requests at the server not computed yet, now and at most. */
+  held: number;
+  peakHeld: number;
+  /** `false`: answer at once. `true`: hold every request for `computeNext`. */
+  hold: boolean;
+  /** Compute the oldest held request (answering it if its client is there). */
+  computeNext: () => void;
+  /** What GET /api/v1/status reports as `inference_busy`, and its reads. */
+  busy: boolean;
+  statusReads: number;
+};
+
+function startFakeMl(): Promise<FakeMl> {
+  const pending: Array<() => void> = [];
+  const ml = {
+    arrived: [] as string[],
+    abandoned: [] as string[],
+    held: 0,
+    peakHeld: 0,
+    hold: false,
+    busy: false,
+    statusReads: 0,
+    computeNext: () => pending.shift()?.(),
+  } as Omit<FakeMl, 'server'>;
   const server = http.createServer((req, res) => {
-    req.resume();
+    if (req.url === '/api/v1/status') {
+      ml.statusReads += 1;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ inference_busy: ml.busy }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
-      stats.arrived += 1;
-      held += 1;
-      stats.peakHeld = Math.max(stats.peakHeld, held);
-      slot = slot
-        .then(() => new Promise<void>(r => setTimeout(r, WORK_MS)))
-        .then(() => {
-          held -= 1;
-          stats.computed += 1;
-          if (!res.destroyed) {
-            res.statusCode = answer.status;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify(answer.body));
-          }
-        });
+      const name =
+        /filename="([^"]+)"/.exec(
+          Buffer.concat(chunks).toString('latin1')
+        )?.[1] ?? '?';
+      ml.arrived.push(name);
+      ml.held += 1;
+      ml.peakHeld = Math.max(ml.peakHeld, ml.held);
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          ml.abandoned.push(name);
+        }
+      });
+      const compute = () => {
+        ml.held -= 1;
+        if (!res.destroyed) {
+          res.statusCode = answer.status;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify(answer.body));
+        }
+      };
+      if (ml.hold) {
+        pending.push(compute);
+      } else {
+        compute();
+      }
     });
   });
   return new Promise(resolve =>
-    server.listen(0, '127.0.0.1', () => resolve({ server, stats }))
+    server.listen(0, '127.0.0.1', () =>
+      resolve(Object.assign(ml, { server }) as FakeMl)
+    )
   );
 }
 
@@ -169,56 +213,115 @@ function makeService(): SegmentationService {
 }
 
 describe('ML slot, end to end over a socket', () => {
-  let server: http.Server;
-  let stats: { arrived: number; computed: number; peakHeld: number };
+  let ml: FakeMl;
 
   beforeAll(async () => {
-    ({ server, stats } = await startFakeMl());
-    h.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    ml = await startFakeMl();
+    h.url = `http://127.0.0.1:${(ml.server.address() as AddressInfo).port}`;
   });
 
   afterAll(async () => {
-    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => ml.server.close(resolve));
   });
 
   afterEach(() => {
     answer.status = 200;
     answer.body = mlAnswer;
+    ml.hold = false;
+    ml.busy = false;
+    h.timeoutMs = NEVER_MS;
+    expect(mlInferenceSlots.inUse).toBe(0);
   });
 
-  it('serialises three callers so that none times out waiting in the ML', async () => {
+  it('lets three callers reach the ML one at a time, in the order they asked', async () => {
+    ml.hold = true;
+    ml.arrived.length = 0;
+    ml.peakHeld = 0;
     const queueWorker = makeService();
     const editor = makeService();
 
-    const outcomes = await Promise.allSettled([
+    // Each caller starts once the one before it is at the ML or in line, so
+    // the order they asked in is known.
+    const calls: Array<Promise<unknown>> = [];
+    calls.push(
       queueWorker.requestSegmentation({
         imageId: 'img-1',
         model: 'hrnet',
         userId: 'user-1',
-      }),
+      })
+    );
+    await vi.waitFor(() => expect(ml.arrived).toEqual(['img-1.png']));
+    calls.push(
       editor.requestSegmentation({
         imageId: 'img-2',
         model: 'hrnet',
         userId: 'user-1',
-      }),
+      })
+    );
+    await vi.waitFor(() => expect(mlInferenceSlots.waiting).toBe(1));
+    calls.push(
       segmentWithMl({
         image: Buffer.from('image bytes'),
         filename: 'upload.png',
         model: 'hrnet',
         page: 0,
         maxPixels: 10_000,
-        timeoutMs: TIMEOUT_MS,
-      }),
-    ]);
+        timeoutMs: NEVER_MS,
+      })
+    );
+    await vi.waitFor(() => expect(mlInferenceSlots.waiting).toBe(2));
+    expect(ml.arrived).toEqual(['img-1.png']);
 
+    ml.computeNext();
+    await vi.waitFor(() =>
+      expect(ml.arrived).toEqual(['img-1.png', 'img-2.png'])
+    );
+    ml.computeNext();
+    await vi.waitFor(() =>
+      expect(ml.arrived).toEqual(['img-1.png', 'img-2.png', 'upload.png'])
+    );
+    ml.computeNext();
+
+    const outcomes = await Promise.allSettled(calls);
     // The reasons, not just 'rejected', so a failure says what happened.
     expect(
       outcomes.map(o => (o.status === 'rejected' ? String(o.reason) : o.status))
     ).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
-    expect(stats.arrived).toBe(3);
-    expect(stats.peakHeld).toBe(1);
-    expect(mlInferenceSlots.inUse).toBe(0);
+    expect(ml.peakHeld).toBe(1);
   });
+
+  it("keeps the queue's slot after a client timeout until the ML has finished the abandoned request", async () => {
+    ml.hold = true;
+    ml.busy = true;
+    // The drain's ceiling is this same timeout, and it bounds the drain's
+    // sleep: long enough that only a wrong drain releases the slot between
+    // its first status read and the checks below.
+    h.timeoutMs = 1500;
+    const slot = await mlInferenceSlots.acquire(); // as the queue worker does
+    let settled = false;
+    const call = makeService()
+      .requestSegmentation(
+        { imageId: 'img-9', model: 'hrnet', userId: 'user-1' },
+        { slot }
+      )
+      .finally(() => {
+        settled = true;
+      });
+    const outcome = call.catch((e: unknown) => String(e));
+
+    // The client gave up; the ML still computes the request.
+    await vi.waitFor(() => expect(ml.abandoned).toContain('img-9.png'), {
+      timeout: 5000,
+    });
+    await vi.waitFor(() => expect(settled || ml.statusReads > 0).toBe(true));
+    expect(settled).toBe(false);
+    expect(slot.released).toBe(false);
+
+    ml.computeNext();
+    ml.busy = false;
+    expect(await outcome).toMatch(/timeout of 1500ms exceeded/);
+    expect(slot.released).toBe(true);
+  }, 15_000);
 
   describe('a queue item the ML refuses', () => {
     const run = async (retryCount = 0) => {
@@ -275,11 +378,11 @@ describe('ML slot, end to end over a socket', () => {
       const detail = 'The file could not be decoded as an image: OSError';
       answer.status = 400;
       answer.body = { detail };
-      const before = stats.arrived;
+      const before = ml.arrived.length;
 
       const { prisma, imageService, ws } = await run();
 
-      expect(stats.arrived - before).toBe(1);
+      expect(ml.arrived.length - before).toBe(1);
       expect(prisma.segmentationQueue.update).not.toHaveBeenCalled(); // no retry
       expect(prisma.segmentationQueue.delete).toHaveBeenCalledWith({
         where: { id: 'qe-1' },

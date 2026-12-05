@@ -5,7 +5,15 @@ vi.mock('../../../utils/config', () => ({
 }));
 
 const post = vi.fn();
-vi.mock('axios', () => ({ default: { post: (...a: unknown[]) => post(...a) } }));
+// GET /api/v1/status: a timeout keeps the slot until the ML is free
+// (mlInferenceSlots.ts `drainAbandonedInference`).
+const status = vi.fn();
+vi.mock('axios', () => ({
+  default: {
+    post: (...a: unknown[]) => post(...a),
+    get: (...a: unknown[]) => status(...a),
+  },
+}));
 
 import {
   ML_QUEUE_LIMIT,
@@ -34,6 +42,8 @@ const bodyOf = (call: unknown[]): string =>
 
 beforeEach(() => {
   post.mockReset();
+  status.mockReset();
+  status.mockResolvedValue({ data: { inference_busy: false } });
 });
 
 describe('what is sent to the ML service', () => {
@@ -77,6 +87,24 @@ describe('failures', () => {
   ])('maps %j', async (failure, expected) => {
     post.mockRejectedValue(failure);
     await expect(segmentWithMl(request())).rejects.toBeInstanceOf(expected);
+  });
+
+  it('answers a timeout only once the ML has finished the abandoned work, holding the slot until then', async () => {
+    post.mockRejectedValue({ code: 'ECONNABORTED' });
+    let heldWhenAsked: number | undefined;
+    status.mockImplementationOnce(async () => {
+      heldWhenAsked = mlInferenceSlots.inUse;
+      return { data: { inference_busy: false } };
+    });
+
+    await expect(segmentWithMl(request())).rejects.toBeInstanceOf(
+      MlTimeoutError
+    );
+
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(status.mock.calls[0]?.[0]).toBe('http://ml.test:8000/api/v1/status');
+    expect(heldWhenAsked).toBe(1);
+    expect(mlInferenceSlots.inUse).toBe(0);
   });
 
   it('keeps the ML service own detail on a 4xx', async () => {

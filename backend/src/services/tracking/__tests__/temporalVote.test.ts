@@ -11,6 +11,7 @@ const {
   imageFindMany,
   segmentationUpdateMany,
   axiosPost,
+  axiosGet,
   getBuffer,
   notifyChanged,
   configMock,
@@ -18,6 +19,8 @@ const {
   imageFindMany: vi.fn(),
   segmentationUpdateMany: vi.fn(),
   axiosPost: vi.fn(),
+  // GET /api/v1/status, read after a timed-out vote (mlInferenceSlots.ts).
+  axiosGet: vi.fn(),
   getBuffer: vi.fn(),
   notifyChanged: vi.fn(),
   configMock: {
@@ -32,7 +35,7 @@ vi.mock('../../../db/prismaClient', () => ({
     segmentation: { updateMany: segmentationUpdateMany },
   },
 }));
-vi.mock('axios', () => ({ default: { post: axiosPost } }));
+vi.mock('axios', () => ({ default: { post: axiosPost, get: axiosGet } }));
 vi.mock('../../../utils/config', () => ({ config: configMock }));
 vi.mock('../../../utils/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -350,6 +353,34 @@ describe('runTemporalVote', () => {
     expect(axiosPost).toHaveBeenCalledTimes(3);
     expect(peak).toBe(1);
     expect(summary?.requested).toBe(3);
+    expect(mlInferenceSlots.inUse).toBe(0);
+  });
+
+  it('keeps the slot after a timed-out vote until the ML is free again', async () => {
+    // The ML computes the vote its client gave up on; the next caller must
+    // not be sent into it meanwhile.
+    const frames = [0, 1, 2].map(i => frame(i));
+    imageFindMany.mockResolvedValue(frames);
+    noteAll(frames);
+    axiosPost.mockRejectedValueOnce(
+      Object.assign(new Error('timeout of 300000ms exceeded'), {
+        code: 'ECONNABORTED',
+      })
+    );
+    let releasedWhenAsked: boolean | undefined;
+    axiosGet.mockImplementationOnce(async () => {
+      releasedWhenAsked = mlInferenceSlots.inUse === 0;
+      return { data: { inference_busy: false } };
+    });
+
+    const summary = await runTemporalVote('vid');
+
+    expect(axiosGet).toHaveBeenCalledWith(
+      'http://ml:8000/api/v1/status',
+      expect.objectContaining({ timeout: 5000 })
+    );
+    expect(releasedWhenAsked).toBe(false);
+    expect(summary?.skipped).toMatchObject({ error: 1 });
     expect(mlInferenceSlots.inUse).toBe(0);
   });
 

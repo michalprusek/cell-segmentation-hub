@@ -1,7 +1,10 @@
 import axios, { AxiosError } from 'axios';
 import FormData from 'form-data';
 import { config } from '../../utils/config';
-import { mlInferenceSlots } from '../../services/mlInferenceSlots';
+import {
+  mlInferenceSlots,
+  runMlInference,
+} from '../../services/mlInferenceSlots';
 import {
   SemaphoreWaitTimeoutError,
   type SemaphorePermit,
@@ -76,28 +79,29 @@ export class MlRejectedError extends Error {
 /** This API's requests waiting for an ML slot. */
 let waiting = 0;
 
-async function withSlot<T>(
-  run: () => Promise<T>,
+/** A slot for one request of this API: at once when one is free; else, at
+ *  most `ML_QUEUE_LIMIT` waiting, for at most `maxWaitMs`. */
+async function takeSlot(
   maxWaitMs: number | undefined
-): Promise<T> {
-  let slot: SemaphorePermit | null = mlInferenceSlots.tryAcquire();
-  if (!slot) {
-    if (waiting >= ML_QUEUE_LIMIT) {
-      throw new MlBusyError('Too many segmentation requests are waiting');
-    }
-    waiting++;
-    try {
-      slot = await mlInferenceSlots.acquire({ maxWaitMs });
-    } catch (error) {
-      if (error instanceof SemaphoreWaitTimeoutError) {
-        throw new MlBusyError('The ML service stayed busy');
-      }
-      throw error;
-    } finally {
-      waiting--;
-    }
+): Promise<SemaphorePermit> {
+  const free = mlInferenceSlots.tryAcquire();
+  if (free) {
+    return free;
   }
-  return mlInferenceSlots.run(run, slot);
+  if (waiting >= ML_QUEUE_LIMIT) {
+    throw new MlBusyError('Too many segmentation requests are waiting');
+  }
+  waiting++;
+  try {
+    return await mlInferenceSlots.acquire({ maxWaitMs });
+  } catch (error) {
+    if (error instanceof SemaphoreWaitTimeoutError) {
+      throw new MlBusyError('The ML service stayed busy');
+    }
+    throw error;
+  } finally {
+    waiting--;
+  }
 }
 
 /** This API's requests waiting for an ML slot. For tests and diagnostics. */
@@ -106,48 +110,53 @@ export const mlQueueDepth = (): number => waiting;
 export async function segmentWithMl(
   request: MlSegmentRequest
 ): Promise<MlSegmentResponse> {
-  return withSlot(async () => {
-    const form = new FormData();
-    form.append('file', request.image, {
-      filename: request.filename,
-      contentType: 'application/octet-stream',
-    });
-    form.append('model', request.model);
-    if (request.threshold !== undefined) {
-      form.append('threshold', String(request.threshold));
-    }
-    if (request.detectHoles !== undefined) {
-      form.append('detect_holes', String(request.detectHoles));
-    }
-    form.append('page', String(request.page));
-    form.append('max_pixels', String(request.maxPixels));
-
-    try {
-      const response = await axios.post<MlSegmentResponse>(
-        `${config.SEGMENTATION_SERVICE_URL}/api/v1/segment`,
-        form,
-        {
-          headers: form.getHeaders(),
-          timeout: request.timeoutMs,
-          maxBodyLength: Infinity,
-          maxContentLength: Infinity,
+  const slot = await takeSlot(request.maxSlotWaitMs);
+  try {
+    // A timeout keeps the slot until the ML has finished the abandoned work
+    // (runMlInference), so the error below arrives after that drain.
+    const response = await runMlInference(
+      () => {
+        const form = new FormData();
+        form.append('file', request.image, {
+          filename: request.filename,
+          contentType: 'application/octet-stream',
+        });
+        form.append('model', request.model);
+        if (request.threshold !== undefined) {
+          form.append('threshold', String(request.threshold));
         }
-      );
-      return response.data;
-    } catch (error) {
-      const failure = error as AxiosError<{ detail?: unknown }>;
-      if (failure.code === 'ECONNABORTED' || failure.response?.status === 504) {
-        throw new MlTimeoutError('The segmentation did not finish in time');
-      }
-      const status = failure.response?.status;
-      if (status !== undefined && status >= 400 && status < 500) {
-        throw new MlRejectedError(status, failure.response?.data?.detail);
-      }
-      throw new MlUnavailableError(
-        status === undefined
-          ? `ML service unreachable (${failure.code ?? 'no response'})`
-          : `ML service answered ${status}`
-      );
+        if (request.detectHoles !== undefined) {
+          form.append('detect_holes', String(request.detectHoles));
+        }
+        form.append('page', String(request.page));
+        form.append('max_pixels', String(request.maxPixels));
+        return axios.post<MlSegmentResponse>(
+          `${config.SEGMENTATION_SERVICE_URL}/api/v1/segment`,
+          form,
+          {
+            headers: form.getHeaders(),
+            timeout: request.timeoutMs,
+            maxBodyLength: Infinity,
+            maxContentLength: Infinity,
+          }
+        );
+      },
+      { slot, timeoutMs: request.timeoutMs }
+    );
+    return response.data;
+  } catch (error) {
+    const failure = error as AxiosError<{ detail?: unknown }>;
+    if (failure.code === 'ECONNABORTED' || failure.response?.status === 504) {
+      throw new MlTimeoutError('The segmentation did not finish in time');
     }
-  }, request.maxSlotWaitMs);
+    const status = failure.response?.status;
+    if (status !== undefined && status >= 400 && status < 500) {
+      throw new MlRejectedError(status, failure.response?.data?.detail);
+    }
+    throw new MlUnavailableError(
+      status === undefined
+        ? `ML service unreachable (${failure.code ?? 'no response'})`
+        : `ML service answered ${status}`
+    );
+  }
 }
