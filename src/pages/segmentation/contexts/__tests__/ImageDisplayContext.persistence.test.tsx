@@ -154,6 +154,14 @@ describe('a restore that arrives before the first frame', () => {
     });
   });
 
+  it('never offers more windows to save than the backend accepts (256), however many channels a video has', () => {
+    render(<Harness subject="V" container="V" />);
+    const windows: Record<string, { min: number; max: number }> = {};
+    for (let i = 0; i < 300; i++) windows[`c${i}`] = { min: 1, max: 2 };
+    act(() => api.applyPersistedDisplay('V', record({ windows })));
+    expect(Object.keys(api.persistableDisplay.windows)).toHaveLength(256);
+  });
+
   it('keeps a restored window of a channel not shown yet in what is saved', () => {
     render(<Harness subject="V" container="V" />);
     act(() => {

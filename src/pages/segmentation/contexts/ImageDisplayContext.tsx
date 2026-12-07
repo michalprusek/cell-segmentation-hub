@@ -34,9 +34,10 @@ import {
 } from 'react';
 import { logger } from '@/lib/logger';
 import type { SampleBuffer } from '@/lib/histogram';
-import type {
-  PersistedDisplaySettings,
-  PersistedWindow,
+import {
+  MAX_STORED_WINDOWS,
+  type PersistedDisplaySettings,
+  type PersistedWindow,
 } from '@/lib/displaySettings';
 
 /** One channel's window/level, in raw sample units.
@@ -1157,12 +1158,21 @@ export function ImageDisplayProvider({
 
   const persistableDisplay = useMemo<PersistedDisplaySettings>(() => {
     const windows: Record<string, PersistedWindow> = Object.create(null);
+    let kept = 0;
+    const keep = (channel: string, w: PersistedWindow) => {
+      if (channel in windows) {
+        windows[channel] = w;
+      } else if (kept < MAX_STORED_WINDOWS) {
+        windows[channel] = w;
+        kept++;
+      }
+    };
     for (const [channel, w] of Object.entries(state.restoredWindows)) {
-      windows[channel] = w;
+      keep(channel, w);
     }
     for (const [channel, w] of Object.entries(state.channelWindows)) {
       if (w?.measured && w.userSet) {
-        windows[channel] = { min: w.min, max: w.max };
+        keep(channel, { min: w.min, max: w.max });
       }
     }
     return {

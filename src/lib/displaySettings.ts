@@ -28,7 +28,10 @@ export interface PersistedDisplaySettings {
 export const DEFAULT_PERCENT = 100;
 const MAX_PERCENT = 200;
 const MAX_SAMPLE_VALUE = 4_294_967_295;
-const MAX_WINDOWS = 32;
+/** The backend's bound (`MAX_STORED_WINDOWS` in
+ *  backend/src/services/imageDisplaySettingsService.ts). The editor never
+ *  offers more for saving, so a PUT is never refused for it. */
+export const MAX_STORED_WINDOWS = 256;
 
 /** The channel-name rule of the backend's `isSafeChannelName`
  *  (backend/src/services/video/types.ts): the shared pattern, and no name of an
@@ -75,7 +78,7 @@ export function sanitizePersistedDisplay(
   const windows: Record<string, PersistedWindow> = Object.create(null);
   let kept = 0;
   for (const [key, w] of Object.entries(raw.windows)) {
-    if (kept >= MAX_WINDOWS) {
+    if (kept >= MAX_STORED_WINDOWS) {
       break;
     }
     if (key !== '' && !isSafeChannelName(key)) {

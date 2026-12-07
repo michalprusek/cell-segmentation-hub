@@ -4,7 +4,8 @@
  * restore, and without letting one image's settings reach another's record.
  *
  * Driven through the REAL ImageDisplayProvider, so the wiring between the
- * context's edit counter and the writer is what is tested.
+ * context's edit counter and the writer is what is tested. Every write is a
+ * `keepalive` fetch, so writes are read off the stubbed `fetch`.
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -12,8 +13,7 @@ import { act, render } from '@testing-library/react';
 
 const api = vi.hoisted(() => ({
   getDisplaySettings: vi.fn(),
-  putDisplaySettings: vi.fn(),
-  deleteDisplaySettings: vi.fn(),
+  refreshAccessToken: vi.fn(),
   displaySettingsUrl: vi.fn(
     (id: string) => `/api/images/${id}/display-settings`
   ),
@@ -81,19 +81,50 @@ async function settle(ms = 0) {
 }
 
 const NOTHING = { settings: null, updatedAt: null };
+const OK = { ok: true, status: 200 };
 const fetchMock = vi.fn();
+
+interface Write {
+  subject: string;
+  method: string;
+  body: unknown;
+  keepalive: boolean;
+  credentials: string;
+}
+
+/** Every write sent, in order. */
+function writes(): Write[] {
+  return fetchMock.mock.calls.map(([url, init]) => ({
+    subject: /\/images\/([^/]+)\/display-settings$/.exec(url)![1],
+    method: init.method,
+    body: init.body === undefined ? undefined : JSON.parse(init.body),
+    keepalive: init.keepalive,
+    credentials: init.credentials,
+  }));
+}
+
+function setVisibility(state: 'hidden' | 'visible') {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => state,
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(localStorage.getItem).mockImplementation(() => null);
   api.getDisplaySettings.mockReset().mockResolvedValue(NOTHING);
-  api.putDisplaySettings.mockReset().mockResolvedValue(undefined);
-  api.deleteDisplaySettings.mockReset().mockResolvedValue(undefined);
-  fetchMock.mockReset().mockResolvedValue({ ok: true });
+  api.refreshAccessToken.mockReset().mockResolvedValue(undefined);
+  fetchMock.mockReset().mockResolvedValue(OK);
   vi.stubGlobal('fetch', fetchMock);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Let any drain started by the test finish, so the module-wide record of
+  // writes in flight is empty for the next one.
+  await settle(1000);
+  setVisibility('visible');
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -148,8 +179,7 @@ describe('reading', () => {
     });
     render(<Harness subject="V" />);
     await settle(5000);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
-    expect(api.deleteDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
   });
 });
 
@@ -163,14 +193,18 @@ describe('writing', () => {
     await settle(200);
     act(() => display.setBrightness(130));
     await settle(499);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
 
     await settle(1);
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(1);
-    expect(api.putDisplaySettings).toHaveBeenCalledWith(
-      'V',
-      record({ brightness: 130 })
-    );
+    expect(writes()).toEqual([
+      {
+        subject: 'V',
+        method: 'PUT',
+        body: record({ brightness: 130 }),
+        keepalive: true,
+        credentials: 'include',
+      },
+    ]);
   });
 
   it('deletes the record instead of storing the defaults', async () => {
@@ -180,7 +214,10 @@ describe('writing', () => {
     await settle(500);
     act(() => display.resetDisplay());
     await settle(500);
-    expect(api.deleteDisplaySettings).toHaveBeenCalledWith('V');
+    expect(writes().map(w => [w.method, w.subject, w.body])).toEqual([
+      ['PUT', 'V', record({ brightness: 120 })],
+      ['DELETE', 'V', undefined],
+    ]);
   });
 
   it("writes the previous image's pending edit at once, under that image's id, when the image changes", async () => {
@@ -190,18 +227,16 @@ describe('writing', () => {
     rerender(<Harness subject="B" />);
     await settle(); // no debounce time passes
 
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(1);
-    expect(api.putDisplaySettings).toHaveBeenCalledWith(
-      'A',
-      record({ brightness: 120 })
-    );
+    expect(writes().map(w => [w.subject, w.body])).toEqual([
+      ['A', record({ brightness: 120 })],
+    ]);
     // ...and B starts from its own defaults.
     expect(display.brightness).toBe(100);
   });
 
   it('reads the next image only after the previous one has been written', async () => {
-    const put = deferred<void>();
-    api.putDisplaySettings.mockReturnValue(put.promise);
+    const put = deferred<typeof OK>();
+    fetchMock.mockReturnValueOnce(put.promise);
     const { rerender } = render(<Harness subject="A" />);
     await settle();
     act(() => display.setBrightness(120));
@@ -211,10 +246,29 @@ describe('writing', () => {
     // Coming back to A must not read A before A's write has landed.
     expect(api.getDisplaySettings).toHaveBeenCalledTimes(1);
 
-    put.resolve();
+    put.resolve(OK);
     await settle();
     expect(api.getDisplaySettings).toHaveBeenCalledTimes(2);
     expect(api.getDisplaySettings.mock.calls[1][0]).toBe('A');
+  });
+
+  it("a reopened editor reads only after the previous editor's last write has landed", async () => {
+    const put = deferred<typeof OK>();
+    fetchMock.mockReturnValueOnce(put.promise);
+    const first = render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(120));
+    first.unmount(); // leaving the editor flushes the edit; it is in flight
+    await settle();
+    expect(writes()).toHaveLength(1);
+
+    render(<Harness subject="V" />); // a new mount, a new writer
+    await settle();
+    expect(api.getDisplaySettings).toHaveBeenCalledTimes(1);
+
+    put.resolve(OK);
+    await settle();
+    expect(api.getDisplaySettings).toHaveBeenCalledTimes(2);
   });
 
   it('writes a pending edit when the editor closes', async () => {
@@ -223,13 +277,10 @@ describe('writing', () => {
     act(() => display.setContrast(70));
     unmount();
     await settle();
-    expect(api.putDisplaySettings).toHaveBeenCalledWith(
-      'V',
-      record({ contrast: 70 })
-    );
+    expect(writes().map(w => w.body)).toEqual([record({ contrast: 70 })]);
   });
 
-  it('on pagehide sends the pending edit with a keepalive fetch, which outlives the page', async () => {
+  it('on pagehide sends the pending edit at once, as a keepalive request that outlives the page', async () => {
     render(<Harness subject="V" />);
     await settle();
     act(() => display.setBrightness(120));
@@ -237,49 +288,84 @@ describe('writing', () => {
       window.dispatchEvent(new Event('pagehide'));
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/api/images/V/display-settings');
-    expect(init).toMatchObject({
-      method: 'PUT',
-      keepalive: true,
-      credentials: 'include',
-    });
-    expect(JSON.parse(init.body)).toEqual(record({ brightness: 120 }));
+    expect(writes()).toEqual([
+      {
+        subject: 'V',
+        method: 'PUT',
+        body: record({ brightness: 120 }),
+        keepalive: true,
+        credentials: 'include',
+      },
+    ]);
     // Sent once: the debounce does not send it a second time.
     await settle(1000);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('when the tab is hidden, sends the pending edit at once, as keepalive (it may be closed next)', async () => {
+    render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(120));
+    act(() => setVisibility('hidden'));
+    await settle(); // no debounce time passes
+
+    expect(writes()).toEqual([
+      {
+        subject: 'V',
+        method: 'PUT',
+        body: record({ brightness: 120 }),
+        keepalive: true,
+        credentials: 'include',
+      },
+    ]);
   });
 
   it('sends an edit made during a write after that write, never alongside it', async () => {
-    const first = deferred<void>();
-    api.putDisplaySettings.mockReturnValueOnce(first.promise);
+    const first = deferred<typeof OK>();
+    fetchMock.mockReturnValueOnce(first.promise);
     render(<Harness subject="V" />);
     await settle();
     act(() => display.setBrightness(120));
     await settle(500);
     act(() => display.setBrightness(130));
     await settle(500);
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(1);
+    expect(writes()).toHaveLength(1);
 
-    first.resolve();
+    first.resolve(OK);
     await settle();
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(2);
-    expect(api.putDisplaySettings).toHaveBeenLastCalledWith(
-      'V',
-      record({ brightness: 130 })
-    );
+    expect(writes().map(w => w.body)).toEqual([
+      record({ brightness: 120 }),
+      record({ brightness: 130 }),
+    ]);
+  });
+
+  it('on an expired session (401) refreshes it once and repeats the write', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+    render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(120));
+    await settle(500);
+
+    expect(api.refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(writes().map(w => w.body)).toEqual([
+      record({ brightness: 120 }),
+      record({ brightness: 120 }),
+    ]);
   });
 
   it('keeps going after a failed write', async () => {
-    api.putDisplaySettings.mockRejectedValueOnce(new Error('502'));
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 502 });
     render(<Harness subject="V" />);
     await settle();
     act(() => display.setBrightness(120));
     await settle(500);
     act(() => display.setBrightness(130));
     await settle(500);
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(2);
+    expect(writes().map(w => w.body)).toEqual([
+      record({ brightness: 120 }),
+      record({ brightness: 130 }),
+    ]);
+    expect(api.refreshAccessToken).not.toHaveBeenCalled();
   });
 });
 
@@ -294,7 +380,7 @@ describe('an edit made before the record has been read', () => {
     await settle();
     act(() => display.setBrightness(130));
     await settle(1000);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
 
     get.resolve({
       settings: record({
@@ -306,15 +392,16 @@ describe('an edit made before the record has been read', () => {
     await settle(); // the restore renders, and schedules the merged write
     await settle(500);
 
-    expect(api.putDisplaySettings).toHaveBeenCalledTimes(1);
-    expect(api.putDisplaySettings).toHaveBeenCalledWith(
-      'V',
-      record({
-        brightness: 130,
-        contrast: 140,
-        windows: { TIRF: { min: 3000, max: 3600 } },
-      })
-    );
+    expect(writes().map(w => [w.subject, w.body])).toEqual([
+      [
+        'V',
+        record({
+          brightness: 130,
+          contrast: 140,
+          windows: { TIRF: { min: 3000, max: 3600 } },
+        }),
+      ],
+    ]);
   });
 
   it('is written once the read finds no record', async () => {
@@ -324,15 +411,12 @@ describe('an edit made before the record has been read', () => {
     await settle();
     act(() => display.setBrightness(130));
     await settle(1000);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
 
     get.resolve(NOTHING);
     await settle();
     await settle(500);
-    expect(api.putDisplaySettings).toHaveBeenCalledWith(
-      'V',
-      record({ brightness: 130 })
-    );
+    expect(writes().map(w => w.body)).toEqual([record({ brightness: 130 })]);
   });
 
   it('is never written when the record could not be read, so it cannot overwrite it', async () => {
@@ -346,9 +430,7 @@ describe('an edit made before the record has been read', () => {
     });
     unmount();
     await settle();
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
-    expect(api.deleteDisplaySettings).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
   });
 
   it('a restore alone still writes nothing', async () => {
@@ -358,7 +440,7 @@ describe('an edit made before the record has been read', () => {
     });
     render(<Harness subject="V" />);
     await settle(2000);
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
   });
 });
 
@@ -371,7 +453,7 @@ describe('Reset', () => {
     await settle(500);
     act(() => display.resetDisplay());
     await settle(500);
-    expect(api.deleteDisplaySettings).toHaveBeenCalledWith('V');
+    expect(writes().at(-1)).toMatchObject({ method: 'DELETE', subject: 'V' });
   });
 });
 
@@ -390,10 +472,9 @@ describe('while an admin impersonates the user', () => {
     act(() => {
       window.dispatchEvent(new Event('pagehide'));
     });
+    act(() => setVisibility('hidden'));
     unmount();
     await settle();
-    expect(api.putDisplaySettings).not.toHaveBeenCalled();
-    expect(api.deleteDisplaySettings).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
   });
 });

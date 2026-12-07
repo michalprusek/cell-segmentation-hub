@@ -22,9 +22,12 @@ import { isSafeChannelName } from './video/types';
  *  videos). Mirrors the frontend's `FALLBACK_CHANNEL`. */
 export const FALLBACK_WINDOW_KEY = '';
 
-/** More than any container in production carries; a guard on row size, not a
- *  product limit. */
-export const MAX_STORED_WINDOWS = 32;
+/** A bound on the row (256 windows of a 64-character name is ~30 KB, inside
+ *  the 64 KiB a keepalive request may carry), not on how many channels a video
+ *  may have: nothing caps that, so the editor never offers more than this
+ *  (`persistableDisplay`) and a PUT cannot be refused for it. Mirrored by
+ *  `MAX_STORED_WINDOWS` in src/lib/displaySettings.ts. */
+export const MAX_STORED_WINDOWS = 256;
 
 /** Sample values are 16-bit today; 32-bit is headroom, not a promise. */
 export const MAX_SAMPLE_VALUE = 4_294_967_295;

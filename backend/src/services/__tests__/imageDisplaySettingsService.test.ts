@@ -165,11 +165,11 @@ describe('displaySettingsSchema', () => {
     expect(parse(value)).toBe(false);
   });
 
-  it('refuses 33 channels', () => {
+  it('accepts 256 windows and refuses 257 — a bound on the row, not on how many channels a video may have', () => {
     const windows: Record<string, { min: number; max: number }> = {};
-    for (let i = 0; i < 33; i++) windows[`c${i}`] = { min: 0, max: 1 };
+    for (let i = 0; i < 257; i++) windows[`c${i}`] = { min: 0, max: 1 };
     expect(parse({ ...EXAMPLE, windows })).toBe(false);
-    delete windows.c32;
+    delete windows.c256;
     expect(parse({ ...EXAMPLE, windows })).toBe(true);
   });
 

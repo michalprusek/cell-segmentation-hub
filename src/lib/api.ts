@@ -139,7 +139,6 @@ export interface SegmentationRequest {
 
 import type { PolygonPartClass } from '@/lib/segmentation';
 import type { EssayJob, EssayJobOptions } from '@/types/essays';
-import type { PersistedDisplaySettings } from '@/lib/displaySettings';
 
 /** One microtubule type-label in a project's palette (SSOT for name + colour).
  *  A polyline references it by `id` via its `mtType` field. */
@@ -2664,20 +2663,10 @@ class ApiClient {
     return this.extractData(response);
   }
 
-  async putDisplaySettings(
-    imageId: string,
-    settings: PersistedDisplaySettings
-  ): Promise<void> {
-    await this.instance.put(`/images/${imageId}/display-settings`, settings);
-  }
-
-  /** Reset: forget the record. */
-  async deleteDisplaySettings(imageId: string): Promise<void> {
-    await this.instance.delete(`/images/${imageId}/display-settings`);
-  }
-
-  /** Absolute URL of the record, for the `keepalive` fetch made on pagehide,
-   *  which axios cannot make. */
+  /** Absolute URL of the record. Writes (PUT, and DELETE for Reset) are not
+   *  made through axios: they are `keepalive` fetches, which axios cannot make,
+   *  so a write in flight survives the page unloading
+   *  (`DisplaySettingsPersistence`). */
   displaySettingsUrl(imageId: string): string {
     return `${this.baseURL}/images/${imageId}/display-settings`;
   }

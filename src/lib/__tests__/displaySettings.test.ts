@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  MAX_STORED_WINDOWS,
   isDefaultDisplay,
   isSafeChannelName,
   sanitizePersistedDisplay,
@@ -61,6 +62,14 @@ describe('sanitizePersistedDisplay', () => {
       },
     })!;
     expect(Object.keys(out.windows)).toEqual(['c']);
+  });
+
+  it('keeps up to MAX_STORED_WINDOWS (256) windows, the bound the backend enforces', () => {
+    const windows: Record<string, { min: number; max: number }> = {};
+    for (let i = 0; i < 300; i++) windows[`c${i}`] = { min: 0, max: 1 };
+    expect(MAX_STORED_WINDOWS).toBe(256);
+    const out = sanitizePersistedDisplay({ ...VALID, windows })!;
+    expect(Object.keys(out.windows)).toHaveLength(256);
   });
 
   it('reads an unsafe active channel as none', () => {
