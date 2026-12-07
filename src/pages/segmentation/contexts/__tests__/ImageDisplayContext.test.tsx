@@ -843,6 +843,9 @@ describe('per-channel window/level', () => {
       // Set by a report: these windows came from decoded frames, not from
       // the 8-bit placeholder. The sidebar shows Min/Max only when it is true.
       measured: true,
+      observedMin: 2941,
+      observedMax: 4145,
+      userSet: false,
     });
     expect(result.current.channelWindows.TIRF_491).toEqual({
       min: 489,
@@ -852,6 +855,9 @@ describe('per-channel window/level', () => {
       // Set by a report: these windows came from decoded frames, not from
       // the 8-bit placeholder. The sidebar shows Min/Max only when it is true.
       measured: true,
+      observedMin: 489,
+      observedMax: 53927,
+      userSet: false,
     });
   });
 
@@ -1001,6 +1007,9 @@ describe('per-channel window/level', () => {
       // Set by a report: these windows came from decoded frames, not from
       // the 8-bit placeholder. The sidebar shows Min/Max only when it is true.
       measured: true,
+      observedMin: 100,
+      observedMax: 900,
+      userSet: false,
     });
     // The old container's other channel is gone, not stale.
     expect(result.current.channelWindows.TIRF_491).toBeUndefined();
@@ -1277,6 +1286,9 @@ describe('a container that reports no id', () => {
       // Set by a report: these windows came from decoded frames, not from
       // the 8-bit placeholder. The sidebar shows Min/Max only when it is true.
       measured: true,
+      observedMin: 5000,
+      observedMax: 60000,
+      userSet: false,
     });
   });
 });
@@ -1343,6 +1355,9 @@ describe('a channel whose first frame decodes flat', () => {
       // Set by a report: these windows came from decoded frames, not from
       // the 8-bit placeholder. The sidebar shows Min/Max only when it is true.
       measured: true,
+      observedMin: 0,
+      observedMax: 9000,
+      userSet: false,
     });
   });
 
@@ -1412,6 +1427,9 @@ describe('the fallback window of a video whose channels are all hidden', () => {
       rangeMax: 27417,
       dataMin: 1729,
       measured: true,
+      observedMin: 1729,
+      observedMax: 27417,
+      userSet: false,
     });
   });
 
@@ -1442,6 +1460,9 @@ describe('the fallback window of a video whose channels are all hidden', () => {
       rangeMax: 30000,
       dataMin: 1500,
       measured: true,
+      observedMin: 1500,
+      observedMax: 30000,
+      userSet: true,
     });
   });
 });

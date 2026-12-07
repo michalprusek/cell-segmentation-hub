@@ -69,7 +69,8 @@ function Probe({ container }: { container: string | null }) {
 
 function Harness({ container }: { container: string | null }) {
   return (
-    <ImageDisplayProvider containerId={container}>
+    // The editor passes the container as the display subject of every frame.
+    <ImageDisplayProvider containerId={container} subjectId={container}>
       <Probe container={container} />
       <FrameWindowPrefetcher
         frames={FRAMES}
@@ -125,11 +126,13 @@ describe('switching container without unmounting', () => {
         irmWindow: false,
       });
     }
-    // What the user chose survives the move.
-    expect(afterSwitch.at(-1)).toMatchObject({
-      irmColour: '#ff0000',
-      brightness: 140,
-    });
+    // Channel colours are the user's per channel name and survive the move;
+    // Brightness belongs to the image (each has its own Display panel), so the
+    // new video starts from 100 in every render, not just the last.
+    expect(afterSwitch.at(-1)).toMatchObject({ irmColour: '#ff0000' });
+    expect(afterSwitch.map(r => r.brightness)).toEqual(
+      afterSwitch.map(() => 100)
+    );
     // Smooth image is a standing preference, not a property of the video: it
     // must not flip back on in ANY render of the new container.
     expect(afterSwitch.map(r => r.smooth)).not.toContain(true);

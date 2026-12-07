@@ -7,12 +7,14 @@
  * canvas, and the "Smooth image" interpolation switch.
  *
  * What survives a reload, and what does not:
- *  - SESSION-ONLY: frame, channel, window/level, brightness, contrast.
- *    Brightness/Contrast persist across both frame and channel changes; the
- *    Min/Max window is held PER CHANNEL: it persists across frame scrubs (so
- *    scrubbing a 300-frame video keeps the user's adjustment) and each channel
- *    auto-refits to its own data the first time that channel is seen, or
- *    whenever the video changes, ImageJ-style.
+ *  - PER USER x IMAGE, ON THE SERVER (`subjectId`, see
+ *    `components/DisplaySettingsPersistence.tsx`): the Display panel — each
+ *    channel's Min/Max window the user set, Brightness, Contrast, and which
+ *    channel the Min/Max sliders edit. A video is ONE image: its frames share
+ *    the record. A new image opens at 100/100 with every channel auto-fitted
+ *    to its own data, ImageJ-style; a channel the user never adjusted keeps
+ *    auto-fitting on every visit.
+ *  - SESSION-ONLY: frame, visible channels.
  *  - PERSISTED PER USER (localStorage, keyed by user id): channel colours and
  *    opacities.
  *  - PERSISTED PER BROWSER (localStorage, one key): `smoothImage`. It is a
@@ -32,6 +34,10 @@ import {
 } from 'react';
 import { logger } from '@/lib/logger';
 import type { SampleBuffer } from '@/lib/histogram';
+import type {
+  PersistedDisplaySettings,
+  PersistedWindow,
+} from '../utils/displaySettings';
 
 /** One channel's window/level, in raw sample units.
  *
@@ -45,6 +51,21 @@ export interface ChannelWindow {
   max: number;
   rangeMax: number;
   dataMin: number;
+  /** The data's own extremes: widened only by reported samples, never by a
+   *  restore. `dataMin`/`rangeMax` are the SLIDER bounds, which a restored
+   *  window widens so its stored cutoffs stay reachable; Reset fits to these,
+   *  so a restore that widened the sliders cannot make Reset land on the
+   *  widened range (stored 3000..3600 over data 100..500 would otherwise reset
+   *  to 100..3600). */
+  observedMin: number;
+  observedMax: number;
+  /** The user set this window (slider, number field, Auto) or it was restored
+   *  from their record. Only such windows are persisted, and an auto-fit never
+   *  sets it, so a channel the user never touched keeps auto-fitting on every
+   *  visit. Provenance, not a range check: bounds widen while scrubbing, so
+   *  `min === dataMin && max === rangeMax` stops describing an untouched
+   *  window after one brighter frame. */
+  userSet: boolean;
   /** False while the window is still the 8-bit placeholder below — nothing has
    *  reported this channel's real samples yet. It is a provenance bit, not a
    *  range check: a 16-bit image that happens to top out at 200 is measured,
@@ -84,7 +105,92 @@ const DEFAULT_CHANNEL_WINDOW: ChannelWindow = {
   max: 255,
   rangeMax: 255,
   dataMin: 0,
+  observedMin: 0,
+  observedMax: 255,
   measured: false,
+  userSet: false,
+};
+
+/** A channel's window fitted to its own data: nothing of the user's in it. */
+function fittedWindow(lo: number, hi: number): ChannelWindow {
+  return {
+    min: lo,
+    max: hi,
+    rangeMax: hi,
+    dataMin: lo,
+    observedMin: lo,
+    observedMax: hi,
+    measured: true,
+    userSet: false,
+  };
+}
+
+/** The user's stored cutoffs over data seen so far as `base`. The slider
+ *  bounds widen to reach the cutoffs, the observed bounds do not. */
+function restoredWindow(
+  base: Pick<
+    ChannelWindow,
+    'observedMin' | 'observedMax' | 'dataMin' | 'rangeMax'
+  >,
+  stored: PersistedWindow
+): ChannelWindow {
+  return {
+    min: stored.min,
+    max: stored.max,
+    observedMin: base.observedMin,
+    observedMax: base.observedMax,
+    dataMin: Math.min(base.dataMin, stored.min),
+    rangeMax: Math.max(base.rangeMax, stored.max),
+    measured: true,
+    userSet: true,
+  };
+}
+
+function sameWindow(a: ChannelWindow | undefined, b: ChannelWindow): boolean {
+  return (
+    !!a &&
+    a.min === b.min &&
+    a.max === b.max &&
+    a.rangeMax === b.rangeMax &&
+    a.dataMin === b.dataMin &&
+    a.observedMin === b.observedMin &&
+    a.observedMax === b.observedMax &&
+    a.measured === b.measured &&
+    a.userSet === b.userSet
+  );
+}
+
+/** Restored windows waiting for their channel's first range. Null-prototype,
+ *  so a channel name can only ever be a key. */
+type RestoredWindows = Readonly<Record<string, PersistedWindow>>;
+const NO_RESTORED_WINDOWS: RestoredWindows = Object.freeze(
+  Object.create(null) as Record<string, PersistedWindow>
+);
+
+function withoutKey(m: RestoredWindows, key: string): RestoredWindows {
+  const out: Record<string, PersistedWindow> = Object.create(null);
+  for (const [k, v] of Object.entries(m)) {
+    if (k !== key) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+/** What the user has changed since this image opened, so a record that
+ *  arrives late never overwrites it. Windows carry their own `userSet`;
+ *  `windowsReset` covers a Reset, which leaves windows NOT user-set. */
+interface Touched {
+  brightness: boolean;
+  contrast: boolean;
+  activeWindowChannel: boolean;
+  windowsReset: boolean;
+}
+const UNTOUCHED: Touched = {
+  brightness: false,
+  contrast: false,
+  activeWindowChannel: false,
+  windowsReset: false,
 };
 
 interface ImageDisplayState {
@@ -150,6 +256,15 @@ interface ImageDisplayState {
    *  image pixel as a hard-edged block. Applied as `image-rendering` on the
    *  bitmap element — see `imageRenderingFor`. */
   smoothImage: boolean;
+  /** The image the Display panel belongs to: a still's id, or a video
+   *  container's for all of its frames. Null when nothing persists it. */
+  subjectId: string | null;
+  /** A restored record's windows for channels not reported yet. */
+  restoredWindows: RestoredWindows;
+  touched: Touched;
+  /** Counts USER edits of the Display panel; a restore and an auto-fit never
+   *  move it. What the persistence writer watches. */
+  displayEditVersion: number;
 }
 
 interface ImageDisplayContextValue extends ImageDisplayState {
@@ -238,6 +353,18 @@ interface ImageDisplayContextValue extends ImageDisplayState {
    *  them: Reset undoes adjustments made to see THIS image, and the
    *  interpolation mode is a standing preference. */
   resetDisplay: () => void;
+  /** = `subjectId`, under the name the persistence writer reads. */
+  displaySubjectId: string | null;
+  /** The Display panel as it would be stored now: Brightness, Contrast, the
+   *  active channel, and only the windows the user set (restored ones not yet
+   *  shown included, so a save never drops them). */
+  persistableDisplay: PersistedDisplaySettings;
+  /** Restore a stored record for `subjectId`. Ignored if another image is on
+   *  screen by now. A user edit made since the image opened wins over it. */
+  applyPersistedDisplay: (
+    subjectId: string,
+    settings: PersistedDisplaySettings
+  ) => void;
 }
 
 const DEFAULT_STATE: ImageDisplayState = {
@@ -254,6 +381,10 @@ const DEFAULT_STATE: ImageDisplayState = {
   brightness: 100,
   contrast: 100,
   smoothImage: true,
+  subjectId: null,
+  restoredWindows: NO_RESTORED_WINDOWS,
+  touched: UNTOUCHED,
+  displayEditVersion: 0,
 };
 
 /**
@@ -290,13 +421,23 @@ function resolveWindowChannel(s: ImageDisplayState): string {
   return visibleChannels.find(c => c in channelWindows) ?? FALLBACK_CHANNEL;
 }
 
-/** Every window back to its channel's own [dataMin, rangeMax]. */
+/** Every window back to its channel's own observed data range, the slider
+ *  bounds included: whatever a restore widened them to goes with it. */
 function refitAllWindows(
   windows: Readonly<Partial<Record<string, ChannelWindow>>>
 ): Partial<Record<string, ChannelWindow>> {
   const out: Partial<Record<string, ChannelWindow>> = {};
   for (const [channel, w] of Object.entries(windows)) {
-    if (w) out[channel] = { ...w, min: w.dataMin, max: w.rangeMax };
+    if (w) {
+      out[channel] = {
+        ...w,
+        min: w.observedMin,
+        max: w.observedMax,
+        dataMin: w.observedMin,
+        rangeMax: w.observedMax,
+        userSet: false,
+      };
+    }
   }
   return out;
 }
@@ -321,6 +462,10 @@ function refitAllWindows(
  * `dropUnlisted` removes windows for channels not in `ranges`; it is set only
  * on a container switch, where a same-named channel of a different video would
  * otherwise inherit a stale window.
+ *
+ * Where a channel would be FITTED and the user's stored record has a window for
+ * it, the stored window is used instead (and consumed): this is where a restore
+ * that arrived before the first frame takes effect.
  */
 function applyRanges(
   s: ImageDisplayState,
@@ -334,6 +479,7 @@ function applyRanges(
   let changed = dropUnlisted
     ? Object.keys(s.channelWindows).some(k => !(k in ranges))
     : false;
+  let pending = s.restoredWindows;
 
   for (const [channel, raw] of Object.entries(ranges)) {
     const hi = Math.max(1, Math.round(raw.max));
@@ -346,28 +492,22 @@ function applyRanges(
     // the channels already used, so `refitAll` is false — and widening it kept
     // 0..255 over 16-bit data, which paints the frame fully white.
     if (!current || refitAll || !current.measured) {
-      const fitted = {
-        min: lo,
-        max: hi,
-        rangeMax: hi,
-        dataMin: lo,
-        measured: true,
-      };
-      if (
-        !current ||
-        current.min !== lo ||
-        current.max !== hi ||
-        current.rangeMax !== hi ||
-        current.dataMin !== lo ||
-        !current.measured
-      ) {
+      const fitted = fittedWindow(lo, hi);
+      const stored = pending[channel];
+      const w = stored ? restoredWindow(fitted, stored) : fitted;
+      if (stored) {
+        pending = withoutKey(pending, channel);
+      }
+      if (!sameWindow(current, w)) {
         changed = true;
       }
-      next[channel] = fitted;
+      next[channel] = w;
       continue;
     }
     const rangeMax = Math.max(current.rangeMax, hi);
     const dataMin = Math.min(current.dataMin, lo);
+    const observedMax = Math.max(current.observedMax, hi);
+    const observedMin = Math.min(current.observedMin, lo);
     // A frame that decoded flat (an unilluminated channel reports min === max,
     // at 0 or at whatever baseline offset the camera adds) fits to a zero-width
     // window. The widening branch below moves only the BOUNDS, so that window
@@ -375,22 +515,36 @@ function applyRanges(
     // white. Re-fit it once a frame arrives with real range.
     //
     // `noRealRangeYet` is what identifies that state — a window collapsed on
-    // REAL data has wide bounds and never reaches here. `untouched` does
+    // REAL data has wide observed bounds and never reaches here. `userSet` does
     // something else, and is the deliberate part: if the user moved the sliders
     // while the channel was still flat, they own the window from then on and it
     // is never auto-recovered, even though that leaves the channel white until
     // they widen it themselves. Silently overruling an explicit adjustment is
     // the worse surprise.
-    const untouched =
-      current.min === current.dataMin && current.max === current.rangeMax;
-    const noRealRangeYet = current.rangeMax - current.dataMin <= 1;
-    if (untouched && noRealRangeYet && hi > lo) {
-      next[channel] = { min: lo, max: hi, rangeMax, dataMin, measured: true };
+    const noRealRangeYet = current.observedMax - current.observedMin <= 1;
+    if (!current.userSet && noRealRangeYet && hi > lo) {
+      next[channel] = {
+        min: lo,
+        max: hi,
+        rangeMax,
+        dataMin,
+        observedMin,
+        observedMax,
+        measured: true,
+        userSet: false,
+      };
       changed = true;
       continue;
     }
-    if (rangeMax === current.rangeMax && dataMin === current.dataMin) continue;
-    next[channel] = { ...current, rangeMax, dataMin };
+    if (
+      rangeMax === current.rangeMax &&
+      dataMin === current.dataMin &&
+      observedMax === current.observedMax &&
+      observedMin === current.observedMin
+    ) {
+      continue;
+    }
+    next[channel] = { ...current, rangeMax, dataMin, observedMin, observedMax };
     changed = true;
   }
 
@@ -401,7 +555,10 @@ function applyRanges(
       s.channelWindows[FALLBACK_CHANNEL] ?? DEFAULT_CHANNEL_WINDOW;
   }
 
-  return changed ? { ...s, channelWindows: next } : s;
+  if (pending !== s.restoredWindows) {
+    changed = true;
+  }
+  return changed ? { ...s, channelWindows: next, restoredWindows: pending } : s;
 }
 
 /**
@@ -502,6 +659,7 @@ export function ImageDisplayProvider({
   initialChannel = null,
   userId,
   containerId = null,
+  subjectId = null,
 }: {
   children: ReactNode;
   initialChannel?: string | null;
@@ -512,6 +670,12 @@ export function ImageDisplayProvider({
    *  derived from one container's channels is dropped the moment it changes;
    *  see the reset next to `displayedSamples`. */
   containerId?: string | null;
+  /** The image the Display panel belongs to (`videoContainerId ?? imageId`).
+   *  A change resets Brightness, Contrast, the active channel and every
+   *  window, because each image has its own; see the reset next to the
+   *  container one. Null (the default) keeps one panel for the provider's
+   *  lifetime, which is what a provider without persistence wants. */
+  subjectId?: string | null;
 }) {
   // Lazy initializer: hydrate the user's channel-colour preferences
   // from localStorage on first render so reopens of the editor preserve
@@ -522,6 +686,7 @@ export function ImageDisplayProvider({
     channelColors: loadColorPrefs(userId),
     channelOpacities: loadOpacityPrefs(userId),
     smoothImage: loadSmoothImagePref(),
+    subjectId,
   }));
 
   // Channels whose colour the user explicitly changed this session (via the
@@ -662,7 +827,12 @@ export function ImageDisplayProvider({
   }, []);
 
   const setActiveWindowChannel = useCallback((channel: string | null) => {
-    setState(s => ({ ...s, activeWindowChannel: channel }));
+    setState(s => ({
+      ...s,
+      activeWindowChannel: channel,
+      touched: { ...s.touched, activeWindowChannel: true },
+      displayEditVersion: s.displayEditVersion + 1,
+    }));
   }, []);
 
   /** Rewrite the active channel's window. `edit` receives the channel's CURRENT
@@ -675,8 +845,17 @@ export function ImageDisplayProvider({
         const key = resolveWindowChannel(s);
         const current = s.channelWindows[key] ?? DEFAULT_CHANNEL_WINDOW;
         const next = edit(current);
-        if (next.min === current.min && next.max === current.max) return s;
-        return { ...s, channelWindows: { ...s.channelWindows, [key]: next } };
+        if (next.min === current.min && next.max === current.max) {
+          return s;
+        }
+        return {
+          ...s,
+          channelWindows: {
+            ...s.channelWindows,
+            [key]: { ...next, userSet: true },
+          },
+          displayEditVersion: s.displayEditVersion + 1,
+        };
       });
     },
     []
@@ -746,11 +925,21 @@ export function ImageDisplayProvider({
   );
 
   const setBrightness = useCallback((brightness: number) => {
-    setState(s => ({ ...s, brightness: clampPercent(brightness) }));
+    setState(s => ({
+      ...s,
+      brightness: clampPercent(brightness),
+      touched: { ...s.touched, brightness: true },
+      displayEditVersion: s.displayEditVersion + 1,
+    }));
   }, []);
 
   const setContrast = useCallback((contrast: number) => {
-    setState(s => ({ ...s, contrast: clampPercent(contrast) }));
+    setState(s => ({
+      ...s,
+      contrast: clampPercent(contrast),
+      touched: { ...s.touched, contrast: true },
+      displayEditVersion: s.displayEditVersion + 1,
+    }));
   }, []);
 
   // Written in the setter, not in an effect on the state: an effect would
@@ -772,25 +961,90 @@ export function ImageDisplayProvider({
   /** Re-fit EVERY channel to its own data range. Per-channel windows mean a
    *  reset that only touched the selected channel would leave the composite
    *  half-adjusted, which is not what "Reset" reads as. */
+  //
+  // A Reset also drops any restored window still waiting for its channel, and
+  // is remembered in `touched`, so a record that arrives after it cannot bring
+  // the reset values back. The persistence writer then deletes the record.
   const resetWindow = useCallback(() => {
     setState(s => ({
       ...s,
       channelWindows: refitAllWindows(s.channelWindows),
+      restoredWindows: NO_RESTORED_WINDOWS,
+      touched: { ...s.touched, windowsReset: true },
+      displayEditVersion: s.displayEditVersion + 1,
     }));
   }, []);
 
   const resetBrightnessContrast = useCallback(() => {
-    setState(s => ({ ...s, brightness: 100, contrast: 100 }));
+    setState(s => ({
+      ...s,
+      brightness: 100,
+      contrast: 100,
+      touched: { ...s.touched, brightness: true, contrast: true },
+      displayEditVersion: s.displayEditVersion + 1,
+    }));
   }, []);
 
   const resetDisplay = useCallback(() => {
     setState(s => ({
       ...s,
       channelWindows: refitAllWindows(s.channelWindows),
+      restoredWindows: NO_RESTORED_WINDOWS,
       brightness: 100,
       contrast: 100,
+      touched: {
+        ...s.touched,
+        brightness: true,
+        contrast: true,
+        windowsReset: true,
+      },
+      displayEditVersion: s.displayEditVersion + 1,
     }));
   }, []);
+
+  /** See the context value's doc. Each part of the record yields to what the
+   *  user changed since this image opened: a window the user set (`userSet`),
+   *  Brightness, Contrast or the channel tab they touched, and every window
+   *  after a Reset. Windows of channels not reported yet wait in
+   *  `restoredWindows` for their first range (`applyRanges`). */
+  const applyPersistedDisplay = useCallback(
+    (forSubject: string, stored: PersistedDisplaySettings) => {
+      setState(s => {
+        if (s.subjectId !== forSubject) {
+          return s;
+        }
+        const windows = { ...s.channelWindows };
+        const pending: Record<string, PersistedWindow> = Object.create(null);
+        if (!s.touched.windowsReset) {
+          for (const [channel, w] of Object.entries(stored.windows)) {
+            const current = windows[channel];
+            if (current?.measured) {
+              if (!current.userSet) {
+                windows[channel] = restoredWindow(current, w);
+              }
+            } else {
+              pending[channel] = w;
+            }
+          }
+        }
+        return {
+          ...s,
+          channelWindows: windows,
+          restoredWindows: pending,
+          brightness: s.touched.brightness
+            ? s.brightness
+            : clampPercent(stored.brightness),
+          contrast: s.touched.contrast
+            ? s.contrast
+            : clampPercent(stored.contrast),
+          activeWindowChannel: s.touched.activeWindowChannel
+            ? s.activeWindowChannel
+            : stored.activeWindowChannel,
+        };
+      });
+    },
+    []
+  );
 
   const [displayedSamples, setDisplayedSamples] =
     useState<DisplayedSamples | null>(null);
@@ -830,6 +1084,32 @@ export function ImageDisplayProvider({
     setDisplayedSamples(null);
   }
 
+  // Each image has its own Display panel, so a new SUBJECT starts from the
+  // defaults (and from its own record, once the persistence writer has read
+  // it). Reset during render for the reason given above.
+  //
+  // The windows go back to the placeholder here too, stills included. The
+  // container reset above is keyed on `containerId`, which is null for every
+  // still, so nothing used to reset between two stills: after a 16-bit still,
+  // an 8-bit one (which never reports a range) kept the previous `''` window
+  // as `measured`, showed Min/Max sliders that moved nothing — and with
+  // persistence, its first Brightness edit would have written the previous
+  // image's window into its record.
+  const [scopedSubjectId, setScopedSubjectId] = useState(subjectId);
+  if (subjectId !== scopedSubjectId) {
+    setScopedSubjectId(subjectId);
+    setState(s => ({
+      ...s,
+      subjectId,
+      brightness: 100,
+      contrast: 100,
+      activeWindowChannel: null,
+      channelWindows: { [FALLBACK_CHANNEL]: DEFAULT_CHANNEL_WINDOW },
+      restoredWindows: NO_RESTORED_WINDOWS,
+      touched: UNTOUCHED,
+    }));
+  }
+
   const reportDisplayedSamples = useCallback((samples: DisplayedSamples) => {
     setDisplayedSamples(samples);
   }, []);
@@ -844,6 +1124,31 @@ export function ImageDisplayProvider({
   const windowChannel = resolveWindowChannel(state);
   const activeWindow =
     state.channelWindows[windowChannel] ?? DEFAULT_CHANNEL_WINDOW;
+
+  const persistableDisplay = useMemo<PersistedDisplaySettings>(() => {
+    const windows: Record<string, PersistedWindow> = Object.create(null);
+    for (const [channel, w] of Object.entries(state.restoredWindows)) {
+      windows[channel] = w;
+    }
+    for (const [channel, w] of Object.entries(state.channelWindows)) {
+      if (w?.measured && w.userSet) {
+        windows[channel] = { min: w.min, max: w.max };
+      }
+    }
+    return {
+      v: 1,
+      brightness: state.brightness,
+      contrast: state.contrast,
+      activeWindowChannel: state.activeWindowChannel,
+      windows,
+    };
+  }, [
+    state.restoredWindows,
+    state.channelWindows,
+    state.brightness,
+    state.contrast,
+    state.activeWindowChannel,
+  ]);
 
   const value = useMemo<ImageDisplayContextValue>(
     () => ({
@@ -879,6 +1184,9 @@ export function ImageDisplayProvider({
       resetWindow,
       resetBrightnessContrast,
       resetDisplay,
+      displaySubjectId: state.subjectId,
+      persistableDisplay,
+      applyPersistedDisplay,
     }),
     [
       state,
@@ -907,6 +1215,8 @@ export function ImageDisplayProvider({
       resetWindow,
       resetBrightnessContrast,
       resetDisplay,
+      persistableDisplay,
+      applyPersistedDisplay,
     ]
   );
 
