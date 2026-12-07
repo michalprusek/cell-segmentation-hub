@@ -126,6 +126,34 @@ describe('a restore that arrives before the first frame', () => {
     expect(api.persistableDisplay.windows).toEqual({});
   });
 
+  it('survives a flat first frame: the real frame after it does not re-fit the restored window', () => {
+    // An unilluminated first frame reports min === max. The flat-frame branch
+    // re-fits such a channel once real data arrives — but only a window the
+    // user does not own; a restored one is theirs.
+    render(<Harness subject="V" container="V" />);
+    act(() => {
+      api.applyPersistedDisplay(
+        'V',
+        record({ windows: { TIRF: { min: 3000, max: 9000 } } })
+      );
+    });
+    act(() => {
+      api.setVisibleChannels(['TIRF']);
+      api.reportChannelRanges({ TIRF: { min: 0, max: 0 } }, 'V');
+    });
+    act(() => {
+      api.reportChannelRanges({ TIRF: { min: 640, max: 5000 } }, 'V');
+    });
+
+    expect(api.channelWindows.TIRF).toMatchObject({
+      min: 3000,
+      max: 9000,
+      userSet: true,
+      observedMin: 0,
+      observedMax: 5000,
+    });
+  });
+
   it('keeps a restored window of a channel not shown yet in what is saved', () => {
     render(<Harness subject="V" container="V" />);
     act(() => {
