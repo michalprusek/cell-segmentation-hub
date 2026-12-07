@@ -297,7 +297,7 @@ See [Sperm projects](../guides/project-types/sperm.md) for the editor and export
 behaviour built on those fields.
 
 **A fragment with a spur is not merged with its neighbours.** To keep crossing
-sperm apart, the graph assembly refuses to merge two same-class *elongated*
+sperm apart, the graph assembly refuses to merge two same-class _elongated_
 fragments when the skeleton of their union has a branch point (`merge_cost`
 skips this test for blob classes, i.e. the head in the three-part scheme). A
 branch inside one fragment alone (a spur) counts too, as long as it survives in
