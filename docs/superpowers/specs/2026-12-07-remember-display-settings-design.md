@@ -133,7 +133,7 @@ the backend recreate. Inspect the created column types (gate D).
 - `windows` holds ONLY channels the user adjusted (see provenance below). `""`
   is the existing `FALLBACK_CHANNEL` (stills, single-channel videos).
 - Strict validation (zod, unknown keys refused with 400): `v` = 1; brightness
-  and contrast finite, 0..200; `windows` ≤ 32 entries; `min`/`max` integers
+  and contrast finite, 0..200; `windows` ≤ 256 entries (was 32 in the first draft: nothing caps a video's channel count, so the editor caps what it offers instead); `min`/`max` integers
   0..4294967295 with `min ≤ max`.
 - **Channel names go through the shared gate `isSafeChannelName`**
   (`backend/src/services/video/types.ts`: `/^[A-Za-z0-9_-]{1,64}$/` AND not

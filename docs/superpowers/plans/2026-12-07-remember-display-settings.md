@@ -14,7 +14,7 @@
 
 - Subject key: `image.parentVideoId ?? image.id`; frontend `videoContainerId ?? imageId`.
 - Payload v1: `{ v: 1, brightness, contrast, activeWindowChannel, windows: { [channel]: { min, max } } }`, strict.
-- brightness/contrast finite 0..200; windows ≤ 32 entries; min/max integers 0..4294967295, min ≤ max.
+- brightness/contrast finite 0..200; windows ≤ 256 entries (32 in the first plan; raised after review); min/max integers 0..4294967295, min ≤ max.
 - Channel names via `isSafeChannelName` (`backend/src/services/video/types.ts`); `""` allowed only as a `windows` key.
 - Access via `SharingService.getProjectAccess` (throws on DB failure → 500); no image or no access → 404.
 - GET `Cache-Control: no-store`. PUT/DELETE write nothing and answer 204 when `req.impersonator` is set.

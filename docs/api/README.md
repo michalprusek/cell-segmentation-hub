@@ -265,14 +265,15 @@ Mounted twice, so the same handlers are reachable as
 > **Display settings are per user × image, and a video is one image.** A frame's
 > id addresses its container's record (`parentVideoId ?? id`). The payload is
 > `{ v: 1, brightness, contrast, activeWindowChannel, windows: { [channel]: { min, max } } }`:
-> brightness and contrast 0–200, at most 32 windows, `min`/`max` integers
+> brightness and contrast 0–200, at most 256 windows (the editor never offers more), `min`/`max` integers
 > 0–4294967295 with `min ≤ max`, channel names as everywhere else
 > (`/^[A-Za-z0-9_-]{1,64}$/`, no `Object.prototype` member), and `""` as the key
 > of the window of an image with no channel set. Unknown keys answer 400. GET
 > answers `{ settings, updatedAt }` (both null when nothing is stored) with
 > `Cache-Control: no-store`. No image, or no access to its project, answers 404.
 > While an admin impersonates the user, PUT and DELETE answer 204 and write
-> nothing.
+> nothing. The editor sends PUT and DELETE as `keepalive` fetches (so a write in
+> flight survives the tab closing), not through the axios client.
 
 ---
 
