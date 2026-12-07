@@ -359,11 +359,13 @@ interface ImageDisplayContextValue extends ImageDisplayState {
    *  active channel, and only the windows the user set (restored ones not yet
    *  shown included, so a save never drops them). */
   persistableDisplay: PersistedDisplaySettings;
-  /** Restore a stored record for `subjectId`. Ignored if another image is on
-   *  screen by now. A user edit made since the image opened wins over it. */
+  /** Restore the stored record for `subjectId` (null: the read found none).
+   *  Ignored if another image is on screen by now. A user edit made since the
+   *  image opened wins over it, and moves `displayEditVersion` so the merged
+   *  panel is written. */
   applyPersistedDisplay: (
     subjectId: string,
-    settings: PersistedDisplaySettings
+    settings: PersistedDisplaySettings | null
   ) => void;
 }
 
@@ -985,6 +987,10 @@ export function ImageDisplayProvider({
     }));
   }, []);
 
+  // The card's Reset: the whole panel back to what a first visit shows,
+  // the channel tab included (it returns to the segmentation source). So the
+  // panel is at its defaults afterwards and the writer DELETEs the record —
+  // keeping the tab would store a record holding nothing but the tab.
   const resetDisplay = useCallback(() => {
     setState(s => ({
       ...s,
@@ -992,10 +998,11 @@ export function ImageDisplayProvider({
       restoredWindows: NO_RESTORED_WINDOWS,
       brightness: 100,
       contrast: 100,
+      activeWindowChannel: null,
       touched: {
-        ...s.touched,
         brightness: true,
         contrast: true,
+        activeWindowChannel: true,
         windowsReset: true,
       },
       displayEditVersion: s.displayEditVersion + 1,
@@ -1006,12 +1013,34 @@ export function ImageDisplayProvider({
    *  user changed since this image opened: a window the user set (`userSet`),
    *  Brightness, Contrast or the channel tab they touched, and every window
    *  after a Reset. Windows of channels not reported yet wait in
-   *  `restoredWindows` for their first range (`applyRanges`). */
+   *  `restoredWindows` for their first range (`applyRanges`).
+   *
+   *  Called once per image when its record has been READ, with null when there
+   *  is none. If the user already changed something by then, the edit counter
+   *  moves once more: the writer holds edits until the record is read (an edit
+   *  written before it would replace the record with a snapshot that never saw
+   *  it), and this is what makes it write the MERGED panel — the user's edits
+   *  plus everything restored — instead. */
   const applyPersistedDisplay = useCallback(
-    (forSubject: string, stored: PersistedDisplaySettings) => {
+    (forSubject: string, stored: PersistedDisplaySettings | null) => {
       setState(s => {
         if (s.subjectId !== forSubject) {
           return s;
+        }
+        const { touched } = s;
+        const userEdited =
+          touched.brightness ||
+          touched.contrast ||
+          touched.activeWindowChannel ||
+          touched.windowsReset ||
+          Object.values(s.channelWindows).some(w => w?.userSet);
+        const version = userEdited
+          ? s.displayEditVersion + 1
+          : s.displayEditVersion;
+        if (!stored) {
+          return version === s.displayEditVersion
+            ? s
+            : { ...s, displayEditVersion: version };
         }
         const windows = { ...s.channelWindows };
         const pending: Record<string, PersistedWindow> = Object.create(null);
@@ -1040,6 +1069,7 @@ export function ImageDisplayProvider({
           activeWindowChannel: s.touched.activeWindowChannel
             ? s.activeWindowChannel
             : stored.activeWindowChannel,
+          displayEditVersion: version,
         };
       });
     },

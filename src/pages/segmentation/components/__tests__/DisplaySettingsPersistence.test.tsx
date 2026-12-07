@@ -283,6 +283,98 @@ describe('writing', () => {
   });
 });
 
+describe('an edit made before the record has been read', () => {
+  it('is written together with the record, never instead of it', async () => {
+    // The record holds a contrast and a window of a channel not shown yet.
+    // A Brightness edit made while the GET is slow must not replace them with
+    // a snapshot taken before the restore.
+    const get = deferred<unknown>();
+    api.getDisplaySettings.mockReturnValue(get.promise);
+    render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(130));
+    await settle(1000);
+    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+
+    get.resolve({
+      settings: record({
+        contrast: 140,
+        windows: { TIRF: { min: 3000, max: 3600 } },
+      }),
+      updatedAt: 'x',
+    });
+    await settle(); // the restore renders, and schedules the merged write
+    await settle(500);
+
+    expect(api.putDisplaySettings).toHaveBeenCalledTimes(1);
+    expect(api.putDisplaySettings).toHaveBeenCalledWith(
+      'V',
+      record({
+        brightness: 130,
+        contrast: 140,
+        windows: { TIRF: { min: 3000, max: 3600 } },
+      })
+    );
+  });
+
+  it('is written once the read finds no record', async () => {
+    const get = deferred<unknown>();
+    api.getDisplaySettings.mockReturnValue(get.promise);
+    render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(130));
+    await settle(1000);
+    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+
+    get.resolve(NOTHING);
+    await settle();
+    await settle(500);
+    expect(api.putDisplaySettings).toHaveBeenCalledWith(
+      'V',
+      record({ brightness: 130 })
+    );
+  });
+
+  it('is never written when the record could not be read, so it cannot overwrite it', async () => {
+    api.getDisplaySettings.mockRejectedValue(new Error('502'));
+    const { unmount } = render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setBrightness(130));
+    await settle(2000);
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    unmount();
+    await settle();
+    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+    expect(api.deleteDisplaySettings).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a restore alone still writes nothing', async () => {
+    api.getDisplaySettings.mockResolvedValue({
+      settings: record({ contrast: 140 }),
+      updatedAt: 'x',
+    });
+    render(<Harness subject="V" />);
+    await settle(2000);
+    expect(api.putDisplaySettings).not.toHaveBeenCalled();
+  });
+});
+
+describe('Reset', () => {
+  it('forgets the record even after a channel tab was picked', async () => {
+    render(<Harness subject="V" />);
+    await settle();
+    act(() => display.setActiveWindowChannel('TIRF'));
+    act(() => display.setBrightness(120));
+    await settle(500);
+    act(() => display.resetDisplay());
+    await settle(500);
+    expect(api.deleteDisplaySettings).toHaveBeenCalledWith('V');
+  });
+});
+
 describe('while an admin impersonates the user', () => {
   it('reads the record but never writes', async () => {
     api.getDisplaySettings.mockResolvedValue({

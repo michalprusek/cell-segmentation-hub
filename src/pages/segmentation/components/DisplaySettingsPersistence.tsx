@@ -13,8 +13,18 @@
  * pending write is sent at once when the image changes or the editor closes,
  * and on `pagehide` (F5, closing the tab) by a `keepalive` fetch, the one
  * request a browser lets outlive the page. Reading the next image waits for
- * those writes, so coming straight back to an image cannot read its record
- * from before the write landed.
+ * this writer's pending writes, so going back to an image within one editor
+ * session cannot read its record from before the write landed. (A remount of
+ * the editor gets a new writer, which does not wait for the old one's last
+ * write; that is a window of one round trip.)
+ *
+ * Nothing is written for an image until its record has been READ. An edit made
+ * before that would replace the record with a snapshot that never saw it —
+ * the contrast and the windows of the channels not touched would be gone. So
+ * such an edit is held; once the read settles, the provider merges the record
+ * under the user's edits and moves the edit counter, and the MERGED panel is
+ * written. If the read fails, nothing is written for that image this visit:
+ * an edit that cannot be merged must not overwrite what it could not see.
  *
  * Failures are logged, not toasted: nobody waits on these writes, and a toast
  * per failed debounce would be noise. The record is best-effort; the image
@@ -140,6 +150,8 @@ export default function DisplaySettingsPersistence({
     applyPersistedDisplay,
   } = useImageDisplay();
   const writer = useMemo(() => new DisplaySettingsWriter(), []);
+  // The image whose record has been read. Edits of any other are held.
+  const readSubject = useRef<string | null>(null);
 
   // Read the record of the image on screen, after any pending write of the
   // previous one (see the header). An answer for an image no longer on screen
@@ -164,16 +176,16 @@ export default function DisplaySettingsPersistence({
         if (controller.signal.aborted) {
           return;
         }
-        const restored = sanitizePersistedDisplay(settings);
-        if (restored) {
-          applyPersistedDisplay(subjectId, restored);
-        }
+        // Marked read BEFORE applying: the apply may move the edit counter,
+        // and the write it triggers must not be held.
+        readSubject.current = subjectId;
+        applyPersistedDisplay(subjectId, sanitizePersistedDisplay(settings));
       } catch (err) {
         if (!controller.signal.aborted) {
-          logger.warn('Loading the display settings failed', {
-            subjectId,
-            err,
-          });
+          logger.warn(
+            'Loading the display settings failed; changes to this image will not be saved this visit',
+            { subjectId, err }
+          );
         }
       }
     })();
@@ -188,7 +200,11 @@ export default function DisplaySettingsPersistence({
       return;
     }
     seenVersion.current = displayEditVersion;
-    if (writesEnabled && displaySubjectId) {
+    if (
+      writesEnabled &&
+      displaySubjectId &&
+      readSubject.current === displaySubjectId
+    ) {
       writer.schedule(displaySubjectId, persistableDisplay);
     }
   }, [
