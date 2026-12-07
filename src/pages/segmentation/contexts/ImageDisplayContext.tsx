@@ -848,7 +848,16 @@ export function ImageDisplayProvider({
         const key = resolveWindowChannel(s);
         const current = s.channelWindows[key] ?? DEFAULT_CHANNEL_WINDOW;
         const next = edit(current);
-        if (next.min === current.min && next.max === current.max) {
+        // An explicit action that repeats the cutoffs (Auto on an image whose
+        // samples sit at both ends picks exactly the fitted range) is still
+        // the user's choice: it must become `userSet`, or a record arriving
+        // afterwards would replace it. Only a repeat on a window that is
+        // already the user's changes nothing.
+        if (
+          next.min === current.min &&
+          next.max === current.max &&
+          current.userSet
+        ) {
           return s;
         }
         return {

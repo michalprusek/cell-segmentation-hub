@@ -433,6 +433,40 @@ describe('an edit made before the record has been read', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('A -> B -> A with a failed re-read of A writes nothing over A (the earlier read no longer counts)', async () => {
+    // A was read once (contrast 140). Moving away resets the panel; coming
+    // back starts from the defaults again, and this time the read fails.
+    // An edit must not then write those defaults over A's record.
+    const forB = deferred<unknown>();
+    let readsOfA = 0;
+    api.getDisplaySettings.mockImplementation((id: string) => {
+      if (id === 'B') {
+        return forB.promise;
+      }
+      readsOfA++;
+      return readsOfA === 1
+        ? Promise.resolve({
+            settings: record({ contrast: 140 }),
+            updatedAt: 'x',
+          })
+        : Promise.reject(new Error('502'));
+    });
+    const { rerender } = render(<Harness subject="A" />);
+    await settle();
+    expect(display.contrast).toBe(140);
+
+    rerender(<Harness subject="B" />);
+    await settle();
+    rerender(<Harness subject="A" />);
+    await settle();
+    expect(readsOfA).toBe(2);
+    expect(display.contrast).toBe(100);
+
+    act(() => display.setBrightness(120));
+    await settle(2000);
+    expect(writes()).toEqual([]);
+  });
+
   it('a restore alone still writes nothing', async () => {
     api.getDisplaySettings.mockResolvedValue({
       settings: record({ contrast: 140 }),

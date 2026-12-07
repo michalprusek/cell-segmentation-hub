@@ -195,6 +195,11 @@ export default function DisplaySettingsPersistence({
       return;
     }
     const subjectId = displaySubjectId;
+    // A new subject has not been read, whatever was read before: the provider
+    // reset the panel to its defaults, so an earlier read of this same image
+    // (A -> B -> A) no longer describes what is on screen. Writes wait for
+    // this read again, and stay off if it fails.
+    readSubject.current = null;
     const controller = new AbortController();
     void (async () => {
       await writer.flush();

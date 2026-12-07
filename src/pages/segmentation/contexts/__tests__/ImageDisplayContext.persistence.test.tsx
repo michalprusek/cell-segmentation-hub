@@ -214,6 +214,37 @@ describe('a restore that arrives after the first frame', () => {
     });
   });
 
+  it("an explicit window action counts as the user's even when it repeats the current cutoffs (Auto on a full-range image)", () => {
+    render(<Harness subject="S" />);
+    act(() => {
+      api.reportChannelRanges({ '': { min: 100, max: 500 } }, 'src-S');
+    });
+    const before = api.displayEditVersion;
+    act(() => api.setWindow(100, 500)); // what Auto picks here: the full range
+    expect(api.displayEditVersion).toBe(before + 1);
+    expect(api.channelWindows['']).toMatchObject({ userSet: true });
+
+    // The record that arrives afterwards must not replace the user's choice.
+    act(() => {
+      api.applyPersistedDisplay(
+        'S',
+        record({ windows: { '': { min: 200, max: 300 } } })
+      );
+    });
+    expect(api.channelWindows['']).toMatchObject({ min: 100, max: 500 });
+  });
+
+  it("a repeated action on a window already the user's is not a new edit", () => {
+    render(<Harness subject="S" />);
+    act(() => {
+      api.reportChannelRanges({ '': { min: 100, max: 500 } }, 'src-S');
+    });
+    act(() => api.setWindow(150, 450));
+    const before = api.displayEditVersion;
+    act(() => api.setWindow(150, 450));
+    expect(api.displayEditVersion).toBe(before);
+  });
+
   it('leaves what the user already changed (brightness, active channel) and applies the rest', () => {
     render(<Harness subject="V" container="V" />);
     showVideo();
