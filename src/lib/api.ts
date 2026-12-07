@@ -139,6 +139,7 @@ export interface SegmentationRequest {
 
 import type { PolygonPartClass } from '@/lib/segmentation';
 import type { EssayJob, EssayJobOptions } from '@/types/essays';
+import type { PersistedDisplaySettings } from '@/lib/displaySettings';
 
 /** One microtubule type-label in a project's palette (SSOT for name + colour).
  *  A polyline references it by `id` via its `mtType` field. */
@@ -2647,6 +2648,38 @@ class ApiClient {
     }>
   ): Promise<void> {
     await this.instance.patch(`/images/${imageId}/channels`, { channels });
+  }
+
+  /** The signed-in user's Display panel record for an image (a frame's id
+   *  addresses its video container's record). `settings` is returned as
+   *  received: the caller sanitises it before restoring anything. */
+  async getDisplaySettings(
+    imageId: string,
+    signal?: AbortSignal
+  ): Promise<{ settings: unknown; updatedAt: string | null }> {
+    const response = await this.instance.get(
+      `/images/${imageId}/display-settings`,
+      { signal }
+    );
+    return this.extractData(response);
+  }
+
+  async putDisplaySettings(
+    imageId: string,
+    settings: PersistedDisplaySettings
+  ): Promise<void> {
+    await this.instance.put(`/images/${imageId}/display-settings`, settings);
+  }
+
+  /** Reset: forget the record. */
+  async deleteDisplaySettings(imageId: string): Promise<void> {
+    await this.instance.delete(`/images/${imageId}/display-settings`);
+  }
+
+  /** Absolute URL of the record, for the `keepalive` fetch made on pagehide,
+   *  which axios cannot make. */
+  displaySettingsUrl(imageId: string): string {
+    return `${this.baseURL}/images/${imageId}/display-settings`;
   }
 
   async changePassword(data: {

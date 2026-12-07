@@ -573,6 +573,52 @@ describe('images', () => {
     );
   });
 
+  it('getDisplaySettings — GET /images/:id/display-settings, unwrapped, signal forwarded', async () => {
+    const payload = { settings: { v: 1 }, updatedAt: '2026-12-07T10:00:00Z' };
+    mockAxiosInstance.get.mockResolvedValue(ok(payload));
+    const signal = new AbortController().signal;
+
+    await expect(c().getDisplaySettings('img-1', signal)).resolves.toEqual(
+      payload
+    );
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/images/img-1/display-settings',
+      { signal }
+    );
+  });
+
+  it('putDisplaySettings — PUT the record as the body', async () => {
+    mockAxiosInstance.put.mockResolvedValue(ok({ updatedAt: 'x' }));
+    const settings = {
+      v: 1 as const,
+      brightness: 80,
+      contrast: 100,
+      activeWindowChannel: null,
+      windows: {},
+    };
+    await expect(
+      c().putDisplaySettings('img-1', settings)
+    ).resolves.toBeUndefined();
+    expect(mockAxiosInstance.put).toHaveBeenCalledWith(
+      '/images/img-1/display-settings',
+      settings
+    );
+  });
+
+  it('deleteDisplaySettings — DELETE /images/:id/display-settings', async () => {
+    mockAxiosInstance.delete.mockResolvedValue({ status: 204, data: '' });
+    await expect(c().deleteDisplaySettings('img-1')).resolves.toBeUndefined();
+    expect(mockAxiosInstance.delete).toHaveBeenCalledWith(
+      '/images/img-1/display-settings'
+    );
+  });
+
+  it('displaySettingsUrl — absolute, for a keepalive fetch outside axios', () => {
+    expect(c().displaySettingsUrl('img-1')).toBe(
+      'http://localhost:3001/api/images/img-1/display-settings'
+    );
+  });
+
   it('uploadImages — reports progress via onUploadProgress', async () => {
     const progressCallback = vi.fn();
     mockAxiosInstance.post.mockImplementation((_url, _data, config) => {

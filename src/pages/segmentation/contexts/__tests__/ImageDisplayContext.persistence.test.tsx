@@ -11,7 +11,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { ImageDisplayProvider, useImageDisplay } from '../ImageDisplayContext';
-import type { PersistedDisplaySettings } from '../../utils/displaySettings';
+import type { PersistedDisplaySettings } from '@/lib/displaySettings';
 
 type Display = ReturnType<typeof useImageDisplay>;
 let api: Display;

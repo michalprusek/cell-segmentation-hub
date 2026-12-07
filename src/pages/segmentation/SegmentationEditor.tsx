@@ -91,7 +91,7 @@ const SegmentationEditor = () => {
     projectId: string;
     imageId: string;
   }>();
-  const { user } = useAuth();
+  const { user, impersonatedBy } = useAuth();
   const { t } = useLanguage();
   // Only hole detection is still a per-user global. The model and its
   // calibrated threshold belong to the project and are resolved below, AFTER
@@ -2892,6 +2892,7 @@ const SegmentationEditor = () => {
         headerRef={headerRef}
         kymographsUrl={kymographsUrl}
         user={user}
+        impersonating={!!impersonatedBy}
         projectId={projectId}
         imageId={imageId}
         projectType={projectType}

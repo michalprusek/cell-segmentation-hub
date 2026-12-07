@@ -25,6 +25,7 @@ import CanvasContent from './canvas/CanvasContent';
 import { overlayScaleStyle } from '../utils/overlayScale';
 import VideoFrameImage from './canvas/VideoFrameImage';
 import FrameWindowPrefetcher from './canvas/FrameWindowPrefetcher';
+import DisplaySettingsPersistence from './DisplaySettingsPersistence';
 import FrameLoadingGate from './canvas/FrameLoadingGate';
 import { SegmentChannelDialog } from '@/components/project/SegmentChannelDialog';
 import DeleteTrackScopeDialog, {
@@ -88,6 +89,9 @@ export interface SegmentationEditorLayoutProps {
 
   // Route / context-derived scalars
   user: { id?: string } | null | undefined;
+  /** An admin is acting as `user`: their Display panel is shown but never
+   *  written (see DisplaySettingsPersistence). */
+  impersonating?: boolean;
   projectId: string | undefined;
   imageId: string | undefined;
   projectType: ProjectType | undefined;
@@ -254,6 +258,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   headerRef,
   kymographsUrl,
   user,
+  impersonating = false,
   projectId,
   imageId,
   projectType,
@@ -356,7 +361,17 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
       : video.isLoading);
 
   return (
-    <ImageDisplayProvider userId={user?.id} containerId={videoContainerId}>
+    <ImageDisplayProvider
+      userId={user?.id}
+      containerId={videoContainerId}
+      // One Display panel per image; every frame of a video shares its
+      // container's. Stable while the layout is mounted: it only mounts once
+      // the image row (and so its parentVideoId) is known.
+      subjectId={videoContainerId ?? imageId ?? null}
+    >
+      {user?.id && (
+        <DisplaySettingsPersistence writesEnabled={!impersonating} />
+      )}
       {/* Headless sliding-window prefetcher: warms the FrameImageCache
           for the per-channel PNGs around `video.frameIndex` and seeds
           the React Query cache with polygon JSON for the same window.

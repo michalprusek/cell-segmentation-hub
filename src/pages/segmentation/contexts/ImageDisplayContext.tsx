@@ -37,7 +37,7 @@ import type { SampleBuffer } from '@/lib/histogram';
 import type {
   PersistedDisplaySettings,
   PersistedWindow,
-} from '../utils/displaySettings';
+} from '@/lib/displaySettings';
 
 /** One channel's window/level, in raw sample units.
  *

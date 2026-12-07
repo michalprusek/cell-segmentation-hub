@@ -136,8 +136,16 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
+/** Set by a test to sign in as an impersonating admin. */
+const mockAuth = vi.hoisted(() => ({
+  impersonatedBy: null as { id: string; email: string } | null,
+}));
+
 vi.mock('@/contexts/exports', () => ({
-  useAuth: () => ({ user: { id: 'u1', email: 'test@example.com' } }),
+  useAuth: () => ({
+    user: { id: 'u1', email: 'test@example.com' },
+    impersonatedBy: mockAuth.impersonatedBy,
+  }),
   // A STABLE `t`, as production's `useCallback` one is. A new function per
   // render re-runs every effect that lists `t`, including the segmentation
   // load, which then re-fetches for ever once a frame has real polygons.
@@ -405,6 +413,14 @@ const mockChildProps = vi.hoisted(() => ({
   channelsSection: null as any,
   canvasPolygon: null as any,
   svgFilters: null as any,
+  displayPersistence: null as any,
+}));
+
+vi.mock('../components/DisplaySettingsPersistence', () => ({
+  default: (props: any) => {
+    mockChildProps.displayPersistence = props;
+    return null;
+  },
 }));
 
 vi.mock('../components/canvas/VideoFrameImage', () => ({
@@ -3449,6 +3465,7 @@ describe('channel setup wiring — what the layout tells the canvas', () => {
     mockProjectData.images = [frame];
     mockParams.imageId = 'img-1';
     mockChildProps.displayProvider = null;
+    mockChildProps.displayPersistence = null;
     mockChildProps.videoFrameImage = null;
     mockChildProps.frameWindowPrefetcher = null;
     mockChildProps.channelsSection = null;
@@ -3486,6 +3503,30 @@ describe('channel setup wiring — what the layout tells the canvas', () => {
     mockProjectData.images = [{ ...frame, parentVideoId: null }];
     renderEditor();
     expect(mockChildProps.displayProvider.containerId).toBeNull();
+  });
+
+  it("files a frame's Display panel under its video, so every frame shares one record", () => {
+    renderEditor();
+    expect(mockChildProps.displayProvider.subjectId).toBe('vid-1');
+    expect(mockChildProps.displayPersistence).toEqual({ writesEnabled: true });
+  });
+
+  it("files a standalone image's Display panel under the image itself", () => {
+    mockProjectData.images = [{ ...frame, parentVideoId: null }];
+    renderEditor();
+    expect(mockChildProps.displayProvider.subjectId).toBe('img-1');
+  });
+
+  it('never writes the Display panel while an admin impersonates the user', () => {
+    mockAuth.impersonatedBy = { id: 'admin-1', email: 'a@example.com' };
+    try {
+      renderEditor();
+      expect(mockChildProps.displayPersistence).toEqual({
+        writesEnabled: false,
+      });
+    } finally {
+      mockAuth.impersonatedBy = null;
+    }
   });
 
   it('waits while the container is still loading', () => {
