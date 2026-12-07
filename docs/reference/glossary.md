@@ -128,4 +128,6 @@ of a video, shared by everyone in the project. Its status is `ok`,
 `orphaned` (no microtubule matches it any more).
 
 **Window / level** — the intensity range mapped to black and white when
-displaying high-bit-depth data. **Per channel** in this app, and session-only.
+displaying high-bit-depth data. **Per channel** in this app, and remembered per
+user and image (a video counts as one image) on the server, with Brightness and
+Contrast; see [Remembered per image](../guides/videos-and-channels.md#remembered-per-image).

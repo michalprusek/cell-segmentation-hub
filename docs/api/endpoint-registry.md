@@ -119,6 +119,9 @@ The system currently tracks **19 API endpoints** organized into **6 categories**
 - `GET /api/projects/:projectId/images/:imageId` - Detail obrázku
 - `DELETE /api/projects/:projectId/images/:imageId` - Smazání obrázku
 - `POST /api/projects/:projectId/images/:imageId/segment` - Spuštění segmentace obrázku
+- `GET /api/images/:imageId/display-settings` - Uložené nastavení zobrazení obrázku (uživatel × obrázek/video)
+- `PUT /api/images/:imageId/display-settings` - Uložení nastavení zobrazení obrázku
+- `DELETE /api/images/:imageId/display-settings` - Zapomenutí nastavení zobrazení obrázku (Reset)
 
 #### Documentation Endpoints (🌐 Public)
 

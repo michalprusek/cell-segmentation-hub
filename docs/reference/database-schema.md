@@ -313,6 +313,31 @@ the project or the video deletes its sets.
   such a set keeps its status, `trackId` and version until a settled read
   decides.
 
+### `ImageDisplaySettings` → `image_display_settings`
+
+The editor's Display panel as one user last left it on one image: the Min/Max
+of each channel they adjusted, Brightness, Contrast and the channel the Min/Max
+sliders edit
+([Remembered per image](../guides/videos-and-channels.md#remembered-per-image)).
+Migration `20261207_image_display_settings`, generated with `prisma migrate
+diff`.
+
+| column      | type                                              | meaning                                                                                              |
+| ----------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `userId`    | `TEXT NOT NULL`                                   | FK `users(id)`, `ON DELETE CASCADE ON UPDATE CASCADE`                                                |
+| `imageId`   | `TEXT NOT NULL`                                   | the DISPLAY SUBJECT: a still, or the video container for all of its frames; FK `images(id)`, cascade |
+| `settings`  | `JSONB NOT NULL`                                  | version 1: `{ v, brightness, contrast, activeWindowChannel, windows }`, see the API reference        |
+| `createdAt` | `TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP` |                                                                                                      |
+| `updatedAt` | `TIMESTAMP(3) NOT NULL`                           | set by Prisma (`@updatedAt`)                                                                         |
+
+Primary key (`userId`, `imageId`) (`image_display_settings_pkey`); index
+`image_display_settings_imageId_idx` serves the cascade from `images`. Deleting
+the user or the image deletes the rows. `settings` is validated by
+`displaySettingsSchema` on every write and again on every read (a row that no
+longer passes reads as nothing). There is no version column: it is a view
+preference, the last write wins, and losing a race between two tabs of the same
+user reverts a view, never data.
+
 ### Segmenter tables
 
 `SegmenterDataset` → `segmenter_datasets`, `SegmenterImage` →
