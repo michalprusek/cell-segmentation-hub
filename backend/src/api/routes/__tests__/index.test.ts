@@ -79,6 +79,22 @@ vi.mock('../imageRoutes', () => {
   );
   return { default: r };
 });
+// Answers only its own path, like the real router (which has no catch-all):
+// everything else must fall through to imageRoutes mounted after it.
+vi.mock('../imageDisplaySettingsRoutes', () => {
+  const r = require('express').Router();
+  r.use(
+    (
+      req: { path: string },
+      res: { status: (c: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) =>
+      /\/display-settings$/.test(req.path)
+        ? res.status(200).json({ stub: 'imageDisplaySettingsRoutes' })
+        : next()
+  );
+  return { default: r };
+});
 vi.mock('../segmentationRoutes', () => {
   const r = require('express').Router();
   r.use(
@@ -130,14 +146,15 @@ vi.mock('../exportRoutes', () => {
   const r = require('express').Router();
   // Mounted on bare /api, ahead of the /api/kymographs mount. The real router
   // has no catch-all; a stub that answered every /api path would hide that
-  // mount, so it passes kymograph paths on.
+  // mount, so it passes kymograph and display-settings paths on.
   r.use(
     (
       req: { path: string },
       res: { status: (c: number) => { json: (b: unknown) => void } },
       next: () => void
     ) =>
-      req.path.startsWith('/kymographs/')
+      req.path.startsWith('/kymographs/') ||
+      /^\/images\/[^/]+\/display-settings$/.test(req.path)
         ? next()
         : res.status(200).json({ stub: true })
   );
@@ -147,14 +164,15 @@ vi.mock('../sharingRoutes', () => {
   const r = require('express').Router();
   // Mounted on bare /api, ahead of the /api/kymographs mount. The real router
   // has no catch-all; a stub that answered every /api path would hide that
-  // mount, so it passes kymograph paths on.
+  // mount, so it passes kymograph and display-settings paths on.
   r.use(
     (
       req: { path: string },
       res: { status: (c: number) => { json: (b: unknown) => void } },
       next: () => void
     ) =>
-      req.path.startsWith('/kymographs/')
+      req.path.startsWith('/kymographs/') ||
+      /^\/images\/[^/]+\/display-settings$/.test(req.path)
         ? next()
         : res.status(200).json({ stub: true })
   );
@@ -334,6 +352,20 @@ describe('setupRoutes() — route mounting', () => {
     expect(
       (await request(app).get('/api/kymographs/videos/c/tracks')).body
     ).toEqual({ stub: 'kymographRoutes' });
+  });
+
+  it('mounts the display-settings routes on /api/images only, before imageRoutes', async () => {
+    expect(
+      (await request(app).get('/api/images/i1/display-settings')).body
+    ).toEqual({ stub: 'imageDisplaySettingsRoutes' });
+    // Everything else under /api/images still reaches imageRoutes...
+    expect((await request(app).get('/api/images/i1/display')).body).toEqual({
+      stub: true,
+    });
+    // ...and /api/projects never offers display settings.
+    expect(
+      (await request(app).get('/api/projects/i1/display-settings')).body
+    ).toEqual({ stub: true });
   });
 
   it('mounts /api/queue', async () => {
