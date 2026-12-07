@@ -176,12 +176,17 @@ exactly as you left them. Saving the segmentation has nothing to do with it.
 - **Each image starts from its own settings.** Opening another image starts it
   at 100 % / 100 % and the auto-fit, or at what you set on that image before —
   Brightness and Contrast no longer carry over from the previous image.
-- **Reset forgets the image's record**: the next visit is the auto-fit again.
+- **Reset forgets the image's record**: the next visit is the auto-fit again,
+  with the channel tab back on the segmentation source.
 - **Per user.** A collaborator on a shared project has their own settings for the
   same image and never changes yours. An administrator acting as you sees your
   settings but changes nothing in them.
 - Changes are written about half a second after you stop moving a slider, and
-  at once when you leave the image or the page.
+  at once when you leave the image or the page. A change made in the moment
+  before the saved settings have loaded is kept and written together with them.
+  If the saved settings cannot be loaded at all (a network error), nothing you
+  change on that image is saved during that visit, so it cannot overwrite what
+  was stored.
 
 **Smooth image is the exception**: it is kept in browser storage, survives a
 reload and a move to another video, and **Reset** leaves it alone — it is a

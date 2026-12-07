@@ -161,6 +161,12 @@ Access: resolve the image (normalised to its container) → project →
 `404` (do not reveal existence). Any user with access may store THEIR OWN view
 of the image, view-only sharees included — it changes nothing anyone else sees.
 
+**Writes wait for the read** (added after the final review): nothing is written
+for an image until its record has been read, because an edit made while the GET
+is out would otherwise be written as a snapshot that never saw the record. The
+held edit is written merged with the record; a failed read writes nothing for
+that image this visit.
+
 **Concurrency: last write wins, deliberately.** The row is one user's view
 preference; the only race is the same user in two tabs, and losing it reverts a
 view, never data. Failure pattern 24 (compare-and-set) is about writes that can
