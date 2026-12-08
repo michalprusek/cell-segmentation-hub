@@ -457,6 +457,8 @@ describe('an edit made before the record has been read', () => {
 
     rerender(<Harness subject="B" />);
     await settle();
+    // Anything done on B moves the panel to B (A's values are gone from it).
+    act(() => display.setContrast(90));
     rerender(<Harness subject="A" />);
     await settle();
     expect(readsOfA).toBe(2);

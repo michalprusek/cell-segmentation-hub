@@ -7,7 +7,7 @@
  * everything per image when the display subject changes, and counts user edits
  * (`displayEditVersion`) so that only those are ever written back.
  */
-import React from 'react';
+import React, { startTransition } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { ImageDisplayProvider, useImageDisplay } from '../ImageDisplayContext';
@@ -329,6 +329,38 @@ describe('switching the display subject', () => {
     expect(api.activeWindowChannel).toBeNull();
     expect(api.persistableDisplay).toEqual(record());
     expect(api.displaySubjectId).toBe('S2');
+  });
+
+  it('keeps the subject of the props while a lower-priority update is still queued (React rebases it)', () => {
+    // Reproduces production (2026-12-08, Back from an 8-bit to a 16-bit
+    // still, 4 of 6 runs): the subject was reset DURING RENDER while an update
+    // of lower priority (a transition) sat in the same state hook's queue.
+    // React keeps such a render-phase update out of the hook's base state, so
+    // the later rebase of the queued update started from the OLD subject and
+    // the panel's subject silently reverted to the previous image while that
+    // image was no longer on screen.
+    const { rerender } = render(<Harness subject="A" />);
+    act(() => {
+      startTransition(() => api.setBrightness(150));
+      rerender(<Harness subject="B" />);
+    });
+    expect(api.displaySubjectId).toBe('B');
+    // The edit was made on A; it must not land on B.
+    expect(api.brightness).toBe(100);
+  });
+
+  it('a container switch is not undone by a queued lower-priority update either', () => {
+    const { rerender } = render(<Harness subject="A" container="A" />);
+    act(() => {
+      api.setVisibleChannels(['TIRF']);
+      api.setChannelsSeeded(true);
+    });
+    act(() => {
+      startTransition(() => api.setChannelsSeeded(true));
+      rerender(<Harness subject="B" container="B" />);
+    });
+    expect(api.visibleChannels).toEqual([]);
+    expect(api.channelsSeeded).toBe(false);
   });
 
   it('keeps everything while the subject stays the same (frames of one video)', () => {
