@@ -263,6 +263,8 @@ interface ImageDisplayState {
   subjectId: string | null;
   /** The video container the channel state belongs to (null for a still). */
   containerScope: string | null;
+  /** The visit of `subjectId` the per-image state belongs to; see `inScope`. */
+  visit: object;
   /** A restored record's windows for channels not reported yet. */
   restoredWindows: RestoredWindows;
   touched: Touched;
@@ -389,6 +391,7 @@ const DEFAULT_STATE: ImageDisplayState = {
   smoothImage: true,
   subjectId: null,
   containerScope: null,
+  visit: {},
   restoredWindows: NO_RESTORED_WINDOWS,
   touched: UNTOUCHED,
   displayEditVersion: 0,
@@ -661,10 +664,18 @@ function loadSmoothImagePref(): boolean {
   }
 }
 
-/** What is on screen: the props the provider rendered with. */
+/** What is on screen: the props the provider rendered with, and which visit
+ *  of the subject this is. */
 interface DisplayScope {
   containerId: string | null;
   subjectId: string | null;
+  /** A fresh token each time the subject changes (A -> B -> A is two visits
+   *  of A). Per-visit state — the user's edits (`touched`, `userSet`) and
+   *  what was restored — must not outlive the visit: if nothing updated the
+   *  state while B was shown, the raw state still held A's previous visit,
+   *  and returning to A would have counted those old edits as new ones
+   *  (writing without an edit) and kept them over a newer record. */
+  visit: object;
 }
 
 /**
@@ -686,7 +697,8 @@ interface DisplayScope {
  */
 function inScope(s: ImageDisplayState, scope: DisplayScope): ImageDisplayState {
   let out = s;
-  if (out.containerScope !== scope.containerId) {
+  const newVisit = out.visit !== scope.visit;
+  if (out.containerScope !== scope.containerId || newVisit) {
     out = {
       ...out,
       containerScope: scope.containerId,
@@ -699,10 +711,11 @@ function inScope(s: ImageDisplayState, scope: DisplayScope): ImageDisplayState {
       activeWindowChannel: null,
     };
   }
-  if (out.subjectId !== scope.subjectId) {
+  if (out.subjectId !== scope.subjectId || newVisit) {
     out = {
       ...out,
       subjectId: scope.subjectId,
+      visit: scope.visit,
       brightness: 100,
       contrast: 100,
       activeWindowChannel: null,
@@ -737,6 +750,11 @@ export function ImageDisplayProvider({
    *  what a provider without persistence wants. */
   subjectId?: string | null;
 }) {
+  // One token per visit of the subject, derived, never set during render:
+  // `useMemo` keyed on the subject gives A -> B -> A a new token for each
+  // visit, and a render that React throws away throws its token away too.
+  const visit = useMemo<object>(() => ({ subjectId }), [subjectId]);
+
   // Lazy initializer: hydrate the user's channel-colour preferences
   // from localStorage on first render so reopens of the editor preserve
   // "ch0 → red", "ch1 → green", etc.
@@ -748,15 +766,16 @@ export function ImageDisplayProvider({
     smoothImage: loadSmoothImagePref(),
     subjectId,
     containerScope: containerId,
+    visit,
   }));
 
   // The scope last COMMITTED. Updaters normalise against it; it moves in a
   // layout effect, so it is the scope of what the user sees and of every
   // effect that dispatches after the commit.
-  const scopeRef = useRef<DisplayScope>({ containerId, subjectId });
+  const scopeRef = useRef<DisplayScope>({ containerId, subjectId, visit });
   useLayoutEffect(() => {
-    scopeRef.current = { containerId, subjectId };
-  }, [containerId, subjectId]);
+    scopeRef.current = { containerId, subjectId, visit };
+  }, [containerId, subjectId, visit]);
 
   /** A state update for what is on screen. It applies to the state as of the
    *  current scope, and is DROPPED when the scope changed between dispatch and
@@ -769,7 +788,8 @@ export function ImageDisplayProvider({
         const now = scopeRef.current;
         if (
           now.containerId !== dispatchedIn.containerId ||
-          now.subjectId !== dispatchedIn.subjectId
+          now.subjectId !== dispatchedIn.subjectId ||
+          now.visit !== dispatchedIn.visit
         ) {
           return s;
         }
@@ -1220,8 +1240,8 @@ export function ImageDisplayProvider({
   // What this render shows: the state as it applies to the props of THIS
   // render. Everything below reads `view`, never `state`.
   const view = useMemo(
-    () => inScope(state, { containerId, subjectId }),
-    [state, containerId, subjectId]
+    () => inScope(state, { containerId, subjectId, visit }),
+    [state, containerId, subjectId, visit]
   );
 
   // The scalar window fields are a VIEW of one entry of channelWindows, never a
