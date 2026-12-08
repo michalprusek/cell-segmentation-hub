@@ -195,3 +195,29 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `nodejs_eventloop_lag_max_seconds` just before it. The isolated repro
     (internal docker network, nginx 1.31.9 + the backend image's Node, a 7.5 s
     stall in a `setImmediate`): POST 502 before, 200 after.
+
+28. **A `setState` during render is lost when a lower-priority update is
+    queued on the same hook.** React's "adjust state when a prop changes"
+    pattern (`if (prop !== prevProp) { setPrevProp(prop); setState(...) }`)
+    applies the render-phase update to the work-in-progress hook only, and
+    sets the hook's BASE state to it only when nothing else is queued there.
+    If an update of lower priority is waiting on that hook (any update made
+    inside `startTransition`, which is how the editor navigates), the later
+    render that processes it rebases from the old base state and the reset
+    is gone, while the small `prevProp` hook, with nothing else queued, keeps
+    the new value, so the reset never runs again. Shipped in #690
+    (2026-12-08): moving Back from an 8-bit to a 16-bit still, the Display
+    panel's subject reverted to the previous image in 4 of 6 runs of an
+    instrumented production bundle (render with the new subject, commit, its
+    GET, then the next render back on the old one); a write would have gone
+    into the previous image's record. The editor's older container reset had
+    the same flaw and could bring a previous video's channels back.
+    **The rule:** do not reset state during render; derive it. The provider
+    now computes the per-container and per-image fields from the props of
+    the render (`inScope(state, scope)` → `view`) and normalises in every
+    updater against the last committed scope, dropping an update made for a
+    scope no longer on screen. A jsdom test reproduces the revert: queue a
+    `startTransition` update, then re-render with a new prop in the same
+    `act` (red on the render-phase version). Measured after the fix, same
+    harness on the production origin: 0 reverts in 48 navigations against
+    roughly one run in three before.

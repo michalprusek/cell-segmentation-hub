@@ -457,6 +457,8 @@ describe('an edit made before the record has been read', () => {
 
     rerender(<Harness subject="B" />);
     await settle();
+    // Anything done on B moves the panel to B (A's values are gone from it).
+    act(() => display.setContrast(90));
     rerender(<Harness subject="A" />);
     await settle();
     expect(readsOfA).toBe(2);
@@ -465,6 +467,55 @@ describe('an edit made before the record has been read', () => {
     act(() => display.setBrightness(120));
     await settle(2000);
     expect(writes()).toEqual([]);
+  });
+
+  it('a return visit starts clean: nothing is written without an edit, and a newer record replaces the old window', async () => {
+    // Visit A: the user sets a window and Brightness (written). On to B, where
+    // nothing happens. Meanwhile A's record changed elsewhere (another tab or
+    // computer). Back on A, the panel must show the NEW record, and nothing
+    // may be written: the earlier visit's edits are not this visit's.
+    let readsOfA = 0;
+    const forB = deferred<unknown>();
+    api.getDisplaySettings.mockImplementation((id: string) => {
+      if (id === 'B') {
+        return forB.promise;
+      }
+      readsOfA++;
+      return Promise.resolve(
+        readsOfA === 1
+          ? NOTHING
+          : {
+              settings: record({
+                brightness: 90,
+                windows: { '': { min: 200, max: 300 } },
+              }),
+              updatedAt: 'y',
+            }
+      );
+    });
+    const { rerender } = render(<Harness subject="A" />);
+    await settle();
+    act(() => {
+      display.reportChannelRanges({ '': { min: 100, max: 500 } }, 'src-A');
+    });
+    act(() => display.setWindowMax(400));
+    act(() => display.setBrightness(120));
+    await settle(500);
+    expect(writes()).toHaveLength(1);
+
+    rerender(<Harness subject="B" />);
+    await settle();
+    rerender(<Harness subject="A" />);
+    await settle();
+    act(() => {
+      display.reportChannelRanges({ '': { min: 100, max: 500 } }, 'src-A2');
+    });
+    await settle(2000);
+
+    expect(readsOfA).toBe(2);
+    expect(display.brightness).toBe(90);
+    expect(display.channelWindows['']).toMatchObject({ min: 200, max: 300 });
+    expect(writes()).toHaveLength(1); // still only the first visit's write
   });
 
   it('a restore alone still writes nothing', async () => {
