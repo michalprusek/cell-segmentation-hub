@@ -112,9 +112,9 @@ Default colours follow emission wavelength: unknown → grey `#cccccc`,
 otherwise red.
 
 Channel **colours and opacities are remembered** per user, in browser storage.
-Window/level, brightness and contrast are **not** — see below. The **Smooth
-image** switch at the top of the Display card is remembered too, once per
-browser rather than per user.
+Window/level, brightness and contrast are remembered **per image**, on the
+server — see below. The **Smooth image** switch at the top of the Display card
+is remembered too, once per browser rather than per user.
 
 ---
 
@@ -149,9 +149,10 @@ selects which channel you are adjusting — defaulting to the segmentation sourc
   its slider bounds as brighter frames arrive. Scrubbing never yanks the view,
   but new extremes stay reachable.
 - A channel that fitted to a **flat frame** (an unilluminated time point) re-fits
-  once a frame with real range appears — **unless you have moved the sliders**.
-  After that the window is yours and is never auto-recovered, even if that
-  leaves the channel white.
+  once a frame with real range appears — **unless you have moved the sliders**
+  (or the window was restored from what you set last time). After that the
+  window is yours and is never auto-recovered, even if that leaves the channel
+  white.
 - Switching to a different container clears windows for channels that are not
   present, so a same-named channel of another video cannot inherit a stale
   window.
@@ -159,8 +160,34 @@ selects which channel you are adjusting — defaulting to the segmentation sourc
 The Min/Max slider range adapts to the channel's **observed peak**, not to a
 nominal bit depth — a channel that never exceeds 4095 gets a 0–4095 slider.
 
-**Window, brightness and contrast are session-only.** They survive frame scrubs
-(and brightness/contrast survive channel switches), but not a page reload.
+### Remembered per image
+
+**The Display card is remembered for each image and each user, on the server,
+with no Save step.** Leave the editor, reload the page, or come back weeks later
+on another computer, and the image opens with the Min/Max of every channel you
+adjusted, the Brightness and Contrast, and the channel the sliders were set to,
+exactly as you left them. Saving the segmentation has nothing to do with it.
+
+- **A video is one image**: all of its frames share one record, so scrubbing
+  keeps the view and the next visit opens any frame with it.
+- **Only what you set is stored.** A channel you never adjusted keeps
+  auto-fitting to its own data on every visit, as above; a restored window
+  widens the slider range if needed so its cutoffs stay reachable.
+- **Each image starts from its own settings.** Opening another image starts it
+  at 100 % / 100 % and the auto-fit, or at what you set on that image before —
+  Brightness and Contrast no longer carry over from the previous image.
+- **Reset forgets the image's record**: the next visit is the auto-fit again,
+  with the channel tab back on the segmentation source.
+- **Per user.** A collaborator on a shared project has their own settings for the
+  same image and never changes yours. An administrator acting as you sees your
+  settings but changes nothing in them.
+- Changes are written about half a second after you stop moving a slider, and
+  at once when you leave the image or the page. A change made in the moment
+  before the saved settings have loaded is kept and written together with them.
+  If the saved settings cannot be loaded at all (a network error), nothing you
+  change on that image is saved during that visit, so it cannot overwrite what
+  was stored.
+
 **Smooth image is the exception**: it is kept in browser storage, survives a
 reload and a move to another video, and **Reset** leaves it alone — it is a
 preference about how you like pixels drawn, not an adjustment to one image.

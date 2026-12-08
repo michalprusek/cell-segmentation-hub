@@ -10,6 +10,7 @@ import adminRoutes from './adminRoutes';
 import authRoutes from './authRoutes';
 import projectRoutes from './projectRoutes';
 import imageRoutes from './imageRoutes';
+import imageDisplaySettingsRoutes from './imageDisplaySettingsRoutes';
 import { segmentationRoutes } from './segmentationRoutes';
 import { kymographRoutes } from './kymographRoutes';
 import { kymographPreviewRoutes } from './kymographPreviewRoutes';
@@ -96,6 +97,10 @@ export function setupRoutes(app: Express): void {
   app.use('/api', essaysRoutes);
   app.use('/api/projects', projectRoutes);
   app.use('/api/projects', imageRoutes);
+  // Before imageRoutes, whose `router.use(authenticate)` would otherwise be
+  // entered first. It authenticates per route, so the public /display and
+  // /frame-data paths pass through it untouched.
+  app.use('/api/images', imageDisplaySettingsRoutes);
   app.use('/api/images', imageRoutes); // Direct image routes
   app.use('/api/segmentation', segmentationRoutes);
   app.use('/api/kymographs', kymographRoutes);
@@ -472,6 +477,27 @@ function registerKnownRoutes(): void {
     path: '/api/projects/:projectId/images/:imageId/segment',
     method: 'POST',
     description: 'Spuštění segmentace obrázku',
+    authenticated: true,
+  });
+
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'GET',
+    description: 'Uložené nastavení zobrazení obrázku (uživatel × obrázek/video)',
+    authenticated: true,
+  });
+
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'PUT',
+    description: 'Uložení nastavení zobrazení obrázku',
+    authenticated: true,
+  });
+
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'DELETE',
+    description: 'Zapomenutí nastavení zobrazení obrázku (Reset)',
     authenticated: true,
   });
 

@@ -139,6 +139,16 @@ either way. The choice is remembered in the browser across reloads, and
 to it and press <kbd>Enter</kbd> — <kbd>Space</kbd> is the editor's pan and
 play key and does not activate buttons.
 
+### The Display card is remembered per image
+
+Min/Max, **Brightness**, **Contrast** and the channel the Min/Max sliders edit
+are stored for each image and each user on the server, as you change them —
+there is no Save step, and saving the segmentation is not involved. Reload the
+page, leave the editor, or open the image later on another computer, and it
+looks as you left it. A video counts as one image. **Reset** forgets the image's
+settings. Details:
+[Remembered per image](videos-and-channels.md#remembered-per-image).
+
 ---
 
 ## Working with shapes

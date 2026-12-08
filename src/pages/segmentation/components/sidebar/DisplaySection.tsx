@@ -2,10 +2,14 @@
  * Sidebar card with the image-display controls: the Smooth image switch,
  * then a histogram, Min, Max, Brightness and Contrast. Each slider row is a
  * Radix Slider paired with a numeric Input (Input ↔ Slider sync follows the
- * FrameSlider pattern). Brightness/Contrast are global and persist across
- * frame and channel changes, for the session.
+ * FrameSlider pattern). Brightness/Contrast apply to the whole image and
+ * persist across frame and channel changes. Everything in this card but Smooth
+ * image is remembered per user x image on the server
+ * (`DisplaySettingsPersistence`); every setter used here counts as a user edit
+ * and is written back, so nothing in this file may call one except in answer
+ * to the user.
  *
- * Smooth image is the one control here that is remembered across reloads and
+ * Smooth image is the one control here that is a per-browser preference and
  * that Reset leaves alone — it is CVAT's setting of the same name, on by
  * default: the browser interpolates between image pixels when zoomed in.
  * Off shows each image pixel as a hard-edged block, which is what you want

@@ -485,6 +485,11 @@ vi.mock('../contexts/ImageDisplayContext', () => ({
   ImageDisplayProvider: ({ children }: any) => <>{children}</>,
 }));
 
+// Reads the display context stubbed away above; this file is about propagate.
+vi.mock('../components/DisplaySettingsPersistence', () => ({
+  default: () => null,
+}));
+
 vi.mock('@/components/project/SegmentChannelDialog', () => ({
   SegmentChannelDialog: () => null,
 }));

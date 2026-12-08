@@ -573,6 +573,26 @@ describe('images', () => {
     );
   });
 
+  it('getDisplaySettings — GET /images/:id/display-settings, unwrapped, signal forwarded', async () => {
+    const payload = { settings: { v: 1 }, updatedAt: '2026-12-07T10:00:00Z' };
+    mockAxiosInstance.get.mockResolvedValue(ok(payload));
+    const signal = new AbortController().signal;
+
+    await expect(c().getDisplaySettings('img-1', signal)).resolves.toEqual(
+      payload
+    );
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/images/img-1/display-settings',
+      { signal }
+    );
+  });
+
+  it('displaySettingsUrl — absolute, for a keepalive fetch outside axios', () => {
+    expect(c().displaySettingsUrl('img-1')).toBe(
+      'http://localhost:3001/api/images/img-1/display-settings'
+    );
+  });
+
   it('uploadImages — reports progress via onUploadProgress', async () => {
     const progressCallback = vi.fn();
     mockAxiosInstance.post.mockImplementation((_url, _data, config) => {

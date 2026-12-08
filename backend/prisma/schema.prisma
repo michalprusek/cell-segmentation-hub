@@ -46,6 +46,7 @@ model User {
   impersonationsOfMe ImpersonationLog[]  @relation("ImpersonationTarget")
   apiKeys            ApiKey[]
   apiJobs            ApiJob[]
+  displaySettings    ImageDisplaySettings[]
 
   @@map("users")
 }
@@ -184,6 +185,7 @@ model Image {
   queueEntries              SegmentationQueue[]
   segmentation              Segmentation?
   kymographTrajectorySets   KymographTrajectorySet[]
+  displaySettings           ImageDisplaySettings[]
 
   @@index([projectId, segmentationStatus], map: "idx_image_project_status")
   @@index([projectId, displayOrder], map: "idx_image_project_order")
@@ -689,4 +691,28 @@ model KymographTrajectorySet {
   @@unique([containerId, trackId, channel], map: "kymograph_trajectory_sets_container_track_channel_key")
   @@index([projectId], map: "idx_kymo_set_project")
   @@map("kymograph_trajectory_sets")
+}
+
+// ---------------------------------------------------------------------------
+// The editor's Display panel as one user last left it on one image: per-channel
+// Min/Max, Brightness, Contrast and the channel the Min/Max sliders edit.
+// `imageId` is the DISPLAY SUBJECT — the video container for a frame
+// (`parentVideoId ?? id`), so all frames of a video share one row. Per user,
+// like OMERO's RenderingDef: a sharee never overwrites the owner's view.
+// `settings` is validated on write AND on read by `displaySettingsSchema`
+// (backend/src/services/imageDisplaySettingsService.ts). A view preference,
+// not data: last write wins, no version column.
+// ---------------------------------------------------------------------------
+model ImageDisplaySettings {
+  userId    String
+  imageId   String
+  settings  Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  image     Image    @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, imageId])
+  @@index([imageId])
+  @@map("image_display_settings")
 }

@@ -237,6 +237,9 @@ Mounted twice, so the same handlers are reachable as
 | POST   | `/api/projects/:id/images/add-channel`           |  yes   | Add a channel to selected frames (microtubule projects)                                                                                                                |
 | PATCH  | `/api/projects/:id/images/reorder`               |  yes   | Set display order (time series)                                                                                                                                        |
 | PATCH  | `/api/images/:imageId/channels`                  |  yes   | Replace the container's channel list                                                                                                                                   |
+| GET    | `/api/images/:imageId/display-settings`          |  yes   | The signed-in user's Display panel for the image (a frame addresses its video's record)                                                                                |
+| PUT    | `/api/images/:imageId/display-settings`          |  yes   | Store it (strict payload, see below)                                                                                                                                   |
+| DELETE | `/api/images/:imageId/display-settings`          |  yes   | Forget it (the editor's Reset)                                                                                                                                         |
 | GET    | `/api/images/:imageId/video-frames`              |  yes   | Frames of a video container                                                                                                                                            |
 | GET    | `/api/images/:imageId/preview?v=`                |  yes   | The grid preview: image + segmentation, 512 px JPEG, versioned (see below)                                                                                             |
 | DELETE | `/api/projects/:projectId/images/:imageId`       |  yes   | Delete one image                                                                                                                                                       |
@@ -258,6 +261,19 @@ Mounted twice, so the same handlers are reachable as
 
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.
+
+> **Display settings are per user × image, and a video is one image.** A frame's
+> id addresses its container's record (`parentVideoId ?? id`). The payload is
+> `{ v: 1, brightness, contrast, activeWindowChannel, windows: { [channel]: { min, max } } }`:
+> brightness and contrast 0–200, at most 256 windows (the editor never offers more), `min`/`max` integers
+> 0–4294967295 with `min ≤ max`, channel names as everywhere else
+> (`/^[A-Za-z0-9_-]{1,64}$/`, no `Object.prototype` member), and `""` as the key
+> of the window of an image with no channel set. Unknown keys answer 400. GET
+> answers `{ settings, updatedAt }` (both null when nothing is stored) with
+> `Cache-Control: no-store`. No image, or no access to its project, answers 404.
+> While an admin impersonates the user, PUT and DELETE answer 204 and write
+> nothing. The editor sends PUT and DELETE as `keepalive` fetches (so a write in
+> flight survives the tab closing), not through the axios client.
 
 ---
 

@@ -2649,6 +2649,28 @@ class ApiClient {
     await this.instance.patch(`/images/${imageId}/channels`, { channels });
   }
 
+  /** The signed-in user's Display panel record for an image (a frame's id
+   *  addresses its video container's record). `settings` is returned as
+   *  received: the caller sanitises it before restoring anything. */
+  async getDisplaySettings(
+    imageId: string,
+    signal?: AbortSignal
+  ): Promise<{ settings: unknown; updatedAt: string | null }> {
+    const response = await this.instance.get(
+      `/images/${imageId}/display-settings`,
+      { signal }
+    );
+    return this.extractData(response);
+  }
+
+  /** Absolute URL of the record. Writes (PUT, and DELETE for Reset) are not
+   *  made through axios: they are `keepalive` fetches, which axios cannot make,
+   *  so a write in flight survives the page unloading
+   *  (`DisplaySettingsPersistence`). */
+  displaySettingsUrl(imageId: string): string {
+    return `${this.baseURL}/images/${imageId}/display-settings`;
+  }
+
   async changePassword(data: {
     currentPassword: string;
     newPassword: string;
