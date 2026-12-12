@@ -29,11 +29,15 @@ microtubules the model merged, remove spurious bits — with one gesture and no
     polyline in the frame still carries the same trackId after the stroke, the
     trackId does not vanish, so it is removed locally.
   - Exception by design, not by the eraser: when the container's segmentation
-    source is a `staticSource` channel, the save after a stroke is copied to
-    every frame the channel covers (`storeSegmentationResults` →
+    source (`resolveSegmentationSource`, not a batch's channel pick) is a
+    `staticSource` channel, the save after a stroke is copied to the other
+    frames the channel covers (`storeSegmentationResults` →
     `shareStaticAnnotation`; one picture, one annotation — added because
     corrections stayed on the frame they were made on). An eraser cut is an
-    ordinary edit there and is not exempted.
+    ordinary edit there and is not exempted. The copy is best effort: frames
+    with an unknown shift are skipped (all of them when the saved frame's own
+    shift is unknown), and a failed 50-frame chunk stops it with the earlier
+    chunks committed, while the save itself still succeeds.
 - **Radius in image pixels**, drawn as a circle that follows the cursor and
   scales with zoom. Set by a slider in the top toolbar (shown only while the
   eraser is armed) and by `[` / `]`; remembered in localStorage.

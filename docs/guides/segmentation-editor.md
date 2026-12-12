@@ -281,10 +281,11 @@ through the middle of a microtubule splits it in two.
   drawn line width is dropped.
 - **Identity:** the longest remaining piece stays the same microtubule (track,
   name, colour). The other pieces become new microtubules **in this frame
-  only**. Other frames are not touched by the eraser itself. On a video
-  segmented on a static (single-image) channel, though, every save is copied
-  to all the frames that channel covers, so a cut saved there reaches them
-  too, as any edit does ([static channels](videos-and-channels.md#add-channel)).
+  only**. Other frames are not touched by the eraser itself. On a video whose
+  segmentation source is a static (single-image) channel, though, a save is
+  also copied to the other frames that channel covers, so a cut saved there
+  reaches them too, as any edit does
+  ([which frames, and when not](videos-and-channels.md#add-channel)).
 - A microtubule erased completely is removed from this frame. If it is
   tracked, that removal runs on the server at once, for this frame only, and
   **cannot be undone**; an untracked one is removed locally and comes back with
