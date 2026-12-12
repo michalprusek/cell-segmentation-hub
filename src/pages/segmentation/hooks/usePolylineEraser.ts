@@ -20,7 +20,9 @@ export interface UsePolylineEraserParams {
   /** Current zoom (the padding and the shortest kept piece are a drawn line
    *  width, constant on screen). Read once, when the stroke starts. */
   getZoom: () => number;
-  /** Eraser radius in IMAGE pixels. Read once, when the stroke starts. */
+  /** Eraser radius in IMAGE pixels. Read at the start and at every move, so
+   *  `[` / `]` while the button is held change what is erased from there on,
+   *  as they change the cursor. */
   getRadius: () => number;
   /** Called on release with the pieces of every polyline the stroke changed,
    *  and the `points` array each was computed from — the editor applies a
@@ -131,6 +133,8 @@ export function usePolylineEraser({
     const s = sessionRef.current;
     if (!s) return;
     if (s.last.x === point.x && s.last.y === point.y) return;
+    // The radius the cursor shows now (`[` / `]` work mid-stroke).
+    s.r = paramsRef.current.getRadius();
     // A new Map only when something changed: the layout derives the
     // rendered polygons from it.
     if (sweep(s, point)) setPreview(new Map(s.pieces));

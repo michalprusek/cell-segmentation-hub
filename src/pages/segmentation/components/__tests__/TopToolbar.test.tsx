@@ -266,13 +266,37 @@ describe('TopToolbar', () => {
       expect(onRadiusChange).toHaveBeenLastCalledWith(23);
     });
 
-    it('ignores an emptied number field (a half-typed number)', () => {
+    it('the field can be emptied and retyped; leaving it shows the radius in force', () => {
       const onRadiusChange = vi.fn();
       render(
         <TopToolbar {...makeProps({ eraser: { radius: 8, onRadiusChange } })} />
       );
+      // A half-typed number: shown as typed (not snapped back to 8, which
+      // made clearing "8" to type "12" give "812"), and not applied.
       fireEvent.change(field(), { target: { value: '' } });
+      expect(field().value).toBe('');
       expect(onRadiusChange).not.toHaveBeenCalled();
+      fireEvent.change(field(), { target: { value: '12' } });
+      expect(field().value).toBe('12');
+      expect(onRadiusChange).toHaveBeenLastCalledWith(12);
+      // The parent owns (and clamps) the radius, still 8 here: leaving the
+      // field, or Enter, shows it.
+      fireEvent.blur(field());
+      expect(field().value).toBe('8');
+      fireEvent.change(field(), { target: { value: '' } });
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      expect(field().value).toBe('8');
+    });
+
+    it('the slider thumb, the focusable element, carries the name', () => {
+      render(
+        <TopToolbar
+          {...makeProps({ eraser: { radius: 8, onRadiusChange: vi.fn() } })}
+        />
+      );
+      expect(
+        screen.getByRole('slider', { name: 'Eraser radius' })
+      ).toHaveAttribute('aria-valuenow', '8');
     });
 
     it('steps with the arrow keys on the slider, which never reach the frame keys', () => {

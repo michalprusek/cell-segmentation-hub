@@ -60,6 +60,45 @@ const stopSliderKeys = (event: React.KeyboardEvent) => {
 };
 
 /**
+ * The exact radius, typed. What is being typed is a DRAFT: it may be empty or
+ * half a number while the last valid radius stays in force, and every complete
+ * number applies at once (the hook clamps it). Leaving the field or Enter shows
+ * the radius in force again. A field bound to the radius alone could not be
+ * emptied: React puts the old value back after each change it ignores, so
+ * clearing "8" to type "12" gave "812".
+ */
+const EraserRadiusField: React.FC<{
+  radius: number;
+  onRadiusChange: (radius: number) => void;
+  label: string;
+  disabled?: boolean;
+}> = ({ radius, onRadiusChange, label, disabled }) => {
+  // null = show the radius in force.
+  const [draft, setDraft] = React.useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={ERASER_RADIUS.min}
+      max={ERASER_RADIUS.max}
+      step={1}
+      value={draft ?? String(radius)}
+      onChange={e => {
+        setDraft(e.target.value);
+        const value = e.target.valueAsNumber;
+        if (Number.isFinite(value)) onRadiusChange(value);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={e => {
+        if (e.key === 'Enter') setDraft(null);
+      }}
+      aria-label={label}
+      disabled={disabled}
+      className="h-7 w-14 rounded-md border border-gray-300 bg-white px-1.5 text-right tabular-nums dark:border-gray-600 dark:bg-gray-800"
+    />
+  );
+};
+
+/**
  * Horizontální toolbar s ovládacími prvky (bez mode selection).
  *
  * Three groups, left to right: history (Undo/Redo), the model run
@@ -172,20 +211,11 @@ const TopToolbar: React.FC<TopToolbarProps> = ({
                 aria-label={String(t('segmentation.toolbar.eraserRadius'))}
                 disabled={disabled}
               />
-              <input
-                type="number"
-                min={ERASER_RADIUS.min}
-                max={ERASER_RADIUS.max}
-                step={1}
-                value={eraser.radius}
-                onChange={e => {
-                  const value = e.target.valueAsNumber;
-                  // An emptied field is a half-typed number, not a radius.
-                  if (Number.isFinite(value)) eraser.onRadiusChange(value);
-                }}
-                aria-label={String(t('segmentation.toolbar.eraserRadius'))}
+              <EraserRadiusField
+                radius={eraser.radius}
+                onRadiusChange={eraser.onRadiusChange}
+                label={String(t('segmentation.toolbar.eraserRadius'))}
                 disabled={disabled}
-                className="h-7 w-14 rounded-md border border-gray-300 bg-white px-1.5 text-right tabular-nums dark:border-gray-600 dark:bg-gray-800"
               />
               <span className="text-xs text-gray-500 dark:text-gray-400">
                 px

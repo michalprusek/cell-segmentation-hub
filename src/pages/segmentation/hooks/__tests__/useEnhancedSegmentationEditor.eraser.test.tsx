@@ -251,6 +251,23 @@ describe('useEnhancedSegmentationEditor — microtubule eraser', () => {
     }
   });
 
+  it('a radius changed while the button is held erases at the new size from there on', () => {
+    const { result } = renderEditor();
+    act(() => result.current.setEditMode(EditMode.ErasePolyline));
+    // r = 8 at (20, 50): erased [10.5, 29.5].
+    act(() => eraser().start({ x: 20, y: 50 }));
+    // `]` mid-stroke: the cursor now shows 20, so the next move erases 20.
+    act(() => result.current.setEraserRadius(20));
+    // (20, 50) → (60, 50) at r + pad = 21.5: [−1.5, 81.5]. Kept at 8 it
+    // would have been [10.5, 69.5], leaving the left stub and a keeper at 69.5.
+    act(() => eraser().extend({ x: 60, y: 50 }));
+    act(() => eraser().commit());
+
+    const polys = result.current.polygons;
+    expect(byId(polys, 'long')!.points[0].x).toBeCloseTo(81.5, 9);
+    expect(polys).toHaveLength(3);
+  });
+
   it('one stroke is one undo step', () => {
     const { result } = renderEditor();
     act(() => result.current.setEditMode(EditMode.ErasePolyline));
