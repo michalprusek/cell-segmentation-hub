@@ -313,6 +313,12 @@ added, unshifted.
 > optimisation detail you can ignore: one production container of 299 frames
 > produced 30 498 polylines resolving to exactly 102 tracks — the same detection
 > set counted 299 times — at a cost that overran the tracker's timeout.
+>
+> **Edits are shared the same way.** When the channel being segmented is a
+> static one, saving a frame it covers copies that frame's annotation to every
+> other frame it covers: a polyline drawn, moved, sliced or erased on one of
+> them changes on all of them, because they show one picture. A frame whose
+> alignment shift is unknown is left alone rather than guessed.
 
 ---
 

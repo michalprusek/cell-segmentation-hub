@@ -17,7 +17,7 @@ microtubules the model merged, remove spurious bits — with one gesture and no
   shortcut `X`, and `cycleEditMode` are gated alike (the AssignNeurite
   pattern — Tab must not reach a mode the rail does not offer).
 - **Tracked microtubules — option A (owner's choice).** Erasing is a per-frame
-  geometry edit, never cross-frame:
+  geometry edit; the eraser itself never writes another frame:
   - a partially erased microtubule keeps its identity (`id`, `instanceId`,
     `trackId`, `name`, `copyOf`) on its LONGEST remaining piece; every other
     piece is a new microtubule in this frame only (fresh id + instanceId, no
@@ -28,6 +28,12 @@ microtubules the model merged, remove spurious bits — with one gesture and no
     make the next save's `diffTrackOps` delete it from every frame. If another
     polyline in the frame still carries the same trackId after the stroke, the
     trackId does not vanish, so it is removed locally.
+  - Exception by design, not by the eraser: when the container's segmentation
+    source is a `staticSource` channel, the save after a stroke is copied to
+    every frame the channel covers (`storeSegmentationResults` →
+    `shareStaticAnnotation`; one picture, one annotation — added because
+    corrections stayed on the frame they were made on). An eraser cut is an
+    ordinary edit there and is not exempted.
 - **Radius in image pixels**, drawn as a circle that follows the cursor and
   scales with zoom. Set by a slider in the top toolbar (shown only while the
   eraser is armed) and by `[` / `]`; remembered in localStorage.

@@ -195,7 +195,10 @@ middle splits one in two. The radius is in image pixels (slider in the top bar,
 or <kbd>[</kbd> / <kbd>]</kbd>). It works on the current frame only: the
 longest piece keeps the track, name and colour, the other pieces become new
 microtubules in this frame, and a tracked microtubule erased completely is
-removed from this frame alone, on the server. Details in
+removed from this frame alone, on the server. On a video segmented on a static
+channel (one image stamped onto every frame), a save copies the frame to every
+frame that channel covers, so there a cut reaches all of them, like any edit.
+Details in
 [the editor guide](../segmentation-editor.md#erasing-part-of-a-microtubule).
 
 **Slice** follows the same rule since 2026-12-12: the longer half keeps the
