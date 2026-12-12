@@ -2170,7 +2170,7 @@ export default {
         erasePolyline: {
           title: 'Eraser (X)',
           description:
-            'Microtubule projects only. Drag over microtubules: the part under the eraser disappears as you draw, and erasing through the middle of one splits it in two — no selection needed. Set the radius (in image pixels) with the slider in the top bar or with [ and ]. The longest piece keeps the microtubule’s track, name and colour; the other pieces become new microtubules in this frame. A tracked microtubule erased completely is removed from this frame only, on the server, and that cannot be undone. Esc cancels the stroke; one stroke is one undo step.',
+            'Microtubule projects only. Drag over microtubules: the part under the eraser disappears as you draw, and erasing through the middle of one splits it in two — no selection needed. Set the radius (in image pixels) with the slider in the top bar or with [ and ]. The longest piece keeps the microtubule’s track, name and colour; the other pieces become new microtubules in this frame. A tracked microtubule erased completely is removed from this frame only, on the server, and that cannot be undone. Esc cancels the stroke; everything else a stroke does is one undo step.',
         },
         deletePolygon: {
           title: 'Delete polygon (D)',

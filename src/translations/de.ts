@@ -2191,7 +2191,7 @@ export default {
         erasePolyline: {
           title: 'Radierer (X)',
           description:
-            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Esc bricht den Strich ab; ein Strich ist ein Rückgängig-Schritt.',
+            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Esc bricht den Strich ab; alles andere, was ein Strich bewirkt, ist ein Rückgängig-Schritt.',
         },
         deletePolygon: {
           title: 'Polygon löschen (D)',

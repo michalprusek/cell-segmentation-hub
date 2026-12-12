@@ -190,6 +190,25 @@ describe('eraseAlong (one eraser segment against one polyline)', () => {
     close(erased[0][0], (8 - Math.sqrt(9 - 2.25)) / 10);
     close(erased[0][1], 1 + (Math.sqrt(5) - 1.5) / 10);
   });
+
+  it('of two padded sections, erases only the one the eraser itself reaches', () => {
+    // A U: bottom arm y = 0, top arm y = 9 running back. The eraser at
+    // (20, 0.5), r = 8, reaches the bottom arm; the top arm is 8.5 away,
+    // inside r + pad = 9.5 only. Each arm gives a padded section, and the top
+    // one must stay: the circle never touched it.
+    const u = prepareEraseCandidates([
+      polyline('u', [p(0, 0), p(50, 0), p(50, 9), p(0, 9)]),
+    ])[0];
+    const erased = eraseAlong(u, [], p(20, 0.5), p(20, 0.5), 8, 1.5)!;
+    expect(erased.length).toBe(1);
+    // Bottom arm: |x − 20| ≤ sqrt(9.5² − 0.5²) = sqrt(90), on a 50 px segment.
+    close(erased[0][0], (20 - Math.sqrt(90)) / 50);
+    close(erased[0][1], (20 + Math.sqrt(90)) / 50);
+    // What is left: the stub before the cut and the rest of the U, two pieces.
+    const pieces = remainingPieces(u.points, erased, 3);
+    expect(pieces).toHaveLength(2);
+    expect(pieces[1].slice(1)).toEqual([p(50, 0), p(50, 9), p(0, 9)]);
+  });
 });
 
 describe('remainingPieces', () => {
@@ -396,5 +415,25 @@ describe('withErasePreview (the canvas while the button is held)', () => {
     expect(out.map(x => x.id)).toEqual(['a::erasing-0', 'a', 'c']);
     expect(out[1].points).toEqual([p(8, 0), p(30, 0)]);
     expect(out[2]).toBe(c);
+  });
+
+  it('the piece that keeps the id is the one the release keeps: first of the longest', () => {
+    // Lengths 10, 10, 6: the FIRST piece keeps the id, as in
+    // splitPolylineIdentity — not the last, not the second of a tie.
+    const preview = new Map<string, Point[][]>([
+      [
+        'a',
+        [
+          [p(0, 0), p(10, 0)],
+          [p(12, 0), p(22, 0)],
+          [p(24, 0), p(30, 0)],
+        ],
+      ],
+    ]);
+    const out = withErasePreview([a], preview);
+    expect(out.map(x => x.id)).toEqual(['a', 'a::erasing-1', 'a::erasing-2']);
+    const stored = applyErasure([a], preview, new Set());
+    expect(stored[0].id).toBe('a');
+    expect(stored[0].points).toEqual(out[0].points);
   });
 });

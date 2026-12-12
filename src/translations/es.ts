@@ -2174,7 +2174,7 @@ export default {
         erasePolyline: {
           title: 'Borrador (X)',
           description:
-            'Solo en proyectos de microtúbulos. Arrastre sobre los microtúbulos: la parte bajo el borrador desaparece mientras dibuja y, al borrar por el medio, un microtúbulo se divide en dos; no hace falta seleccionar nada. El radio (en píxeles de la imagen) se ajusta con el control deslizante de la barra superior o con [ y ]. El trozo más largo conserva la pista, el nombre y el color del microtúbulo; los demás se convierten en microtúbulos nuevos en este fotograma. Un microtúbulo con seguimiento borrado por completo se elimina solo de este fotograma, en el servidor, y no se puede deshacer. Esc cancela el trazo; un trazo es un paso de deshacer.',
+            'Solo en proyectos de microtúbulos. Arrastre sobre los microtúbulos: la parte bajo el borrador desaparece mientras dibuja y, al borrar por el medio, un microtúbulo se divide en dos; no hace falta seleccionar nada. El radio (en píxeles de la imagen) se ajusta con el control deslizante de la barra superior o con [ y ]. El trozo más largo conserva la pista, el nombre y el color del microtúbulo; los demás se convierten en microtúbulos nuevos en este fotograma. Un microtúbulo con seguimiento borrado por completo se elimina solo de este fotograma, en el servidor, y no se puede deshacer. Esc cancela el trazo; todo lo demás que hace un trazo es un paso de deshacer.',
         },
         deletePolygon: {
           title: 'Eliminar polígono (D)',

@@ -2142,7 +2142,7 @@ export default {
         erasePolyline: {
           title: 'Guma (X)',
           description:
-            'Jen v projektech mikrotubulů. Táhněte přes mikrotubuly: část pod gumou mizí už během tahu a přejetím prostředku se mikrotubul rozdělí na dva — nic není třeba vybírat. Poloměr (v pixelech obrázku) nastavíte posuvníkem v horní liště nebo klávesami [ a ]. Nejdelší kus si ponechá stopu, název a barvu mikrotubulu; ostatní kusy se stanou novými mikrotubuly v tomto snímku. Sledovaný mikrotubul smazaný celý se odstraní jen z tohoto snímku, a to na serveru, takže to nelze vrátit zpět. Esc tah zruší; jeden tah je jeden krok zpět.',
+            'Jen v projektech mikrotubulů. Táhněte přes mikrotubuly: část pod gumou mizí už během tahu a přejetím prostředku se mikrotubul rozdělí na dva — nic není třeba vybírat. Poloměr (v pixelech obrázku) nastavíte posuvníkem v horní liště nebo klávesami [ a ]. Nejdelší kus si ponechá stopu, název a barvu mikrotubulu; ostatní kusy se stanou novými mikrotubuly v tomto snímku. Sledovaný mikrotubul smazaný celý se odstraní jen z tohoto snímku, a to na serveru, takže to nelze vrátit zpět. Esc tah zruší; vše ostatní, co tah udělá, je jeden krok zpět.',
         },
         deletePolygon: {
           title: 'Mazání (D)',

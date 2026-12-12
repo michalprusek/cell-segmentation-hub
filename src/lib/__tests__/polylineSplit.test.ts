@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { splitPolylineIdentity } from '../polylineSplit';
+import { longestPieceIndex, splitPolylineIdentity } from '../polylineSplit';
 import type { Point, Polygon } from '../segmentation';
 
 const p = (x: number, y: number): Point => ({ x, y });
@@ -24,6 +24,36 @@ const mint = {
   id: () => `new_${++n}`,
   instanceId: (prefix: string) => `${prefix}fresh${++n}`,
 };
+
+describe('longestPieceIndex', () => {
+  it('the longest piece, the FIRST of equally long ones, wherever it is', () => {
+    expect(
+      longestPieceIndex([
+        [p(0, 0), p(5, 0)],
+        [p(0, 0), p(9, 0)],
+        [p(0, 0), p(2, 0)],
+      ])
+    ).toBe(1);
+    // Tie between 1 and 2: the first wins, in the preview and at release alike.
+    expect(
+      longestPieceIndex([
+        [p(0, 0), p(5, 0)],
+        [p(0, 0), p(9, 0)],
+        [p(0, 0), p(9, 0)],
+      ])
+    ).toBe(1);
+    expect(
+      longestPieceIndex([
+        [p(0, 0), p(9, 0)],
+        [p(0, 0), p(9, 0)],
+      ])
+    ).toBe(0);
+  });
+
+  it('no pieces: -1', () => {
+    expect(longestPieceIndex([])).toBe(-1);
+  });
+});
 
 describe('splitPolylineIdentity', () => {
   it('the LONGEST piece keeps every identity field, wherever it is in the list', () => {

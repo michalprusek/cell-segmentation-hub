@@ -2183,7 +2183,7 @@ export default {
         erasePolyline: {
           title: 'Gomme (X)',
           description:
-            'Projets de microtubules uniquement. Faites glisser sur les microtubules : la partie sous la gomme disparaît pendant le tracé, et effacer le milieu d’un microtubule le coupe en deux — sans rien sélectionner. Réglez le rayon (en pixels de l’image) avec le curseur de la barre du haut ou avec [ et ]. Le plus long morceau garde la piste, le nom et la couleur du microtubule ; les autres deviennent de nouveaux microtubules dans cette image. Un microtubule suivi effacé entièrement n’est retiré que de cette image, sur le serveur, et cela ne peut pas être annulé. Échap annule le tracé ; un tracé est une étape d’annulation.',
+            'Projets de microtubules uniquement. Faites glisser sur les microtubules : la partie sous la gomme disparaît pendant le tracé, et effacer le milieu d’un microtubule le coupe en deux — sans rien sélectionner. Réglez le rayon (en pixels de l’image) avec le curseur de la barre du haut ou avec [ et ]. Le plus long morceau garde la piste, le nom et la couleur du microtubule ; les autres deviennent de nouveaux microtubules dans cette image. Un microtubule suivi effacé entièrement n’est retiré que de cette image, sur le serveur, et cela ne peut pas être annulé. Échap annule le tracé ; tout le reste d’un tracé est une étape d’annulation.',
         },
         deletePolygon: {
           title: 'Supprimer un polygone (D)',

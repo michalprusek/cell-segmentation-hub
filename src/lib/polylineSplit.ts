@@ -54,6 +54,27 @@ export const pathLength = (points: readonly Point[]): number => {
 };
 
 /**
+ * Which piece keeps the identity: the longest, the FIRST of equally long ones.
+ * One definition for the eraser's live preview and its release, so the piece
+ * that holds the id while the button is down is the one that keeps it after.
+ * -1 for no pieces.
+ */
+export function longestPieceIndex(
+  pieces: readonly (readonly Point[])[]
+): number {
+  let keeper = -1;
+  let longest = -1;
+  pieces.forEach((piece, index) => {
+    const length = pathLength(piece);
+    if (length > longest) {
+      longest = length;
+      keeper = index;
+    }
+  });
+  return keeper;
+}
+
+/**
  * One polygon per piece, in piece order. `pieces` must be non-degenerate
  * (two or more points each); the caller decides what is too short to keep.
  */
@@ -64,16 +85,7 @@ export function splitPolylineIdentity(
 ): Polygon[] {
   if (pieces.length === 0) return [];
 
-  let keeper = 0;
-  let longest = -1;
-  pieces.forEach((piece, index) => {
-    const length = pathLength(piece);
-    if (length > longest) {
-      longest = length;
-      keeper = index;
-    }
-  });
-
+  const keeper = longestPieceIndex(pieces);
   const prefix = instancePrefix(original.instanceId);
   return pieces.map((points, index) => {
     if (index === keeper) return { ...original, points };

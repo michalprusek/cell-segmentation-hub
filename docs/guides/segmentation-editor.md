@@ -286,9 +286,11 @@ through the middle of a microtubule splits it in two.
   tracked, that removal runs on the server at once, for this frame only, and
   **cannot be undone**; an untracked one is removed locally and comes back with
   <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
-- One stroke is one undo step. <kbd>Esc</kbd> or a right-click while the button
-  is held cancels the stroke; leaving the canvas does not. The mode stays
-  active.
+- One stroke is one undo step, apart from a tracked microtubule's server
+  removal: that arrives as a step of its own when the server answers (see
+  [Undo and redo](#undo-and-redo)). <kbd>Esc</kbd> or a right-click while the
+  button is held cancels the stroke; leaving the canvas does not. The mode
+  stays active.
 
 ### Joining two polylines
 
@@ -354,6 +356,11 @@ from the server). Undoing back to the last-saved state correctly clears the
 One deliberate asymmetry: assigning a **microtubule type label** writes to every
 frame of the track on the server as well as locally, so undo reverts only the
 current frame — the other frames keep the label.
+
+A tracked microtubule removed from this frame (**Delete polygon** mode with
+"this frame", or the **Eraser**) is removed on the server first and from the
+canvas when the server answers, as an undo step of its own. Undoing that step
+shows the microtubule again on the canvas only; the server keeps it removed.
 
 ---
 

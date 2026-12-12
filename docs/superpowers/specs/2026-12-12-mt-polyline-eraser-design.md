@@ -31,7 +31,7 @@ microtubules the model merged, remove spurious bits — with one gesture and no
 - **Radius in image pixels**, drawn as a circle that follows the cursor and
   scales with zoom. Set by a slider in the top toolbar (shown only while the
   eraser is armed) and by `[` / `]`; remembered in localStorage.
-- **Live**: parts disappear while dragging; one stroke = one undo step.
+- **Live**: parts disappear while dragging; one stroke = one undo step (a tracked microtubule erased completely is removed by the server, whose answer lands as a step of its own, as in Delete mode).
   Esc / right-click cancel the stroke (nothing changes), as in the delete tool.
 - **Pieces shorter than one drawn line width are dropped** (3 screen px at
   zoom ≥ 0.7, in image units: slivers between two passes, invisible under the

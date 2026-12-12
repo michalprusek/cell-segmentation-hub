@@ -19,6 +19,7 @@ import { useAdvancedInteractions } from '../useAdvancedInteractions';
 import { EditMode } from '../../types';
 import type { Point, Polygon } from '@/lib/segmentation';
 import { ERASER_RADIUS_STORAGE_KEY } from '../useEraserRadius';
+import { calculateCenteringTransform } from '@/lib/coordinateUtils';
 
 vi.mock('../useAdvancedInteractions', () => ({
   useAdvancedInteractions: vi.fn(() => ({
@@ -219,6 +220,37 @@ describe('useEnhancedSegmentationEditor — microtubule eraser', () => {
     }
   );
 
+  it('reads the zoom when the stroke starts: zoomed in, the padding is a quarter', () => {
+    // At zoom 4 the drawn line is 0.75 image px wide: the eraser reaches
+    // r + 0.375 = 8.375, not the 9.5 of zoom 1.
+    vi.mocked(calculateCenteringTransform).mockReturnValue({
+      zoom: 4,
+      translateX: 0,
+      translateY: 0,
+    });
+    try {
+      const { result } = renderEditor();
+      expect(result.current.transform.zoom).toBe(4);
+      act(() => result.current.setEditMode(EditMode.ErasePolyline));
+      act(() => eraser().start({ x: 40, y: 50 }));
+      act(() => eraser().commit());
+
+      const polys = result.current.polygons;
+      expect(byId(polys, 'long')!.points[0].x).toBeCloseTo(48.375, 9);
+      const fresh = polys.filter(
+        p => !['long', 'tracked-short', 'untracked-short'].includes(p.id)
+      );
+      expect(fresh).toHaveLength(1);
+      expect(fresh[0].points.at(-1)!.x).toBeCloseTo(31.625, 9);
+    } finally {
+      vi.mocked(calculateCenteringTransform).mockReturnValue({
+        zoom: 1,
+        translateX: 0,
+        translateY: 0,
+      });
+    }
+  });
+
   it('one stroke is one undo step', () => {
     const { result } = renderEditor();
     act(() => result.current.setEditMode(EditMode.ErasePolyline));
@@ -323,6 +355,8 @@ describe('useEnhancedSegmentationEditor — microtubule eraser', () => {
     expect(byId(result.current.polygons, 'long')).toBe(LONG);
   });
 
+  // The outcome, not one mechanism: a frame change also resets the mode to
+  // View, and either that or the cancel effect's `imageId` dependency drops it.
   it('a frame change drops the stroke', () => {
     const { result, rerender } = renderEditor({ imageId: 'frame-1' });
     act(() => result.current.setEditMode(EditMode.ErasePolyline));

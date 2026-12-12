@@ -38,6 +38,7 @@
 import type { Point, Polygon } from '@/lib/segmentation';
 import { distanceToSegment } from '@/lib/polygonGeometry';
 import {
+  longestPieceIndex,
   pathLength,
   splitPolylineIdentity,
   type SplitIdMinter,
@@ -444,15 +445,9 @@ export function withErasePreview(
       out.push(polygon);
       continue;
     }
-    let keeper = -1;
-    let longest = -1;
-    left.forEach((piece, index) => {
-      const length = pathLength(piece);
-      if (length > longest) {
-        longest = length;
-        keeper = index;
-      }
-    });
+    // The release's rule (`splitPolylineIdentity`), so the piece that keeps
+    // the id while drawn is the one that keeps it when stored.
+    const keeper = longestPieceIndex(left);
     left.forEach((points, index) =>
       out.push({
         ...polygon,

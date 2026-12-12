@@ -355,6 +355,14 @@ vi.mock('../components/VerticalToolbar', () => ({
 vi.mock('../components/TopToolbar', () => ({
   default: ({ onResegment, isResegmenting, eraser }: any) => (
     <div data-testid="top-toolbar" data-eraser-radius={eraser?.radius ?? ''}>
+      {eraser && (
+        <button
+          data-testid="eraser-radius-set"
+          onClick={() => eraser.onRadiusChange(20)}
+        >
+          radius 20
+        </button>
+      )}
       <button
         data-testid="resegment-btn"
         disabled={isResegmenting}
@@ -4988,6 +4996,26 @@ describe('Microtubule eraser wiring', () => {
     mockEditor.editMode = 'erase-polyline';
     renderEditor();
     expect(screen.getByTestId('top-toolbar').dataset.eraserRadius).toBe('13');
+    // The slider and the number field set the editor's radius.
+    fireEvent.click(screen.getByTestId('eraser-radius-set'));
+    expect(mockEditor.setEraserRadius).toHaveBeenCalledWith(20);
     mockEditor.eraserRadius = 8;
+  });
+
+  // A stroke is applied at release only to a polygon still holding the very
+  // `points` array the stroke was computed from (`liveErasures`, the guard
+  // against a reload while the button is held). So the candidates the canvas
+  // hands the eraser must carry the editor's own arrays: a copy or a
+  // normalised array would preview correctly and then silently revert.
+  it("hands the eraser the editor's own points arrays", async () => {
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    const candidates = capturedEditorProps.current.getScribbleCandidates();
+    expect(candidates.map((p: { id: string }) => p.id)).toEqual([
+      'mt-1',
+      'mt-2',
+    ]);
+    expect(candidates[0].points).toBe(TRACKED.points);
+    expect(candidates[1].points).toBe(HAND_DRAWN.points);
   });
 });
