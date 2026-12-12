@@ -586,18 +586,22 @@ describe('CanvasPolygon', () => {
     // Hover is driven by the 24 px hit band; the delete scribble's hit test
     // is 6 px. Glowing in delete mode would promise a hit the click does not
     // make — the press itself fades whatever it will delete.
-    it('shows no hover highlight in delete mode', () => {
-      const hovered = {
-        polygon: polyline(),
-        isHovered: true,
-        editMode: EditMode.DeletePolygon,
-      };
-      const idle = { polygon: polyline(), editMode: EditMode.DeletePolygon };
-      expect(renderOnce(hovered).filter).toBeNull();
-      expect(renderOnce(hovered).strokeWidth).toBe(
-        renderOnce(idle).strokeWidth
-      );
-    });
+    // The eraser cuts what its circle covers, not what the band hovers.
+    it.each([EditMode.DeletePolygon, EditMode.ErasePolyline])(
+      'shows no hover highlight in %s',
+      mode => {
+        const hovered = {
+          polygon: polyline(),
+          isHovered: true,
+          editMode: mode,
+        };
+        const idle = { polygon: polyline(), editMode: mode };
+        expect(renderOnce(hovered).filter).toBeNull();
+        expect(renderOnce(hovered).strokeWidth).toBe(
+          renderOnce(idle).strokeWidth
+        );
+      }
+    );
   });
 
   describe('Interaction', () => {
@@ -656,40 +660,48 @@ describe('CanvasPolygon', () => {
       expect(group().style.opacity).toBe('');
     });
 
-    it('ignores clicks in delete mode, plain and shift', () => {
-      const onSelectPolygon = vi.fn();
-      renderPolygonInSvg(
-        <CanvasPolygon
-          {...defaultProps}
-          editMode={EditMode.DeletePolygon}
-          onSelectPolygon={onSelectPolygon}
-        />
-      );
-      const pathElement = screen
-        .getByTestId('test-polygon')
-        .querySelector('path');
-      fireEvent.click(pathElement!);
-      fireEvent.click(pathElement!, { shiftKey: true });
-      expect(onSelectPolygon).not.toHaveBeenCalled();
-    });
+    // The eraser (2026-12-12) is the same kind of tool: its press started a
+    // stroke, and the click after it must not select.
+    it.each([EditMode.DeletePolygon, EditMode.ErasePolyline])(
+      'ignores clicks in %s, plain and shift',
+      mode => {
+        const onSelectPolygon = vi.fn();
+        renderPolygonInSvg(
+          <CanvasPolygon
+            {...defaultProps}
+            editMode={mode}
+            onSelectPolygon={onSelectPolygon}
+          />
+        );
+        const pathElement = screen
+          .getByTestId('test-polygon')
+          .querySelector('path');
+        fireEvent.click(pathElement!);
+        fireEvent.click(pathElement!, { shiftKey: true });
+        expect(onSelectPolygon).not.toHaveBeenCalled();
+      }
+    );
 
     // Two clicks at the same spot in delete mode are two strokes, not an
     // "edit this shape" gesture — leaving the tool for EditVertices there was
     // the natural follow-up to a click that missed.
-    it('does not leave delete mode on a double-click', () => {
-      const onEditPolygon = vi.fn();
-      renderPolygonInSvg(
-        <CanvasPolygon
-          {...defaultProps}
-          editMode={EditMode.DeletePolygon}
-          onEditPolygon={onEditPolygon}
-        />
-      );
-      fireEvent.doubleClick(
-        screen.getByTestId('test-polygon').querySelector('path')!
-      );
-      expect(onEditPolygon).not.toHaveBeenCalled();
-    });
+    it.each([EditMode.DeletePolygon, EditMode.ErasePolyline])(
+      'does not leave %s on a double-click',
+      mode => {
+        const onEditPolygon = vi.fn();
+        renderPolygonInSvg(
+          <CanvasPolygon
+            {...defaultProps}
+            editMode={mode}
+            onEditPolygon={onEditPolygon}
+          />
+        );
+        fireEvent.doubleClick(
+          screen.getByTestId('test-polygon').querySelector('path')!
+        );
+        expect(onEditPolygon).not.toHaveBeenCalled();
+      }
+    );
 
     it('handles double-click for polygon editing', () => {
       const onEditPolygon = vi.fn();
@@ -1507,6 +1519,7 @@ describe('CanvasPolygon', () => {
       EditMode.CreatePolyline,
       EditMode.Slice,
       EditMode.DeletePolygon,
+      EditMode.ErasePolyline,
     ])('offers NO move cursor in %s', mode => {
       const { container } = renderPolyline(mode);
       expect(hitStroke(container).style.cursor).toBe('');
@@ -1549,16 +1562,20 @@ describe('CanvasPolygon', () => {
       }
     );
 
-    it('shows the drawing cursor on the visible path in delete-polygon', () => {
-      // Delete draws a scribble over shapes since 2026-11-16; a pointer on
-      // each shape would promise a click-to-act the tool no longer is.
-      const { container } = renderPolygonInSvg(
-        <CanvasPolygon {...defaultProps} editMode={EditMode.DeletePolygon} />
-      );
-      const cls = visiblePath(container).getAttribute('class') ?? '';
-      expect(cls).toContain('cursor-crosshair');
-      expect(cls).not.toContain('cursor-pointer');
-    });
+    it.each([EditMode.DeletePolygon, EditMode.ErasePolyline])(
+      'shows the drawing cursor on the visible path in %s',
+      mode => {
+        // Delete draws a scribble over shapes since 2026-11-16, the eraser a
+        // stroke since 2026-12-12; a pointer on each shape would promise a
+        // click-to-act neither tool is.
+        const { container } = renderPolygonInSvg(
+          <CanvasPolygon {...defaultProps} editMode={mode} />
+        );
+        const cls = visiblePath(container).getAttribute('class') ?? '';
+        expect(cls).toContain('cursor-crosshair');
+        expect(cls).not.toContain('cursor-pointer');
+      }
+    );
 
     it('offers no move cursor when the mode prop is absent', () => {
       // `editMode` is optional on this component, and an undefined mode is not

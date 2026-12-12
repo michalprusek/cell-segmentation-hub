@@ -10,22 +10,29 @@ the dialog is incomplete — this page is the full list, taken from the code.
 
 ## Segmentation editor — modes
 
-| Key                             | Action                                                                                 | Requires                    |
-| ------------------------------- | -------------------------------------------------------------------------------------- | --------------------------- |
-| <kbd>V</kbd>                    | View mode                                                                              | —                           |
-| <kbd>E</kbd>                    | Edit vertices                                                                          | a selected shape            |
-| <kbd>A</kbd>                    | Add points                                                                             | a selected shape            |
-| <kbd>N</kbd>                    | Create polygon                                                                         | —                           |
-| <kbd>P</kbd>                    | Create polyline                                                                        | —                           |
-| <kbd>S</kbd>                    | Slice                                                                                  | — (**no selection needed**) |
-| <kbd>D</kbd>                    | Delete polygon mode                                                                    | —                           |
-| <kbd>Tab</kbd>                  | Next edit mode                                                                         | —                           |
-| <kbd>Shift</kbd>+<kbd>Tab</kbd> | Previous edit mode                                                                     | —                           |
-| <kbd>Esc</kbd>                  | Cancel, return to View, clear selection (a held delete stroke: cancel only the stroke) | —                           |
+| Key                             | Action                                                                                           | Requires                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------- |
+| <kbd>V</kbd>                    | View mode                                                                                        | —                           |
+| <kbd>E</kbd>                    | Edit vertices                                                                                    | a selected shape            |
+| <kbd>M</kbd>                    | Move shape                                                                                       | —                           |
+| <kbd>A</kbd>                    | Add points                                                                                       | a selected shape            |
+| <kbd>N</kbd>                    | Create polygon                                                                                   | —                           |
+| <kbd>P</kbd>                    | Create polyline                                                                                  | —                           |
+| <kbd>S</kbd>                    | Slice                                                                                            | — (**no selection needed**) |
+| <kbd>X</kbd>                    | Eraser                                                                                           | a microtubule project       |
+| <kbd>[</kbd> / <kbd>]</kbd>     | Eraser radius smaller / larger (by about a fifth)                                                | Eraser mode                 |
+| <kbd>G</kbd>                    | Assign to soma                                                                                   | a neurite project           |
+| <kbd>D</kbd>                    | Delete polygon mode                                                                              | —                           |
+| <kbd>Tab</kbd>                  | Next edit mode                                                                                   | —                           |
+| <kbd>Shift</kbd>+<kbd>Tab</kbd> | Previous edit mode                                                                               | —                           |
+| <kbd>Esc</kbd>                  | Cancel, return to View, clear selection (a held delete or eraser stroke: cancel only the stroke) | —                           |
 
-The <kbd>Tab</kbd> cycle is View → Create polygon → Create polyline → Slice →
-Delete polygon, and back. When a shape is selected, Edit vertices and Add points
-are inserted after View.
+The <kbd>Tab</kbd> cycle follows the left rail: View → Move shape → Create
+polygon → Create polyline → Slice → (Assign to soma) → (Eraser) → Delete
+polygon, and back. When a shape is selected, Edit vertices is inserted before
+Move shape and Add points after it. A create mode the project's geometry does
+not use is skipped, and Assign to soma and Eraser appear only in neurite and
+microtubule projects.
 
 ## Segmentation editor — actions
 

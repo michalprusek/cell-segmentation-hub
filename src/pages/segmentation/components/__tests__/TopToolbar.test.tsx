@@ -16,6 +16,8 @@
  *  - Unsaved-changes badge shown when hasUnsavedChanges=true
  *  - "Saving…" label shown while isSaving=true and save button is disabled
  *  - All buttons disabled when disabled=true
+ *  - The microtubule eraser's radius control: only with `eraser`, slider and
+ *    number field, and its arrow keys kept from the document's frame keys
  *
  * NOT tested:
  *  - sm:inline responsive label visibility (CSS breakpoint, not testable in jsdom)
@@ -23,7 +25,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
 import TopToolbar from '../TopToolbar';
@@ -234,6 +236,102 @@ describe('TopToolbar', () => {
         />
       );
       expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Microtubule eraser radius
+  // -------------------------------------------------------------------------
+
+  describe('Eraser radius control', () => {
+    const control = () => screen.queryByTestId('eraser-radius-control');
+    const field = () =>
+      control()!.querySelector('input[type="number"]') as HTMLInputElement;
+
+    it('is absent unless the eraser is armed', () => {
+      render(<TopToolbar {...makeProps()} />);
+      expect(control()).toBeNull();
+    });
+
+    it('shows the radius and sets an exact one from the number field', () => {
+      const onRadiusChange = vi.fn();
+      render(
+        <TopToolbar {...makeProps({ eraser: { radius: 8, onRadiusChange } })} />
+      );
+      expect(field().value).toBe('8');
+      expect(screen.getByRole('slider').getAttribute('aria-valuenow')).toBe(
+        '8'
+      );
+      fireEvent.change(field(), { target: { value: '23' } });
+      expect(onRadiusChange).toHaveBeenLastCalledWith(23);
+    });
+
+    it('the field can be emptied and retyped; leaving it shows the radius in force', () => {
+      const onRadiusChange = vi.fn();
+      render(
+        <TopToolbar {...makeProps({ eraser: { radius: 8, onRadiusChange } })} />
+      );
+      // A half-typed number: shown as typed (not snapped back to 8, which
+      // made clearing "8" to type "12" give "812"), and not applied.
+      fireEvent.change(field(), { target: { value: '' } });
+      expect(field().value).toBe('');
+      expect(onRadiusChange).not.toHaveBeenCalled();
+      fireEvent.change(field(), { target: { value: '12' } });
+      expect(field().value).toBe('12');
+      expect(onRadiusChange).toHaveBeenLastCalledWith(12);
+      // The parent owns (and clamps) the radius, still 8 here: leaving the
+      // field, or Enter, shows it.
+      fireEvent.blur(field());
+      expect(field().value).toBe('8');
+      fireEvent.change(field(), { target: { value: '' } });
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      expect(field().value).toBe('8');
+    });
+
+    it('the slider thumb, the focusable element, carries the name', () => {
+      render(
+        <TopToolbar
+          {...makeProps({ eraser: { radius: 8, onRadiusChange: vi.fn() } })}
+        />
+      );
+      expect(
+        screen.getByRole('slider', { name: 'Eraser radius' })
+      ).toHaveAttribute('aria-valuenow', '8');
+    });
+
+    it('steps with the arrow keys on the slider, which never reach the frame keys', () => {
+      const onRadiusChange = vi.fn();
+      const documentKeys = vi.fn();
+      document.addEventListener('keydown', documentKeys);
+      try {
+        render(
+          <TopToolbar
+            {...makeProps({ eraser: { radius: 8, onRadiusChange } })}
+          />
+        );
+        fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' });
+        expect(onRadiusChange).toHaveBeenLastCalledWith(9);
+        // ←/→ on `document` step video frames.
+        expect(documentKeys).not.toHaveBeenCalled();
+        // Other keys are not the slider's: they still reach the shortcuts.
+        fireEvent.keyDown(screen.getByRole('slider'), { key: ']' });
+        expect(documentKeys).toHaveBeenCalledTimes(1);
+      } finally {
+        document.removeEventListener('keydown', documentKeys);
+      }
+    });
+
+    it('is disabled with the rest of the toolbar', () => {
+      render(
+        <TopToolbar
+          {...makeProps({
+            disabled: true,
+            eraser: { radius: 8, onRadiusChange: vi.fn() },
+          })}
+        />
+      );
+      expect(field()).toBeDisabled();
+      expect(screen.getByRole('slider')).toHaveAttribute('data-disabled');
     });
   });
 });

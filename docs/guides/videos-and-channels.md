@@ -313,6 +313,20 @@ added, unshifted.
 > optimisation detail you can ignore: one production container of 299 frames
 > produced 30 498 polylines resolving to exactly 102 tracks — the same detection
 > set counted 299 times — at a cost that overran the tracker's timeout.
+>
+> **Edits are shared the same way.** When the video's segmentation source is
+> a static channel, saving a frame it covers also copies that frame's annotation
+> to the other frames it covers: a polyline drawn, moved, sliced or erased on one
+> of them changes on the others too, because they show one picture. What decides
+> this is the channel marked as the source (see
+> [Which channel gets segmented](#which-channel-gets-segmented)), not the channel
+> picked for one Segment batch.
+>
+> The copy is best effort; the save succeeds without it. A frame whose alignment
+> shift is unknown is left alone rather than guessed, and when the saved frame's
+> own shift is unknown nothing is copied. A database failure part-way through
+> stops the copy: the frames already written keep the new annotation, the rest
+> keep the old one, and the server logs how many were written.
 
 ---
 

@@ -9,7 +9,11 @@ import {
 import { Polygon, type EditablePartClass } from '@/lib/segmentation';
 import PolygonVertices from './PolygonVertices';
 import PolygonContextMenu from '../context-menu/PolygonContextMenu';
-import { VertexDragState, EditMode } from '@/pages/segmentation/types';
+import {
+  VertexDragState,
+  EditMode,
+  isStrokeToolMode,
+} from '@/pages/segmentation/types';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
 import type { MtTypeChoice } from '../../utils/mtTypeTargets';
@@ -414,7 +418,7 @@ const CanvasPolygon = React.memo(
     // Hover comes from the 24 px hit band, the delete scribble's hit test is
     // 6 px: in delete mode a glow would promise a hit the click does not
     // make. There the press itself is the feedback — it fades what it takes.
-    const showHover = isHovered && editMode !== EditMode.DeletePolygon;
+    const showHover = isHovered && !isStrokeToolMode(editMode);
 
     // Compute hover-dependent stroke width multiplier
     const hoverStrokeMultiplier = isPolyline
@@ -536,8 +540,9 @@ const CanvasPolygon = React.memo(
         // it would delete again, and for a tracked microtubule reopen the
         // scope dialog for this shape alone, replacing the one question the
         // scribble asked about all of them. A Shift+click must not start a
-        // multi-selection the tool has no use for either.
-        if (editMode === EditMode.DeletePolygon) return;
+        // multi-selection the tool has no use for either. The eraser is the
+        // same kind of tool: its press already erased.
+        if (isStrokeToolMode(editMode)) return;
         // Only pass the `additive` arg on a Shift+click so a plain click stays a
         // single-argument call (keeps the single-selection call sites + their
         // tests unchanged).
@@ -612,7 +617,8 @@ const CanvasPolygon = React.memo(
         e.stopPropagation();
         // Two quick presses in delete mode are two strokes — typically a
         // second try after a click that missed — not "edit this shape".
-        if (editMode === EditMode.DeletePolygon) return;
+        // The same for the eraser.
+        if (isStrokeToolMode(editMode)) return;
         if (onEditPolygon) {
           onEditPolygon(id);
         }
@@ -755,9 +761,10 @@ const CanvasPolygon = React.memo(
               // i.e. nowhere a user looks.
               editMode === EditMode.MoveShape
                 ? 'cursor-move'
-                : // The delete tool draws a stroke over shapes; a pointer
-                  // over each one would read as "click to act".
-                  editMode === EditMode.DeletePolygon
+                : // The delete tool and the eraser draw a stroke over
+                  // shapes; a pointer over each one would read as "click to
+                  // act".
+                  isStrokeToolMode(editMode)
                   ? 'cursor-crosshair'
                   : 'cursor-pointer',
               isPolyline

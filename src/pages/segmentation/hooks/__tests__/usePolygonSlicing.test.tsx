@@ -811,5 +811,62 @@ describe('usePolygonSlicing', () => {
       expect(validateSliceLine).not.toHaveBeenCalled();
       expect(slicePolygon).not.toHaveBeenCalled();
     });
+
+    // The real slicer, through this hook: the longer half keeps the original's
+    // id and trackId, and the hook must keep THAT half. With the halves sharing
+    // the original's id, removing "the original" after adding them would drop
+    // the tracked half — and the next save deletes the microtubule from every
+    // frame of the video (`diffTrackOps`).
+    it('keeps the tracked longer half of a sliced microtubule (real slicer)', async () => {
+      const real = await vi.importActual<typeof import('@/lib/polygonSlicing')>(
+        '@/lib/polygonSlicing'
+      );
+      vi.mocked(validateSlicePolyline).mockImplementationOnce(
+        real.validateSlicePolyline
+      );
+      vi.mocked(slicePolyline).mockImplementationOnce(real.slicePolyline);
+
+      const tracked: Polygon = {
+        ...polyline,
+        id: 'mt-1',
+        instanceId: 'mt_0000beef',
+        trackId: 'mt_track01',
+        name: 'MT 1',
+      };
+      const other: Polygon = {
+        ...polyline,
+        id: 'other',
+        points: [
+          { x: 0, y: 40 },
+          { x: 100, y: 40 },
+        ],
+      };
+      const { result } = renderHook(() =>
+        usePolygonSlicing({
+          ...mockProps,
+          polygons: [tracked, other],
+          selectedPolygonId: 'mt-1',
+          // A cut at x = 30: halves of 30 and 70.
+          tempPoints: [
+            { x: 30, y: -5 },
+            { x: 30, y: 5 },
+          ],
+        })
+      );
+      act(() => {
+        result.current.handleSliceAction();
+      });
+
+      expect(mockProps.updatePolygons).toHaveBeenCalledTimes(1);
+      const stored: Polygon[] = mockProps.updatePolygons.mock.calls[0][0];
+      expect(stored).toHaveLength(3);
+      const withTrack = stored.filter(p => p.trackId === 'mt_track01');
+      expect(withTrack).toHaveLength(1);
+      expect(withTrack[0].id).toBe('mt-1');
+      expect(withTrack[0].points[0].x).toBeCloseTo(30, 9);
+      expect(withTrack[0].points.at(-1)).toEqual({ x: 100, y: 0 });
+      expect(stored.find(p => p.id === 'other')).toBe(other);
+      expect(new Set(stored.map(p => p.id)).size).toBe(3);
+    });
   });
 });

@@ -1,6 +1,8 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Undo, Redo, Save, RotateCw, Loader2 } from 'lucide-react';
+import { Undo, Redo, Save, RotateCw, Loader2, Eraser } from 'lucide-react';
+import { Slider } from '@/components/ui/slider';
+import { ERASER_RADIUS } from '../utils/polylineEraser';
 import { useLanguage } from '@/contexts/useLanguage';
 
 interface TopToolbarProps {
@@ -24,7 +26,77 @@ interface TopToolbarProps {
   // Optional props
   disabled?: boolean;
   isSaving?: boolean;
+
+  /** The microtubule eraser's options, shown only while it is armed: its
+   *  radius in IMAGE pixels. */
+  eraser?: {
+    radius: number;
+    onRadiusChange: (radius: number) => void;
+  };
 }
+
+/** The keys a focused slider (and the number field) acts on itself. */
+const SLIDER_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+/**
+ * Keep the radius control's own keys away from the document-level shortcuts.
+ * The video editor steps frames on ←/→ from a `document` listener that yields
+ * only to text fields, and a slider thumb is a `<span role="slider">`: without
+ * this an arrow on the thumb would change the radius AND scrub the video.
+ * React dispatches at its root, below `document`, so stopping the event here
+ * keeps it from that listener.
+ */
+const stopSliderKeys = (event: React.KeyboardEvent) => {
+  if (SLIDER_KEYS.has(event.key)) event.stopPropagation();
+};
+
+/**
+ * The exact radius, typed. What is being typed is a DRAFT: it may be empty or
+ * half a number while the last valid radius stays in force, and every complete
+ * number applies at once (the hook clamps it). Leaving the field or Enter shows
+ * the radius in force again. A field bound to the radius alone could not be
+ * emptied: React puts the old value back after each change it ignores, so
+ * clearing "8" to type "12" gave "812".
+ */
+const EraserRadiusField: React.FC<{
+  radius: number;
+  onRadiusChange: (radius: number) => void;
+  label: string;
+  disabled?: boolean;
+}> = ({ radius, onRadiusChange, label, disabled }) => {
+  // null = show the radius in force.
+  const [draft, setDraft] = React.useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={ERASER_RADIUS.min}
+      max={ERASER_RADIUS.max}
+      step={1}
+      value={draft ?? String(radius)}
+      onChange={e => {
+        setDraft(e.target.value);
+        const value = e.target.valueAsNumber;
+        if (Number.isFinite(value)) onRadiusChange(value);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={e => {
+        if (e.key === 'Enter') setDraft(null);
+      }}
+      aria-label={label}
+      disabled={disabled}
+      className="h-7 w-14 rounded-md border border-gray-300 bg-white px-1.5 text-right tabular-nums dark:border-gray-600 dark:bg-gray-800"
+    />
+  );
+};
 
 /**
  * Horizontální toolbar s ovládacími prvky (bez mode selection).
@@ -46,6 +118,7 @@ const TopToolbar: React.FC<TopToolbarProps> = ({
   isResegmenting = false,
   disabled = false,
   isSaving = false,
+  eraser,
 }) => {
   const { t } = useLanguage();
 
@@ -103,6 +176,51 @@ const TopToolbar: React.FC<TopToolbarProps> = ({
                 {t('segmentation.toolbar.resegment')}
               </span>
             </Button>
+          </>
+        )}
+        {/* The armed tool's options, like an image editor's options bar.
+            A slider for the coarse range and a number for the exact radius:
+            1..100 on a short track leaves single pixels hard to hit. */}
+        {eraser && (
+          <>
+            <span
+              aria-hidden
+              className="mx-1 h-6 w-px shrink-0 bg-gray-200 dark:bg-gray-700"
+            />
+            <div
+              className="flex min-w-0 items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
+              title={String(t('segmentation.toolbar.eraserRadiusHint'))}
+              data-testid="eraser-radius-control"
+              onKeyDown={stopSliderKeys}
+            >
+              <Eraser
+                size={16}
+                aria-hidden
+                className="shrink-0 text-orange-600 dark:text-orange-400"
+              />
+              <span className="hidden whitespace-nowrap md:inline">
+                {t('segmentation.toolbar.eraserRadius')}
+              </span>
+              <Slider
+                className="w-24 shrink-0 sm:w-32"
+                min={ERASER_RADIUS.min}
+                max={ERASER_RADIUS.max}
+                step={1}
+                value={[eraser.radius]}
+                onValueChange={([value]) => eraser.onRadiusChange(value)}
+                aria-label={String(t('segmentation.toolbar.eraserRadius'))}
+                disabled={disabled}
+              />
+              <EraserRadiusField
+                radius={eraser.radius}
+                onRadiusChange={eraser.onRadiusChange}
+                label={String(t('segmentation.toolbar.eraserRadius'))}
+                disabled={disabled}
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400">
+                px
+              </span>
+            </div>
           </>
         )}
       </div>

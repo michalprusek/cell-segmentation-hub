@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Point, Polygon } from '@/lib/segmentation';
 import {
   EditMode,
@@ -26,6 +26,7 @@ import {
 } from '../utils/polylineJoin';
 import type { ProjectType } from '@/types';
 import type { ScribbleEraser } from './useScribbleErase';
+import type { PolylineEraser } from './usePolylineEraser';
 
 /**
  * Advanced interaction handler inspired by SpheroSeg
@@ -89,6 +90,13 @@ interface UseAdvancedInteractionsProps {
    * touched. Optional so editors without the tool keep working unchanged.
    */
   scribbleEraser?: ScribbleEraser;
+  /**
+   * The microtubule eraser (`usePolylineEraser`). In ErasePolyline mode a left
+   * press starts a stroke; everything else about the stroke — moves, release,
+   * cancel, life off the canvas — goes through the same branches as the
+   * delete scribble's. Optional like it.
+   */
+  polylineEraser?: PolylineEraser;
 }
 
 export const useAdvancedInteractions = ({
@@ -116,16 +124,42 @@ export const useAdvancedInteractions = ({
   getPolygons,
   handlePan,
   scribbleEraser,
+  polylineEraser,
 }: UseAdvancedInteractionsProps) => {
-  // The eraser's methods are identity-stable; its `scribble` is render state.
-  // Taken apart so the handlers below depend on the methods only, not on an
-  // object that is a fresh literal every render.
+  // Two press-drag-release tools: the delete scribble and the microtubule
+  // eraser. Their methods are identity-stable; `scribble` / `preview` are
+  // render state. Taken apart so the handlers below depend on the methods
+  // only, not on objects that are fresh literals every render.
+  //
+  // Only the PRESS is mode-specific (it decides which tool a stroke belongs
+  // to). Everything after it acts on whichever stroke is held, through one
+  // combined handle — so the eraser inherits every hazard the scribble's
+  // branches already handle (off-canvas life, the rAF/window race, a right
+  // press cancelling without opening a menu) instead of re-implementing them.
   const scribbleStart = scribbleEraser?.start;
-  const scribbleExtend = scribbleEraser?.extend;
-  const scribbleCommit = scribbleEraser?.commit;
-  const scribbleCancel = scribbleEraser?.cancel;
-  const scribbleIsActive = scribbleEraser?.isActive;
-  const scribbleInProgress = scribbleEraser?.scribble != null;
+  const eraserStart = polylineEraser?.start;
+  const scribbleTool = useStrokeMethods(scribbleEraser);
+  const eraserTool = useStrokeMethods(polylineEraser);
+  const stroke = useMemo(() => {
+    const tools = [scribbleTool, eraserTool].filter(
+      (tool): tool is StrokeMethods => tool !== null
+    );
+    const held = () => tools.find(tool => tool.isActive());
+    return {
+      isActive: () => held() !== undefined,
+      extend: (point: Point) => held()?.extend(point),
+      commit: () => held()?.commit(),
+      // Every tool, not the first that answers: at most one is held, but a
+      // `some` would stop before a second one if that ever changed.
+      cancel: () => tools.map(tool => tool.cancel()).some(Boolean),
+    };
+  }, [scribbleTool, eraserTool]);
+  const scribbleExtend = stroke.extend;
+  const scribbleCommit = stroke.commit;
+  const scribbleCancel = stroke.cancel;
+  const scribbleIsActive = stroke.isActive;
+  const scribbleInProgress =
+    scribbleEraser?.scribble != null || polylineEraser?.preview != null;
 
   // Refs for tracking state
   const lastAutoAddedPoint = useRef<Point | null>(null);
@@ -984,6 +1018,13 @@ export const useAdvancedInteractions = ({
               typeof e.timeStamp === 'number' ? e.timeStamp : 0;
             scribbleStart?.(imagePoint);
             break;
+          case EditMode.ErasePolyline:
+            // The same press-starts-a-stroke contract as Delete above: a click
+            // is a one-point stroke and erases the disc under the cursor.
+            lastScribbleMoveAt.current =
+              typeof e.timeStamp === 'number' ? e.timeStamp : 0;
+            eraserStart?.(imagePoint);
+            break;
           case EditMode.AssignNeurite:
             // Empty canvas is the one thing this mode does NOT act on — the
             // gesture is neurite-then-soma, both of them shapes — so it is
@@ -1033,6 +1074,7 @@ export const useAdvancedInteractions = ({
       isVertexTarget,
       onPolygonSelection,
       scribbleStart,
+      eraserStart,
       scribbleCancel,
       scribbleIsActive,
     ]
@@ -1607,6 +1649,31 @@ export const useAdvancedInteractions = ({
     handleContextMenuCapture,
   };
 };
+
+interface StrokeMethods {
+  isActive: () => boolean;
+  extend: (point: Point) => void;
+  commit: () => void;
+  cancel: () => boolean;
+}
+
+/** The identity-stable methods of a stroke tool, as one object that changes
+ *  only when one of them does (never, in practice): `null` without a tool. */
+function useStrokeMethods(
+  tool: StrokeMethods | undefined
+): StrokeMethods | null {
+  const isActive = tool?.isActive;
+  const extend = tool?.extend;
+  const commit = tool?.commit;
+  const cancel = tool?.cancel;
+  return useMemo(
+    () =>
+      isActive && extend && commit && cancel
+        ? { isActive, extend, commit, cancel }
+        : null,
+    [isActive, extend, commit, cancel]
+  );
+}
 
 /**
  * Helper function to insert points between vertices using normalized path logic

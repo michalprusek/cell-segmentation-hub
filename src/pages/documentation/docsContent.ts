@@ -462,6 +462,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'createPolygon',
             'createPolyline',
             'sliceMode',
+            'erasePolyline',
             'deletePolygon',
           ].map(key => ({
             title: s(`docs.segmentationEditor.modes.${key}.title`),
@@ -510,6 +511,14 @@ export function buildDocsSections(t: Translate): DocsSection[] {
                 {
                   keys: 'S',
                   label: s('docs.segmentationEditor.shortcutsList.s'),
+                },
+                {
+                  keys: 'X',
+                  label: s('docs.segmentationEditor.shortcutsList.x'),
+                },
+                {
+                  keys: '[ / ]',
+                  label: s('docs.segmentationEditor.shortcutsList.brackets'),
                 },
                 {
                   keys: 'D',

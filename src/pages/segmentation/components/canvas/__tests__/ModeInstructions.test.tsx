@@ -403,6 +403,24 @@ describe('ModeInstructions', () => {
     });
   });
 
+  describe('ErasePolyline mode', () => {
+    it('explains the eraser, its radius and how to cancel a stroke', () => {
+      render(
+        <ModeInstructions {...defaultProps} editMode={EditMode.ErasePolyline} />
+      );
+      expect(screen.getByText('Eraser Mode')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Drag over microtubules — the part under the eraser is removed; erasing through the middle splits one in two'
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Radius: the slider in the top bar, or [ and ]')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Esc cancels the stroke')).toBeInTheDocument();
+    });
+  });
+
   describe('Shift indicator', () => {
     it('shown during CreatePolygon with isShiftPressed=true', () => {
       render(
