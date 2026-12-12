@@ -187,6 +187,21 @@ target; its label lives on that one frame only.
 Because assignment writes to the whole track on the server but only the current
 frame locally, **undo reverts only the current frame**.
 
+### Erasing part of a microtubule
+
+The **Eraser** (<kbd>X</kbd>, microtubule projects only) removes the part of
+every microtubule you drag over, with no selection first; erasing through the
+middle splits one in two. The radius is in image pixels (slider in the top bar,
+or <kbd>[</kbd> / <kbd>]</kbd>). It works on the current frame only: the
+longest piece keeps the track, name and colour, the other pieces become new
+microtubules in this frame, and a tracked microtubule erased completely is
+removed from this frame alone, on the server. Details in
+[the editor guide](../segmentation-editor.md#erasing-part-of-a-microtubule).
+
+**Slice** follows the same rule since 2026-12-12: the longer half keeps the
+track. Before that, slicing a tracked microtubule and saving deleted it from
+every frame of the video.
+
 ### Track operations
 
 | Right-click item                        | Effect                                                                                                                                                                                                                                                                                                                              |

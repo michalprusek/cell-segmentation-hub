@@ -718,6 +718,16 @@ const SegmentationEditor = () => {
       requestDeleteManyRef.current?.(polygonIds) ?? polygonIds,
     []
   );
+  // ...and the microtubule eraser one: a polyline it erased completely whose
+  // trackId leaves the frame is removed from THIS frame on the server (the
+  // owner's choice: erasing never reaches other frames). Bound below, where
+  // `deleteScope` exists.
+  const eraseRemoveRef = useRef<((ids: string[]) => string[]) | null>(null);
+  const handleEraseRemovePolygons = useCallback(
+    (polygonIds: string[]) =>
+      eraseRemoveRef.current?.(polygonIds) ?? polygonIds,
+    []
+  );
   const scribbleCandidatesRef = useRef<Polygon[]>([]);
   const getScribbleCandidates = useCallback(
     () => scribbleCandidatesRef.current,
@@ -782,6 +792,7 @@ const SegmentationEditor = () => {
     onRequestDeletePolygon: handleRequestDeletePolygon,
     onRequestDeletePolygons: handleRequestDeletePolygons,
     getScribbleCandidates,
+    onEraseRemovePolygons: handleEraseRemovePolygons,
     onSave: async (
       polygons,
       targetImageId,
@@ -2073,6 +2084,7 @@ const SegmentationEditor = () => {
   // implementation.
   requestDeleteScopeRef.current = deleteScope.requestDelete;
   requestDeleteManyRef.current = deleteScope.requestDeleteMany;
+  eraseRemoveRef.current = ids => deleteScope.deleteMany(ids, 'frame');
 
   const handleDeletePolygonOrTrack = deleteScope.deleteWholeTrack;
   const handleDeletePolygonFromFrame = deleteScope.deleteFromCurrentFrame;

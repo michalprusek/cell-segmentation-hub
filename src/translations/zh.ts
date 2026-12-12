@@ -989,6 +989,7 @@ export default {
       slice: '切割',
       delete: '删除',
       deletePolygon: '删除多边形',
+      erasePolyline: '橡皮擦',
       assignNeurite: '分配到胞体',
       unknown: '未知',
     },
@@ -1015,6 +1016,8 @@ export default {
         '运行模型将覆盖当前的分割结果。该帧上对多边形所做的手动编辑将丢失。',
       select: '选择',
       undoTooltip: '撤销 (Ctrl+Z)',
+      eraserRadius: '橡皮擦半径',
+      eraserRadiusHint: '橡皮擦半径（图像像素）。也可用 [ 和 ] 调整。',
       undo: '撤销',
       redoTooltip: '重做 (Ctrl+Y)',
       redo: '重做',
@@ -1084,6 +1087,8 @@ export default {
       createPolygon: '创建新多边形',
       sliceMode: '切割模式',
       deleteMode: '删除模式',
+      eraserMode: '橡皮擦（微管）',
+      eraserRadius: '橡皮擦半径：减小 / 增大',
 
       // Action shortcuts
       save: '保存',
@@ -1200,6 +1205,12 @@ export default {
         dragShape: '点击并拖动形状以移动它',
         rigid: '整个形状一起移动 — 顶点之间的相对位置保持不变',
       },
+      erasePolyline: {
+        dragToErase:
+          '在微管上拖动——橡皮擦下的部分被移除；擦过中间会将其一分为二',
+        radius: '半径：顶部栏的滑块，或 [ 和 ]',
+        escCancels: 'Esc 取消本次擦除',
+      },
       deletePolygon: {
         scribbleToDelete:
           '点击或在形状上拖画——松开鼠标时，笔迹触及的所有形状都会被删除',
@@ -1223,6 +1234,7 @@ export default {
         editVertices: '顶点编辑模式',
         moveShape: '移动模式',
         deletePolygon: '多边形删除模式',
+        erasePolyline: '橡皮擦模式',
         view: '查看模式',
       },
       shiftIndicator: '⚡ SHIFT：自动添加点',
@@ -1974,7 +1986,7 @@ export default {
     segmentationEditor: {
       title: '分割编辑器',
       description:
-        '在这里检查并修正结果。七种编辑模式、完整的键盘操作，以及随项目类型变化的面板。',
+        '在这里检查并修正结果。多种编辑模式（部分仅用于对应的项目类型）、完整的键盘操作，以及随项目类型变化的面板。',
       editingModes: '编辑模式',
       modes: {
         view: {
@@ -2006,6 +2018,11 @@ export default {
           title: '切分（S）',
           description:
             '用两次点击确定的直线切开形状。对闭合多边形与折线均有效。',
+        },
+        erasePolyline: {
+          title: '橡皮擦 (X)',
+          description:
+            '仅限微管项目。在微管上拖动：橡皮擦下的部分在绘制时即被移除；擦过一根微管的中间会将其一分为二——无需先选择。半径（图像像素）可用顶部栏的滑块或 [ 和 ] 设置。最长的一段保留该微管的轨迹、名称和颜色；其余各段成为本帧中的新微管。被完全擦除的已跟踪微管只从本帧移除（在服务器上执行），且无法撤销。Esc 取消本次擦除；一次擦除为一个撤销步骤。',
         },
         deletePolygon: {
           title: '删除多边形（D）',
@@ -2040,6 +2057,8 @@ export default {
         p: '新建折线',
         s: '切分',
         d: '删除多边形',
+        x: '橡皮擦（微管项目）',
+        brackets: '橡皮擦半径减小 / 增大',
         tab: '在各模式间切换',
         ctrlZ: '撤销',
         ctrlY: '重做',

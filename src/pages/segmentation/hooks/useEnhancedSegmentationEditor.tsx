@@ -22,6 +22,13 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
 import { usePolygonSelection } from './usePolygonSelection';
 import { useScribbleErase } from './useScribbleErase';
+import { usePolylineEraser, type ErasePieces } from './usePolylineEraser';
+import { useEraserRadius } from './useEraserRadius';
+import {
+  applyErasure,
+  liveErasures,
+  vanishingTracks,
+} from '../utils/polylineEraser';
 import {
   calculateCenteringTransform,
   calculateFixedPointZoom,
@@ -81,9 +88,16 @@ interface UseEnhancedSegmentationEditorProps {
    *  scope question) and returns the rest, which the editor deletes locally.
    *  Omit it and every touched shape is deleted locally. */
   onRequestDeletePolygons?: (polygonIds: string[]) => string[];
-  /** The shapes a scribble may touch: exactly what the canvas renders (hidden
-   *  shapes excluded). Omit it and every polygon in the editor is a target. */
+  /** The shapes a scribble — or the microtubule eraser — may touch: exactly
+   *  what the canvas renders (hidden shapes excluded). Omit it and every
+   *  polygon in the editor is a target. */
   getScribbleCandidates?: () => Polygon[];
+  /** The microtubule eraser removed these polylines COMPLETELY, and with them
+   *  their trackId from the frame (`vanishingTracks`). The parent removes the
+   *  ones it handles itself — a tracked microtubule, from this frame on the
+   *  server, or the next save deletes it from every frame — and returns the
+   *  rest, which the editor removes locally. Omit it and all go locally. */
+  onEraseRemovePolygons?: (polygonIds: string[]) => string[];
   // onPolygonSelection is now handled internally via usePolygonSelection for SSOT
 }
 
@@ -109,6 +123,7 @@ export const useEnhancedSegmentationEditor = ({
   onRequestDeletePolygon,
   onRequestDeletePolygons,
   getScribbleCandidates,
+  onEraseRemovePolygons,
   // onPolygonSelection is now handled internally
 }: UseEnhancedSegmentationEditorProps) => {
   const { t } = useLanguage();
@@ -887,12 +902,54 @@ export const useEnhancedSegmentationEditor = ({
   });
   const cancelScribble = scribbleEraser.cancel;
 
+  /**
+   * The release of a microtubule-eraser stroke. ONE `updatePolygons`, so one
+   * undo step: every touched polyline is replaced by what is left of it, the
+   * longest piece keeping its identity (`applyErasure`).
+   *
+   * A polyline erased completely whose trackId leaves the frame with it is
+   * offered to the parent first: dropping it here is, on the wire, a delete
+   * from every frame of the video at the next save. What the parent takes
+   * stays on the canvas until the server has removed it from this frame.
+   */
+  const handleEraseCommit = useCallback(
+    (pieces: ErasePieces, sources: ReadonlyMap<string, Point[]>) => {
+      const live = liveErasures(polygons, pieces, sources);
+      if (live.size === 0) return;
+      const vanishing = vanishingTracks(polygons, live);
+      const unclaimed =
+        vanishing.length > 0 && onEraseRemovePolygons
+          ? new Set(onEraseRemovePolygons(vanishing))
+          : new Set(vanishing);
+      const claimed = new Set(vanishing.filter(id => !unclaimed.has(id)));
+      const next = applyErasure(polygons, live, claimed);
+      if (next === polygons) return;
+      updatePolygons(next);
+      if (selectedPolygonId && !next.some(p => p.id === selectedPolygonId)) {
+        setSelectedPolygonId(null);
+      }
+    },
+    // setSelectedPolygonId is a stable useCallback([]); omitted like above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [polygons, selectedPolygonId, updatePolygons, onEraseRemovePolygons]
+  );
+
+  const eraserRadius = useEraserRadius();
+  const polylineEraser = usePolylineEraser({
+    getCandidates: () => getScribbleCandidates?.() ?? polygons,
+    getZoom: () => transformRef.current.zoom,
+    getRadius: () => eraserRadius.radiusRef.current,
+    onCommit: handleEraseCommit,
+  });
+  const cancelErase = polylineEraser.cancel;
+
   // A stroke belongs to the mode and the frame it started in. Switching
   // either (a shortcut, a frame scrub) while the button is held drops it
   // rather than deleting on a frame the user is no longer looking at.
   useEffect(() => {
     cancelScribble();
-  }, [editMode, imageId, cancelScribble]);
+    cancelErase();
+  }, [editMode, imageId, cancelScribble, cancelErase]);
 
   // Now initialize centralized polygon selection system (SSOT) after handleDeletePolygon is defined
   const polygonSelection = usePolygonSelection({
@@ -1057,11 +1114,12 @@ export const useEnhancedSegmentationEditor = ({
     setEditMode,
   ]);
 
-  // Escape handler - return to View mode, except that a held scribble is
-  // cancelled FIRST and alone: the stroke goes, nothing is deleted, and the
-  // delete tool stays armed. The next Escape leaves the mode as usual.
+  // Escape handler - return to View mode, except that a held stroke (the
+  // delete scribble, the eraser) is cancelled FIRST and alone: the stroke
+  // goes, nothing changes, and the tool stays armed. The next Escape leaves
+  // the mode as usual.
   const handleEscape = useCallback(() => {
-    if (cancelScribble()) return;
+    if (cancelScribble() || cancelErase()) return;
     // Reset all temporary state
     setTempPoints([]);
     setInteractionState({
@@ -1082,10 +1140,10 @@ export const useEnhancedSegmentationEditor = ({
     setEditMode(EditMode.View);
     setSelectedPolygonIdInternal(null);
     // setEditMode and setSelectedPolygonIdInternal are stable useState setters,
-    // cancelScribble a stable useCallback([]); the deps stay effectively empty
-    // to prevent recreation cycles in downstream callbacks.
+    // cancelScribble / cancelErase stable useCallback([]); the deps stay
+    // effectively empty to prevent recreation cycles in downstream callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelScribble]);
+  }, [cancelScribble, cancelErase]);
 
   const keyboardShortcuts = useKeyboardShortcuts({
     projectType,
@@ -1105,6 +1163,7 @@ export const useEnhancedSegmentationEditor = ({
     handleDeletePolygon: requestDeletePolygon,
     onEscape: handleEscape,
     onEnter: handleEnterPolyline,
+    onEraserRadiusStep: eraserRadius.stepRadius,
   });
 
   // Initialize hooks (moved after handlePan definition to avoid TDZ error)
@@ -1294,6 +1353,7 @@ export const useEnhancedSegmentationEditor = ({
     getPolygons,
     handlePan,
     scribbleEraser,
+    polylineEraser,
   });
 
   // Set ref so Enter key and double-click can finalize polylines
@@ -1485,5 +1545,11 @@ export const useEnhancedSegmentationEditor = ({
     // Delete-tool scribble: render state (trail + faded ids) and its cancel.
     scribble: scribbleEraser.scribble,
     cancelScribble,
+
+    // Microtubule eraser: the held stroke's pieces (render state) and the
+    // radius, in image pixels.
+    erasePreview: polylineEraser.preview,
+    eraserRadius: eraserRadius.radius,
+    setEraserRadius: eraserRadius.setRadius,
   };
 };

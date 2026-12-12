@@ -13,7 +13,7 @@ A one-page shortcut table lives at
 | Area              | Contains                                                                                                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Top toolbar**   | Undo, Redo, **Resegment frame**, the saved/unsaved indicator, **Save**                                                                                                            |
-| **Left rail**     | The seven edit modes, then Zoom in / Zoom out / Reset view                                                                                                                        |
+| **Left rail**     | The edit modes, then Zoom in / Zoom out / Reset view                                                                                                                              |
 | **Canvas**        | The image with polygons drawn over it. A coloured 4 px border tells you which mode you are in, and an instruction card in the corner tells you what to click                      |
 | **Right sidebar** | The **Display** card (brightness, contrast, **Smooth image**; Min/Max on 16-bit data), channel controls on videos, and the shape list (or the microtubule / sperm instance panel) |
 | **Footer**        | Shape and vertex counts, and a **Shortcuts** button                                                                                                                               |
@@ -26,17 +26,21 @@ means "all changes saved", which is also stated in words next to it.
 
 ## Edit modes
 
-Seven modes. Switch with the left rail, a keyboard letter, or <kbd>Tab</kbd> to
-cycle. Clicking the button of the mode you are already in returns you to View.
+Eight modes in every project, plus **Eraser** in microtubule projects and
+**Assign to soma** (<kbd>G</kbd>) in neurite projects. Switch with the left
+rail, a keyboard letter, or <kbd>Tab</kbd> to cycle. Clicking the button of the
+mode you are already in returns you to View.
 
 | Mode                | Key          | What you do                                                                      |
 | ------------------- | ------------ | -------------------------------------------------------------------------------- |
 | **View**            | <kbd>V</kbd> | Select, pan, zoom. Clicking a shape selects it **and switches to Edit vertices** |
 | **Edit vertices**   | <kbd>E</kbd> | Drag vertices. Right-click a vertex to delete it                                 |
+| **Move shape**      | <kbd>M</kbd> | Drag a whole shape; its vertices keep their positions relative to each other     |
 | **Add points**      | <kbd>A</kbd> | Insert vertices, extend a polyline, or join two polylines                        |
 | **Create polygon**  | <kbd>N</kbd> | Click out a closed shape                                                         |
 | **Create polyline** | <kbd>P</kbd> | Click out an open path (microtubule, sperm part)                                 |
 | **Slice**           | <kbd>S</kbd> | Cut a shape with a two-click line                                                |
+| **Eraser**          | <kbd>X</kbd> | Microtubules only: drag over them to erase the part under the eraser             |
 | **Delete polygon**  | <kbd>D</kbd> | Click or draw over shapes; everything the stroke touches is deleted on release   |
 
 **Edit vertices** and **Add points** need a shape selected first — their buttons
@@ -46,14 +50,15 @@ shortcut dialog claims otherwise; the behaviour described here is what the
 editor actually does.)
 
 <kbd>Esc</kbd> always returns to View, clears whatever you were drawing, and
-clears the selection — with one exception: while a delete stroke is held, it
-cancels only the stroke, and the next <kbd>Esc</kbd> leaves Delete polygon.
+clears the selection — with one exception: while a delete or eraser stroke is
+held, it cancels only the stroke, and the next <kbd>Esc</kbd> leaves the mode.
 
 Where each mode goes when it finishes:
 
 - Add points → **Edit vertices**
 - Create polygon, Create polyline, Slice → **View**
-- Delete polygon **stays**, so you can delete several in a row.
+- Delete polygon and Eraser **stay**, so you can work through several shapes
+  in a row.
 
 ---
 
@@ -227,7 +232,11 @@ define a cut line.
   every project type.
 - Both halves must keep at least 2 points.
 
-On success the original is replaced by two shapes and you return to View. On
+On success the original is replaced by two shapes and you return to View. When
+a polyline is cut, the **longer half stays the same shape** — its id, name and,
+on a microtubule, its track — and the shorter half becomes a new one in this
+frame only. (Until 2026-12-12 both halves lost the track, so saving the frame
+deleted that microtubule from every other frame of the video.) On
 failure you get a specific message — "does not intersect", "only touches at one
 point", "intersects too many edges" — rather than a silent no-op.
 
@@ -253,6 +262,33 @@ Two routes, with different safety:
 
 <kbd>Delete</kbd> or <kbd>Backspace</kbd> removes the selected shape while in
 View, Edit vertices or Delete mode.
+
+### Erasing part of a microtubule
+
+Microtubule projects only. Press <kbd>X</kbd> (or the **Eraser** button on the
+left rail) and drag over the canvas: the part of every microtubule under the
+eraser disappears as you draw — there is nothing to select first. Erasing
+through the middle of a microtubule splits it in two.
+
+- **Radius** is in image pixels, so the orange cursor circle grows and shrinks
+  with zoom. Set it with the slider in the top bar (1–100 px, default 8) or
+  with <kbd>[</kbd> and <kbd>]</kbd>, which step it by about a fifth. It is
+  remembered in your browser.
+- The eraser takes everything within the radius **plus half the drawn line
+  width**, but only on the stretches the circle itself reaches — so a stroke
+  that only grazes a microtubule clips it cleanly instead of leaving a sliver,
+  and a stroke that passes beside one leaves it alone. A piece shorter than one
+  drawn line width is dropped.
+- **Identity:** the longest remaining piece stays the same microtubule (track,
+  name, colour). The other pieces become new microtubules **in this frame
+  only**. Other frames are never touched.
+- A microtubule erased completely is removed from this frame. If it is
+  tracked, that removal runs on the server at once, for this frame only, and
+  **cannot be undone**; an untracked one is removed locally and comes back with
+  <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+- One stroke is one undo step. <kbd>Esc</kbd> or a right-click while the button
+  is held cancels the stroke; leaving the canvas does not. The mode stays
+  active.
 
 ### Joining two polylines
 

@@ -1069,6 +1069,7 @@ export default {
       slice: 'Découper',
       delete: 'Supprimer',
       deletePolygon: 'Supprimer le polygone',
+      erasePolyline: 'Gomme',
       assignNeurite: 'Attribuer au soma',
       unknown: 'Inconnu',
     },
@@ -1096,6 +1097,9 @@ export default {
         "L'exécution du modèle écrasera la segmentation actuelle. Les modifications manuelles des polygones sur cette image seront perdues.",
       select: 'Sélectionner',
       undoTooltip: 'Annuler (Ctrl+Z)',
+      eraserRadius: 'Rayon de la gomme',
+      eraserRadiusHint:
+        'Rayon de la gomme en pixels de l’image. [ et ] le modifient aussi.',
       undo: 'Annuler',
       redoTooltip: 'Refaire (Ctrl+Y)',
       redo: 'Refaire',
@@ -1167,6 +1171,8 @@ export default {
       createPolygon: 'Créer un nouveau polygone',
       sliceMode: 'Mode découpe',
       deleteMode: 'Mode suppression',
+      eraserMode: 'Gomme (microtubules)',
+      eraserRadius: 'Rayon de la gomme : plus petit / plus grand',
 
       // Action shortcuts
       save: 'Sauvegarder',
@@ -1298,6 +1304,12 @@ export default {
         rigid:
           'La forme entière se déplace — les sommets gardent leurs positions relatives',
       },
+      erasePolyline: {
+        dragToErase:
+          'Faites glisser sur les microtubules : la partie sous la gomme est supprimée ; effacer le milieu en coupe un en deux',
+        radius: 'Rayon : le curseur de la barre du haut, ou [ et ]',
+        escCancels: 'Échap annule le tracé',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Cliquez ou tracez sur les formes : tout ce que le trait touche est supprimé au relâchement du bouton',
@@ -1321,6 +1333,7 @@ export default {
         editVertices: 'Mode édition des sommets',
         moveShape: 'Mode déplacement',
         deletePolygon: 'Mode suppression de polygone',
+        erasePolyline: 'Mode gomme',
         view: 'Mode visualisation',
       },
       shiftIndicator: '⚡ SHIFT : Ajout automatique de points',
@@ -2134,7 +2147,7 @@ export default {
     segmentationEditor: {
       title: 'L’éditeur de segmentation',
       description:
-        'C’est là que vous vérifiez et corrigez les résultats. Sept modes d’édition, un pilotage complet au clavier et des panneaux qui changent selon le type de projet.',
+        'C’est là que vous vérifiez et corrigez les résultats. Des modes d’édition (certains seulement dans les types de projet qu’ils servent), un pilotage complet au clavier et des panneaux qui changent selon le type de projet.',
       editingModes: 'Modes d’édition',
       modes: {
         view: {
@@ -2166,6 +2179,11 @@ export default {
           title: 'Découper (S)',
           description:
             'Coupe une forme avec une ligne définie par deux clics. Fonctionne sur les polygones fermés comme sur les polylignes.',
+        },
+        erasePolyline: {
+          title: 'Gomme (X)',
+          description:
+            'Projets de microtubules uniquement. Faites glisser sur les microtubules : la partie sous la gomme disparaît pendant le tracé, et effacer le milieu d’un microtubule le coupe en deux — sans rien sélectionner. Réglez le rayon (en pixels de l’image) avec le curseur de la barre du haut ou avec [ et ]. Le plus long morceau garde la piste, le nom et la couleur du microtubule ; les autres deviennent de nouveaux microtubules dans cette image. Un microtubule suivi effacé entièrement n’est retiré que de cette image, sur le serveur, et cela ne peut pas être annulé. Échap annule le tracé ; un tracé est une étape d’annulation.',
         },
         deletePolygon: {
           title: 'Supprimer un polygone (D)',
@@ -2202,6 +2220,8 @@ export default {
         p: 'Créer une polyligne',
         s: 'Découper',
         d: 'Supprimer un polygone',
+        x: 'Gomme (projets de microtubules)',
+        brackets: 'Rayon de la gomme plus petit / plus grand',
         tab: 'Faire défiler les modes',
         ctrlZ: 'Annuler',
         ctrlY: 'Rétablir',

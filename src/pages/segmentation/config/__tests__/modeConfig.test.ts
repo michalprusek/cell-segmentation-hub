@@ -31,6 +31,9 @@ describe('Canvas deselection prevention', () => {
     // way to clear a selection without leaving the tool.
     expect(shouldPreventCanvasDeselection(EditMode.MoveShape)).toBe(false);
     expect(shouldPreventCanvasDeselection(EditMode.DeletePolygon)).toBe(false);
+    // ErasePolyline is a press-drag-release stroke like DeletePolygon and
+    // never reads the selection, so a click there has nothing to abort.
+    expect(shouldPreventCanvasDeselection(EditMode.ErasePolyline)).toBe(false);
     // AssignNeurite: clicking empty canvas is how the user abandons a
     // half-finished pairing and starts on another neurite. Suppressing it
     // would leave no way to drop the selection without leaving the tool.
@@ -62,6 +65,7 @@ describe('Canvas deselection prevention', () => {
         EditMode.CreatePolyline,
         EditMode.Slice,
         EditMode.DeletePolygon,
+        EditMode.ErasePolyline,
         EditMode.AssignNeurite,
       ].sort()
     );

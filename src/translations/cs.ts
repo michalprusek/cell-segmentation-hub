@@ -904,6 +904,7 @@ export default {
       slice: 'Rozřezat',
       delete: 'Smazat',
       deletePolygon: 'Smazat polygon',
+      erasePolyline: 'Guma',
       assignNeurite: 'Přiřadit k somě',
       unknown: 'Neznámý',
     },
@@ -931,6 +932,9 @@ export default {
         'Spuštění modelu přepíše současnou segmentaci. Ruční úpravy polygonů na tomto snímku budou ztraceny.',
       select: 'Vybrat',
       undoTooltip: 'Zpět (Ctrl+Z)',
+      eraserRadius: 'Poloměr gumy',
+      eraserRadiusHint:
+        'Poloměr gumy v pixelech obrázku. Mění se i klávesami [ a ].',
       undo: 'Zpět',
       redoTooltip: 'Znovu (Ctrl+Y)',
       redo: 'Znovu',
@@ -1001,6 +1005,8 @@ export default {
       createPolygon: 'Vytvořit nový polygon',
       sliceMode: 'Režim řezání',
       deleteMode: 'Režim mazání',
+      eraserMode: 'Guma (mikrotubuly)',
+      eraserRadius: 'Poloměr gumy: menší / větší',
 
       // Action shortcuts
       save: 'Uložit',
@@ -1125,6 +1131,12 @@ export default {
         dragShape: 'Klikněte na tvar a táhnutím jej přesuňte',
         rigid: 'Přesune se celý tvar — vrcholy si zachovají vzájemné rozestupy',
       },
+      erasePolyline: {
+        dragToErase:
+          'Táhněte přes mikrotubuly — část pod gumou se odstraní; přejetím prostředku se mikrotubul rozdělí na dva',
+        radius: 'Poloměr: posuvník v horní liště nebo klávesy [ a ]',
+        escCancels: 'Esc zruší tah',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Klikněte nebo táhněte přes tvary — vše, čeho se tah dotkne, se po puštění tlačítka smaže',
@@ -1148,6 +1160,7 @@ export default {
         editVertices: 'Režim úpravy vrcholů',
         moveShape: 'Režim přesouvání',
         deletePolygon: 'Režim mazání polygonu',
+        erasePolyline: 'Režim gumy',
         view: 'Režim zobrazení',
       },
       shiftIndicator: '⚡ SHIFT: Automatické přidávání bodů',
@@ -2093,7 +2106,7 @@ export default {
     segmentationEditor: {
       title: 'Segmentační editor',
       description:
-        'Místo, kde výsledky kontrolujete a opravujete. Sedm režimů úprav, plné ovládání klávesnicí a panely, které se mění podle typu projektu.',
+        'Místo, kde výsledky kontrolujete a opravujete. Režimy úprav (některé jen v typech projektů, kterým slouží), plné ovládání klávesnicí a panely, které se mění podle typu projektu.',
       editingModes: 'Režimy úprav',
       modes: {
         view: {
@@ -2125,6 +2138,11 @@ export default {
           title: 'Řez (S)',
           description:
             'Rozdělí tvar čárou zadanou dvěma kliknutími. Funguje na uzavřených polygonech i na polyline.',
+        },
+        erasePolyline: {
+          title: 'Guma (X)',
+          description:
+            'Jen v projektech mikrotubulů. Táhněte přes mikrotubuly: část pod gumou mizí už během tahu a přejetím prostředku se mikrotubul rozdělí na dva — nic není třeba vybírat. Poloměr (v pixelech obrázku) nastavíte posuvníkem v horní liště nebo klávesami [ a ]. Nejdelší kus si ponechá stopu, název a barvu mikrotubulu; ostatní kusy se stanou novými mikrotubuly v tomto snímku. Sledovaný mikrotubul smazaný celý se odstraní jen z tohoto snímku, a to na serveru, takže to nelze vrátit zpět. Esc tah zruší; jeden tah je jeden krok zpět.',
         },
         deletePolygon: {
           title: 'Mazání (D)',
@@ -2161,6 +2179,8 @@ export default {
         p: 'Nová polyline',
         s: 'Řez',
         d: 'Mazání tvarů',
+        x: 'Guma (projekty mikrotubulů)',
+        brackets: 'Poloměr gumy menší / větší',
         tab: 'Procházení režimů',
         ctrlZ: 'Zpět',
         ctrlY: 'Znovu',
