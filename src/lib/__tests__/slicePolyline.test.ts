@@ -38,7 +38,7 @@ describe('slicePolyline', () => {
     ]);
   });
 
-  it('assigns fresh instanceIds with the original prefix', () => {
+  it('the LONGER half keeps the instanceId; the other gets a fresh one with its prefix', () => {
     const poly = mkPolyline(
       [
         [0, 0],
@@ -46,27 +46,38 @@ describe('slicePolyline', () => {
       ],
       { instanceId: 'mt_abcd1234' }
     );
-    const out = slicePolyline(poly, { x: 5, y: -1 }, { x: 5, y: 1 });
+    // Cut at x = 3: the right half (7 long) is the longer one.
+    const out = slicePolyline(poly, { x: 3, y: -1 }, { x: 3, y: 1 });
     expect(out).not.toBeNull();
     const [a, b] = out!;
+    expect(b.instanceId).toBe('mt_abcd1234');
     expect(a.instanceId).toMatch(/^mt_[0-9a-f]{8}$/);
-    expect(b.instanceId).toMatch(/^mt_[0-9a-f]{8}$/);
     expect(a.instanceId).not.toEqual(b.instanceId);
   });
 
-  it('drops trackId so each half is a fresh tracker object', () => {
+  it('keeps trackId on the LONGER half only, so the save does not delete the microtubule from every other frame', () => {
+    // The save diffs the frame by trackId (`diffTrackOps`): a trackId that
+    // vanishes from the frame is deleted from EVERY frame of the video. Both
+    // halves used to drop it, so slicing a tracked microtubule and saving
+    // removed it from the whole video.
     const poly = mkPolyline(
       [
         [0, 0],
         [10, 0],
       ],
-      { trackId: 'track_keep_or_drop' }
+      { trackId: 'track_1', name: 'MT 7', id: 'poly_orig' }
     );
-    const out = slicePolyline(poly, { x: 5, y: -1 }, { x: 5, y: 1 });
+    const out = slicePolyline(poly, { x: 6, y: -1 }, { x: 6, y: 1 });
     expect(out).not.toBeNull();
     const [a, b] = out!;
-    expect(a.trackId).toBeUndefined();
+    expect(a.trackId).toBe('track_1');
+    expect(a.name).toBe('MT 7');
+    expect(a.id).toBe('poly_orig');
+    // One trackId per frame: a duplicate would make the tracker's matching
+    // ambiguous next frame.
     expect(b.trackId).toBeUndefined();
+    expect(b.name).toBeUndefined();
+    expect(b.id).not.toBe('poly_orig');
   });
 
   it('preserves class / partClass on both halves', () => {
