@@ -26,6 +26,9 @@ export const MODE_BEHAVIOR_CONFIG = {
    * click could abort, and its drag SELECTS whatever it grabs. Suppressing
    * deselection would leave the user with no way to clear a selection without
    * leaving the tool, for no benefit.
+   *
+   * DeletePolygon and ErasePolyline are not here either, for the same reason:
+   * each is one press-drag-release stroke, and neither reads the selection.
    */
   PREVENT_CANVAS_DESELECTION: [
     EditMode.AddPoints,

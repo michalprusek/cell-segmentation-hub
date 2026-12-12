@@ -22,7 +22,17 @@ export enum EditMode {
    *  mode only one project type may enter is exactly the hole the annotation
    *  geometry gate closed: Tab must not walk into it elsewhere. */
   AssignNeurite = 'assign-neurite',
+  /** Microtubule projects ONLY. A press-drag eraser with a radius: it removes
+   *  the part of every polyline it passes over and splits one it crosses
+   *  (`utils/polylineEraser.ts`). Gated on `projectType` in the toolbar, the
+   *  `X` shortcut AND `cycleEditMode`, like AssignNeurite. */
+  ErasePolyline = 'erase-polyline',
 }
+
+/** The press-drag-release tools: a press starts a stroke and acts, so the
+ *  click that follows it on a shape must not select or act again. */
+export const isStrokeToolMode = (mode: EditMode | undefined): boolean =>
+  mode === EditMode.DeletePolygon || mode === EditMode.ErasePolyline;
 
 /**
  * The delete tool's scribble while the button is held: the trail drawn so far

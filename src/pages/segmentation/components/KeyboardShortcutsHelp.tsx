@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Keyboard, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/exports';
+import { isMicrotubuleProject } from '@/types';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
 
 /** One heading of the sheet and its rows. */
@@ -106,6 +107,19 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
           ? []
           : [{ key: 'P', description: t('segmentation.mode.createPolyline') }]),
         { key: 'S', description: t('segmentation.shortcuts.sliceMode') },
+        // Microtubule projects only — the gate of the rail and the shortcut.
+        ...(isMicrotubuleProject(projectType)
+          ? [
+              {
+                key: 'X',
+                description: t('segmentation.shortcuts.eraserMode'),
+              },
+              {
+                key: '[ / ]',
+                description: t('segmentation.shortcuts.eraserRadius'),
+              },
+            ]
+          : []),
         { key: 'D', description: t('segmentation.shortcuts.deleteMode') },
       ],
     },

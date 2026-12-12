@@ -906,6 +906,7 @@ export default {
       slice: 'Slice',
       delete: 'Delete',
       deletePolygon: 'Delete polygon',
+      erasePolyline: 'Eraser',
       assignNeurite: 'Assign to soma',
       unknown: 'Unknown',
     },
@@ -932,6 +933,8 @@ export default {
       createPolygon: 'Create new polygon',
       sliceMode: 'Slice mode',
       deleteMode: 'Delete mode',
+      eraserMode: 'Eraser (microtubules)',
+      eraserRadius: 'Eraser radius: smaller / larger',
 
       // Action shortcuts
       save: 'Save',
@@ -1019,6 +1022,8 @@ export default {
         'Running the model will overwrite the current segmentation. Manual edits to polygons on this frame will be lost.',
       select: 'Select',
       undoTooltip: 'Undo (Ctrl+Z)',
+      eraserRadius: 'Eraser radius',
+      eraserRadiusHint: 'Eraser radius in image pixels. [ and ] change it too.',
       undo: 'Undo',
       redoTooltip: 'Redo (Ctrl+Y)',
       redo: 'Redo',
@@ -1118,6 +1123,12 @@ export default {
         rigid:
           'The whole shape moves — vertices keep their positions relative to each other',
       },
+      erasePolyline: {
+        dragToErase:
+          'Drag over microtubules — the part under the eraser is removed; erasing through the middle splits one in two',
+        radius: 'Radius: the slider in the top bar, or [ and ]',
+        escCancels: 'Esc cancels the stroke',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Click or draw over shapes — everything the stroke touches is deleted when you release',
@@ -1141,6 +1152,7 @@ export default {
         editVertices: 'Edit Vertices Mode',
         moveShape: 'Move Mode',
         deletePolygon: 'Delete Polygon Mode',
+        erasePolyline: 'Eraser Mode',
         view: 'View Mode',
       },
       shiftIndicator: '⚡ SHIFT: Auto-adding points',
@@ -2122,7 +2134,7 @@ export default {
     segmentationEditor: {
       title: 'The segmentation editor',
       description:
-        'Where you review and correct results. Seven edit modes, full keyboard control, and panels that change with the project type.',
+        'Where you review and correct results. Edit modes (some only in the project types they serve), full keyboard control, and panels that change with the project type.',
       editingModes: 'Edit modes',
       modes: {
         view: {
@@ -2154,6 +2166,11 @@ export default {
           title: 'Slice (S)',
           description:
             'Cut a shape with a two-click line. Works on closed polygons and on polylines.',
+        },
+        erasePolyline: {
+          title: 'Eraser (X)',
+          description:
+            'Microtubule projects only. Drag over microtubules: the part under the eraser disappears as you draw, and erasing through the middle of one splits it in two — no selection needed. Set the radius (in image pixels) with the slider in the top bar or with [ and ]. The longest piece keeps the microtubule’s track, name and colour; the other pieces become new microtubules in this frame. A tracked microtubule erased completely is removed from this frame only, on the server, and that cannot be undone. Esc cancels the stroke; everything else a stroke does is one undo step.',
         },
         deletePolygon: {
           title: 'Delete polygon (D)',
@@ -2190,6 +2207,8 @@ export default {
         p: 'Create polyline',
         s: 'Slice',
         d: 'Delete polygon',
+        x: 'Eraser (microtubule projects)',
+        brackets: 'Eraser radius smaller / larger',
         tab: 'Cycle through the modes',
         ctrlZ: 'Undo',
         ctrlY: 'Redo',

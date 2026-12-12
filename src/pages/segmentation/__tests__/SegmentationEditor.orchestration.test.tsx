@@ -75,6 +75,10 @@ const mockEditor = vi.hoisted(() => ({
   deletePolygons: vi.fn(),
   isCanvasAt: vi.fn((_sent: unknown) => true),
   updatePolygons: vi.fn(),
+  // The microtubule eraser's render state.
+  erasePreview: null as null | Map<string, { x: number; y: number }[][]>,
+  eraserRadius: 8,
+  setEraserRadius: vi.fn(),
 }));
 
 /** Mutable projectData stub. */
@@ -123,6 +127,9 @@ const mockApiClient = vi.hoisted(() => ({
   deleteMtTypeLabel: vi.fn().mockResolvedValue([]),
   assignNeuriteSomas: vi.fn(),
   setTrackType: vi.fn().mockResolvedValue({ framesAffected: 0 }),
+  // The two track deletes of `useDeleteTrackScope` (the real hook runs here).
+  deleteTrackFromFrame: vi.fn().mockResolvedValue({}),
+  deleteTrack: vi.fn().mockResolvedValue({}),
 }));
 
 // ─── vi.mock declarations ─────────────────────────────────────────────────────
@@ -346,8 +353,16 @@ vi.mock('../components/VerticalToolbar', () => ({
 }));
 
 vi.mock('../components/TopToolbar', () => ({
-  default: ({ onResegment, isResegmenting }: any) => (
-    <div data-testid="top-toolbar">
+  default: ({ onResegment, isResegmenting, eraser }: any) => (
+    <div data-testid="top-toolbar" data-eraser-radius={eraser?.radius ?? ''}>
+      {eraser && (
+        <button
+          data-testid="eraser-radius-set"
+          onClick={() => eraser.onRadiusChange(20)}
+        >
+          radius 20
+        </button>
+      )}
       <button
         data-testid="resegment-btn"
         disabled={isResegmenting}
@@ -412,6 +427,8 @@ const mockChildProps = vi.hoisted(() => ({
   frameWindowPrefetcher: null as any,
   channelsSection: null as any,
   canvasPolygon: null as any,
+  /** Every polygon CanvasPolygon was rendered with, in order; reset by hand. */
+  canvasPolygonsDrawn: [] as any[],
   svgFilters: null as any,
   displayPersistence: null as any,
 }));
@@ -461,6 +478,7 @@ vi.mock('../components/canvas/CanvasPolygon', () => ({
     onSelectPolygon?: (id: string, additive?: boolean) => void;
   }) => {
     mockChildProps.canvasPolygon = props;
+    mockChildProps.canvasPolygonsDrawn.push(props.polygon as never);
     const { polygon, onChangeMtType, onSelectPolygon } = props;
     return onChangeMtType ? (
       <>
@@ -4848,5 +4866,156 @@ describe('zoom wiring of the canvas overlay', () => {
     mockEditor.transform = { zoom: 4, translateX: 0, translateY: 0 };
     renderEditor();
     expect(mockChildProps.svgFilters).toEqual({ zoom: 4 });
+  });
+});
+
+// ─── Microtubule eraser ───────────────────────────────────────────────────────
+
+describe('Microtubule eraser wiring', () => {
+  const pts = (y: number) => [
+    { x: 0, y },
+    { x: 100, y },
+  ];
+  const TRACKED = {
+    id: 'mt-1',
+    type: 'external',
+    geometry: 'polyline',
+    trackId: 'track_abc',
+    points: pts(10),
+  };
+  const HAND_DRAWN = {
+    id: 'mt-2',
+    type: 'external',
+    geometry: 'polyline',
+    points: pts(40),
+  };
+  const frameOfVideo = {
+    id: 'f1',
+    name: 'frame 1',
+    parentVideoId: 'vid-1',
+    frameIndex: 1,
+    segmentationStatus: 'segmented',
+    width: 100,
+    height: 100,
+  };
+
+  beforeEach(() => {
+    mockProjectData.projectType = 'microtubules';
+    mockProjectData.images = [frameOfVideo] as any;
+    mockParams.imageId = 'f1';
+    mockEditor.polygons = [TRACKED, HAND_DRAWN];
+    mockEditor.getPolygons.mockReturnValue([TRACKED, HAND_DRAWN]);
+    mockChildProps.canvasPolygonsDrawn = [];
+  });
+
+  afterEach(() => {
+    mockEditor.erasePreview = null;
+    mockEditor.editMode = 'view';
+  });
+
+  // A tracked microtubule dropped from the editor is, at the next save, a
+  // delete from EVERY frame of the video (`diffTrackOps`). The eraser works on
+  // this frame only, so it must reach the frame-scoped server delete.
+  it('a tracked polyline erased completely is removed from THIS frame on the server', async () => {
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    let unclaimed: string[] = [];
+    await act(async () => {
+      unclaimed = capturedEditorProps.current.onEraseRemovePolygons([
+        'mt-1',
+        'mt-2',
+      ]);
+    });
+    // The hand-drawn one is the editor's to drop locally (undoable).
+    expect(unclaimed).toEqual(['mt-2']);
+    await waitFor(() =>
+      expect(mockApiClient.deleteTrackFromFrame).toHaveBeenCalledWith(
+        'f1',
+        'track_abc'
+      )
+    );
+    expect(mockApiClient.deleteTrack).not.toHaveBeenCalled();
+    // No scope question: the eraser has already decided "this frame".
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('without a video to scope it to, a tracked one is kept, not dropped', async () => {
+    const { toast } = await import('sonner');
+    mockProjectData.images = [
+      { ...frameOfVideo, id: 'img-1', parentVideoId: undefined },
+    ] as any;
+    mockParams.imageId = 'img-1';
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    const unclaimed = capturedEditorProps.current.onEraseRemovePolygons([
+      'mt-1',
+    ]);
+    expect(unclaimed).toEqual([]);
+    expect(mockApiClient.deleteTrackFromFrame).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      'segmentation.trackOps.deleteScopeUnavailable'
+    );
+  });
+
+  it('the canvas draws a held stroke as the pieces left of each polyline', () => {
+    mockEditor.erasePreview = new Map([
+      [
+        'mt-1',
+        [
+          [
+            { x: 0, y: 10 },
+            { x: 30, y: 10 },
+          ],
+          [
+            { x: 50, y: 10 },
+            { x: 100, y: 10 },
+          ],
+        ],
+      ],
+    ]);
+    renderEditor();
+    const drawn = mockChildProps.canvasPolygonsDrawn;
+    // The editor renders more than once: what was drawn last, per id.
+    const latest = [...new Map(drawn.map(p => [p.id, p])).values()];
+    const pieces = latest.filter(p => p.trackId === 'track_abc');
+    expect(pieces.map(p => p.points[0].x).sort()).toEqual([0, 50]);
+    // The longer piece is drawn under the polyline's own id.
+    expect(pieces.find(p => p.points[0].x === 50).id).toBe('mt-1');
+    // An untouched polyline is handed over as the very same object.
+    expect(drawn.some(p => p.id === 'mt-2')).toBe(true);
+    expect(
+      drawn.filter(p => p.id === 'mt-2').every(p => p === HAND_DRAWN)
+    ).toBe(true);
+  });
+
+  it('the top bar carries the radius control only while the eraser is armed', () => {
+    mockEditor.eraserRadius = 13;
+    renderEditor();
+    expect(screen.getByTestId('top-toolbar').dataset.eraserRadius).toBe('');
+    cleanup();
+    mockEditor.editMode = 'erase-polyline';
+    renderEditor();
+    expect(screen.getByTestId('top-toolbar').dataset.eraserRadius).toBe('13');
+    // The slider and the number field set the editor's radius.
+    fireEvent.click(screen.getByTestId('eraser-radius-set'));
+    expect(mockEditor.setEraserRadius).toHaveBeenCalledWith(20);
+    mockEditor.eraserRadius = 8;
+  });
+
+  // A stroke is applied at release only to a polygon still holding the very
+  // `points` array the stroke was computed from (`liveErasures`, the guard
+  // against a reload while the button is held). So the candidates the canvas
+  // hands the eraser must carry the editor's own arrays: a copy or a
+  // normalised array would preview correctly and then silently revert.
+  it("hands the eraser the editor's own points arrays", async () => {
+    renderEditor();
+    await waitFor(() => expect(capturedEditorProps.current).not.toBeNull());
+    const candidates = capturedEditorProps.current.getScribbleCandidates();
+    expect(candidates.map((p: { id: string }) => p.id)).toEqual([
+      'mt-1',
+      'mt-2',
+    ]);
+    expect(candidates[0].points).toBe(TRACKED.points);
+    expect(candidates[1].points).toBe(HAND_DRAWN.points);
   });
 });

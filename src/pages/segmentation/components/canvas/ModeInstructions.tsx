@@ -213,6 +213,17 @@ const ModeInstructions: React.FC<ModeInstructionsProps> = ({
           ],
         };
 
+      case EditMode.ErasePolyline:
+        return {
+          title: t('segmentation.instructions.modes.erasePolyline'),
+          color: '#f97316', // orange-500 — matches the rail accent
+          instructions: [
+            t('segmentation.instructions.erasePolyline.dragToErase'),
+            t('segmentation.instructions.erasePolyline.radius'),
+            t('segmentation.instructions.erasePolyline.escCancels'),
+          ],
+        };
+
       case EditMode.AssignNeurite:
         return {
           title: t('segmentation.instructions.modes.assignNeurite'),

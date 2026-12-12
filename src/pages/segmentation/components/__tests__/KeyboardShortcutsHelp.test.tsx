@@ -275,5 +275,25 @@ describe('KeyboardShortcutsHelp', () => {
       expect(keyRow('N')).toHaveLength(1);
       expect(keyRow('P')).toHaveLength(1);
     });
+
+    // The eraser and its radius keys exist in microtubule projects only.
+    it('lists the eraser keys in a microtubule project', () => {
+      render(
+        <KeyboardShortcutsHelp isOpen={true} projectType="microtubules" />
+      );
+      expect(keyRow('X')).toHaveLength(1);
+      expect(keyRow('[ / ]')).toHaveLength(1);
+    });
+
+    it.each(['spheroid', 'sperm', undefined])(
+      'does not list them in a %s project',
+      projectType => {
+        render(
+          <KeyboardShortcutsHelp isOpen={true} projectType={projectType} />
+        );
+        expect(keyRow('X')).toHaveLength(0);
+        expect(keyRow('[ / ]')).toHaveLength(0);
+      }
+    );
   });
 });

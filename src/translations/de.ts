@@ -1073,6 +1073,7 @@ export default {
       slice: 'Schneiden',
       delete: 'Löschen',
       deletePolygon: 'Polygon löschen',
+      erasePolyline: 'Radierer',
       assignNeurite: 'Soma zuordnen',
       unknown: 'Unbekannt',
     },
@@ -1100,6 +1101,9 @@ export default {
         'Das Ausführen des Modells überschreibt die aktuelle Segmentierung. Manuelle Bearbeitungen der Polygone in diesem Frame gehen verloren.',
       select: 'Auswählen',
       undoTooltip: 'Rückgängig (Strg+Z)',
+      eraserRadius: 'Radierer-Radius',
+      eraserRadiusHint:
+        'Radius des Radierers in Bildpixeln. [ und ] ändern ihn ebenfalls.',
       undo: 'Rückgängig',
       redoTooltip: 'Wiederholen (Strg+Y)',
       redo: 'Wiederholen',
@@ -1171,6 +1175,8 @@ export default {
       createPolygon: 'Neues Polygon erstellen',
       sliceMode: 'Schnitt-Modus',
       deleteMode: 'Lösch-Modus',
+      eraserMode: 'Radierer (Mikrotubuli)',
+      eraserRadius: 'Radierer-Radius: kleiner / größer',
 
       // Action shortcuts
       save: 'Speichern',
@@ -1304,6 +1310,12 @@ export default {
         rigid:
           'Die gesamte Form bewegt sich — die Eckpunkte behalten ihre Lage zueinander',
       },
+      erasePolyline: {
+        dragToErase:
+          'Über Mikrotubuli ziehen – der Teil unter dem Radierer wird entfernt; wird die Mitte radiert, teilt sich ein Mikrotubulus in zwei',
+        radius: 'Radius: der Schieberegler in der oberen Leiste oder [ und ]',
+        escCancels: 'Esc bricht den Strich ab',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Klicken oder zeichnen Sie über Formen – alles, was der Strich berührt, wird beim Loslassen gelöscht',
@@ -1328,6 +1340,7 @@ export default {
         editVertices: 'Eckpunkt-Bearbeitungs-Modus',
         moveShape: 'Verschiebe-Modus',
         deletePolygon: 'Polygon-Lösch-Modus',
+        erasePolyline: 'Radierer-Modus',
         view: 'Ansichts-Modus',
       },
       shiftIndicator: '⚡ SHIFT: Automatisches Hinzufügen von Punkten',
@@ -2142,7 +2155,7 @@ export default {
     segmentationEditor: {
       title: 'Der Segmentierungseditor',
       description:
-        'Hier prüfen und korrigieren Sie Ergebnisse. Sieben Bearbeitungsmodi, vollständige Tastatursteuerung und Panels, die sich mit dem Projekttyp ändern.',
+        'Hier prüfen und korrigieren Sie Ergebnisse. Bearbeitungsmodi (manche nur in den Projekttypen, für die sie gedacht sind), vollständige Tastatursteuerung und Panels, die sich mit dem Projekttyp ändern.',
       editingModes: 'Bearbeitungsmodi',
       modes: {
         view: {
@@ -2174,6 +2187,11 @@ export default {
           title: 'Schneiden (S)',
           description:
             'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien.',
+        },
+        erasePolyline: {
+          title: 'Radierer (X)',
+          description:
+            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Esc bricht den Strich ab; alles andere, was ein Strich bewirkt, ist ein Rückgängig-Schritt.',
         },
         deletePolygon: {
           title: 'Polygon löschen (D)',
@@ -2210,6 +2228,8 @@ export default {
         p: 'Polylinie erstellen',
         s: 'Schneiden',
         d: 'Polygon löschen',
+        x: 'Radierer (Mikrotubuli-Projekte)',
+        brackets: 'Radierer-Radius kleiner / größer',
         tab: 'Durch die Modi blättern',
         ctrlZ: 'Rückgängig',
         ctrlY: 'Wiederholen',

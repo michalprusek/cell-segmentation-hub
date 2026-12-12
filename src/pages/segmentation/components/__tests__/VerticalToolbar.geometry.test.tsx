@@ -70,6 +70,8 @@ const POLYGON = 'segmentation.mode.createPolygon';
 const POLYLINE = 'segmentation.mode.createPolyline';
 /** Neurite-only: assigning a neurite to a soma needs somas to click. */
 const ASSIGN = 'segmentation.mode.assignNeurite';
+/** Microtubule-only: the eraser cuts polylines, and only MTs are erasable. */
+const ERASER = 'segmentation.mode.erasePolyline';
 
 describe('VerticalToolbar — one create tool per project type', () => {
   it.each([
@@ -82,7 +84,8 @@ describe('VerticalToolbar — one create tool per project type', () => {
     // that row fails rather than this one quietly widening.
     ['neurite', [POLYGON, ASSIGN]],
     ['sperm', [POLYLINE]],
-    ['microtubules', [POLYLINE]],
+    // The ONLY type that gets the eraser, for the same reason as ASSIGN.
+    ['microtubules', [POLYLINE, ERASER]],
   ])('%s renders the whole rail plus exactly %s', (type, extra) => {
     renderToolbar(type);
     expect(railLabels()).toEqual([...ALWAYS, ...extra].sort());
@@ -106,6 +109,7 @@ describe('VerticalToolbar — one create tool per project type', () => {
     // id. Confusing the two has already shipped a bug in this repo, which is
     // why `isMicrotubuleProject` exists.
     renderToolbar('microtubule');
+    // ...and no eraser either: the gate is the same predicate.
     expect(railLabels()).toEqual([...ALWAYS, POLYGON, POLYLINE].sort());
   });
 });

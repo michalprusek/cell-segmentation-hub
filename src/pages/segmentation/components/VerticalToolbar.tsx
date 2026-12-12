@@ -10,6 +10,7 @@ import {
   Spline,
   Scissors,
   Trash2,
+  Eraser,
   ZoomIn,
   ZoomOut,
   Maximize2,
@@ -18,6 +19,7 @@ import {
 import { useLanguage } from '@/contexts/useLanguage';
 import { EditMode } from '../types';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
+import { isMicrotubuleProject } from '@/types';
 
 interface VerticalToolbarProps {
   editMode: EditMode;
@@ -135,6 +137,15 @@ const MODE_ACCENTS: Record<EditMode, ModeAccent> = {
     active:
       'bg-red-100 dark:bg-red-900/60 text-red-700 dark:text-red-100 ring-1 ring-inset ring-red-500 dark:ring-red-500',
     bar: 'bg-red-500',
+  },
+  [EditMode.ErasePolyline]: {
+    icon: Eraser,
+    labelKey: 'segmentation.mode.erasePolyline',
+    shortcut: 'X',
+    idle: 'text-gray-600 dark:text-gray-300 hover:bg-orange-100 dark:hover:bg-orange-900/40 hover:text-orange-700 dark:hover:text-orange-200',
+    active:
+      'bg-orange-100 dark:bg-orange-900/60 text-orange-700 dark:text-orange-100 ring-1 ring-inset ring-orange-500 dark:ring-orange-500',
+    bar: 'bg-orange-500',
   },
   [EditMode.AssignNeurite]: {
     icon: Workflow,
@@ -303,6 +314,7 @@ const VerticalToolbar: React.FC<VerticalToolbarProps> = ({
   // null = type not loaded yet, or unrecognised → offer both; see the prop doc.
   const geometry = annotationGeometryForProjectType(projectType);
   const isNeuriteProject = projectType === 'neurite';
+  const isMicrotubule = isMicrotubuleProject(projectType);
   const { t } = useLanguage();
 
   return (
@@ -393,6 +405,19 @@ const VerticalToolbar: React.FC<VerticalToolbarProps> = ({
       {/* Destructive tools sit in their own group: a delete-on-click mode
           should never be one mis-aimed pixel away from a drawing tool. */}
       <div className="my-1 h-px w-8 bg-gray-200 dark:bg-gray-700" />
+      {/* The eraser removes PART of a microtubule, so it sits with the
+          destructive tools. Microtubule projects only — `cycleEditMode` and
+          the X shortcut apply the same gate. */}
+      {isMicrotubule && (
+        <ModeButton
+          mode={EditMode.ErasePolyline}
+          editMode={editMode}
+          selectedPolygonId={selectedPolygonId}
+          disabled={disabled}
+          setEditMode={setEditMode}
+          t={t}
+        />
+      )}
       <ModeButton
         mode={EditMode.DeletePolygon}
         editMode={editMode}

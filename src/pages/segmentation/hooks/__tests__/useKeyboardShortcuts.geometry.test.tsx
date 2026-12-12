@@ -146,6 +146,9 @@ describe('Tab cycling cannot reach the forbidden create mode', () => {
       EditMode.MoveShape,
       EditMode.CreatePolyline,
       EditMode.Slice,
+      // The eraser is a microtubule tool; it sits just above Delete, as on
+      // the rail. `useKeyboardShortcuts.eraser.test.tsx` covers its gate.
+      EditMode.ErasePolyline,
       EditMode.DeletePolygon,
     ]);
   });

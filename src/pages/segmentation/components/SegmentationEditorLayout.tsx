@@ -1,10 +1,12 @@
 import { pickDefaultSegmentationChannel } from '@/lib/segmentationChannelDefault';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { generateSafePolygonKey } from '@/lib/polygonIdUtils';
 import { ensureBrowserCompatibleUrl } from '@/lib/tiffUtils';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import { isUnassignedNeurite } from '../utils/somaAssignmentColor';
 import { resolveMtColor } from '../utils/instanceColors';
+import { withErasePreview } from '../utils/polylineEraser';
+import { EditMode } from '../types';
 
 import VerticalToolbar from './VerticalToolbar';
 import TopToolbar from './TopToolbar';
@@ -348,6 +350,15 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   // domain cares, and threading it from the orchestrator would only add props.
   const sidebar = useSidebarWidth();
 
+  // The canvas list: `visiblePolygons`, with the polylines a held eraser
+  // stroke has touched drawn as what is left of them. The same array when no
+  // stroke is held.
+  const erasePreview = editor.erasePreview;
+  const canvasPolygons = useMemo(
+    () => withErasePreview(visiblePolygons, erasePreview),
+    [visiblePolygons, erasePreview]
+  );
+
   // A video whose channel list is still on its way, or not applied yet: the
   // canvas and the prefetcher must not read "no visible channels" as a
   // single-channel video meanwhile (see VideoFrameImage.awaitChannelSetup).
@@ -462,6 +473,14 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
               isResegmenting={isResegmenting}
               disabled={projectLoading}
               isSaving={editor.isSaving}
+              eraser={
+                editor.editMode === EditMode.ErasePolyline
+                  ? {
+                      radius: editor.eraserRadius,
+                      onRadiusChange: editor.setEraserRadius,
+                    }
+                  : undefined
+              }
             />
 
             {/* Canvas Area */}
@@ -542,8 +561,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                       {/* SVG Filters for glow effects */}
                       <CanvasSvgFilters zoom={editor.transform.zoom} />
 
-                      {/* Render all polygons */}
-                      {visiblePolygons.map(polygon => (
+                      {/* Render all polygons — while an eraser stroke is
+                          held, the touched ones as what is left of them. */}
+                      {canvasPolygons.map(polygon => (
                         <CanvasPolygon
                           key={generateSafePolygonKey(
                             polygon,
@@ -709,6 +729,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                         polygons={editor.polygons}
                         hoveredJoinTarget={editor.hoveredJoinTarget}
                         scribblePoints={editor.scribble?.points}
+                        eraserRadius={editor.eraserRadius}
                       />
                     </svg>
 

@@ -1067,6 +1067,7 @@ export default {
       slice: 'Cortar',
       delete: 'Eliminar',
       deletePolygon: 'Eliminar polígono',
+      erasePolyline: 'Borrador',
       assignNeurite: 'Asignar al soma',
       unknown: 'Desconocido',
     },
@@ -1094,6 +1095,9 @@ export default {
         'Ejecutar el modelo sobrescribirá la segmentación actual. Las ediciones manuales de polígonos en este fotograma se perderán.',
       select: 'Seleccionar',
       undoTooltip: 'Deshacer (Ctrl+Z)',
+      eraserRadius: 'Radio del borrador',
+      eraserRadiusHint:
+        'Radio del borrador en píxeles de la imagen. [ y ] también lo cambian.',
       undo: 'Deshacer',
       redoTooltip: 'Rehacer (Ctrl+Y)',
       redo: 'Rehacer',
@@ -1165,6 +1169,8 @@ export default {
       createPolygon: 'Crear nuevo polígono',
       sliceMode: 'Modo cortar',
       deleteMode: 'Modo eliminar',
+      eraserMode: 'Borrador (microtúbulos)',
+      eraserRadius: 'Radio del borrador: menor / mayor',
 
       // Action shortcuts
       save: 'Guardar',
@@ -1294,6 +1300,12 @@ export default {
         rigid:
           'Se mueve toda la forma: los vértices mantienen sus posiciones relativas',
       },
+      erasePolyline: {
+        dragToErase:
+          'Arrastre sobre los microtúbulos: se elimina la parte bajo el borrador; al borrar por el medio, uno se divide en dos',
+        radius: 'Radio: el control deslizante de la barra superior, o [ y ]',
+        escCancels: 'Esc cancela el trazo',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Haga clic o trace sobre las formas: todo lo que toque el trazo se elimina al soltar el botón',
@@ -1318,6 +1330,7 @@ export default {
         editVertices: 'Modo editar vértices',
         moveShape: 'Modo mover',
         deletePolygon: 'Modo eliminar polígono',
+        erasePolyline: 'Modo borrador',
         view: 'Modo vista',
       },
       shiftIndicator: '⚡ SHIFT: Agregando puntos automáticamente',
@@ -2125,7 +2138,7 @@ export default {
     segmentationEditor: {
       title: 'El editor de segmentación',
       description:
-        'Donde se revisan y corrigen los resultados. Siete modos de edición, control completo por teclado y paneles que cambian según el tipo de proyecto.',
+        'Donde se revisan y corrigen los resultados. Modos de edición (algunos solo en los tipos de proyecto a los que sirven), control completo por teclado y paneles que cambian según el tipo de proyecto.',
       editingModes: 'Modos de edición',
       modes: {
         view: {
@@ -2157,6 +2170,11 @@ export default {
           title: 'Cortar (S)',
           description:
             'Divide una forma con una línea de dos clics. Funciona en polígonos cerrados y en polilíneas.',
+        },
+        erasePolyline: {
+          title: 'Borrador (X)',
+          description:
+            'Solo en proyectos de microtúbulos. Arrastre sobre los microtúbulos: la parte bajo el borrador desaparece mientras dibuja y, al borrar por el medio, un microtúbulo se divide en dos; no hace falta seleccionar nada. El radio (en píxeles de la imagen) se ajusta con el control deslizante de la barra superior o con [ y ]. El trozo más largo conserva la pista, el nombre y el color del microtúbulo; los demás se convierten en microtúbulos nuevos en este fotograma. Un microtúbulo con seguimiento borrado por completo se elimina solo de este fotograma, en el servidor, y no se puede deshacer. Esc cancela el trazo; todo lo demás que hace un trazo es un paso de deshacer.',
         },
         deletePolygon: {
           title: 'Eliminar polígono (D)',
@@ -2193,6 +2211,8 @@ export default {
         p: 'Crear polilínea',
         s: 'Cortar',
         d: 'Eliminar polígono',
+        x: 'Borrador (proyectos de microtúbulos)',
+        brackets: 'Radio del borrador menor / mayor',
         tab: 'Recorrer los modos',
         ctrlZ: 'Deshacer',
         ctrlY: 'Rehacer',

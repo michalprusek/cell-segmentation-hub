@@ -33,6 +33,9 @@ interface CanvasTemporaryGeometryLayerProps {
   hoveredJoinTarget: { polygonId: string; endpoint: 'head' | 'tail' } | null;
   /** The delete tool's held scribble, image coordinates. */
   scribblePoints?: Point[];
+  /** The microtubule eraser's radius, IMAGE pixels: drawn as a circle around
+   *  the cursor while the eraser is armed. */
+  eraserRadius?: number;
 }
 
 /**
@@ -51,6 +54,7 @@ const CanvasTemporaryGeometryLayer: React.FC<
   polygons,
   hoveredJoinTarget,
   scribblePoints,
+  eraserRadius,
 }) => {
   // Every size here is in SCREEN pixels, through the same custom property
   // the committed shapes use (`utils/overlayScale.ts`). The preview line used
@@ -486,9 +490,45 @@ const CanvasTemporaryGeometryLayer: React.FC<
     );
   };
 
+  // The eraser: exactly the disc it erases, so its size reads in image
+  // pixels and follows the zoom. Two rings (dark under light) so it shows on
+  // a bright IRM background and on a dark one alike.
+  const renderEraserCursor = () => {
+    if (
+      editMode !== EditMode.ErasePolyline ||
+      !cursorPosition ||
+      !eraserRadius
+    ) {
+      return null;
+    }
+    return (
+      <g data-testid="eraser-cursor" pointerEvents="none">
+        <circle
+          cx={cursorPosition.x}
+          cy={cursorPosition.y}
+          r={eraserRadius}
+          fill="#f97316"
+          fillOpacity={0.15}
+          stroke="#000000"
+          strokeOpacity={0.55}
+          style={{ strokeWidth: screenPx(3) }}
+        />
+        <circle
+          cx={cursorPosition.x}
+          cy={cursorPosition.y}
+          r={eraserRadius}
+          fill="none"
+          stroke="#fdba74"
+          style={{ strokeWidth: screenPx(1.5) }}
+        />
+      </g>
+    );
+  };
+
   return (
     <g className="temporary-geometry-layer">
       {renderScribbleTrail()}
+      {renderEraserCursor()}
       {renderCreatePolygonPreview()}
       {renderCreatePolylinePreview()}
       {renderSlicePreview()}
