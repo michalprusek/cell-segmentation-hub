@@ -186,6 +186,39 @@ describe('useEnhancedSegmentationEditor — microtubule eraser', () => {
     expect(byId(polys, 'untracked-short')).toBe(UNTRACKED_SHORT);
   });
 
+  // The shortest kept piece is the drawn line width (3 px at zoom 1), wired in
+  // by the stroke hook: a stub shorter than that is dropped, one longer stays.
+  it.each([
+    // Stroke at x = 10 erases [0.5, 19.5]: a 0.5 px stub is left at x = 0.
+    { x: 10, stub: null, keeperFrom: 19.5 },
+    // Stroke at x = 13 erases [3.5, 22.5]: a 3.5 px stub is left, and kept.
+    { x: 13, stub: 3.5, keeperFrom: 22.5 },
+  ])(
+    'a remnant shorter than the drawn line is dropped (stroke at x = $x)',
+    ({ x, stub, keeperFrom }) => {
+      const { result } = renderEditor();
+      act(() => result.current.setEditMode(EditMode.ErasePolyline));
+      stroke({ x, y: 40 }, { x, y: 60 });
+      act(() => eraser().commit());
+
+      const polys = result.current.polygons;
+      const keeper = byId(polys, 'long')!;
+      expect(keeper.points[0].x).toBeCloseTo(keeperFrom, 9);
+      expect(keeper.trackId).toBe('track-long');
+      const fresh = polys.filter(
+        p => !['long', 'tracked-short', 'untracked-short'].includes(p.id)
+      );
+      if (stub === null) {
+        expect(fresh).toEqual([]);
+        expect(polys).toHaveLength(3);
+      } else {
+        expect(fresh).toHaveLength(1);
+        expect(fresh[0].points[0]).toEqual({ x: 0, y: 50 });
+        expect(fresh[0].points.at(-1)!.x).toBeCloseTo(stub, 9);
+      }
+    }
+  );
+
   it('one stroke is one undo step', () => {
     const { result } = renderEditor();
     act(() => result.current.setEditMode(EditMode.ErasePolyline));
