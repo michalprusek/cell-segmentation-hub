@@ -1007,5 +1007,75 @@ describe('usePolygonSlicing', () => {
       expect(right).toBeDefined();
       expect(stored.find(p => p.id === 'h_c')?.parent_id).toBe(right.id);
     });
+
+    // CodeRabbit's second case on #701: the mirror image, with two of the
+    // hole's vertices exactly on the cut (x = 30), where the halves' shared
+    // edge is the slicer's computed intersection.
+    it('a hole touching the cut moves to the half it lies in (real slicer)', async () => {
+      const real = await vi.importActual<typeof import('@/lib/polygonSlicing')>(
+        '@/lib/polygonSlicing'
+      );
+      vi.mocked(validateSliceLine).mockImplementationOnce(
+        real.validateSliceLine
+      );
+      vi.mocked(slicePolygon).mockImplementationOnce(real.slicePolygon);
+
+      const pts = (...xy: Array<[number, number]>) =>
+        xy.map(([x, y]) => ({ x, y }));
+      const outline: Polygon = {
+        id: 'm1',
+        points: pts(
+          [100, 0],
+          [0, 0],
+          [0, 20],
+          [20, 20],
+          [20, 80],
+          [0, 80],
+          [0, 100],
+          [100, 100]
+        ),
+        type: 'external',
+      };
+      const touching: Polygon = {
+        id: 'h_t',
+        points: pts(
+          [30, 5],
+          [5, 5],
+          [5, 15],
+          [25, 15],
+          [25, 85],
+          [5, 85],
+          [5, 95],
+          [30, 95]
+        ),
+        type: 'internal',
+        parent_id: 'm1',
+      };
+      const { result } = renderHook(() =>
+        usePolygonSlicing({
+          ...mockProps,
+          polygons: [outline, touching],
+          selectedPolygonId: 'm1',
+          tempPoints: [
+            { x: 30, y: -10 },
+            { x: 30, y: 110 },
+          ],
+        })
+      );
+      act(() => {
+        result.current.handleSliceAction();
+      });
+
+      expect(mockProps.updatePolygons).toHaveBeenCalledTimes(1);
+      const stored: Polygon[] = mockProps.updatePolygons.mock.calls[0][0];
+      // The right part (70 x 100 = 7000 px²) is larger and keeps 'm1'.
+      const kept = stored.find(p => p.id === 'm1') as Polygon;
+      expect(Math.min(...kept.points.map(pt => pt.x))).toBeCloseTo(30);
+      const left = stored.find(
+        p => p.type === 'external' && p.id !== 'm1'
+      ) as Polygon;
+      expect(left).toBeDefined();
+      expect(stored.find(p => p.id === 'h_t')?.parent_id).toBe(left.id);
+    });
   });
 });

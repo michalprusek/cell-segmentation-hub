@@ -420,4 +420,48 @@ describe('reparentHoles', () => {
     const out = reparentHoles([wrapper, inBay, around], 'w1', [wrapper, inBay]);
     expect(out[2]).toBe(around);
   });
+
+  it('a hole that only touches the cut is still wholly in its half', () => {
+    // CodeRabbit's second case on #701: the C opens to the left, the cut is
+    // x = 30, and two of the hole's vertices lie ON the cut. Ray casting
+    // counts a point on a polygon's right edge as outside, so without a
+    // boundary-inclusive test neither half contained the hole, its mean
+    // (16.25, 50) is in the notch, and it stayed with the right half.
+    const right: Polygon = {
+      id: 'm1',
+      points: sq(30, 100, 0, 100),
+      type: 'external',
+    };
+    const left: Polygon = {
+      id: 'm2',
+      points: [
+        p(30, 0),
+        p(30, 100),
+        p(0, 100),
+        p(0, 80),
+        p(20, 80),
+        p(20, 20),
+        p(0, 20),
+        p(0, 0),
+      ],
+      type: 'external',
+    };
+    const touching: Polygon = {
+      id: 'h7',
+      points: [
+        p(30, 5),
+        p(5, 5),
+        p(5, 15),
+        p(25, 15),
+        p(25, 85),
+        p(5, 85),
+        p(5, 95),
+        p(30, 95),
+      ],
+      type: 'internal',
+      parent_id: 'm1',
+    };
+    const out = reparentHoles([right, left, touching], 'm1', [right, left]);
+    expect(out[2]).toEqual({ ...touching, parent_id: 'm2' });
+  });
 });

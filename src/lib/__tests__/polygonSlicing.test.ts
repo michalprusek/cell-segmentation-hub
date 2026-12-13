@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { slicePolygon, validateSliceLine } from '@/lib/polygonSlicing';
 import { calculatePolygonArea } from '@/lib/polygonGeometry';
+import { reparentHoles } from '@/lib/shapeSplit';
 import {
   createTestPolygons,
   createTestPolygonObjects,
@@ -224,6 +225,57 @@ describe('Polygon Slicing', () => {
         expect(half.parent_id).toBe('outer_1');
       }
     });
+
+    // A hole may touch the cut. On a diagonal cut the halves' shared edge
+    // runs between two COMPUTED intersections, and a hole vertex lying on the
+    // cut is measured 3.5e-15 to 1.4e-14 px off it: on 6 of these 14 shears
+    // an exact on-edge test (zero slack) left this concave hole, whose vertex
+    // mean is in the notch, with the larger half.
+    it.each([
+      0.1, 0.13, 0.17, 0.2, 0.23, 0.27, 0.3, 0.31, 0.33, 0.37, 0.41, 0.43, 0.47,
+      0.5,
+    ])(
+      'a hole touching a diagonal cut goes to the half it lies in (shear %s)',
+      k => {
+        const sh = (x: number, y: number): Point => ({ x: x + k * y, y });
+        const outline: Polygon = {
+          id: 'm1',
+          type: 'external',
+          points: [
+            sh(100, 0),
+            sh(0, 0),
+            sh(0, 20),
+            sh(20, 20),
+            sh(20, 80),
+            sh(0, 80),
+            sh(0, 100),
+            sh(100, 100),
+          ],
+        };
+        const hole: Polygon = {
+          id: 'h1',
+          type: 'internal',
+          parent_id: 'm1',
+          points: [
+            sh(30, 5),
+            sh(5, 5),
+            sh(5, 15),
+            sh(25, 15),
+            sh(25, 85),
+            sh(5, 85),
+            sh(5, 95),
+            sh(30, 95),
+          ],
+        };
+        const halves = slicePolygon(outline, sh(30, -10), sh(30, 110));
+        expect(halves).not.toBeNull();
+        const created = halves!.find(h => h.id !== 'm1')!;
+        // The C's spine and arms: the smaller half, wholly holding the hole.
+        expect(calculatePolygonArea(created.points)).toBeCloseTo(1800);
+        const out = reparentHoles([...halves!, hole], 'm1', halves!);
+        expect(out[2].parent_id).toBe(created.id);
+      }
+    );
 
     it('should return null for invalid slices', () => {
       const square = testPolygonObjects.squarePolygon;

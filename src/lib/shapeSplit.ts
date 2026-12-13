@@ -27,6 +27,7 @@
  */
 import {
   calculatePolygonArea,
+  distanceToSegment,
   getPolygonCentroid,
   isPointInPolygon,
 } from './polygonGeometry';
@@ -163,14 +164,34 @@ export function splitShapeIdentity(
 }
 
 /**
+ * Slack for "on the outline": the cut's ends are computed intersections, off
+ * by rounding (~1e-13 px at image scale), and 1e-6 px is still far below any
+ * annotation's precision.
+ */
+const ON_OUTLINE_PX = 1e-6;
+
+/** Inside the polygon or on its outline: JTS's `covers` for one point. */
+function coversPoint(points: Point[], at: Point): boolean {
+  if (isPointInPolygon(at, points)) return true;
+  return points.some(
+    (start, i) =>
+      distanceToSegment(at, start, points[(i + 1) % points.length]) <=
+      ON_OUTLINE_PX
+  );
+}
+
+/**
  * After a closed outline is sliced, each of its holes belongs to the half that
  * contains it. The larger half kept the outline's id, so a hole lying in the
  * other half would otherwise name the wrong outline: the neurite export cuts a
  * hole out of its parent (and leaves it filled in the half it is really in),
  * and a delete scribble inside a hole takes its parent along.
  *
- * A hole whose every vertex lies in one half belongs to that half: the
- * neurite export's own test for "a hole of this region" (`isNestedIn`). For
+ * A hole whose every vertex lies in one half, or on its outline, belongs to
+ * that half: the neurite export's test for "a hole of this region"
+ * (`isNestedIn`), made boundary-inclusive like JTS's `covers`. A hole may
+ * touch the cut, and a vertex on the cut lies on both halves' outline, where
+ * ray casting counts it as outside one of them (CodeRabbit on #701). For
  * halves of one straight cut it is exact, not an approximation: the hole lies
  * inside the outline, so it can reach the other half only across the cut, and
  * a straight edge crosses a straight cut at most once, so it cannot cross and
@@ -198,7 +219,7 @@ export function reparentHoles(
     const at = getPolygonCentroid(polygon.points);
     const home =
       halves.find(half =>
-        polygon.points.every(point => isPointInPolygon(point, half.points))
+        polygon.points.every(point => coversPoint(half.points, point))
       ) ?? halves.find(half => isPointInPolygon(at, half.points));
     if (!home || home.id === originalId) return polygon;
     moved = true;
