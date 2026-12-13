@@ -335,4 +335,89 @@ describe('reparentHoles', () => {
     const input = [kept, created, hole('h2', 60, 70)];
     expect(reparentHoles(input, 'o1', [kept, created])).toBe(input);
   });
+
+  // A C-shaped outline (notch x 80..100, y 20..80) cut at x = 70. The left
+  // half (7000 px²) keeps the id; the right half (1800 px²) is the C's spine
+  // and arms. The hole is a C inside those arms: wholly in the right half,
+  // but its vertex mean (84.25, 50) is in the notch, outside both halves.
+  const cLeft: Polygon = {
+    id: 'c1',
+    points: sq(0, 70, 0, 100),
+    type: 'external',
+  };
+  const cRight: Polygon = {
+    id: 'c2',
+    points: [
+      p(70, 0),
+      p(100, 0),
+      p(100, 20),
+      p(80, 20),
+      p(80, 80),
+      p(100, 80),
+      p(100, 100),
+      p(70, 100),
+    ],
+    type: 'external',
+  };
+  const cHole: Polygon = {
+    id: 'h5',
+    points: [
+      p(72, 5),
+      p(95, 5),
+      p(95, 15),
+      p(75, 15),
+      p(75, 85),
+      p(95, 85),
+      p(95, 95),
+      p(72, 95),
+    ],
+    type: 'internal',
+    parent_id: 'c1',
+  };
+
+  it('a hole wholly in the new half goes there even when its mean is in neither', () => {
+    const out = reparentHoles([cLeft, cRight, cHole], 'c1', [cLeft, cRight]);
+    expect(out[2]).toEqual({ ...cHole, parent_id: 'c2' });
+  });
+
+  it('a hole wholly in the larger half stays, even when its mean is in the new one', () => {
+    // The kept half wraps round the new one; the hole wraps round it too, so
+    // its vertex mean (47.5, 50) lies inside the new half.
+    const wrapper: Polygon = {
+      id: 'w1',
+      points: [
+        p(0, 0),
+        p(100, 0),
+        p(100, 100),
+        p(0, 100),
+        p(0, 70),
+        p(60, 70),
+        p(60, 30),
+        p(0, 30),
+      ],
+      type: 'external',
+    };
+    const inBay: Polygon = {
+      id: 'w2',
+      points: sq(0, 60, 30, 70),
+      type: 'external',
+    };
+    const around: Polygon = {
+      id: 'h6',
+      points: [
+        p(10, 10),
+        p(90, 10),
+        p(90, 90),
+        p(10, 90),
+        p(10, 80),
+        p(80, 80),
+        p(80, 20),
+        p(10, 20),
+      ],
+      type: 'internal',
+      parent_id: 'w1',
+    };
+    const out = reparentHoles([wrapper, inBay, around], 'w1', [wrapper, inBay]);
+    expect(out[2]).toBe(around);
+  });
 });

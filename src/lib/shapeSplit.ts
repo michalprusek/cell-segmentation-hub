@@ -169,25 +169,38 @@ export function splitShapeIdentity(
  * hole out of its parent (and leaves it filled in the half it is really in),
  * and a delete scribble inside a hole takes its parent along.
  *
- * A hole is placed by the mean of its vertices, so one the cut runs through
- * goes to the half most of it lies in. Shapes that do not move are returned as
- * the same objects (the canvas memo skips them), and the same array when
- * nothing moves.
+ * A hole whose every vertex lies in one half belongs to that half: the
+ * neurite export's own test for "a hole of this region" (`isNestedIn`). For
+ * halves of one straight cut it is exact, not an approximation: the hole lies
+ * inside the outline, so it can reach the other half only across the cut, and
+ * a straight edge crosses a straight cut at most once, so it cannot cross and
+ * come back between two vertices. The mean of the vertices is not enough on
+ * its own: a C-shaped hole wrapped round a notch of the outline has its mean
+ * in the notch, outside both halves.
+ *
+ * A hole the cut runs through has vertices in both halves; it goes to the half
+ * that holds the mean of its vertices, and stays with the larger half when
+ * neither does. That is where its points are, not where most of its area is.
+ *
+ * Shapes that do not move are returned as the same objects (the canvas memo
+ * skips them), and the same array when nothing moves.
  */
 export function reparentHoles(
   polygons: Polygon[],
   originalId: string,
   halves: readonly Polygon[]
 ): Polygon[] {
-  const others = halves.filter(half => half.id !== originalId);
   let moved = false;
   const out = polygons.map(polygon => {
     if (polygon.parent_id !== originalId || halves.includes(polygon)) {
       return polygon;
     }
     const at = getPolygonCentroid(polygon.points);
-    const home = others.find(half => isPointInPolygon(at, half.points));
-    if (!home) return polygon;
+    const home =
+      halves.find(half =>
+        polygon.points.every(point => isPointInPolygon(point, half.points))
+      ) ?? halves.find(half => isPointInPolygon(at, half.points));
+    if (!home || home.id === originalId) return polygon;
     moved = true;
     return { ...polygon, parent_id: home.id };
   });

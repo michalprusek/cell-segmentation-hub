@@ -936,5 +936,76 @@ describe('usePolygonSlicing', () => {
       // Still in the half that kept the id: untouched, the same object.
       expect(stored.find(p => p.id === 'h_right')).toBe(rightHole);
     });
+
+    // CodeRabbit's case on #701: a C-shaped outline cut at x = 70 and a
+    // C-shaped hole inside its right arms. The hole lies wholly in the right
+    // half, but the mean of its vertices (84.25, 50) is in the outline's
+    // notch, so a rule by the mean alone left it naming the left half.
+    it('a C-shaped hole wholly in the smaller half moves there (real slicer)', async () => {
+      const real = await vi.importActual<typeof import('@/lib/polygonSlicing')>(
+        '@/lib/polygonSlicing'
+      );
+      vi.mocked(validateSliceLine).mockImplementationOnce(
+        real.validateSliceLine
+      );
+      vi.mocked(slicePolygon).mockImplementationOnce(real.slicePolygon);
+
+      const pts = (...xy: Array<[number, number]>) =>
+        xy.map(([x, y]) => ({ x, y }));
+      const outline: Polygon = {
+        id: 'c1',
+        points: pts(
+          [0, 0],
+          [100, 0],
+          [100, 20],
+          [80, 20],
+          [80, 80],
+          [100, 80],
+          [100, 100],
+          [0, 100]
+        ),
+        type: 'external',
+      };
+      const cHole: Polygon = {
+        id: 'h_c',
+        points: pts(
+          [72, 5],
+          [95, 5],
+          [95, 15],
+          [75, 15],
+          [75, 85],
+          [95, 85],
+          [95, 95],
+          [72, 95]
+        ),
+        type: 'internal',
+        parent_id: 'c1',
+      };
+      const { result } = renderHook(() =>
+        usePolygonSlicing({
+          ...mockProps,
+          polygons: [outline, cHole],
+          selectedPolygonId: 'c1',
+          tempPoints: [
+            { x: 70, y: -10 },
+            { x: 70, y: 110 },
+          ],
+        })
+      );
+      act(() => {
+        result.current.handleSliceAction();
+      });
+
+      expect(mockProps.updatePolygons).toHaveBeenCalledTimes(1);
+      const stored: Polygon[] = mockProps.updatePolygons.mock.calls[0][0];
+      // The left part (70 x 100 = 7000 px²) is larger and keeps 'c1'.
+      const kept = stored.find(p => p.id === 'c1') as Polygon;
+      expect(Math.max(...kept.points.map(pt => pt.x))).toBeCloseTo(70);
+      const right = stored.find(
+        p => p.type === 'external' && p.id !== 'c1'
+      ) as Polygon;
+      expect(right).toBeDefined();
+      expect(stored.find(p => p.id === 'h_c')?.parent_id).toBe(right.id);
+    });
   });
 });
