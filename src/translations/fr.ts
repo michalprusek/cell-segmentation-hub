@@ -2178,7 +2178,7 @@ export default {
         sliceMode: {
           title: 'Découper (S)',
           description:
-            'Coupe une forme avec une ligne définie par deux clics. Fonctionne sur les polygones fermés comme sur les polylignes. Sur un microtubule, la moitié la plus longue garde la piste et les deux moitiés gardent le label de type.',
+            'Coupe une forme avec une ligne définie par deux clics. Fonctionne sur les polygones fermés comme sur les polylignes. La plus grande moitié reste la forme d’origine (avec sa piste, si elle en a une) ; les deux moitiés gardent son statut de contour ou de trou, sa classe et son label de type.',
         },
         erasePolyline: {
           title: 'Gomme (X)',

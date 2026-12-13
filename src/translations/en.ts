@@ -2165,7 +2165,7 @@ export default {
         sliceMode: {
           title: 'Slice (S)',
           description:
-            'Cut a shape with a two-click line. Works on closed polygons and on polylines. On a microtubule, the longer half keeps the track and both halves keep the type label.',
+            'Cut a shape with a two-click line. Works on closed polygons and on polylines. The larger half stays the original shape (with its track, if it has one); both halves keep whether it is an outline or a hole, its class and its type label.',
         },
         erasePolyline: {
           title: 'Eraser (X)',

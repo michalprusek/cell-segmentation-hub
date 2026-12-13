@@ -42,7 +42,13 @@ reaches the image border is marked incomplete.
 
 ## In the editor
 
-Nothing type-specific. Standard shape list and edit modes.
+Standard shape list and edit modes. Which capsules are measured can be changed
+with the type labels (right-click → **Set type**): **Non relevant** excludes a
+capsule, any other label includes it, and a label overrides the border flag in
+both directions.
+
+**Slice** keeps the label and the border flag on both halves, so the halves of
+an excluded capsule stay excluded until you label them.
 
 ---
 

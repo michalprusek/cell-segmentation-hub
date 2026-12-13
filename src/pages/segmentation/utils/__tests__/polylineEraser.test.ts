@@ -446,7 +446,7 @@ describe('withErasePreview (the canvas while the button is held)', () => {
 
   it('the piece that keeps the id is the one the release keeps: first of the longest', () => {
     // Lengths 10, 10, 6: the FIRST piece keeps the id, as in
-    // splitPolylineIdentity — not the last, not the second of a tie.
+    // splitShapeIdentity — not the last, not the second of a tie.
     const preview = new Map<string, Point[][]>([
       [
         'a',

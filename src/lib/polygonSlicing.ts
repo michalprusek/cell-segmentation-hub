@@ -1,11 +1,7 @@
-import { splitPolylineIdentity } from './polylineSplit';
+import { splitShapeIdentity } from './shapeSplit';
 import { logger } from '@/lib/logger';
 import type { Point, Polygon } from './segmentation';
-import {
-  lineIntersection,
-  lineRayIntersection,
-  createPolygon,
-} from './polygonGeometry';
+import { lineIntersection, lineRayIntersection } from './polygonGeometry';
 
 /**
  * Polygon slicing functionality inspired by SpheroSeg
@@ -37,7 +33,8 @@ function computeAndPushIntersection(
  * @param polygon The polygon to slice
  * @param sliceStart The start point of the slice line
  * @param sliceEnd The end point of the slice line
- * @returns An array of two new polygons if slicing was successful, or null if slicing failed
+ * @returns The two halves — the larger keeps the polygon's identity, both keep
+ *   what it is (see `splitShapeIdentity`) — or null if slicing failed
  */
 export function slicePolygon(
   polygon: Polygon,
@@ -320,17 +317,17 @@ export function slicePolygon(
     return null;
   }
 
-  // Create new polygon objects
-  const newPolygon1 = createPolygon(cleanPolygon1Points, polygon.color);
-  const newPolygon2 = createPolygon(cleanPolygon2Points, polygon.color);
-
-  // Copy additional properties if they exist
-  if (polygon.confidence !== undefined) {
-    newPolygon1.confidence = polygon.confidence;
-    newPolygon2.confidence = polygon.confidence;
-  }
-
-  return [newPolygon1, newPolygon2];
+  // The larger half stays THIS shape (id, trackId, name, instanceId); both
+  // keep what it is — hole or outline, class, part class, label, the border
+  // flag. Built from the points alone, as it used to be, a sliced hole was
+  // saved filled, a class fell back to 'spheroid', a microcapsule marked not
+  // relevant was measured again, and a propagated polygon's trackId vanished,
+  // so the save deleted it from every frame. See `splitShapeIdentity`.
+  const [polygon1, polygon2] = splitShapeIdentity(polygon, [
+    cleanPolygon1Points,
+    cleanPolygon2Points,
+  ]);
+  return [polygon1, polygon2];
 }
 
 /**
@@ -496,9 +493,9 @@ export function slicePolyline(
   if (first.length < 2 || second.length < 2) return null;
 
   // The longer half stays THIS microtubule (id, instanceId, trackId, name);
-  // the other is a new one in this frame only. See `splitPolylineIdentity`
+  // the other is a new one in this frame only. See `splitShapeIdentity`
   // for why one half must keep the trackId.
-  const [polyA, polyB] = splitPolylineIdentity(polygon, [first, second]);
+  const [polyA, polyB] = splitShapeIdentity(polygon, [first, second]);
   return [polyA, polyB];
 }
 
