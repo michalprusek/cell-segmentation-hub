@@ -309,8 +309,21 @@ describe('reparentHoles', () => {
   });
 
   it('a hole across the cut goes where its vertices mostly are', () => {
-    // x 20..36: its vertex mean (x = 28) lies in the left half.
-    const straddling = hole('h4', 20, 36);
+    // First and last vertices right of the cut (x = 36), the vertex mean
+    // (x = 22) left of it: the mean decides, not whichever vertex comes first.
+    const straddling: Polygon = {
+      id: 'h4',
+      points: [
+        p(36, 40),
+        p(20, 40),
+        p(10, 45),
+        p(10, 55),
+        p(20, 60),
+        p(36, 60),
+      ],
+      type: 'internal',
+      parent_id: 'o1',
+    };
     const out = reparentHoles([kept, created, straddling], 'o1', [
       kept,
       created,
