@@ -2178,12 +2178,12 @@ export default {
         sliceMode: {
           title: 'Découper (S)',
           description:
-            'Coupe une forme avec une ligne définie par deux clics. Fonctionne sur les polygones fermés comme sur les polylignes.',
+            'Coupe une forme avec une ligne définie par deux clics. Fonctionne sur les polygones fermés comme sur les polylignes. Sur un microtubule, la moitié la plus longue garde la piste et les deux moitiés gardent le label de type.',
         },
         erasePolyline: {
           title: 'Gomme (X)',
           description:
-            'Projets de microtubules uniquement. Faites glisser sur les microtubules : la partie sous la gomme disparaît pendant le tracé, et effacer le milieu d’un microtubule le coupe en deux — sans rien sélectionner. Réglez le rayon (en pixels de l’image) avec le curseur de la barre du haut ou avec [ et ]. Le plus long morceau garde la piste, le nom et la couleur du microtubule ; les autres deviennent de nouveaux microtubules dans cette image. Un microtubule suivi effacé entièrement n’est retiré que de cette image, sur le serveur, et cela ne peut pas être annulé. Si la source de segmentation de la vidéo est un canal ajouté comme une image unique appliquée à ses images, l’enregistrement copie aussi cette image dans les autres images que couvre ce canal ; la coupe les atteint donc aussi. Échap annule le tracé ; tout le reste d’un tracé est une étape d’annulation.',
+            'Projets de microtubules uniquement. Faites glisser sur les microtubules : la partie sous la gomme disparaît pendant le tracé, et effacer le milieu d’un microtubule le coupe en deux — sans rien sélectionner. Réglez le rayon (en pixels de l’image) avec le curseur de la barre du haut ou avec [ et ]. Le plus long morceau garde la piste, le nom et la couleur du microtubule ; les autres deviennent de nouveaux microtubules dans cette image. Tous les morceaux gardent leur label de type. Un microtubule suivi effacé entièrement n’est retiré que de cette image, sur le serveur, et cela ne peut pas être annulé. Si la source de segmentation de la vidéo est un canal ajouté comme une image unique appliquée à ses images, l’enregistrement copie aussi cette image dans les autres images que couvre ce canal ; la coupe les atteint donc aussi. Échap annule le tracé ; tout le reste d’un tracé est une étape d’annulation.',
         },
         deletePolygon: {
           title: 'Supprimer un polygone (D)',

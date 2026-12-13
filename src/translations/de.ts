@@ -2186,12 +2186,12 @@ export default {
         sliceMode: {
           title: 'Schneiden (S)',
           description:
-            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien.',
+            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien. Bei einem Mikrotubulus behält die längere Hälfte den Track, und beide Hälften behalten das Typ-Label.',
         },
         erasePolyline: {
           title: 'Radierer (X)',
           description:
-            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Ist die Segmentierungsquelle des Videos ein Kanal, der als ein einzelnes, auf seine Frames angewendetes Bild hinzugefügt wurde, kopiert das Speichern den Frame auch in die übrigen Frames, die dieses Bild abdeckt; der Schnitt erreicht also auch sie. Esc bricht den Strich ab; alles andere, was ein Strich bewirkt, ist ein Rückgängig-Schritt.',
+            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Alle Stücke behalten ihr Typ-Label. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Ist die Segmentierungsquelle des Videos ein Kanal, der als ein einzelnes, auf seine Frames angewendetes Bild hinzugefügt wurde, kopiert das Speichern den Frame auch in die übrigen Frames, die dieses Bild abdeckt; der Schnitt erreicht also auch sie. Esc bricht den Strich ab; alles andere, was ein Strich bewirkt, ist ein Rückgängig-Schritt.',
         },
         deletePolygon: {
           title: 'Polygon löschen (D)',

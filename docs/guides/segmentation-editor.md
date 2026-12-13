@@ -235,7 +235,7 @@ define a cut line.
 On success the original is replaced by two shapes and you return to View. When
 a polyline is cut, the **longer half stays the same shape** — its id, name and,
 on a microtubule, its track — and the shorter half becomes a new one in this
-frame only. (Until 2026-12-12 both halves lost the track, so saving the frame
+frame only. Both halves keep the microtubule's type label. (Until 2026-12-12 both halves lost the track, so saving the frame
 deleted that microtubule from every other frame of the video.) On
 failure you get a specific message — "does not intersect", "only touches at one
 point", "intersects too many edges" — rather than a silent no-op.
@@ -281,7 +281,7 @@ through the middle of a microtubule splits it in two.
   drawn line width is dropped.
 - **Identity:** the longest remaining piece stays the same microtubule (track,
   name, colour). The other pieces become new microtubules **in this frame
-  only**. Other frames are not touched by the eraser itself. On a video whose
+  only**. Every piece keeps the type label. Other frames are not touched by the eraser itself. On a video whose
   segmentation source is a static (single-image) channel, though, a save is
   also copied to the other frames that channel covers, so a cut saved there
   reaches them too, as any edit does

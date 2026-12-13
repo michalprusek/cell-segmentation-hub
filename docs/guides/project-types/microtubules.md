@@ -182,6 +182,10 @@ Assign with right-click → **Set type**. With two or more microtubules selected
 of each selected track. An untracked, hand-drawn polyline is still a valid
 target; its label lives on that one frame only.
 
+**Cutting keeps the label.** Slicing or erasing a typed microtubule leaves the
+label on every piece. The new pieces are untracked, so their label lives on
+this frame only.
+
 **Deleting a label clears it from every microtubule that used it.**
 
 Because assignment writes to the whole track on the server but only the current
@@ -194,7 +198,7 @@ every microtubule you drag over, with no selection first; erasing through the
 middle splits one in two. The radius is in image pixels (slider in the top bar,
 or <kbd>[</kbd> / <kbd>]</kbd>). It works on the current frame only: the
 longest piece keeps the track, name and colour, the other pieces become new
-microtubules in this frame, and a tracked microtubule erased completely is
+microtubules in this frame, every piece keeps the type label, and a tracked microtubule erased completely is
 removed from this frame alone, on the server. On a video whose segmentation
 source is a static channel (one image stamped onto every frame), a save also
 copies the frame to the other frames that channel covers, so there a cut reaches
@@ -203,7 +207,8 @@ them too, like any edit
 [the editor guide](../segmentation-editor.md#erasing-part-of-a-microtubule).
 
 **Slice** follows the same rule since 2026-12-12: the longer half keeps the
-track. Before that, slicing a tracked microtubule and saving deleted it from
+track, and both halves keep the type label. Before that, Slice un-typed both
+halves, and slicing a tracked microtubule and saving deleted it from
 every frame of the video.
 
 ### Track operations
