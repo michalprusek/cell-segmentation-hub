@@ -113,10 +113,86 @@ describe('Polygon Slicing', () => {
       expect(result).not.toBeNull();
       const [polygon1, polygon2] = result!;
 
-      // Should preserve color and confidence
       expect(polygon1.confidence).toBe(square.confidence);
       expect(polygon2.confidence).toBe(square.confidence);
-      // Note: createPolygon doesn't copy the type property, this is expected behavior
+      expect(polygon1.type).toBe(square.type);
+      expect(polygon2.type).toBe(square.type);
+    });
+
+    it('both halves keep what the shape IS; the larger keeps who it is', () => {
+      // A microcapsule the user marked not relevant, on a frame a propagate
+      // gave a trackId. Slicing used to rebuild both halves from the points
+      // alone: the label and the border flag went (both halves counted
+      // again), the type fell back to 'external' and the class to 'spheroid'
+      // at save, and the vanished trackId was deleted from every frame.
+      const capsule: Polygon = {
+        id: 'cap_1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        type: 'external',
+        class: 'microcapsule',
+        confidence: 0.7,
+        complete: false,
+        mtType: 'non_relevant',
+        trackId: 'track_cap',
+        name: 'Capsule 3',
+        instanceId: 'capsule_3',
+      };
+      // Vertical cut at x = 30: the right part (70 x 100) is the larger.
+      const result = slicePolygon(
+        capsule,
+        { x: 30, y: -10 },
+        { x: 30, y: 110 }
+      );
+      expect(result).not.toBeNull();
+      const halves = result!;
+      const kept = halves.find(h => h.id === 'cap_1');
+      const created = halves.find(h => h.id !== 'cap_1');
+      expect(kept).toBeDefined();
+      expect(created).toBeDefined();
+      expect(Math.min(...kept!.points.map(pt => pt.x))).toBeCloseTo(30);
+      expect(kept).toMatchObject({
+        trackId: 'track_cap',
+        name: 'Capsule 3',
+        instanceId: 'capsule_3',
+      });
+      expect(created!.trackId).toBeUndefined();
+      expect(created!.name).toBeUndefined();
+      for (const half of halves) {
+        expect(half).toMatchObject({
+          type: 'external',
+          class: 'microcapsule',
+          confidence: 0.7,
+          complete: false,
+          mtType: 'non_relevant',
+        });
+      }
+      expect(kept!.area).toBeCloseTo(7000);
+      expect(created!.area).toBeCloseTo(3000);
+    });
+
+    it('a sliced hole is two holes of the same parent', () => {
+      const hole: Polygon = {
+        id: 'hole_1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        type: 'internal',
+        parent_id: 'outer_1',
+      };
+      const result = slicePolygon(hole, { x: -10, y: 40 }, { x: 110, y: 40 });
+      expect(result).not.toBeNull();
+      for (const half of result!) {
+        expect(half.type).toBe('internal');
+        expect(half.parent_id).toBe('outer_1');
+      }
     });
 
     it('should return null for invalid slices', () => {

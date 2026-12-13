@@ -323,9 +323,12 @@ describe('usePolygonSlicing', () => {
         result.current.handleSliceAction();
       });
 
+      // The halves take the original's PLACE: exports number shapes in list
+      // order, so moving the half that keeps the identity to the end would
+      // renumber it.
       expect(mockProps.updatePolygons).toHaveBeenCalledWith([
-        secondPolygon, // Original triangle preserved
-        ...mockSlicedPolygons, // New sliced polygons
+        ...mockSlicedPolygons,
+        secondPolygon,
       ]);
     });
   });
@@ -682,11 +685,12 @@ describe('usePolygonSlicing', () => {
         result.current.handleSliceAction();
       });
 
-      // Should preserve original order and replace selected polygon
+      // The halves take B's place; A and C keep theirs. (This test used to
+      // assert [A, C, B1, B2] — the order it is named for was not kept.)
       expect(mockProps.updatePolygons).toHaveBeenCalledWith([
         polygonA,
-        polygonC,
         ...mockSlicedPolygons,
+        polygonC,
       ]);
     });
   });

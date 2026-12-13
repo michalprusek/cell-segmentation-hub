@@ -40,9 +40,9 @@ import { distanceToSegment } from '@/lib/polygonGeometry';
 import {
   longestPieceIndex,
   pathLength,
-  splitPolylineIdentity,
+  splitShapeIdentity,
   type SplitIdMinter,
-} from '@/lib/polylineSplit';
+} from '@/lib/shapeSplit';
 import { STROKE_MULTIPLIER, overlayStrokeBasePx } from './overlayScale';
 
 /** Eraser radius, IMAGE pixels: the slider's range and the default. */
@@ -346,7 +346,7 @@ export function remainingPieces(
 /**
  * The polygon list after an eraser stroke. Every polyline in `pieces` is
  * replaced, where it stood, by its pieces — the longest keeps its identity
- * (`splitPolylineIdentity`). One erased completely is dropped, unless it is in
+ * (`splitShapeIdentity`). One erased completely is dropped, unless it is in
  * `keep`: those the parent removes itself (a tracked microtubule is removed
  * from this frame on the server first, see `vanishingTracks`). Ids no longer
  * in `polygons` — a reload while the button was held — are ignored.
@@ -369,7 +369,7 @@ export function applyErasure(
       continue;
     }
     changed = true;
-    out.push(...splitPolylineIdentity(polygon, left, mint));
+    out.push(...splitShapeIdentity(polygon, left, mint));
   }
   return changed ? out : polygons;
 }
@@ -445,7 +445,7 @@ export function withErasePreview(
       out.push(polygon);
       continue;
     }
-    // The release's rule (`splitPolylineIdentity`), so the piece that keeps
+    // The release's rule (`splitShapeIdentity`), so the piece that keeps
     // the id while drawn is the one that keeps it when stored.
     const keeper = longestPieceIndex(left);
     left.forEach((points, index) =>

@@ -88,17 +88,12 @@ export const usePolygonSlicing = ({
         : slicePolygon(polygon, sliceStart, sliceEnd);
 
       if (result) {
-        const [newPolygon1, newPolygon2] = result;
-
-        // Slice successful - created two new polygons
-
-        // Replace the original polygon with the two new ones
-        const updatedPolygons = polygons.filter(
-          p => p.id !== selectedPolygonId
+        // The halves take the original's PLACE in the list: the exports
+        // number the shapes of a picture in list order, so moving the half
+        // that keeps the identity to the end would renumber it.
+        updatePolygons(
+          polygons.flatMap(p => (p.id === selectedPolygonId ? result : [p]))
         );
-        updatedPolygons.push(newPolygon1, newPolygon2);
-
-        updatePolygons(updatedPolygons);
 
         // Clear selection and reset state
         setSelectedPolygonId(null);
