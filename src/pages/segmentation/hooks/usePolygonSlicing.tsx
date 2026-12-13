@@ -9,6 +9,7 @@ import {
   validateSliceLine,
   validateSlicePolyline,
 } from '@/lib/polygonSlicing';
+import { reparentHoles } from '@/lib/shapeSplit';
 import { EditMode, InteractionState } from '../types';
 
 interface UsePolygonSlicingProps {
@@ -90,9 +91,16 @@ export const usePolygonSlicing = ({
       if (result) {
         // The halves take the original's PLACE in the list: the exports
         // number the shapes of a picture in list order, so moving the half
-        // that keeps the identity to the end would renumber it.
+        // that keeps the identity to the end would renumber it. A sliced
+        // outline's holes go to the half they lie in, in the same update, so
+        // it is one undo step.
+        const replaced = polygons.flatMap(p =>
+          p.id === selectedPolygonId ? result : [p]
+        );
         updatePolygons(
-          polygons.flatMap(p => (p.id === selectedPolygonId ? result : [p]))
+          isPolyline
+            ? replaced
+            : reparentHoles(replaced, selectedPolygonId, result)
         );
 
         // Clear selection and reset state

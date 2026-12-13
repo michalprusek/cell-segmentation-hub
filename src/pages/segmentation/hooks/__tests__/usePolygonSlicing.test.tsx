@@ -872,5 +872,69 @@ describe('usePolygonSlicing', () => {
       expect(stored.find(p => p.id === 'other')).toBe(other);
       expect(new Set(stored.map(p => p.id)).size).toBe(3);
     });
+
+    // The larger half keeps the outline's id, so without this a hole lying in
+    // the SMALLER half would name the wrong outline: the neurite export would
+    // cut it out of the larger half (and leave it filled), and a delete
+    // scribble inside it would take the larger half along.
+    it('a hole moves to the half that contains it, in the same update (real slicer)', async () => {
+      const real = await vi.importActual<typeof import('@/lib/polygonSlicing')>(
+        '@/lib/polygonSlicing'
+      );
+      vi.mocked(validateSliceLine).mockImplementationOnce(
+        real.validateSliceLine
+      );
+      vi.mocked(slicePolygon).mockImplementationOnce(real.slicePolygon);
+
+      const square = (x0: number, x1: number, y0: number, y1: number) => [
+        { x: x0, y: y0 },
+        { x: x1, y: y0 },
+        { x: x1, y: y1 },
+        { x: x0, y: y1 },
+      ];
+      const outline: Polygon = {
+        id: 'o1',
+        points: square(0, 100, 0, 100),
+        type: 'external',
+      };
+      const leftHole: Polygon = {
+        id: 'h_left',
+        points: square(10, 20, 40, 60),
+        type: 'internal',
+        parent_id: 'o1',
+      };
+      const rightHole: Polygon = {
+        id: 'h_right',
+        points: square(60, 70, 40, 60),
+        type: 'internal',
+        parent_id: 'o1',
+      };
+      const { result } = renderHook(() =>
+        usePolygonSlicing({
+          ...mockProps,
+          polygons: [outline, leftHole, rightHole],
+          selectedPolygonId: 'o1',
+          // A cut at x = 30: the right part (70 x 100) keeps 'o1'.
+          tempPoints: [
+            { x: 30, y: -10 },
+            { x: 30, y: 110 },
+          ],
+        })
+      );
+      act(() => {
+        result.current.handleSliceAction();
+      });
+
+      expect(mockProps.updatePolygons).toHaveBeenCalledTimes(1);
+      const stored: Polygon[] = mockProps.updatePolygons.mock.calls[0][0];
+      const left = stored.find(
+        p => p.type === 'external' && p.id !== 'o1'
+      ) as Polygon;
+      expect(left).toBeDefined();
+      expect(Math.max(...left.points.map(pt => pt.x))).toBeCloseTo(30);
+      expect(stored.find(p => p.id === 'h_left')?.parent_id).toBe(left.id);
+      // Still in the half that kept the id: untouched, the same object.
+      expect(stored.find(p => p.id === 'h_right')).toBe(rightHole);
+    });
   });
 });

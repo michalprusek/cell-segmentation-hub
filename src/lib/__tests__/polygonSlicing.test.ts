@@ -175,6 +175,36 @@ describe('Polygon Slicing', () => {
       expect(created!.area).toBeCloseTo(3000);
     });
 
+    it('the half with the larger AREA keeps the identity, not the one with the longer outline', () => {
+      // A 70 x 100 block on the right; on the left a 5 px strip with a
+      // zigzag edge: about 1 750 px² but a ~510 px outline, against 7 000 px²
+      // and ~240 px. Length would hand the id to the zigzag.
+      const zigzag: Point[] = [];
+      for (let k = 1; k <= 19; k++) {
+        zigzag.push({ x: k % 2 === 1 ? 0 : 25, y: 100 - 5 * k });
+      }
+      const shape: Polygon = {
+        id: 'blob',
+        points: [
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 25, y: 100 },
+          ...zigzag,
+          { x: 25, y: 0 },
+        ],
+        type: 'external',
+        trackId: 'track_blob',
+      };
+      const result = slicePolygon(shape, { x: 30, y: -10 }, { x: 30, y: 110 });
+      expect(result).not.toBeNull();
+      const kept = result!.find(h => h.id === 'blob');
+      const created = result!.find(h => h.id !== 'blob');
+      expect(Math.min(...kept!.points.map(pt => pt.x))).toBeCloseTo(30);
+      expect(kept!.trackId).toBe('track_blob');
+      expect(created!.points.length).toBeGreaterThan(kept!.points.length);
+      expect(created!.trackId).toBeUndefined();
+    });
+
     it('a sliced hole is two holes of the same parent', () => {
       const hole: Polygon = {
         id: 'hole_1',

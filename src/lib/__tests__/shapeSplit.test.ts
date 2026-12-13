@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { longestPieceIndex, splitShapeIdentity } from '../shapeSplit';
+import {
+  defaultSplitIdMinter,
+  longestPieceIndex,
+  reparentHoles,
+  splitShapeIdentity,
+} from '../shapeSplit';
 import type { Point, Polygon } from '../segmentation';
 
 const p = (x: number, y: number): Point => ({ x, y });
@@ -244,5 +249,77 @@ describe('splitShapeIdentity on a closed polygon', () => {
     const [c] = splitShapeIdentity(spheroid as Polygon, [small, large], mint);
     expect(c.instanceId).toBeUndefined();
     expect('instanceId' in c).toBe(false);
+  });
+});
+
+describe('defaultSplitIdMinter', () => {
+  it('prefixes a new id like the editor does for that geometry', () => {
+    expect(defaultSplitIdMinter.id('polygon')).toMatch(/^polygon_\d+_\w+$/);
+    expect(defaultSplitIdMinter.id('polyline')).toMatch(/^polyline_\d+_\w+$/);
+  });
+});
+
+describe('reparentHoles', () => {
+  const sq = (x0: number, x1: number, y0: number, y1: number): Point[] => [
+    p(x0, y0),
+    p(x1, y0),
+    p(x1, y1),
+    p(x0, y1),
+  ];
+  // An outline cut at x = 30: the right half kept the id 'o1'.
+  const kept: Polygon = {
+    id: 'o1',
+    points: sq(30, 100, 0, 100),
+    type: 'external',
+  };
+  const created: Polygon = {
+    id: 'o2',
+    points: sq(0, 30, 0, 100),
+    type: 'external',
+  };
+  const hole = (
+    id: string,
+    x0: number,
+    x1: number,
+    parent = 'o1'
+  ): Polygon => ({
+    id,
+    points: sq(x0, x1, 40, 60),
+    type: 'internal',
+    parent_id: parent,
+  });
+
+  it('a hole of the sliced outline goes to the half that contains it', () => {
+    const left = hole('h1', 10, 20);
+    const right = hole('h2', 60, 70);
+    const out = reparentHoles([kept, created, left, right], 'o1', [
+      kept,
+      created,
+    ]);
+    expect(out[2]).toEqual({ ...left, parent_id: 'o2' });
+    expect(out[3]).toBe(right);
+  });
+
+  it('leaves holes of other outlines and every other shape as the same objects', () => {
+    const foreign = hole('h3', 10, 20, 'other');
+    const input = [kept, created, foreign];
+    const out = reparentHoles(input, 'o1', [kept, created]);
+    expect(out[2]).toBe(foreign);
+    expect(out[0]).toBe(kept);
+  });
+
+  it('a hole across the cut goes where its vertices mostly are', () => {
+    // x 20..36: its vertex mean (x = 28) lies in the left half.
+    const straddling = hole('h4', 20, 36);
+    const out = reparentHoles([kept, created, straddling], 'o1', [
+      kept,
+      created,
+    ]);
+    expect(out[2].parent_id).toBe('o2');
+  });
+
+  it('nothing to move: the same array', () => {
+    const input = [kept, created, hole('h2', 60, 70)];
+    expect(reparentHoles(input, 'o1', [kept, created])).toBe(input);
   });
 });

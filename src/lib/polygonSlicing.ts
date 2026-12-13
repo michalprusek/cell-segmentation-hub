@@ -33,7 +33,8 @@ function computeAndPushIntersection(
  * @param polygon The polygon to slice
  * @param sliceStart The start point of the slice line
  * @param sliceEnd The end point of the slice line
- * @returns An array of two new polygons if slicing was successful, or null if slicing failed
+ * @returns The two halves — the larger keeps the polygon's identity, both keep
+ *   what it is (see `splitShapeIdentity`) — or null if slicing failed
  */
 export function slicePolygon(
   polygon: Polygon,

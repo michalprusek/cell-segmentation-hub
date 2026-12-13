@@ -25,7 +25,11 @@
  * one piece may keep it: two shapes with one trackId in a frame make the
  * tracker's next matching ambiguous.
  */
-import { calculatePolygonArea } from './polygonGeometry';
+import {
+  calculatePolygonArea,
+  getPolygonCentroid,
+  isPointInPolygon,
+} from './polygonGeometry';
 import type { Point, Polygon } from './segmentation';
 
 export interface SplitIdMinter {
@@ -156,4 +160,36 @@ export function splitShapeIdentity(
     if (original.somaId !== undefined) piece.somaId = original.somaId;
     return piece;
   });
+}
+
+/**
+ * After a closed outline is sliced, each of its holes belongs to the half that
+ * contains it. The larger half kept the outline's id, so a hole lying in the
+ * other half would otherwise name the wrong outline: the neurite export cuts a
+ * hole out of its parent (and leaves it filled in the half it is really in),
+ * and a delete scribble inside a hole takes its parent along.
+ *
+ * A hole is placed by the mean of its vertices, so one the cut runs through
+ * goes to the half most of it lies in. Shapes that do not move are returned as
+ * the same objects (the canvas memo skips them), and the same array when
+ * nothing moves.
+ */
+export function reparentHoles(
+  polygons: Polygon[],
+  originalId: string,
+  halves: readonly Polygon[]
+): Polygon[] {
+  const others = halves.filter(half => half.id !== originalId);
+  let moved = false;
+  const out = polygons.map(polygon => {
+    if (polygon.parent_id !== originalId || halves.includes(polygon)) {
+      return polygon;
+    }
+    const at = getPolygonCentroid(polygon.points);
+    const home = others.find(half => isPointInPolygon(at, half.points));
+    if (!home) return polygon;
+    moved = true;
+    return { ...polygon, parent_id: home.id };
+  });
+  return moved ? out : polygons;
 }
