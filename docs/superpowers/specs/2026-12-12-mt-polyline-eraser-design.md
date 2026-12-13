@@ -21,7 +21,8 @@ microtubules the model merged, remove spurious bits — with one gesture and no
   - a partially erased microtubule keeps its identity (`id`, `instanceId`,
     `trackId`, `name`, `copyOf`) on its LONGEST remaining piece; every other
     piece is a new microtubule in this frame only (fresh id + instanceId, no
-    trackId);
+    trackId) that keeps what the microtubule IS: `type`, `geometry`, `class`,
+    `partClass`, `confidence` and the type label `mtType`;
   - a fully erased tracked microtubule is removed from THIS frame only, with no
     dialog, through the existing frame-scoped delete
     (`useDeleteTrackScope.deleteMany(ids, 'frame')`). Dropping it locally would
@@ -48,7 +49,8 @@ microtubules the model merged, remove spurious bits — with one gesture and no
   line and not selectable).
 - **Slice gets the same identity rule.** `slicePolyline` dropped `trackId` from
   both halves, so the next save deleted that microtubule from every other
-  frame of the video. The longer half now keeps the identity.
+  frame of the video. The longer half now keeps the identity, and both halves
+  keep `mtType`: the old field list left it out, so a slice un-typed both.
 
 ## Approaches considered (geometry)
 
