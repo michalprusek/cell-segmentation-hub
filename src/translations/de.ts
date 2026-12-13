@@ -2186,7 +2186,7 @@ export default {
         sliceMode: {
           title: 'Schneiden (S)',
           description:
-            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien. Bei einem Mikrotubulus behält die längere Hälfte den Track, und beide Hälften behalten das Typ-Label.',
+            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien. Die größere Hälfte bleibt die ursprüngliche Form (mit ihrem Track, falls vorhanden); beide Hälften behalten, ob es ein Umriss oder ein Loch ist, ihre Klasse und ihr Typ-Label.',
         },
         erasePolyline: {
           title: 'Radierer (X)',

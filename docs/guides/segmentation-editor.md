@@ -232,11 +232,18 @@ define a cut line.
   every project type.
 - Both halves must keep at least 2 points.
 
-On success the original is replaced by two shapes and you return to View. When
-a polyline is cut, the **longer half stays the same shape** — its id, name and,
-on a microtubule, its track — and the shorter half becomes a new one in this
-frame only. Both halves keep the microtubule's type label. (Until 2026-12-12 both halves lost the track, so saving the frame
-deleted that microtubule from every other frame of the video.) On
+On success the original is replaced by two shapes, in its place in the shape
+list, and you return to View. The **larger half stays the same shape** (by
+length for a polyline, by area for a closed polygon): its id, name and, if it
+has one, its track. The other half becomes a new shape in this frame only.
+**Both halves keep what the shape is**: outline or hole (a hole stays a hole of
+the same outline), class and part class (a soma stays a soma), type label, the
+microcapsule border flag, and the somas a neurite is assigned to. (Until
+2026-12-12 both halves of a polyline lost the track, so saving the frame deleted
+that microtubule from every other frame of the video. Until 2026-12-13 a sliced
+closed polygon kept only its points: a hole was saved filled, a class as
+"spheroid", a capsule marked not relevant was measured again, and a polygon with
+a track was deleted from every frame.) On
 failure you get a specific message — "does not intersect", "only touches at one
 point", "intersects too many edges" — rather than a silent no-op.
 

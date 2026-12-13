@@ -2169,7 +2169,7 @@ export default {
         sliceMode: {
           title: 'Cortar (S)',
           description:
-            'Divide una forma con una línea de dos clics. Funciona en polígonos cerrados y en polilíneas. En un microtúbulo, la mitad más larga conserva la pista y ambas mitades conservan la etiqueta de tipo.',
+            'Divide una forma con una línea de dos clics. Funciona en polígonos cerrados y en polilíneas. La mitad mayor sigue siendo la forma original (con su pista, si la tiene); ambas mitades conservan si es un contorno o un agujero, su clase y su etiqueta de tipo.',
         },
         erasePolyline: {
           title: 'Borrador (X)',

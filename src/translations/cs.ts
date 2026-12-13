@@ -2137,7 +2137,7 @@ export default {
         sliceMode: {
           title: 'Řez (S)',
           description:
-            'Rozdělí tvar čárou zadanou dvěma kliknutími. Funguje na uzavřených polygonech i na polyline. U mikrotubulu si stopu ponechá delší polovina a typový label obě poloviny.',
+            'Rozdělí tvar čárou zadanou dvěma kliknutími. Funguje na uzavřených polygonech i na polyline. Větší polovina zůstane původním tvarem (i se stopou, pokud ji má); obě poloviny si ponechají, zda jde o obrys, nebo otvor, jeho třídu i typový label.',
         },
         erasePolyline: {
           title: 'Guma (X)',
