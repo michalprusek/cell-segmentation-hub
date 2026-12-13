@@ -327,6 +327,33 @@ describe('applyErasure (a finished stroke, applied to the frame)', () => {
     expect(out[3]).toBe(c);
   });
 
+  it('every piece keeps the type label; only the longest keeps the track', () => {
+    const typed = mt('t', [p(0, 30), p(60, 30)], {
+      trackId: 'T_t',
+      mtType: 'mt_type_stable',
+    });
+    const out = applyErasure(
+      [typed],
+      new Map([
+        [
+          't',
+          [
+            [p(0, 30), p(10, 30)],
+            [p(20, 30), p(40, 30)],
+            [p(50, 30), p(60, 30)],
+          ],
+        ],
+      ])
+    );
+    expect(out).toHaveLength(3);
+    expect(out.map(x => x.mtType)).toEqual([
+      'mt_type_stable',
+      'mt_type_stable',
+      'mt_type_stable',
+    ]);
+    expect(out.map(x => x.trackId)).toEqual([undefined, 'T_t', undefined]);
+  });
+
   it('drops a polyline erased completely, unless it is in `keep`', () => {
     const pieces = new Map([['b', [] as Point[][]]]);
     expect(applyErasure(frame, pieces).map(x => x.id)).toEqual(['a', 'c']);

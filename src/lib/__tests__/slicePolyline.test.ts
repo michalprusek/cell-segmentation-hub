@@ -80,6 +80,27 @@ describe('slicePolyline', () => {
     expect(b.id).not.toBe('poly_orig');
   });
 
+  it('both halves keep the microtubule type label, the shorter new one too', () => {
+    // A user's report (2026-12-13): cutting a typed microtubule used to
+    // un-type both halves — the old slice built them from a field list that
+    // left `mtType` out. The label is what the microtubule IS, not who it is,
+    // so it goes to the new half as well as to the one keeping the track.
+    const poly = mkPolyline(
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      { trackId: 'track_1', mtType: 'mt_type_stable' }
+    );
+    const out = slicePolyline(poly, { x: 6, y: -1 }, { x: 6, y: 1 });
+    expect(out).not.toBeNull();
+    const [kept, created] = out!;
+    expect(kept.trackId).toBe('track_1');
+    expect(kept.mtType).toBe('mt_type_stable');
+    expect(created.trackId).toBeUndefined();
+    expect(created.mtType).toBe('mt_type_stable');
+  });
+
   it('preserves class / partClass on both halves', () => {
     const poly = mkPolyline(
       [
