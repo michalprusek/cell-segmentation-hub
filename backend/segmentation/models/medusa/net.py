@@ -116,8 +116,10 @@ def postprocess(prob, score_cls, thr=0.5, mask_thr=0.5, nms_iou=0.5, contain=0.7
                 break
         if ok:
             chosen.append(q)
-    st = binm[chosen].cpu().numpy() if chosen else np.zeros((0,) + tuple(prob.shape[1:]), bool)
-    return st, score[chosen].cpu().numpy() if chosen else np.zeros(0)
+    if not chosen:
+        return np.zeros((0,) + tuple(prob.shape[1:]), bool), np.zeros(0)
+    idx = torch.as_tensor(chosen, dtype=torch.long, device=binm.device)
+    return binm[idx].cpu().numpy(), score[idx].cpu().numpy()
 
 
 def bboxes(st: np.ndarray) -> np.ndarray:

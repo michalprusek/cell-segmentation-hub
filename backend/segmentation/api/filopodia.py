@@ -374,8 +374,6 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     w, h, px = req.width, req.height, req.pixel_size_um
     dt = req.frame_interval_s
     frames = sorted(req.frames, key=lambda f: f.frame_index)
-    first_f = frames[0].frame_index if frames else 0
-    last_f = frames[-1].frame_index if frames else 0
 
     # 1. rasterise, cone boxes per frame (union of the cone's filopodia), cone identity across frames
     per = []
