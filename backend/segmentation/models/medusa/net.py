@@ -4,7 +4,8 @@ Transcribed from the filopodia research code ``code/dl/train_qseg.py`` (EomtNet,
 postprocess, tiled_pool, dedup_tiled) for the inference path of the deployed pair ``fin24_mw`` / ``fin24_hn``:
 EoMT on DINOv3 ViT-L/16, ``input_enc mw``, ``scale 2.0``, ``crop 320``, no geom / dense / quality / hires heads.
 
-Differences from the research code, none of which changes a result:
+Differences from the research code, none of which is meant to change a result (no bit-for-bit parity run against the
+research outputs ships with this repo):
   * the network is built from the shipped ``config.json`` of ``tue-mps/eomt-dinov3-coco-instance-large-640`` and the
     checkpoint's full state_dict, never ``from_pretrained`` (the service has no network and no HF token);
   * the final-layer logits are read from the model output instead of a recording hook on ``predict``;

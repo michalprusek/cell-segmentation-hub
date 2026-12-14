@@ -209,8 +209,8 @@ export const OPTIONAL_POLYGON_FIELDS: readonly OptionalPolygonField[] = [
   // the next propagate add a second copy instead of replacing this one.
   { key: 'copyOf', coerce: coerceNonEmptyString },
   // MEDUSA (filopodia): the growth cone a filopodium belongs to (per frame)
-  // and whether a tiling seam cut its outline. Exports and the tracker read
-  // both, so stripping them here would lose them between ML and database.
+  // and whether a tiling seam cut its outline. The metrics export reads both,
+  // so stripping them here would lose them between ML and database.
   {
     key: 'coneIndex',
     coerce: value =>

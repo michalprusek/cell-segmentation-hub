@@ -69,4 +69,4 @@ except (ImportError, OSError) as _e:
 
 __all__ = ['HRNetV2', 'ResUNetCBAM', 'UNet', 'SpermModel',
            'WoundModel', 'MicrotubuleModel', 'SegFormerModel', 'UMamba',
-           'MicrocapsuleModel', 'NeuriteSomaModel']
+           'MicrocapsuleModel', 'MedusaModel', 'NeuriteSomaModel']

@@ -361,7 +361,7 @@ export async function writeFilopodiaMetrics(
         outcome.noPixelSize.push(unit.label);
         await writeReadme(dir, [
           `Filopodia metrics for "${unit.label}" were not computed: they need the pixel size (micrometres per pixel).`,
-          'Every length, width, area and velocity is reported in micrometres, so no number is written without it.',
+          'Lengths, areas and velocities are reported in µm, µm² and µm/min, so no number is written without it.',
           'Set the pixel size on the image or the project (or enter a scale in the export dialog) and export again.',
         ]);
         continue;
@@ -443,15 +443,18 @@ export async function writeFilopodiaMetrics(
       );
       outcome.failed.push({ unit: unit.label, reason });
       try {
+        // Only fixed text goes into the file (the service's own message is in
+        // the server log above): a 4xx is a refusal of these data, anything
+        // else may pass on a retry.
         const status = axios.isAxiosError(error)
           ? error.response?.status
           : undefined;
+        const refused = status !== undefined && status >= 400 && status < 500;
         await writeReadme(dir, [
           `Filopodia metrics for "${unit.label}" could not be computed.`,
-          `Reason: ${reason}`,
-          status !== undefined && status >= 400 && status < 500
-            ? 'The data were refused; exporting again will fail the same way until they are fixed.'
-            : 'Try the export again; if it keeps failing, report it.',
+          refused
+            ? 'The metrics service refused the data of this film or image (for example a repeated frame index or a value out of range); exporting again will fail the same way until they are fixed.'
+            : 'The metrics service did not answer or failed; try the export again, and if it keeps failing, report it.',
         ]);
       } catch (writeError) {
         logger.error(

@@ -12,8 +12,10 @@ new track. Deterministic.
 ``POST /filopodia/metrics`` turns one container's polygons and track ids into
 the CSV sheets of the export (``filopodia``, ``cones``, ``tracks``,
 ``cone_dynamics``, ``metadata``). Lengths are in um from the pixel size the
-caller sends, times in s from the frame interval it sends; nothing is
-hardcoded.
+caller sends, times in s from the frame interval it sends. The dilation, the
+background ring and the cone pad are in pixels of the uploaded frame, so their
+size in um follows its pixel size (the research tracker dilated on the
+0.09678 um/px grid).
 
 Definitions (they are also written into the metadata sheet):
   * length base->tip: the longest geodesic path through the skeleton of the
@@ -21,14 +23,16 @@ Definitions (they are also written into the metadata sheet):
     the definition of the earlier film analyses). The base is the end closer to
     the centre of the filopodium's cone (union box of the cone's filopodia).
   * tortuosity: that length / straight distance of its two ends.
-  * integrated Lifeact per um: sum of raw counts inside the polygon minus
-    background x area, divided by the length. Background is the median of the
-    raw counts in a 3-6 px ring around the polygon, other filopodia excluded.
+  * integrated Lifeact per um: sum of the pixel values inside the polygon
+    minus background x polygon area in PIXELS, divided by the length in um.
+    Background is the median of the pixels 4-6 px (city-block) outside the
+    polygon, other filopodia excluded.
   * dynamics (frame interval <= 10 s only): length change over windows of at
-    least 20 s; |change| <= 0.86 um (2 x 0.43 um, the human length sigma) is
-    "stalled". A track is censored on a side when its cone was not observed
-    on the neighbouring frame there; censored tracks are flagged, not dropped,
-    and births/deaths count only events inside observed intervals.
+    least 20 s; |change| <= 0.86 um (2 x 0.43 um, the upper end of the
+    0.38-0.43 um inter-annotator length sigma on one film, a lower bound) is
+    "stalled". A track is censored on a side unless its home cone was observed
+    on both frames of the interval there; censored tracks are flagged, not
+    dropped, and births/deaths count only events inside observed intervals.
 """
 from __future__ import annotations
 
@@ -348,7 +352,7 @@ def _box_iou(a, b) -> float:
 
 
 def _link_cones(per_frame: Dict[int, Dict[int, tuple]]) -> Dict[tuple, int]:
-    """{frame: {cone_index: box}} -> {(frame, cone_index): cone id}; Hungarian on box IoU, gap 2."""
+    """{frame: {cone_index: box}} -> {(frame, cone_index): cone id}; Hungarian on box IoU >= MIN_IOU, gap MAX_AGE."""
     active: List[list] = []  # [id, last_frame, box]
     nid, out = 0, {}
     for f in sorted(per_frame):
@@ -605,7 +609,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("frame_interval_s", f"{dt:.6g}" if dt else "unknown"),
         ("frames", str(len(frames))),
         ("filopodia_rows", str(len(rows))),
-        ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
+        ("tracks", str(n_tracks) if dynamics else f"tracks.csv and cone_dynamics.csv not written (one frame, unknown interval, or interval > {MAX_DYNAMICS_INTERVAL_S:g} s)"),
         ("frames_without_intensity", str(no_intensity)),
     ]
     if len(frames) > 1 and rows:
@@ -623,7 +627,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         if len(passes) > 1:
             status.append(f"track ids come from {len(passes)} different tracking passes; ids of different passes are separate tracks, so tracks may be split")
         if status:
-            status.append("tracking runs when the film's segmentation finishes and can be skipped (e.g. when the last frame processed had no detection); re-segmenting a frame triggers it again")
+            status.append("a tracking pass starts when a queued frame of the film finishes with detections, or when a frame is re-segmented, and runs once no frame is queued or processing; it does not start when the last frame to finish had no detection, and a failed pass leaves older ids or none; re-segment one frame to track the film again")
             meta.append(("tracking_status", "; ".join(status)))
     # Provenance of the SEGMENTATION, frame by frame, as stored with it. The
     # installed weights below are what this server runs now; frames segmented
@@ -644,25 +648,25 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     for k, v in (req.metadata or {}).items():
         meta.append((str(k), str(v)))
     meta += [
-        ("def_length", "longest skeleton path of the filled polygon, resampled to 12 points, um; base = end closer to the cone centre"),
+        ("def_length", "longest skeleton path of the filled polygon, resampled to 12 points, um (the skeleton stops about half a width short of each end of the outline); base = end closer to the centre of the bounding box of the cone's filopodia"),
         ("def_tortuosity", "length / straight distance between the two ends"),
-        ("def_lifeact_integrated_per_um", f"(sum of raw counts in polygon - background x area) / length; background = median raw counts in a {RING_IN}-{RING_OUT} px ring, other filopodia excluded"),
-        ("def_cone_id", f"filopodia of one model cone ROI, box linked across frames by IoU (pad {CONE_PAD} px, gap {MAX_AGE})"),
-        ("def_seam_cut", "the cone-ROI pass tiles each ROI in 320 x 320 px windows of the 0.09678 um/px grid (31 um, stride 160 px; each window is upsampled 2x for the network). Copies seen whole by a window are preferred when duplicates are merged; yes = the copy that was kept touches the 2 px inner border of its window, so its length may be truncated. Where two cone ROIs overlap, the higher-scoring copy is kept, which can be a cut one. A ROI smaller than one window has no seams. cones.csv gives every statistic with and without these"),
-        ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (deployed research tracker gap2+dil3)"),
-        ("def_observed_min", "per cone: number of intervals between consecutive frame indices on which the cone was detected (at least one filopodium) on both frames, x interval; gaps in the export or in the detection are not observed time"),
-        ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
+        ("def_lifeact_integrated_per_um", f"(sum of pixel values in the polygon - background x polygon area in PIXELS) / length in um; pixel values of the stored frame at native depth (8/16-bit grey; luminance for colour files; float and 32-bit stacks were rescaled to 16 bit per frame at upload and are not comparable across frames); background = median of the pixels {RING_IN + 1}-{RING_OUT} px (city-block) outside the polygon, all filopodia excluded"),
+        ("def_cone_id", f"filopodia of one model cone ROI; the bounding box of its filopodia + {CONE_PAD} px is linked across frames by Hungarian matching on box IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames; a hand-drawn filopodium joins the nearest model cone of its frame; on a frame without model cones all hand-drawn ones form one cone"),
+        ("def_seam_cut", "the cone-ROI pass tiles each ROI in 320 x 320 px windows of the 0.09678 um/px grid (31 um, stride 160 px; each window is upsampled 2x for the network). Copies seen whole by a window are preferred when duplicates are merged; yes = the copy that was kept touches a window edge that lies inside the ROI (2 px band), so its length may be truncated. Where two cone ROIs overlap, the higher-scoring copy is kept, which can be a cut one. A ROI smaller than one window has no seams. no does not mean whole: an outline cut by the ROI's own border is not flagged (see limit_roi). cones.csv gives every statistic with and without the flagged ones"),
+        ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (the research tracker gap2+dil3; its dilation was 3 px of the 0.09678 um/px grid, here it is 3 px of the uploaded frame)"),
+        ("def_observed_min", "per cone: number of intervals between consecutive frame indices on which the cone was detected (at least one filopodium) on both frames, x interval / 60 (minutes); gaps in the export or in the detection are not observed time"),
+        ("def_dynamics", f"per track, one window from each frame to the first frame of the track {WINDOW_S:g} s or more later (up to {MAX_AGE} intervals more), so windows overlap; |length change| <= {DEAD_BAND_UM:.2f} um is stalled; extension (retraction) velocity = mean over the extending (retracting) windows only, um/min, retraction given as a positive number; frac_* = share of windows"),
         ("track_ids_source", "track ids (filo_<pass>_<n>) are those stored with the frames at export time; filopodia drawn or deleted by hand after the last tracking pass are not re-linked until the film is tracked again; see tracking_status"),
-        ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the cone was not observed on the frame before the track's first (it may have started earlier), censored_right likewise after its last; censored tracks are flagged and kept; no Kaplan-Meier"),
-        ("def_births_deaths", "per cone: tracks not censored at the start (births) or at the end (deaths), i.e. events inside an observed interval, divided by the observed minutes of that cone"),
+        ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the home cone was not detected on the frame before the track's first, or on that first frame itself (it may have started earlier or elsewhere), censored_right likewise at its last; censored tracks are flagged and kept; no Kaplan-Meier"),
+        ("def_births_deaths", "per cone: births = tracks not censored at the start, deaths = tracks not censored at the end, i.e. events inside an observed interval (counts); births_per_min and deaths_per_min divide them by observed_min"),
         ("def_track_cone", "a track is attributed to the cone it spends most frames in (n_cones > 1 when the ROI linking moved it between cones); its censoring is judged on that cone"),
         ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),
         ("not_yet_shaft_ratio", "filopodium/shaft actin ratio needs the shaft segmentation; not in this version"),
         ("not_yet_branching", "branching is not modelled; overlapping filopodia are separate instances"),
-        ("limit_curvature", "recall falls as tortuosity rises (0.875 down to 0.363 in the research evaluation with dish-disjoint fold models)"),
-        ("limit_short", "filopodia under 2 um are under-detected"),
+        ("limit_curvature", "recall falls as tortuosity rises (research evaluation: dish-disjoint fold models of the same recipe, not these weights, 3 annotated films: 0.875 at tortuosity < 1.1, n 621, down to 0.363 above 1.4, n 34; the films follow another annotation convention, so the trend is the evidence, not the levels)"),
+        ("limit_short", "short filopodia are both missed and over-called (research cross-validation, fold models, not these weights, threshold 0.9: under 2 um 52 % found, precision 0.22; 2-4 um 84 %, 0.69; 8 um and longer 96 %, 0.98)"),
         ("limit_tracking", "broken tracks inflate births and deaths and shorten lifetimes"),
-        ("limit_roi", "a filopodium of a moving cone can be cut by the cone ROI crop"),
+        ("limit_roi", "cone ROIs are found anew on every frame; a filopodium reaching past its ROI is cut at the ROI border without a seam_cut flag, and one outside every ROI is not detected"),
     ]
     buf = io.StringIO()
     wr = csv.writer(buf)

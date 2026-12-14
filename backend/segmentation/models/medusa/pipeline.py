@@ -9,8 +9,9 @@ Transcribed from the filopodia research code: ``code/dl/preannotate_auto.py::pre
   threshold 0.9 -> veto by hn inside the ROIs -> largest component + overlap suppression.
 
 Everything runs on the CANONICAL grid (0.09678 um/px); polygons are mapped back to the native grid at the end.
-Each kept instance also carries the index of the ROI (growth cone) it came from and whether its outline is CUT by an
-inner edge of a 320 px inference window (no window saw it whole) -- such outlines are shorter than the filopodium.
+Each kept instance also carries the index of the ROI (growth cone) it came from and whether its outline touches a
+320 px inference-window edge that lies inside the ROI, so the outline may be truncated (an outline cut by the ROI's
+own border is not flagged).
 """
 from __future__ import annotations
 

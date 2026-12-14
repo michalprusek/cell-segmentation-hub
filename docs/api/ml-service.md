@@ -48,13 +48,13 @@ a frame runs. See
 | Field            | Type   | Default | Notes                                                                                                       |
 | ---------------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------- |
 | `file`           | file   | —       | PNG, JPG, JPEG, TIFF, TIF or BMP. The extension of the filename is checked first                            |
-| `model`          | string | `hrnet` | A model id from the registry — one of thirteen. An unknown id is a 400                                      |
+| `model`          | string | `hrnet` | A model id from the registry — one of fifteen. An unknown id is a 400                                       |
 | `threshold`      | float  | `0.5`   | Constrained to 0.1–0.99                                                                                     |
 | `detect_holes`   | bool   | `true`  | Detect internal contours                                                                                    |
 | `page`           | int    | `0`     | Zero-based page of a multi-page image. Past the end is a 400                                                |
 | `max_pixels`     | int    | none    | Refuse (413) an image with more pixels, judged from the header before anything decodes                      |
 | `extra_channels` | files  | none    | Further channels of the same image, merged with `file` before segmentation. The two merging models **only** |
-| `pixel_size_um`  | float  | none    | Pixel size of the image in µm/px, > 0 and finite (422 otherwise). `spheroid_disintegration` **only**        |
+| `pixel_size_um`  | float  | none    | Pixel size in µm/px, > 0 and finite (422 otherwise). `spheroid_disintegration`; **required** by `medusa`    |
 
 **`extra_channels`** exists for the two models that merge channels,
 `neurite_soma_merged` and `neurite_soma_classical`: `file` is the first channel and each `extra_channels`
@@ -88,12 +88,22 @@ this model when the image, its video container or its project has a pixel
 size; the public API does not send it. See
 [ML models](../reference/ml-models.md#spheroid_disintegration--spheroid-disintegration).
 
+**`medusa` requires `pixel_size_um`** (`PIXEL_SIZE_REQUIRED_MODELS`): without
+it, or with a value outside 0.03–0.3 µm/px, or when the frame would exceed
+9 000 000 pixels after resampling to 0.09678 µm/px (each side rounded half to
+even, as `encode.to_canonical_pair` does), the answer is a **400** before any
+inference. The model resamples the frame to that grid itself and returns the
+polygons on the uploaded grid. The backend refuses the same frames when they
+are queued (`segmentationPixelSizeLookup.ts`), so the 400 is a backstop.
+`medusa` ignores `threshold` (its own cut is 0.9) and is not offered by the
+public API.
+
 Returns the polygons (and/or polylines), the model used, `image_size`, `page`,
 `page_count` and timing. The app's queue sends neither `page` nor
 `max_pixels`; the public API (`/api/v1/segment` on the **backend** — a
 different service that happens to share the path) sends both.
 
-**High-bit-depth input.** Ten of the thirteen models go through Pillow's
+**High-bit-depth input.** Ten of the fifteen models go through Pillow's
 `convert('RGB')` / `convert('L')`, which **clips** a 16-bit, 32-bit or float
 image at 255 instead of rescaling it. Until 2026-10-06 such a frame reached
 those models as a white rectangle: on every such still in production (three,
@@ -101,7 +111,7 @@ of 3 475 in the affected project types) the model saw 1, 1 and 5 grey levels
 and returned no polygons. They are now stretched first, from the frame's
 0.1–99.9 percentile range to 0–255 (`api/input_depth.py`, which also records
 why it is not min-max), and the response carries `input_conversion` with the
-range used. `microtubule` and the three neurite models read
+range used. `microtubule`, the three neurite models and `medusa` read
 the native depth and are not converted. An 8-bit image is passed through as the
 same object — verified on 62 real results across the twelve models that
 existed on 2026-10-06, identical before and after.
@@ -392,6 +402,30 @@ Response: `{ "frame": …, "rows": [ … ] }`, each row carrying `channel`,
   `/health`.
 
 The definitions are in [Metrics](../reference/metrics.md#neurite-projects).
+
+---
+
+## Filopodia (MEDUSA) tracking and metrics
+
+CPU work on stored polygons (`api/filopodia.py`); neither route touches the
+GPU or the inference slot. Each has its own one-worker executor, so a long
+metrics export does not hold up a tracking call.
+
+| Method | Path                        | Purpose                                                                                     |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/filopodia/track`   | Cross-frame identity of closed filopodium polygons; answers `track_ids` per frame           |
+| POST   | `/api/v1/filopodia/metrics` | The CSV sheets of the export (`filopodia`, `cones`, `tracks`, `cone_dynamics`, `metadata`)  |
+
+- **`/filopodia/track`**: per frame, Hungarian matching on the IoU of masks
+  dilated by 3 px (pixels of the uploaded frame), a match needs IoU ≥ 0.1, a
+  track survives 2 missed frames. Ids are `filo_<pass>_<n>`, with a fresh
+  `<pass>` (6 hex digits, also returned as `pass`) on every call. Called by the
+  backend's `trackerService.ts` for `filopodia` containers.
+- **`/filopodia/metrics`**: one container (frames in `frameIndex` order) or
+  one still, with `pixel_size_um`, `frame_interval_s` and each frame's image
+  path for the intensity. Called by `export/filopodiaMetricsExporter.ts`. The
+  definitions are written into the `metadata` sheet itself.
+- Both answer **400** to a repeated `frame_index`.
 
 ---
 

@@ -1,14 +1,16 @@
 /**
  * Per-user grants for restricted modules (table `user_module_access`).
  *
- * A restricted module is invisible and unusable for an account without a row
- * here: its project type is hidden from the pickers and refused by every
- * server path that could create, share or segment with it. The first (and so
- * far only) module is `medusa`, the filopodia segmentation and tracking
- * workflow, which owns the project type `filopodia` and the model `medusa`.
+ * Without a row here an account is not offered the module's project type in
+ * the pickers, and the server refuses to create a project of it, switch a
+ * project to it, share one with the account, accept a share of one, or segment
+ * with its model. The first (and so far only) module is `medusa`, the
+ * filopodia segmentation and tracking workflow, which owns the project type
+ * `filopodia` and the model `medusa`.
  *
- * Enforcement answers "not found"-style errors rather than "forbidden" where it
- * can, so a non-granted user cannot learn that the type exists.
+ * Revoking a grant does not hide or lock projects already owned or accepted:
+ * they can still be opened, edited and exported, not segmented. The module is
+ * not secret (the frontend bundle names it); the server checks are the control.
  */
 import { prisma } from '../db';
 

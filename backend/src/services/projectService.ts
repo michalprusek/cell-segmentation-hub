@@ -57,9 +57,9 @@ export async function createProject(
   userId: string,
   data: CreateProjectData
 ): Promise<Project> {
-  // A restricted type (MEDUSA) does not exist for an account without its
-  // module: answered exactly like an unknown type. Outside the try so the
-  // ApiError is not re-wrapped below.
+  // A restricted type (MEDUSA) needs its module: refused with the
+  // invalid-type message. Outside the try so the ApiError is not re-wrapped
+  // below.
   if (!(await canUseProjectType(userId, data.type))) {
     throw ApiError.validationError(
       INVALID_PROJECT_TYPE_MESSAGE,
@@ -458,8 +458,9 @@ export async function updateProject(
       return null; // Project not found or user is not the owner
     }
 
-    // Switching TO a restricted type (MEDUSA) needs the module; answered like
-    // an unknown type so the type is not disclosed.
+    // Switching TO a restricted type (MEDUSA) needs the module; refused with
+    // the invalid-type message (the zod check of a truly unknown type answers
+    // in its own shape, so this does not hide that the type exists).
     if (
       data.type !== undefined &&
       data.type !== existingProject.type &&

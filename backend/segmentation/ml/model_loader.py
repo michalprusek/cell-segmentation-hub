@@ -1531,9 +1531,10 @@ class ModelLoader:
 
         The deployed research pipeline, unchanged: the frame is resampled to the
         training grid (0.09678 um/px), the full field is tiled (320 px windows,
-        stride 160), cone ROIs are found from the confident candidates, the ROIs
-        are segmented at threshold 0.9, a hard-negative model vetoes, and the
-        instances are cleaned. Its own threshold is part of the method, so the
+        stride 160), the hard-negative model vetoes full-field candidates, cone
+        ROIs are found from the candidates scoring >= 0.7, the ROIs are
+        segmented at threshold 0.9, the hard-negative model vetoes again, and
+        the instances are cleaned. Its own threshold is part of the method, so the
         user threshold is not applied (like microtubule).
 
         The pixel size is REQUIRED: without it the resample is unknown and the
@@ -1541,8 +1542,10 @@ class ModelLoader:
 
         Each filopodium is one closed polygon with ``class`` "filopodium" and two
         extra fields: ``coneIndex`` (which cone ROI produced it) and ``seamCut``
-(in the cone-ROI pass, 2x upsampled and tiled in 320 px windows, no
-        window held the whole outline, so its length may be truncated).
+(in the cone-ROI pass each ROI is tiled in 320 px windows of the canonical
+        grid, each window upsampled 2x; the outline touches a window edge inside
+        the ROI, so its length may be truncated; a cut by the ROI's own border
+        is not flagged).
         """
         import time as _time
         if pixel_size_um is None or not (0.03 <= pixel_size_um <= 0.30):

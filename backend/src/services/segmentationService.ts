@@ -1446,9 +1446,9 @@ export class SegmentationService {
       }
 
       // Restricted module (MEDUSA): the requester must hold it for both the
-      // model and the project type. The one choke point every path reaches
-      // (queue worker, batch, editor resegment); answered like a missing image
-      // so the module is not disclosed.
+      // model and the project type. Every single-frame path ends here (queue
+      // worker, editor resegment); `requestBatchSegmentation` refuses
+      // restricted models instead. Answered like a missing image.
       if (
         !(await canUseModel(userId, model)) ||
         !(await canUseProjectType(userId, projectType))
@@ -1520,11 +1520,12 @@ export class SegmentationService {
       formData.append('model', model);
       formData.append('threshold', threshold.toString());
       formData.append('detect_holes', (detectHoles ?? true).toString());
-      // The image's pixel size, for the one model that reads it: the spheroid
-      // disintegration model resamples the frame to the 1.28 µm/px it was
-      // validated at. Every other model's /segment answers 400 to the field,
-      // so it is appended only here, and only with a usable value. The
-      // container lookup runs only for a frame of this model.
+      // The image's pixel size, for the models that read it: spheroid
+      // disintegration resamples the frame to the 1.28 µm/px it was validated
+      // at, MEDUSA to 0.09678 µm/px and requires it. Every other model's
+      // /segment answers 400 to the field, so it is appended only here, and
+      // only with a usable value. The container lookup runs only for a frame
+      // of these models.
       let pixelSizeUm: number | null = null;
       if (modelReadsPixelSize(model)) {
         const container = image.parentVideoId

@@ -50,8 +50,9 @@ export interface UserProfile {
   isAdmin: boolean;
   /**
    * Restricted modules this account holds (`user_module_access`), e.g.
-   * `['medusa']`. A rendering hint for the project-type pickers; every server
-   * path re-checks the grant (`services/moduleAccess.ts`).
+   * `['medusa']`. A rendering hint for the project-type pickers; the server
+   * re-checks the grant on create, type switch, share and segmentation
+   * (`services/moduleAccess.ts`).
    */
   modules: string[];
   language: string;

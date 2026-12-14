@@ -149,8 +149,8 @@ class QueueController {
       // who may segment it still must not choose what it is segmented with —
       // otherwise the column is merely advisory for everyone but its owner.
       const resolvedModel = (ctx.isOwned && model) || ctx.model;
-      // Restricted module (MEDUSA): without the grant the project/model does
-      // not exist for this user — same answer as a missing project.
+      // Restricted module (MEDUSA): without the grant the request is refused
+      // with the missing-project answer.
       if (
         !(await canUseModel(userId, resolvedModel)) ||
         !(await canUseProjectType(userId, ctx.type))

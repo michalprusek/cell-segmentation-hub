@@ -318,6 +318,7 @@ Without a session this is a `401`, not `authenticated: false`.
     "email": "user@example.com",
     "isEmailVerified": false,
     "isAdmin": false,
+    "modules": [],
     "language": "en",
     "theme": "light",
     "avatarUrl": null,
@@ -349,7 +350,11 @@ Without a session this is a `401`, not `authenticated: false`.
 `PUT /profile` return**, and the field names differ: `language` / `theme` /
 `isEmailVerified` here, `preferredLang` / `preferredTheme` / `emailVerified`
 there. `impersonatedBy` is non-null while an administrator is acting as this
-user.
+user. `modules` lists the restricted modules the account holds (rows of
+`user_module_access`, e.g. `["medusa"]`); it only decides which project types
+the pickers offer. The server checks the grant itself on project create
+and type switch, sharing, share acceptance and segmentation
+(`services/moduleAccess.ts`).
 
 ### Update the profile
 

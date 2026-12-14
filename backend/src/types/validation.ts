@@ -168,7 +168,8 @@ export const cleanupQueueSchema = z.object({
  */
 // `filopodia` (MEDUSA) is restricted to accounts holding the module `medusa`:
 // only they may create, share or segment it (services/moduleAccess.ts). It is
-// never listed in the error message below, so its existence is not disclosed.
+// not listed in the error message below (the module is not secret: the
+// frontend bundle names it).
 export const PROJECT_TYPES = [
   'spheroid',
   'spheroid_invasive',

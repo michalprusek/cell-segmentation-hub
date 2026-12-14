@@ -55,10 +55,10 @@ token per row in the clear.
 
 | Column                     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `type`                     | `spheroid` \| `spheroid_invasive` \| `wound` \| `sperm` \| `microtubules` \| `microcapsule` \| `neurite`. Drives model compatibility, editor mode and export format. **The inline comment in the schema lists only four types and is out of date — the seven above are authoritative** (`src/types/index.ts` and both model registries)                                                                                                                            |
+| `type`                     | `spheroid` \| `spheroid_invasive` \| `wound` \| `sperm` \| `microtubules` \| `microcapsule` \| `neurite` \| `filopodia`. Drives model compatibility, editor mode and export format. A raw-SQL CHECK (`projects_type_check`, last widened by `20261214_extend_project_type_check_filopodia`) holds the same eight; the inline comment in the schema is out of date. `filopodia` is a restricted module (`user_module_access`) | `spheroid_invasive` \| `wound` \| `sperm` \| `microtubules` \| `microcapsule` \| `neurite`. Drives model compatibility, editor mode and export format. **The inline comment in the schema lists only four types and is out of date — the seven above are authoritative** (`src/types/index.ts` and both model registries)                                                                                                                            |
 | `mtTypeLabels`             | The project's microtubule type-label palette: `[{ id, name, color }]`. Microtubule projects only                                                                                                                                                                                                                                                                                                                                                                   |
 | `segmentationModel`        | The model this project segments with, as a registry id. **Nullable, and deliberately never backfilled**: `NULL` means "follow the type's default", so every row keeps tracking `DEFAULT_MODEL_BY_PROJECT_TYPE` rather than freezing today's answer. Resolved by `resolveProjectModel()`, which also falls back when a type change strands the stored value. Owner-only to write                                                                                    |
-| `pixelSizeUm`              | The project's pixel size in µm/px, nullable; set in the project header of a `spheroid_invasive` project. Read at segmentation by `spheroid_disintegration` (after the image's and its video container's own value), which resamples a frame at 0.64–2.56 µm/px to 1.28 µm/px, and at export as the scale prefill's second choice. Changing it does not re-run stored segmentations. Values typed into the ungated header box of 2026-09-07..13 may still be stored |
+| `pixelSizeUm`              | The project's pixel size in µm/px, nullable; set in the project header of a `spheroid_invasive` or `filopodia` project. Read at segmentation by `spheroid_disintegration` (resamples 0.64–2.56 µm/px to 1.28) and `medusa` (requires it; resamples to 0.09678), in both cases after the video container's and the image's own value, and at export as the scale prefill's second choice. Changing it re-runs nothing                                               |
 | `verified`                 | "All annotations reviewed and passed." Settable by the owner **or** an accepted collaborator — unlike title, description, `type` and `segmentationModel`, which are owner-only                                                                                                                                                                                                                                                                                     |
 | `verifiedAt`, `verifiedBy` | Stamped for auditability; not surfaced in the UI. `verifiedBy` is a bare user id with no foreign key                                                                                                                                                                                                                                                                                                                                                               |
 
@@ -106,7 +106,7 @@ distinguished by three columns.
 | `frameIndex`                     | 0-based position within the parent; null for standalone images                                                                                                                                                                                                                                                                                                         |
 | `frameCount`                     | On the **container** row only                                                                                                                                                                                                                                                                                                                                          |
 | `videoDurationMs`                | Source duration, when known                                                                                                                                                                                                                                                                                                                                            |
-| `pixelSizeUm`, `frameIntervalMs` | Calibration from ND2 / OME-TIFF / ImageJ TIFF on **container rows** — the listing endpoint bubbles them down onto frames so the export dialog can auto-fill the pixel scale — and, since 2026-10-14, `pixelSizeUm` on a still whose Olympus cellSens JPEG or TIFF carries it                                                                                           |
+| `pixelSizeUm`, `frameIntervalMs` | Calibration from ND2 / OME-TIFF / ImageJ TIFF on **container rows** (since 2026-12-14 also an ImageJ TIFF with `ResolutionUnit` 1 and `unit=micron` in its description, for every project type) — bubbled onto frames for the export dialog's prefill, and at segmentation it wins over the project's value — and, since 2026-10-14, `pixelSizeUm` on a still whose Olympus cellSens JPEG or TIFF carries it |
 | `channels`                       | JSON, container rows only. One entry per channel: `name`, `displayName?`, `type` (`irm` \| `fluorescent`), `wavelengthNm?`, `displayColor?`, `isSegmentationSource`, and the post-upload fields `pngBacked?`, `frameIds?`, `staticSource?`, `staticShifts?`, `proxyRangeMax?`. **Array position is the channel's C-axis index**, so added channels are always appended |
 
 Indexes cover the four hot queries: project + status, project + display order,
@@ -337,6 +337,26 @@ the user or the image deletes the rows. `settings` is validated by
 longer passes reads as nothing). There is no version column: it is a view
 preference, the last write wins, and losing a race between two tabs of the same
 user reverts a view, never data.
+
+### `UserModuleAccess` → `user_module_access`
+
+One row per (user, restricted module) grant; no row means the account does not
+hold the module. The only module so far is `medusa` (the `filopodia` project
+type and the `medusa` model, `services/moduleAccess.ts`). Migration
+`20261214_user_module_access`.
+
+| column      | type                                              | meaning                                                                    |
+| ----------- | ------------------------------------------------- | -------------------------------------------------------------------------- |
+| `userId`    | `TEXT NOT NULL`                                   | FK `users(id)`, `ON DELETE CASCADE ON UPDATE CASCADE`                      |
+| `module`    | `TEXT NOT NULL`                                   | module id; the code accepts only `RESTRICTED_MODULES`                      |
+| `grantedAt` | `TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP` |                                                                            |
+| `grantedBy` | `TEXT`                                            | the granting admin's user id, or `script:grantModule`; free text, not a FK |
+
+Primary key (`userId`, `module`) (`user_module_access_pkey`). Written by the
+admin routes `POST` / `DELETE /api/admin/users/:userId/modules/:module` and by
+`src/db/grantModule.ts`; read on project create and type switch, share and
+share acceptance, and segmentation. Deleting a row does not touch projects the
+user already owns or has accepted.
 
 ### Segmenter tables
 

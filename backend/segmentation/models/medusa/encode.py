@@ -5,12 +5,14 @@ Transcribed from the filopodia research code (not importable here):
   * ``to_canonical_pair``       = ``code/dl/prep_preannot_inputs.py`` (display AND raw counts resampled)
   * ``fit_window`` / ``constants`` / ``render`` = ``code/dl/mw_encode.py`` (the "mw" multi-window encoding)
 
-Every model input is built from the RAW camera counts of the Lifeact channel at native depth. The display window is
+Every model input is built from the RAW camera counts of the frame sent, at native depth (it must be the Lifeact
+channel; nothing here checks which channel it is). The display window is
 fitted per frame (p1 .. p99.5 of the full native frame, gamma 0.5), then both the 8-bit display and the float raw
 counts are resampled to the canonical grid of 0.09678 um/px (INTER_AREA when shrinking, INTER_CUBIC when enlarging),
-and the network sees three windows of the same counts: R the display, G an unclipped asinh window, B an unclipped
-linear window. A change to any of these numbers changes what the network sees; verify with the parity check
-(``scripts/verify_medusa_model.py``) after touching this file.
+and the network sees three windows of the same counts: R the display, G an asinh window, B a linear window (both
+clipped to p1 .. the frame maximum after a 3x3 median). A change to any of these numbers changes what the network
+sees; no parity script ships with this repo, so compare the output on a reference frame with the research code's
+after touching this file.
 """
 from __future__ import annotations
 

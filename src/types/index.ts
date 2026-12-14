@@ -45,7 +45,8 @@ export interface Profile {
   /**
    * Restricted modules the account holds (e.g. `['medusa']`), from
    * `GET /auth/profile`. Decides whether a restricted project type is offered
-   * in the pickers; the server re-checks the grant on every write.
+   * in the pickers; the server re-checks the grant on create, type switch,
+   * share and segmentation (not on polygon edits or export).
    */
   modules?: string[];
   /**

@@ -3,7 +3,7 @@
 Every segmentation model the platform can run: what it is, what it was trained
 on, what it outputs, how fast it is, and what it will not do.
 
-There are **thirteen** models. Each one is locked to one or more project types — the
+There are **fifteen** models. Each one is locked to one or more project types — the
 model picker only offers compatible models, and the backend rejects an
 incompatible pair with a 400 even if you post it directly.
 
@@ -59,6 +59,7 @@ incompatible pair with a 400 even if you post it directly.
 | `neurite_soma`            | Neurite / Soma                     | `neurite`           | Closed polygons | 0.5, **not read** (argmax)                                   | ~12 s at 2048²                | large       |
 | `neurite_soma_merged`     | Neurite / Soma (merged channels)   | `neurite`           | Closed polygons | 0.5, **not read** (argmax)                                   | ~2.6 s at 1024²               | large       |
 | `neurite_soma_classical`  | Neurite / Soma (classical)         | none, retired       | Closed polygons | 0.5, **not read** (cut relative to the image's own noise)    | ~1.3 s at 1024², CPU          | small       |
+| `medusa`                  | MEDUSA (filopodia)                 | `filopodia`         | Closed polygons | 0.5, **not read** (own cut 0.9)                              | not measured yet              | large       |
 
 The threshold column is `defaultThreshold` from the frontend registry — the
 value the request carries. **Six models never read it** (`threshold: null` in
@@ -92,9 +93,10 @@ its figure is a CPU measurement.
 | `microtubules`      | `microtubule`                                                       |
 | `microcapsule`      | `microcapsule`                                                      |
 | `neurite`           | `neurite_soma` (default), `neurite_soma_merged`                     |
+| `filopodia`         | `medusa` (accounts granted the `medusa` module only)                |
 
 Three types offer a real choice: `spheroid` (five models), `sperm` (two) and
-`neurite` (two). The other four have exactly one, so their picker is a single
+`neurite` (two). The other five have exactly one, so their picker is a single
 locked row. A new `sperm` project starts on `sperm` and a new `neurite` project
 on `neurite_soma`; `sperm_2part` and `neurite_soma_merged` are used only
 when the owner picks them. `neurite_soma_merged` is not a more accurate
@@ -762,6 +764,44 @@ part of `PARAMS`.
   `detect_holes`, ignores `threshold`, and uses the image at native bit depth.
 
 More in [Neurite and soma projects](../guides/project-types/neurite.md).
+
+---
+
+## `medusa` — MEDUSA (filopodia)
+
+Per-filopodium instance polygons on actin (Lifeact) epifluorescence movies of
+growth cones; the only model of the `filopodia` project type (2026-12-14).
+
+- **Restricted module.** Only accounts granted the `medusa` module
+  (`user_module_access`, `services/moduleAccess.ts`) can create, switch to,
+  share, accept or segment a `filopodia` project. The public `/api/v1` neither
+  lists nor accepts the model (`NON_PUBLIC_MODELS` in
+  `backend/src/api/v1/models.ts`). The frontend bundle and translations name
+  it; the restriction is a server check, not secrecy.
+- **Requires the pixel size.** `/segment` answers 400 without `pixel_size_um`,
+  outside 0.03–0.3 µm/px, or above 9 Mpx after resampling to 0.09678 µm/px; the
+  backend refuses those frames when they are queued. Native bit depth, no
+  `convert`.
+- Pipeline (`models/medusa/`): resample to 0.09678 µm/px, full field tiled in
+  320 px windows (stride 160) by the main checkpoint, full-field candidates
+  vetoed by a hard-negative checkpoint, cone ROIs from candidates scoring
+  ≥ 0.7, the ROIs segmented at **0.9** and vetoed again, instances cleaned,
+  polygons mapped back to the uploaded grid. Its cut is part of the method:
+  `threshold` is not read.
+- Output: one closed polygon per filopodium, class `filopodium`, with
+  `coneIndex` (the cone ROI that produced it) and `seamCut` (the outline
+  touches an inner window edge, so its length may be truncated; an outline
+  cut by the ROI's own border is not flagged).
+- Weights are not in git: `weights/medusa/` holds two EoMT checkpoints and
+  their config; `MedusaModel.load_weights` refuses a checkpoint whose sha256
+  differs from the pinned one.
+- Tracking and metrics run on the CPU in the ML service
+  (`/api/v1/filopodia/track` and `/filopodia/metrics`, see
+  [ML service API](../api/ml-service.md#filopodia-medusa-tracking-and-metrics));
+  the export adds `filopodia_metrics/` with per-filopodium, per-cone, per-track
+  and per-cone-dynamics CSVs and a `metadata.csv` that carries the definitions.
+- Timing: about 8.5 s per 1280 × 1280 frame in production (one 24-frame test
+  film, 2026-12-14); the registry figures are placeholders.
 
 ---
 

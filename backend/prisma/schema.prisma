@@ -719,9 +719,9 @@ model ImageDisplaySettings {
 }
 
 /// Per-user grant of a restricted module (first one: `medusa`, the
-/// `filopodia` project type). No row = the module does not exist for the
-/// user: the project type is hidden in the UI and refused by the API.
-/// Read/write only through `services/moduleAccess.ts`.
+/// `filopodia` project type). No row = the project type is not offered in the
+/// UI, and creating, switching to, sharing, accepting or segmenting such a
+/// project is refused. Read/write only through `services/moduleAccess.ts`.
 model UserModuleAccess {
   userId    String
   module    String
