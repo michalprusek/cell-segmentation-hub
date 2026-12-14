@@ -411,9 +411,10 @@ def _dispatch_inference(
     that merge channels (`MULTI_CHANNEL_MODELS`). `segment_image` refuses them
     for every other model before this is reached.
 
-    `pixel_size_um` reaches `spheroid_disintegration` only (it resamples the
-    frame to the 1.28 um/px it was validated at); `segment_image` refuses it
-    for every other model, like `extra_channels`. `max_pixels` travels with
+    `pixel_size_um` reaches `spheroid_disintegration` (it resamples the
+    frame to the 1.28 um/px it was validated at) and `medusa` (it resamples
+    to the 0.09678 um/px it was trained at, and cannot run without it);
+    `segment_image` refuses it for every other model, like `extra_channels`. `max_pixels` travels with
     it because it bounds how far that resample may grow the frame.
 
     Split out of `segment_image` so the async route can hand it to

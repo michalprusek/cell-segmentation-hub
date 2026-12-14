@@ -173,7 +173,7 @@ export const stopImpersonation = asyncHandler(
  * append-only access.log via the `accessLogger` middleware; the logger line
  * below names the actor, the target and the module.
  */
-const setModule = (grant: boolean) =>
+const setModule = (grant: boolean): ReturnType<typeof asyncHandler> =>
   asyncHandler(async (req: Request, res: Response) => {
     const { userId, module: moduleParam } = req.params;
     if (!req.user) {
