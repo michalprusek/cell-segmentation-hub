@@ -278,6 +278,8 @@ export default {
     pixelSizeUnset: '未设置',
     pixelSizeHint:
       '像素尺寸在 0.64 至 2.56 µm/px 之间的图像会重采样到球体解体模型验证时使用的 1.28 µm/px；其他图像按上传时的尺度分割，1.28 µm/px 的 2048 × 2048 图像无需任何处理。仅适用于新的分割。',
+    pixelSizeHintFilopodia:
+      'MEDUSA 会将每帧重采样到训练所用的 0.0968 µm/px。若影片的 TIFF 记录了像素尺寸，则逐帧使用；此处的值作为备用。没有像素尺寸的帧不会被分割。',
     pixelSizeInvalid:
       '请输入 {{min}} 到 {{max}} µm/px 之间的像素尺寸，或留空。',
     pixelSizeUpdated: '像素尺寸已保存；适用于新的分割',

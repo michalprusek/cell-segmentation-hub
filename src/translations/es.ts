@@ -286,6 +286,8 @@ export default {
     pixelSizeUnset: 'sin definir',
     pixelSizeHint:
       'Las imágenes de entre 0,64 y 2,56 µm/px se remuestrean a los 1,28 µm/px con los que se validó el modelo de desintegración de esferoides; las demás se segmentan tal como se subieron, y las imágenes de 2048 × 2048 a 1,28 µm/px no necesitan nada. Se aplica a las segmentaciones nuevas.',
+    pixelSizeHintFilopodia:
+      'MEDUSA reescala cada fotograma a 0,0968 µm/px, la escala de entrenamiento. Si el TIFF de la película indica el tamaño de píxel, se usa por fotograma; este valor es el respaldo. Los fotogramas sin tamaño de píxel no se segmentan.',
     pixelSizeInvalid:
       'Introduzca un tamaño de píxel entre {{min}} y {{max}} µm/px, o deje el campo vacío.',
     pixelSizeUpdated:

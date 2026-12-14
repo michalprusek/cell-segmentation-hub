@@ -6,10 +6,8 @@
  * tracker matched are exactly the ids the metrics measure.
  *
  * A filopodium is a CLOSED polygon (not a polyline), not a hole
- * (`type !== 'internal'`), with a string id and at least 3 points. When any
- * polygon of the frame carries the model's class `filopodium`, only those
- * count (a frame that also holds other classes keeps them out); a frame with
- * no class anywhere (hand-drawn) counts every such polygon.
+ * (`type !== 'internal'`), with a string id and at least 3 points, whatever
+ * its `class` (hand-drawn corrections carry the editor's default class).
  *
  * Pure: no Prisma, no HTTP, so it can be tested alone.
  */
@@ -69,13 +67,13 @@ function toXY(points: unknown[]): Array<[number, number]> | null {
 export function selectFilopodia(
   polygons: ReadonlyArray<StoredFilopodiaPolygon>
 ): FilopodiumShape[] {
+  // Every closed outer polygon of a MEDUSA frame is a filopodium, whatever
+  // its `class`: the editor stamps a hand-drawn polygon with the generic
+  // default class, and filtering on `filopodium` dropped exactly the manual
+  // corrections from tracking and metrics.
   const closed = polygons.filter(isClosedOuterPolygon);
-  const anyClassed = closed.some(p => p.class === FILOPODIUM_CLASS);
   const shapes: FilopodiumShape[] = [];
   for (const p of closed) {
-    if (anyClassed && p.class !== FILOPODIUM_CLASS) {
-      continue;
-    }
     const points = toXY(p.points as unknown[]);
     if (!points) {
       continue;

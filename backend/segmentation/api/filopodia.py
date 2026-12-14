@@ -283,7 +283,7 @@ class MetricsFrame(BaseModel):
 class MetricsRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: str = Field(..., min_length=1, max_length=512)
-    pixel_size_um: float = Field(..., gt=0, lt=100)
+    pixel_size_um: float = Field(..., gt=0, le=1000)
     frame_interval_s: Optional[float] = Field(None, gt=0)
     width: int = Field(..., ge=1, le=_MAX_SIDE)
     height: int = Field(..., ge=1, le=_MAX_SIDE)
@@ -299,10 +299,14 @@ def _read_raw(path: Optional[str], w: int, h: int) -> Optional[np.ndarray]:
     Image.MAX_IMAGE_PIXELS = None
     p = _safe_path(Path(path), "frame path")
     if not p.is_file():
-        raise HTTPException(status_code=404, detail="Frame file not found")
-    a = np.asarray(Image.open(p))
-    if a.ndim == 3:
-        a = a[..., 0]
+        return None  # intensity left empty for this frame; geometry is still measured
+    im = Image.open(p)
+    # The same conversion the inference applied (model_loader._mt_image_array):
+    # native depth for grey modes, luminance for colour.
+    if im.mode in ("I;16", "I;16B", "I;16L", "I", "F", "L"):
+        a = np.asarray(im)
+    else:
+        a = np.asarray(im.convert("L"))
     if a.shape != (h, w):
         raise HTTPException(status_code=400, detail=f"Frame is {a.shape[1]}x{a.shape[0]}, expected {w}x{h}")
     return a.astype(np.float64)
@@ -344,7 +348,12 @@ def _q(v, k):
     return float(np.percentile(v, k)) if len(v) else float("nan")
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _fmt(v):
+    if isinstance(v, str) and v.startswith(_FORMULA_START):
+        return "'" + v  # a spreadsheet must not read user text as a formula
     if isinstance(v, bool):
         return "yes" if v else "no"
     if isinstance(v, float):
@@ -393,6 +402,9 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                 else:
                     k = -1
                     boxes[k] = [inst.x0, inst.y0, inst.x1, inst.y1]
+                b = boxes[k]
+                b[0], b[1] = min(b[0], inst.x0), min(b[1], inst.y0)
+                b[2], b[3] = max(b[2], inst.x1), max(b[3], inst.y1)
                 p.cone_index = k
         cone_boxes[fr.frame_index] = {k: (b[0] - CONE_PAD, b[1] - CONE_PAD, b[2] + CONE_PAD, b[3] + CONE_PAD) for k, b in boxes.items()}
         per.append((fr, items))
@@ -400,8 +412,10 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
 
     # 2. per filopodium x frame
     rows = []
+    no_intensity = 0
     for fr, items in per:
         raw = _read_raw(fr.path, w, h)
+        no_intensity += raw is None
         union = None
         if raw is not None:
             union = np.zeros((h, w), bool)
@@ -517,7 +531,10 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                                                 "lifetime_s", "censored_left", "censored_right", "max_length_um",
                                                 "extension_velocity_um_per_min", "retraction_velocity_um_per_min",
                                                 "n_windows", "frac_extending", "frac_retracting", "frac_stalled"])
-        dur_min = (last_f - first_f) * dt / 60.0
+        fidx = [f.frame_index for f in frames]
+        # Only consecutive exported frames are observed time; a gap in the
+        # selection (frames 0, 1, 100, 101) is not 100 observed intervals.
+        dur_min = sum(1 for a, b in zip(fidx, fidx[1:]) if b - a == 1) * dt / 60.0
         dyn_rows = []
         for c in sorted({r["cone_id"] for r in track_rows}):
             ts = [r for r in track_rows if r["cone_id"] == c]
@@ -537,6 +554,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("frames", str(len(frames))),
         ("filopodia_rows", str(len(rows))),
         ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
+    ("frames_without_intensity", str(no_intensity)),
     ]
     for k, v in (req.metadata or {}).items():
         meta.append((str(k), str(v)))
@@ -545,9 +563,11 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("def_tortuosity", "length / straight distance between the two ends"),
         ("def_lifeact_integrated_per_um", f"(sum of raw counts in polygon - background x area) / length; background = median raw counts in a {RING_IN}-{RING_OUT} px ring, other filopodia excluded"),
         ("def_cone_id", f"filopodia of one model cone ROI, box linked across frames by IoU (pad {CONE_PAD} px, gap {MAX_AGE})"),
-        ("def_seam_cut", "outline touched an inner 320 px tiling-window edge in the full-field pass; its length may be truncated. cones.csv gives every statistic with and without these"),
+        ("def_seam_cut", "in the cone-ROI pass (2x upsampled, tiled in 320 px windows at stride 160) no window held the whole outline, so its length may be truncated; a ROI smaller than one window has no seams. cones.csv gives every statistic with and without these"),
         ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (deployed research tracker gap2+dil3)"),
+        ("def_observed_min", "sum of the intervals between consecutive exported frames; gaps in the frame selection are not counted"),
         ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
+        ("track_ids_source", "track ids are those of the last tracking pass (after the queue finished or a resegment); filopodia drawn or deleted by hand afterwards are not re-linked until the film is tracked again"),
         ("def_lifetime", "(last - first frame + 1) x interval; tracks on the first/last frame are censored (flagged, kept); no Kaplan-Meier"),
         ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),
         ("not_yet_shaft_ratio", "filopodium/shaft actin ratio needs the shaft segmentation; not in this version"),
@@ -560,7 +580,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     buf = io.StringIO()
     wr = csv.writer(buf)
     wr.writerow(["key", "value"])
-    wr.writerows(meta)
+    wr.writerows([(_fmt(k), _fmt(v)) for k, v in meta])
     files["metadata.csv"] = buf.getvalue()
     return {"files": files, "n_rows": len(rows), "n_tracks": n_tracks}
 

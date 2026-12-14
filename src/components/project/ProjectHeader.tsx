@@ -461,7 +461,9 @@ const ProjectHeader = ({
                         min: SCALE_MIN_UM_PER_PX,
                         max: SCALE_MAX_UM_PER_PX,
                       })
-                    : t('projects.pixelSizeHint')}
+                    : projectType === 'filopodia'
+                      ? t('projects.pixelSizeHintFilopodia')
+                      : t('projects.pixelSizeHint')}
                 </p>
               </div>
             )}

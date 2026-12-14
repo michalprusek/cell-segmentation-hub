@@ -78,6 +78,15 @@ PIXEL_SIZE_MODELS = frozenset({"spheroid_disintegration", "medusa"})
 #: Models that cannot run at all without `pixel_size_um` (400 when missing).
 PIXEL_SIZE_REQUIRED_MODELS = frozenset({"medusa"})
 
+#: MEDUSA resamples every frame to its training grid (0.09678 um/px), so the
+#: work and memory scale with (pixel_size / 0.09678)^2. A wrong scale (e.g. the
+#: 1.28 um/px of the spheroid models) would turn a 1280 px frame into a 17k px
+#: canvas and take the shared ML process down. Lifeact EPI filopodia frames
+#: live well inside this range; anything outside is refused, not attempted.
+MEDUSA_PX_RANGE_UM = (0.03, 0.30)
+MEDUSA_MAX_CANON_PIXELS = 9_000_000
+MEDUSA_CANON_PX_UM = 0.09678
+
 #: Channels beyond the first. A real acquisition has 2-4 channels; this only
 #: stops a request from making the service decode an unbounded list.
 MAX_EXTRA_CHANNELS = 7
@@ -654,6 +663,20 @@ async def segment_image(
                     "max_pixels": max_pixels,
                 },
             )
+
+        if model == "medusa":
+            lo, hi = MEDUSA_PX_RANGE_UM
+            canon = width * height * (pixel_size_um / MEDUSA_CANON_PX_UM) ** 2
+            if not (lo <= pixel_size_um <= hi) or canon > MEDUSA_MAX_CANON_PIXELS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"MEDUSA needs a pixel size between {lo} and {hi} um/px and at most "
+                        f"{MEDUSA_MAX_CANON_PIXELS} pixels after resampling to "
+                        f"{MEDUSA_CANON_PX_UM} um/px; got {pixel_size_um} um/px on a "
+                        f"{width}x{height} frame. Check the pixel size."
+                    ),
+                )
 
         if model == "neurite_soma_classical" and width * height > CLASSICAL_MAX_PIXELS:
             # The model would raise the same thing as a ValueError, which

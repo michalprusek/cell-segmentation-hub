@@ -287,6 +287,8 @@ export default {
     pixelSizeUnset: 'non définie',
     pixelSizeHint:
       "Les images entre 0,64 et 2,56 µm/px sont rééchantillonnées aux 1,28 µm/px auxquels le modèle de désintégration des sphéroïdes a été validé ; les autres sont segmentées telles qu'envoyées, et les images 2048 × 2048 à 1,28 µm/px n'ont besoin de rien. S'applique aux nouvelles segmentations.",
+    pixelSizeHintFilopodia:
+      "MEDUSA rééchantillonne chaque image à 0,0968 µm/px, l'échelle d'entraînement. Si le TIFF du film indique la taille de pixel, elle est utilisée pour chaque image ; cette valeur sert de secours. Les images sans taille de pixel ne sont pas segmentées.",
     pixelSizeInvalid:
       'Saisissez une taille de pixel entre {{min}} et {{max}} µm/px, ou laissez le champ vide.',
     pixelSizeUpdated:

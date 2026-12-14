@@ -1541,12 +1541,16 @@ class ModelLoader:
 
         Each filopodium is one closed polygon with ``class`` "filopodium" and two
         extra fields: ``coneIndex`` (which cone ROI produced it) and ``seamCut``
-        (the outline touched an inner tiling-window edge in the full-field pass,
-        so its length may be truncated).
+(in the cone-ROI pass, 2x upsampled and tiled in 320 px windows, no
+        window held the whole outline, so its length may be truncated).
         """
         import time as _time
-        if pixel_size_um is None or not (pixel_size_um > 0):
-            raise ValueError("MEDUSA needs the pixel size (um/px) of the frame")
+        if pixel_size_um is None or not (0.03 <= pixel_size_um <= 0.30):
+            # Same bound as routes.MEDUSA_PX_RANGE_UM, repeated here so a direct
+            # caller cannot build a huge resampled canvas either.
+            raise ValueError(
+                f"MEDUSA needs a pixel size between 0.03 and 0.30 um/px, got {pixel_size_um}"
+            )
 
         self.get_model('medusa')
         model = self.loaded_models['medusa']

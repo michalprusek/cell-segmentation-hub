@@ -285,6 +285,8 @@ export default {
     pixelSizeUnset: 'nenastaveno',
     pixelSizeHint:
       'Snímky mezi 0,64 a 2,56 µm/px se převzorkují na 1,28 µm/px, při kterých byl model rozpadu sféroidů ověřen; ostatní se segmentují tak, jak byly nahrány, a snímky 2048 × 2048 při 1,28 µm/px nepotřebují nic. Platí pro nové segmentace.',
+    pixelSizeHintFilopodia:
+      'MEDUSA převzorkuje každý snímek na 0,0968 µm/px, na kterých byla natrénována. Film, jehož TIFF velikost pixelu obsahuje, ji použije u každého snímku; tato hodnota je záloha. Snímky bez velikosti pixelu se nesegmentují.',
     pixelSizeInvalid:
       'Zadejte velikost pixelu mezi {{min}} a {{max}} µm/px, nebo pole nechte prázdné.',
     pixelSizeUpdated: 'Velikost pixelu uložena; platí pro nové segmentace',

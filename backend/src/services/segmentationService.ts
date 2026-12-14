@@ -3543,9 +3543,9 @@ export class SegmentationService {
 
     // MEDUSA (`filopodia`) frames carry a `trackId` on closed polygons, but a
     // filopodium deleted or relabelled on ONE frame is an edit of that frame's
-    // detection, not of the whole track: the tracker re-derives the identities
-    // after the edit. Mirroring the delete would wipe the filopodium from every
-    // frame of the film.
+    // detection, not of the whole track. Identities are re-derived the next
+    // time the film is tracked (queue completion or resegment). Mirroring the
+    // delete would wipe the filopodium from every frame of the film.
     const container = await this.prisma.image.findUnique({
       where: { id: parentVideoId },
       select: { project: { select: { type: true } } },

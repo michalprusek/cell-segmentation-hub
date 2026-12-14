@@ -293,6 +293,8 @@ export default {
     pixelSizeUnset: 'not set',
     pixelSizeHint:
       'Frames between 0.64 and 2.56 µm/px are resampled to the 1.28 µm/px the spheroid-disintegration model was validated at; others are segmented as uploaded, and 2048 × 2048 frames at 1.28 µm/px need nothing. Applies to new segmentations.',
+    pixelSizeHintFilopodia:
+      'MEDUSA resamples every frame to 0.0968 µm/px, the scale it was trained on. A movie whose TIFF records its pixel size uses that per frame; this value is the fallback. Frames without a pixel size are not segmented.',
     pixelSizeInvalid:
       'Enter a pixel size between {{min}} and {{max}} µm/px, or leave the field empty.',
     pixelSizeUpdated: 'Pixel size saved; it applies to new segmentations',

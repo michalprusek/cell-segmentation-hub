@@ -286,6 +286,8 @@ export default {
     pixelSizeUnset: 'nicht gesetzt',
     pixelSizeHint:
       'Bilder zwischen 0,64 und 2,56 µm/px werden auf die 1,28 µm/px umgerechnet, bei denen das Sphäroid-Zerfallsmodell validiert wurde; andere werden so segmentiert, wie sie hochgeladen wurden, und 2048 × 2048-Bilder mit 1,28 µm/px brauchen nichts. Gilt für neue Segmentierungen.',
+    pixelSizeHintFilopodia:
+      'MEDUSA skaliert jedes Bild auf 0,0968 µm/px, die Auflösung des Trainings. Ein Film, dessen TIFF die Pixelgröße enthält, nutzt sie pro Bild; dieser Wert ist der Ersatz. Bilder ohne Pixelgröße werden nicht segmentiert.',
     pixelSizeInvalid:
       'Geben Sie eine Pixelgröße zwischen {{min}} und {{max}} µm/px ein oder lassen Sie das Feld leer.',
     pixelSizeUpdated:
