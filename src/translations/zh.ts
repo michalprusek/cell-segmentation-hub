@@ -297,6 +297,7 @@ export default {
       microtubules: '微管',
       microcapsule: '微胶囊',
       neurite: '神经突与胞体',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: '例如：HeLa 细胞，3 号板',
     projectDescPlaceholder: '例如：耐药性筛选，48 小时时间序列',
@@ -646,6 +647,10 @@ export default {
           description:
             '无需训练的经典神经突与胞体分割方法，适用于只有把多个通道合在一起才能看清细胞的荧光图像。分割前由您勾选通道；每个通道按自身噪声归一化，再合并成一幅灰度图像。神经突由 Meijering 脊线滤波器得到，胞体由宽度与形状检验得到。在 CPU 上运行，每幅 1024 × 1024 画面约一秒。暗淡、弥散的胞体只有部分时候能被找到——请在编辑器中检查。',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Filopodia segmentation and tracking (restricted)',
+        },
       },
     },
     detectHoles: '检测空洞',
@@ -683,6 +688,7 @@ export default {
         'nnU-Net v2 ResEnc-M（2D，4 折集成），用于在由多个通道合并的荧光图像上分割神经突和胞体：勾选通道后，每个通道按自身背景噪声归一化，再合并成一幅灰度图像。留出图像上的 Dice：神经突 0.843 / 胞体 0.879，基于来自四个孔的 15 幅人工校正图像，约 0.18 µm/px。染色较弱时只能找到部分神经突，且常常找不到胞体，因此请在编辑器中检查这类图像。',
       neurite_soma_classical:
         '不使用神经网络、没有权重的经典神经突与胞体分割（Meijering 脊线滤波器加形状规则；仅用 CPU，每幅 1024 × 1024 画面约 1.3 秒）。适用于只有把多个通道合在一起才能看清细胞的荧光图像：由您勾选通道，每个通道按自身背景噪声归一化，再合并成一幅灰度图像。暗淡、弥散的胞体只有部分时候能被找到——请在编辑器中检查。',
+      medusa: 'Filopodia segmentation and tracking (restricted)',
     },
     dataUsageTitle: '数据使用和隐私',
     dataUsageDescription: '控制您的数据如何用于机器学习和研究',
@@ -3514,6 +3520,7 @@ export default {
     cannotImpersonateAdmin: '无法以其他管理员身份登录。',
     impersonateFailed: '无法以该用户身份登录。',
     loadUsersFailed: '无法加载用户列表。',
+    moduleToggleFailed: '无法更改模块访问权限。',
     noUsersFound: '没有符合此搜索条件的用户。',
     pageOf: '第 {{page}} 页，共 {{total}} 页',
     nextPage: '下一页',

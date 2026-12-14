@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import * as AdminService from '../../services/adminService';
+import * as ModuleAccess from '../../services/moduleAccess';
+import { prisma } from '../../db';
 import { ResponseHelper, asyncHandler } from '../../utils/response';
 import { setAuthCookies } from '../../utils/authCookies';
 import { logger } from '../../utils/logger';
@@ -162,3 +164,56 @@ export const stopImpersonation = asyncHandler(
     );
   }
 );
+
+/**
+ * Grant or revoke a restricted module (e.g. `medusa`) for one account.
+ *   POST   /api/admin/users/:userId/modules/:module
+ *   DELETE /api/admin/users/:userId/modules/:module
+ * Admin only (`requireAdmin` on the router). The request itself lands in the
+ * append-only access.log via the `accessLogger` middleware; the logger line
+ * below names the actor, the target and the module.
+ */
+const setModule = (grant: boolean) =>
+  asyncHandler(async (req: Request, res: Response) => {
+    const { userId, module: moduleParam } = req.params;
+    if (!req.user) {
+      return ResponseHelper.unauthorized(res, 'User not authenticated');
+    }
+    if (!userId || !ModuleAccess.isRestrictedModule(moduleParam)) {
+      return ResponseHelper.notFound(res, 'Modul nenalezen', 'Admin');
+    }
+    const target = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true },
+    });
+    if (!target) {
+      return ResponseHelper.notFound(res, 'Uživatel nenalezen', 'Admin');
+    }
+    if (grant) {
+      await ModuleAccess.grantModule(target.id, moduleParam, req.user.id);
+    } else {
+      await ModuleAccess.revokeModule(target.id, moduleParam);
+    }
+    logger.info(
+      `Module ${grant ? 'granted' : 'revoked'}: ${moduleParam}`,
+      'Admin',
+      {
+        adminId: req.user.id,
+        adminEmail: req.user.email,
+        targetUserId: target.id,
+        targetEmail: target.email,
+        module: moduleParam,
+        ...originOf(req),
+      }
+    );
+    const modules = await ModuleAccess.listModules(target.id);
+    return ResponseHelper.success(
+      res,
+      { userId: target.id, modules },
+      grant ? 'Modul přidělen' : 'Modul odebrán'
+    );
+  });
+
+export const grantUserModule = setModule(true);
+export const revokeUserModule = setModule(false);
+

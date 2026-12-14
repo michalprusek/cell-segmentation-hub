@@ -73,7 +73,10 @@ MULTI_CHANNEL_MODELS = frozenset({"neurite_soma_classical", "neurite_soma_merged
 
 #: Models that read `pixel_size_um` on `/segment`. Everything else answers 400
 #: if it is sent one.
-PIXEL_SIZE_MODELS = frozenset({"spheroid_disintegration"})
+PIXEL_SIZE_MODELS = frozenset({"spheroid_disintegration", "medusa"})
+
+#: Models that cannot run at all without `pixel_size_um` (400 when missing).
+PIXEL_SIZE_REQUIRED_MODELS = frozenset({"medusa"})
 
 #: Channels beyond the first. A real acquisition has 2-4 channels; this only
 #: stops a request from making the service decode an unbounded list.
@@ -517,6 +520,10 @@ def _dispatch_inference(
             # branch: `_dispatch_inference` already holds it and it is not
             # reentrant.
             result = loader.predict_neurite_soma(image, threshold, detect_holes)
+        elif model == 'medusa':
+            # MEDUSA filopodia. Own threshold (0.9, part of the deployed
+            # pipeline); the pixel size is required and checked on /segment.
+            result = loader.predict_medusa(image, pixel_size_um)
         elif model == 'spheroid_disintegration':
             # Spheroid-disintegration model (UNet++/EffB5, 3-class). Uses its own
             # CLAHE preprocessing and emits foreground + core polygons directly,
@@ -620,6 +627,12 @@ async def segment_image(
                 detail=f"Model {model!r} does not read a pixel size; "
                 "pixel_size_um is accepted only by "
                 f"{sorted(PIXEL_SIZE_MODELS)}",
+            )
+
+        if model in PIXEL_SIZE_REQUIRED_MODELS and (pixel_size_um is None or pixel_size_um <= 0):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {model!r} needs pixel_size_um (um per pixel) of the image",
             )
 
         # Read image data and convert to PIL Image

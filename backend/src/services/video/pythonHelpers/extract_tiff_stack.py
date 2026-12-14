@@ -505,8 +505,26 @@ def _detect_pixel_size_um(tf) -> float | None:
                             return unit_per_pixel * 25_400.0  # → µm
                         if unit_code == 3:  # cm
                             return unit_per_pixel * 10_000.0  # → µm
-                        # ResolutionUnit == 1 ("none") — value is in
-                        # arbitrary units; safer to surface as missing.
+                        # ResolutionUnit == 1 ("none"). ImageJ writes
+                        # exactly this for any unit other than inch/cm and
+                        # puts the real unit in its description
+                        # (``unit=micron``): use it when present. Measured
+                        # 2026-12-14 on three Zeiss-exported ImageJ movies
+                        # (XResolution 15.97 / 10.33 px per micron), which
+                        # all returned None here before.
+                        ij_meta = getattr(tf, "imagej_metadata", None)
+                        ij_unit_res = (
+                            ij_meta.get("unit")
+                            if isinstance(ij_meta, dict)
+                            else None
+                        )
+                        if isinstance(ij_unit_res, str) and ij_unit_res.strip():
+                            u = ij_unit_res.strip()
+                            if u in ("\\u00B5m", "\u00b5m"):
+                                u = "µm"
+                            return _to_um(unit_per_pixel, u)
+                        # No unit anywhere: arbitrary units; safer to
+                        # surface as missing.
                         return None
     except Exception as exc:
         sys.stderr.write(f"Raw-TIFF resolution parse failed: {exc}\n")

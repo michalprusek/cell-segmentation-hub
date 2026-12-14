@@ -166,6 +166,9 @@ export const cleanupQueueSchema = z.object({
  * Project workflow type — drives metric export format and editor behavior.
  * Mirrors the `type` column on the projects table.
  */
+// `filopodia` (MEDUSA) is restricted to accounts holding the module `medusa`:
+// only they may create, share or segment it (services/moduleAccess.ts). It is
+// never listed in the error message below, so its existence is not disclosed.
 export const PROJECT_TYPES = [
   'spheroid',
   'spheroid_invasive',
@@ -174,8 +177,18 @@ export const PROJECT_TYPES = [
   'microtubules',
   'microcapsule',
   'neurite',
+  'filopodia',
 ] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
+
+/** Project types named in user-facing messages; restricted types omitted. */
+const PUBLIC_PROJECT_TYPES: readonly ProjectType[] = PROJECT_TYPES.filter(
+  t => t !== 'filopodia'
+);
+
+/** The message for an unknown project type. Also sent when a user without the
+ *  module asks for a restricted type, so both answers are indistinguishable. */
+export const INVALID_PROJECT_TYPE_MESSAGE = `Neplatný typ projektu. Povolené hodnoty: ${PUBLIC_PROJECT_TYPES.join(', ')}`;
 
 /**
  * The one project-type validator; every schema that takes a type uses it. The
@@ -188,7 +201,7 @@ const projectTypeSchema = z.enum(PROJECT_TYPES, {
     message:
       issue.code === 'invalid_type' && issue.received === 'undefined'
         ? 'Typ projektu je povinný'
-        : `Neplatný typ projektu. Povolené hodnoty: ${PROJECT_TYPES.join(', ')}`,
+        : INVALID_PROJECT_TYPE_MESSAGE,
   }),
 });
 

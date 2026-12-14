@@ -47,6 +47,7 @@ model User {
   apiKeys            ApiKey[]
   apiJobs            ApiJob[]
   displaySettings    ImageDisplaySettings[]
+  moduleAccess       UserModuleAccess[]
 
   @@map("users")
 }
@@ -715,4 +716,20 @@ model ImageDisplaySettings {
   @@id([userId, imageId])
   @@index([imageId])
   @@map("image_display_settings")
+}
+
+/// Per-user grant of a restricted module (first one: `medusa`, the
+/// `filopodia` project type). No row = the module does not exist for the
+/// user: the project type is hidden in the UI and refused by the API.
+/// Read/write only through `services/moduleAccess.ts`.
+model UserModuleAccess {
+  userId    String
+  module    String
+  grantedAt DateTime @default(now())
+  /// Admin user id or the operator script tag; free text, not a FK.
+  grantedBy String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, module])
+  @@map("user_module_access")
 }

@@ -17,7 +17,11 @@ import {
 } from '../types/validation';
 import { calculatePagination } from '../utils/response';
 import { logger } from '../utils/logger';
-import { coerceProjectType } from '../types/validation';
+import {
+  coerceProjectType,
+  INVALID_PROJECT_TYPE_MESSAGE,
+} from '../types/validation';
+import { canUseProjectType } from './moduleAccess';
 import {
   MODEL_TYPE_COMPATIBILITY,
   resolveProjectModel,
@@ -49,6 +53,15 @@ export async function createProject(
   userId: string,
   data: CreateProjectData
 ): Promise<Project> {
+  // A restricted type (MEDUSA) does not exist for an account without its
+  // module: answered exactly like an unknown type. Outside the try so the
+  // ApiError is not re-wrapped below.
+  if (!(await canUseProjectType(userId, data.type))) {
+    throw ApiError.validationError(
+      INVALID_PROJECT_TYPE_MESSAGE,
+      'VALIDATION_ERROR'
+    );
+  }
   try {
     const project = await prisma.project.create({
       data: {
@@ -439,6 +452,19 @@ export async function updateProject(
 
     if (!existingProject) {
       return null; // Project not found or user is not the owner
+    }
+
+    // Switching TO a restricted type (MEDUSA) needs the module; answered like
+    // an unknown type so the type is not disclosed.
+    if (
+      data.type !== undefined &&
+      data.type !== existingProject.type &&
+      !(await canUseProjectType(userId, data.type))
+    ) {
+      throw ApiError.validationError(
+        INVALID_PROJECT_TYPE_MESSAGE,
+        'VALIDATION_ERROR'
+      );
     }
 
     // The model must be compatible with the type the project will HAVE once

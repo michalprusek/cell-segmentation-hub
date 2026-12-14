@@ -26,7 +26,8 @@ import {
  * 3.1 rather than 3.2 (the current release): tooling support for 3.2 is not
  * yet something to rely on, and nothing here needs it.
  */
-const MODEL_IDS = Object.keys(MODEL_REGISTRY);
+// Restricted models (MEDUSA) are not part of the public API.
+const MODEL_IDS = Object.keys(MODEL_REGISTRY).filter(id => id !== 'medusa');
 
 const problem = (codes: ProblemCode[]): Record<string, unknown> => ({
   description: codes

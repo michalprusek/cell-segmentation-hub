@@ -60,9 +60,12 @@ import { resolveSegmentationSource } from './video/types';
 import { serialiseImageMetricsForStorage } from './metrics/rasterImageMetrics';
 import {
   modelReadsPixelSize,
+  modelRequiresPixelSize,
+  PIXEL_SIZE_REQUIRED_MESSAGE,
   pixelSizeFormValue,
   resolveSegmentationPixelSizeUm,
 } from './segmentationPixelSize';
+import { canUseModel, canUseProjectType } from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
 
 export interface SegmentationPoint {
@@ -114,6 +117,11 @@ export interface SegmentationPolygon {
   /** The model's own semantic class (`microcapsule`, `membrane`, `sperm`, ...).
    *  `metricsCalculator` splits membranes from capsules on it. */
   class?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }
 
 /**
@@ -1433,6 +1441,17 @@ export class SegmentationService {
         );
       }
 
+      // Restricted module (MEDUSA): the requester must hold it for both the
+      // model and the project type. The one choke point every path reaches
+      // (queue worker, batch, editor resegment); answered like a missing image
+      // so the module is not disclosed.
+      if (
+        !(await canUseModel(userId, model)) ||
+        !(await canUseProjectType(userId, projectType))
+      ) {
+        throw new Error('Image not found or no access');
+      }
+
       // Nothing is written for an attempt whose slot was taken from it: the
       // image is the newer attempt's now (`PermitRevokedError`).
       assertSlotHeld(options.slot);
@@ -1515,6 +1534,10 @@ export class SegmentationService {
           image: image.pixelSizeUm,
           project: projectRecord?.pixelSizeUm,
         });
+      }
+      // MEDUSA cannot run without a scale; never send it a frame without one.
+      if (modelRequiresPixelSize(model) && pixelSizeUm === null) {
+        throw new Error(PIXEL_SIZE_REQUIRED_MESSAGE);
       }
       const pixelSizeField = pixelSizeFormValue(model, pixelSizeUm);
       if (pixelSizeField !== null) {
@@ -3515,6 +3538,19 @@ export class SegmentationService {
     // Fresh trackIds (in new but not previous) intentionally don't
     // propagate — they're user-painted on this frame only.
     if (renames.size === 0 && deletes.size === 0) {
+      return [];
+    }
+
+    // MEDUSA (`filopodia`) frames carry a `trackId` on closed polygons, but a
+    // filopodium deleted or relabelled on ONE frame is an edit of that frame's
+    // detection, not of the whole track: the tracker re-derives the identities
+    // after the edit. Mirroring the delete would wipe the filopodium from every
+    // frame of the film.
+    const container = await this.prisma.image.findUnique({
+      where: { id: parentVideoId },
+      select: { project: { select: { type: true } } },
+    });
+    if (container?.project?.type === 'filopodia') {
       return [];
     }
 

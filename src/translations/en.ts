@@ -312,6 +312,7 @@ export default {
       microtubules: 'Microtubules',
       microcapsule: 'Microcapsules',
       neurite: 'Neurites & somas',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'e.g., HeLa cells, plate 3',
     projectDescPlaceholder: 'e.g., Drug-resistance screen, 48 h time course',
@@ -694,6 +695,10 @@ export default {
           description:
             'Classical, training-free segmentation of neurites and somas for fluorescence images where the cell only shows when several channels are taken together. You tick the channels before segmenting; each is normalised to its own noise and they are merged into one greyscale image. Neurites come from a Meijering ridge filter, somas from a width-and-shape test. Runs on the CPU in about a second per 1024 × 1024 frame. Faint, diffuse somas are found only some of the time — check them in the editor.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Filopodia segmentation and tracking (restricted)',
+        },
       },
     },
     detectHoles: 'Detect Holes',
@@ -735,6 +740,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, 4-fold ensemble) for neurite and soma segmentation on fluorescence images merged from several channels: you tick the channels, each is normalised to its own background noise and they are merged into one greyscale image. Held-out Dice 0.843 neurite / 0.879 soma, on 15 expert-corrected frames from four wells at about 0.18 µm/px. On dim staining it finds only part of the neurites and often no somas, so check those images in the editor.',
       neurite_soma_classical:
         'Classical neurite and soma segmentation with no neural network and no weights (Meijering ridge filter plus shape rules; CPU only, about 1.3 s per 1024 × 1024 frame). For fluorescence images where a cell is only visible when several channels are taken together: you tick the channels, each is normalised to its own background noise and they are merged into one greyscale image. Faint, diffuse somas are found only some of the time — check them in the editor.',
+      medusa: 'Filopodia segmentation and tracking (restricted)',
     },
     dataUsageTitle: 'Data Usage & Privacy',
     dataUsageDescription:
@@ -3755,6 +3761,7 @@ export default {
     cannotImpersonateAdmin: 'Administrator accounts cannot be impersonated.',
     impersonateFailed: 'Could not sign in as this user.',
     loadUsersFailed: 'Could not load the user list.',
+    moduleToggleFailed: 'Could not change the module access.',
     noUsersFound: 'No users match this search.',
     pageOf: 'Page {{page}} of {{total}}',
     nextPage: 'Next',

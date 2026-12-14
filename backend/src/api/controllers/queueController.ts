@@ -12,6 +12,12 @@ import {
   resolveDetectHoles,
   resolveProjectModel,
 } from '../../constants/modelRegistry';
+import { canUseModel, canUseProjectType } from '../../services/moduleAccess';
+import {
+  modelRequiresPixelSize,
+  PIXEL_SIZE_REQUIRED_MESSAGE,
+} from '../../services/segmentationPixelSize';
+import { countImagesWithoutPixelSize } from '../../services/segmentationPixelSizeLookup';
 
 // Import queue-specific types (some types for future use)
 import {
@@ -140,6 +146,22 @@ class QueueController {
       // who may segment it still must not choose what it is segmented with —
       // otherwise the column is merely advisory for everyone but its owner.
       const resolvedModel = (ctx.isOwned && model) || ctx.model;
+      // Restricted module (MEDUSA): without the grant the project/model does
+      // not exist for this user — same answer as a missing project.
+      if (
+        !(await canUseModel(userId, resolvedModel)) ||
+        !(await canUseProjectType(userId, ctx.type))
+      ) {
+        ResponseHelper.notFound(res, 'Projekt nenalezen');
+        return;
+      }
+      if (
+        modelRequiresPixelSize(resolvedModel) &&
+        (await countImagesWithoutPixelSize([imageId], image.projectId)) > 0
+      ) {
+        ResponseHelper.validationError(res, PIXEL_SIZE_REQUIRED_MESSAGE);
+        return;
+      }
       // Hole detection is honoured only on the project types whose UI offers
       // it. Normalising in the browser alone would leave the rule cosmetic —
       // a stale tab, or any other client, could still send `false` for a type
@@ -311,6 +333,25 @@ class QueueController {
       );
       const resolvedModel =
         (project.userId === userId && model) || projectModel;
+
+      // Restricted module (MEDUSA): same answer as a missing project.
+      if (
+        !(await canUseModel(userId, resolvedModel)) ||
+        !(await canUseProjectType(userId, project.type))
+      ) {
+        ResponseHelper.notFound(res, 'Projekt nenalezen nebo nemáte oprávnění');
+        return;
+      }
+      if (modelRequiresPixelSize(resolvedModel)) {
+        const missing = await countImagesWithoutPixelSize(imageIds, projectId);
+        if (missing > 0) {
+          ResponseHelper.validationError(
+            res,
+            `${PIXEL_SIZE_REQUIRED_MESSAGE} (${missing} image(s) without one)`
+          );
+          return;
+        }
+      }
 
       // Same normalisation as the single-image path; the project row is
       // already loaded here, so it costs nothing.

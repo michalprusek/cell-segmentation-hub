@@ -62,6 +62,7 @@ import {
   writeNeuriteMetrics,
 } from './export/neuriteMetricsExporter';
 import { computeNeuriteIntensity } from './export/neuriteIntensityExporter';
+import { writeFilopodiaMetrics } from './export/filopodiaMetricsExporter';
 import {
   exportMicrotubuleKymographs,
   type MTKymographOptions,
@@ -147,6 +148,15 @@ export interface ExportOptions {
      * bodies and 76 % of detected connections lose an endpoint without it.
      */
     classify?: boolean;
+  };
+  /**
+   * MEDUSA (`filopodia` projects) metrics: `filopodia_metrics/<video or
+   * image>/*.csv` from the ML `/api/v1/filopodia/metrics` route, one call per
+   * video container and per still. ON unless `enabled === false`; ignored for
+   * every other project type.
+   */
+  filopodiaMetrics?: {
+    enabled?: boolean;
   };
 }
 
@@ -793,6 +803,24 @@ export class ExportService {
               'neurite-metrics'
             );
           })
+        );
+      }
+
+      // MEDUSA metrics (filopodia projects only). Not counted in `totalSteps`
+      // (countExportSteps is pinned by its tests), so it moves no progress
+      // band; it never rejects, so it cannot fail the ZIP either.
+      if (
+        project.type === 'filopodia' &&
+        project.images?.length &&
+        options.filopodiaMetrics?.enabled !== false
+      ) {
+        exportTasks.push(
+          this.generateFilopodiaMetrics(
+            project.images,
+            exportDir,
+            options.pixelToMicrometerScale ?? project.pixelSizeUm ?? null,
+            jobId
+          )
         );
       }
 
@@ -2068,6 +2096,82 @@ export class ExportService {
           'ExportService'
         );
       }
+    }
+  }
+
+  /**
+   * MEDUSA metrics into `filopodia_metrics/`. `writeFilopodiaMetrics` never
+   * throws and writes a README into every unit it could not measure; this
+   * turns those units into `job.warnings`, the part the user sees.
+   */
+  private async generateFilopodiaMetrics(
+    images: Array<{
+      id: string;
+      name: string;
+      width: number | null;
+      height: number | null;
+      originalPath: string;
+      parentVideoId: string | null;
+      isVideoContainer: boolean;
+      frameIndex: number | null;
+      pixelSizeUm: number | null;
+      segmentation: { polygons: string } | null;
+    }>,
+    exportDir: string,
+    projectPixelSizeUm: number | null,
+    jobId: string
+  ): Promise<void> {
+    const addWarning = (text: string): void => {
+      const job = this.exportJobs.get(jobId);
+      if (job) {
+        job.warnings = [...(job.warnings ?? []), text];
+      }
+    };
+    try {
+      const outcome = await writeFilopodiaMetrics(
+        images.map(img => ({
+          id: img.id,
+          name: img.name,
+          width: img.width,
+          height: img.height,
+          originalPath: img.originalPath,
+          parentVideoId: img.parentVideoId,
+          isVideoContainer: img.isVideoContainer,
+          frameIndex: img.frameIndex,
+          pixelSizeUm: img.pixelSizeUm,
+          segmentation: img.segmentation
+            ? { polygons: img.segmentation.polygons }
+            : null,
+        })),
+        exportDir,
+        projectPixelSizeUm
+      );
+      if (outcome.noPixelSize.length) {
+        addWarning(
+          `Filopodia metrics need the pixel size; ${outcome.noPixelSize.length} video(s)/image(s) have none, so their folders in filopodia_metrics/ hold only a README. Set the pixel size and export again.`
+        );
+      }
+      if (outcome.failed.length) {
+        addWarning(
+          `Filopodia metrics could not be computed for ${outcome.failed.length} video(s)/image(s); see the README in their folders in filopodia_metrics/.`
+        );
+      }
+      logger.info('Filopodia metrics written', 'ExportService', {
+        written: outcome.written,
+        noPixelSize: outcome.noPixelSize.length,
+        failed: outcome.failed.slice(0, 10),
+      });
+    } catch (error) {
+      // writeFilopodiaMetrics catches its own failures; this guards a bug in
+      // it, which must not fail the rest of the export.
+      logger.error(
+        'Filopodia metrics failed',
+        error instanceof Error ? error : new Error(String(error)),
+        'ExportService'
+      );
+      addWarning(
+        'Filopodia metrics could not be computed for this export. Try the export again; if it keeps failing, report it.'
+      );
     }
   }
 

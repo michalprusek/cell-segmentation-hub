@@ -93,6 +93,20 @@ except ImportError as e:
     MicrocapsuleModel = None
     _microcapsule_import_error = e
 
+# Optional MEDUSA filopodia model import (EoMT on DINOv3 ViT-L, needs
+# transformers with EomtDinov3). Restricted module: only projects of type
+# `filopodia` reach it, and the backend gates who may create those.
+_medusa_import_error = None
+try:
+    from models.medusa import MedusaModel
+except Exception as e:  # ImportError, or an AttributeError from an old transformers
+    logger.warning(
+        f"Could not import MedusaModel: {e}. "
+        "MEDUSA filopodia segmentation will not be available."
+    )
+    MedusaModel = None
+    _medusa_import_error = e
+
 # Optional spheroid-disintegration model import (UNet++/EfficientNet-B5, 3-class;
 # needs segmentation-models-pytorch + timm). Backs the `spheroid_disintegration` key.
 _disintegration_import_error = None
@@ -344,6 +358,15 @@ class ModelLoader:
             'finetuned_path': 'weights/microcapsule_unet.pt',
             'config_path': None
         },
+        'medusa': {
+            # MEDUSA filopodia (two EoMT-L checkpoints + their HF config). The
+            # path is a DIRECTORY: fin24_mw_s0/, fin24_hn_s0/, eomt_config.json.
+            # MedusaModel.load_weights pins both checkpoints by sha256.
+            'class': MedusaModel,
+            'pretrained_path': 'weights/medusa',
+            'finetuned_path': 'weights/medusa',
+            'config_path': None
+        },
         'neurite_soma': {
             # Neurite/soma (nnU-Net ResEnc-M 2D, 3-class). The path is a
             # DIRECTORY, not a file — the ensemble is fold_0/1/2.pth plus the
@@ -568,6 +591,16 @@ class ModelLoader:
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
                 logger.info(f"Successfully loaded microcapsule U-Net model from: {weights_full_path}")
+                return model
+            elif model_name == 'medusa':
+                if MedusaModel is None:
+                    raise ImportError(
+                        f"MEDUSA model architecture not available: {_medusa_import_error}"
+                    )
+                model = MedusaModel()
+                model.load_weights(str(weights_full_path), self.device)
+                self.loaded_models[model_name] = model
+                logger.info(f"Successfully loaded MEDUSA filopodia model from: {weights_full_path}")
                 return model
             elif model_name == 'neurite_soma':
                 # Neurite/soma — an nnU-Net ResEnc-M 3-fold ensemble. The wrapper
@@ -1492,6 +1525,79 @@ class ModelLoader:
             self.is_processing = False
             self.current_model = None
             self.release_model('microcapsule')
+
+    def predict_medusa(self, image: Image.Image, pixel_size_um: Optional[float]) -> Dict[str, Any]:
+        """MEDUSA filopodia instance segmentation on one Lifeact EPI frame.
+
+        The deployed research pipeline, unchanged: the frame is resampled to the
+        training grid (0.09678 um/px), the full field is tiled (320 px windows,
+        stride 160), cone ROIs are found from the confident candidates, the ROIs
+        are segmented at threshold 0.9, a hard-negative model vetoes, and the
+        instances are cleaned. Its own threshold is part of the method, so the
+        user threshold is not applied (like microtubule).
+
+        The pixel size is REQUIRED: without it the resample is unknown and the
+        filopodium widths the model learned are wrong by the scale error.
+
+        Each filopodium is one closed polygon with ``class`` "filopodium" and two
+        extra fields: ``coneIndex`` (which cone ROI produced it) and ``seamCut``
+        (the outline touched an inner tiling-window edge in the full-field pass,
+        so its length may be truncated).
+        """
+        import time as _time
+        if pixel_size_um is None or not (pixel_size_um > 0):
+            raise ValueError("MEDUSA needs the pixel size (um/px) of the frame")
+
+        self.get_model('medusa')
+        model = self.loaded_models['medusa']
+        self.is_processing = True
+        self.current_model = 'medusa'
+        start_time = _time.time()
+        try:
+            native = _mt_image_array(image)
+            if native.ndim == 3:
+                native = native[..., 0]
+            out = model.predict(native, float(pixel_size_um))
+            polygons = []
+            for i, p in enumerate(out["polygons"], start=1):
+                pts = [{"x": float(x), "y": float(y)} for x, y in p["points"]]
+                if len(pts) < 3:
+                    continue
+                polygons.append({
+                    "id": f"polygon_{i}",
+                    "points": pts,
+                    "type": "external",
+                    "class": "filopodium",
+                    "confidence": float(p["score"]),
+                    "coneIndex": int(p["cone_index"]),
+                    "seamCut": bool(p["seam_cut"]),
+                    "vertices_count": len(pts),
+                })
+            processing_time = _time.time() - start_time
+            logger.info(
+                f"MEDUSA: {len(polygons)} filopodia in {len(out['cone_rois'])} cone ROIs "
+                f"({sum(p['seamCut'] for p in polygons)} seam-cut) in {processing_time:.2f}s"
+            )
+            return {
+                "model_used": "medusa",
+                "threshold_used": 0.9,
+                "image_size": {"width": image.size[0], "height": image.size[1]},
+                "polygons": polygons,
+                "cone_rois": out["cone_rois"],
+                "processing_info": {
+                    "device": str(self.device),
+                    "num_polygons": len(polygons),
+                    "num_cones": len(out["cone_rois"]),
+                    "num_full_field_candidates": int(out["n_full_field"]),
+                    "scale_to_training_grid": float(out["scale"]),
+                    "processing_time_s": processing_time,
+                    "batch_size": 1,
+                },
+            }
+        finally:
+            self.is_processing = False
+            self.current_model = None
+            self.release_model('medusa')
 
     def predict_disintegration(self, image: Image.Image, threshold: float = 0.5,
                                detect_holes: bool = True,

@@ -26,14 +26,21 @@ export type ProjectTypeKey =
   | 'sperm'
   | 'microtubules'
   | 'microcapsule'
-  | 'neurite';
+  | 'neurite'
+  | 'filopodia';
 
 /** Coarse size bucket surfaced in the model picker UI. */
 export type ModelSize = 'small' | 'medium' | 'large';
 
 /** Catalogue category used to group models in settings. */
 export type ModelCategory =
-  'spheroid' | 'sperm' | 'wound' | 'microtubule' | 'microcapsule' | 'neurite';
+  | 'spheroid'
+  | 'sperm'
+  | 'wound'
+  | 'microtubule'
+  | 'microcapsule'
+  | 'neurite'
+  | 'filopodia';
 
 export interface ModelPerformance {
   avgTimePerImage: number; // seconds
@@ -360,6 +367,26 @@ export const MODEL_REGISTRY = {
     compatibleProjectTypes: [],
     mergesChannels: true,
   },
+  // MEDUSA: restricted module. Offered only inside `filopodia` projects, which
+  // exist only for accounts holding the `medusa` grant (`user.modules`).
+  medusa: {
+    size: 'large',
+    defaultThreshold: 0.5,
+    category: 'filopodia',
+    performance: {
+      // Not measured in production yet; placeholder figures for the picker.
+      avgTimePerImage: 5,
+      throughput: 0.2,
+      p95Latency: 10,
+      batchSize: 1,
+    },
+    name: 'MEDUSA (filopodia)',
+    displayName: 'MEDUSA (filopodia)',
+    description:
+      'Filopodia segmentation and tracking for live-cell actin movies (restricted). Needs the pixel size in µm/px.',
+    i18nKey: 'medusa',
+    compatibleProjectTypes: ['filopodia'],
+  },
 } as const satisfies Record<string, ModelRegistryEntry>;
 
 /** Canonical model id union, derived from the registry keys. */
@@ -534,6 +561,7 @@ export const DEFAULT_MODEL_BY_PROJECT_TYPE = {
   microtubules: 'microtubule',
   microcapsule: 'microcapsule',
   neurite: 'neurite_soma',
+  filopodia: 'medusa',
 } as const satisfies { [K in ProjectTypeKey]: CompatibleModelFor<K> };
 
 /**

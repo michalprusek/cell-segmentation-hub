@@ -94,6 +94,11 @@ export interface Polygon {
   /** A microtubule copied here from another image: the `instanceId` of what it is
    *  a copy of. Written by the server, carried through every edit and save. */
   copyOf?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *
    *  LEGACY, read-only. Superseded by `somaIds` on 2026-09-08 when a neurite

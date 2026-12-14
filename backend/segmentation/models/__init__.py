@@ -38,6 +38,12 @@ try:
 except ImportError:
     MicrocapsuleModel = None
 
+# MEDUSA filopodia: optional (EoMT-DINOv3 in transformers).
+try:
+    from .medusa import MedusaModel
+except Exception:
+    MedusaModel = None
+
 # Neurite/soma model: optional import. Like microtubule it is an nnU-Net
 # ResEnc-M, and it REUSES that package's vendored dynamic_network_architectures
 # rather than shipping a second copy — so an ImportError here most likely means

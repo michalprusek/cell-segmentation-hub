@@ -5,6 +5,7 @@ import { logger } from '../utils/logger';
 import * as EmailService from './emailService';
 import { User, ProjectShare, Project } from '@prisma/client';
 import { ShareByEmailData, ShareByLinkData } from '../types/validation';
+import { canUseProjectType, moduleForProjectType } from './moduleAccess';
 import {
   generateShareInvitationSimpleHTML,
   generateShareInvitationSimpleText,
@@ -57,6 +58,21 @@ export async function shareProjectByEmail(
 
     if (existingAcceptedShare) {
       throw new Error('Project is already shared with this user');
+    }
+
+    // A restricted project type (MEDUSA) can only be shared with a REGISTERED
+    // account that holds the module. The sharer holds it, so naming the reason
+    // discloses nothing to them. ("Cannot share" maps to 400 in the controller.)
+    if (moduleForProjectType(project.type) !== null) {
+      const recipient = await prisma.user.findUnique({
+        where: { email: data.email },
+        select: { id: true },
+      });
+      if (!recipient || !(await canUseProjectType(recipient.id, project.type))) {
+        throw new Error(
+          'Cannot share this project: the recipient has no access to this project type'
+        );
+      }
     }
 
     // Generate unique share token
@@ -254,6 +270,14 @@ export async function acceptShareInvitation(
     // If user is not logged in, return the share info but don't accept yet
     if (!userId) {
       return { share, needsLogin: true };
+    }
+
+    // A restricted project type (MEDUSA) does not exist for an account without
+    // the module: answer as for an unknown link (the controller maps
+    // "Invalid" to 404) rather than disclose the type. Applies to email and
+    // link shares alike, and before the already-accepted shortcut below.
+    if (!(await canUseProjectType(userId, share.project.type))) {
+      throw new Error('Invalid or expired share link');
     }
 
     // Check if user already has access to this project

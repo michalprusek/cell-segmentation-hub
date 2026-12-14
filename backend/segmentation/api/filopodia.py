@@ -1,0 +1,572 @@
+"""MEDUSA filopodia: cross-frame tracking and the metrics export.
+
+Both routes are CPU work on stored polygons; neither touches the GPU.
+
+``POST /filopodia/track`` is the deployed research tracker ("gap2+dil3" of
+``code/track/assoc_screen.py`` in the filopodia repo): per frame, Hungarian
+matching on the IoU of masks DILATED by 3 px (the dilation is for the
+association only, stored polygons do not change), a match needs IoU >= 0.1,
+a track survives up to 2 missed frames, every unmatched detection starts a
+new track. Deterministic.
+
+``POST /filopodia/metrics`` turns one container's polygons and track ids into
+the CSV sheets of the export (``filopodia``, ``cones``, ``tracks``,
+``cone_dynamics``, ``metadata``). Lengths are in um from the pixel size the
+caller sends, times in s from the frame interval it sends; nothing is
+hardcoded.
+
+Definitions (they are also written into the metadata sheet):
+  * length base->tip: the longest geodesic path through the skeleton of the
+    filled polygon, resampled to 12 points and summed (``filo_geom.centerline``,
+    the definition of the earlier film analyses). The base is the end closer to
+    the centre of the filopodium's cone (union box of the cone's filopodia).
+  * tortuosity: that length / straight distance of its two ends.
+  * integrated Lifeact per um: sum of raw counts inside the polygon minus
+    background x area, divided by the length. Background is the median of the
+    raw counts in a 3-6 px ring around the polygon, other filopodia excluded.
+  * dynamics (frame interval <= 10 s only): length change over windows of at
+    least 20 s; |change| <= 0.86 um (2 x 0.43 um, the human length sigma) is
+    "stalled". Tracks starting on the first or ending on the last frame are
+    censored and flagged, not dropped.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import math
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import cv2
+import numpy as np
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from scipy import ndimage as ndi
+from scipy.optimize import linear_sum_assignment
+from skimage.morphology import skeletonize
+
+from .neurite_metrics import _safe_path
+
+router = APIRouter()
+_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="filopodia")
+
+DIL = 3
+MAX_AGE = 2
+MIN_IOU = 0.1
+K = 12
+RING_IN, RING_OUT = 3, 6
+WINDOW_S = 20.0
+DEAD_BAND_UM = 2 * 0.43
+MAX_DYNAMICS_INTERVAL_S = 10.0
+CONE_PAD = 20
+_MAX_SIDE = 20000
+
+
+# ----------------------------------------------------------------------------- geometry
+
+class _Inst:
+    """A mask stored as (bbox origin, local bool array)."""
+    __slots__ = ("x0", "y0", "x1", "y1", "mask", "area")
+
+    def __init__(self, x0: int, y0: int, mask: np.ndarray):
+        self.x0, self.y0 = int(x0), int(y0)
+        self.mask = mask
+        self.y1 = self.y0 + mask.shape[0]
+        self.x1 = self.x0 + mask.shape[1]
+        self.area = int(mask.sum())
+
+
+def _raster(points, w: int, h: int, pad: int = 0) -> Optional[_Inst]:
+    """Fill a polygon ((x, y) pixel coords) into a local mask, padded by `pad` inside the image."""
+    p = np.asarray(points, np.float64)
+    if p.ndim != 2 or p.shape[0] < 3 or not np.isfinite(p).all():
+        return None
+    x0 = max(int(math.floor(p[:, 0].min())) - pad, 0)
+    y0 = max(int(math.floor(p[:, 1].min())) - pad, 0)
+    x1 = min(int(math.ceil(p[:, 0].max())) + pad + 1, w)
+    y1 = min(int(math.ceil(p[:, 1].max())) + pad + 1, h)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    q = np.round(p - [x0, y0]).astype(np.int32)
+    cv2.fillPoly(m, [q], 1)
+    if not m.any():
+        return None
+    return _Inst(x0, y0, m.astype(bool))
+
+
+def _dilated(inst: _Inst, w: int, h: int, it: int) -> _Inst:
+    """Dilate as a full-frame binary_dilation would (clipped at the image border only)."""
+    x0, y0 = max(inst.x0 - it, 0), max(inst.y0 - it, 0)
+    x1, y1 = min(inst.x1 + it, w), min(inst.y1 + it, h)
+    big = np.zeros((y1 - y0, x1 - x0), bool)
+    big[inst.y0 - y0:inst.y1 - y0, inst.x0 - x0:inst.x1 - x0] = inst.mask
+    return _Inst(x0, y0, ndi.binary_dilation(big, iterations=it))
+
+
+def _iou(a: _Inst, b: _Inst) -> float:
+    x0, y0 = max(a.x0, b.x0), max(a.y0, b.y0)
+    x1, y1 = min(a.x1, b.x1), min(a.y1, b.y1)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    ia = a.mask[y0 - a.y0:y1 - a.y0, x0 - a.x0:x1 - a.x0]
+    ib = b.mask[y0 - b.y0:y1 - b.y0, x0 - b.x0:x1 - b.x0]
+    inter = int(np.logical_and(ia, ib).sum())
+    u = a.area + b.area - inter
+    return inter / u if u else 0.0
+
+
+def _iou_matrix(A, B) -> np.ndarray:
+    M = np.zeros((len(A), len(B)), np.float64)
+    for i, a in enumerate(A):
+        for j, b in enumerate(B):
+            M[i, j] = _iou(a, b)
+    return M
+
+
+def _longest_path(sk: np.ndarray) -> np.ndarray:
+    """Pixels of the longest geodesic path through a skeleton (two BFS sweeps, 8-neighbourhood)."""
+    pts = np.argwhere(sk)
+    if len(pts) == 0:
+        return pts
+    idx = {tuple(p): i for i, p in enumerate(pts)}
+    nb: List[List[int]] = [[] for _ in pts]
+    for i, (y, x) in enumerate(pts):
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy or dx:
+                    j = idx.get((y + dy, x + dx))
+                    if j is not None:
+                        nb[i].append(j)
+
+    def bfs(s):
+        dist = np.full(len(pts), -1)
+        prev = np.full(len(pts), -1)
+        dist[s] = 0
+        q = [s]
+        for u in q:
+            for v in nb[u]:
+                if dist[v] < 0:
+                    dist[v] = dist[u] + 1
+                    prev[v] = u
+                    q.append(v)
+        return dist, prev
+
+    d0, _ = bfs(0)
+    a = int(np.argmax(d0))
+    d1, prev = bfs(a)
+    b = int(np.argmax(d1))
+    path = [b]
+    while path[-1] != a:
+        path.append(int(prev[path[-1]]))
+    return pts[path]
+
+
+def _centerline(inst: _Inst) -> np.ndarray:
+    """(K, 2) points (y, x) in image pixels along the longest skeleton path."""
+    sub = np.pad(inst.mask, 2)
+    path = _longest_path(skeletonize(sub)).astype(np.float64)
+    if len(path) < 2:
+        ys, xs = np.nonzero(sub)
+        c = np.array([ys.mean(), xs.mean()])
+        path = np.stack([c, c])
+    seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    t = np.linspace(0, seg[-1], K)
+    p = np.stack([np.interp(t, seg, path[:, 0]), np.interp(t, seg, path[:, 1])], 1)
+    return p + np.array([inst.y0 - 2, inst.x0 - 2], np.float64)
+
+
+# ----------------------------------------------------------------------------- tracking
+
+class _Track:
+    __slots__ = ("id", "last_frame", "last")
+
+    def __init__(self, tid: int, frame: int, inst: _Inst):
+        self.id, self.last_frame, self.last = tid, frame, inst
+
+
+def track_frames(frames: Dict[int, List[_Inst]], max_age: int = MAX_AGE, min_iou: float = MIN_IOU) -> Dict[tuple, int]:
+    """{frame: [dilated Inst]} -> {(frame, i): track id}. Same loop as assoc_screen.track without the rescue pass."""
+    active: List[_Track] = []
+    nid = 0
+    assign: Dict[tuple, int] = {}
+    for f in sorted(frames):
+        H = frames[f]
+        alive = [t for t in active if f - t.last_frame - 1 <= max_age]
+        done = set()
+        if alive and H:
+            M = _iou_matrix([t.last for t in alive], H)
+            for a, b in zip(*linear_sum_assignment(-M)):
+                if M[a, b] >= min_iou:
+                    alive[a].last_frame, alive[a].last = f, H[b]
+                    assign[(f, int(b))] = alive[a].id
+                    done.add(int(b))
+        for i, x in enumerate(H):
+            if i not in done:
+                active.append(_Track(nid, f, x))
+                assign[(f, i)] = nid
+                nid += 1
+    return assign
+
+
+class TrackPolygon(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(..., min_length=1)
+    points: List[List[float]]
+
+
+class TrackFrame(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    frame_index: int = Field(..., ge=0)
+    polygons: List[TrackPolygon]
+
+
+class TrackRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    width: int = Field(..., ge=1, le=_MAX_SIDE)
+    height: int = Field(..., ge=1, le=_MAX_SIDE)
+    frames: List[TrackFrame]
+
+
+def _track(req: TrackRequest) -> Dict[str, Any]:
+    w, h = req.width, req.height
+    insts: Dict[int, List[_Inst]] = {}
+    ids: Dict[int, List[str]] = {}
+    for fr in req.frames:
+        lst, names = [], []
+        for p in fr.polygons:
+            inst = _raster(p.points, w, h)
+            if inst is None:
+                continue
+            lst.append(_dilated(inst, w, h, DIL))
+            names.append(p.id)
+        insts[fr.frame_index] = lst
+        ids[fr.frame_index] = names
+    assign = track_frames(insts)
+    out = []
+    for f in sorted(insts):
+        out.append({
+            "frame_index": f,
+            "track_ids": {ids[f][i]: f"filo_{assign[(f, i)] + 1}" for i in range(len(ids[f]))},
+        })
+    return {"frames": out, "n_tracks": len(set(assign.values())),
+            "params": {"dilation_px": DIL, "max_age": MAX_AGE, "min_iou": MIN_IOU}}
+
+
+@router.post("/filopodia/track")
+async def filopodia_track(req: TrackRequest):
+    import asyncio
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_EXECUTOR, _track, req)
+
+
+# ----------------------------------------------------------------------------- metrics
+
+class MetricsPolygon(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(..., min_length=1)
+    points: List[List[float]]
+    track_id: Optional[str] = None
+    cone_index: Optional[int] = None
+    seam_cut: Optional[bool] = None
+    score: Optional[float] = None
+
+
+class MetricsFrame(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    frame_index: int = Field(..., ge=0)
+    path: Optional[str] = None
+    polygons: List[MetricsPolygon]
+
+
+class MetricsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    name: str = Field(..., min_length=1, max_length=512)
+    pixel_size_um: float = Field(..., gt=0, lt=100)
+    frame_interval_s: Optional[float] = Field(None, gt=0)
+    width: int = Field(..., ge=1, le=_MAX_SIDE)
+    height: int = Field(..., ge=1, le=_MAX_SIDE)
+    frames: List[MetricsFrame]
+    #: Free-form provenance rows for the metadata sheet (model id, sha256, commit ...).
+    metadata: Optional[Dict[str, Any]] = None
+
+
+def _read_raw(path: Optional[str], w: int, h: int) -> Optional[np.ndarray]:
+    if not path:
+        return None
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    p = _safe_path(Path(path), "frame path")
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Frame file not found")
+    a = np.asarray(Image.open(p))
+    if a.ndim == 3:
+        a = a[..., 0]
+    if a.shape != (h, w):
+        raise HTTPException(status_code=400, detail=f"Frame is {a.shape[1]}x{a.shape[0]}, expected {w}x{h}")
+    return a.astype(np.float64)
+
+
+def _box_iou(a, b) -> float:
+    x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    i = (x1 - x0) * (y1 - y0)
+    return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+
+
+def _link_cones(per_frame: Dict[int, Dict[int, tuple]]) -> Dict[tuple, int]:
+    """{frame: {cone_index: box}} -> {(frame, cone_index): cone id}; Hungarian on box IoU, gap 2."""
+    active: List[list] = []  # [id, last_frame, box]
+    nid, out = 0, {}
+    for f in sorted(per_frame):
+        keys = sorted(per_frame[f])
+        boxes = [per_frame[f][k] for k in keys]
+        alive = [t for t in active if f - t[1] - 1 <= MAX_AGE]
+        done = set()
+        if alive and boxes:
+            M = np.array([[_box_iou(t[2], b) for b in boxes] for t in alive])
+            for a, b in zip(*linear_sum_assignment(-M)):
+                if M[a, b] >= MIN_IOU:
+                    alive[a][1], alive[a][2] = f, boxes[b]
+                    out[(f, keys[b])] = alive[a][0]
+                    done.add(int(b))
+        for j, k in enumerate(keys):
+            if j not in done:
+                active.append([nid, f, boxes[j]])
+                out[(f, k)] = nid
+                nid += 1
+    return out
+
+
+def _q(v, k):
+    return float(np.percentile(v, k)) if len(v) else float("nan")
+
+
+def _fmt(v):
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, float):
+        return "" if not math.isfinite(v) else f"{v:.4g}"
+    return "" if v is None else v
+
+
+def _csv(rows: List[Dict[str, Any]], cols: List[str]) -> str:
+    buf = io.StringIO()
+    wr = csv.writer(buf)
+    wr.writerow(cols)
+    for r in rows:
+        wr.writerow([_fmt(r.get(c)) for c in cols])
+    return buf.getvalue()
+
+
+def _metrics(req: MetricsRequest) -> Dict[str, Any]:
+    w, h, px = req.width, req.height, req.pixel_size_um
+    dt = req.frame_interval_s
+    frames = sorted(req.frames, key=lambda f: f.frame_index)
+    first_f = frames[0].frame_index if frames else 0
+    last_f = frames[-1].frame_index if frames else 0
+
+    # 1. rasterise, cone boxes per frame (union of the cone's filopodia), cone identity across frames
+    per = []
+    cone_boxes: Dict[int, Dict[int, tuple]] = {}
+    for fr in frames:
+        items = []
+        for p in fr.polygons:
+            inst = _raster(p.points, w, h)
+            if inst is not None:
+                items.append((p, inst))
+        boxes: Dict[int, list] = {}
+        for p, inst in items:
+            if p.cone_index is None:
+                continue
+            b = boxes.setdefault(p.cone_index, [inst.x0, inst.y0, inst.x1, inst.y1])
+            b[0], b[1] = min(b[0], inst.x0), min(b[1], inst.y0)
+            b[2], b[3] = max(b[2], inst.x1), max(b[3], inst.y1)
+        # hand-drawn filopodia without a cone go to the nearest cone box, else one cone of their own
+        for p, inst in items:
+            if p.cone_index is None:
+                cx, cy = (inst.x0 + inst.x1) / 2, (inst.y0 + inst.y1) / 2
+                if boxes:
+                    k = min(boxes, key=lambda k: (cx - (boxes[k][0] + boxes[k][2]) / 2) ** 2 + (cy - (boxes[k][1] + boxes[k][3]) / 2) ** 2)
+                else:
+                    k = -1
+                    boxes[k] = [inst.x0, inst.y0, inst.x1, inst.y1]
+                p.cone_index = k
+        cone_boxes[fr.frame_index] = {k: (b[0] - CONE_PAD, b[1] - CONE_PAD, b[2] + CONE_PAD, b[3] + CONE_PAD) for k, b in boxes.items()}
+        per.append((fr, items))
+    cone_id = _link_cones(cone_boxes)
+
+    # 2. per filopodium x frame
+    rows = []
+    for fr, items in per:
+        raw = _read_raw(fr.path, w, h)
+        union = None
+        if raw is not None:
+            union = np.zeros((h, w), bool)
+            for _, inst in items:
+                union[inst.y0:inst.y1, inst.x0:inst.x1] |= inst.mask
+        for p, inst in items:
+            cl = _centerline(inst)
+            seglen = np.linalg.norm(np.diff(cl, axis=0), axis=1).sum()
+            length = float(seglen * px)
+            chord = float(np.linalg.norm(cl[-1] - cl[0]) * px)
+            box = cone_boxes[fr.frame_index][p.cone_index]
+            cy, cx = (box[1] + box[3]) / 2, (box[0] + box[2]) / 2
+            d0 = (cl[0, 0] - cy) ** 2 + (cl[0, 1] - cx) ** 2
+            d1 = (cl[-1, 0] - cy) ** 2 + (cl[-1, 1] - cx) ** 2
+            base, tip = (cl[0], cl[-1]) if d0 <= d1 else (cl[-1], cl[0])
+            integ = float("nan")
+            if raw is not None and length > 0:
+                ring = _dilated(inst, w, h, RING_OUT)
+                inner = _dilated(inst, w, h, RING_IN)
+                rm = ring.mask.copy()
+                rm[inner.y0 - ring.y0:inner.y1 - ring.y0, inner.x0 - ring.x0:inner.x1 - ring.x0] &= ~inner.mask
+                rm &= ~union[ring.y0:ring.y1, ring.x0:ring.x1]
+                vals = raw[ring.y0:ring.y1, ring.x0:ring.x1][rm]
+                if vals.size:
+                    bg = float(np.median(vals))
+                    s = float(raw[inst.y0:inst.y1, inst.x0:inst.x1][inst.mask].sum())
+                    integ = (s - bg * inst.area) / length
+            rows.append(dict(
+                file=req.name, frame=fr.frame_index,
+                time_s=(fr.frame_index * dt) if dt else None,
+                cone_id=cone_id[(fr.frame_index, p.cone_index)] + 1,
+                track_id=p.track_id, polygon_id=p.id,
+                length_um=length,
+                tortuosity=(length / chord) if chord > 0 else float("nan"),
+                lifeact_integrated_per_um=integ,
+                area_um2=inst.area * px * px,
+                seam_cut=bool(p.seam_cut) if p.seam_cut is not None else None,
+                score=p.score,
+                base_x=float(base[1]), base_y=float(base[0]), tip_x=float(tip[1]), tip_y=float(tip[0]),
+            ))
+
+    # 3. cones x frame
+    cone_rows = []
+    by_cf: Dict[tuple, list] = {}
+    for r in rows:
+        by_cf.setdefault((r["cone_id"], r["frame"]), []).append(r)
+    for (c, f), rs in sorted(by_cf.items()):
+        L = [r["length_um"] for r in rs]
+        Ln = [r["length_um"] for r in rs if not r["seam_cut"]]
+        cone_rows.append(dict(
+            file=req.name, cone_id=c, frame=f, time_s=(f * dt) if dt else None,
+            n_filopodia=len(L), total_length_um=float(sum(L)),
+            median_length_um=_q(L, 50), q1_length_um=_q(L, 25), q3_length_um=_q(L, 75),
+            n_filopodia_no_seam=len(Ln), total_length_no_seam_um=float(sum(Ln)),
+            median_length_no_seam_um=_q(Ln, 50), q1_length_no_seam_um=_q(Ln, 25), q3_length_no_seam_um=_q(Ln, 75),
+        ))
+
+    files = {
+        "filopodia.csv": _csv(rows, ["file", "frame", "time_s", "cone_id", "track_id", "polygon_id", "length_um",
+                                     "tortuosity", "lifeact_integrated_per_um", "area_um2", "seam_cut", "score",
+                                     "base_x", "base_y", "tip_x", "tip_y"]),
+        "cones.csv": _csv(cone_rows, ["file", "cone_id", "frame", "time_s", "n_filopodia", "total_length_um",
+                                      "median_length_um", "q1_length_um", "q3_length_um", "n_filopodia_no_seam",
+                                      "total_length_no_seam_um", "median_length_no_seam_um", "q1_length_no_seam_um",
+                                      "q3_length_no_seam_um"]),
+    }
+
+    # 4. tracks and cone dynamics (films at <= 10 s interval only)
+    dynamics = bool(dt) and len(frames) > 1 and dt <= MAX_DYNAMICS_INTERVAL_S
+    n_tracks = 0
+    if dynamics:
+        steps = int(math.ceil(WINDOW_S / dt - 1e-9))
+        by_t: Dict[str, list] = {}
+        for r in rows:
+            if r["track_id"]:
+                by_t.setdefault(r["track_id"], []).append(r)
+        track_rows = []
+        for tid, rs in by_t.items():
+            rs.sort(key=lambda r: r["frame"])
+            fs = [r["frame"] for r in rs]
+            L = {r["frame"]: r["length_um"] for r in rs}
+            cones = [r["cone_id"] for r in rs]
+            ext, ret, n_ext, n_ret, n_st = [], [], 0, 0, 0
+            for i, f0 in enumerate(fs):
+                f1 = next((f for f in fs[i + 1:] if steps <= f - f0 <= steps + MAX_AGE), None)
+                if f1 is None:
+                    continue
+                d = L[f1] - L[f0]
+                v = d / ((f1 - f0) * dt) * 60.0
+                if d > DEAD_BAND_UM:
+                    ext.append(v); n_ext += 1
+                elif d < -DEAD_BAND_UM:
+                    ret.append(-v); n_ret += 1
+                else:
+                    n_st += 1
+            nw = n_ext + n_ret + n_st
+            track_rows.append(dict(
+                file=req.name, track_id=tid, cone_id=max(set(cones), key=cones.count),
+                first_frame=fs[0], last_frame=fs[-1], n_frames=len(fs),
+                lifetime_s=(fs[-1] - fs[0] + 1) * dt,
+                censored_left=fs[0] == first_f, censored_right=fs[-1] == last_f,
+                max_length_um=max(L.values()),
+                extension_velocity_um_per_min=float(np.mean(ext)) if ext else float("nan"),
+                retraction_velocity_um_per_min=float(np.mean(ret)) if ret else float("nan"),
+                n_windows=nw,
+                frac_extending=n_ext / nw if nw else float("nan"),
+                frac_retracting=n_ret / nw if nw else float("nan"),
+                frac_stalled=n_st / nw if nw else float("nan"),
+            ))
+        n_tracks = len(track_rows)
+        track_rows.sort(key=lambda r: (r["cone_id"], r["first_frame"], str(r["track_id"])))
+        files["tracks.csv"] = _csv(track_rows, ["file", "track_id", "cone_id", "first_frame", "last_frame", "n_frames",
+                                                "lifetime_s", "censored_left", "censored_right", "max_length_um",
+                                                "extension_velocity_um_per_min", "retraction_velocity_um_per_min",
+                                                "n_windows", "frac_extending", "frac_retracting", "frac_stalled"])
+        dur_min = (last_f - first_f) * dt / 60.0
+        dyn_rows = []
+        for c in sorted({r["cone_id"] for r in track_rows}):
+            ts = [r for r in track_rows if r["cone_id"] == c]
+            births = sum(1 for r in ts if not r["censored_left"])
+            deaths = sum(1 for r in ts if not r["censored_right"])
+            dyn_rows.append(dict(file=req.name, cone_id=c, n_tracks=len(ts), births=births, deaths=deaths,
+                                 observed_min=dur_min,
+                                 births_per_min=births / dur_min if dur_min > 0 else float("nan"),
+                                 deaths_per_min=deaths / dur_min if dur_min > 0 else float("nan")))
+        files["cone_dynamics.csv"] = _csv(dyn_rows, ["file", "cone_id", "n_tracks", "births", "deaths", "observed_min",
+                                                     "births_per_min", "deaths_per_min"])
+
+    meta = [
+        ("file", req.name),
+        ("pixel_size_um", f"{px:.6g}"),
+        ("frame_interval_s", f"{dt:.6g}" if dt else "unknown"),
+        ("frames", str(len(frames))),
+        ("filopodia_rows", str(len(rows))),
+        ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
+    ]
+    for k, v in (req.metadata or {}).items():
+        meta.append((str(k), str(v)))
+    meta += [
+        ("def_length", "longest skeleton path of the filled polygon, resampled to 12 points, um; base = end closer to the cone centre"),
+        ("def_tortuosity", "length / straight distance between the two ends"),
+        ("def_lifeact_integrated_per_um", f"(sum of raw counts in polygon - background x area) / length; background = median raw counts in a {RING_IN}-{RING_OUT} px ring, other filopodia excluded"),
+        ("def_cone_id", f"filopodia of one model cone ROI, box linked across frames by IoU (pad {CONE_PAD} px, gap {MAX_AGE})"),
+        ("def_seam_cut", "outline touched an inner 320 px tiling-window edge in the full-field pass; its length may be truncated. cones.csv gives every statistic with and without these"),
+        ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (deployed research tracker gap2+dil3)"),
+        ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
+        ("def_lifetime", "(last - first frame + 1) x interval; tracks on the first/last frame are censored (flagged, kept); no Kaplan-Meier"),
+        ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),
+        ("not_yet_shaft_ratio", "filopodium/shaft actin ratio needs the shaft segmentation; not in this version"),
+        ("not_yet_branching", "branching is not modelled; overlapping filopodia are separate instances"),
+        ("limit_curvature", "recall falls as tortuosity rises (0.875 down to 0.363 in the research evaluation with dish-disjoint fold models)"),
+        ("limit_short", "filopodia under 2 um are under-detected"),
+        ("limit_tracking", "broken tracks inflate births and deaths and shorten lifetimes"),
+        ("limit_roi", "a filopodium of a moving cone can be cut by the cone ROI crop"),
+    ]
+    buf = io.StringIO()
+    wr = csv.writer(buf)
+    wr.writerow(["key", "value"])
+    wr.writerows(meta)
+    files["metadata.csv"] = buf.getvalue()
+    return {"files": files, "n_rows": len(rows), "n_tracks": n_tracks}
+
+
+@router.post("/filopodia/metrics")
+async def filopodia_metrics(req: MetricsRequest):
+    import asyncio
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_EXECUTOR, _metrics, req)

@@ -32,7 +32,8 @@ export type ProjectTypeKey =
   | 'sperm'
   | 'microtubules'
   | 'microcapsule'
-  | 'neurite';
+  | 'neurite'
+  | 'filopodia';
 
 interface BackendModelSpec {
   /** Project types whose picker offers (and whose worker accepts) this model. */
@@ -74,6 +75,11 @@ export const MODEL_REGISTRY = {
     compatibleProjectTypes: [],
     mergesChannels: true,
   },
+  // MEDUSA: filopodia on live-cell actin movies. Restricted module — only
+  // accounts holding `medusa` (services/moduleAccess.ts) may segment with it;
+  // the public API does not offer it. Needs `pixel_size_um`
+  // (services/segmentationPixelSize.ts).
+  medusa: { compatibleProjectTypes: ['filopodia'] },
 } as const satisfies Record<string, BackendModelSpec>;
 
 /** All known model identifiers — derived, so a typo or a removed model is a
@@ -156,6 +162,7 @@ export const DEFAULT_MODEL_BY_PROJECT_TYPE = {
   microtubules: 'microtubule',
   microcapsule: 'microcapsule',
   neurite: 'neurite_soma',
+  filopodia: 'medusa',
 } as const satisfies { [K in ProjectTypeKey]: CompatibleModelFor<K> };
 
 /**

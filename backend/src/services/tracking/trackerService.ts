@@ -14,6 +14,12 @@
  *
  * Tracking is best-effort — failures are logged but do not surface as
  * user-visible errors; kymograph then falls back to the static-line path.
+ *
+ * MEDUSA (`filopodia` projects) shares the trigger, the in-flight slot, the
+ * re-run logic and the compare-and-set write-back, and differs only in the ML
+ * call: its closed filopodium polygons (filopodiaPolygons.ts) go to
+ * `/api/v1/filopodia/track`, which answers per frame. The branch is on the
+ * container's project type, read with the frames.
  */
 
 import { previewService } from '../previews/previewService';
@@ -23,6 +29,11 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { runTemporalVote } from './temporalVote';
 import { isWriteConflict, nextVersion } from '../segmentationVersion';
+import {
+  FILOPODIA_PROJECT_TYPE,
+  selectFilopodia,
+  type StoredFilopodiaPolygon,
+} from './filopodiaPolygons';
 
 interface PolygonRecord {
   id: string;
@@ -408,6 +419,153 @@ export function trackerTimeoutMs(
 }
 
 
+interface FilopodiaTrackFrameRow {
+  frameIndex: number | null;
+  width?: number | null;
+  height?: number | null;
+  segmentation: {
+    id: string;
+    polygons: string;
+    imageWidth?: number | null;
+    imageHeight?: number | null;
+  } | null;
+}
+
+type FilopodiaAssignments =
+  | { kind: 'ok'; assignments: Record<string, string> }
+  | { kind: 'empty' }
+  | { kind: 'failed' };
+
+/** The MEDUSA half of a pass: the ML call only. Returns the assignments keyed
+ *  `${frameIndex}::${polygonId}` — the key the shared write-back rebuilds — so
+ *  everything after the call is the microtubule code path unchanged. Polygon
+ *  ids restart per frame (`polygon_1..n`), which is why the ML answers per
+ *  frame and why the key is frame-scoped. Points travel as [x, y]: unlike
+ *  `/track`, this route takes image coordinates as stored. */
+async function filopodiaAssignments(
+  containerId: string,
+  frames: ReadonlyArray<FilopodiaTrackFrameRow>
+): Promise<FilopodiaAssignments> {
+  const requestFrames: Array<{
+    frame_index: number;
+    polygons: Array<{ id: string; points: Array<[number, number]> }>;
+  }> = [];
+  let width = 0;
+  let height = 0;
+  for (const f of frames) {
+    if (f.frameIndex == null || !f.segmentation) {
+      continue;
+    }
+    if (!width && f.width && f.height) {
+      width = f.width;
+      height = f.height;
+    } else if (
+      !width &&
+      f.segmentation.imageWidth &&
+      f.segmentation.imageHeight
+    ) {
+      width = f.segmentation.imageWidth;
+      height = f.segmentation.imageHeight;
+    }
+    let polygons: StoredFilopodiaPolygon[];
+    try {
+      const parsed: unknown = JSON.parse(f.segmentation.polygons);
+      polygons = Array.isArray(parsed)
+        ? (parsed as StoredFilopodiaPolygon[])
+        : [];
+    } catch (err) {
+      // Same stance as asTrackerPolylines: corruption, logged loudly; the
+      // frame is left out of the request and so gets no trackIds written.
+      logger.error(
+        `Polygons JSON malformed for segmentation ${f.segmentation.id}; filopodia tracker will skip this frame`,
+        err as Error,
+        'TrackerService',
+        { containerId, frameIndex: f.frameIndex }
+      );
+      continue;
+    }
+    requestFrames.push({
+      frame_index: f.frameIndex,
+      polygons: selectFilopodia(polygons).map(s => ({
+        id: s.id,
+        points: s.points,
+      })),
+    });
+  }
+
+  if (requestFrames.every(fr => fr.polygons.length === 0)) {
+    logger.info(
+      `Tracker: no filopodia to track in container ${containerId}`,
+      'TrackerService'
+    );
+    return { kind: 'empty' };
+  }
+  if (!width || !height) {
+    logger.error(
+      `Tracker: frame dimensions unknown for filopodia container ${containerId}; not tracking`,
+      undefined,
+      'TrackerService',
+      { containerId }
+    );
+    return { kind: 'failed' };
+  }
+
+  // Cheap CPU work on the ML side: no inference slot, plain axios, the same
+  // polygon-scaled timeout as `/track`.
+  const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/filopodia/track`;
+  const timeoutMs = trackerTimeoutMs(
+    requestFrames.map(fr => ({ polylines: fr.polygons }))
+  );
+  try {
+    const res = await axios.post(
+      mlUrl,
+      { width, height, frames: requestFrames },
+      { timeout: timeoutMs }
+    );
+    const payload = res.data?.data ?? res.data ?? {};
+    const answered: unknown = payload.frames;
+    if (!Array.isArray(answered)) {
+      throw new Error('filopodia/track: response.frames was not an array');
+    }
+    const assignments: Record<string, string> = {};
+    for (const fr of answered) {
+      const frameIndex = (fr as { frame_index?: unknown } | null)
+        ?.frame_index;
+      const trackIds = (fr as { track_ids?: unknown } | null)?.track_ids;
+      if (
+        typeof frameIndex !== 'number' ||
+        trackIds == null ||
+        typeof trackIds !== 'object'
+      ) {
+        continue;
+      }
+      for (const [polygonId, tid] of Object.entries(
+        trackIds as Record<string, unknown>
+      )) {
+        if (typeof tid === 'string' && tid.length > 0) {
+          assignments[`${frameIndex}::${polygonId}`] = tid;
+        } else if (typeof tid === 'number' && Number.isFinite(tid)) {
+          assignments[`${frameIndex}::${polygonId}`] = String(tid);
+        }
+      }
+    }
+    return { kind: 'ok', assignments };
+  } catch (err) {
+    logger.error(
+      `Filopodia tracker ML call failed: ${(err as Error).message}`,
+      err as Error,
+      'TrackerService',
+      {
+        containerId,
+        frames: requestFrames.length,
+        polygons: requestFrames.reduce((n, fr) => n + fr.polygons.length, 0),
+        timeoutMs,
+      }
+    );
+    return { kind: 'failed' };
+  }
+}
+
 async function _runTrackingForContainerInner(
   containerId: string
 ): Promise<{ skippedFrames: number; failed?: boolean }> {
@@ -418,64 +576,88 @@ async function _runTrackingForContainerInner(
     select: {
       id: true,
       frameIndex: true,
+      // Read by the MEDUSA branch only (the route needs the frame size, and
+      // the project type picks the branch); the microtubule path ignores them.
+      width: true,
+      height: true,
+      project: { select: { type: true } },
       segmentation: {
-        select: { id: true, imageId: true, polygons: true, updatedAt: true },
+        select: {
+          id: true,
+          imageId: true,
+          polygons: true,
+          updatedAt: true,
+          // MEDUSA fallback when the frame row has no size.
+          imageWidth: true,
+          imageHeight: true,
+        },
       },
     },
   });
 
-  const trackPayload = {
-    frames: frames
-      .filter(f => f.segmentation != null && f.frameIndex != null)
-      .map(f =>
-        asTrackerPolylines(
-          f.frameIndex as number,
-          f.segmentation as SegmentationRecord
-        )
-      ),
-    // Max accepted filament-match cost for the two-step LAP tracker. The ML
-    // side's filament-aware cost is a weighted sum of four [0,1] terms
-    // (curve distance + endpoint + orientation + length), so 0.6 accepts
-    // moderately-confident links. The remaining tracker params (motion_model,
-    // max_gap=3, gap_penalty, term weights, image_hw fallback) use the ML
-    // defaults.
-    cost_threshold: 0.6,
-  };
-
-  if (trackPayload.frames.every(f => f.polylines.length === 0)) {
-    logger.info(
-      `Tracker: no polylines to track in container ${containerId}`,
-      'TrackerService'
-    );
-    return { skippedFrames: 0 };
-  }
-
-  const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/track`;
   let assignments: Record<string, string> = {};
-  const timeoutMs = trackerTimeoutMs(trackPayload.frames);
-  try {
-    const res = await axios.post(mlUrl, trackPayload, { timeout: timeoutMs });
-    const payload = res.data?.data ?? res.data ?? {};
-    assignments = payload.assignments ?? {};
-  } catch (err) {
-    const polylines = trackPayload.frames.reduce(
-      (n, f) => n + f.polylines.length,
-      0
-    );
-    logger.error(
-      `Tracker ML call failed: ${(err as Error).message}`,
-      err as Error,
-      'TrackerService',
-      {
-        containerId,
-        frames: trackPayload.frames.length,
-        polylines,
-        timeoutMs,
-      }
-    );
-    // Not "nothing skipped": nothing was written. The caller must not take
-    // this for convergence when it was a recovery pass.
-    return { skippedFrames: 0, failed: true };
+  if (frames[0]?.project?.type === FILOPODIA_PROJECT_TYPE) {
+    const got = await filopodiaAssignments(containerId, frames);
+    if (got.kind === 'empty') {
+      return { skippedFrames: 0 };
+    }
+    if (got.kind === 'failed') {
+      return { skippedFrames: 0, failed: true };
+    }
+    assignments = got.assignments;
+  } else {
+    const trackPayload = {
+      frames: frames
+        .filter(f => f.segmentation != null && f.frameIndex != null)
+        .map(f =>
+          asTrackerPolylines(
+            f.frameIndex as number,
+            f.segmentation as SegmentationRecord
+          )
+        ),
+      // Max accepted filament-match cost for the two-step LAP tracker. The ML
+      // side's filament-aware cost is a weighted sum of four [0,1] terms
+      // (curve distance + endpoint + orientation + length), so 0.6 accepts
+      // moderately-confident links. The remaining tracker params (motion_model,
+      // max_gap=3, gap_penalty, term weights, image_hw fallback) use the ML
+      // defaults.
+      cost_threshold: 0.6,
+    };
+
+    if (trackPayload.frames.every(f => f.polylines.length === 0)) {
+      logger.info(
+        `Tracker: no polylines to track in container ${containerId}`,
+        'TrackerService'
+      );
+      return { skippedFrames: 0 };
+    }
+
+    const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/track`;
+    const timeoutMs = trackerTimeoutMs(trackPayload.frames);
+    try {
+      const res = await axios.post(mlUrl, trackPayload, { timeout: timeoutMs });
+      const payload = res.data?.data ?? res.data ?? {};
+      assignments = payload.assignments ?? {};
+    } catch (err) {
+      const polylines = trackPayload.frames.reduce(
+        (n, f) => n + f.polylines.length,
+        0
+      );
+      logger.error(
+        `Tracker ML call failed: ${(err as Error).message}`,
+        err as Error,
+        'TrackerService',
+        {
+          containerId,
+          frames: trackPayload.frames.length,
+          polylines,
+          timeoutMs,
+        }
+      );
+      // Not "nothing skipped": nothing was written. The caller must not take
+      // this for convergence when it was a recovery pass.
+      return { skippedFrames: 0, failed: true };
+    }
   }
 
   // Write back trackIds in chunked transactions. A single $transaction

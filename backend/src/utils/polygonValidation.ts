@@ -93,6 +93,12 @@ export interface Polygon {
    *  is exactly the failure `partClass` documents two fields up. The frontend
    *  twins type it the same way. */
   class?: string;
+  /** MEDUSA (filopodia): index of the growth cone the filopodium was found
+   *  in, within its frame. A non-negative integer. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): the outline was cut by a tiling seam during
+   *  inference, so its length/shape may be truncated. */
+  seamCut?: boolean;
 }
 
 /**
@@ -202,6 +208,20 @@ export const OPTIONAL_POLYGON_FIELDS: readonly OptionalPolygonField[] = [
   // What a microtubule copied from another image is a copy of. Losing it makes
   // the next propagate add a second copy instead of replacing this one.
   { key: 'copyOf', coerce: coerceNonEmptyString },
+  // MEDUSA (filopodia): the growth cone a filopodium belongs to (per frame)
+  // and whether a tiling seam cut its outline. Exports and the tracker read
+  // both, so stripping them here would lose them between ML and database.
+  {
+    key: 'coneIndex',
+    coerce: value =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 0
+        ? value
+        : undefined,
+  },
+  {
+    key: 'seamCut',
+    coerce: value => (typeof value === 'boolean' ? value : undefined),
+  },
 ] as const;
 
 export interface ParsedPolygonResult {
