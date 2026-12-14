@@ -17,12 +17,11 @@
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { describe, it, expect } from 'vitest';
-import { SEGMENTATION_MODELS } from '../../../constants/modelRegistry';
 import {
   V1_RATE_LIMIT_PER_MINUTE,
   V1_UNAUTHENTICATED_LIMIT_PER_MINUTE,
 } from '../limits';
-import { OUTPUT_FORMATS, V1_MODELS } from '../models';
+import { OUTPUT_FORMATS, PUBLIC_MODEL_IDS, V1_MODELS } from '../models';
 import { PROBLEM_TYPES } from '../problem';
 import {
   JOB_MAX_FILE_BYTES,
@@ -51,8 +50,8 @@ const rowOf = (id: string): string[] =>
     .map(cell => cell.trim());
 
 describe.skipIf(!present)('docs/api/public-v1.md', () => {
-  it('has a row for every model that states what the code states', () => {
-    for (const id of SEGMENTATION_MODELS) {
+  it('has a row for every public model that states what the code states', () => {
+    for (const id of PUBLIC_MODEL_IDS) {
       const model = V1_MODELS[id];
       const row = rowOf(id);
       expect(row.length, id).toBeGreaterThan(7);
@@ -65,6 +64,13 @@ describe.skipIf(!present)('docs/api/public-v1.md', () => {
       expect(row[6].startsWith('yes'), `${id} detect_holes`).toBe(model.detectHoles);
       expect(row[7], `${id} depth`).toBe(model.inputDepth);
     }
+  });
+
+  it('never names the restricted MEDUSA module', () => {
+    // The public API neither lists nor accepts `medusa`; the page that
+    // documents that API must not disclose that it exists.
+    expect(PUBLIC_MODEL_IDS).not.toContain('medusa');
+    expect(page).not.toMatch(/medusa|filopod/i);
   });
 
   it('documents every output format', () => {

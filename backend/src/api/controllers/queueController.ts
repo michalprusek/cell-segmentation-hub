@@ -8,10 +8,20 @@ import { ResponseHelper } from '../../utils/response';
 import { prisma } from '../../db';
 import * as ProjectService from '../../services/projectService';
 import {
+  isModelCompatibleWithProjectType,
   modelMergesChannels,
   resolveDetectHoles,
   resolveProjectModel,
 } from '../../constants/modelRegistry';
+import { canUseModel, canUseProjectType } from '../../services/moduleAccess';
+import {
+  modelRequiresPixelSize,
+  PIXEL_SIZE_REQUIRED_MESSAGE,
+} from '../../services/segmentationPixelSize';
+import {
+  countPixelSizeRefusals,
+  pixelSizeRefusalMessage,
+} from '../../services/segmentationPixelSizeLookup';
 
 // Import queue-specific types (some types for future use)
 import {
@@ -140,6 +150,33 @@ class QueueController {
       // who may segment it still must not choose what it is segmented with —
       // otherwise the column is merely advisory for everyone but its owner.
       const resolvedModel = (ctx.isOwned && model) || ctx.model;
+      // Restricted module (MEDUSA): without the grant the request is refused
+      // with the missing-project answer.
+      if (
+        !(await canUseModel(userId, resolvedModel)) ||
+        !(await canUseProjectType(userId, ctx.type))
+      ) {
+        ResponseHelper.notFound(res, 'Projekt nenalezen');
+        return;
+      }
+      // The worker would reject it; refuse before anything is queued.
+      if (!isModelCompatibleWithProjectType(resolvedModel, ctx.type)) {
+        ResponseHelper.validationError(
+          res,
+          `Model '${resolvedModel}' is not compatible with this project's type`
+        );
+        return;
+      }
+      if (modelRequiresPixelSize(resolvedModel)) {
+        const refused = pixelSizeRefusalMessage(
+          await countPixelSizeRefusals([imageId], image.projectId),
+          PIXEL_SIZE_REQUIRED_MESSAGE
+        );
+        if (refused) {
+          ResponseHelper.validationError(res, refused);
+          return;
+        }
+      }
       // Hole detection is honoured only on the project types whose UI offers
       // it. Normalising in the browser alone would leave the rule cosmetic —
       // a stale tab, or any other client, could still send `false` for a type
@@ -311,6 +348,42 @@ class QueueController {
       );
       const resolvedModel =
         (project.userId === userId && model) || projectModel;
+
+      // Restricted module (MEDUSA): same answer as a missing project.
+      if (
+        !(await canUseModel(userId, resolvedModel)) ||
+        !(await canUseProjectType(userId, project.type))
+      ) {
+        ResponseHelper.notFound(res, 'Projekt nenalezen nebo nemáte oprávnění');
+        return;
+      }
+      // Before `addBatchToQueue`: a forced resegment deletes the old result as
+      // it queues, and the worker would reject an incompatible model.
+      if (!isModelCompatibleWithProjectType(resolvedModel, project.type)) {
+        ResponseHelper.validationError(
+          res,
+          `Model '${resolvedModel}' is not compatible with this project's type`
+        );
+        return;
+      }
+      // Before `addBatchToQueue`: a forced resegment deletes the old
+      // segmentation as it queues, so a frame the ML service will refuse must
+      // be refused here or the user loses their edits.
+      if (modelRequiresPixelSize(resolvedModel)) {
+        const refused = pixelSizeRefusalMessage(
+          await countPixelSizeRefusals(
+            imageIds,
+            projectId,
+            true,
+            forceResegment
+          ),
+          PIXEL_SIZE_REQUIRED_MESSAGE
+        );
+        if (refused) {
+          ResponseHelper.validationError(res, refused);
+          return;
+        }
+      }
 
       // Same normalisation as the single-image path; the project row is
       // already loaded here, so it costs nothing.

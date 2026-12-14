@@ -116,6 +116,7 @@ describe('useProjectModel', () => {
     ['microtubules', 1],
     ['microcapsule', 1],
     ['neurite', 2],
+    ['filopodia', 1],
   ])('offers only the %s models (%i of them)', (type, count) => {
     const { result } = renderHook(() =>
       useProjectModel(type as ProjectType, null)
@@ -171,6 +172,7 @@ describe('hole detection is offered only where it means something', () => {
     'microcapsule',
     'neurite',
     'spheroid_invasive',
+    'filopodia',
   ])('does not offer it on %s', type => {
     expect(
       renderHook(() => useProjectModel(type as ProjectType, null)).result
@@ -216,6 +218,7 @@ describe('resolveDetectHoles', () => {
       'microcapsule',
       'neurite',
       'spheroid_invasive',
+      'filopodia',
     ] as const) {
       expect(resolveDetectHoles(type, false)).toBe(true);
       expect(resolveDetectHoles(type, true)).toBe(true);

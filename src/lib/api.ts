@@ -185,6 +185,11 @@ export interface SegmentationPolygon {
   /** A microtubule copied here from another image: the `instanceId` of what it is
    *  a copy of. The server writes it; a save only has to carry it back. */
   copyOf?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }
 
 /** What a propagate to other images can do to one of them (see the server's
@@ -2558,6 +2563,20 @@ class ApiClient {
                     typeof poly.complete === 'boolean'
                       ? poly.complete
                       : undefined,
+                  // MEDUSA (filopodia) per-polygon fields; enumerative mapper,
+                  // so each must be listed (failure pattern 2).
+                  trackId:
+                    typeof poly.trackId === 'string' && poly.trackId
+                      ? poly.trackId
+                      : undefined,
+                  coneIndex:
+                    typeof poly.coneIndex === 'number'
+                      ? poly.coneIndex
+                      : undefined,
+                  seamCut:
+                    typeof poly.seamCut === 'boolean'
+                      ? poly.seamCut
+                      : undefined,
                 };
               })
               .filter(Boolean)
@@ -2727,6 +2746,19 @@ class ApiClient {
     search?: string;
   }): Promise<AdminUserListResult> {
     const response = await this.instance.get('/admin/users', { params });
+    return this.extractData(response);
+  }
+
+  /** Grant (`enabled`) or revoke a restricted module for a user. Admin-only. */
+  async setUserModule(
+    userId: string,
+    moduleName: string,
+    enabled: boolean
+  ): Promise<{ userId: string; modules: string[] }> {
+    const url = `/admin/users/${encodeURIComponent(userId)}/modules/${encodeURIComponent(moduleName)}`;
+    const response = enabled
+      ? await this.instance.post(url)
+      : await this.instance.delete(url);
     return this.extractData(response);
   }
 

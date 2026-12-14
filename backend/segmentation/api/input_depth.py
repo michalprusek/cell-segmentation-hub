@@ -50,7 +50,7 @@ from PIL import Image, UnidentifiedImageError
 
 #: Models that consume the native bit depth and must not be pre-converted.
 NATIVE_DEPTH_MODELS = frozenset(
-    {"microtubule", "neurite_soma", "neurite_soma_classical", "neurite_soma_merged"}
+    {"microtubule", "neurite_soma", "neurite_soma_classical", "neurite_soma_merged", "medusa"}
 )
 
 #: Pillow modes that `convert('RGB')` / `convert('L')` clip rather than scale.

@@ -286,6 +286,8 @@ export default {
     pixelSizeUnset: 'sin definir',
     pixelSizeHint:
       'Las imágenes de entre 0,64 y 2,56 µm/px se remuestrean a los 1,28 µm/px con los que se validó el modelo de desintegración de esferoides; las demás se segmentan tal como se subieron, y las imágenes de 2048 × 2048 a 1,28 µm/px no necesitan nada. Se aplica a las segmentaciones nuevas.',
+    pixelSizeHintFilopodia:
+      'MEDUSA reescala cada fotograma a 0,0968 µm/px, la escala de entrenamiento. Si el TIFF de la película indica el tamaño de píxel, se usa por fotograma; este valor es el respaldo. Los fotogramas sin tamaño de píxel no se segmentan.',
     pixelSizeInvalid:
       'Introduzca un tamaño de píxel entre {{min}} y {{max}} µm/px, o deje el campo vacío.',
     pixelSizeUpdated:
@@ -306,6 +308,7 @@ export default {
       microtubules: 'Microtúbulos',
       microcapsule: 'Microcápsulas',
       neurite: 'Neuritas y somas',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'ej. Células HeLa, placa 3',
     projectDescPlaceholder: 'ej. Cribado de resistencia, curva de 48 h',
@@ -681,6 +684,10 @@ export default {
           description:
             'Segmentación clásica, sin entrenamiento, de neuritas y somas para imágenes de fluorescencia en las que la célula solo se ve al tomar varios canales juntos. Usted marca los canales antes de segmentar; cada uno se normaliza a su propio ruido y se fusionan en una sola imagen en escala de grises. Las neuritas salen de un filtro de crestas de Meijering y los somas de una prueba de anchura y forma. Se ejecuta en la CPU en aproximadamente un segundo por fotograma de 1024 × 1024. Los somas tenues y difusos solo se encuentran algunas veces: revíselos en el editor.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Segmentación y seguimiento de filopodios (acceso restringido)',
+        },
       },
     },
     detectHoles: 'Detectar Agujeros',
@@ -722,6 +729,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, conjunto de 4 folds) para segmentar neuritas y somas en imágenes de fluorescencia fusionadas a partir de varios canales: se marcan los canales, cada uno se normaliza a su propio ruido de fondo y se fusionan en una imagen en escala de grises. Dice en fotogramas reservados 0,843 neurita / 0,879 soma, en 15 fotogramas corregidos a mano de cuatro pocillos a unos 0,18 µm/px. Con una tinción débil solo encuentra parte de las neuritas y a menudo ningún soma, así que revise esas imágenes en el editor.',
       neurite_soma_classical:
         'Segmentación clásica de neuritas y somas, sin red neuronal y sin pesos (filtro de crestas de Meijering más reglas de forma; solo CPU, unos 1,3 s por fotograma de 1024 × 1024). Para imágenes de fluorescencia en las que la célula solo se ve al tomar varios canales juntos: usted marca los canales, cada uno se normaliza a su propio ruido de fondo y se fusionan en una sola imagen en escala de grises. Los somas tenues y difusos solo se encuentran algunas veces: revíselos en el editor.',
+      medusa: 'Segmentación y seguimiento de filopodios (acceso restringido)',
     },
     dataUsageTitle: 'Uso de datos y privacidad',
     dataUsageDescription:
@@ -3749,6 +3757,7 @@ export default {
       'No se puede suplantar una cuenta de administrador.',
     impersonateFailed: 'No se pudo iniciar sesión como este usuario.',
     loadUsersFailed: 'No se pudo cargar la lista de usuarios.',
+    moduleToggleFailed: 'No se pudo cambiar el acceso al módulo.',
     noUsersFound: 'Ningún usuario coincide con esta búsqueda.',
     pageOf: 'Página {{page}} de {{total}}',
     nextPage: 'Siguiente',

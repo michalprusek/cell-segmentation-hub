@@ -386,12 +386,25 @@ const CanvasPolygon = React.memo(
           selected: isEffectivelySelected,
         });
       }
+      // MEDUSA: a closed filopodium the cross-frame tracker linked keeps its
+      // track's colour on every frame, like a microtubule in instance mode.
+      // Stroke only; the fill still comes from the external/internal class.
+      if (
+        projectType === 'filopodia' &&
+        !isInternal &&
+        polygon.trackId
+      ) {
+        return colorFromInstanceId(polygon.trackId, {
+          selected: isEffectivelySelected,
+        });
+      }
       if (isInternal) {
         return isEffectivelySelected ? '#0b84da' : '#0ea5e9';
       } else {
         return isEffectivelySelected ? '#e11d48' : '#ef4444';
       }
     }, [
+      projectType,
       isMembrane,
       isPolyline,
       polygon.id,

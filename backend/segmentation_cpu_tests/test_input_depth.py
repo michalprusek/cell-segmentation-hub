@@ -199,6 +199,7 @@ def test_the_models_that_read_native_depth_are_left_alone():
         out, info = prepare_for_model(image, model)
         assert out is image and info is None
     assert input_depth.NATIVE_DEPTH_MODELS == {
+        "medusa",
         "microtubule",
         "neurite_soma",
         "neurite_soma_classical",
@@ -237,6 +238,10 @@ class _RecordingLoader:
     def predict_neurite_soma(self, image, *a, **k):
         return self._record("neurite_soma", image)
 
+    def predict_medusa(self, image, pixel_size_um, *a, **k):
+        self.medusa_pixel_size_um = pixel_size_um
+        return self._record("medusa", image)
+
     def predict_neurite_classical(self, images, *a, **k):
         # The one branch that is handed a LIST: one image per merged channel.
         self.channels = list(images)
@@ -262,11 +267,21 @@ EIGHT_BIT_MODELS = [
 
 
 def test_every_model_is_accounted_for():
-    # These ten plus the native-depth ones. A new model must be put on one side
+    # These ten plus the five native-depth ones. A new model must be put on one side
     # or the other deliberately.
     assert len(EIGHT_BIT_MODELS) == 10
     assert not set(EIGHT_BIT_MODELS) & input_depth.NATIVE_DEPTH_MODELS
-    assert len(set(EIGHT_BIT_MODELS) | input_depth.NATIVE_DEPTH_MODELS) == 14
+    assert len(set(EIGHT_BIT_MODELS) | input_depth.NATIVE_DEPTH_MODELS) == 15
+
+
+def test_the_dispatch_hands_medusa_the_pixel_size_it_was_given():
+    loader = _RecordingLoader()
+    source = Image.fromarray(_camera_frame())
+
+    routes._dispatch_inference(loader, "medusa", source, 0.5, True, pixel_size_um=0.0631)
+
+    assert loader.seen["medusa"] is source
+    assert loader.medusa_pixel_size_um == 0.0631
 
 
 @pytest.mark.parametrize("model", EIGHT_BIT_MODELS)

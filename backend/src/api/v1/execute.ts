@@ -17,6 +17,7 @@ import {
 } from './mlClient';
 import {
   OUTPUT_FORMATS,
+  PUBLIC_MODEL_IDS,
   V1_MODELS,
   isKnownModel,
   outputFormatsFor,
@@ -172,7 +173,7 @@ export function readSegmentationFields(
   if (requested !== undefined && !model) {
     errors.push({
       field: 'model',
-      detail: `Unknown model. Available: ${Object.keys(V1_MODELS).join(', ')}.`,
+      detail: `Unknown model. Available: ${PUBLIC_MODEL_IDS.join(', ')}.`,
     });
   }
 

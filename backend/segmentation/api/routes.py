@@ -73,7 +73,19 @@ MULTI_CHANNEL_MODELS = frozenset({"neurite_soma_classical", "neurite_soma_merged
 
 #: Models that read `pixel_size_um` on `/segment`. Everything else answers 400
 #: if it is sent one.
-PIXEL_SIZE_MODELS = frozenset({"spheroid_disintegration"})
+PIXEL_SIZE_MODELS = frozenset({"spheroid_disintegration", "medusa"})
+
+#: Models that cannot run at all without `pixel_size_um` (400 when missing).
+PIXEL_SIZE_REQUIRED_MODELS = frozenset({"medusa"})
+
+#: MEDUSA resamples every frame to its training grid (0.09678 um/px), so the
+#: work and memory scale with (pixel_size / 0.09678)^2. A wrong scale (e.g. the
+#: 1.28 um/px of the spheroid models) would turn a 1280 px frame into a 17k px
+#: canvas and take the shared ML process down. Lifeact EPI filopodia frames
+#: live well inside this range; anything outside is refused, not attempted.
+MEDUSA_PX_RANGE_UM = (0.03, 0.30)
+MEDUSA_MAX_CANON_PIXELS = 9_000_000
+MEDUSA_CANON_PX_UM = 0.09678
 
 #: Channels beyond the first. A real acquisition has 2-4 channels; this only
 #: stops a request from making the service decode an unbounded list.
@@ -399,9 +411,10 @@ def _dispatch_inference(
     that merge channels (`MULTI_CHANNEL_MODELS`). `segment_image` refuses them
     for every other model before this is reached.
 
-    `pixel_size_um` reaches `spheroid_disintegration` only (it resamples the
-    frame to the 1.28 um/px it was validated at); `segment_image` refuses it
-    for every other model, like `extra_channels`. `max_pixels` travels with
+    `pixel_size_um` reaches `spheroid_disintegration` (it resamples the
+    frame to the 1.28 um/px it was validated at) and `medusa` (it resamples
+    to the 0.09678 um/px it was trained at, and cannot run without it);
+    `segment_image` refuses it for every other model, like `extra_channels`. `max_pixels` travels with
     it because it bounds how far that resample may grow the frame.
 
     Split out of `segment_image` so the async route can hand it to
@@ -517,6 +530,10 @@ def _dispatch_inference(
             # branch: `_dispatch_inference` already holds it and it is not
             # reentrant.
             result = loader.predict_neurite_soma(image, threshold, detect_holes)
+        elif model == 'medusa':
+            # MEDUSA filopodia. Own threshold (0.9, part of the deployed
+            # pipeline); the pixel size is required and checked on /segment.
+            result = loader.predict_medusa(image, pixel_size_um)
         elif model == 'spheroid_disintegration':
             # Spheroid-disintegration model (UNet++/EffB5, 3-class). Uses its own
             # CLAHE preprocessing and emits foreground + core polygons directly,
@@ -587,9 +604,11 @@ async def segment_image(
         gt=0,
         allow_inf_nan=False,
         description="Pixel size of the image, um/px. Accepted by "
-        "`spheroid_disintegration` only, which resamples the frame to the "
+        "`spheroid_disintegration`, which resamples the frame to the "
         "1.28 um/px it was validated at before inference (factors 0.5-2x; "
-        "within 2 % of 1.28 nothing is resampled).",
+        "within 2 % of 1.28 nothing is resampled), and required by `medusa`, "
+        "which resamples to 0.09678 um/px (0.03-0.30 um/px, at most 9 Mpx "
+        "after resampling).",
     ),
     loader = Depends(get_model_loader)
 ):
@@ -622,6 +641,12 @@ async def segment_image(
                 f"{sorted(PIXEL_SIZE_MODELS)}",
             )
 
+        if model in PIXEL_SIZE_REQUIRED_MODELS and (pixel_size_um is None or pixel_size_um <= 0):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {model!r} needs pixel_size_um (um per pixel) of the image",
+            )
+
         # Read image data and convert to PIL Image
         image_data = await file.read()
         image, page_count = open_image_page(image_data, page)
@@ -641,6 +666,26 @@ async def segment_image(
                     "max_pixels": max_pixels,
                 },
             )
+
+        if model == "medusa":
+            lo, hi = MEDUSA_PX_RANGE_UM
+            # Range first (no arithmetic on an absurd value), then the size,
+            # rounded as `encode.to_canonical_pair` rounds (half to even); the
+            # backend's enqueue check (`segmentationPixelSizeLookup.ts`) agrees.
+            in_range = lo <= pixel_size_um <= hi
+            scale = pixel_size_um / MEDUSA_CANON_PX_UM if in_range else 0.0
+            side_w, side_h = int(round(width * scale)), int(round(height * scale))
+            canon = side_w * side_h
+            if not in_range or min(side_w, side_h) < 1 or canon > MEDUSA_MAX_CANON_PIXELS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"MEDUSA needs a pixel size between {lo} and {hi} um/px and at most "
+                        f"{MEDUSA_MAX_CANON_PIXELS} pixels after resampling to "
+                        f"{MEDUSA_CANON_PX_UM} um/px; got {pixel_size_um} um/px on a "
+                        f"{width}x{height} frame. Check the pixel size."
+                    ),
+                )
 
         if model == "neurite_soma_classical" and width * height > CLASSICAL_MAX_PIXELS:
             # The model would raise the same thing as a ValueError, which

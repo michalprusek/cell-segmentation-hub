@@ -51,13 +51,24 @@ only a bare ML-status dot.
   default `true`, normalised on both sides by `resolveDetectHoles` — a
   parameter the user cannot see must not be one they are silently subject to.
 - **`projects.pixelSizeUm` is read at segmentation by `spheroid_disintegration`
-  only** (2026-11-08). `requestSegmentation` sends `pixel_size_um` from the
-  frame's container, else the image row, else the project
-  (`services/segmentationPixelSize.ts`); the ML `/segment` resamples the frame
-  to 1.28 µm/px when it is more than 2 % off and within 0.5–2×, scores it there
-  and maps the mask back (`api/disintegration_scale.py`), and answers **400**
-  to the field for any other model. Without a pixel size, or within 2 %,
-  nothing is resized. The header shows the box for `spheroid_invasive` only:
+  and `medusa` only** (2026-11-08; `medusa` 2026-12-14). `requestSegmentation`
+  sends `pixel_size_um` from the frame's container, else the image row, else
+  the project (`services/segmentationPixelSize.ts`); the first usable value
+  wins, so a container value (ND2, OME-TIFF, ImageJ TIFF; since 2026-12-14 also
+  an ImageJ TIFF with `ResolutionUnit` 1 and `unit=micron` in its ImageJ
+  description, `extract_tiff_stack.py`, for every project type) overrides the
+  project's. For `spheroid_disintegration` the ML `/segment` resamples the
+  frame to 1.28 µm/px when it is more than 2 % off and within 0.5–2×, scores
+  it there and maps the mask back (`api/disintegration_scale.py`). `medusa`
+  REQUIRES it (`MODELS_REQUIRING_PIXEL_SIZE`): both enqueue paths refuse a
+  frame without one, outside 0.03–0.3 µm/px or over 9 Mpx after resampling
+  to 0.09678 µm/px (`segmentationPixelSizeLookup.ts`, the same rule as the
+  ML's 400 in `routes.py`), and a forced re-segment also refuses a frame of
+  unknown size, because the queue deletes the old result when it enqueues.
+  The ML answers **400** to the field for any other model. Without a pixel
+  size, or within 2 %, `spheroid_disintegration` resizes nothing. The header
+  shows the box for `spheroid_invasive` and `filopodia` only
+  (`PROJECT_TYPES_WITH_SEGMENTATION_PIXEL_SIZE` in `ProjectHeader.tsx`):
   an ungated one was removed on 2026-09-13 because nothing read it. Changing
   the value re-runs nothing; it applies to new segmentations. **Values typed
   into that ungated box (2026-09-07 to 09-13, #501 → #541) may still be
@@ -118,6 +129,7 @@ Controllers → Services → Prisma ORM → Storage (local FS / S3)
   - **"Stop" mints a fresh admin session** rather than restoring the old tokens: the refresh cookie is path-scoped to `/api/auth`, so the server never receives it, and stashing a copy would undo the 2026-08 work that stopped keeping raw tokens in Redis.
   - **The migration grants the flag to NOBODY**, deliberately — sign-up is open, so pinning an e-mail would hand admin to whoever registers it first. Granting is an explicit operator action: `docker exec -e ADMIN_EMAIL=... spheroseg-backend npx tsx src/db/grantAdmin.ts`.
   - `accessLogger` writes `admin@x(as:user@y)`; during impersonation `req.user` IS the target, so without this the security log attributes admin actions to the wrong person.
+- **Restricted modules** (2026-12-14): table `user_module_access` (`userId`, `module`, `grantedAt`, `grantedBy`), one row per grant; `services/moduleAccess.ts` maps the module `medusa` to the model `medusa` and the project type `filopodia`. Granted by an admin through `POST` / `DELETE /api/admin/users/:userId/modules/:module` (behind `requireAdmin`, refused to an impersonated session; Admin → Users, column MEDUSA) or by the operator: `docker exec -e USER_EMAIL=... -e MODULE=medusa [-e REVOKE=1] spheroseg-backend npx tsx src/db/grantModule.ts` (it refuses to create an account). The grant is checked on create and type switch (`projectService.ts`; switching TO the type also needs every pending or accepted share recipient to hold it), on share by email or link (the owner must still hold it, and an email recipient too) and share acceptance (`sharingService.ts`), and on segmentation (both enqueue paths in `queueController.ts`, which also refuse a model incompatible with the project type before anything is queued or deleted; the editor's `batchSegment`, `requestSegmentation`; `requestBatchSegmentation` refuses restricted models outright). Listing, opening, editing polygons, exporting, renaming and deleting are NOT gated: revoking a grant leaves owned and accepted projects usable except for segmentation. `GET /api/auth/profile` returns `modules: string[]` as a rendering hint. The public `/api/v1` never offers or accepts the model (`NON_PUBLIC_MODELS` in `api/v1/models.ts`). The module is not secret: the frontend bundle and translations name it. A non-granted create or type switch gets the same message as an unknown type, but from the service rather than the request validator, so the response shape differs; treat the server checks as the control, not the wording.
 
 ### Sessions, and ending them (2026-10-07)
 
@@ -660,7 +672,8 @@ Where the pieces live. The user's view is `docs/guides/project-types/microtubule
 - ND2 extraction (`services/video/pythonHelpers/extract_nd2.py`) reads ONE TIMEPOINT AT A TIME through `Nd2Frames` (`ND2File.read_frame` + nd2's own `ravel_multi_index` mapping), never dask and never `f.asarray()`: dask does not import in the backend image (`pango-dev` -> `glib-dev` -> Alpine `py3-packaging` overwrites pip's `packaging`, then `apk del .build-deps` deletes it), and its silent `asarray()` fallback read every upload whole until 2026-12-05. Layout rules stay in `select_position` / `normalize_to_tcyx`, applied per timepoint; `tests/test_extract_nd2_streaming.py` pins identical output and flat traced (anonymous) memory; RSS still grows with the file through nd2's mmap (reclaimable page cache, charged to the cgroup). Every Python helper spawn gets `NUMPY_MADVISE_HUGEPAGE=0` from `services/video/pythonHelperEnv.ts` (numbers there); a new spawn site must use it too.
 - Storage: `projects/<pid>/images/<videoId>/{original.ext, thumbnail.jpg, frames/NNNN/<channel>.png, ...}`.
 - Channels: ND2 + TIFF expose per-channel PNGs. IRM auto-detected by name (IRM / BF / DIC / TL). Segmentation uses the channel marked `isSegmentationSource=true`.
-- Cross-frame MT tracking: auto-triggers when all frames reach `'segmented'`. `trackerService.ts` POSTs to ML `/track`, patches `trackId` into `Segmentation.polygons`. Every completed pass re-mints every `trackId`: one visible re-track can re-mint more than once, and a re-run may come much later (it waits for queued frames); see `MAX_CONSECUTIVE_TRACKER_RERUNS` and `MAX_TRACKER_BATCH_WAITS` in `trackerService.ts`. Until the last pass a video can hold old and new ids side by side (a frame the pass skipped keeps the old one). Kymograph sets follow by geometry, on read: `trajectorySetStore.ts` re-attaches a set whose trackId is gone (see the kymograph section above).
+- Cross-frame MT tracking: a pass is scheduled when a queued frame finishes WITH detections (`queueService.ts`, the non-empty completion path; the empty-result path schedules nothing) or after the editor's batch re-segment (`scheduleTrackingForBatch`), and runs once no frame of the container is queued or processing: `segmented`, `no_segmentation` (also a frame never queued) and `failed` all count as final (`FINAL_SEGMENTATION_STATUSES` in `trackerService.ts`). So a partly segmented video is tracked over the frames it has, and a video whose last frame to finish had no detection is not tracked until a frame is re-segmented. `trackerService.ts` POSTs to ML `/track`, patches `trackId` into `Segmentation.polygons`. Every completed pass re-mints every `trackId`: one visible re-track can re-mint more than once, and a re-run may come much later (it waits for queued frames); see `MAX_CONSECUTIVE_TRACKER_RERUNS` and `MAX_TRACKER_BATCH_WAITS` in `trackerService.ts`. Until the last pass a video can hold old and new ids side by side (a frame the pass skipped keeps the old one). Kymograph sets follow by geometry, on read: `trajectorySetStore.ts` re-attaches a set whose trackId is gone (see the kymograph section above).
+- MEDUSA (`filopodia` projects, 2026-12-14): the same trigger (above: scheduled from the non-empty completion path or an editor re-segment, run once nothing is queued or processing), in-flight slot, re-runs and compare-and-set write-back as the MT tracker; `_runTrackingForContainerInner` branches on the container's project type at the ML call only. Closed filopodium polygons (`tracking/filopodiaPolygons.ts`: closed, not internal, ≥ 3 points, whatever the class, because the editor stamps hand-drawn polygons with its default class) go as `[x, y]` to ML `/api/v1/filopodia/track` (no inference slot, `trackerTimeoutMs`), which answers `track_ids` per frame, named `filo_<pass>_<n>` with a fresh `<pass>` per call (so an id a skipped frame kept from an earlier pass never names a filopodium of the new one; the export reports mixed passes in `tracking_status`); the write-back key is `${frameIndex}::${polygonId}` as for MTs. The editor strokes a closed filopodium with a `trackId` in its track colour (`CanvasPolygon.tsx`). The export adds `filopodia_metrics/<video or image>/*.csv` from ML `/api/v1/filopodia/metrics`, one call per container (frames in `frameIndex` order) or still (`export/filopodiaMetricsExporter.ts`); pixel size container → image → modal/project, a unit without one gets a README and no call; `frame_interval_s` from the container's `frameIntervalMs`. No re-track endpoint exists: re-segmenting frames in the editor re-triggers tracking (`scheduleTrackingForBatch`).
 - Queue fairness: `getNextBatchExcluding` (via `getMultipleBatches`) deprioritizes users recently processed so a 200-frame video can't monopolize.
 
 ### Key shared libraries (`/src/lib/`)

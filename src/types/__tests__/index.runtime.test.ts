@@ -13,6 +13,7 @@
  *
  * TESTED (runtime values with real behaviour):
  *   PROJECT_TYPES const array membership
+ *   canPickProjectType() — restricted types need their module grant
  *   isProjectType() type-guard — true/false paths + edge cases
  *   getErrorMessage() — all major branches:
  *     plain Error, plain string, ApiError with statusCode, login 401,
@@ -21,14 +22,20 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { PROJECT_TYPES, isProjectType, getErrorMessage } from '../index';
+import {
+  PROJECT_TYPES,
+  RESTRICTED_PROJECT_TYPE_MODULE,
+  canPickProjectType,
+  isProjectType,
+  getErrorMessage,
+} from '../index';
 
 // ---------------------------------------------------------------------------
 // PROJECT_TYPES
 // ---------------------------------------------------------------------------
 
 describe('PROJECT_TYPES', () => {
-  it('contains exactly the seven known project types', () => {
+  it('contains exactly the eight known project types', () => {
     expect([...PROJECT_TYPES]).toEqual([
       'spheroid',
       'spheroid_invasive',
@@ -37,11 +44,39 @@ describe('PROJECT_TYPES', () => {
       'microtubules',
       'microcapsule',
       'neurite',
+      'filopodia',
     ]);
   });
 
-  it('is a readonly tuple (length 7)', () => {
-    expect(PROJECT_TYPES).toHaveLength(7);
+  it('is a readonly tuple (length 8)', () => {
+    expect(PROJECT_TYPES).toHaveLength(8);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// canPickProjectType
+// ---------------------------------------------------------------------------
+
+describe('canPickProjectType()', () => {
+  it('restricts exactly filopodia, to holders of the medusa module', () => {
+    expect(RESTRICTED_PROJECT_TYPE_MODULE).toEqual({ filopodia: 'medusa' });
+  });
+
+  it('offers every unrestricted type whatever the modules', () => {
+    for (const modules of [undefined, null, [], ['medusa']]) {
+      for (const type of PROJECT_TYPES) {
+        if (type === 'filopodia') continue;
+        expect(canPickProjectType(type, modules), type).toBe(true);
+      }
+    }
+  });
+
+  it('offers filopodia only to an account holding medusa', () => {
+    expect(canPickProjectType('filopodia', undefined)).toBe(false);
+    expect(canPickProjectType('filopodia', null)).toBe(false);
+    expect(canPickProjectType('filopodia', [])).toBe(false);
+    expect(canPickProjectType('filopodia', ['other'])).toBe(false);
+    expect(canPickProjectType('filopodia', ['medusa'])).toBe(true);
   });
 });
 

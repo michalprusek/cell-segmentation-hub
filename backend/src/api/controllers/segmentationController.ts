@@ -14,6 +14,7 @@ import {
   SEGMENTATION_MODEL_ERROR_MESSAGE,
 } from '../../constants/segmentationModels';
 import { modelMergesChannels } from '../../constants/modelRegistry';
+import { canUseModel } from '../../services/moduleAccess';
 
 class SegmentationController {
   private segmentationService: SegmentationService;
@@ -609,7 +610,12 @@ class SegmentationController {
       // later wires this method onto a different route without the
       // same validator chain we still refuse. Single source of truth
       // in constants/segmentationModels.ts.
-      if (!(SEGMENTATION_MODELS as readonly string[]).includes(model)) {
+      // A restricted model (MEDUSA) does not exist for a user without its
+      // module: same answer as an unknown model.
+      if (
+        !(SEGMENTATION_MODELS as readonly string[]).includes(model) ||
+        !(await canUseModel(userId, model))
+      ) {
         ResponseHelper.validationError(res, SEGMENTATION_MODEL_ERROR_MESSAGE);
         return;
       }

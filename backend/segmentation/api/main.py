@@ -111,6 +111,7 @@ from api.tracker_kymograph import router as tracker_kymograph_router
 from api.mt_metrics import router as mt_metrics_router
 from api.neurite_metrics import router as neurite_metrics_router
 from api.neurite_intensity import router as neurite_intensity_router
+from api.filopodia import router as filopodia_router
 from api.frap_targets import router as frap_router
 from api._errors import internal_error
 from ml.model_loader import ModelLoader
@@ -238,6 +239,8 @@ app.include_router(tracker_kymograph_router, prefix="/api/v1")
 app.include_router(mt_metrics_router, prefix="/api/v1")
 app.include_router(neurite_metrics_router, prefix="/api/v1")
 app.include_router(neurite_intensity_router, prefix="/api/v1")
+# MEDUSA filopodia: polygon tracking and the metrics export (CPU only).
+app.include_router(filopodia_router, prefix="/api/v1")
 # FRAP targeting: synchronous segment-and-select for a JOBS-run microscope call.
 app.include_router(frap_router, prefix="/api/v1")
 

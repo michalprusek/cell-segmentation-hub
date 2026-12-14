@@ -2,11 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import swaggerUi from 'swagger-ui-express';
 import { authenticateApiKey } from '../../middleware/apiKeyAuth';
-import {
-  MODEL_REGISTRY,
-  type KnownModelId,
-} from '../../constants/modelRegistry';
-import { describeModel, isKnownModel } from './models';
+import { PUBLIC_MODEL_IDS, describeModel, isKnownModel } from './models';
 import { segmentRoute } from './segment';
 import jobRoutes from './jobs/routes';
 import { logger } from '../../utils/logger';
@@ -140,7 +136,7 @@ router.use(v1RateLimiter);
 
 router.get('/models', (_req: Request, res: Response) => {
   res.json({
-    data: (Object.keys(MODEL_REGISTRY) as KnownModelId[]).map(describeModel),
+    data: PUBLIC_MODEL_IDS.map(describeModel),
   });
 });
 

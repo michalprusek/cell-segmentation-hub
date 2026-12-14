@@ -32,7 +32,8 @@ export type ProjectTypeKey =
   | 'sperm'
   | 'microtubules'
   | 'microcapsule'
-  | 'neurite';
+  | 'neurite'
+  | 'filopodia';
 
 interface BackendModelSpec {
   /** Project types whose picker offers (and whose worker accepts) this model. */
@@ -74,6 +75,11 @@ export const MODEL_REGISTRY = {
     compatibleProjectTypes: [],
     mergesChannels: true,
   },
+  // MEDUSA — filopodia on live-cell actin movies. Restricted module — only
+  // accounts holding `medusa` (services/moduleAccess.ts) may segment with it;
+  // the public API does not offer it. Needs `pixel_size_um`
+  // (services/segmentationPixelSize.ts).
+  medusa: { compatibleProjectTypes: ['filopodia'] },
 } as const satisfies Record<string, BackendModelSpec>;
 
 /** All known model identifiers — derived, so a typo or a removed model is a
@@ -113,6 +119,25 @@ export const MODEL_TYPE_COMPATIBILITY: Record<
   }
   return out as Record<ProjectTypeKey, readonly KnownModelId[]>;
 })();
+
+/**
+ * The queue worker's compatibility rule (`segmentationService`), for callers
+ * that must refuse before they queue: a forced resegment deletes the old
+ * result as it enqueues, so a job the worker would reject must not get there.
+ * A missing type is `spheroid`, as in the worker.
+ */
+export function isModelCompatibleWithProjectType(
+  model: string,
+  projectType: string | null | undefined
+): boolean {
+  const type = projectType || 'spheroid';
+  if (!Object.hasOwn(MODEL_TYPE_COMPATIBILITY, type)) {
+    return false;
+  }
+  const compatible: readonly string[] =
+    MODEL_TYPE_COMPATIBILITY[type as ProjectTypeKey];
+  return compatible.includes(model);
+}
 
 /**
  * Type-level set of the models compatible with a given project type, derived
@@ -156,6 +181,7 @@ export const DEFAULT_MODEL_BY_PROJECT_TYPE = {
   microtubules: 'microtubule',
   microcapsule: 'microcapsule',
   neurite: 'neurite_soma',
+  filopodia: 'medusa',
 } as const satisfies { [K in ProjectTypeKey]: CompatibleModelFor<K> };
 
 /**

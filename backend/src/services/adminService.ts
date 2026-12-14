@@ -48,6 +48,8 @@ export interface AdminUserSummary {
   isAdmin: boolean;
   createdAt: string;
   projectCount: number;
+  /** Restricted modules the account holds (`user_module_access`). */
+  modules: string[];
 }
 
 export interface ListUsersResult {
@@ -102,6 +104,7 @@ export async function listUsers(params: {
         createdAt: true,
         profile: { select: { username: true } },
         _count: { select: { projects: true } },
+        moduleAccess: { select: { module: true }, orderBy: { module: 'asc' } },
       },
     }),
   ]);
@@ -115,6 +118,7 @@ export async function listUsers(params: {
       isAdmin: row.isAdmin,
       createdAt: row.createdAt.toISOString(),
       projectCount: row._count.projects,
+      modules: row.moduleAccess.map(m => m.module),
     })),
     total,
     page,

@@ -42,6 +42,7 @@ describe('ProjectService.getProjectSegmentationContext', () => {
     ['microtubules', 'microtubule'],
     ['microcapsule', 'microcapsule'],
     ['neurite', 'neurite_soma'],
+    ['filopodia', 'medusa'],
   ])('resolves an unset %s project to %s', async (type, expected) => {
     project(type, null);
     await expect(projectService.getProjectSegmentationContext('p', OWNER)).resolves.toMatchObject({ model: expected });
@@ -69,6 +70,7 @@ describe('ProjectService.getProjectSegmentationContext', () => {
       'microcapsule',
       'neurite',
       'spheroid_invasive',
+      'filopodia',
     ]) {
       project(type, null);
       await expect(projectService.getProjectSegmentationContext('p', OWNER)).resolves.not.toMatchObject({

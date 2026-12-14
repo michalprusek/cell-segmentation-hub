@@ -1370,7 +1370,9 @@ export class QueueService {
               item.imageId,
               [], // Empty polygons array
               model,
-              threshold,
+              // What the model applied (MEDUSA always 0.9), as the non-empty
+              // path stores it; the requested value only when none came back.
+              result?.threshold_used ?? threshold,
               result?.confidence || null,
               result?.processing_time || null,
               imageWidth,

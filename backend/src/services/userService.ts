@@ -1,6 +1,7 @@
 import { prisma } from '../db';
 import { logger } from '../utils/logger';
 import { userProjectListWhere } from './projectListAccess';
+import { listModules } from './moduleAccess';
 
 export interface UserStats {
   totalProjects: number;
@@ -47,6 +48,13 @@ export interface UserProfile {
    * (`requireAdmin`), so flipping it in devtools buys nothing.
    */
   isAdmin: boolean;
+  /**
+   * Restricted modules this account holds (`user_module_access`), e.g.
+   * `['medusa']`. A rendering hint for the project-type pickers; the server
+   * re-checks the grant on create, type switch, share and segmentation
+   * (`services/moduleAccess.ts`).
+   */
+  modules: string[];
   language: string;
   theme: string;
   avatarUrl?: string | null;
@@ -101,6 +109,7 @@ export async function getUserProfile(
 
     // Get user statistics
     const stats = await getUserStats(userId);
+    const modules = await listModules(userId);
 
     const profile: UserProfile = {
       id: user.id,
@@ -109,6 +118,7 @@ export async function getUserProfile(
       lastName: user.profile?.title?.split(' ').slice(1).join(' '),
       isEmailVerified: user.emailVerified,
       isAdmin: user.isAdmin,
+      modules,
       // Fallback for a legacy row with no profile at all. English, not
       // Czech — the client treats whatever this endpoint returns as an
       // explicit preference and pins it, so a Czech fallback silently

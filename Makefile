@@ -629,6 +629,19 @@ check-weights:
 		echo "⚠️  KymoButler weights missing -- kymograph velocity detection will find NO tracks"; \
 		echo "   Run: ./scripts/download-kymobutler-weights.sh"; \
 	fi
+	@# MEDUSA (restricted module): no download script; the loader checks the
+	@# sha256 of both checkpoints (models/medusa/__init__.py). Grant the module
+	@# only on a host where these files are present.
+	@if [ -f "backend/segmentation/weights/medusa/eomt_config.json" ] && \
+	   [ -f "backend/segmentation/weights/medusa/fin24_mw_s0/last.pt" ] && \
+	   [ -f "backend/segmentation/weights/medusa/fin24_mw_s0/args.json" ] && \
+	   [ -f "backend/segmentation/weights/medusa/fin24_hn_s0/last.pt" ] && \
+	   [ -f "backend/segmentation/weights/medusa/fin24_hn_s0/args.json" ]; then \
+		echo "✅ MEDUSA weights found ($$(du -sh backend/segmentation/weights/medusa | cut -f1); sha256 checked at load)"; \
+	else \
+		echo "⚠️  MEDUSA weights missing -- do not grant the medusa module on this host"; \
+		echo "   Copy weights/medusa/ (eomt_config.json, fin24_mw_s0/, fin24_hn_s0/) from an existing deployment"; \
+	fi
 	@echo ""
 	@du -sh backend/segmentation/weights
 

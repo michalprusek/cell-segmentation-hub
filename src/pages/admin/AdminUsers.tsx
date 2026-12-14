@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertCircle,
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useAuth, useLanguage } from '@/contexts/exports';
 import apiClient from '@/lib/api';
 import { logger } from '@/lib/logger';
@@ -36,6 +37,10 @@ const AdminUsers: React.FC = () => {
   const [searchInput, setSearchInput] = useState('');
   const [page, setPage] = useState(1);
   const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
+  const [togglingModuleFor, setTogglingModuleFor] = useState<string | null>(
+    null
+  );
+  const queryClient = useQueryClient();
 
   // Debounced so typing an e-mail does not fire a request per keystroke
   // against a rate-limited endpoint (60 per 5 min per admin).
@@ -70,6 +75,26 @@ const AdminUsers: React.FC = () => {
       logger.error('Impersonation failed:', err);
       toast.error(getErrorMessage(err) || t('admin.impersonateFailed'));
       setImpersonatingId(null);
+    }
+  };
+
+  // MEDUSA (restricted module `medusa`): grant or revoke, then refetch the list.
+  const handleToggleMedusa = async (
+    target: AdminUserSummary,
+    enabled: boolean
+  ) => {
+    if (togglingModuleFor) {
+      return;
+    }
+    setTogglingModuleFor(target.id);
+    try {
+      await apiClient.setUserModule(target.id, 'medusa', enabled);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+    } catch (err) {
+      logger.error('Module toggle failed:', err);
+      toast.error(getErrorMessage(err) || t('admin.moduleToggleFailed'));
+    } finally {
+      setTogglingModuleFor(null);
     }
   };
 
@@ -116,7 +141,7 @@ const AdminUsers: React.FC = () => {
           </Card>
         ) : (
           <Card className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead className="border-b border-gray-200 text-left dark:border-gray-700">
                 <tr className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
                   <th className="px-4 py-3 font-medium">{t('common.email')}</th>
@@ -128,6 +153,9 @@ const AdminUsers: React.FC = () => {
                   </th>
                   <th className="px-4 py-3 font-medium">
                     {t('admin.columnRegistered')}
+                  </th>
+                  <th className="px-4 py-3 font-medium">
+                    {t('projects.types.filopodia')}
                   </th>
                   <th className="px-4 py-3 text-right font-medium">
                     {t('common.actions')}
@@ -167,6 +195,16 @@ const AdminUsers: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
                         {new Date(u.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Checkbox
+                          checked={(u.modules ?? []).includes('medusa')}
+                          disabled={togglingModuleFor !== null}
+                          aria-label={`${t('projects.types.filopodia')}: ${u.email}`}
+                          onCheckedChange={checked =>
+                            void handleToggleMedusa(u, checked === true)
+                          }
+                        />
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Button

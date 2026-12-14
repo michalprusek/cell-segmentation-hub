@@ -287,6 +287,8 @@ export default {
     pixelSizeUnset: 'non définie',
     pixelSizeHint:
       "Les images entre 0,64 et 2,56 µm/px sont rééchantillonnées aux 1,28 µm/px auxquels le modèle de désintégration des sphéroïdes a été validé ; les autres sont segmentées telles qu'envoyées, et les images 2048 × 2048 à 1,28 µm/px n'ont besoin de rien. S'applique aux nouvelles segmentations.",
+    pixelSizeHintFilopodia:
+      "MEDUSA rééchantillonne chaque image à 0,0968 µm/px, l'échelle d'entraînement. Si le TIFF du film indique la taille de pixel, elle est utilisée pour chaque image ; cette valeur sert de secours. Les images sans taille de pixel ne sont pas segmentées.",
     pixelSizeInvalid:
       'Saisissez une taille de pixel entre {{min}} et {{max}} µm/px, ou laissez le champ vide.',
     pixelSizeUpdated:
@@ -308,6 +310,7 @@ export default {
       microtubules: 'Microtubules',
       microcapsule: 'Microcapsules',
       neurite: 'Neurites et somas',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'ex. : Cellules HeLa, plaque 3',
     projectDescPlaceholder: 'ex. : Criblage de résistance, cinétique 48 h',
@@ -696,6 +699,10 @@ export default {
           description:
             'Segmentation classique, sans entraînement, des neurites et des somas pour les images de fluorescence où la cellule n’apparaît que lorsque plusieurs canaux sont pris ensemble. Vous cochez les canaux avant de segmenter ; chacun est normalisé par son propre bruit et ils sont fusionnés en une seule image en niveaux de gris. Les neurites proviennent d’un filtre de crêtes de Meijering, les somas d’un test de largeur et de forme. S’exécute sur le CPU en une seconde environ par image de 1024 × 1024. Les somas faibles et diffus ne sont trouvés qu’une partie du temps : vérifiez-les dans l’éditeur.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Segmentation et suivi des filopodes (accès restreint)',
+        },
       },
     },
     detectHoles: 'Détecter les Trous',
@@ -737,6 +744,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, ensemble de 4 folds) pour segmenter neurites et somas sur des images de fluorescence fusionnées à partir de plusieurs canaux : vous cochez les canaux, chacun est normalisé par son propre bruit de fond et ils sont fusionnés en une image en niveaux de gris. Dice sur images réservées 0,843 neurite / 0,879 soma, sur 15 images corrigées à la main provenant de quatre puits à environ 0,18 µm/px. Sur un marquage faible, il ne trouve qu’une partie des neurites et souvent aucun soma : vérifiez donc ces images dans l’éditeur.',
       neurite_soma_classical:
         'Segmentation classique des neurites et des somas, sans réseau de neurones et sans poids (filtre de crêtes de Meijering et règles de forme ; CPU uniquement, environ 1,3 s par image de 1024 × 1024). Pour les images de fluorescence où une cellule n’est visible que lorsque plusieurs canaux sont pris ensemble : vous cochez les canaux, chacun est normalisé par son propre bruit de fond et ils sont fusionnés en une seule image en niveaux de gris. Les somas faibles et diffus ne sont trouvés qu’une partie du temps : vérifiez-les dans l’éditeur.',
+      medusa: 'Segmentation et suivi des filopodes (accès restreint)',
     },
     dataUsageTitle: 'Utilisation des données et confidentialité',
     dataUsageDescription:
@@ -3774,6 +3782,7 @@ export default {
     impersonateFailed:
       'Impossible de se connecter en tant que cet utilisateur.',
     loadUsersFailed: "La liste des utilisateurs n'a pas pu être chargée.",
+    moduleToggleFailed: "L'accès au module n'a pas pu être modifié.",
     noUsersFound: 'Aucun utilisateur ne correspond à cette recherche.',
     pageOf: 'Page {{page}} sur {{total}}',
     nextPage: 'Suivant',

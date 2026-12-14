@@ -17,7 +17,15 @@ import {
 } from '../types/validation';
 import { calculatePagination } from '../utils/response';
 import { logger } from '../utils/logger';
-import { coerceProjectType } from '../types/validation';
+import {
+  coerceProjectType,
+  INVALID_PROJECT_TYPE_MESSAGE,
+} from '../types/validation';
+import {
+  canUseProjectType,
+  hasModule,
+  moduleForProjectType,
+} from './moduleAccess';
 import {
   MODEL_TYPE_COMPATIBILITY,
   resolveProjectModel,
@@ -49,6 +57,15 @@ export async function createProject(
   userId: string,
   data: CreateProjectData
 ): Promise<Project> {
+  // A restricted type (MEDUSA) needs its module: refused with the
+  // invalid-type message. Outside the try so the ApiError is not re-wrapped
+  // below.
+  if (!(await canUseProjectType(userId, data.type))) {
+    throw ApiError.validationError(
+      INVALID_PROJECT_TYPE_MESSAGE,
+      'VALIDATION_ERROR'
+    );
+  }
   try {
     const project = await prisma.project.create({
       data: {
@@ -439,6 +456,51 @@ export async function updateProject(
 
     if (!existingProject) {
       return null; // Project not found or user is not the owner
+    }
+
+    // Switching TO a restricted type (MEDUSA) needs the module; refused with
+    // the invalid-type message (the zod check of a truly unknown type answers
+    // in its own shape, so this does not hide that the type exists).
+    if (
+      data.type !== undefined &&
+      data.type !== existingProject.type &&
+      !(await canUseProjectType(userId, data.type))
+    ) {
+      throw ApiError.validationError(
+        INVALID_PROJECT_TYPE_MESSAGE,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    // A project switched TO a restricted type must not stay shared with an
+    // account that lacks the module: the share would hand them the module's
+    // project without the grant. Pending link shares (no account yet) count
+    // as not granted. The owner holds the module, so naming it leaks nothing.
+    const restrictedModule =
+      data.type !== undefined && data.type !== existingProject.type
+        ? moduleForProjectType(data.type)
+        : null;
+    if (restrictedModule) {
+      const shares = await prisma.projectShare.findMany({
+        where: { projectId, status: { in: ['pending', 'accepted'] } },
+        select: { sharedWithId: true, email: true },
+      });
+      for (const share of shares) {
+        let recipientId = share.sharedWithId;
+        if (!recipientId && share.email) {
+          const u = await prisma.user.findUnique({
+            where: { email: share.email },
+            select: { id: true },
+          });
+          recipientId = u?.id ?? null;
+        }
+        if (!recipientId || !(await hasModule(recipientId, restrictedModule))) {
+          throw ApiError.validationError(
+            'This project is shared with accounts that cannot use this project type. Remove those shares first.',
+            'VALIDATION_ERROR'
+          );
+        }
+      }
     }
 
     // The model must be compatible with the type the project will HAVE once

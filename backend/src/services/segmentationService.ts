@@ -60,9 +60,16 @@ import { resolveSegmentationSource } from './video/types';
 import { serialiseImageMetricsForStorage } from './metrics/rasterImageMetrics';
 import {
   modelReadsPixelSize,
+  modelRequiresPixelSize,
+  PIXEL_SIZE_REQUIRED_MESSAGE,
   pixelSizeFormValue,
   resolveSegmentationPixelSizeUm,
 } from './segmentationPixelSize';
+import {
+  canUseModel,
+  canUseProjectType,
+  moduleForModel,
+} from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
 
 export interface SegmentationPoint {
@@ -114,6 +121,11 @@ export interface SegmentationPolygon {
   /** The model's own semantic class (`microcapsule`, `membrane`, `sperm`, ...).
    *  `metricsCalculator` splits membranes from capsules on it. */
   class?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }
 
 /**
@@ -193,6 +205,9 @@ export function extractTrackedPolys(
   }
   return m;
 }
+
+/** Prefix of the track ids the MEDUSA tracker mints (`filopodia.py`). */
+const FILOPODIA_TRACK_ID_PREFIX = 'filo_';
 
 export function diffTrackOps(
   previousPolys: unknown[],
@@ -1433,6 +1448,17 @@ export class SegmentationService {
         );
       }
 
+      // Restricted module (MEDUSA): the requester must hold it for both the
+      // model and the project type. Every single-frame path ends here (queue
+      // worker, editor resegment); `requestBatchSegmentation` refuses
+      // restricted models instead. Answered like a missing image.
+      if (
+        !(await canUseModel(userId, model)) ||
+        !(await canUseProjectType(userId, projectType))
+      ) {
+        throw new Error('Image not found or no access');
+      }
+
       // Nothing is written for an attempt whose slot was taken from it: the
       // image is the newer attempt's now (`PermitRevokedError`).
       assertSlotHeld(options.slot);
@@ -1497,11 +1523,12 @@ export class SegmentationService {
       formData.append('model', model);
       formData.append('threshold', threshold.toString());
       formData.append('detect_holes', (detectHoles ?? true).toString());
-      // The image's pixel size, for the one model that reads it: the spheroid
-      // disintegration model resamples the frame to the 1.28 µm/px it was
-      // validated at. Every other model's /segment answers 400 to the field,
-      // so it is appended only here, and only with a usable value. The
-      // container lookup runs only for a frame of this model.
+      // The image's pixel size, for the models that read it: spheroid
+      // disintegration resamples the frame to the 1.28 µm/px it was validated
+      // at, MEDUSA to 0.09678 µm/px and requires it. Every other model's
+      // /segment answers 400 to the field, so it is appended only here, and
+      // only with a usable value. The container lookup runs only for a frame
+      // of these models.
       let pixelSizeUm: number | null = null;
       if (modelReadsPixelSize(model)) {
         const container = image.parentVideoId
@@ -1515,6 +1542,10 @@ export class SegmentationService {
           image: image.pixelSizeUm,
           project: projectRecord?.pixelSizeUm,
         });
+      }
+      // MEDUSA cannot run without a scale; never send it a frame without one.
+      if (modelRequiresPixelSize(model) && pixelSizeUm === null) {
+        throw new Error(PIXEL_SIZE_REQUIRED_MESSAGE);
       }
       const pixelSizeField = pixelSizeFormValue(model, pixelSizeUm);
       if (pixelSizeField !== null) {
@@ -2085,6 +2116,14 @@ export class SegmentationService {
       threshold,
       imageIds: images.map(img => img.id),
     });
+
+    // The batch endpoint checks no grant and sends no pixel size: a model that
+    // needs either must go through `requestSegmentation`, one frame at a time.
+    if (moduleForModel(model) !== null || modelRequiresPixelSize(model)) {
+      throw new Error(
+        `Model '${model}' is segmented one frame at a time, not in a batch`
+      );
+    }
 
     try {
       // Create FormData for batch request
@@ -3512,9 +3551,35 @@ export class SegmentationService {
       previousParsed,
       newDbPolygons as unknown[]
     );
+    // MEDUSA track ids (`filo_...`, `_TRACK_ID_PREFIX` in
+    // segmentation/api/filopodia.py) never propagate, judged by the stored id
+    // so it holds after the project's type was switched away from filopodia.
+    for (const tid of Array.from(deletes)) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        deletes.delete(tid);
+      }
+    }
+    for (const tid of Array.from(renames.keys())) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        renames.delete(tid);
+      }
+    }
     // Fresh trackIds (in new but not previous) intentionally don't
     // propagate — they're user-painted on this frame only.
     if (renames.size === 0 && deletes.size === 0) {
+      return [];
+    }
+
+    // MEDUSA (`filopodia`) frames carry a `trackId` on closed polygons, but a
+    // filopodium deleted or relabelled on ONE frame is an edit of that frame's
+    // detection, not of the whole track. Identities are re-derived the next
+    // time the film is tracked (queue completion or resegment). Mirroring the
+    // delete would wipe the filopodium from every frame of the film.
+    const container = await this.prisma.image.findUnique({
+      where: { id: parentVideoId },
+      select: { project: { select: { type: true } } },
+    });
+    if (container?.project?.type === 'filopodia') {
       return [];
     }
 
