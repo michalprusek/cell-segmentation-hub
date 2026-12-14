@@ -238,7 +238,8 @@ class _RecordingLoader:
     def predict_neurite_soma(self, image, *a, **k):
         return self._record("neurite_soma", image)
 
-    def predict_medusa(self, image, *a, **k):
+    def predict_medusa(self, image, pixel_size_um, *a, **k):
+        self.medusa_pixel_size_um = pixel_size_um
         return self._record("medusa", image)
 
     def predict_neurite_classical(self, images, *a, **k):
@@ -271,6 +272,16 @@ def test_every_model_is_accounted_for():
     assert len(EIGHT_BIT_MODELS) == 10
     assert not set(EIGHT_BIT_MODELS) & input_depth.NATIVE_DEPTH_MODELS
     assert len(set(EIGHT_BIT_MODELS) | input_depth.NATIVE_DEPTH_MODELS) == 15
+
+
+def test_the_dispatch_hands_medusa_the_pixel_size_it_was_given():
+    loader = _RecordingLoader()
+    source = Image.fromarray(_camera_frame())
+
+    routes._dispatch_inference(loader, "medusa", source, 0.5, True, pixel_size_um=0.0631)
+
+    assert loader.seen["medusa"] is source
+    assert loader.medusa_pixel_size_um == 0.0631
 
 
 @pytest.mark.parametrize("model", EIGHT_BIT_MODELS)

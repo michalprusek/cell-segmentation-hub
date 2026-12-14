@@ -685,7 +685,7 @@ export default {
         },
         medusa: {
           name: 'MEDUSA (filopodia)',
-          description: 'Filopodia segmentation and tracking (restricted)',
+          description: 'Segmentace a sledování filopodií (omezený přístup)',
         },
       },
     },
@@ -728,7 +728,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, ansámbl 4 foldů) pro segmentaci neuritů a somat na fluorescenčních snímcích sloučených z několika kanálů: kanály zaškrtnete, každý se normalizuje na vlastní šum pozadí a sloučí se do jednoho šedotónového obrazu. Dice na držených snímcích 0,843 neurit / 0,879 soma, na 15 ručně opravených snímcích ze čtyř jamek při asi 0,18 µm/px. Při slabém barvení najde jen část neuritů a často žádná somata, proto takové snímky zkontrolujte v editoru.',
       neurite_soma_classical:
         'Klasická segmentace neuritů a somat bez neuronové sítě a bez vah (Meijeringův hřebenový filtr a tvarová pravidla; jen CPU, asi 1,3 s na snímek 1024 × 1024). Pro fluorescenční snímky, na nichž je buňka vidět až po spojení několika kanálů: zaškrtnete kanály, každý se normalizuje na vlastní šum pozadí a sloučí se do jednoho obrazu ve stupních šedi. Slabá, rozplizlá somata najde jen někdy — zkontrolujte je v editoru.',
-      medusa: 'Filopodia segmentation and tracking (restricted)',
+      medusa: 'Segmentace a sledování filopodií (omezený přístup)',
     },
     dataUsageTitle: 'Použití dat a soukromí',
     dataUsageDescription:

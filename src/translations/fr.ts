@@ -701,7 +701,7 @@ export default {
         },
         medusa: {
           name: 'MEDUSA (filopodia)',
-          description: 'Filopodia segmentation and tracking (restricted)',
+          description: 'Segmentation et suivi des filopodes (accès restreint)',
         },
       },
     },
@@ -744,7 +744,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, ensemble de 4 folds) pour segmenter neurites et somas sur des images de fluorescence fusionnées à partir de plusieurs canaux : vous cochez les canaux, chacun est normalisé par son propre bruit de fond et ils sont fusionnés en une image en niveaux de gris. Dice sur images réservées 0,843 neurite / 0,879 soma, sur 15 images corrigées à la main provenant de quatre puits à environ 0,18 µm/px. Sur un marquage faible, il ne trouve qu’une partie des neurites et souvent aucun soma : vérifiez donc ces images dans l’éditeur.',
       neurite_soma_classical:
         'Segmentation classique des neurites et des somas, sans réseau de neurones et sans poids (filtre de crêtes de Meijering et règles de forme ; CPU uniquement, environ 1,3 s par image de 1024 × 1024). Pour les images de fluorescence où une cellule n’est visible que lorsque plusieurs canaux sont pris ensemble : vous cochez les canaux, chacun est normalisé par son propre bruit de fond et ils sont fusionnés en une seule image en niveaux de gris. Les somas faibles et diffus ne sont trouvés qu’une partie du temps : vérifiez-les dans l’éditeur.',
-      medusa: 'Filopodia segmentation and tracking (restricted)',
+      medusa: 'Segmentation et suivi des filopodes (accès restreint)',
     },
     dataUsageTitle: 'Utilisation des données et confidentialité',
     dataUsageDescription:

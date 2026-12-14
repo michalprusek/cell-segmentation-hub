@@ -798,8 +798,10 @@ growth cones; the only model of the `filopodia` project type (2026-12-14).
 - Tracking and metrics run on the CPU in the ML service
   (`/api/v1/filopodia/track` and `/filopodia/metrics`, see
   [ML service API](../api/ml-service.md#filopodia-medusa-tracking-and-metrics));
-  the export adds `filopodia_metrics/` with per-filopodium, per-cone, per-track
-  and per-cone-dynamics CSVs and a `metadata.csv` that carries the definitions.
+  the export adds `filopodia_metrics/` with per-filopodium and per-cone CSVs
+  and a `metadata.csv` that carries the definitions; the per-track and
+  per-cone-dynamics CSVs only for a film of more than one frame with a known
+  frame interval of at most 10 s.
 - Timing: about 8.5 s per 1280 × 1280 frame in production (one 24-frame test
   film, 2026-12-14); the registry figures are placeholders.
 

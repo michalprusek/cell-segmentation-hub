@@ -30,9 +30,10 @@ Definitions (they are also written into the metadata sheet):
   * dynamics (frame interval <= 10 s only): length change over windows of at
     least 20 s; |change| <= 0.86 um (2 x 0.43 um, the upper end of the
     0.38-0.43 um inter-annotator length sigma on one film, a lower bound) is
-    "stalled". A track is censored on a side unless its home cone was observed
-    on both frames of the interval there; censored tracks are flagged, not
-    dropped, and births/deaths count only events inside observed intervals.
+    "stalled". A track is censored on a side unless it sits in its home cone
+    on its end frame there and that cone was observed on the neighbouring
+    frame; censored tracks are flagged, not dropped, and births/deaths count
+    only events inside observed intervals.
 """
 from __future__ import annotations
 
@@ -210,7 +211,8 @@ def track_frames(frames: Dict[int, List[_Inst]], max_age: int = MAX_AGE, min_iou
     assign: Dict[tuple, int] = {}
     for f in sorted(frames):
         H = frames[f]
-        alive = [t for t in active if f - t.last_frame - 1 <= max_age]
+        # a track unseen for more than max_age frames can never match again
+        active = alive = [t for t in active if f - t.last_frame - 1 <= max_age]
         done = set()
         if alive and H:
             M = _iou_matrix([t.last for t in alive], H)
@@ -358,7 +360,7 @@ def _link_cones(per_frame: Dict[int, Dict[int, tuple]]) -> Dict[tuple, int]:
     for f in sorted(per_frame):
         keys = sorted(per_frame[f])
         boxes = [per_frame[f][k] for k in keys]
-        alive = [t for t in active if f - t[1] - 1 <= MAX_AGE]
+        active = alive = [t for t in active if f - t[1] - 1 <= MAX_AGE]
         done = set()
         if alive and boxes:
             M = np.array([[_box_iou(t[2], b) for b in boxes] for t in alive])
@@ -569,10 +571,11 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                 first_frame=fs[0], last_frame=fs[-1], n_frames=len(fs),
                 lifetime_s=(fs[-1] - fs[0] + 1) * dt,
                 # an event counts only inside an interval observed for the
-                # home cone: the cone detected on BOTH of its frames (a track
-                # that entered the home cone from another one is censored)
-                censored_left=not (fs[0] in seen and fs[0] - 1 in seen),
-                censored_right=not (fs[-1] in seen and fs[-1] + 1 in seen),
+                # home cone: the track in that cone on its first (last) frame
+                # and the cone detected on both frames of the interval (a track
+                # that entered or left the home cone from another is censored)
+                censored_left=not (cones[0] == home and fs[0] - 1 in seen),
+                censored_right=not (cones[-1] == home and fs[-1] + 1 in seen),
                 max_length_um=max(L.values()),
                 extension_velocity_um_per_min=float(np.mean(ext)) if ext else float("nan"),
                 retraction_velocity_um_per_min=float(np.mean(ret)) if ret else float("nan"),
@@ -657,7 +660,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("def_observed_min", "per cone: number of intervals between consecutive frame indices on which the cone was detected (at least one filopodium) on both frames, x interval / 60 (minutes); gaps in the export or in the detection are not observed time"),
         ("def_dynamics", f"per track, one window from each frame to the first frame of the track {WINDOW_S:g} s or more later (up to {MAX_AGE} intervals more), so windows overlap; |length change| <= {DEAD_BAND_UM:.2f} um is stalled; extension (retraction) velocity = mean over the extending (retracting) windows only, um/min, retraction given as a positive number; frac_* = share of windows"),
         ("track_ids_source", "track ids (filo_<pass>_<n>) are those stored with the frames at export time; filopodia drawn or deleted by hand after the last tracking pass are not re-linked until the film is tracked again; see tracking_status"),
-        ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the home cone was not detected on the frame before the track's first, or on that first frame itself (it may have started earlier or elsewhere), censored_right likewise at its last; censored tracks are flagged and kept; no Kaplan-Meier"),
+        ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the track's first frame is not in its home cone, or the home cone was not detected on the frame before (it may have started earlier or elsewhere), censored_right likewise at its last; censored tracks are flagged and kept; no Kaplan-Meier"),
         ("def_births_deaths", "per cone: births = tracks not censored at the start, deaths = tracks not censored at the end, i.e. events inside an observed interval (counts); births_per_min and deaths_per_min divide them by observed_min"),
         ("def_track_cone", "a track is attributed to the cone it spends most frames in (n_cones > 1 when the ROI linking moved it between cones); its censoring is judged on that cone"),
         ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),

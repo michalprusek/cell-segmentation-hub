@@ -121,6 +121,25 @@ export const MODEL_TYPE_COMPATIBILITY: Record<
 })();
 
 /**
+ * The queue worker's compatibility rule (`segmentationService`), for callers
+ * that must refuse before they queue: a forced resegment deletes the old
+ * result as it enqueues, so a job the worker would reject must not get there.
+ * A missing type is `spheroid`, as in the worker.
+ */
+export function isModelCompatibleWithProjectType(
+  model: string,
+  projectType: string | null | undefined
+): boolean {
+  const type = projectType || 'spheroid';
+  if (!Object.hasOwn(MODEL_TYPE_COMPATIBILITY, type)) {
+    return false;
+  }
+  const compatible: readonly string[] =
+    MODEL_TYPE_COMPATIBILITY[type as ProjectTypeKey];
+  return compatible.includes(model);
+}
+
+/**
  * Type-level set of the models compatible with a given project type, derived
  * by filtering the registry. Constrains `DEFAULT_MODEL_BY_PROJECT_TYPE` below
  * so an incompatible default is a compile error, not a runtime 400.

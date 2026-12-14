@@ -8,6 +8,7 @@ import { ResponseHelper } from '../../utils/response';
 import { prisma } from '../../db';
 import * as ProjectService from '../../services/projectService';
 import {
+  isModelCompatibleWithProjectType,
   modelMergesChannels,
   resolveDetectHoles,
   resolveProjectModel,
@@ -156,6 +157,14 @@ class QueueController {
         !(await canUseProjectType(userId, ctx.type))
       ) {
         ResponseHelper.notFound(res, 'Projekt nenalezen');
+        return;
+      }
+      // The worker would reject it; refuse before anything is queued.
+      if (!isModelCompatibleWithProjectType(resolvedModel, ctx.type)) {
+        ResponseHelper.validationError(
+          res,
+          `Model '${resolvedModel}' is not compatible with this project's type`
+        );
         return;
       }
       if (modelRequiresPixelSize(resolvedModel)) {
@@ -346,6 +355,15 @@ class QueueController {
         !(await canUseProjectType(userId, project.type))
       ) {
         ResponseHelper.notFound(res, 'Projekt nenalezen nebo nemáte oprávnění');
+        return;
+      }
+      // Before `addBatchToQueue`: a forced resegment deletes the old result as
+      // it queues, and the worker would reject an incompatible model.
+      if (!isModelCompatibleWithProjectType(resolvedModel, project.type)) {
+        ResponseHelper.validationError(
+          res,
+          `Model '${resolvedModel}' is not compatible with this project's type`
+        );
         return;
       }
       // Before `addBatchToQueue`: a forced resegment deletes the old

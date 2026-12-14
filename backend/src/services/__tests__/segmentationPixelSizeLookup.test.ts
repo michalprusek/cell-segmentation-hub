@@ -68,6 +68,7 @@ describe('countPixelSizeRefusals', () => {
       missing: 0,
       outOfRange: 0,
       tooLarge: 0,
+      tooSmall: 0,
       unknownSize: 0,
     });
   });
@@ -95,6 +96,7 @@ describe('countPixelSizeRefusals', () => {
       missing: 1,
       outOfRange: 1,
       tooLarge: 0,
+      tooSmall: 0,
       unknownSize: 0,
     });
     const msg = pixelSizeRefusalMessage(r, 'Pixel size required');
@@ -120,6 +122,7 @@ describe('countPixelSizeRefusals', () => {
       missing: 0,
       outOfRange: 0,
       tooLarge: 0,
+      tooSmall: 0,
       unknownSize: 2,
     });
     expect(pixelSizeRefusalMessage(r, 'Pixel size required')).toMatch(
@@ -133,14 +136,32 @@ describe('countPixelSizeRefusals', () => {
       missing: 0,
       outOfRange: 0,
       tooLarge: 0,
+      tooSmall: 0,
       unknownSize: 0,
     });
+  });
+
+  it('refuses a frame with a side under one pixel after resampling', async () => {
+    // 1 x 1280 at 0.03 um/px: 0.31 x 397 canonical px, rounded 0 x 397.
+    images([row({ width: 1, height: 1280, pixelSizeUm: 0.03 })]);
+    const r = await countPixelSizeRefusals(['i'], 'p');
+    expect(r.tooSmall).toBe(1);
+    expect(r.tooLarge).toBe(0);
+    expect(pixelSizeRefusalMessage(r, 'Pixel size required')).toMatch(
+      /at least one pixel per side/
+    );
   });
 
   it('has no message when nothing is refused', () => {
     expect(
       pixelSizeRefusalMessage(
-        { missing: 0, outOfRange: 0, tooLarge: 0, unknownSize: 0 },
+        {
+          missing: 0,
+          outOfRange: 0,
+          tooLarge: 0,
+          tooSmall: 0,
+          unknownSize: 0,
+        },
         'Pixel size required'
       )
     ).toBeNull();

@@ -33,14 +33,24 @@ export function roundHalfEven(x: number): number {
   return f % 2 === 0 ? f : f + 1;
 }
 
+/** Sides of the frame after MEDUSA resamples it, rounded as `encode.py` does. */
+export function medusaCanonicalSides(
+  width: number,
+  height: number,
+  pixelSizeUm: number
+): [number, number] {
+  const s = pixelSizeUm / MEDUSA_CANON_PX_UM;
+  return [roundHalfEven(width * s), roundHalfEven(height * s)];
+}
+
 /** Pixels of the frame after MEDUSA resamples it, rounded as `encode.py` does. */
 export function medusaCanonicalPixels(
   width: number,
   height: number,
   pixelSizeUm: number
 ): number {
-  const s = pixelSizeUm / MEDUSA_CANON_PX_UM;
-  return roundHalfEven(width * s) * roundHalfEven(height * s);
+  const [w, h] = medusaCanonicalSides(width, height, pixelSizeUm);
+  return w * h;
 }
 
 export interface PixelSizeRefusals {
@@ -50,6 +60,8 @@ export interface PixelSizeRefusals {
   outOfRange: number;
   /** MEDUSA only: more than `MEDUSA_MAX_CANON_PIXELS` after resampling. */
   tooLarge: number;
+  /** MEDUSA only: a side shorter than one pixel after resampling. */
+  tooSmall: number;
   /** MEDUSA, `unknownSizeRefused` only: width or height not recorded. */
   unknownSize: number;
 }
@@ -72,6 +84,7 @@ export async function countPixelSizeRefusals(
     missing: 0,
     outOfRange: 0,
     tooLarge: 0,
+    tooSmall: 0,
     unknownSize: 0,
   };
   if (imageIds.length === 0) {
@@ -129,11 +142,14 @@ export async function countPixelSizeRefusals(
       if (unknownSizeRefused) {
         out.unknownSize++;
       }
-    } else if (
-      medusaCanonicalPixels(img.width, img.height, scale) >
-      MEDUSA_MAX_CANON_PIXELS
-    ) {
-      out.tooLarge++;
+    } else {
+      // The ML service refuses both (`routes.py`, the medusa guard).
+      const [w, h] = medusaCanonicalSides(img.width, img.height, scale);
+      if (Math.min(w, h) < 1) {
+        out.tooSmall++;
+      } else if (w * h > MEDUSA_MAX_CANON_PIXELS) {
+        out.tooLarge++;
+      }
     }
   }
   return out;
@@ -157,6 +173,11 @@ export function pixelSizeRefusalMessage(
   if (refusals.tooLarge > 0) {
     parts.push(
       `MEDUSA segments at most ${MEDUSA_MAX_CANON_PIXELS} pixels after resampling to ${MEDUSA_CANON_PX_UM} µm/px (${refusals.tooLarge} image(s) larger); crop the frames or check the pixel size`
+    );
+  }
+  if (refusals.tooSmall > 0) {
+    parts.push(
+      `MEDUSA needs at least one pixel per side after resampling to ${MEDUSA_CANON_PX_UM} µm/px (${refusals.tooSmall} image(s) thinner); check the pixel size`
     );
   }
   if (refusals.unknownSize > 0) {

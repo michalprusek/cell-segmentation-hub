@@ -206,6 +206,9 @@ export function extractTrackedPolys(
   return m;
 }
 
+/** Prefix of the track ids the MEDUSA tracker mints (`filopodia.py`). */
+const FILOPODIA_TRACK_ID_PREFIX = 'filo_';
+
 export function diffTrackOps(
   previousPolys: unknown[],
   newPolys: unknown[]
@@ -3548,6 +3551,19 @@ export class SegmentationService {
       previousParsed,
       newDbPolygons as unknown[]
     );
+    // MEDUSA track ids (`filo_...`, `_TRACK_ID_PREFIX` in
+    // segmentation/api/filopodia.py) never propagate, judged by the stored id
+    // so it holds after the project's type was switched away from filopodia.
+    for (const tid of Array.from(deletes)) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        deletes.delete(tid);
+      }
+    }
+    for (const tid of Array.from(renames.keys())) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        renames.delete(tid);
+      }
+    }
     // Fresh trackIds (in new but not previous) intentionally don't
     // propagate — they're user-painted on this frame only.
     if (renames.size === 0 && deletes.size === 0) {

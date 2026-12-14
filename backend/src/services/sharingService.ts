@@ -60,9 +60,13 @@ export async function shareProjectByEmail(
       throw new Error('Project is already shared with this user');
     }
 
-    // A restricted project type (MEDUSA) can only be shared with a REGISTERED
-    // account that holds the module. The sharer holds it, so naming the reason
-    // discloses nothing to them. ("Cannot share" maps to 400 in the controller.)
+    // A restricted project type (MEDUSA) can only be shared by an owner who
+    // still holds the module (a revoked owner gets the missing-project answer)
+    // and with a REGISTERED account that holds it. ("Cannot share" maps to 400
+    // in the controller.)
+    if (!(await canUseProjectType(sharedById, project.type))) {
+      throw new Error('Project not found or access denied');
+    }
     if (moduleForProjectType(project.type) !== null) {
       const recipient = await prisma.user.findUnique({
         where: { email: data.email },
@@ -178,7 +182,8 @@ export async function shareProjectByLink(
       },
     });
 
-    if (!project) {
+    // A restricted type (MEDUSA): only an owner who still holds the module.
+    if (!project || !(await canUseProjectType(sharedById, project.type))) {
       throw new Error('Project not found or access denied');
     }
 

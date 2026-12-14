@@ -159,6 +159,10 @@ export function splitShapeIdentity(
     // `neuriteSomaIds` reads the piece exactly as it reads the original.
     if (original.somaIds !== undefined) piece.somaIds = [...original.somaIds];
     if (original.somaId !== undefined) piece.somaId = original.somaId;
+    // A filopodium's piece stays in its growth cone, and a seam-cut outline's
+    // pieces stay flagged (the cut may run through any of them).
+    if (original.coneIndex !== undefined) piece.coneIndex = original.coneIndex;
+    if (original.seamCut !== undefined) piece.seamCut = original.seamCut;
     return piece;
   });
 }

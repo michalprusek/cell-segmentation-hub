@@ -163,6 +163,22 @@ def test_a_track_that_enters_its_home_cone_from_another_is_censored():
     assert D[T["T"]["cone_id"]]["births"] == "0"
 
 
+def test_a_track_that_starts_in_another_cone_is_censored_even_when_home_was_seen():
+    """Y is detected on every frame; T sits in X on frames 1-2, then in Y (its
+    home) on 3-6. Y was seen on frames 0 and 1, but T did not start in Y."""
+    frames = []
+    for f in range(7):
+        P = [poly(f"s{f}", bar(400, 500, 400), 1, "S")]
+        if f in (1, 2):
+            P.append(poly(f"tx{f}", bar(60, 160, 100), 0, "T"))
+        if 3 <= f <= 6:
+            P.append(poly(f"ty{f}", bar(400, 500, 420), 1, "T"))
+        frames.append(F.MetricsFrame(frame_index=f, polygons=P))
+    T = {x["track_id"]: x for x in sheet(run(frames), "tracks.csv")}
+    assert T["T"]["cone_id"] == T["S"]["cone_id"] and T["T"]["n_cones"] == "2"
+    assert (T["T"]["censored_left"], T["T"]["censored_right"]) == ("yes", "yes")
+
+
 def test_a_birth_needs_the_frame_before_to_be_observed():
     out = run(_swap((0, 1, 2, 3), {0, 1, 2, 3}, {2, 3}))
     T = {x["track_id"]: x for x in sheet(out, "tracks.csv")}

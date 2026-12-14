@@ -709,7 +709,7 @@ export default {
         },
         medusa: {
           name: 'MEDUSA (filopodia)',
-          description: 'Filopodia segmentation and tracking (restricted)',
+          description: 'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
         },
       },
     },
@@ -752,7 +752,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, 4-Fold-Ensemble) zur Segmentierung von Neuriten und Somata auf Fluoreszenzbildern, die aus mehreren Kanälen zusammengeführt werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert und sie werden zu einem Graustufenbild zusammengeführt. Dice auf zurückgehaltenen Bildern 0,843 Neurit / 0,879 Soma, auf 15 von Hand korrigierten Bildern aus vier Wells bei etwa 0,18 µm/px. Bei schwacher Färbung findet es nur einen Teil der Neuriten und oft keine Somata, prüfen Sie solche Bilder daher im Editor.',
       neurite_soma_classical:
         'Klassische Segmentierung von Neuriten und Somata ohne neuronales Netz und ohne Gewichte (Meijering-Gratfilter plus Formregeln; nur CPU, etwa 1,3 s pro Bild von 1024 × 1024). Für Fluoreszenzbilder, in denen eine Zelle erst sichtbar wird, wenn mehrere Kanäle zusammengenommen werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert, und sie werden zu einem Graustufenbild zusammengeführt. Schwache, diffuse Somata werden nur manchmal gefunden — prüfen Sie sie im Editor.',
-      medusa: 'Filopodia segmentation and tracking (restricted)',
+      medusa: 'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
     },
     dataUsageTitle: 'Datennutzung und Datenschutz',
     dataUsageDescription:

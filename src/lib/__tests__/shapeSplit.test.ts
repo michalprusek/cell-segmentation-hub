@@ -250,6 +250,23 @@ describe('splitShapeIdentity on a closed polygon', () => {
     expect(c.instanceId).toBeUndefined();
     expect('instanceId' in c).toBe(false);
   });
+
+  it("a filopodium's other piece stays in its cone and keeps the seam flag, not the track", () => {
+    const filopodium: Polygon = {
+      id: 'polygon_3',
+      points: [...small, ...large],
+      type: 'external',
+      class: 'filopodium',
+      confidence: 0.95,
+      coneIndex: 2,
+      seamCut: true,
+      trackId: 'filo_ab12cd_4',
+    };
+    const [a, b] = splitShapeIdentity(filopodium, [small, large], mint);
+    expect(a).toMatchObject({ coneIndex: 2, seamCut: true });
+    expect(a.trackId).toBeUndefined();
+    expect(b).toMatchObject({ id: 'polygon_3', trackId: 'filo_ab12cd_4' });
+  });
 });
 
 describe('defaultSplitIdMinter', () => {

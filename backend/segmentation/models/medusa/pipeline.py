@@ -211,9 +211,14 @@ def run(net_mw, net_hn, native: np.ndarray, px_um: float, dev: str):
 
 
 def to_native_polygons(res: dict, native_shape):
-    """Outline of each canonical mask, mapped to native pixel coordinates (pixel centres)."""
-    s = res["scale"]
+    """Outline of each canonical mask, mapped to native pixel coordinates (pixel centres).
+
+    The ratio per axis is the one ``cv2.resize`` applied (canonical size / native
+    size, each side rounded separately), not the nominal ``scale``: the two differ
+    by up to half a canonical pixel over the frame."""
     Hn, Wn = native_shape
+    Hc, Wc = res["canon_shape"]
+    sx, sy = Wc / Wn, Hc / Hn
     polys = []
     for i, m in enumerate(res["stack"]):
         cs, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -222,11 +227,13 @@ def to_native_polygons(res: dict, native_shape):
         c = max(cs, key=cv2.contourArea)[:, 0, :].astype(np.float64)
         if len(c) < 3:
             continue
-        pts = (c + 0.5) / s - 0.5
+        pts = np.empty_like(c)
+        pts[:, 0] = (c[:, 0] + 0.5) / sx - 0.5
+        pts[:, 1] = (c[:, 1] + 0.5) / sy - 0.5
         pts[:, 0] = np.clip(pts[:, 0], 0, Wn - 1)
         pts[:, 1] = np.clip(pts[:, 1], 0, Hn - 1)
         polys.append(dict(points=pts, score=float(res["scores"][i]), seam_cut=bool(res["cut"][i]),
                           cone_index=int(res["roi"][i])))
-    rois = [[(x0 + 0.5) / s - 0.5, (y0 + 0.5) / s - 0.5, (x1 + 0.5) / s - 0.5, (y1 + 0.5) / s - 0.5]
+    rois = [[(x0 + 0.5) / sx - 0.5, (y0 + 0.5) / sy - 0.5, (x1 + 0.5) / sx - 0.5, (y1 + 0.5) / sy - 0.5]
             for x0, y0, x1, y1 in res["rois"]]
     return polys, rois

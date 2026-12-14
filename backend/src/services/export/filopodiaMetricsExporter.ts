@@ -49,8 +49,21 @@ export interface FilopodiaExportImage {
   isVideoContainer?: boolean | null;
   frameIndex?: number | null;
   pixelSizeUm?: number | null;
-  segmentation?: { polygons?: string | null; model?: string | null } | null;
+  segmentation?: {
+    polygons?: string | null;
+    model?: string | null;
+    /** The size the ML service segmented (a fallback when the image row has
+     *  none, e.g. some BMP uploads). */
+    imageWidth?: number | null;
+    imageHeight?: number | null;
+  } | null;
 }
+
+/** The first positive size among `values`, else null. */
+const firstSize = (
+  ...values: Array<number | null | undefined>
+): number | null =>
+  values.find((v): v is number => typeof v === 'number' && v > 0) ?? null;
 
 export interface FilopodiaMetricsOutcome {
   /** Units whose CSV files were written. */
@@ -156,7 +169,14 @@ async function buildUnits(
         isVideoContainer: true,
         frameIndex: true,
         pixelSizeUm: true,
-        segmentation: { select: { polygons: true, model: true } },
+        segmentation: {
+          select: {
+            polygons: true,
+            model: true,
+            imageWidth: true,
+            imageHeight: true,
+          },
+        },
       },
     });
     for (const row of rows) {
@@ -198,8 +218,16 @@ async function buildUnits(
       containerPixelSizeUm: usable(container?.pixelSizeUm),
       imagePixelSizeUm: usable(first?.pixelSizeUm),
       frameIntervalS: intervalMs === null ? null : intervalMs / 1000,
-      width: first?.width ?? container?.width ?? null,
-      height: first?.height ?? container?.height ?? null,
+      width: firstSize(
+        first?.width,
+        first?.segmentation?.imageWidth,
+        container?.width
+      ),
+      height: firstSize(
+        first?.height,
+        first?.segmentation?.imageHeight,
+        container?.height
+      ),
       channelCount: Array.isArray(channels) ? Math.max(1, channels.length) : 1,
       frames,
     });
@@ -210,8 +238,8 @@ async function buildUnits(
       containerPixelSizeUm: null,
       imagePixelSizeUm: usable(still.pixelSizeUm),
       frameIntervalS: null,
-      width: still.width ?? null,
-      height: still.height ?? null,
+      width: firstSize(still.width, still.segmentation?.imageWidth),
+      height: firstSize(still.height, still.segmentation?.imageHeight),
       channelCount: 1,
       frames: [{ ...still, frameIndex: still.frameIndex ?? 0 }],
     });

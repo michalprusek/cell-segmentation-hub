@@ -414,7 +414,7 @@ metrics export does not hold up a tracking call.
 | Method | Path                        | Purpose                                                                                     |
 | ------ | --------------------------- | ------------------------------------------------------------------------------------------- |
 | POST   | `/api/v1/filopodia/track`   | Cross-frame identity of closed filopodium polygons; answers `track_ids` per frame           |
-| POST   | `/api/v1/filopodia/metrics` | The CSV sheets of the export (`filopodia`, `cones`, `tracks`, `cone_dynamics`, `metadata`)  |
+| POST   | `/api/v1/filopodia/metrics` | The CSV sheets of the export (`filopodia`, `cones`, `metadata`; `tracks` and `cone_dynamics` only for more than one frame at a known interval ≤ 10 s) |
 
 - **`/filopodia/track`**: per frame, Hungarian matching on the IoU of masks
   dilated by 3 px (pixels of the uploaded frame), a match needs IoU ≥ 0.1, a

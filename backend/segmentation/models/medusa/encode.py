@@ -6,7 +6,8 @@ Transcribed from the filopodia research code (not importable here):
   * ``fit_window`` / ``constants`` / ``render`` = ``code/dl/mw_encode.py`` (the "mw" multi-window encoding)
 
 Every model input is built from the RAW camera counts of the frame sent, at native depth (it must be the Lifeact
-channel; nothing here checks which channel it is). The display window is
+channel; nothing here checks which channel it is). A colour file is first converted to luminance
+(``model_loader._mt_image_array``), which mixes its channels: raw-count inference needs an isolated grey Lifeact plane. The display window is
 fitted per frame (p1 .. p99.5 of the full native frame, gamma 0.5), then both the 8-bit display and the float raw
 counts are resampled to the canonical grid of 0.09678 um/px (INTER_AREA when shrinking, INTER_CUBIC when enlarging),
 and the network sees three windows of the same counts: R the display, G an asinh window, B a linear window (both
