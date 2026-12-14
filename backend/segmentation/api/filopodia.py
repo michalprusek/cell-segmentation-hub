@@ -26,8 +26,9 @@ Definitions (they are also written into the metadata sheet):
     raw counts in a 3-6 px ring around the polygon, other filopodia excluded.
   * dynamics (frame interval <= 10 s only): length change over windows of at
     least 20 s; |change| <= 0.86 um (2 x 0.43 um, the human length sigma) is
-    "stalled". Tracks starting on the first or ending on the last frame are
-    censored and flagged, not dropped.
+    "stalled". A track is censored on a side when its cone was not observed
+    on the neighbouring frame there; censored tracks are flagged, not dropped,
+    and births/deaths count only events inside observed intervals.
 """
 from __future__ import annotations
 
@@ -277,6 +278,8 @@ class MetricsFrame(BaseModel):
     model_config = ConfigDict(extra="ignore")
     frame_index: int = Field(..., ge=0)
     path: Optional[str] = None
+    #: The model that produced this frame's segmentation (`Segmentation.model`).
+    model: Optional[str] = None
     polygons: List[MetricsPolygon]
 
 
@@ -348,16 +351,21 @@ def _q(v, k):
     return float(np.percentile(v, k)) if len(v) else float("nan")
 
 
-_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_START = ("=", "+", "-", "@")
+_LEADING_SPACE = " \t\r\n"
 
 
 def _fmt(v):
-    if isinstance(v, str) and v.startswith(_FORMULA_START):
-        return "'" + v  # a spreadsheet must not read user text as a formula
+    # A spreadsheet must not read user text (file and track names) as a
+    # formula, including after leading spaces or line breaks.
+    if isinstance(v, str) and (v[:1] in tuple(_LEADING_SPACE) or v.lstrip(_LEADING_SPACE).startswith(_FORMULA_START)):
+        return "'" + v
     if isinstance(v, bool):
         return "yes" if v else "no"
     if isinstance(v, float):
-        return "" if not math.isfinite(v) else f"{v:.4g}"
+        # 6 significant digits: time_s of frame 1000 at 5.0088 s is 5008.83,
+        # not 5009, and a ratio of two printed values stays exact to 1e-5.
+        return "" if not math.isfinite(v) else f"{v:.6g}"
     return "" if v is None else v
 
 
@@ -391,15 +399,19 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
             b = boxes.setdefault(p.cone_index, [inst.x0, inst.y0, inst.x1, inst.y1])
             b[0], b[1] = min(b[0], inst.x0), min(b[1], inst.y0)
             b[2], b[3] = max(b[2], inst.x1), max(b[3], inst.y1)
-        # hand-drawn filopodia without a cone go to the nearest cone box, else one cone of their own
+        # hand-drawn filopodia without a cone go to the cone whose MODEL box has
+        # the nearest centre (judged against the boxes before any hand-drawn
+        # polygon extends them, so the order of the polygons does not matter),
+        # else all of them form one cone of their own
+        model_boxes = {k: tuple(b) for k, b in boxes.items()}
         for p, inst in items:
             if p.cone_index is None:
                 cx, cy = (inst.x0 + inst.x1) / 2, (inst.y0 + inst.y1) / 2
-                if boxes:
-                    k = min(boxes, key=lambda k: (cx - (boxes[k][0] + boxes[k][2]) / 2) ** 2 + (cy - (boxes[k][1] + boxes[k][3]) / 2) ** 2)
+                if model_boxes:
+                    k = min(sorted(model_boxes), key=lambda k: (cx - (model_boxes[k][0] + model_boxes[k][2]) / 2) ** 2 + (cy - (model_boxes[k][1] + model_boxes[k][3]) / 2) ** 2)
                 else:
                     k = -1
-                    boxes[k] = [inst.x0, inst.y0, inst.x1, inst.y1]
+                    boxes.setdefault(k, [inst.x0, inst.y0, inst.x1, inst.y1])
                 b = boxes[k]
                 b[0], b[1] = min(b[0], inst.x0), min(b[1], inst.y0)
                 b[2], b[3] = max(b[2], inst.x1), max(b[3], inst.y1)
@@ -486,15 +498,17 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     n_tracks = 0
     if dynamics:
         steps = int(math.ceil(WINDOW_S / dt - 1e-9))
-        fidx = [f.frame_index for f in frames]
-        # A cone is observed from the first to the last frame in which it was
-        # detected; censoring, births and deaths are relative to THAT span. A
-        # cone the ROI detector picks up only from frame 5 on would otherwise
-        # count every one of its filopodia as born during the film.
-        cone_span: Dict[int, tuple] = {}
+        # A cone is OBSERVED on the exported frames in which it was detected
+        # (at least one filopodium). An interval between two consecutive frame
+        # indices is observed only when the cone was detected on both. A birth
+        # or death counts only when it falls in such an interval: a track
+        # starting on frame f is a birth if the cone was observed on f-1, else
+        # it is censored on the left (it may have started before); the same on
+        # the right with f+1. Gaps in the export or in the detection therefore
+        # neither add events nor add observed time.
+        cone_frames: Dict[int, set] = {}
         for r in rows:
-            a, b = cone_span.get(r["cone_id"], (r["frame"], r["frame"]))
-            cone_span[r["cone_id"]] = (min(a, r["frame"]), max(b, r["frame"]))
+            cone_frames.setdefault(r["cone_id"], set()).add(r["frame"])
         by_t: Dict[str, list] = {}
         for r in rows:
             if r["track_id"]:
@@ -519,12 +533,14 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                 else:
                     n_st += 1
             nw = n_ext + n_ret + n_st
+            home = max(sorted(set(cones)), key=cones.count)
+            seen = cone_frames[home]
             track_rows.append(dict(
-                file=req.name, track_id=tid, cone_id=max(set(cones), key=cones.count),
+                file=req.name, track_id=tid, cone_id=home, n_cones=len(set(cones)),
                 first_frame=fs[0], last_frame=fs[-1], n_frames=len(fs),
                 lifetime_s=(fs[-1] - fs[0] + 1) * dt,
-                censored_left=fs[0] <= cone_span[max(set(cones), key=cones.count)][0],
-                censored_right=fs[-1] >= cone_span[max(set(cones), key=cones.count)][1],
+                censored_left=(fs[0] - 1) not in seen,
+                censored_right=(fs[-1] + 1) not in seen,
                 max_length_um=max(L.values()),
                 extension_velocity_um_per_min=float(np.mean(ext)) if ext else float("nan"),
                 retraction_velocity_um_per_min=float(np.mean(ret)) if ret else float("nan"),
@@ -535,25 +551,24 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
             ))
         n_tracks = len(track_rows)
         track_rows.sort(key=lambda r: (r["cone_id"], r["first_frame"], str(r["track_id"])))
-        files["tracks.csv"] = _csv(track_rows, ["file", "track_id", "cone_id", "first_frame", "last_frame", "n_frames",
+        files["tracks.csv"] = _csv(track_rows, ["file", "track_id", "cone_id", "n_cones", "first_frame", "last_frame", "n_frames",
                                                 "lifetime_s", "censored_left", "censored_right", "max_length_um",
                                                 "extension_velocity_um_per_min", "retraction_velocity_um_per_min",
                                                 "n_windows", "frac_extending", "frac_retracting", "frac_stalled"])
         dyn_rows = []
         for c in sorted({r["cone_id"] for r in track_rows}):
             ts = [r for r in track_rows if r["cone_id"] == c]
-            c0, c1 = cone_span[c]
-            # Only consecutive exported frames inside the cone's span are
-            # observed time; a gap in the selection is not observed.
-            dur_min = sum(1 for a, b in zip(fidx, fidx[1:]) if b - a == 1 and c0 <= a and b <= c1) * dt / 60.0
+            seen = cone_frames[c]
+            c0, c1 = min(seen), max(seen)
+            dur_min = sum(1 for f in seen if f + 1 in seen) * dt / 60.0
             births = sum(1 for r in ts if not r["censored_left"])
             deaths = sum(1 for r in ts if not r["censored_right"])
             dyn_rows.append(dict(file=req.name, cone_id=c, n_tracks=len(ts), births=births, deaths=deaths,
-                                 first_frame=c0, last_frame=c1, observed_min=dur_min,
+                                 first_frame=c0, last_frame=c1, frames_detected=len(seen), observed_min=dur_min,
                                  births_per_min=births / dur_min if dur_min > 0 else float("nan"),
                                  deaths_per_min=deaths / dur_min if dur_min > 0 else float("nan")))
         files["cone_dynamics.csv"] = _csv(dyn_rows, ["file", "cone_id", "n_tracks", "births", "deaths", "first_frame",
-                                                     "last_frame", "observed_min",
+                                                     "last_frame", "frames_detected", "observed_min",
                                                      "births_per_min", "deaths_per_min"])
 
     meta = [
@@ -563,14 +578,25 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("frames", str(len(frames))),
         ("filopodia_rows", str(len(rows))),
         ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
-    ("frames_without_intensity", str(no_intensity)),
+        ("frames_without_intensity", str(no_intensity)),
     ]
+    if dynamics and n_tracks == 0 and rows:
+        meta.append(("tracking_status", "no filopodium carries a track id: this film has not been tracked (tracking runs once every frame is segmented); segment the remaining frames or re-segment one to track it"))
+    # Provenance of the SEGMENTATION, frame by frame, as stored with it. The
+    # installed weights below are what this server runs now; frames segmented
+    # earlier, by another model or by hand are not attributed to them.
+    by_model: Dict[str, int] = {}
+    for fr in frames:
+        key = fr.model or "unknown"
+        by_model[key] = by_model.get(key, 0) + 1
+    meta.append(("segmented_by", "; ".join(f"{k}: {n} frame(s)" for k, n in sorted(by_model.items()))))
     try:
         from models.medusa import MODEL_ID, SHA256, VERSION
-        meta += [("model", MODEL_ID), ("model_version", VERSION)]
-        meta += [(f"sha256 {k}", v) for k, v in SHA256.items()]
+        meta += [("installed_model", MODEL_ID), ("installed_model_version", VERSION)]
+        meta += [(f"installed_sha256 {k}", v) for k, v in SHA256.items()]
+        meta.append(("def_installed_model", "the MEDUSA weights this server ran when the export was made; the segmentations were not necessarily made with them (see segmented_by; hand edits are not tracked per polygon)"))
     except Exception:  # pragma: no cover - the CPU test image has no models package
-        meta.append(("model", "medusa"))
+        meta.append(("installed_model", "unknown (models package not importable)"))
     for k, v in (req.metadata or {}).items():
         meta.append((str(k), str(v)))
     meta += [
@@ -578,13 +604,14 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("def_tortuosity", "length / straight distance between the two ends"),
         ("def_lifeact_integrated_per_um", f"(sum of raw counts in polygon - background x area) / length; background = median raw counts in a {RING_IN}-{RING_OUT} px ring, other filopodia excluded"),
         ("def_cone_id", f"filopodia of one model cone ROI, box linked across frames by IoU (pad {CONE_PAD} px, gap {MAX_AGE})"),
-        ("def_seam_cut", "in the cone-ROI pass (2x upsampled, tiled in 320 px windows at stride 160) no window held the whole outline, so its length may be truncated; a ROI smaller than one window has no seams. cones.csv gives every statistic with and without these"),
+        ("def_seam_cut", "the cone-ROI pass tiles each ROI in 320 x 320 px windows of the 0.09678 um/px grid (31 um, stride 160 px; each window is upsampled 2x for the network). Copies seen whole by a window are preferred when duplicates are merged; yes = the copy that was kept touches the 2 px inner border of its window, so its length may be truncated. Where two cone ROIs overlap, the higher-scoring copy is kept, which can be a cut one. A ROI smaller than one window has no seams. cones.csv gives every statistic with and without these"),
         ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (deployed research tracker gap2+dil3)"),
-        ("def_observed_min", "sum of the intervals between consecutive exported frames; gaps in the frame selection are not counted"),
+        ("def_observed_min", "per cone: number of intervals between consecutive frame indices on which the cone was detected (at least one filopodium) on both frames, x interval; gaps in the export or in the detection are not observed time"),
         ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
-        ("track_ids_source", "track ids are those of the last tracking pass (after the queue finished or a resegment); filopodia drawn or deleted by hand afterwards are not re-linked until the film is tracked again"),
-        ("def_lifetime", "(last - first frame + 1) x interval; a track that starts on the first or ends on the last frame in which its cone was detected is censored (flagged, kept); no Kaplan-Meier"),
-        ("def_births_deaths", "per cone: tracks not censored at the start (births) or at the end (deaths), divided by the observed minutes of that cone"),
+        ("track_ids_source", "track ids are those stored with the frames at export time, from the last tracking pass (it runs once every frame of the film is segmented, and again after a re-segment); filopodia drawn or deleted by hand afterwards are not re-linked until the film is tracked again"),
+        ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the cone was not observed on the frame before the track's first (it may have started earlier), censored_right likewise after its last; censored tracks are flagged and kept; no Kaplan-Meier"),
+        ("def_births_deaths", "per cone: tracks not censored at the start (births) or at the end (deaths), i.e. events inside an observed interval, divided by the observed minutes of that cone"),
+        ("def_track_cone", "a track is attributed to the cone it spends most frames in (n_cones > 1 when the ROI linking moved it between cones); its censoring is judged on that cone"),
         ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),
         ("not_yet_shaft_ratio", "filopodium/shaft actin ratio needs the shaft segmentation; not in this version"),
         ("not_yet_branching", "branching is not modelled; overlapping filopodia are separate instances"),

@@ -604,9 +604,11 @@ async def segment_image(
         gt=0,
         allow_inf_nan=False,
         description="Pixel size of the image, um/px. Accepted by "
-        "`spheroid_disintegration` only, which resamples the frame to the "
+        "`spheroid_disintegration`, which resamples the frame to the "
         "1.28 um/px it was validated at before inference (factors 0.5-2x; "
-        "within 2 % of 1.28 nothing is resampled).",
+        "within 2 % of 1.28 nothing is resampled), and required by `medusa`, "
+        "which resamples to 0.09678 um/px (0.03-0.30 um/px, at most 9 Mpx "
+        "after resampling).",
     ),
     loader = Depends(get_model_loader)
 ):
@@ -667,7 +669,10 @@ async def segment_image(
 
         if model == "medusa":
             lo, hi = MEDUSA_PX_RANGE_UM
-            canon = width * height * (pixel_size_um / MEDUSA_CANON_PX_UM) ** 2
+            # Rounded as `encode.to_canonical_pair` rounds; the backend's
+            # enqueue check (`segmentationPixelSizeLookup.ts`) does the same.
+            scale = pixel_size_um / MEDUSA_CANON_PX_UM
+            canon = int(round(width * scale)) * int(round(height * scale))
             if not (lo <= pixel_size_um <= hi) or canon > MEDUSA_MAX_CANON_PIXELS:
                 raise HTTPException(
                     status_code=400,

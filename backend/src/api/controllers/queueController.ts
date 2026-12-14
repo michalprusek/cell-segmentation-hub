@@ -17,7 +17,10 @@ import {
   modelRequiresPixelSize,
   PIXEL_SIZE_REQUIRED_MESSAGE,
 } from '../../services/segmentationPixelSize';
-import { countImagesWithoutPixelSize } from '../../services/segmentationPixelSizeLookup';
+import {
+  countPixelSizeRefusals,
+  pixelSizeRefusalMessage,
+} from '../../services/segmentationPixelSizeLookup';
 
 // Import queue-specific types (some types for future use)
 import {
@@ -155,12 +158,15 @@ class QueueController {
         ResponseHelper.notFound(res, 'Projekt nenalezen');
         return;
       }
-      if (
-        modelRequiresPixelSize(resolvedModel) &&
-        (await countImagesWithoutPixelSize([imageId], image.projectId)) > 0
-      ) {
-        ResponseHelper.validationError(res, PIXEL_SIZE_REQUIRED_MESSAGE);
-        return;
+      if (modelRequiresPixelSize(resolvedModel)) {
+        const refused = pixelSizeRefusalMessage(
+          await countPixelSizeRefusals([imageId], image.projectId),
+          PIXEL_SIZE_REQUIRED_MESSAGE
+        );
+        if (refused) {
+          ResponseHelper.validationError(res, refused);
+          return;
+        }
       }
       // Hole detection is honoured only on the project types whose UI offers
       // it. Normalising in the browser alone would leave the rule cosmetic —
@@ -342,13 +348,16 @@ class QueueController {
         ResponseHelper.notFound(res, 'Projekt nenalezen nebo nemáte oprávnění');
         return;
       }
+      // Before `addBatchToQueue`: a forced resegment deletes the old
+      // segmentation as it queues, so a frame the ML service will refuse must
+      // be refused here or the user loses their edits.
       if (modelRequiresPixelSize(resolvedModel)) {
-        const missing = await countImagesWithoutPixelSize(imageIds, projectId);
-        if (missing > 0) {
-          ResponseHelper.validationError(
-            res,
-            `${PIXEL_SIZE_REQUIRED_MESSAGE} (${missing} image(s) without one)`
-          );
+        const refused = pixelSizeRefusalMessage(
+          await countPixelSizeRefusals(imageIds, projectId),
+          PIXEL_SIZE_REQUIRED_MESSAGE
+        );
+        if (refused) {
+          ResponseHelper.validationError(res, refused);
           return;
         }
       }

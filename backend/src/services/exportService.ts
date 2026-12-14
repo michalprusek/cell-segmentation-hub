@@ -2115,7 +2115,7 @@ export class ExportService {
       isVideoContainer: boolean;
       frameIndex: number | null;
       pixelSizeUm: number | null;
-      segmentation: { polygons: string } | null;
+      segmentation: { polygons: string; model?: string | null } | null;
     }>,
     exportDir: string,
     projectPixelSizeUm: number | null,
@@ -2140,7 +2140,10 @@ export class ExportService {
           frameIndex: img.frameIndex,
           pixelSizeUm: img.pixelSizeUm,
           segmentation: img.segmentation
-            ? { polygons: img.segmentation.polygons }
+            ? {
+                polygons: img.segmentation.polygons,
+                model: img.segmentation.model ?? null,
+              }
             : null,
         })),
         exportDir,

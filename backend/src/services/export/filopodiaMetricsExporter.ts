@@ -49,7 +49,7 @@ export interface FilopodiaExportImage {
   isVideoContainer?: boolean | null;
   frameIndex?: number | null;
   pixelSizeUm?: number | null;
-  segmentation?: { polygons?: string | null } | null;
+  segmentation?: { polygons?: string | null; model?: string | null } | null;
 }
 
 export interface FilopodiaMetricsOutcome {
@@ -68,6 +68,8 @@ interface MetricsUnit {
   frameIntervalS: number | null;
   width: number | null;
   height: number | null;
+  /** Channels of the video container (1 for a still or a one-channel film). */
+  channelCount: number;
   frames: FilopodiaExportImage[];
 }
 
@@ -78,6 +80,7 @@ interface ContainerRow {
   height: number | null;
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  channels: unknown;
 }
 
 /** Only plain `<name>.csv` file names from the ML answer are written: the
@@ -153,7 +156,7 @@ async function buildUnits(
         isVideoContainer: true,
         frameIndex: true,
         pixelSizeUm: true,
-        segmentation: { select: { polygons: true } },
+        segmentation: { select: { polygons: true, model: true } },
       },
     });
     for (const row of rows) {
@@ -177,6 +180,7 @@ async function buildUnits(
           height: true,
           pixelSizeUm: true,
           frameIntervalMs: true,
+          channels: true,
         },
       })
     : [];
@@ -188,6 +192,7 @@ async function buildUnits(
     frames.sort((a, b) => (a.frameIndex ?? 0) - (b.frameIndex ?? 0));
     const first = frames[0];
     const intervalMs = usable(container?.frameIntervalMs);
+    const channels = container?.channels;
     units.push({
       label: container?.name || containerId,
       containerPixelSizeUm: usable(container?.pixelSizeUm),
@@ -195,6 +200,7 @@ async function buildUnits(
       frameIntervalS: intervalMs === null ? null : intervalMs / 1000,
       width: first?.width ?? container?.width ?? null,
       height: first?.height ?? container?.height ?? null,
+      channelCount: Array.isArray(channels) ? Math.max(1, channels.length) : 1,
       frames,
     });
   }
@@ -206,6 +212,7 @@ async function buildUnits(
       frameIntervalS: null,
       width: still.width ?? null,
       height: still.height ?? null,
+      channelCount: 1,
       frames: [{ ...still, frameIndex: still.frameIndex ?? 0 }],
     });
   }
@@ -214,7 +221,10 @@ async function buildUnits(
 
 interface MetricsFrameBody {
   frame_index: number;
-  path: string;
+  /** null: geometry only, no intensity (see `framesBody`). */
+  path: string | null;
+  /** The model that segmented this frame (`Segmentation.model`). */
+  model: string | null;
   polygons: Array<{
     id: string;
     points: Array<[number, number]>;
@@ -232,6 +242,11 @@ async function framesBody(
   unit: MetricsUnit
 ): Promise<{ frames: MetricsFrameBody[]; left: number }> {
   const out: MetricsFrameBody[] = [];
+  // A multi-channel film: the channel a frame was segmented on is not
+  // recorded (the queue's per-run channel override is not stored with the
+  // result), so its pixels cannot be chosen safely. Geometry only; the ML
+  // side leaves intensity empty and the metadata says why.
+  const withPixels = unit.channelCount <= 1;
   let left = 0;
   for (let i = 0; i < unit.frames.length; i++) {
     if (i > 0 && i % YIELD_EVERY_FRAMES === 0) {
@@ -254,7 +269,12 @@ async function framesBody(
     }
     out.push({
       frame_index: frame.frameIndex ?? i,
-      path: path.join(config.UPLOAD_DIR, frame.originalPath),
+      path: withPixels ? path.join(config.UPLOAD_DIR, frame.originalPath) : null,
+      model:
+        typeof frame.segmentation.model === 'string' &&
+        frame.segmentation.model
+          ? frame.segmentation.model
+          : null,
       polygons: selectFilopodia(stored).map(shape => ({
         id: shape.id,
         points: shape.points,
@@ -364,6 +384,12 @@ export async function writeFilopodiaMetrics(
         width: unit.width,
         height: unit.height,
         frames,
+        metadata:
+          unit.channelCount > 1
+            ? {
+                intensity_omitted: `multi-channel film (${unit.channelCount} channels): the channel each frame was segmented on is not recorded, so lifeact_integrated_per_um is left empty rather than measured on a possibly wrong channel`,
+              }
+            : {},
       };
       const timeout = Math.min(
         15 * 60_000,
