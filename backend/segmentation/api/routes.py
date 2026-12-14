@@ -669,11 +669,14 @@ async def segment_image(
 
         if model == "medusa":
             lo, hi = MEDUSA_PX_RANGE_UM
-            # Rounded as `encode.to_canonical_pair` rounds; the backend's
-            # enqueue check (`segmentationPixelSizeLookup.ts`) does the same.
-            scale = pixel_size_um / MEDUSA_CANON_PX_UM
-            canon = int(round(width * scale)) * int(round(height * scale))
-            if not (lo <= pixel_size_um <= hi) or canon > MEDUSA_MAX_CANON_PIXELS:
+            # Range first (no arithmetic on an absurd value), then the size,
+            # rounded as `encode.to_canonical_pair` rounds (half to even); the
+            # backend's enqueue check (`segmentationPixelSizeLookup.ts`) agrees.
+            in_range = lo <= pixel_size_um <= hi
+            scale = pixel_size_um / MEDUSA_CANON_PX_UM if in_range else 0.0
+            side_w, side_h = int(round(width * scale)), int(round(height * scale))
+            canon = side_w * side_h
+            if not in_range or min(side_w, side_h) < 1 or canon > MEDUSA_MAX_CANON_PIXELS:
                 raise HTTPException(
                     status_code=400,
                     detail=(

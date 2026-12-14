@@ -20,6 +20,19 @@ export const MEDUSA_PX_RANGE_UM: readonly [number, number] = [0.03, 0.3];
 export const MEDUSA_MAX_CANON_PIXELS = 9_000_000;
 export const MEDUSA_CANON_PX_UM = 0.09678;
 
+/** Python's `round`: half to even (`Math.round` rounds half up). */
+export function roundHalfEven(x: number): number {
+  const f = Math.floor(x);
+  const d = x - f;
+  if (d > 0.5) {
+    return f + 1;
+  }
+  if (d < 0.5) {
+    return f;
+  }
+  return f % 2 === 0 ? f : f + 1;
+}
+
 /** Pixels of the frame after MEDUSA resamples it, rounded as `encode.py` does. */
 export function medusaCanonicalPixels(
   width: number,
@@ -27,7 +40,7 @@ export function medusaCanonicalPixels(
   pixelSizeUm: number
 ): number {
   const s = pixelSizeUm / MEDUSA_CANON_PX_UM;
-  return Math.round(width * s) * Math.round(height * s);
+  return roundHalfEven(width * s) * roundHalfEven(height * s);
 }
 
 export interface PixelSizeRefusals {
@@ -37,20 +50,30 @@ export interface PixelSizeRefusals {
   outOfRange: number;
   /** MEDUSA only: more than `MEDUSA_MAX_CANON_PIXELS` after resampling. */
   tooLarge: number;
+  /** MEDUSA, `unknownSizeRefused` only: width or height not recorded. */
+  unknownSize: number;
 }
 
 /**
  * Every reason the ML service would refuse these images for want of a usable
  * pixel size; with `medusaLimits` also MEDUSA's range and canvas limits. A
- * frame whose width or height is not recorded is judged on the pixel size
- * alone (the ML service still checks the decoded frame).
+ * frame whose width or height is not recorded cannot be sized here: with
+ * `unknownSizeRefused` (a forced resegment, which deletes the old result when
+ * it queues) it is refused, otherwise it is judged on the pixel size alone and
+ * the ML service checks the decoded frame.
  */
 export async function countPixelSizeRefusals(
   imageIds: readonly string[],
   projectId: string,
-  medusaLimits = true
+  medusaLimits = true,
+  unknownSizeRefused = false
 ): Promise<PixelSizeRefusals> {
-  const out: PixelSizeRefusals = { missing: 0, outOfRange: 0, tooLarge: 0 };
+  const out: PixelSizeRefusals = {
+    missing: 0,
+    outOfRange: 0,
+    tooLarge: 0,
+    unknownSize: 0,
+  };
   if (imageIds.length === 0) {
     return out;
   }
@@ -102,11 +125,13 @@ export async function countPixelSizeRefusals(
     const [lo, hi] = MEDUSA_PX_RANGE_UM;
     if (scale < lo || scale > hi) {
       out.outOfRange++;
+    } else if (!img.width || !img.height) {
+      if (unknownSizeRefused) {
+        out.unknownSize++;
+      }
     } else if (
-      img.width &&
-      img.height &&
       medusaCanonicalPixels(img.width, img.height, scale) >
-        MEDUSA_MAX_CANON_PIXELS
+      MEDUSA_MAX_CANON_PIXELS
     ) {
       out.tooLarge++;
     }
@@ -132,6 +157,11 @@ export function pixelSizeRefusalMessage(
   if (refusals.tooLarge > 0) {
     parts.push(
       `MEDUSA segments at most ${MEDUSA_MAX_CANON_PIXELS} pixels after resampling to ${MEDUSA_CANON_PX_UM} µm/px (${refusals.tooLarge} image(s) larger); crop the frames or check the pixel size`
+    );
+  }
+  if (refusals.unknownSize > 0) {
+    parts.push(
+      `${refusals.unknownSize} image(s) have no recorded size, so MEDUSA cannot check them before the old segmentation is replaced; segment them without "re-segment", or re-upload the film`
     );
   }
   return parts.length > 0 ? parts.join('. ') : null;

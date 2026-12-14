@@ -14,6 +14,7 @@ import {
   countPixelSizeRefusals,
   medusaCanonicalPixels,
   pixelSizeRefusalMessage,
+  roundHalfEven,
 } from '../segmentationPixelSizeLookup';
 
 type Row = {
@@ -46,6 +47,16 @@ describe('MEDUSA canvas after resampling', () => {
     expect(medusaCanonicalPixels(2048, 2048, 0.15)).toBe(3174 * 3174);
     expect(medusaCanonicalPixels(1280, 1280, 0.09678)).toBe(1280 * 1280);
   });
+
+  it('rounds half to even, as Python round does', () => {
+    expect([0.5, 1.5, 2.5, 3000.5, 3001.5].map(roundHalfEven)).toEqual([
+      0, 2, 2, 3000, 3002,
+    ]);
+    expect([2.4999, 2.5001, 7].map(roundHalfEven)).toEqual([2, 3, 7]);
+    // 2 x 6001 px at exactly half the canonical pixel size: 3000.5 per side
+    // rounds to 3000, so the canvas is 3000 x 1, not 3001 x 1.
+    expect(medusaCanonicalPixels(6001, 2, 0.09678 / 2)).toBe(3000);
+  });
 });
 
 describe('countPixelSizeRefusals', () => {
@@ -57,6 +68,7 @@ describe('countPixelSizeRefusals', () => {
       missing: 0,
       outOfRange: 0,
       tooLarge: 0,
+      unknownSize: 0,
     });
   });
 
@@ -79,7 +91,12 @@ describe('countPixelSizeRefusals', () => {
       row({ id: 'b', pixelSizeUm: null }),
     ]);
     const r = await countPixelSizeRefusals(['a', 'b'], 'p');
-    expect(r).toEqual({ missing: 1, outOfRange: 1, tooLarge: 0 });
+    expect(r).toEqual({
+      missing: 1,
+      outOfRange: 1,
+      tooLarge: 0,
+      unknownSize: 0,
+    });
     const msg = pixelSizeRefusalMessage(r, 'Pixel size required');
     expect(msg).toMatch(/Pixel size required \(1 image\(s\) without one\)/);
     expect(msg).toMatch(/between 0.03 and 0.3/);
@@ -87,7 +104,27 @@ describe('countPixelSizeRefusals', () => {
 
   it('judges a frame with unknown dimensions on its pixel size alone', async () => {
     images([row({ width: null, height: null, pixelSizeUm: 0.15 })]);
-    expect((await countPixelSizeRefusals(['i'], 'p')).tooLarge).toBe(0);
+    const r = await countPixelSizeRefusals(['i'], 'p');
+    expect(r.tooLarge).toBe(0);
+    expect(r.unknownSize).toBe(0);
+  });
+
+  it('refuses a frame of unknown size when queueing would delete its old result', async () => {
+    images([
+      row({ id: 'a', width: null, height: null }),
+      row({ id: 'b', width: 1280, height: null }),
+      row({ id: 'c' }),
+    ]);
+    const r = await countPixelSizeRefusals(['a', 'b', 'c'], 'p', true, true);
+    expect(r).toEqual({
+      missing: 0,
+      outOfRange: 0,
+      tooLarge: 0,
+      unknownSize: 2,
+    });
+    expect(pixelSizeRefusalMessage(r, 'Pixel size required')).toMatch(
+      /2 image\(s\) have no recorded size/
+    );
   });
 
   it('applies no MEDUSA limit when asked only for missing pixel sizes', async () => {
@@ -96,13 +133,14 @@ describe('countPixelSizeRefusals', () => {
       missing: 0,
       outOfRange: 0,
       tooLarge: 0,
+      unknownSize: 0,
     });
   });
 
   it('has no message when nothing is refused', () => {
     expect(
       pixelSizeRefusalMessage(
-        { missing: 0, outOfRange: 0, tooLarge: 0 },
+        { missing: 0, outOfRange: 0, tooLarge: 0, unknownSize: 0 },
         'Pixel size required'
       )
     ).toBeNull();

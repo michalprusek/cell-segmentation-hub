@@ -16,14 +16,14 @@ export const RESTRICTED_MODULES = ['medusa'] as const;
 export type RestrictedModule = (typeof RESTRICTED_MODULES)[number];
 
 /** Project type → module that must be held to create, share or segment it. */
-const MODULE_BY_PROJECT_TYPE: Readonly<Record<string, RestrictedModule>> = {
-  filopodia: 'medusa',
-};
+const MODULE_BY_PROJECT_TYPE = new Map<string, RestrictedModule>([
+  ['filopodia', 'medusa'],
+]);
 
 /** Model id → module that must be held to segment with it. */
-const MODULE_BY_MODEL: Readonly<Record<string, RestrictedModule>> = {
-  medusa: 'medusa',
-};
+const MODULE_BY_MODEL = new Map<string, RestrictedModule>([
+  ['medusa', 'medusa'],
+]);
 
 export const isRestrictedModule = (v: unknown): v is RestrictedModule =>
   typeof v === 'string' &&
@@ -32,22 +32,22 @@ export const isRestrictedModule = (v: unknown): v is RestrictedModule =>
 export function moduleForProjectType(
   projectType: string | null | undefined
 ): RestrictedModule | null {
-  return projectType ? (MODULE_BY_PROJECT_TYPE[projectType] ?? null) : null;
+  return projectType ? (MODULE_BY_PROJECT_TYPE.get(projectType) ?? null) : null;
 }
 
 export function moduleForModel(
   model: string | null | undefined
 ): RestrictedModule | null {
-  return model ? (MODULE_BY_MODEL[model] ?? null) : null;
+  return model ? (MODULE_BY_MODEL.get(model) ?? null) : null;
 }
 
 /** Project types that exist only for holders of their module. */
-export const RESTRICTED_PROJECT_TYPES: readonly string[] = Object.keys(
-  MODULE_BY_PROJECT_TYPE
-);
+export const RESTRICTED_PROJECT_TYPES: readonly string[] = [
+  ...MODULE_BY_PROJECT_TYPE.keys(),
+];
 
 /** Model ids that exist only for holders of their module. */
-export const RESTRICTED_MODELS: readonly string[] = Object.keys(MODULE_BY_MODEL);
+export const RESTRICTED_MODELS: readonly string[] = [...MODULE_BY_MODEL.keys()];
 
 export async function hasModule(
   userId: string | null | undefined,

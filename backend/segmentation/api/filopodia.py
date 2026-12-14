@@ -34,7 +34,9 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -50,7 +52,17 @@ from skimage.morphology import skeletonize
 from .neurite_metrics import _safe_path
 
 router = APIRouter()
-_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="filopodia")
+logger = logging.getLogger(__name__)
+# Separate workers: a long metrics export must not make a tracking call wait
+# past the backend's tracker timeout (the pass would be lost).
+_TRACK_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="filopodia-track")
+_METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="filopodia-metrics")
+
+#: Track ids are ``filo_<pass>_<n>``: every tracking pass draws a fresh <pass>,
+#: so an id a frame kept from an earlier pass (a frame the write-back skipped)
+#: can never name a DIFFERENT filopodium of the new pass; it reads as its own
+#: track, and the export reports the mix (``tracking_status``).
+_TRACK_ID_PREFIX = "filo_"
 
 DIL = 3
 MAX_AGE = 2
@@ -230,8 +242,18 @@ class TrackRequest(BaseModel):
     frames: List[TrackFrame]
 
 
+def _no_duplicate_frames(indices) -> None:
+    seen, dup = set(), set()
+    for f in indices:
+        (dup if f in seen else seen).add(f)
+    if dup:
+        raise HTTPException(status_code=400, detail=f"Duplicate frame_index: {sorted(dup)[:10]}")
+
+
 def _track(req: TrackRequest) -> Dict[str, Any]:
+    _no_duplicate_frames(fr.frame_index for fr in req.frames)
     w, h = req.width, req.height
+    run = secrets.token_hex(3)
     insts: Dict[int, List[_Inst]] = {}
     ids: Dict[int, List[str]] = {}
     for fr in req.frames:
@@ -249,9 +271,9 @@ def _track(req: TrackRequest) -> Dict[str, Any]:
     for f in sorted(insts):
         out.append({
             "frame_index": f,
-            "track_ids": {ids[f][i]: f"filo_{assign[(f, i)] + 1}" for i in range(len(ids[f]))},
+            "track_ids": {ids[f][i]: f"{_TRACK_ID_PREFIX}{run}_{assign[(f, i)] + 1}" for i in range(len(ids[f]))},
         })
-    return {"frames": out, "n_tracks": len(set(assign.values())),
+    return {"frames": out, "n_tracks": len(set(assign.values())), "pass": run,
             "params": {"dilation_px": DIL, "max_age": MAX_AGE, "min_iou": MIN_IOU}}
 
 
@@ -259,7 +281,7 @@ def _track(req: TrackRequest) -> Dict[str, Any]:
 async def filopodia_track(req: TrackRequest):
     import asyncio
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_EXECUTOR, _track, req)
+    return await loop.run_in_executor(_TRACK_EXECUTOR, _track, req)
 
 
 # ----------------------------------------------------------------------------- metrics
@@ -302,7 +324,9 @@ def _read_raw(path: Optional[str], w: int, h: int) -> Optional[np.ndarray]:
     Image.MAX_IMAGE_PIXELS = None
     p = _safe_path(Path(path), "frame path")
     if not p.is_file():
-        return None  # intensity left empty for this frame; geometry is still measured
+        # intensity left empty for this frame; geometry is still measured
+        logger.warning("filopodia metrics: frame file missing, intensity left empty: %s", p)
+        return None
     im = Image.open(p)
     # The same conversion the inference applied (model_loader._mt_image_array):
     # native depth for grey modes, luminance for colour.
@@ -363,7 +387,7 @@ def _fmt(v):
     if isinstance(v, bool):
         return "yes" if v else "no"
     if isinstance(v, float):
-        # 6 significant digits: time_s of frame 1000 at 5.0088 s is 5008.83,
+        # 6 significant digits: time_s of frame 1000 at 5.0088 s is 5008.8,
         # not 5009, and a ratio of two printed values stays exact to 1e-5.
         return "" if not math.isfinite(v) else f"{v:.6g}"
     return "" if v is None else v
@@ -379,6 +403,7 @@ def _csv(rows: List[Dict[str, Any]], cols: List[str]) -> str:
 
 
 def _metrics(req: MetricsRequest) -> Dict[str, Any]:
+    _no_duplicate_frames(fr.frame_index for fr in req.frames)
     w, h, px = req.width, req.height, req.pixel_size_um
     dt = req.frame_interval_s
     frames = sorted(req.frames, key=lambda f: f.frame_index)
@@ -539,8 +564,11 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                 file=req.name, track_id=tid, cone_id=home, n_cones=len(set(cones)),
                 first_frame=fs[0], last_frame=fs[-1], n_frames=len(fs),
                 lifetime_s=(fs[-1] - fs[0] + 1) * dt,
-                censored_left=(fs[0] - 1) not in seen,
-                censored_right=(fs[-1] + 1) not in seen,
+                # an event counts only inside an interval observed for the
+                # home cone: the cone detected on BOTH of its frames (a track
+                # that entered the home cone from another one is censored)
+                censored_left=not (fs[0] in seen and fs[0] - 1 in seen),
+                censored_right=not (fs[-1] in seen and fs[-1] + 1 in seen),
                 max_length_um=max(L.values()),
                 extension_velocity_um_per_min=float(np.mean(ext)) if ext else float("nan"),
                 retraction_velocity_um_per_min=float(np.mean(ret)) if ret else float("nan"),
@@ -580,8 +608,23 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
         ("frames_without_intensity", str(no_intensity)),
     ]
-    if dynamics and n_tracks == 0 and rows:
-        meta.append(("tracking_status", "no filopodium carries a track id: this film has not been tracked (tracking runs once every frame is segmented); segment the remaining frames or re-segment one to track it"))
+    if len(frames) > 1 and rows:
+        untracked = [r for r in rows if not r["track_id"]]
+        # filo_<pass>_<n>; ids of the earlier filo_<n> form are one "legacy" pass
+        passes = {(str(r["track_id"]).split("_")[1] if str(r["track_id"]).count("_") >= 2 else "legacy")
+                  for r in rows if r["track_id"]}
+        meta.append(("rows_without_track_id", f"{len(untracked)} of {len(rows)}"))
+        status = []
+        if len(untracked) == len(rows):
+            status.append("no filopodium carries a track id: the film has not been tracked")
+        elif untracked:
+            fr_list = sorted({r["frame"] for r in untracked})
+            status.append(f"tracking is incomplete: {len(untracked)} filopodium rows on {len(fr_list)} frame(s) (first: {fr_list[:10]}) have no track id and are left out of tracks.csv and cone_dynamics.csv")
+        if len(passes) > 1:
+            status.append(f"track ids come from {len(passes)} different tracking passes; ids of different passes are separate tracks, so tracks may be split")
+        if status:
+            status.append("tracking runs when the film's segmentation finishes and can be skipped (e.g. when the last frame processed had no detection); re-segmenting a frame triggers it again")
+            meta.append(("tracking_status", "; ".join(status)))
     # Provenance of the SEGMENTATION, frame by frame, as stored with it. The
     # installed weights below are what this server runs now; frames segmented
     # earlier, by another model or by hand are not attributed to them.
@@ -592,11 +635,12 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     meta.append(("segmented_by", "; ".join(f"{k}: {n} frame(s)" for k, n in sorted(by_model.items()))))
     try:
         from models.medusa import MODEL_ID, SHA256, VERSION
-        meta += [("installed_model", MODEL_ID), ("installed_model_version", VERSION)]
-        meta += [(f"installed_sha256 {k}", v) for k, v in SHA256.items()]
-        meta.append(("def_installed_model", "the MEDUSA weights this server ran when the export was made; the segmentations were not necessarily made with them (see segmented_by; hand edits are not tracked per polygon)"))
-    except Exception:  # pragma: no cover - the CPU test image has no models package
-        meta.append(("installed_model", "unknown (models package not importable)"))
+        meta += [("current_model", MODEL_ID), ("current_model_version", VERSION)]
+        meta += [(f"pinned_sha256 {k}", v) for k, v in SHA256.items()]
+        meta.append(("def_pinned_sha256", "the sha256 the server's MEDUSA loader requires of each weight file (it refuses to load any other); it says nothing about which weights segmented these frames (see segmented_by; hand edits are not tracked per polygon)"))
+    except Exception as exc:  # pragma: no cover - the CPU test image has no models package
+        logger.warning("filopodia metrics: MEDUSA provenance unavailable: %s", exc)
+        meta.append(("current_model", "unknown (models package not importable)"))
     for k, v in (req.metadata or {}).items():
         meta.append((str(k), str(v)))
     meta += [
@@ -608,7 +652,7 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("def_tracking", f"Hungarian on IoU of masks dilated {DIL} px, IoU >= {MIN_IOU}, up to {MAX_AGE} missed frames (deployed research tracker gap2+dil3)"),
         ("def_observed_min", "per cone: number of intervals between consecutive frame indices on which the cone was detected (at least one filopodium) on both frames, x interval; gaps in the export or in the detection are not observed time"),
         ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
-        ("track_ids_source", "track ids are those stored with the frames at export time, from the last tracking pass (it runs once every frame of the film is segmented, and again after a re-segment); filopodia drawn or deleted by hand afterwards are not re-linked until the film is tracked again"),
+        ("track_ids_source", "track ids (filo_<pass>_<n>) are those stored with the frames at export time; filopodia drawn or deleted by hand after the last tracking pass are not re-linked until the film is tracked again; see tracking_status"),
         ("def_lifetime", "(last - first frame + 1) x interval; censored_left = the cone was not observed on the frame before the track's first (it may have started earlier), censored_right likewise after its last; censored tracks are flagged and kept; no Kaplan-Meier"),
         ("def_births_deaths", "per cone: tracks not censored at the start (births) or at the end (deaths), i.e. events inside an observed interval, divided by the observed minutes of that cone"),
         ("def_track_cone", "a track is attributed to the cone it spends most frames in (n_cones > 1 when the ROI linking moved it between cones); its censoring is judged on that cone"),
@@ -632,4 +676,4 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
 async def filopodia_metrics(req: MetricsRequest):
     import asyncio
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_EXECUTOR, _metrics, req)
+    return await loop.run_in_executor(_METRICS_EXECUTOR, _metrics, req)

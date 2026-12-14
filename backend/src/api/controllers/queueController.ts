@@ -353,7 +353,12 @@ class QueueController {
       // be refused here or the user loses their edits.
       if (modelRequiresPixelSize(resolvedModel)) {
         const refused = pixelSizeRefusalMessage(
-          await countPixelSizeRefusals(imageIds, projectId),
+          await countPixelSizeRefusals(
+            imageIds,
+            projectId,
+            true,
+            forceResegment
+          ),
           PIXEL_SIZE_REQUIRED_MESSAGE
         );
         if (refused) {

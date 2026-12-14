@@ -443,9 +443,15 @@ export async function writeFilopodiaMetrics(
       );
       outcome.failed.push({ unit: unit.label, reason });
       try {
+        const status = axios.isAxiosError(error)
+          ? error.response?.status
+          : undefined;
         await writeReadme(dir, [
           `Filopodia metrics for "${unit.label}" could not be computed.`,
-          'Try the export again; if it keeps failing, report it.',
+          `Reason: ${reason}`,
+          status !== undefined && status >= 400 && status < 500
+            ? 'The data were refused; exporting again will fail the same way until they are fixed.'
+            : 'Try the export again; if it keeps failing, report it.',
         ]);
       } catch (writeError) {
         logger.error(

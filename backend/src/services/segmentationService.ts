@@ -65,7 +65,11 @@ import {
   pixelSizeFormValue,
   resolveSegmentationPixelSizeUm,
 } from './segmentationPixelSize';
-import { canUseModel, canUseProjectType } from './moduleAccess';
+import {
+  canUseModel,
+  canUseProjectType,
+  moduleForModel,
+} from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
 
 export interface SegmentationPoint {
@@ -2108,6 +2112,14 @@ export class SegmentationService {
       threshold,
       imageIds: images.map(img => img.id),
     });
+
+    // The batch endpoint checks no grant and sends no pixel size: a model that
+    // needs either must go through `requestSegmentation`, one frame at a time.
+    if (moduleForModel(model) !== null || modelRequiresPixelSize(model)) {
+      throw new Error(
+        `Model '${model}' is segmented one frame at a time, not in a batch`
+      );
+    }
 
     try {
       // Create FormData for batch request
