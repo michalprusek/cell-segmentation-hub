@@ -75,7 +75,7 @@ export const MODEL_REGISTRY = {
     compatibleProjectTypes: [],
     mergesChannels: true,
   },
-  // MEDUSA: filopodia on live-cell actin movies. Restricted module — only
+  // MEDUSA — filopodia on live-cell actin movies. Restricted module — only
   // accounts holding `medusa` (services/moduleAccess.ts) may segment with it;
   // the public API does not offer it. Needs `pixel_size_um`
   // (services/segmentationPixelSize.ts).

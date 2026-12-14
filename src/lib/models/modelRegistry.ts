@@ -367,7 +367,7 @@ export const MODEL_REGISTRY = {
     compatibleProjectTypes: [],
     mergesChannels: true,
   },
-  // MEDUSA: restricted module. Offered only inside `filopodia` projects, which
+  // MEDUSA, a restricted module. Offered only inside `filopodia` projects, which
   // exist only for accounts holding the `medusa` grant (`user.modules`).
   medusa: {
     size: 'large',

@@ -360,7 +360,7 @@ class ModelLoader:
         },
         'medusa': {
             # MEDUSA filopodia (two EoMT-L checkpoints + their HF config). The
-            # path is a DIRECTORY: fin24_mw_s0/, fin24_hn_s0/, eomt_config.json.
+            # path is a DIRECTORY holding fin24_mw_s0/, fin24_hn_s0/ and eomt_config.json.
             # MedusaModel.load_weights pins both checkpoints by sha256.
             'class': MedusaModel,
             'pretrained_path': 'weights/medusa',
