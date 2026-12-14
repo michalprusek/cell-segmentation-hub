@@ -488,6 +488,15 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
     n_tracks = 0
     if dynamics:
         steps = int(math.ceil(WINDOW_S / dt - 1e-9))
+        fidx = [f.frame_index for f in frames]
+        # A cone is observed from the first to the last frame in which it was
+        # detected; censoring, births and deaths are relative to THAT span. A
+        # cone the ROI detector picks up only from frame 5 on would otherwise
+        # count every one of its filopodia as born during the film.
+        cone_span: Dict[int, tuple] = {}
+        for r in rows:
+            a, b = cone_span.get(r["cone_id"], (r["frame"], r["frame"]))
+            cone_span[r["cone_id"]] = (min(a, r["frame"]), max(b, r["frame"]))
         by_t: Dict[str, list] = {}
         for r in rows:
             if r["track_id"]:
@@ -516,7 +525,8 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                 file=req.name, track_id=tid, cone_id=max(set(cones), key=cones.count),
                 first_frame=fs[0], last_frame=fs[-1], n_frames=len(fs),
                 lifetime_s=(fs[-1] - fs[0] + 1) * dt,
-                censored_left=fs[0] == first_f, censored_right=fs[-1] == last_f,
+                censored_left=fs[0] <= cone_span[max(set(cones), key=cones.count)][0],
+                censored_right=fs[-1] >= cone_span[max(set(cones), key=cones.count)][1],
                 max_length_um=max(L.values()),
                 extension_velocity_um_per_min=float(np.mean(ext)) if ext else float("nan"),
                 retraction_velocity_um_per_min=float(np.mean(ret)) if ret else float("nan"),
@@ -531,20 +541,21 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
                                                 "lifetime_s", "censored_left", "censored_right", "max_length_um",
                                                 "extension_velocity_um_per_min", "retraction_velocity_um_per_min",
                                                 "n_windows", "frac_extending", "frac_retracting", "frac_stalled"])
-        fidx = [f.frame_index for f in frames]
-        # Only consecutive exported frames are observed time; a gap in the
-        # selection (frames 0, 1, 100, 101) is not 100 observed intervals.
-        dur_min = sum(1 for a, b in zip(fidx, fidx[1:]) if b - a == 1) * dt / 60.0
         dyn_rows = []
         for c in sorted({r["cone_id"] for r in track_rows}):
             ts = [r for r in track_rows if r["cone_id"] == c]
+            c0, c1 = cone_span[c]
+            # Only consecutive exported frames inside the cone's span are
+            # observed time; a gap in the selection is not observed.
+            dur_min = sum(1 for a, b in zip(fidx, fidx[1:]) if b - a == 1 and c0 <= a and b <= c1) * dt / 60.0
             births = sum(1 for r in ts if not r["censored_left"])
             deaths = sum(1 for r in ts if not r["censored_right"])
             dyn_rows.append(dict(file=req.name, cone_id=c, n_tracks=len(ts), births=births, deaths=deaths,
-                                 observed_min=dur_min,
+                                 first_frame=c0, last_frame=c1, observed_min=dur_min,
                                  births_per_min=births / dur_min if dur_min > 0 else float("nan"),
                                  deaths_per_min=deaths / dur_min if dur_min > 0 else float("nan")))
-        files["cone_dynamics.csv"] = _csv(dyn_rows, ["file", "cone_id", "n_tracks", "births", "deaths", "observed_min",
+        files["cone_dynamics.csv"] = _csv(dyn_rows, ["file", "cone_id", "n_tracks", "births", "deaths", "first_frame",
+                                                     "last_frame", "observed_min",
                                                      "births_per_min", "deaths_per_min"])
 
     meta = [
@@ -556,6 +567,12 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("tracks", str(n_tracks) if dynamics else "not computed (still image, unknown interval, or interval > 10 s)"),
     ("frames_without_intensity", str(no_intensity)),
     ]
+    try:
+        from models.medusa import MODEL_ID, SHA256, VERSION
+        meta += [("model", MODEL_ID), ("model_version", VERSION)]
+        meta += [(f"sha256 {k}", v) for k, v in SHA256.items()]
+    except Exception:  # pragma: no cover - the CPU test image has no models package
+        meta.append(("model", "medusa"))
     for k, v in (req.metadata or {}).items():
         meta.append((str(k), str(v)))
     meta += [
@@ -568,7 +585,8 @@ def _metrics(req: MetricsRequest) -> Dict[str, Any]:
         ("def_observed_min", "sum of the intervals between consecutive exported frames; gaps in the frame selection are not counted"),
         ("def_dynamics", f"length change over windows >= {WINDOW_S:g} s; |change| <= {DEAD_BAND_UM:.2f} um is stalled; velocities in um/min"),
         ("track_ids_source", "track ids are those of the last tracking pass (after the queue finished or a resegment); filopodia drawn or deleted by hand afterwards are not re-linked until the film is tracked again"),
-        ("def_lifetime", "(last - first frame + 1) x interval; tracks on the first/last frame are censored (flagged, kept); no Kaplan-Meier"),
+        ("def_lifetime", "(last - first frame + 1) x interval; a track that starts on the first or ends on the last frame in which its cone was detected is censored (flagged, kept); no Kaplan-Meier"),
+        ("def_births_deaths", "per cone: tracks not censored at the start (births) or at the end (deaths), divided by the observed minutes of that cone"),
         ("not_yet_density", "density per cone needs the cone mask (area or perimeter); not in this version"),
         ("not_yet_shaft_ratio", "filopodium/shaft actin ratio needs the shaft segmentation; not in this version"),
         ("not_yet_branching", "branching is not modelled; overlapping filopodia are separate instances"),
