@@ -31,6 +31,7 @@ import { authenticateApiKey } from '../../../middleware/apiKeyAuth';
 import { prisma } from '../../../db';
 import { generateApiKey, hashApiKey } from '../../../services/apiKeyService';
 import { SEGMENTATION_MODELS } from '../../../constants/modelRegistry';
+import { PUBLIC_MODEL_IDS } from '../models';
 
 const findUnique = prisma.apiKey.findUnique as unknown as ReturnType<
   typeof vi.fn
@@ -106,15 +107,19 @@ describe('authentication', () => {
     expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it('accepts a valid key and lists every registered model', async () => {
+  it('accepts a valid key and lists every public model', async () => {
     const res = await request(buildApp())
       .get('/api/v1/models')
       .set('Authorization', `Bearer ${liveKey()}`);
 
     expect(res.status).toBe(200);
+    // Every registered model except the restricted `medusa`, in registry order.
     expect(res.body.data.map((m: { id: string }) => m.id)).toEqual([
-      ...SEGMENTATION_MODELS,
+      ...PUBLIC_MODEL_IDS,
     ]);
+    expect(PUBLIC_MODEL_IDS).toEqual(
+      SEGMENTATION_MODELS.filter(id => id !== 'medusa')
+    );
     expect(res.body.data).toHaveLength(14);
   });
 
@@ -269,6 +274,12 @@ describe('models', () => {
     const none = await request(app).get('/api/v1/models/constructor').set('Authorization', auth);
     expect(none.status).toBe(404);
     expect(none.headers['content-type']).toMatch(PROBLEM);
+
+    // A restricted model is answered exactly like one that does not exist.
+    const restricted = await request(app).get('/api/v1/models/medusa').set('Authorization', auth);
+    expect(restricted.status).toBe(404);
+    expect(restricted.headers['content-type']).toMatch(PROBLEM);
+    expect(restricted.body.detail).toBe(none.body.detail);
   });
 });
 
