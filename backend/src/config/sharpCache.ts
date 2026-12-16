@@ -17,11 +17,16 @@ import sharp from 'sharp';
  * default cache, mapped 2x, unlink left `.nfs…`, rm EBUSY;
  * `sharp.cache({ files: 0 })`, still mapped 2x, EBUSY (the operation cache
  * holds the mapping, not the open-file cache); `sharp.cache(false)`, not
- * mapped, rm ok. A Buffer input was also clean, but there are nine modules
- * that pass paths.
+ * mapped, rm ok. A Buffer input was also clean, but several modules hand
+ * sharp a file path (export, previews, video upload, adding a channel, the
+ * playback proxy), and one switch here covers all of them.
  *
- * The cost is re-decoding an input that is processed twice in a row; the
- * backend processes each upload once per output.
+ * The cost: an input read several times in a row is read again each time,
+ * where the cache could reuse the earlier load. A deep preview
+ * (previews/previewRenderer.ts) reads its source's header, then its pixels
+ * for statistics, then its pixels again to render. Not measured; a rendered
+ * preview is kept on disk (projects/<id>/previews/), so only its first render
+ * pays.
  */
 export function disableSharpOperationCache(): void {
   sharp.cache(false);

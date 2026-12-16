@@ -650,8 +650,10 @@ See [Segmenter](../guides/segmenter.md).
 (`test-connection`, `send-test`, `send-direct`, `queue-status`,
 `force-queue-process`, `queue-emails`): a non-admin gets 403. Until 2026-12-16
 any logged-in user could send mail from the service address to any address
-and list the queued mail. `test-connection` logs in to the SMTP server even
-with `SKIP_EMAIL_SEND=true`. Operations tooling, not a public API.
+and list the queued mail. `test-connection` connects to the SMTP server (and
+logs in, when authentication is configured) even with `SKIP_EMAIL_SEND=true`;
+without an SMTP transport (`EMAIL_SERVICE=none`) it answers false. Operations
+tooling, not a public API.
 
 ---
 

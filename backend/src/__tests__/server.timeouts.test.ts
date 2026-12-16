@@ -1,5 +1,8 @@
 /**
- * WIRING: `startServer` (server.ts) must apply HTTP_SERVER_TIMEOUTS and
+ * WIRING: server.ts must disable the libvips operation cache before it
+ * serves anything (config/sharpCache.ts).
+ *
+ * `startServer` (server.ts) must apply HTTP_SERVER_TIMEOUTS and
  * `protectUnflushedResponses` to the server it creates, and before `listen`
  * (the guard tracks sockets from 'connection'). Both are tested in
  * config/__tests__/; this file proves they reach the one server production
@@ -19,7 +22,7 @@
  */
 import { describe, it, expect, vi, afterAll, afterEach, beforeEach } from 'vitest';
 
-const { listenCalls, createdServers, order, wsShutdown } = vi.hoisted(() => ({
+const { listenCalls, createdServers, order, wsShutdown, sharpCacheOff } = vi.hoisted(() => ({
   listenCalls: [] as Array<{
     keepAliveTimeout: number;
     headersTimeout: number;
@@ -31,6 +34,8 @@ const { listenCalls, createdServers, order, wsShutdown } = vi.hoisted(() => ({
   /** The shutdown steps, in the order they ran. */
   order: [] as string[],
   wsShutdown: { impl: async (): Promise<void> => undefined },
+  /** For each call of disableSharpOperationCache: how many listen() calls preceded it. */
+  sharpCacheOff: [] as number[],
 }));
 
 vi.mock('http', async importOriginal => {
@@ -78,6 +83,9 @@ vi.mock('../utils/initializeStorage', () => ({
   initializeStorageDirectories: async () => undefined,
 }));
 vi.mock('../middleware/swagger', () => ({ setupSwagger: noop }));
+vi.mock('../config/sharpCache', () => ({
+  disableSharpOperationCache: () => void sharpCacheOff.push(listenCalls.length),
+}));
 vi.mock('../api/routes', () => ({
   setupRoutes: noop,
   createEndpointTracker: passThrough,
@@ -199,6 +207,17 @@ describe('server.ts startServer', () => {
       requestTimeout: 4 * 60 * 60 * 1000,
       closeIdleGuarded: true,
     });
+  });
+});
+
+// The libvips operation cache keeps an input file mapped, and on NFS a later
+// delete of it fails (config/sharpCache.ts). Its own test proves the helper
+// works; this one proves production calls it, once, before the first request.
+describe('server.ts libvips operation cache', () => {
+  it('is disabled once, before listen()', async () => {
+    await started();
+
+    expect(sharpCacheOff).toEqual([0]);
   });
 });
 

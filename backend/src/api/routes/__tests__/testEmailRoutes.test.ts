@@ -11,10 +11,14 @@
  *  - GET /queue-emails: success, thrown error
  *  - All routes require authentication (401 without token)
  *  - All routes require an admin (403 for a logged-in non-admin)
+ *  - With the REAL requireAdmin behind an authenticate double that sets
+ *    req.user: an admin gets through and a non-admin does not, which also
+ *    pins the order (requireAdmin reads req.user, so run before
+ *    authenticate it would refuse an admin too)
  */
 import request from 'supertest';
 import express from 'express';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 
 // ─── hoisted mock references (avoids TDZ in vi.mock factories) ────────────────
 const {
@@ -90,8 +94,17 @@ vi.mock('../../../utils/response', () => ({
       res.status(500).json({ success: false, message }),
     error: (res: express.Response, err: unknown, statusCode = 500) =>
       res.status(statusCode).json({ success: false, err }),
+    // What the real requireAdmin answers with (the block that runs it).
+    unauthorized: (res: express.Response, message: string) =>
+      res.status(401).json({ success: false, message }),
+    forbidden: (res: express.Response, message: string) =>
+      res.status(403).json({ success: false, message }),
   },
 }));
+
+// The real middleware/auth is loaded once (vi.importActual, below); it must
+// not reach a database.
+vi.mock('../../../db', () => ({ prisma: {} }));
 
 // ─── nodemailer stub (prevents SMTP connection attempt) ────────────────────────
 vi.mock('nodemailer', () => ({
@@ -172,6 +185,44 @@ describe('testEmailRoutes', () => {
       expect(mockGetQueueStatus).not.toHaveBeenCalled();
       expect(mockForceProcessQueue).not.toHaveBeenCalled();
       expect(mockGetQueuedEmails).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('with the real requireAdmin', () => {
+    let realRequireAdmin: typeof requireAdmin;
+
+    beforeAll(async () => {
+      ({ requireAdmin: realRequireAdmin } = await vi.importActual<
+        typeof import('../../../middleware/auth')
+      >('../../../middleware/auth'));
+    });
+
+    /** authenticate as the real one ends: req.user set, then next(). */
+    function signedInAs(isAdmin: boolean) {
+      vi.mocked(authenticate).mockImplementation((req, _res, next) => {
+        (req as unknown as { user: unknown }).user = {
+          id: 'u1',
+          email: 'u@test.com',
+          isAdmin,
+        };
+        next();
+      });
+      vi.mocked(requireAdmin).mockImplementation(realRequireAdmin);
+    }
+
+    it('lets an admin through', async () => {
+      signedInAs(true);
+      mockGetQueueStatus.mockReturnValue({ length: 0, processing: false });
+      const res = await request(app).get('/queue-status');
+      expect(res.status).toBe(200);
+      expect(mockGetQueueStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a non-admin with 403', async () => {
+      signedInAs(false);
+      const res = await request(app).get('/queue-status');
+      expect(res.status).toBe(403);
+      expect(mockGetQueueStatus).not.toHaveBeenCalled();
     });
   });
 
