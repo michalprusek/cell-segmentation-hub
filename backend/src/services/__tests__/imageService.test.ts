@@ -144,6 +144,7 @@ vi.mock('fs/promises', () => ({
 }));
 
 import { ImageService } from '../imageService';
+import { getBaseUrl } from '../../utils/getBaseUrl';
 
 /** Every `rm` the service made, through either fs entry point. */
 function allRmCalls(): Array<[string, unknown]> {
@@ -729,6 +730,22 @@ describe('ImageService — getImageById', () => {
     const result = await service.getImageById('img-1', 'user-1');
 
     expect(result!.displayUrl).toContain('/api/images/img-1/display');
+  });
+
+  // Production sets API_BASE_URL to `https://<host>/api`; the URL was
+  // `/api/api/images/<id>/display`, a 404 (2026-12-16).
+  it('does not double /api when the base URL already ends in /api', async () => {
+    vi.mocked(getBaseUrl).mockReturnValueOnce('https://spheroseg.example/api/');
+    prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+    prismaMock.image.findFirst.mockResolvedValueOnce(
+      makeImage({ project: mockProject })
+    );
+
+    const result = await service.getImageById('img-1', 'user-1');
+
+    expect(result!.displayUrl).toBe(
+      'https://spheroseg.example/api/images/img-1/display'
+    );
   });
 });
 

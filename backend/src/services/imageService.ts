@@ -1818,7 +1818,7 @@ export class ImageService {
           undefined,
           'ImageService'
         );
-        const fallbackBase = process.env.DEFAULT_BASE_URL.replace(/\/+$/, '');
+        const fallbackBase = process.env.DEFAULT_BASE_URL.replace(/\/+$/, '').replace(/\/api$/, '');
         return `${fallbackBase}/api/images/${imageId}/display`;
       }
 
@@ -1827,8 +1827,11 @@ export class ImageService {
       );
     }
 
-    // Remove trailing slash for consistency
-    const normalizedBase = baseUrl.replace(/\/+$/, '');
+    // Remove trailing slashes, and a trailing `/api`: production sets
+    // API_BASE_URL and BACKEND_URL to `https://<host>/api`, which made this
+    // `/api/api/images/<id>/display`, a 404 (2026-12-16). The web UI never saw
+    // it (src/lib/api.ts mapImageFields builds its own); other API clients did.
+    const normalizedBase = baseUrl.replace(/\/+$/, '').replace(/\/api$/, '');
 
     return `${normalizedBase}/api/images/${imageId}/display`;
   }
