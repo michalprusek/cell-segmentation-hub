@@ -186,6 +186,9 @@ export default {
       lukasContribution:
         'for contributing the complete wound-healing segmentation module to this platform.',
       visitPage: 'Visit page',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Computational resources',
     },
     cta: {
       title: 'Bring your own images.',

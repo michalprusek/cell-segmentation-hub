@@ -5,6 +5,7 @@ import Features from '@/components/Features';
 import Footer from '@/components/Footer';
 import CitationSection from '@/components/landing/CitationSection';
 import { useLanguage } from '@/contexts/useLanguage';
+import { EINFRA_CZ_ACKNOWLEDGEMENT } from '@/lib/einfraAcknowledgement';
 
 /** The developer's page. The trailing slash is the canonical form: the server
  *  answers `/prusek` with a 301 to `/prusek/`. */
@@ -120,6 +121,20 @@ function Index() {
                 >
                   {t('landing.acknowledgments.visitPage')} →
                 </a>
+
+                <div className="mt-8 border-t border-gray-200 pt-6 dark:border-gray-800">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                    {t('landing.acknowledgments.computeLabel')}
+                  </p>
+                  {/* The formula MetaCentrum / CERIT-SC ask for, word for word
+                      and in English in every locale (lib/einfraAcknowledgement). */}
+                  <p
+                    lang="en"
+                    className="mt-2 leading-relaxed text-gray-600 dark:text-gray-300"
+                  >
+                    {EINFRA_CZ_ACKNOWLEDGEMENT}
+                  </p>
+                </div>
               </div>
             </div>
           </div>

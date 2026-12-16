@@ -9,7 +9,8 @@
  *  - In every locale the bio here and the one in the in-app Documentation are
  *    both current (title, supervisors, institute).
  *  - Acknowledgments render the contributor's name and both links to their
- *    page — these are a real attribution, so the test pins them.
+ *    page — these are a real attribution, so the test pins them — and the
+ *    e-INFRA CZ formula word for word, marked as English.
  *  - The sign-up band renders its heading and the link into /sign-in.
  *
  * NOT tested:
@@ -77,6 +78,7 @@ vi.mock('@/contexts/useLanguage', () => ({
         'landing.acknowledgments.lukasContribution':
           'for contributing the wound module.',
         'landing.acknowledgments.visitPage': 'Visit page',
+        'landing.acknowledgments.computeLabel': 'Computational resources',
         'landing.cta.title': 'Bring your own images.',
         'landing.cta.subtitle': 'Create a project and upload a stack.',
         'landing.cta.cardDescription': 'Sign-up is open',
@@ -247,6 +249,17 @@ describe('Index (landing) page', () => {
       const links = screen.getAllByRole('link', { name: /lukáš veškrna/i });
       expect(links.length).toBeGreaterThanOrEqual(1);
       expect(links[0]).toHaveAttribute('href', 'https://veskrna.matfyz.cz');
+    });
+
+    // The formula MetaCentrum and CERIT-SC require, pinned word for word: it
+    // is theirs, not ours to reword, and it is not translated.
+    it('renders the e-INFRA CZ acknowledgement verbatim and marked as English', () => {
+      renderPage();
+      expect(screen.getByText('Computational resources')).toBeInTheDocument();
+      const formula = screen.getByText(
+        'Computational resources were provided by the e-INFRA CZ project (ID:90254), supported by the Ministry of Education, Youth and Sports of the Czech Republic.'
+      );
+      expect(formula).toHaveAttribute('lang', 'en');
     });
 
     it('renders "Visit page" link', () => {
