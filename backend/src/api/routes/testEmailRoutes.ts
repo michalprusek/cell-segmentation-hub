@@ -6,16 +6,21 @@ import {
   forceProcessQueue,
   getQueuedEmails,
 } from '../../services/emailRetryService';
-import { authenticate } from '../../middleware/auth';
+import { authenticate, requireAdmin } from '../../middleware/auth';
 import { logger } from '../../utils/logger';
 import { ResponseHelper } from '../../utils/response';
 
 const router = Router();
 
+// Admin only. These send mail from the service address to any address the
+// caller names and list the queued mail (recipients and subjects of other
+// users' mail); until 2026-12-16 any logged-in user could call them, and
+// `test-connection` logs in to the SMTP server whatever SKIP_EMAIL_SEND says.
+router.use(authenticate, requireAdmin);
+
 // Test email connection
 router.get(
   '/test-connection',
-  authenticate,
   async (req: Request, res: Response) => {
     try {
       const result = await testConnection();
@@ -55,7 +60,7 @@ router.get(
 );
 
 // Send test email (respects queuing for production systems)
-router.post('/send-test', authenticate, async (req: Request, res: Response) => {
+router.post('/send-test', async (req: Request, res: Response) => {
   try {
     const { to } = req.body;
 
@@ -124,7 +129,6 @@ If you received this email, the configuration is working!`,
 // Send test email directly (bypasses queuing for immediate testing)
 router.post(
   '/send-direct',
-  authenticate,
   async (req: Request, res: Response) => {
     try {
       const { to } = req.body;
@@ -216,7 +220,6 @@ If you received this email, the direct send configuration is working!`,
 // Get email queue status
 router.get(
   '/queue-status',
-  authenticate,
   async (req: Request, res: Response) => {
     try {
       const status = getQueueStatus();
@@ -246,7 +249,6 @@ router.get(
 // Force process email queue
 router.post(
   '/force-queue-process',
-  authenticate,
   async (req: Request, res: Response) => {
     try {
       logger.info(
@@ -283,7 +285,6 @@ router.post(
 // Get detailed queue contents
 router.get(
   '/queue-emails',
-  authenticate,
   async (req: Request, res: Response) => {
     try {
       const emails = getQueuedEmails();

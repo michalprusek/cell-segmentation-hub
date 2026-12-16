@@ -10,6 +10,7 @@
  *  - POST /force-queue-process: success, thrown error
  *  - GET /queue-emails: success, thrown error
  *  - All routes require authentication (401 without token)
+ *  - All routes require an admin (403 for a logged-in non-admin)
  */
 import request from 'supertest';
 import express from 'express';
@@ -70,6 +71,9 @@ vi.mock('../../../middleware/auth', () => ({
   authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) =>
     next()
   ),
+  requireAdmin: vi.fn((_req: unknown, _res: unknown, next: () => void) =>
+    next()
+  ),
 }));
 
 vi.mock('../../../utils/logger', () => ({
@@ -99,7 +103,7 @@ vi.mock('nodemailer', () => ({
 }));
 
 import testEmailRouter from '../testEmailRoutes';
-import { authenticate } from '../../../middleware/auth';
+import { authenticate, requireAdmin } from '../../../middleware/auth';
 
 // ─── test application factory ─────────────────────────────────────────────────
 
@@ -117,6 +121,18 @@ function allowAuth() {
   vi.mocked(authenticate).mockImplementation((_req, _res, next) => next());
 }
 
+/** Make requireAdmin pass through (default: the caller is an admin). */
+function allowAdmin() {
+  vi.mocked(requireAdmin).mockImplementation((_req, _res, next) => next());
+}
+
+/** Make requireAdmin refuse with 403, as it does for a non-admin. */
+function denyAdmin() {
+  vi.mocked(requireAdmin).mockImplementation((_req, res) => {
+    res.status(403).json({ success: false, message: 'Forbidden' });
+  });
+}
+
 /** Make authenticate reject with 401. */
 function denyAuth() {
   vi.mocked(authenticate).mockImplementation((_req, res) => {
@@ -132,6 +148,31 @@ describe('testEmailRoutes', () => {
   beforeEach(() => {
     app = buildApp();
     allowAuth();
+    allowAdmin();
+  });
+
+  // ─── admin only ────────────────────────────────────────────────────────────
+
+  // Until 2026-12-16 any logged-in user could send mail from the service
+  // address to any address and list other users' queued mail.
+  describe('a logged-in non-admin', () => {
+    it.each([
+      ['get', '/test-connection'],
+      ['post', '/send-test'],
+      ['post', '/send-direct'],
+      ['get', '/queue-status'],
+      ['post', '/force-queue-process'],
+      ['get', '/queue-emails'],
+    ] as const)('%s %s is refused with 403 and reaches no mail code', async (method, url) => {
+      denyAdmin();
+      const res = await request(app)[method](url).send({ to: 'someone@example.com' });
+      expect(res.status).toBe(403);
+      expect(mockTestConnection).not.toHaveBeenCalled();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockGetQueueStatus).not.toHaveBeenCalled();
+      expect(mockForceProcessQueue).not.toHaveBeenCalled();
+      expect(mockGetQueuedEmails).not.toHaveBeenCalled();
+    });
   });
 
   // ─── GET /test-connection ──────────────────────────────────────────────────
