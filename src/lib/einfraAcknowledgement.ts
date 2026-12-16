@@ -12,3 +12,17 @@
  */
 export const EINFRA_CZ_ACKNOWLEDGEMENT =
   'Computational resources were provided by the e-INFRA CZ project (ID:90254), supported by the Ministry of Education, Youth and Sports of the Czech Republic.';
+
+/**
+ * Whether this build runs on e-INFRA CZ resources, which is what makes the
+ * sentence true. A build-time switch, `VITE_EINFRA_ACKNOWLEDGEMENT=true`
+ * (docker build arg of docker/frontend.optimized.Dockerfile), set only for an
+ * image deployed on CERIT-SC. docker-compose.production.yml builds for cvat2,
+ * ÚTIA's own server, and sets it to false: a routine frontend rebuild there
+ * must not claim computing resources SpheroSeg does not use.
+ *
+ * Read on every call rather than once at import, so a test can stub it.
+ */
+export function showEinfraAcknowledgement(): boolean {
+  return import.meta.env.VITE_EINFRA_ACKNOWLEDGEMENT === 'true';
+}

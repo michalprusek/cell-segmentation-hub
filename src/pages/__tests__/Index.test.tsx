@@ -10,14 +10,22 @@
  *    both current (title, supervisors, institute).
  *  - Acknowledgments render the contributor's name and both links to their
  *    page — these are a real attribution, so the test pins them — and the
- *    e-INFRA CZ formula word for word, marked as English.
+ *    e-INFRA CZ formula word for word, marked as English, only in a build
+ *    with VITE_EINFRA_ACKNOWLEDGEMENT=true.
  *  - The sign-up band renders its heading and the link into /sign-in.
  *
  * NOT tested:
  *  - Hero / Features internals (mocked here, covered by their own suites).
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+
+const EINFRA_FORMULA =
+  'Computational resources were provided by the e-INFRA CZ project (ID:90254), supported by the Ministry of Education, Youth and Sports of the Czech Republic.';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
@@ -253,14 +261,26 @@ describe('Index (landing) page', () => {
 
     // The formula MetaCentrum and CERIT-SC require, pinned word for word: it
     // is theirs, not ours to reword, and it is not translated.
-    it('renders the e-INFRA CZ acknowledgement verbatim and marked as English', () => {
+    it('renders the e-INFRA CZ acknowledgement verbatim and marked as English in a CERIT-SC build', () => {
+      vi.stubEnv('VITE_EINFRA_ACKNOWLEDGEMENT', 'true');
       renderPage();
       expect(screen.getByText('Computational resources')).toBeInTheDocument();
-      const formula = screen.getByText(
-        'Computational resources were provided by the e-INFRA CZ project (ID:90254), supported by the Ministry of Education, Youth and Sports of the Czech Republic.'
-      );
+      const formula = screen.getByText(EINFRA_FORMULA);
       expect(formula).toHaveAttribute('lang', 'en');
     });
+
+    // A build for cvat2 leaves the switch off: there the sentence is false.
+    it.each([undefined, '', 'false', '1'])(
+      'leaves the acknowledgement out when the build switch is %j',
+      value => {
+        if (value !== undefined) {
+          vi.stubEnv('VITE_EINFRA_ACKNOWLEDGEMENT', value);
+        }
+        renderPage();
+        expect(screen.queryByText('Computational resources')).toBeNull();
+        expect(screen.queryByText(EINFRA_FORMULA)).toBeNull();
+      }
+    );
 
     it('renders "Visit page" link', () => {
       renderPage();

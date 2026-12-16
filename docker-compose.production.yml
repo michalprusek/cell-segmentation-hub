@@ -8,6 +8,9 @@ services:
         - VITE_API_BASE_URL=/api
         - VITE_ML_SERVICE_URL=/api/ml
         - VITE_WS_URL=
+        # Off for cvat2 (ÚTIA's own server): the e-INFRA CZ acknowledgement is
+        # true only for an image built for CERIT-SC (src/lib/einfraAcknowledgement.ts).
+        - VITE_EINFRA_ACKNOWLEDGEMENT=false
     container_name: spheroseg-frontend
     ports:
       # Loopback only — the app is served publicly via nginx (443), which
