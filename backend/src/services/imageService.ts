@@ -134,6 +134,33 @@ function readUploadPixelSizeUm(
   return null;
 }
 
+/**
+ * `<base>/api/images/<id>/display`, for a base that may already end in `/api`:
+ * production sets API_BASE_URL and BACKEND_URL to `https://<host>/api`, which
+ * made this `/api/api/images/<id>/display`, a 404 (2026-12-16). The web UI
+ * never saw it (src/lib/api.ts mapImageFields builds its own); other API
+ * clients did.
+ *
+ * Only the path of an http(s) URL is trimmed, never its host: a service that
+ * is itself called `api` (`http://api`, a plausible Kubernetes name) keeps it.
+ * Anything else (a bare path, a URL without a scheme) is trimmed as a path.
+ */
+export function buildDisplayUrl(base: string, imageId: string): string {
+  let origin = '';
+  let pathname = base;
+  try {
+    const url = new URL(base);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      origin = url.origin;
+      pathname = url.pathname;
+    }
+  } catch {
+    // Not an absolute URL: trimmed below as a path.
+  }
+  const prefix = pathname.replace(/\/+$/, '').replace(/\/api$/, '');
+  return `${origin}${prefix}/api/images/${imageId}/display`;
+}
+
 export class ImageService {
   constructor(private prisma: PrismaClient) {}
 
@@ -1818,8 +1845,7 @@ export class ImageService {
           undefined,
           'ImageService'
         );
-        const fallbackBase = process.env.DEFAULT_BASE_URL.replace(/\/+$/, '').replace(/\/api$/, '');
-        return `${fallbackBase}/api/images/${imageId}/display`;
+        return buildDisplayUrl(process.env.DEFAULT_BASE_URL, imageId);
       }
 
       throw new Error(
@@ -1827,13 +1853,7 @@ export class ImageService {
       );
     }
 
-    // Remove trailing slashes, and a trailing `/api`: production sets
-    // API_BASE_URL and BACKEND_URL to `https://<host>/api`, which made this
-    // `/api/api/images/<id>/display`, a 404 (2026-12-16). The web UI never saw
-    // it (src/lib/api.ts mapImageFields builds its own); other API clients did.
-    const normalizedBase = baseUrl.replace(/\/+$/, '').replace(/\/api$/, '');
-
-    return `${normalizedBase}/api/images/${imageId}/display`;
+    return buildDisplayUrl(baseUrl, imageId);
   }
 
   /**
