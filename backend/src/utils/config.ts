@@ -1,9 +1,16 @@
 import dotenv from 'dotenv';
+import path from 'path';
 import { z } from 'zod';
 import { logger } from './logger';
 
 // Load environment variables
 dotenv.config();
+
+/** `dir` is `root` or below it, both resolved against the working directory. */
+function isInsideDir(dir: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(dir));
+  return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel));
+}
 
 // Configuration schema for validation
 const configSchema = z
@@ -130,6 +137,17 @@ const configSchema = z
     RATE_LIMIT_MAX: z.coerce.number().default(5000), // 5000 requests per minute for development
   })
   .refine(data => {
+    // Exports must stay out of UPLOAD_DIR, which nginx and express.static
+    // both serve at /uploads/: an export zip is named after its project's
+    // title, so anyone guessing one could fetch it. The CERIT-SC copy set
+    // EXPORT_DIR=/app/uploads/exports on 2026-12-16 and a test export
+    // downloaded with no login to the app.
+    if (isInsideDir(data.EXPORT_DIR, data.UPLOAD_DIR)) {
+      throw new Error(
+        `EXPORT_DIR (${path.resolve(data.EXPORT_DIR)}) must not be inside UPLOAD_DIR (${path.resolve(data.UPLOAD_DIR)}), which is served at /uploads/`
+      );
+    }
+
     // S3 storage validation
     if (data.STORAGE_TYPE === 's3') {
       if (!data.S3_ACCESS_KEY || data.S3_ACCESS_KEY.trim() === '') {
