@@ -9,12 +9,13 @@ import path from 'path';
  * - `feedback/`: feedback attachments (staged and kept), for the maintainer.
  * - `videos/_staging/`: video uploads while they stream in, unchecked.
  * - `essays/`: Automated Essays, everything per job: the staged upload
- *   (`_staging`), each job's input wells (kept 30 days) and its unpacked
- *   output. Read only by the backend and the essays worker.
+ *   (`_staging`), each job's input wells (kept ESSAYS_INPUT_RETENTION_DAYS,
+ *   30 by default) and its unpacked output. Read only by the backend and the
+ *   essays worker.
  * - `essays-results/`: a job's result zip; downloaded through
  *   /api/essays/jobs/:id/download, which checks the owner.
- * - `api-jobs/`: public API (v1) job inputs and results; returned through the
- *   API to the key that submitted them.
+ * - `api-jobs/`: public API (v1) job inputs and results; results are returned
+ *   through the API to the account that submitted the job (any of its keys).
  *
  * nginx serves UPLOAD_DIR itself as `/uploads/` and refuses each of these
  * with its own `location ^~` block in docker/nginx/nginx.production.conf;
@@ -60,9 +61,9 @@ const refusePrivateUploads: RequestHandler = (req, res, next) => {
 
 /**
  * The backend's `/uploads` route: UPLOAD_DIR as static files, minus the
- * private subtrees. Originals and thumbnails are content-addressed by path and
- * immutable after upload, so a 7-day browser cache with ETag validation is
- * safe and cuts repeat gallery load time significantly.
+ * private subtrees, with the 7-day browser cache and ETag validation it has
+ * always had (an upload is stored under a new timestamped name,
+ * storage/localStorage.ts).
  */
 export function serveUploads(uploadDir: string): Router {
   const router = Router();

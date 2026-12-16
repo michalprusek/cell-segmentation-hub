@@ -652,8 +652,8 @@ See [Segmenter](../guides/segmenter.md).
 any logged-in user could send mail from the service address to any address
 and list the queued mail. `test-connection` connects to the SMTP server (and
 logs in, when authentication is configured) even with `SKIP_EMAIL_SEND=true`;
-without an SMTP transport (`EMAIL_SERVICE=none`) it answers false. Operations
-tooling, not a public API.
+without an SMTP transport (`EMAIL_SERVICE=none`) it answers 500 "Email service
+connection failed". Operations tooling, not a public API.
 
 ---
 

@@ -137,14 +137,20 @@ const configSchema = z
     RATE_LIMIT_MAX: z.coerce.number().default(5000), // 5000 requests per minute for development
   })
   .refine(data => {
-    // Exports must stay out of UPLOAD_DIR, which nginx and express.static
-    // both serve at /uploads/: an export zip is named after its project's
-    // title, so anyone guessing one could fetch it. The CERIT-SC copy set
-    // EXPORT_DIR=/app/uploads/exports on 2026-12-16 and a test export
-    // downloaded with no login to the app.
-    if (isInsideDir(data.EXPORT_DIR, data.UPLOAD_DIR)) {
+    // EXPORT_DIR and UPLOAD_DIR must not contain each other. Exports inside
+    // UPLOAD_DIR are public: nginx and express.static serve it at /uploads/
+    // and an export zip is named after its project's title (the CERIT-SC copy
+    // set EXPORT_DIR=/app/uploads/exports on 2026-12-16 and a test export
+    // downloaded with no login to the app). Uploads inside EXPORT_DIR are at
+    // risk: the storage GC removes every entry of EXPORT_DIR older than its
+    // grace period, checks none of them against the database, and leaves
+    // them out of its mass-deletion breaker.
+    if (
+      isInsideDir(data.EXPORT_DIR, data.UPLOAD_DIR) ||
+      isInsideDir(data.UPLOAD_DIR, data.EXPORT_DIR)
+    ) {
       throw new Error(
-        `EXPORT_DIR (${path.resolve(data.EXPORT_DIR)}) must not be inside UPLOAD_DIR (${path.resolve(data.UPLOAD_DIR)}), which is served at /uploads/`
+        `EXPORT_DIR (${path.resolve(data.EXPORT_DIR)}) and UPLOAD_DIR (${path.resolve(data.UPLOAD_DIR)}) must not contain each other`
       );
     }
 

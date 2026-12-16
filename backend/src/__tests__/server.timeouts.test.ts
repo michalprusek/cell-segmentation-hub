@@ -1,6 +1,7 @@
 /**
  * WIRING: server.ts must disable the libvips operation cache before it
- * serves anything (config/sharpCache.ts).
+ * serves anything (config/sharpCache.ts), and serve /uploads through
+ * serveUploads (config/privateUploads.ts), which refuses the private subtrees.
  *
  * `startServer` (server.ts) must apply HTTP_SERVER_TIMEOUTS and
  * `protectUnflushedResponses` to the server it creates, and before `listen`
@@ -22,7 +23,7 @@
  */
 import { describe, it, expect, vi, afterAll, afterEach, beforeEach } from 'vitest';
 
-const { listenCalls, createdServers, order, wsShutdown, sharpCacheOff } = vi.hoisted(() => ({
+const { listenCalls, createdServers, order, wsShutdown, sharpCacheOff, serveUploadsDirs, uploadsRoute } = vi.hoisted(() => ({
   listenCalls: [] as Array<{
     keepAliveTimeout: number;
     headersTimeout: number;
@@ -36,6 +37,10 @@ const { listenCalls, createdServers, order, wsShutdown, sharpCacheOff } = vi.hoi
   wsShutdown: { impl: async (): Promise<void> => undefined },
   /** For each call of disableSharpOperationCache: how many listen() calls preceded it. */
   sharpCacheOff: [] as number[],
+  /** The directory each call of serveUploads was given. */
+  serveUploadsDirs: [] as string[],
+  /** What the serveUploads stub returns, to find it in the app's stack. */
+  uploadsRoute: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 vi.mock('http', async importOriginal => {
@@ -85,6 +90,12 @@ vi.mock('../utils/initializeStorage', () => ({
 vi.mock('../middleware/swagger', () => ({ setupSwagger: noop }));
 vi.mock('../config/sharpCache', () => ({
   disableSharpOperationCache: () => void sharpCacheOff.push(listenCalls.length),
+}));
+vi.mock('../config/privateUploads', () => ({
+  serveUploads: (dir: string) => {
+    serveUploadsDirs.push(dir);
+    return uploadsRoute;
+  },
 }));
 vi.mock('../api/routes', () => ({
   setupRoutes: noop,
@@ -218,6 +229,28 @@ describe('server.ts libvips operation cache', () => {
     await started();
 
     expect(sharpCacheOff).toEqual([0]);
+  });
+});
+
+// The private-subtree refusal is tested on a real express.static in
+// config/__tests__/privateUploads.test.ts; this proves production's /uploads
+// is that route, not a bare express.static.
+describe('server.ts /uploads', () => {
+  it('is serveUploads(UPLOAD_DIR), mounted at /uploads', async () => {
+    await started();
+    const { default: app } = await import('../server');
+    const { config } = await import('../utils/config');
+
+    expect(serveUploadsDirs).toEqual([config.UPLOAD_DIR || './uploads']);
+    const stack = (
+      app as unknown as {
+        _router: { stack: Array<{ handle: unknown; regexp: RegExp }> };
+      }
+    )._router.stack;
+    const layer = stack.find(l => l.handle === uploadsRoute);
+    expect(layer).toBeDefined();
+    expect(layer!.regexp.test('/uploads/essays/j/x.zip')).toBe(true);
+    expect(layer!.regexp.test('/api/uploads')).toBe(false);
   });
 });
 

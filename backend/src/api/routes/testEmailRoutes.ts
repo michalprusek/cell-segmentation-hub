@@ -15,7 +15,8 @@ const router = Router();
 // Admin only. These send mail from the service address to any address the
 // caller names and list the queued mail (recipients and subjects of other
 // users' mail); until 2026-12-16 any logged-in user could call them, and
-// `test-connection` logs in to the SMTP server whatever SKIP_EMAIL_SEND says.
+// `test-connection` connects to the SMTP server (logging in when SMTP auth is
+// configured) whatever SKIP_EMAIL_SEND says.
 router.use(authenticate, requireAdmin);
 
 // Test email connection

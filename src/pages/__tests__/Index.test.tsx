@@ -273,9 +273,8 @@ describe('Index (landing) page', () => {
     it.each([undefined, '', 'false', '1'])(
       'leaves the acknowledgement out when the build switch is %j',
       value => {
-        if (value !== undefined) {
-          vi.stubEnv('VITE_EINFRA_ACKNOWLEDGEMENT', value);
-        }
+        // undefined removes the variable, whatever the environment set.
+        vi.stubEnv('VITE_EINFRA_ACKNOWLEDGEMENT', value);
         renderPage();
         expect(screen.queryByText('Computational resources')).toBeNull();
         expect(screen.queryByText(EINFRA_FORMULA)).toBeNull();

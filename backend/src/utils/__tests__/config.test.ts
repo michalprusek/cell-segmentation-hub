@@ -471,7 +471,10 @@ describe('cross-field validation (refine)', () => {
     ['./uploads', 'uploads/exports'],
     // A name that only starts with two dots is still inside.
     ['/app/uploads', '/app/uploads/..exports'],
-  ])('UPLOAD_DIR=%s with EXPORT_DIR=%s inside it triggers exit', async (upload, exp) => {
+    // The other way round: the storage GC would expire the uploads.
+    ['/app/uploads', '/app'],
+    ['./uploads', '.'],
+  ])('UPLOAD_DIR=%s with EXPORT_DIR=%s overlapping it triggers exit', async (upload, exp) => {
     const { spy } = await importFreshConfig({ UPLOAD_DIR: upload, EXPORT_DIR: exp });
     expect(spy).toHaveBeenCalledWith(1);
   });

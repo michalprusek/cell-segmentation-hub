@@ -55,7 +55,6 @@ describe('serveUploads', () => {
     '/uploads/%65ssays/job/x.zip',
     '/uploads/essays%2Fjob%2Fx.zip',
     '/uploads//essays/job/x.zip',
-    '/uploads/u1/../essays/job/x.zip',
     '/uploads/api-jobs',
   ])('refuses %s', async url => {
     const res = await request(app).get(url);
@@ -73,6 +72,12 @@ describe('isPrivateUploadPath', () => {
     ['/videos/_staging/x.mp4', true],
     ['/feedback/_staging/x.png', true],
     ['/%E0%A4%A', true], // cannot be decoded
+    // `..` and `.` resolved before the check (superagent normalises a literal
+    // `..` in the URL itself, so only this unit test sees one).
+    ['/u1/../essays/j/x.zip', true],
+    ['/u1/%2e%2e/essays/j/x.zip', true],
+    ['/./api-jobs/j', true],
+    ['/essays/../u1/p1/a.png', false],
     ['/videos/v1/frames/0000.png', false],
     ['/u1/p1/thumbnails/a.jpg', false],
     ['/essaysx/a', false],
