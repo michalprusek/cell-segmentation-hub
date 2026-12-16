@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
+import { PRIVATE_UPLOAD_PREFIXES } from '../privateUploads';
 
 /**
  * An upload staging dir holds a user's file while it streams in, before
@@ -316,6 +317,7 @@ const PROBES = [
   'mq1x-abc12345.jpg',
   'mq1x-abc12345.mp4',
   'mq1x-abc12345.js',
+  'mq1x-abc12345.zip',
   'mq1x-abc12345',
   '',
 ];
@@ -416,5 +418,37 @@ describe('upload staging dirs are never served by nginx', () => {
     for (const dir of stagingDirs(kind)) {
       expect(exposures(dir), dir).toEqual([]);
     }
+  });
+
+  // Not staging, but private for the same reason: the zip is downloaded
+  // through /api/essays/jobs/:id/download, which checks the owner; nginx
+  // served it to anyone with the job UUID until 2026-12-16.
+  it('essays result zips are refused', async () => {
+    const { essayResultZipKey } = await import('../../utils/storagePath');
+    const uploadDir = backend.env.get('UPLOAD_DIR') ?? '';
+    const key = essayResultZipKey('3f1c2c3e-0000-4000-8000-000000000000');
+    expect(exposures(posix.join(uploadDir, posix.dirname(key))), key).toEqual([]);
+  });
+
+  // The private subtrees (config/privateUploads.ts), which the backend's own
+  // /uploads route refuses too: nginx must refuse every one of them.
+  it.each(PRIVATE_UPLOAD_PREFIXES.map((p) => [p]))('%s is refused', (prefix) => {
+    const uploadDir = backend.env.get('UPLOAD_DIR') ?? '';
+    for (const sub of ['', 'u1/job1/input', 'u1/job1/output']) {
+      const dir = posix.join(uploadDir, prefix, sub);
+      expect(exposures(dir), dir).toEqual([]);
+    }
+  });
+
+  // An export zip is named after the project title, so under a served dir it
+  // can be fetched by guessing a title (the CERIT copy set EXPORT_DIR under
+  // the uploads volume on 2026-12-16 and a test export downloaded with no app
+  // login). Set explicitly in the compose file: a value from .env.production
+  // would be invisible here (config.ts refuses one inside UPLOAD_DIR at start).
+  it('EXPORT_DIR is set, absolute and not served', () => {
+    const exportDir = backend.env.get('EXPORT_DIR');
+    expect(exportDir, 'docker-compose.production.yml backend EXPORT_DIR').toBeDefined();
+    expect(posix.isAbsolute(exportDir!), exportDir).toBe(true);
+    expect(exposures(exportDir!), exportDir).toEqual([]);
   });
 });

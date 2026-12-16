@@ -8,6 +8,9 @@ services:
         - VITE_API_BASE_URL=/api
         - VITE_ML_SERVICE_URL=/api/ml
         - VITE_WS_URL=
+        # Off for cvat2 (ÚTIA's own server): the e-INFRA CZ acknowledgement is
+        # true only for an image built for CERIT-SC (src/lib/einfraAcknowledgement.ts).
+        - VITE_EINFRA_ACKNOWLEDGEMENT=false
     container_name: spheroseg-frontend
     ports:
       # Loopback only — the app is served publicly via nginx (443), which
@@ -58,6 +61,12 @@ services:
       # /uploads/, so nginx.production.conf refuses /uploads/videos/_staging/;
       # change both together (uploadStagingNotServed.test.ts reads both).
       - VIDEO_UPLOAD_TMP_DIR=/app/uploads/videos/_staging
+      # Export zips: OUTSIDE /app/uploads, which nginx serves at /uploads/ (a zip
+      # is named after its project's title). The value the code default
+      # `./exports` had always resolved to; set here so it cannot come from
+      # .env.production unseen. config.ts refuses to start with it inside
+      # UPLOAD_DIR; uploadStagingNotServed.test.ts reads this line.
+      - EXPORT_DIR=/app/exports
       - ENABLE_TRACING=false
       # V8 old-space ceiling. NOT the same limit as `deploy.resources.limits.
       # memory` below: the cgroup bounds RSS (native buffers, Cairo canvases,

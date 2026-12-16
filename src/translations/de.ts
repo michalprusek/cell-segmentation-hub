@@ -181,6 +181,9 @@ export default {
       lukasContribution:
         'für den Beitrag des kompletten Wundheilungs-Segmentierungsmoduls zu dieser Plattform.',
       visitPage: 'Seite besuchen',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Rechenressourcen',
     },
     cta: {
       title: 'Bringen Sie Ihre eigenen Bilder mit.',

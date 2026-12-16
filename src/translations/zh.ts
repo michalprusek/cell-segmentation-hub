@@ -177,6 +177,9 @@ export default {
       lukasName: 'Lukáš Veškrna',
       lukasContribution: '为本平台贡献了完整的伤口愈合分割模块。',
       visitPage: '访问页面',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: '计算资源',
     },
     cta: {
       title: '带上您自己的图像。',

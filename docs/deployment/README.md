@@ -46,6 +46,11 @@ curl https://spherosegapp.utia.cas.cz/health
 `make prod` rebuilds and recreates everything — useful for a large change,
 unnecessary for a service-scoped one.
 
+The frontend build arg `VITE_EINFRA_ACKNOWLEDGEMENT` decides whether the
+landing page carries the e-INFRA CZ acknowledgement. It is `false` in
+`docker-compose.production.yml` (cvat2 is ÚTIA's own server) and `true` only
+for an image deployed on CERIT-SC (`src/lib/einfraAcknowledgement.ts`).
+
 ### Deploy checklist
 
 - [ ] The branch is up to date with `main`. A build bakes the working tree, so

@@ -181,6 +181,9 @@ export default {
       lukasContribution:
         'pour avoir contribué le module complet de segmentation de cicatrisation des plaies à cette plateforme.',
       visitPage: 'Visiter la page',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Ressources de calcul',
     },
     cta: {
       title: 'Apportez vos propres images.',

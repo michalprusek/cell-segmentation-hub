@@ -646,9 +646,14 @@ See [Segmenter](../guides/segmenter.md).
 
 ## E-mail diagnostics
 
-`/api/test-email/*` — authenticated diagnostics for the SMTP queue
+`/api/test-email/*` — diagnostics for the SMTP queue, **admin only**
 (`test-connection`, `send-test`, `send-direct`, `queue-status`,
-`force-queue-process`, `queue-emails`). Operations tooling, not a public API.
+`force-queue-process`, `queue-emails`): a non-admin gets 403. Until 2026-12-16
+any logged-in user could send mail from the service address to any address
+and list the queued mail. `test-connection` connects to the SMTP server (and
+logs in, when authentication is configured) even with `SKIP_EMAIL_SEND=true`;
+without an SMTP transport (`EMAIL_SERVICE=none`) it answers 500 "Email service
+connection failed". Operations tooling, not a public API.
 
 ---
 

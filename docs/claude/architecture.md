@@ -497,7 +497,9 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
   Its archive is not fenced: it is renamed onto `essays-results/<id>.zip`
   before the compare-and-set, so a finalize that stands down after packaging
   leaves that file in place. Only a compare-and-set that matched sets
-  `resultZipKey`, the one way to download it, so nothing reaches the file
+  `resultZipKey`, the one way to download it (nginx refuses
+  `/uploads/essays-results/` since 2026-12-16; before that the file was also
+  served there to anyone with the job UUID), so nothing reaches the file
   left behind; the job's next finalize renames its own archive over it, and
   `deleteJob` removes it by job id. It never replaces the archive of a
   completed row: a finalize that re-reads a completed row with a key returns

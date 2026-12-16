@@ -43,6 +43,8 @@ import {
   closeHttpServer,
   protectUnflushedResponses,
 } from './config/httpServerTimeouts';
+import { disableSharpOperationCache } from './config/sharpCache';
+import { serveUploads } from './config/privateUploads';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
 // BigInt (PostgreSQL BIGINT) to support files > 2 GB (ND2 stacks).
@@ -53,6 +55,10 @@ import {
 (BigInt.prototype as any).toJSON = function (): number {
   return Number(this);
 };
+
+// Before any request can process an image: on NFS a cached libvips operation
+// keeps its input file mapped and a later delete of it fails (config/sharpCache.ts).
+disableSharpOperationCache();
 
 const app = express();
 
@@ -215,14 +221,9 @@ app.get('/metrics', getMetricsEndpoint());
 // Setup all API routes
 setupRoutes(app);
 
-// Serve static files (uploads).
-// Thumbnails and originals are content-addressed by path and immutable after
-// upload, so a 7-day browser cache with ETag validation is safe and cuts
-// repeat gallery load time significantly.
-app.use(
-  '/uploads',
-  express.static(config.UPLOAD_DIR || './uploads', { maxAge: '7d', etag: true })
-);
+// Serve static files (uploads), except the private subtrees nginx refuses too
+// (config/privateUploads.ts).
+app.use('/uploads', serveUploads(config.UPLOAD_DIR || './uploads'));
 
 // 404 handler
 app.use(notFoundHandler);

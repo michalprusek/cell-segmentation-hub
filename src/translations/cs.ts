@@ -180,6 +180,9 @@ export default {
       lukasContribution:
         'za poskytnutí celého modulu pro segmentaci hojení ran (wound healing) této platformě.',
       visitPage: 'Navštívit stránku',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Výpočetní prostředky',
     },
     cta: {
       title: 'Přineste vlastní snímky.',

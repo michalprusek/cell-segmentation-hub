@@ -143,7 +143,8 @@ vi.mock('fs/promises', () => ({
   rm: fsRmMock,
 }));
 
-import { ImageService } from '../imageService';
+import { ImageService, buildDisplayUrl } from '../imageService';
+import { getBaseUrl } from '../../utils/getBaseUrl';
 
 /** Every `rm` the service made, through either fs entry point. */
 function allRmCalls(): Array<[string, unknown]> {
@@ -729,6 +730,57 @@ describe('ImageService — getImageById', () => {
     const result = await service.getImageById('img-1', 'user-1');
 
     expect(result!.displayUrl).toContain('/api/images/img-1/display');
+  });
+
+  // Production sets API_BASE_URL to `https://<host>/api`; the URL was
+  // `/api/api/images/<id>/display`, a 404 (2026-12-16).
+  it('does not double /api when the base URL already ends in /api', async () => {
+    vi.mocked(getBaseUrl).mockReturnValueOnce('https://spheroseg.example/api/');
+    prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+    prismaMock.image.findFirst.mockResolvedValueOnce(
+      makeImage({ project: mockProject })
+    );
+
+    const result = await service.getImageById('img-1', 'user-1');
+
+    expect(result!.displayUrl).toBe(
+      'https://spheroseg.example/api/images/img-1/display'
+    );
+  });
+
+  it('builds the fallback from DEFAULT_BASE_URL the same way', async () => {
+    vi.mocked(getBaseUrl).mockReturnValueOnce('');
+    vi.stubEnv('DEFAULT_BASE_URL', 'http://api');
+    try {
+      prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+      prismaMock.image.findFirst.mockResolvedValueOnce(
+        makeImage({ project: mockProject })
+      );
+
+      const result = await service.getImageById('img-1', 'user-1');
+
+      expect(result!.displayUrl).toBe('http://api/api/images/img-1/display');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('buildDisplayUrl', () => {
+  it.each([
+    ['https://spheroseg.example', 'https://spheroseg.example/api/images/i/display'],
+    ['https://spheroseg.example/', 'https://spheroseg.example/api/images/i/display'],
+    ['https://spheroseg.example/api', 'https://spheroseg.example/api/images/i/display'],
+    ['https://spheroseg.example/api//', 'https://spheroseg.example/api/images/i/display'],
+    ['https://example.org/spheroseg/api', 'https://example.org/spheroseg/api/images/i/display'],
+    // A host called `api` keeps its name (a regex over the whole string
+    // turned this into http://api/images/..., a different path).
+    ['http://api', 'http://api/api/images/i/display'],
+    ['http://api:3001/', 'http://api:3001/api/images/i/display'],
+    ['http://api/api', 'http://api/api/images/i/display'],
+    ['/api', '/api/images/i/display'],
+  ])('%s -> %s', (base, expected) => {
+    expect(buildDisplayUrl(base, 'i')).toBe(expected);
   });
 });
 

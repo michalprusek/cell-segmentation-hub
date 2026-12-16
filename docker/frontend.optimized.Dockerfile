@@ -34,12 +34,16 @@ COPY index.html ./
 ARG VITE_API_BASE_URL=/api
 ARG VITE_ML_SERVICE_URL=/api/ml
 ARG VITE_WS_URL=
+# "true" only for an image deployed on CERIT-SC (e-INFRA CZ): it shows the
+# acknowledgement MetaCentrum requires (src/lib/einfraAcknowledgement.ts).
+ARG VITE_EINFRA_ACKNOWLEDGEMENT=
 
 # Build with optimizations
 ENV NODE_ENV=production
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 ENV VITE_ML_SERVICE_URL=${VITE_ML_SERVICE_URL}
 ENV VITE_WS_URL=${VITE_WS_URL}
+ENV VITE_EINFRA_ACKNOWLEDGEMENT=${VITE_EINFRA_ACKNOWLEDGEMENT}
 
 # Build application with cache mount for build artifacts
 RUN --mount=type=cache,target=/app/.vite \
