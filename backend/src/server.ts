@@ -43,6 +43,7 @@ import {
   closeHttpServer,
   protectUnflushedResponses,
 } from './config/httpServerTimeouts';
+import { disableSharpOperationCache } from './config/sharpCache';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
 // BigInt (PostgreSQL BIGINT) to support files > 2 GB (ND2 stacks).
@@ -53,6 +54,10 @@ import {
 (BigInt.prototype as any).toJSON = function (): number {
   return Number(this);
 };
+
+// Before any request can process an image: on NFS a cached libvips operation
+// keeps its input file mapped and a later delete of it fails (config/sharpCache.ts).
+disableSharpOperationCache();
 
 const app = express();
 
