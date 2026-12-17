@@ -2430,6 +2430,8 @@ export default {
         step1: 'Open Automated Essays from the menu under your profile picture',
         step2:
           'Drag the folder of .nd2 files onto the page, or use the Select folder button',
+        channels:
+          'If the folder raises questions about its channels, a dialog asks them right after the upload; nothing runs until you answer. A folder that asks nothing starts at once',
         step3:
           'Wait — jobs run one at a time and the list refreshes itself while anything is running',
         step4:
@@ -2458,14 +2460,14 @@ export default {
         'It measures how much of a frame is occupied by structure standing clear of the noise, so a densely covered field can still pass while defocused; it errs towards keeping data, not towards throwing it away. Its thresholds were fitted on one acquisition, so a different exposure or camera is reported as out_of_calibration in the reason column — that is a note about the threshold, not about your frame.',
       channelNote: 'IRM is segmented, fluorescence is measured.',
       channelNoteText:
-        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. A channel whose role this does not settle (a name such as New, or TIRF 488 recorded on the IRM light path) stops the run before anything is measured: the card names it and the uploaded files are kept. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
+        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them; Answer later keeps the job waiting. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
       mainChannelNote:
-        'With several fluorescence channels, results.csv holds the lowest wavelength.',
+        'With several fluorescence channels, you choose the one in results.csv.',
       mainChannelNoteText:
-        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the one with the lowest wavelength (TIRF 488 before TIRF 640), and the run card says which channel it is. A channel without a solution channel of its own wavelength gets an empty solution column rather than the value of another wavelength, and the card says that too.',
+        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A channel without a solution channel of its own wavelength gets an empty solution column rather than the value of another wavelength, and the card says that too.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
-        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job.',
+        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job. A job waiting for answers about its channels keeps its files for the same 30 days, counted from the upload or the last answer; left unanswered, it expires and the folder has to be uploaded again.',
     },
 
     // Segmenter
@@ -3399,6 +3401,15 @@ export default {
     someIgnored: 'Using {{kept}} of {{total}} files (only .nd2 is processed)',
     tooManyFiles:
       '{{count}} files selected, but at most {{max}} can be uploaded at once. Upload the folder in parts.',
+    answerChannels: 'Answer',
+    awaitingChannels:
+      'This folder needs answers about its channels before it can be measured. Nothing runs until you answer.',
+    stoppedForChannels:
+      'This run stopped because the folder needs answers about its channels. Answer them to run it; the uploaded files are still stored.',
+    channelsAsked:
+      'Upload complete — answer the questions about the folder’s channels to start the run.',
+    notMeasurable:
+      'Upload complete, but this folder cannot be measured; its card says why.',
     notice: {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
@@ -3433,15 +3444,81 @@ export default {
       segmentationFailed: 'segmentation failed at every position',
       other: 'for another reason',
     },
+    channels: {
+      title: 'Channels of {{name}}',
+      intro:
+        'Answer these questions about the folder’s channels. The run starts once nothing is left to ask; until then nothing is measured.',
+      nextRound:
+        'Your answers settled the previous questions; these follow from them.',
+      loading: 'Reading the folder…',
+      colChannel: 'Channel',
+      colRole: 'Role',
+      roleOpen: 'to be answered',
+      role: {
+        trace: 'trace (the microtubules are found on it)',
+        measure: 'measure (intensity under the microtubules)',
+        solution: 'solution (signal in the solution)',
+        skip: 'skip (not used)',
+      },
+      by: {
+        rule: 'from its name',
+        user: 'your answer',
+        memory: 'remembered',
+        default: 'default',
+      },
+      reason: {
+        unknown: 'its name does not say what it is',
+        two_roles: 'its name names more than one role',
+        conflict_config: 'its name and its optical configuration disagree',
+        conflict_light: 'its name and its light path disagree',
+        conflict_wavelength: 'its name and its excitation wavelength disagree',
+        two_trace: 'more than one channel looks like the trace channel',
+        no_trace: 'no channel was recognised as the trace channel',
+        twice_in_file:
+          'it is recorded twice in one file, so it can only be skipped',
+        other: 'its role is not clear',
+      },
+      q1: 'What is {{name}}?',
+      q2:
+        'Which channel goes into results.csv? Every other measured channel gets a table of its own.',
+      q3: 'Which solution channel belongs to {{channel}}?',
+      q3None: 'none (the solution column stays empty)',
+      q5: 'Well {{well}} was recorded more than once. Which recording counts?',
+      q5Recording: 'recording {{n}}',
+      q5Both: 'both',
+      q6: 'Well {{well}} lacks {{channels}}.',
+      q6Measure: 'measure what it has',
+      q6Skip: 'leave the well unmeasured',
+      allWells: 'All {{count}} wells:',
+      suggested: {
+        lowestWavelength: 'suggested: the lowest wavelength',
+        noSolution: 'suggested: no solution channel',
+        other: 'suggested',
+      },
+      submit: 'Submit answers',
+      later: 'Answer later',
+      started: 'Answers saved — the run has started.',
+      invalid: 'These answers do not fit this folder:',
+      failed: 'The answers could not be saved. Try again.',
+      unavailable:
+        'The folder cannot be read right now. Try again later; the job keeps waiting.',
+      inputGone:
+        'The uploaded files are no longer stored, so these questions cannot be answered.',
+      changed:
+        'This job has changed in the meantime. Close this window and open it again.',
+    },
     error: {
       emptyOutput:
         'The run finished with nothing measured in results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
+      channelsExpired:
+        'Nobody answered the questions about this folder’s channels before its uploaded files expired, so they were removed. Upload the folder again to measure it.',
     },
     status: {
       queued: 'Queued',
       running: 'Processing',
       completed: 'Completed',
       failed: 'Failed',
+      awaiting_channels: 'Needs answers',
     },
   },
   kymographEditor: {

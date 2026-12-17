@@ -138,7 +138,12 @@ export interface SegmentationRequest {
 }
 
 import type { PolygonPartClass } from '@/lib/segmentation';
-import type { EssayJob, EssayJobOptions } from '@/types/essays';
+import type {
+  ChannelAnswer,
+  ChannelInspection,
+  EssayJob,
+  EssayJobOptions,
+} from '@/types/essays';
 
 /** One microtubule type-label in a project's palette (SSOT for name + colour).
  *  A polyline references it by `id` via its `mtType` field. */
@@ -2967,6 +2972,11 @@ class ApiClient {
    * Upload a folder of .nd2 well recordings and start a batch job. The session
    * cookie rides along automatically (withCredentials). No client timeout — a
    * folder can be tens of GB; nginx owns the ceiling.
+   *
+   * `status` says what became of it: `queued`, `awaiting_channels` (the
+   * folder's channel questions must be answered first) or `failed` (no answer
+   * could make the folder measurable). Absent from a backend that predates
+   * the questions, which always queues.
    */
   async uploadEssays(
     files: File[],
@@ -2975,7 +2985,10 @@ class ApiClient {
       options?: EssayJobOptions;
       onUploadProgress?: (percent: number) => void;
     }
-  ): Promise<{ jobId: string }> {
+  ): Promise<{
+    jobId: string;
+    status?: 'queued' | 'awaiting_channels' | 'failed';
+  }> {
     const formData = new FormData();
     for (const f of files) {
       // NFC-normalize the name so accented well ids survive the round-trip.
@@ -2996,7 +3009,10 @@ class ApiClient {
         }
       },
     });
-    return response.data as { jobId: string };
+    return response.data as {
+      jobId: string;
+      status?: 'queued' | 'awaiting_channels' | 'failed';
+    };
   }
 
   async listEssayJobs(): Promise<EssayJob[]> {
@@ -3016,6 +3032,39 @@ class ApiClient {
   /** Run a finished job again from the files already on the server. */
   async rerunEssayJob(jobId: string): Promise<void> {
     await this.instance.post(`/essays/jobs/${jobId}/rerun`);
+  }
+
+  /** The channel questions a job waits on, with the folder's channels. The
+   *  first read of a stopped run reads every file header: no client timeout,
+   *  nginx and the worker own the ceiling. */
+  async getEssayChannels(jobId: string): Promise<ChannelInspection> {
+    const response = await this.instance.get(
+      `/essays/jobs/${jobId}/channels`,
+      { timeout: 0 }
+    );
+    return response.data.inspection as ChannelInspection;
+  }
+
+  /**
+   * Answer them. `queued`: the run started. `awaiting_channels`: the answers
+   * raised the next round, which `inspection` holds. A 400 with code
+   * ESSAYS_ANSWERS_INVALID lists what does not fit in `details.problems`.
+   */
+  async answerEssayChannels(
+    jobId: string,
+    answers: ChannelAnswer[]
+  ): Promise<
+    | { status: 'queued' }
+    | { status: 'awaiting_channels'; inspection: ChannelInspection }
+  > {
+    const response = await this.instance.post(
+      `/essays/jobs/${jobId}/channels`,
+      { answers },
+      { timeout: 0 }
+    );
+    return response.data as
+      | { status: 'queued' }
+      | { status: 'awaiting_channels'; inspection: ChannelInspection };
   }
 
   async getEssayDownloadToken(

@@ -845,6 +845,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           items: list('docs.automatedEssays.steps', [
             'step1',
             'step2',
+            'channels',
             'step3',
             'step4',
           ]),

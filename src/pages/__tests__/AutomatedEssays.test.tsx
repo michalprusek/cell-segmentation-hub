@@ -37,12 +37,16 @@ const {
   mockListEssayJobs,
   mockUploadEssays,
   mockToastError,
+  mockToastInfo,
   mockDeleteEssayJob,
+  mockGetEssayChannels,
 } = vi.hoisted(() => ({
   mockListEssayJobs: vi.fn(),
   mockUploadEssays: vi.fn(),
   mockToastError: vi.fn(),
+  mockToastInfo: vi.fn(),
   mockDeleteEssayJob: vi.fn(),
+  mockGetEssayChannels: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -50,6 +54,8 @@ vi.mock('@/lib/api', () => ({
     listEssayJobs: mockListEssayJobs,
     uploadEssays: mockUploadEssays,
     deleteEssayJob: mockDeleteEssayJob,
+    getEssayChannels: mockGetEssayChannels,
+    answerEssayChannels: vi.fn(),
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
   },
@@ -70,7 +76,7 @@ vi.mock('@/components/essays/EssaysDropzone', () => ({
   ),
 }));
 vi.mock('sonner', () => ({
-  toast: { error: mockToastError, info: vi.fn(), success: vi.fn() },
+  toast: { error: mockToastError, info: mockToastInfo, success: vi.fn() },
 }));
 // t() looks keys up in the real English file and fills {{x}} as the app
 // does; a key that is not there comes back unchanged, as in the app.
@@ -374,28 +380,51 @@ describe('AutomatedEssays measured channels on the card', () => {
     expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
   });
 
-  it('shows why a run refused for open questions measured nothing, without an error', async () => {
-    // The worker stops before the model loads; the backend keeps error null,
-    // so the notice is the whole explanation on the card. This is the whole
-    // job as the backend sends it for such a run: one notice, the refusal,
-    // although the run's keep marker names the same channel.
+  // A run refused for open questions: the worker stops before the model
+  // loads and the backend keeps error null. This is the whole job as the
+  // backend sends it for such a run: one notice, the refusal, although the
+  // run's keep marker names the same channel.
+  const stopped = (over: Partial<EssayJob> = {}) =>
+    job({
+      status: 'failed',
+      error: null,
+      resultZipKey: null,
+      mtCount: 0,
+      canRerun: true,
+      keepInput: true,
+      readouts: [],
+      notices: [
+        {
+          code: 'layoutRefused',
+          level: 'warn',
+          params: { n: 1, channels: 'New' },
+        },
+      ],
+      ...over,
+    });
+
+  it('offers the questions of a run that stopped for them, not a dead end', async () => {
+    // It used to say only that the channel needs a role, with Run again,
+    // which stops at the same question. Now the card asks it.
+    mockListEssayJobs.mockResolvedValue([stopped({ hasChannelQuestions: true })]);
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    renderList();
+    expect(await screen.findByTestId('essay-job-questions')).toHaveTextContent(
+      'This run stopped because the folder needs answers about its channels. Answer them to run it; the uploaded files are still stored.'
+    );
+    expect(screen.queryByTestId('essay-job-notice')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Run again/ })).toBeNull();
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('essay-job-answer'));
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-1');
+  });
+
+  it('still says why a stopped run measured nothing when its questions cannot be answered', async () => {
+    // Its input is gone (or the backend predates the questions): the
+    // refusal is the whole explanation on the card.
     mockListEssayJobs.mockResolvedValue([
-      job({
-        status: 'failed',
-        error: null,
-        resultZipKey: null,
-        mtCount: 0,
-        canRerun: true,
-        keepInput: true,
-        readouts: [],
-        notices: [
-          {
-            code: 'layoutRefused',
-            level: 'warn',
-            params: { n: 1, channels: 'New' },
-          },
-        ],
-      }),
+      stopped({ hasChannelQuestions: false, canRerun: false }),
     ]);
     renderList();
     const li = await screen.findByTestId('essay-job-notice');
@@ -403,7 +432,80 @@ describe('AutomatedEssays measured channels on the card', () => {
     expect(li).toHaveTextContent(
       'Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept.'
     );
+    expect(screen.queryByTestId('essay-job-questions')).not.toBeInTheDocument();
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('AutomatedEssays job that waits for channel answers', () => {
+  const renderWaitingPage = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  const waiting = job({
+    status: 'awaiting_channels',
+    progress: 0,
+    mtCount: 0,
+    resultZipKey: null,
+    completedAt: null,
+    canRerun: false,
+    readouts: [],
+    hasChannelQuestions: true,
+  });
+
+  it('says what it waits for, offers the answer and a delete, and no download', async () => {
+    mockListEssayJobs.mockResolvedValue([waiting]);
+    renderWaitingPage();
+    expect(await screen.findByText('Needs answers')).toBeInTheDocument();
+    expect(screen.getByTestId('essay-job-questions')).toHaveTextContent(
+      'This folder needs answers about its channels before it can be measured. Nothing runs until you answer.'
+    );
+    expect(screen.getByTestId('essay-job-answer')).toHaveTextContent('Answer');
+    // Not with the worker, so it can go like a finished run.
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    // Nothing opens by itself from the list.
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+  });
+
+  it('an upload whose folder raises questions asks them at once', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({
+      jobId: 'job-9',
+      status: 'awaiting_channels',
+    });
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-9');
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'Upload complete — answer the questions about the folder’s channels to start the run.'
+    );
+  });
+
+  it('an upload that asks nothing opens nothing', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({ jobId: 'job-10', status: 'queued' });
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    await waitFor(() => expect(mockUploadEssays).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByText('Upload & process')).not.toBeInTheDocument()
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+    expect(mockGetEssayChannels).not.toHaveBeenCalled();
   });
 });
 
