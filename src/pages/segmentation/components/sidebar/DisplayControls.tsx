@@ -128,6 +128,9 @@ export function DisplayControls({
   onReset,
 }: DisplayControlsProps) {
   const { t } = useLanguage();
+  // `t` answers string | string[]; a prop typed string (a label, an
+  // aria-label) takes the string.
+  const label = (key: string) => String(t(key));
   const smoothId = useId();
 
   return (
@@ -156,7 +159,7 @@ export function DisplayControls({
             variant="ghost"
             size="sm"
             onClick={onReset}
-            aria-label={t('editor.windowLevel.reset')}
+            aria-label={label('editor.windowLevel.reset')}
             className="h-7 px-2 text-xs"
           >
             <RotateCcw className="h-3 w-3 mr-1" />
@@ -214,10 +217,10 @@ export function DisplayControls({
               windowMin={windowLevel.min}
               windowMax={windowLevel.max}
               color={windowLevel.color}
-              label={String(t('editor.windowLevel.histogram'))}
+              label={label('editor.windowLevel.histogram')}
             />
             <DisplaySliderRow
-              label={t('editor.windowLevel.min')}
+              label={label('editor.windowLevel.min')}
               value={windowLevel.min}
               min={0}
               max={windowLevel.rangeMax}
@@ -225,7 +228,7 @@ export function DisplayControls({
               onChange={windowLevel.onMin}
             />
             <DisplaySliderRow
-              label={t('editor.windowLevel.max')}
+              label={label('editor.windowLevel.max')}
               value={windowLevel.max}
               min={0}
               max={windowLevel.rangeMax}
@@ -244,7 +247,7 @@ export function DisplayControls({
           )
         )}
         <DisplaySliderRow
-          label={t('editor.windowLevel.brightness')}
+          label={label('editor.windowLevel.brightness')}
           value={brightness}
           min={0}
           max={200}
@@ -252,7 +255,7 @@ export function DisplayControls({
           suffix="%"
         />
         <DisplaySliderRow
-          label={t('editor.windowLevel.contrast')}
+          label={label('editor.windowLevel.contrast')}
           value={contrast}
           min={0}
           max={200}
