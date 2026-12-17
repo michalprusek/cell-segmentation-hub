@@ -40,11 +40,17 @@
  * (the Segmentation row records no channel and a batch may override it), so it
  * is backed by a geometric check that needs no metadata at all: an observation
  * whose vertices are exactly the previous observation's vertices moved by one
- * common translation is a copy ({@link isRigidCopy}). The detector re-traces a
- * filament from fresh pixels every frame, so two independent detections never
- * reproduce every vertex to 1e-6 px; a propagate, a static projection (aligned
- * or not) and a sparse fill all do. This also catches manual propagate, which
- * has no metadata to read.
+ * common translation is a copy ({@link isRigidCopy}). A propagate, a static
+ * projection (aligned or not) and a sparse fill all reproduce every vertex; this
+ * is also the only way to catch a manual propagate, which has no metadata. Two
+ * independent detections almost never do, because the detector re-traces the
+ * filament from fresh pixels. Measured on three consecutive real production
+ * frames (`test_tracker_cost_equivalence.py`, 614 polylines, whole-pixel
+ * coordinates from the model before V16): ONE polyline, a 2-vertex segment, was
+ * an exact translation of a polyline in the frame before — of any polyline, not
+ * necessarily its own predecessor, so the rate for a real track is at most
+ * ~0.2 %. V16 writes sub-pixel coordinates, which makes such a coincidence rarer
+ * still. The cost of one is a blank cell, never a wrong number.
  *
  * A copied observation is skipped as a reference as well as blanked: the next
  * real observation is compared with the last REAL one, over the real number of

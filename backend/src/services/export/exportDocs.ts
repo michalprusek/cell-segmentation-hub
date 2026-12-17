@@ -355,7 +355,9 @@ the microtubule did not change:
 How the copied frames are recognised: the still-image and sparse cases from the
 video's channel settings, and every copy (propagate included) from its geometry
 — a copy has exactly the same vertices as the original, at most shifted as a
-whole, which two independent detections never do. Two consequences: a
+whole. Two independent detections almost never do (on real production frames,
+about one short two-point polyline in 600 by coincidence, which then leaves one
+cell blank, never a wrong value). Two consequences: a
 propagated microtubule that you then **edit by hand** counts as an observation
 again; and the channel settings describe the CURRENT segmentation channel, so a
 video segmented from a different channel than the one now marked as the
