@@ -1573,7 +1573,7 @@ describe('the thumbnail while the image is on its way', () => {
     expect(result.current.placeholder).toBeNull();
   });
 
-  it('shows none without a thumbnail that is ready, a frame count or the list', async () => {
+  it('shows none without a thumbnail that is ready, a frame count or the list', () => {
     const cases: KymographRenderInput[] = [
       listed('track_A', { tracks: [summary('track_A', false)] }),
       listed('track_A', { frameCount: 0 }),

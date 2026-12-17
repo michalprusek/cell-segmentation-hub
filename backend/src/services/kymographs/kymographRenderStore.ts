@@ -108,11 +108,19 @@ export async function channelFrameStamp(
   frames: TrackIndex['frames'],
   channel: string
 ): Promise<string> {
+  // The render path's channel comes from the request: checked by the route,
+  // and again here, where it becomes a file name.
+  const safeChannel = assertSafeStorageSegment(channel, 'channel');
   const parts = await Promise.all(
     frames.map(async ({ frameIndex }) => {
       try {
         const st = await fs.stat(
-          framePngPath(container.projectId, container.id, frameIndex, channel),
+          framePngPath(
+            container.projectId,
+            container.id,
+            frameIndex,
+            safeChannel
+          ),
           { bigint: true }
         );
         return `${frameIndex}:${st.size}:${st.mtimeNs}`;
