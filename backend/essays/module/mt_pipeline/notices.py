@@ -14,7 +14,8 @@ from typing import Literal, Mapping
 # The order is fixed: new codes are appended, and the backend and frontend lists must match it.
 NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated",
                                  "saturated", "noMicrotubules", "sharpnessVaries", "layoutRefused",
-                                 "mainChannel", "incompleteWell", "flatNotApplied", "wellsNotMeasured")
+                                 "mainChannel", "incompleteWell", "flatNotApplied", "wellsNotMeasured",
+                                 "flatField")
 NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
 # Why a whole well was not measured (notice wellsNotMeasured, param ``reason``), in the order

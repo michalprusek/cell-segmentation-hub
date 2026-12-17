@@ -378,6 +378,7 @@ const RESULT_NOTICES: ReadonlySet<string> = new Set([
   'noMicrotubules',
   'sharpnessVaries',
   'flatNotApplied',
+  'flatField',
 ]);
 
 /**

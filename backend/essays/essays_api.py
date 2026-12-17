@@ -98,6 +98,12 @@ _VALUE_FLAGS = {
     "limitWells": "--limit-wells",
 }
 _BOOL_FLAGS = {"noOverlays": "--no-overlays", "noJson": "--no-json"}
+# Options the module runs ON by default, switched off by a flag: only an explicit
+# JSON `false` passes it, so a caller that omits the option, or a job row from
+# before the option existed (NULL, replayed as absent), keeps the default.
+# flatField: the illumination correction from the run's solution channel
+# (mt_pipeline/flat.py), on since 2026-12-18.
+_OFF_FLAGS = {"flatField": "--no-flat-field"}
 
 _INFO_TOTAL = re.compile(r"\[info\]\s+(\d+)\s+well file")
 _OK_LINE = re.compile(r"\[ok\]\s+\((\d+)/(\d+)\)\s+(\S+):\s+(\d+)\s+MT")
@@ -358,6 +364,9 @@ def _build_cmd(req: ProcessRequest, device: Device) -> list[str]:
             cmd += [flag, str(opts[key])]
     for key, flag in _BOOL_FLAGS.items():
         if opts.get(key):
+            cmd.append(flag)
+    for key, flag in _OFF_FLAGS.items():
+        if opts.get(key) is False:
             cmd.append(flag)
     return cmd
 

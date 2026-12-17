@@ -329,6 +329,21 @@ def test_build_cmd_treats_bool_flags_as_presence_only():
     assert "--no-overlays" in on and "--no-json" not in on
 
 
+@pytest.mark.parametrize("value,switched_off", [
+    (False, True), (True, False), (None, False), ("false", False), (0, False)])
+def test_flat_field_is_on_unless_explicitly_false(value, switched_off):
+    """Only a JSON `false` turns the correction off; an absent option (a job row
+    from before the switch existed) and anything that is not a boolean keep the
+    module's default, which is on."""
+    cmd = essays_api._build_cmd(_req(flatField=value), "cpu")
+
+    assert ("--no-flat-field" in cmd) is switched_off
+
+
+def test_build_cmd_without_options_keeps_the_flat_field_on():
+    assert "--no-flat-field" not in essays_api._build_cmd(_req(), "cpu")
+
+
 # --- _confined: the worker has no auth, so the paths must confine themselves --
 #
 # `/process` takes inputDir and outDir as free-form strings and then mkdirs
