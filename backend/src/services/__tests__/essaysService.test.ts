@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
+import { Prisma } from '@prisma/client';
 
 // vi.hoisted so the mock factories below can reference the prisma mock.
 const { prismaMock, http } = vi.hoisted(() => ({
@@ -505,7 +506,7 @@ describe('rerunJob', () => {
       });
       expect(prismaMock.essayJob.findFirst).toHaveBeenLastCalledWith({
         where: { id: JOB, userId: USER },
-        select: { status: true },
+        select: { status: true, updatedAt: true },
       });
       expect(fsRm).not.toHaveBeenCalled();
       expect(fsReadFile).not.toHaveBeenCalled();
@@ -545,6 +546,7 @@ describe('rerunJob', () => {
         error: null,
         resultZipKey: null,
         completedAt: null,
+        channelQuestions: Prisma.DbNull,
       },
     });
   });
@@ -1018,6 +1020,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [unmeasured],
       keepInput: true,
       readouts: [TIRF_488, TIRF_640_READOUT],
+      hasChannelQuestions: false,
     });
     expect(running).toStrictEqual({
       id: 'b',
@@ -1036,6 +1039,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [],
       keepInput: false,
       readouts: [],
+      hasChannelQuestions: false,
     });
     expect(Object.keys(dto).sort()).toEqual([
       'canRerun',
@@ -1044,6 +1048,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       'device',
       'error',
       'fileCount',
+      'hasChannelQuestions',
       'id',
       'keepInput',
       'mtCount',

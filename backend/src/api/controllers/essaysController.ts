@@ -3,7 +3,11 @@ import path from 'path';
 import { ResponseHelper } from '../../utils/response';
 import { logger } from '../../utils/logger';
 import { AuthRequest } from '../../types/auth';
-import { EssaysService, EssayJobOptions } from '../../services/essaysService';
+import {
+  EssaysService,
+  EssayJobOptions,
+  type ChannelRefusal,
+} from '../../services/essaysService';
 import { recordExportEvent } from '../../services/exportAuditService';
 import { issueDownloadToken } from '../../services/export/downloadTokenService';
 import { resolveDownloadToken } from '../../services/export/downloadTokenAuth';
@@ -73,6 +77,8 @@ export class EssaysController {
     this.downloadJob = this.downloadJob.bind(this);
     this.deleteJob = this.deleteJob.bind(this);
     this.rerunJob = this.rerunJob.bind(this);
+    this.getChannels = this.getChannels.bind(this);
+    this.answerChannels = this.answerChannels.bind(this);
   }
 
   /** POST /api/essays/upload — stage a folder of .nd2 wells and start a job. */
@@ -106,13 +112,26 @@ export class EssaysController {
       const folderName =
         typeof body.folderName === 'string' ? body.folderName : undefined;
 
-      const { jobId } = await this.service.submitJob(
+      // status: 'queued', or 'awaiting_channels' when the folder raised
+      // channel questions the page must ask before anything runs, or
+      // 'failed' when no answer could fix the folder.
+      const { jobId, status } = await this.service.submitJob(
         userId,
         files,
         options,
         folderName
       );
-      res.json({ success: true, jobId, message: 'Essays job started' });
+      res.json({
+        success: true,
+        jobId,
+        status,
+        message:
+          status === 'queued'
+            ? 'Essays job started'
+            : status === 'awaiting_channels'
+              ? 'Essays job waits for answers about its channels'
+              : 'Essays job cannot be measured',
+      });
     } catch (error) {
       const err = toErr(error);
       if (err.message.includes('worker is unavailable')) {
@@ -342,6 +361,136 @@ export class EssaysController {
         'Failed to re-run essays job',
         CTX
       );
+    }
+  }
+
+  /** GET /api/essays/jobs/:jobId/channels — the channel questions the job
+   *  waits on (or a stopped run stopped for), with the channels and the
+   *  roles inferred so far. */
+  async getChannels(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const userId = req.user?.id;
+      const { jobId } = req.params;
+      if (!userId) {
+        ResponseHelper.unauthorized(res, 'Unauthorized', CTX);
+        return;
+      }
+      const result = await this.service.getChannelQuestions(userId, jobId);
+      if (result.ok === true) {
+        res.json({ success: true, inspection: result.inspection });
+        return;
+      }
+      this.channelRefusal(res, result.reason);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        toErr(error),
+        'Failed to read the channel questions',
+        CTX
+      );
+    }
+  }
+
+  /** POST /api/essays/jobs/:jobId/channels — answer them. Body
+   *  `{answers: [{q, target, value}]}`, answering exactly the questions open
+   *  now. The reply is `queued` (the run started) or `awaiting_channels` with
+   *  the next round of questions. */
+  async answerChannels(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const userId = req.user?.id;
+      const { jobId } = req.params;
+      if (!userId) {
+        ResponseHelper.unauthorized(res, 'Unauthorized', CTX);
+        return;
+      }
+      const body = (req.body ?? {}) as { answers?: unknown };
+      const result = await this.service.answerChannels(
+        userId,
+        jobId,
+        body.answers
+      );
+      if (result.ok === true) {
+        res.json({
+          success: true,
+          status: result.status,
+          ...(result.status === 'awaiting_channels'
+            ? { inspection: result.inspection }
+            : {}),
+        });
+        return;
+      }
+      if (result.reason === 'invalid') {
+        ResponseHelper.error(
+          res,
+          {
+            code: 'ESSAYS_ANSWERS_INVALID',
+            message: 'These answers do not fit the questions the folder asks',
+            details: { problems: result.problems },
+          },
+          400,
+          undefined,
+          CTX
+        );
+        return;
+      }
+      if (result.reason === 'in_flight') {
+        ResponseHelper.conflict(
+          res,
+          'This job changed while the answers were checked; reload it and answer again',
+          CTX,
+          'ESSAYS_STATE_CONFLICT'
+        );
+        return;
+      }
+      this.channelRefusal(res, result.reason);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        toErr(error),
+        'Failed to take the channel answers',
+        CTX
+      );
+    }
+  }
+
+  private channelRefusal(
+    res: Response,
+    reason: 'not_found' | ChannelRefusal
+  ): void {
+    switch (reason) {
+      case 'not_found':
+        ResponseHelper.notFound(res, 'Essays job not found', CTX);
+        return;
+      case 'no_questions':
+        ResponseHelper.conflict(
+          res,
+          'This job has no channel questions to answer',
+          CTX,
+          'ESSAYS_NO_QUESTIONS'
+        );
+        return;
+      case 'input_gone':
+        ResponseHelper.badRequest(
+          res,
+          'The uploaded files for this job are no longer stored, so its questions cannot be answered',
+          CTX
+        );
+        return;
+      case 'unavailable':
+        ResponseHelper.serviceUnavailable(
+          res,
+          'The essays worker cannot read the folder right now; please try again later',
+          CTX
+        );
+        return;
+      case 'answers_unreadable':
+        ResponseHelper.internalError(
+          res,
+          new Error('stored channel answers cannot be read'),
+          'The answers stored with this job cannot be read',
+          CTX
+        );
+        return;
     }
   }
 

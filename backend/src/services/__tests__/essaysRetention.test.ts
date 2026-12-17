@@ -26,6 +26,7 @@ import {
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
+import { Prisma } from '@prisma/client';
 import { logger } from '../../utils/logger';
 import { sweepPendingCleanups } from '../accountFiles';
 import { createZipArchive } from '../export/exportFileOperations';
@@ -683,6 +684,80 @@ describe('sweepExpiredInputs', () => {
     expect((await service.getJob('u1', id))?.canRerun).toBe(false);
   });
 
+  // A job that waits for channel answers has not run: its input is all it
+  // has, and it waits for as long as a finished run's input stays.
+  const awaiting = (id: string, since: string): SweepRow => ({
+    id,
+    userId: 'u1',
+    status: 'awaiting_channels',
+    updatedAt: new Date(since),
+    completedAt: null,
+  });
+
+  it('keeps the input of a job that waits for answers within the window', async () => {
+    await makeJob('aw1', {});
+    rows = [awaiting('aw1', '2026-12-01')];
+    expect(
+      await svc.sweepExpiredInputs(new Date('2026-12-03T00:00:00Z'))
+    ).toEqual({ removed: 0, kept: 0 });
+    expect(existsSync(join(inputOf('aw1'), 'a.nd2'))).toBe(true);
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('expires one nobody answered, and fails it so the card says why', async () => {
+    const dir = await makeJob('aw2', {});
+    rows = [awaiting('aw2', '2026-10-01')];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    const now = new Date('2026-12-02T00:00:00Z');
+    expect(await svc.sweepExpiredInputs(now)).toEqual({ removed: 1, kept: 0 });
+    expect(existsSync(inputOf('aw2'))).toBe(false);
+    expect(existsSync(join(dir, 'input.expired'))).toBe(false);
+    // The re-read takes the row as listed, waiting included.
+    expect(prisma.essayJob.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'aw2',
+          status: { in: ['completed', 'failed', 'awaiting_channels'] },
+        }),
+      })
+    );
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'aw2',
+        status: 'awaiting_channels',
+        updatedAt: new Date('2026-10-01'),
+      },
+      data: {
+        status: 'failed',
+        error: mod.CHANNELS_EXPIRED_ERROR,
+        channelQuestions: Prisma.DbNull,
+        completedAt: now,
+      },
+    });
+  });
+
+  it('fails a waiting job whose input is already gone, rather than leave it waiting', async () => {
+    await mkdir(jobDir('aw3'), { recursive: true });
+    rows = [awaiting('aw3', '2026-10-01')];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ error: mod.CHANNELS_EXPIRED_ERROR }),
+      })
+    );
+  });
+
+  it('a waiting job answered since the listing is left alone', async () => {
+    await makeJob('aw4', {});
+    rows = [awaiting('aw4', '2026-10-01')];
+    // The re-read misses: the row moved on (answered, queued) since the listing.
+    prisma.essayJob.findFirst.mockResolvedValue(null);
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(existsSync(join(inputOf('aw4'), 'a.nd2'))).toBe(true);
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+
   it('skips an expired row whose input is already gone, every sweep', async () => {
     // Expired rows only accumulate; each would otherwise be read again, run a
     // no-op rm, count as removed and log the removal on every sweep, forever.
@@ -1013,6 +1088,17 @@ describe('deleteJob', () => {
       expect(table).toHaveLength(1);
     }
   );
+
+  it('deletes a job that waits for channel answers: the worker holds no run of it', async () => {
+    const id = 'f-awaiting';
+    const dir = await makeJob(id, {});
+    table = [{ ...row(id), status: 'awaiting_channels' }];
+    expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+      ok: true,
+    });
+    expect(existsSync(dir)).toBe(false);
+    expect(table).toHaveLength(0);
+  });
 
   it('a rerun re-queueing the run between the read and the delete keeps its row and its folder', async () => {
     // Two tabs: Delete reads the finished run, then the other tab's rerun

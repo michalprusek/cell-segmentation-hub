@@ -3,7 +3,7 @@ import path from 'path';
 import { promises as fs } from 'fs';
 import { randomUUID } from 'crypto';
 import type { Express } from 'express-serve-static-core';
-import type { EssayJob } from '@prisma/client';
+import { Prisma, type EssayJob } from '@prisma/client';
 import { prisma } from '../db';
 import {
   type UserFiles,
@@ -19,8 +19,14 @@ import {
   essayResultZipKey,
 } from '../utils/storagePath';
 import {
+  CHANNEL_QUESTION_KINDS,
+  type ChannelAnswer,
+  type ChannelInspection,
+  type ChannelQuestion,
+  type ChannelQuestionKind,
   type EssayJobDto,
   type EssayReadout,
+  type InspectedChannel,
   type Notice,
   isNoticeCode,
 } from '../types/essays';
@@ -56,6 +62,26 @@ const STAGING_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 // The retention sweep reads finished rows in pages of this many, by id.
 const SWEEP_PAGE = 200;
 const FINISHED_STATES = ['completed', 'failed'];
+/** The folder raised channel questions after the upload: nothing runs until
+ *  they are answered (answerChannels). The worker does not hold such a job. */
+export const AWAITING_CHANNELS = 'awaiting_channels';
+/** States the worker holds no run in: a job may be deleted in them, and the
+ *  retention sweep may expire its input (one that waits for answers nobody
+ *  gives as much as a finished one). */
+const IDLE_STATES = [...FINISHED_STATES, AWAITING_CHANNELS];
+/** Stored in `error` (and translated by the page) when the input of a job
+ *  that waited for channel answers expired unanswered. */
+export const CHANNELS_EXPIRED_ERROR = 'automatedEssays.error.channelsExpired';
+// The worker's /inspect reads every ND2 header of the folder; a later round
+// reads its headers cache. Above the worker's own ceiling (INSPECT_TIMEOUT_S,
+// 600 s), so a slow folder is answered by the worker's 504, not cut here. The
+// shared client's 30 s would cut a large folder.
+const INSPECT_TIMEOUT_MS = 11 * 60 * 1000;
+/** Most answers one job keeps: a folder asks at most one question per well
+ *  and an upload holds at most 1152 files. Bounds a request body. */
+export const MAX_CHANNEL_ANSWERS = 5000;
+/** Longest target or value of an answer: a channel key, a well id, an option. */
+const MAX_ANSWER_TEXT = 200;
 /** Below this much free space on the uploads volume the sweep says, once a
  *  day, how much the inputs it may not delete hold. It deletes nothing for it. */
 export const ESSAYS_DISK_WARN_GB = 200;
@@ -99,6 +125,23 @@ async function dirBytes(dir: string): Promise<number | null> {
   }
   return total;
 }
+
+/** Why a job's channel questions cannot be shown or answered now. */
+export type ChannelRefusal =
+  | 'no_questions'
+  | 'input_gone'
+  | 'unavailable'
+  | 'answers_unreadable';
+
+/** What submitJob did with an upload: dispatched it, made it wait for
+ *  channel answers, or failed it because no answer could fix the folder. */
+export type SubmittedStatus = 'queued' | 'awaiting_channels' | 'failed';
+
+/** The worker's /inspect, as inspectFolder reports it. */
+type InspectOutcome =
+  | { kind: 'result'; inspection: ChannelInspection }
+  | { kind: 'refused'; detail: string }
+  | { kind: 'unavailable'; why: string };
 
 /** Options the frontend may pass through to the module's evaluate.py. */
 export interface EssayJobOptions {
@@ -152,6 +195,184 @@ interface WorkerStatus {
 /** A run that stopped because the folder needs answers: nothing in it failed. */
 const hasQuestions = (ws: WorkerStatus): boolean =>
   Array.isArray(ws.questions) && ws.questions.length > 0;
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const isQuestionKind = (v: unknown): v is ChannelQuestionKind =>
+  typeof v === 'string' &&
+  (CHANNEL_QUESTION_KINDS as readonly string[]).includes(v);
+
+const isShortText = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= MAX_ANSWER_TEXT;
+
+/**
+ * Answers as the page sends them or a job keeps them, or null for anything
+ * else: a list of at most MAX_CHANNEL_ANSWERS `{q, target, value}`, q one of
+ * CHANNEL_QUESTION_KINDS, target a short string or null (absent counts as
+ * null), value a short string. Other keys are dropped. Whether they answer
+ * the folder's questions is checkChannelAnswers' and the worker's to say.
+ * The stored column goes through here too, never a cast: a row edited by
+ * hand must not reach the worker as something else.
+ */
+export function parseChannelAnswers(raw: unknown): ChannelAnswer[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_CHANNEL_ANSWERS) {
+    return null;
+  }
+  const out: ChannelAnswer[] = [];
+  for (const item of raw as unknown[]) {
+    if (
+      !isRecord(item) ||
+      !isQuestionKind(item.q) ||
+      !isShortText(item.value) ||
+      !(item.target === null || item.target === undefined || isShortText(item.target))
+    ) {
+      return null;
+    }
+    out.push({
+      q: item.q,
+      target: typeof item.target === 'string' ? item.target : null,
+      value: item.value,
+    });
+  }
+  return out;
+}
+
+/**
+ * The worker's /inspect result (mt_pipeline.layout.inspect_layout, checked
+ * again by essays_api.InspectResult), or a stored one, as the page gets it;
+ * null when its shape is not that. A question kind this code does not know
+ * (Q4) makes it null too: it could not be answered here. A suggestion that is
+ * not one of its question's options is dropped. Only what the page shows is
+ * kept: the recorded configuration, light and file kinds stay behind.
+ */
+export function parseInspection(raw: unknown): ChannelInspection | null {
+  if (
+    !isRecord(raw) ||
+    raw.version !== 1 ||
+    !Array.isArray(raw.channels) ||
+    !Array.isArray(raw.questions) ||
+    typeof raw.ready !== 'boolean' ||
+    !(raw.error === null || typeof raw.error === 'string')
+  ) {
+    return null;
+  }
+  const channels: InspectedChannel[] = [];
+  for (const c of raw.channels as unknown[]) {
+    if (!isRecord(c) || typeof c.key !== 'string' || typeof c.name !== 'string') {
+      return null;
+    }
+    channels.push({
+      key: c.key,
+      name: c.name,
+      config: typeof c.config === 'string' ? c.config : '',
+      wavelength: typeof c.wavelength === 'number' ? c.wavelength : null,
+      role: typeof c.role === 'string' ? c.role : null,
+      reason: typeof c.reason === 'string' ? c.reason : '',
+      by: typeof c.by === 'string' ? c.by : '',
+      solution: typeof c.solution === 'string' ? c.solution : null,
+    });
+  }
+  const questions: ChannelQuestion[] = [];
+  for (const q of raw.questions as unknown[]) {
+    if (
+      !isRecord(q) ||
+      !isQuestionKind(q.q) ||
+      !(q.target === null || typeof q.target === 'string') ||
+      !isRecord(q.params) ||
+      !Array.isArray(q.options) ||
+      q.options.length === 0 ||
+      !(q.options as unknown[]).every((o) => typeof o === 'string')
+    ) {
+      return null;
+    }
+    const options = q.options as string[];
+    const suggestion =
+      typeof q.suggestion === 'string' && options.includes(q.suggestion)
+        ? q.suggestion
+        : null;
+    questions.push({
+      q: q.q,
+      target: q.target,
+      params: q.params,
+      options,
+      suggestion,
+      suggestedBy:
+        suggestion !== null && typeof q.suggestedBy === 'string'
+          ? q.suggestedBy
+          : null,
+    });
+  }
+  const error = raw.error;
+  // Ready means nothing to ask and nothing wrong; anything else contradicts itself.
+  if (raw.ready && (questions.length > 0 || error !== null)) {
+    return null;
+  }
+  return {
+    files: typeof raw.files === 'number' ? raw.files : 0,
+    unreadable: typeof raw.unreadable === 'number' ? raw.unreadable : 0,
+    channels,
+    main: typeof raw.main === 'string' ? raw.main : null,
+    questions,
+    ready: raw.ready,
+    error,
+  };
+}
+
+/** A question's identity: its kind and target. */
+const questionId = (q: string, target: string | null): string =>
+  `${q}\u0000${target ?? ''}`;
+const questionLabel = (q: string, target: string | null): string =>
+  target === null ? q : `${q} ${target}`;
+
+/**
+ * What is wrong with `answers` as the answers to exactly `questions`, one line
+ * each; empty when they fit. Every question needs exactly one answer, with one
+ * of its options, and no answer may name a question that was not asked. Strict
+ * on purpose: the worker applies a role answer to any channel, one the rules
+ * had settled too, and quietly ignores any other answer nobody asked for, so a
+ * stray answer would change a run or decide nothing. The worker checks the
+ * same again when it is handed them (inspect_layout).
+ */
+export function checkChannelAnswers(
+  questions: ChannelQuestion[],
+  answers: ChannelAnswer[]
+): string[] {
+  const asked = new Map(questions.map((q) => [questionId(q.q, q.target), q]));
+  const seen = new Set<string>();
+  const problems: string[] = [];
+  for (const a of answers) {
+    const id = questionId(a.q, a.target);
+    const label = questionLabel(a.q, a.target);
+    const q = asked.get(id);
+    if (!q) {
+      problems.push(`${label}: not a question this folder asks now`);
+    } else if (seen.has(id)) {
+      problems.push(`${label}: answered twice`);
+    } else if (!q.options.includes(a.value)) {
+      problems.push(
+        `${label}: ${JSON.stringify(a.value)} is not one of ${q.options.join(', ')}`
+      );
+    }
+    seen.add(id);
+  }
+  for (const q of questions) {
+    if (!seen.has(questionId(q.q, q.target))) {
+      problems.push(`${questionLabel(q.q, q.target)}: not answered`);
+    }
+  }
+  return problems;
+}
+
+/** A value for a JSON column. Only a cast: a nullable one is written as
+ *  `value ?? Prisma.DbNull`, since Prisma 5 refuses a bare null there. */
+const json = (value: unknown): Prisma.InputJsonValue =>
+  value as Prisma.InputJsonValue;
+
+/** An inspection as the row keeps it (channelQuestions): in the worker's
+ *  form, version included, so parseInspection reads it back. */
+const storedInspection = (inspection: ChannelInspection): Prisma.InputJsonValue =>
+  json({ version: 1, ...inspection });
 
 /** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
  *  While it exists the sweep never deletes the run's input. */
@@ -432,6 +653,7 @@ export function toJobDto(
     notices: Notice[];
     keepInput: boolean;
     readouts: EssayReadout[];
+    hasChannelQuestions: boolean;
   }
 ): EssayJobDto {
   return {
@@ -452,6 +674,7 @@ export function toJobDto(
     notices: extras.notices,
     keepInput: extras.keepInput,
     readouts: extras.readouts,
+    hasChannelQuestions: extras.hasChannelQuestions,
   };
 }
 
@@ -686,13 +909,24 @@ export class EssaysService {
     }
   }
 
-  /** Stage the uploaded files, create the job row, dispatch to the worker. */
+  /**
+   * Stage the uploaded files, create the job row, ask the folder's channel
+   * questions, and dispatch to the worker when there are none.
+   *
+   * The row is created `queued` first and the worker's /inspect is asked
+   * after (askFolder): a backend that stops while the headers are read leaves
+   * a row the watchdog fails, never an input folder no row owns. A folder that
+   * raises questions waits (`awaiting_channels`) for answerChannels; one no
+   * answer can fix fails at once with the worker's reason; one that asks
+   * nothing is dispatched as before. A request that names channels by option
+   * (irmName, tirfName, solutionName) is not asked: its caller chose.
+   */
   async submitJob(
     userId: string,
     files: Express.Multer.File[],
     options: EssayJobOptions,
     folderName?: string
-  ): Promise<{ jobId: string }> {
+  ): Promise<{ jobId: string; status: SubmittedStatus }> {
     // Array.isArray, not a truthiness test: `files` originates in
     // `req.files`, whose shape depends on which multer mode the route wired up
     // (`.array()` gives an array, `.fields()` an object). Taking `.length` of
@@ -750,6 +984,17 @@ export class EssaysService {
       },
     });
 
+    const named =
+      options.irmName !== undefined ||
+      options.tirfName !== undefined ||
+      options.solutionName !== undefined;
+    if (!named) {
+      const asked = await this.askFolder(jobId, inputDir);
+      if (asked !== null) {
+        return { jobId, status: asked };
+      }
+    }
+
     // The essays container mounts the same host uploads dir at the same
     // /app/uploads path, so these absolute paths resolve identically there.
     try {
@@ -773,7 +1018,7 @@ export class EssaysService {
           `essays /process POST timed out for ${jobId}; leaving queued for the reconciler`,
           CTX
         );
-        return { jobId };
+        return { jobId, status: 'queued' };
       }
       const msg = err.message || String(e);
       await prisma.essayJob.update({
@@ -783,7 +1028,111 @@ export class EssaysService {
       throw new Error('Essays worker is unavailable; please try again later.');
     }
 
-    return { jobId };
+    return { jobId, status: 'queued' };
+  }
+
+  /**
+   * What a freshly uploaded folder needs answered, acted on: the row (still
+   * `queued`, created by submitJob) waits with the questions stored, or fails
+   * with the worker's reason when no answer could fix the folder. Null when the
+   * run should be dispatched as before the questions: nothing to ask, or the
+   * worker could not say (one from before /inspect answers 404; a slow or
+   * failing one), in which case the run decides by itself as it always did and
+   * stops at exit 3 for a channel without a role, whose questions the card
+   * then offers all the same (hasChannelQuestions).
+   */
+  private async askFolder(
+    jobId: string,
+    inputDir: string
+  ): Promise<'awaiting_channels' | 'failed' | null> {
+    const outcome = await this.inspectFolder(inputDir, []);
+    if (outcome.kind !== 'result') {
+      logger.warn(
+        `essays job ${jobId}: the folder's channel questions could not be read ` +
+          `(${outcome.kind === 'refused' ? outcome.detail : outcome.why}); ` +
+          `the run decides its channels by itself, as before the questions`,
+        CTX
+      );
+      return null;
+    }
+    const { inspection } = outcome;
+    if (inspection.ready) {
+      return null;
+    }
+    const status = inspection.error !== null ? 'failed' : AWAITING_CHANNELS;
+    // Compare-and-set on the row submitJob created: nothing else writes a
+    // queued row without a status.json, but a write by id is never assumed.
+    const moved = await prisma.essayJob.updateMany({
+      where: { id: jobId, status: 'queued' },
+      data:
+        inspection.error !== null
+          ? { status: 'failed', error: inspection.error }
+          : { status: AWAITING_CHANNELS, channelQuestions: storedInspection(inspection) },
+    });
+    if (moved.count === 0) {
+      logger.error(
+        `essays job ${jobId}: its row left 'queued' while its channels were read; not dispatched`,
+        undefined,
+        CTX
+      );
+    } else if (status === 'failed') {
+      logger.info(
+        `essays job ${jobId}: the folder cannot be measured: ${inspection.error}`,
+        CTX
+      );
+    } else {
+      logger.info(
+        `essays job ${jobId}: waits for answers to ${inspection.questions.length} channel question(s)`,
+        CTX
+      );
+    }
+    return status;
+  }
+
+  /**
+   * Ask the worker's /inspect what the folder in `inputDir` needs answered,
+   * given the answers so far. Its own timeout, not the client's 30 s. A 404 is
+   * a worker from before the endpoint (the worker itself never answers 404
+   * there), 422 a request it refused (its reason in `detail`), anything else
+   * unavailable, as is a reply of another shape (parseInspection).
+   */
+  private async inspectFolder(
+    inputDir: string,
+    answers: ChannelAnswer[]
+  ): Promise<InspectOutcome> {
+    let data: unknown;
+    try {
+      const res = await this.http.post(
+        '/inspect',
+        { inputDir, ...(answers.length > 0 ? { answers } : {}) },
+        { timeout: INSPECT_TIMEOUT_MS }
+      );
+      data = res?.data;
+    } catch (e) {
+      const err = e as {
+        message?: string;
+        response?: { status?: number; data?: { detail?: unknown } };
+      };
+      const status = err.response?.status;
+      if (status === 404) {
+        return {
+          kind: 'unavailable',
+          why: 'the worker has no /inspect, it predates the channel questions',
+        };
+      }
+      if (status === 422) {
+        return { kind: 'refused', detail: untrustedText(err.response?.data?.detail) };
+      }
+      return { kind: 'unavailable', why: err.message || String(e) };
+    }
+    const inspection = parseInspection(data);
+    if (inspection === null) {
+      return {
+        kind: 'unavailable',
+        why: `its reply has another shape: ${untrustedText(data).slice(0, 200)}`,
+      };
+    }
+    return { kind: 'result', inspection };
   }
 
   /**
@@ -802,10 +1151,12 @@ export class EssaysService {
    * the new run's; the UI says so before asking.
    *
    * No options are stored or replayed because none are ever sent: the page
-   * posts files and a folder name only, so every run uses the worker's
-   * defaults and a re-run reproduces the original exactly. If an options UI is
-   * ever added, it must persist them on the row and pass them here, or a re-run
-   * will quietly differ from the run it repeats.
+   * posts files and a folder name only. The answers to the folder's channel
+   * questions ARE stored (channelAnswers) and handed to every run, this one
+   * too: without them a rerun of a folder whose roles a person answered would
+   * stop at the same questions, or quietly measure the defaults the person
+   * was asked about. A row whose stored answers cannot be read is refused
+   * rather than run without them.
    *
    * Order matters. The previous run's status.json goes first: once the row is
    * queued again, a reconcile tick that still found its 'completed' state
@@ -844,11 +1195,62 @@ export class EssaysService {
       return { ok: false, reason: 'not_found' };
     }
     // Re-queueing a job the worker still holds would dispatch the same id twice
-    // and let two runs write one output dir.
+    // and let two runs write one output dir. A job that waits for channel
+    // answers is started by answering them.
     if (job.status !== 'completed' && job.status !== 'failed') {
       return { ok: false, reason: 'in_flight' };
     }
+    const answers = this.storedAnswers(job);
+    if (answers === null) {
+      throw new Error(
+        `essays job ${job.id}: its stored channel answers cannot be read, so it is not run without them`
+      );
+    }
+    const claim = await this.requeue(job, FINISHED_STATES, answers, {});
+    if (claim !== 'ok') {
+      return { ok: false, reason: claim };
+    }
+    logger.info(`essays job ${jobId} re-queued from existing input`, CTX);
+    return { ok: true };
+  }
 
+  /** The job's stored channel answers: none for a job that asked nothing,
+   *  null (logged) for a column that is not a list of answers. */
+  private storedAnswers(job: EssayJob): ChannelAnswer[] | null {
+    // `== null`: a row read without the column (an older client) has undefined.
+    if (job.channelAnswers == null) {
+      return [];
+    }
+    const answers = parseChannelAnswers(job.channelAnswers);
+    if (answers === null) {
+      logger.error(
+        `essays job ${job.id}: its stored channel answers are not a list of answers: ` +
+          untrustedText(job.channelAnswers).slice(0, 200),
+        undefined,
+        CTX
+      );
+    }
+    return answers;
+  }
+
+  /**
+   * Queue the job again from its input and hand it to the worker with
+   * `answers` (rerunJob's doc says why each step is where it is). The claim
+   * holds while the row is in one of `states`, and, when `asRead` is given,
+   * still as it was read then (its updatedAt): answers checked against a row
+   * must start that row, not one changed since. `data` is written with the
+   * claim (the answers, when they are what starts the run). The worker is
+   * asked to say how many answers it took (essays_api.process); one from
+   * before the questions says nothing and runs on its defaults, which is
+   * logged as the error it is.
+   */
+  private async requeue(
+    job: EssayJob,
+    states: string[],
+    answers: ChannelAnswer[],
+    data: Prisma.EssayJobUpdateManyMutationInput,
+    asRead?: Date
+  ): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone'> {
     // Built from the ROW, not from the request: `job` was matched on both
     // `id` and `userId`, so its columns are the pair whose ownership has just
     // been proven. Passing the raw URL segments here instead would work
@@ -867,15 +1269,18 @@ export class EssaysService {
       job.id,
       async (): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone'> => {
         // The read above was taken outside the lock; another click may have
-        // claimed the run since (see the doc comment). Leave its files alone.
+        // claimed the run since (see rerunJob's doc). Leave its files alone.
         const now = await prisma.essayJob.findFirst({
           where: { id: job.id, userId: job.userId },
-          select: { status: true },
+          select: { status: true, updatedAt: true },
         });
         if (!now) {
           return 'not_found';
         }
-        if (now.status !== 'completed' && now.status !== 'failed') {
+        if (
+          !states.includes(now.status) ||
+          (asRead !== undefined && now.updatedAt?.getTime() !== asRead.getTime())
+        ) {
           return 'in_flight';
         }
         // Ask the disk, never infer from status: retention has a TTL and an
@@ -893,7 +1298,8 @@ export class EssaysService {
           where: {
             id: job.id,
             userId: job.userId,
-            status: { in: ['completed', 'failed'] },
+            status: { in: states },
+            ...(asRead !== undefined ? { updatedAt: asRead } : {}),
           },
           data: {
             status: 'queued',
@@ -902,15 +1308,17 @@ export class EssaysService {
             error: null,
             resultZipKey: null,
             completedAt: null,
+            channelQuestions: Prisma.DbNull,
+            ...data,
           },
         });
-        // 0: the row left its finished state since the re-read, which no
-        // rerun can do while this lock is held (a delete can remove it).
+        // 0: the row left its state since the re-read, which no rerun can
+        // do while this lock is held (a delete can remove it).
         return cas.count === 0 ? 'in_flight' : 'ok';
       }
     );
     if (claim !== 'ok') {
-      return { ok: false, reason: claim };
+      return claim;
     }
 
     // A previous run's raw output would otherwise be zipped together with the
@@ -921,12 +1329,22 @@ export class EssaysService {
     await fs.mkdir(outputDir, { recursive: true }).catch(() => {});
 
     try {
-      await this.http.post('/process', {
-        jobId,
+      const res = await this.http.post('/process', {
+        jobId: job.id,
         inputDir,
         outDir: outputDir,
         options: {},
+        ...(answers.length > 0 ? { answers } : {}),
       });
+      const taken = (res?.data as { answers?: unknown } | undefined)?.answers;
+      if (answers.length > 0 && taken !== answers.length) {
+        logger.error(
+          `essays job ${job.id}: the worker took ${untrustedText(taken)} of ${answers.length} channel ` +
+            `answer(s); a worker from before the questions ignores them and runs on its defaults`,
+          undefined,
+          CTX
+        );
+      }
     } catch (e) {
       const err = e as { code?: string; message?: string };
       const isTimeout =
@@ -936,21 +1354,211 @@ export class EssaysService {
         // a lost response does not mean the job was dropped. Leave it queued for
         // the reconciler; the staleness watchdog fails it if nothing happens.
         logger.warn(
-          `essays /process POST timed out for rerun ${jobId}; leaving queued`,
+          `essays /process POST timed out for rerun ${job.id}; leaving queued`,
           CTX
         );
-        return { ok: true };
+        return 'ok';
       }
       const msg = err.message || String(e);
       await prisma.essayJob.update({
-        where: { id: jobId },
+        where: { id: job.id },
         data: { status: 'failed', error: `worker unreachable: ${msg}` },
       });
       throw new Error('Essays worker is unavailable; please try again later.');
     }
+    return 'ok';
+  }
 
-    logger.info(`essays job ${jobId} re-queued from existing input`, CTX);
-    return { ok: true };
+  /**
+   * The question set the job's next answers must fit, with the answers kept
+   * so far. While the job awaits answers, the set stored with it. For a failed
+   * run that stopped for questions (status.json: a run from before the page
+   * asked them, or one dispatched because the worker could not be asked
+   * first), the worker's, read now from the input with the kept answers; such
+   * a job has no stored set. Nothing else has questions.
+   */
+  private async openQuestions(
+    job: EssayJob
+  ): Promise<
+    | { ok: true; inspection: ChannelInspection; answers: ChannelAnswer[] }
+    | { ok: false; reason: ChannelRefusal }
+  > {
+    if (job.status !== AWAITING_CHANNELS) {
+      const ws =
+        job.status === 'failed'
+          ? await this.readWorkerStatus(job.userId, job.id)
+          : null;
+      if (ws === null || !hasQuestions(ws)) {
+        return { ok: false, reason: 'no_questions' };
+      }
+    }
+    // Questions about files that are gone cannot be answered.
+    if (!(await this.hasInput(job.userId, job.id))) {
+      return { ok: false, reason: 'input_gone' };
+    }
+    const answers = this.storedAnswers(job);
+    if (answers === null) {
+      return { ok: false, reason: 'answers_unreadable' };
+    }
+    if (job.status === AWAITING_CHANNELS) {
+      const stored = parseInspection(job.channelQuestions);
+      if (stored !== null) {
+        return { ok: true, inspection: stored, answers };
+      }
+      logger.warn(
+        `essays job ${job.id}: its stored channel questions cannot be read; asking the worker again`,
+        CTX
+      );
+    }
+    const outcome = await this.inspectFolder(
+      path.join(this.jobDir(job.userId, job.id), 'input'),
+      answers
+    );
+    if (outcome.kind !== 'result') {
+      logger.warn(
+        `essays job ${job.id}: its channel questions could not be read: ` +
+          (outcome.kind === 'refused' ? outcome.detail : outcome.why),
+        CTX
+      );
+      return { ok: false, reason: 'unavailable' };
+    }
+    return { ok: true, inspection: outcome.inspection, answers };
+  }
+
+  /** GET /essays/jobs/:jobId/channels: the job's open channel questions. */
+  async getChannelQuestions(
+    userId: string,
+    jobId: string
+  ): Promise<
+    | { ok: true; inspection: ChannelInspection }
+    | { ok: false; reason: 'not_found' | ChannelRefusal }
+  > {
+    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+    if (!job) {
+      return { ok: false, reason: 'not_found' };
+    }
+    const open = await this.openQuestions(job);
+    return open.ok
+      ? { ok: true, inspection: open.inspection }
+      : { ok: false, reason: open.reason };
+  }
+
+  /**
+   * POST /essays/jobs/:jobId/channels: answer the job's open channel
+   * questions, and start its run once nothing is left to ask.
+   *
+   * The answers must answer exactly the questions asked now
+   * (checkChannelAnswers); the worker then reads the folder again with every
+   * answer kept so far plus these. The planner asks in rounds, a channel's
+   * role first and the rest once the roles are known, so the reply can be
+   * another round: the job keeps waiting with the answers and the new
+   * questions stored, and the page asks those. With nothing left to ask the
+   * run starts with all the answers (requeue), which a rerun repeats. Nothing
+   * is stored when the worker refuses the answers (a folder no answer can fix,
+   * e.g. no channel left to trace) or cannot be asked: the page must not run
+   * a folder on answers nobody checked, nor on the defaults it asked about.
+   *
+   * Every write is a compare-and-set on the row as read, under the job's input
+   * lock (the one the retention sweep takes before it expires an input), so
+   * answers checked against one set of questions never land on a row that
+   * moved on: a second tab's answers, or an input that expired meanwhile.
+   */
+  async answerChannels(
+    userId: string,
+    jobId: string,
+    raw: unknown
+  ): Promise<
+    | { ok: true; status: 'queued' }
+    | { ok: true; status: 'awaiting_channels'; inspection: ChannelInspection }
+    | { ok: false; reason: 'not_found' | 'in_flight' | ChannelRefusal }
+    | { ok: false; reason: 'invalid'; problems: string[] }
+  > {
+    const given = parseChannelAnswers(raw);
+    if (given === null) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        problems: [
+          `answers must be a list of at most ${MAX_CHANNEL_ANSWERS} {q, target, value}, ` +
+            `q one of ${CHANNEL_QUESTION_KINDS.join(', ')}`,
+        ],
+      };
+    }
+    const job = await prisma.essayJob.findFirst({ where: { id: jobId, userId } });
+    if (!job) {
+      return { ok: false, reason: 'not_found' };
+    }
+    const open = await this.openQuestions(job);
+    if (!open.ok) {
+      return { ok: false, reason: open.reason };
+    }
+    if (open.inspection.error !== null) {
+      // Only a set read now can carry one: a folder whose kept answers no
+      // longer fit it (the module's rules changed since they were given).
+      return { ok: false, reason: 'invalid', problems: [open.inspection.error] };
+    }
+    const problems = checkChannelAnswers(open.inspection.questions, given);
+    if (problems.length > 0) {
+      return { ok: false, reason: 'invalid', problems };
+    }
+    const answers = [...open.answers, ...given];
+    const next = await this.inspectFolder(
+      path.join(this.jobDir(job.userId, job.id), 'input'),
+      answers
+    );
+    if (next.kind === 'unavailable') {
+      logger.warn(
+        `essays job ${job.id}: the answers could not be checked, nothing was stored: ${next.why}`,
+        CTX
+      );
+      return { ok: false, reason: 'unavailable' };
+    }
+    if (next.kind === 'refused') {
+      return { ok: false, reason: 'invalid', problems: [next.detail] };
+    }
+    if (next.inspection.error !== null) {
+      return { ok: false, reason: 'invalid', problems: [next.inspection.error] };
+    }
+    if (!next.inspection.ready) {
+      const moved = await this.withInputLock(job.id, () =>
+        prisma.essayJob.updateMany({
+          where: {
+            id: job.id,
+            userId: job.userId,
+            status: job.status,
+            updatedAt: job.updatedAt,
+          },
+          data: {
+            status: AWAITING_CHANNELS,
+            channelAnswers: json(answers),
+            channelQuestions: storedInspection(next.inspection),
+          },
+        })
+      );
+      if (moved.count === 0) {
+        return { ok: false, reason: 'in_flight' };
+      }
+      logger.info(
+        `essays job ${job.id}: ${given.length} answer(s) taken, ${next.inspection.questions.length} more channel question(s)`,
+        CTX
+      );
+      return { ok: true, status: AWAITING_CHANNELS, inspection: next.inspection };
+    }
+    const claim = await this.requeue(
+      job,
+      [job.status],
+      answers,
+      { channelAnswers: json(answers) },
+      job.updatedAt
+    );
+    if (claim === 'not_found' || claim === 'in_flight' || claim === 'input_gone') {
+      return { ok: false, reason: claim };
+    }
+    logger.info(
+      `essays job ${job.id}: started with ${answers.length} channel answer(s)`,
+      CTX
+    );
+    return { ok: true, status: 'queued' };
   }
 
   async listJobs(userId: string): Promise<EssayJobDto[]> {
@@ -974,6 +1582,11 @@ export class EssaysService {
    * marker is for. The notices that explain it are the run's own, plus an
    * `unmeasured` line for each channel the marker names that the run did not
    * (withKeptChannels).
+   *
+   * hasChannelQuestions: the job awaits answers, or a failed run stopped for
+   * questions (status.json, exit 3: a run from before the page asked them,
+   * or one the worker could not inspect first) and its input is still there,
+   * so answering them starts a run (answerChannels).
    */
   private async jobDto(job: EssayJob): Promise<EssayJobDto> {
     if (job.status !== 'completed' && job.status !== 'failed') {
@@ -982,6 +1595,7 @@ export class EssaysService {
         notices: [],
         keepInput: false,
         readouts: [],
+        hasChannelQuestions: job.status === AWAITING_CHANNELS,
       });
     }
     const [ws, keepInput, canRerun] = await Promise.all([
@@ -1001,6 +1615,7 @@ export class EssaysService {
       notices: withKeptChannels(notices, kept),
       keepInput,
       readouts: completed ? parseReadouts(ws?.readouts, job.id) : [],
+      hasChannelQuestions: !completed && ws !== null && hasQuestions(ws) && canRerun,
     });
   }
 
@@ -1243,7 +1858,9 @@ export class EssaysService {
     if (!job) {
       return { ok: false, reason: 'not_found' };
     }
-    if (!FINISHED_STATES.includes(job.status)) {
+    // A job that waits for channel answers is not with the worker either, so
+    // it can be dismissed like a finished one.
+    if (!IDLE_STATES.includes(job.status)) {
       return { ok: false, reason: 'in_flight' };
     }
     // The job dir holds the kept input, status.json and KEEP_INPUT.json; the
@@ -1277,7 +1894,7 @@ export class EssaysService {
       where: {
         id: job.id,
         userId: job.userId,
-        status: { in: ['completed', 'failed'] },
+        status: { in: IDLE_STATES },
       },
     });
     if (cas.count === 0) {
@@ -1308,7 +1925,7 @@ export class EssaysService {
    * deleteJob without a journal entry, which could not be written. Nothing
    * would remove files that a row delete left behind (the clean-up sweep
    * reads entries, the retention sweep rows), so here the files go FIRST and
-   * the row after them, by the same compare-and-set on its finished status.
+   * the row after them, by the same compare-and-set on its idle status.
    *
    * All of it runs under the job's lock (withInputLock), the one a rerun
    * holds for its claim: removing files while the row still exists would
@@ -1342,7 +1959,7 @@ export class EssaysService {
         if (!now) {
           return { ok: false, reason: 'not_found' };
         }
-        if (!FINISHED_STATES.includes(now.status)) {
+        if (!IDLE_STATES.includes(now.status)) {
           return { ok: false, reason: 'in_flight' };
         }
         const notDeleted = (why: string, error?: Error): Error => {
@@ -1394,7 +2011,7 @@ export class EssaysService {
             where: {
               id: job.id,
               userId: job.userId,
-              status: { in: FINISHED_STATES },
+              status: { in: IDLE_STATES },
             },
           });
         } catch (e) {
@@ -1928,6 +2545,14 @@ export class EssaysService {
    * them. A rename either happens or leaves input/ whole, and the expired copy
    * is read by no rerun and no worker. A copy that could not be removed is
    * removed by a later sweep; deleteJob removes the whole job folder anyway.
+   *
+   * A job that waits for channel answers keeps its input while it waits: the
+   * run has not happened, and the input is all it has. One nobody answered
+   * within the window, counted from its upload or its last answers, expires
+   * like a finished run, and the row then fails with CHANNELS_EXPIRED_ERROR,
+   * so the card says why it has nothing left to answer. keepsInput holds for
+   * it as for any row: a run from before the page asked, stopped for
+   * questions, keeps its input whether or not it was answered in part.
    */
   private async sweepExpiredInputs(
     now: Date = new Date()
@@ -1953,16 +2578,18 @@ export class EssaysService {
           async (): Promise<'skip' | 'kept' | 'removed'> => {
             const dir = this.jobDir(row.userId, row.id);
             const expiredDir = path.join(dir, EXPIRED_INPUT_DIR);
+            const awaiting = row.status === AWAITING_CHANNELS;
             // What an earlier sweep moved out of input/ and could not remove.
             if (!(await this.removeExpiredCopy(row.id, expiredDir))) {
               return 'skip';
             }
-            if (!(await this.hasInput(row.userId, row.id))) {
+            const present = await this.hasInput(row.userId, row.id);
+            if (!present && !awaiting) {
               return 'skip'; // already gone
             }
             const fresh = await prisma.essayJob.findFirst({
               where: {
-                status: { in: FINISHED_STATES },
+                status: { in: IDLE_STATES },
                 updatedAt: row.updatedAt,
                 id: row.id,
               },
@@ -1971,21 +2598,47 @@ export class EssaysService {
             if (!fresh) {
               return 'skip';
             }
-            if (await this.keepsInput(row.userId, row.id)) {
-              return 'kept';
+            if (present) {
+              if (await this.keepsInput(row.userId, row.id)) {
+                return 'kept';
+              }
+              try {
+                await fs.rename(path.join(dir, 'input'), expiredDir);
+              } catch (e) {
+                logger.warn(
+                  `essays job ${row.id}: could not move the expired input out of the rerun path, input/ left whole: ${String(e)}`,
+                  CTX
+                );
+                return 'skip';
+              }
+              // No rerun finds input/ from here on, whatever of it is left.
+              await this.removeExpiredCopy(row.id, expiredDir);
             }
-            try {
-              await fs.rename(path.join(dir, 'input'), expiredDir);
-            } catch (e) {
-              logger.warn(
-                `essays job ${row.id}: could not move the expired input out of the rerun path, input/ left whole: ${String(e)}`,
+            if (awaiting) {
+              // After the removal: a row that fails first and then keeps its
+              // input (a rename that failed) would never be swept again.
+              // Under this lock no answer moves the row; a delete may have
+              // removed it, which leaves nothing to fail.
+              await prisma.essayJob.updateMany({
+                where: {
+                  id: row.id,
+                  status: AWAITING_CHANNELS,
+                  updatedAt: row.updatedAt,
+                },
+                data: {
+                  status: 'failed',
+                  error: CHANNELS_EXPIRED_ERROR,
+                  channelQuestions: Prisma.DbNull,
+                  completedAt: now,
+                },
+              });
+              logger.info(
+                `essays job ${row.id}: nobody answered its channel questions within ` +
+                  `${ESSAYS_INPUT_RETENTION_DAYS} d, failed as expired`,
                 CTX
               );
-              return 'skip';
             }
-            // No rerun finds input/ from here on, whatever of it is left.
-            await this.removeExpiredCopy(row.id, expiredDir);
-            return 'removed';
+            return present ? 'removed' : 'skip';
           }
         );
         if (outcome === 'kept') {
@@ -2025,7 +2678,8 @@ export class EssaysService {
   }
 
   /**
-   * Every finished row, a page at a time. Paging by id reaches every row; a
+   * Every row the worker does not hold (finished, or waiting for channel
+   * answers), a page at a time. Paging by id reaches every row; a
    * single bounded query ordered by age left everything past its limit to
    * expire never.
    *
@@ -2040,7 +2694,7 @@ export class EssaysService {
     for (;;) {
       const page: FinishedRow[] = await prisma.essayJob.findMany({
         where: {
-          status: { in: FINISHED_STATES },
+          status: { in: IDLE_STATES },
           ...(after !== undefined ? { id: { gt: after } } : {}),
         },
         select: {

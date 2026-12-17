@@ -557,6 +557,18 @@ function registerKnownRoutes(): void {
     description: 'Stažení výsledků analýzy (token nebo cookie)',
     authenticated: false,
   });
+  registerRoute({
+    path: '/api/essays/jobs/:jobId/channels',
+    method: 'GET',
+    description: 'Otázky ke kanálům složky, na které úloha čeká',
+    authenticated: true,
+  });
+  registerRoute({
+    path: '/api/essays/jobs/:jobId/channels',
+    method: 'POST',
+    description: 'Odpovědi na otázky ke kanálům a spuštění úlohy',
+    authenticated: true,
+  });
 }
 
 /**

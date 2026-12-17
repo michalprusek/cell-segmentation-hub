@@ -391,7 +391,7 @@ model EssayJob {
   id           String    @id @default(uuid())
   userId       String
   name         String // display name (uploaded folder name)
-  status       String    @default("queued")
+  status       String    @default("queued") // queued | running | completed | failed | awaiting_channels
   progress     Int       @default(0)
   fileCount    Int       @default(0)
   mtCount      Int       @default(0)
@@ -403,6 +403,15 @@ model EssayJob {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   completedAt  DateTime?
+  // The answers to the folder's channel questions, in the order they were given
+  // (the worker's /inspect asks them after the upload; status
+  // "awaiting_channels" while they are open). Every run of the job is handed
+  // them, a rerun too. Null: the folder asked nothing, or the job predates the
+  // questions. Read through parseChannelAnswers, never cast.
+  channelAnswers   Json?
+  // The worker's /inspect result while the job awaits answers: what the page
+  // shows and what the next answers are checked against. Null otherwise.
+  channelQuestions Json?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt], map: "idx_essayjob_user_created")
