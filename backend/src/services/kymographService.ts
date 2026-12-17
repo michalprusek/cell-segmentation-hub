@@ -78,7 +78,7 @@ export type { KymoPoint } from '../types/kymograph';
  *  non-processive (oscillatory / static blobs are not directed transport).
  *  Applied in the ML service, which needs the container calibration to turn
  *  this µm/s threshold into px/frame. */
-const MIN_NET_VELOCITY_UM_S = 0.01;
+export const MIN_NET_VELOCITY_UM_S = 0.01;
 
 /** Clamp the absolute intensity floor to what the ML model accepts (`ge=0`).
  *
@@ -155,6 +155,25 @@ function resolveLineReduce(
     return DEFAULT_LINE_REDUCE;
   }
   return 'max';
+}
+
+/** Whether a request samples the default line (width 1, where the reduction
+ *  cannot change a pixel): the one the kymograph store
+ *  (`kymographs/kymographRenderStore.ts`) keeps. */
+export function isDefaultLineSampling(
+  lineWidth: number | undefined,
+  lineReduce: KymographLineReduce | undefined
+): boolean {
+  const width = resolveLineWidth(lineWidth);
+  return (
+    width === DEFAULT_LINE_WIDTH &&
+    resolveLineReduce(lineReduce, width) === DEFAULT_LINE_REDUCE
+  );
+}
+
+/** Whether a detection request runs without an intensity floor. */
+export function isDefaultDetectionFloor(value: number | undefined): boolean {
+  return resolveMinIntensity(value) === 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -516,7 +535,7 @@ const TRACK_MODE_FRAME_FILTER_ERROR =
 const TRACK_ID_RE = new RegExp(KYMO_LIMITS.idPattern);
 
 /** Resolves the on-disk PNG path for a given frame + channel. */
-function framePngPath(
+export function framePngPath(
   projectId: string,
   videoContainerId: string,
   frameIndex: number,
