@@ -1,0 +1,322 @@
+"""build_flat_field.py: the upload-time illumination profile of a container.
+
+The movie is synthetic on purpose: its true illumination F is known, so the
+test can say how close the profile the CLI builds from a solution reference
+comes to it, and that a microtubule in a corner then reads like one in the
+centre. Frames are written through the extractor's own PNG writer.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPERS = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, HELPERS)
+
+import build_flat_field as bff  # noqa: E402
+import flat_field as ff  # noqa: E402
+from frame_png import save_frame_png  # noqa: E402
+
+H, W = 96, 128
+D = 109.0          # camera offset
+SOLUTION = 2000.0  # solution signal above the offset at mean illumination
+
+
+def true_f(h: int = H, w: int = W, cy: float = 0.47, cx: float = 0.44,
+           k: float = 0.3) -> np.ndarray:
+    """Off-centre fall-off, corners ~0.55-0.65 of the brightest point, mean 1."""
+    y, x = np.mgrid[0:h, 0:w].astype(np.float64)
+    r2 = ((x / (w - 1) - cx) * 2) ** 2 + ((y / (h - 1) - cy) * 2) ** 2
+    f = 1.0 / (1.0 + k * r2) ** 1.2
+    return f / f.mean()
+
+
+def movie_frame(rng, f: np.ndarray, bg: float = 6.0) -> np.ndarray:
+    a = D + bg * f + rng.normal(0, 2.0, f.shape)
+    return np.clip(np.rint(a), 0, 65535).astype(np.uint16)
+
+
+def reference_plane(rng, f: np.ndarray, level: float = SOLUTION) -> np.ndarray:
+    a = D + level * f + rng.normal(0, 10.0, f.shape)
+    return np.clip(np.rint(a), 0, 65535).astype(np.uint16)
+
+
+def make_container(root: Path, name: str, channels: dict[str, np.ndarray],
+                   frames: int = 6, seed: int = 0, dtype: type = np.uint16) -> Path:
+    rng = np.random.default_rng(seed)
+    c = root / name
+    for t in range(frames):
+        d = c / "frames" / f"{t:04d}"
+        d.mkdir(parents=True)
+        for ch, f in channels.items():
+            a = movie_frame(rng, f)
+            if dtype == np.uint8:
+                a = np.clip(a // 2, 0, 255).astype(np.uint8)
+            save_frame_png(a, d / f"{ch}.png")
+    return c
+
+
+def write_tiff_reference(path: Path, f: np.ndarray, frames: int = 4,
+                         level: float = SOLUTION, seed: int = 1) -> Path:
+    import tifffile
+
+    rng = np.random.default_rng(seed)
+    stack = np.stack([reference_plane(rng, f, level) for _ in range(frames)])
+    tifffile.imwrite(str(path), stack, photometric="minisblack")
+    return path
+
+
+class FakeND2:
+    """Just enough of ``nd2.ND2File`` for ``Nd2Frames``: P x C x Y x X."""
+
+    def __init__(self, planes: np.ndarray, names: list[str], emission: list[float]):
+        self._planes = planes  # (P, C, H, W)
+        p, c, h, w = planes.shape
+        self.sizes = {"P": p, "C": c, "Y": h, "X": w}
+        self.metadata = types.SimpleNamespace(channels=[
+            types.SimpleNamespace(channel=types.SimpleNamespace(
+                name=n, emissionLambdaNm=e)) for n, e in zip(names, emission)])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read_frame(self, seq: int) -> np.ndarray:
+        return self._planes[int(seq)]
+
+
+@pytest.fixture
+def fake_nd2(monkeypatch):
+    files: dict[str, FakeND2] = {}
+    monkeypatch.setitem(sys.modules, "nd2", types.SimpleNamespace(
+        ND2File=lambda p: files[str(p)]))
+    return files
+
+
+def corner_centre(f: np.ndarray) -> tuple[float, float]:
+    h, w = f.shape
+    corner = float(f[2:8, 2:8].mean())
+    centre = float(f[h // 2 - 3:h // 2 + 3, w // 2 - 3:w // 2 + 3].mean())
+    return corner, centre
+
+
+def sidecar(container: Path) -> dict:
+    return json.loads((container / bff.SIDECAR).read_text())
+
+
+def test_tiff_reference_builds_the_true_profile_for_every_position(tmp_path):
+    f = true_f()
+    c0 = make_container(tmp_path, "pos0", {"TIRF_488": f}, seed=2)
+    c1 = make_container(tmp_path, "pos1", {"TIRF_488": f}, seed=3)
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+
+    report = bff.build([c0, c1], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
+                       [{"path": str(ref), "name": "InSol.tif"}])
+
+    [out] = report["channels"]
+    assert out["applied"] is True, out
+    assert out["label"].startswith("InSol.tif:")
+    assert out["label"].endswith(out["id"])
+    # Both positions carry the same profile: one camera, one illumination.
+    assert sidecar(c0)["channels"] == sidecar(c1)["channels"]
+    profile = ff.profile_from_json(sidecar(c0)["channels"]["TIRF_488"])
+    assert profile.offset == pytest.approx(D, abs=6.0)
+    built = profile.field(H, W)
+    # The fit follows the true illumination to a few per cent everywhere.
+    assert np.max(np.abs(built / f - 1.0)) < 0.05
+    # And it says how uneven the field was: corners at ~60 % of the centre.
+    corner, centre = corner_centre(f)
+    assert min(profile.corner_over_centre) < 0.8
+    assert corner / centre < 0.8
+
+
+def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path):
+    """The point of the whole thing, on the profile the CLI wrote."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    profile = ff.profile_from_json(sidecar(c)["channels"]["TIRF_488"])
+
+    signal, bg = 80.0, D + 6.0
+    img = bg + signal * f
+    mask_corner = np.zeros((H, W), bool)
+    mask_corner[4:7, 4:40] = True
+    mask_centre = np.zeros((H, W), bool)
+    mask_centre[H // 2 - 1:H // 2 + 2, W // 2 - 18:W // 2 + 18] = True
+    raw_corner = float((img[mask_corner] - bg).mean())
+    raw_centre = float((img[mask_centre] - bg).mean())
+    assert raw_corner < 0.8 * raw_centre  # the problem
+    cor_corner = ff.corrected_band_mean(img, mask_corner, bg, profile)
+    cor_centre = ff.corrected_band_mean(img, mask_centre, bg, profile)
+    assert cor_corner == pytest.approx(cor_centre, rel=0.04)
+    assert cor_centre == pytest.approx(signal, rel=0.05)
+
+
+def test_frames_are_never_rewritten(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    digest = lambda: sorted(  # noqa: E731
+        hashlib.sha256(p.read_bytes()).hexdigest() for p in c.rglob("*.png"))
+    before = digest()
+    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    assert digest() == before
+
+
+def test_nd2_reference_matches_each_channel_by_its_laser_line(tmp_path, fake_nd2):
+    # Two realistic fields, brightest points apart. (A much steeper one, corners
+    # under half the mean, is beyond what a degree-4 surface follows to 5 %.)
+    f488, f561 = true_f(cx=0.44, cy=0.47), true_f(cx=0.58, cy=0.53, k=0.25)
+    c = make_container(tmp_path, "c", {"TIRF_488": f488, "TIRF_561": f561})
+    rng = np.random.default_rng(5)
+    planes = np.stack([np.stack([reference_plane(rng, f561), reference_plane(rng, f488)])
+                       for _ in range(3)])  # 3 positions, channels in the OTHER order
+    (tmp_path / "ref.bin").write_bytes(b"ND2")  # stat()ed for its size
+    fake_nd2[str(tmp_path / "ref.bin")] = FakeND2(
+        planes, ["561 InSol", "488 InSol"], [610.0, 525.0])
+
+    report = bff.build(
+        [c], [{"name": "TIRF_488", "displayName": "TIRF 488", "wavelengthNm": 525},
+              {"name": "TIRF_561", "displayName": "TIRF 561", "wavelengthNm": 610}],
+        [{"path": str(tmp_path / "ref.bin"), "name": "insol.nd2"}])
+
+    by = {o["channel"]: o for o in report["channels"]}
+    assert by["TIRF_488"]["referenceChannel"] == "488 InSol"
+    assert by["TIRF_561"]["referenceChannel"] == "561 InSol"
+    assert by["TIRF_488"]["nFields"] == 3
+    side = sidecar(c)["channels"]
+    for ch, f in (("TIRF_488", f488), ("TIRF_561", f561)):
+        built = ff.profile_from_json(side[ch]).field(H, W)
+        assert np.max(np.abs(built / f - 1.0)) < 0.05, ch
+    assert side["TIRF_488"]["coefficients"] != side["TIRF_561"]["coefficients"]
+
+
+def _ref(name: str, wl=None, file="r.nd2") -> bff.RefChannel:
+    return bff.RefChannel(file=file, index=0, name=name.replace(" ", "_"),
+                          display_name=name, wavelength_nm=wl, dtype="uint16")
+
+
+@pytest.mark.parametrize("channel,refs,expect", [
+    # 1. laser line in the names beats everything else
+    ({"name": "TIRF_488"}, [_ref("561 InSol", 525.0), _ref("488 InSol", 610.0)], "488 InSol"),
+    # 2. no line in the movie's name: the emission wavelength
+    ({"name": "GFP", "wavelengthNm": 525}, [_ref("Solution A", 610.0), _ref("Solution B", 524.0)],
+     "Solution B"),
+    # 3. one reference channel, one channel to correct
+    ({"name": "GFP"}, [_ref("Channel 1")], "Channel 1"),
+])
+def test_matching(channel, refs, expect):
+    ref, reason, _ = bff.match_reference(channel, refs, 1)
+    assert reason == ""
+    assert ref is not None and ref.label == expect
+
+
+def test_two_references_for_one_line_are_ambiguous_not_guessed():
+    refs = [_ref("488 InSol", file="a.nd2"), _ref("488 InSol", file="b.nd2")]
+    ref, reason, message = bff.match_reference({"name": "TIRF_488"}, refs, 1)
+    assert ref is None and reason == "ambiguous"
+    assert "a.nd2" in message and "b.nd2" in message
+
+
+def test_one_reference_is_not_spread_over_several_channels():
+    """Rule 3 only when there is ONE channel to correct."""
+    ref, reason, _ = bff.match_reference({"name": "GFP"}, [_ref("Channel 1")], 2)
+    assert ref is None and reason == "noReference"
+
+
+def test_an_exposure_time_is_not_a_laser_line():
+    ref, reason, _ = bff.match_reference(
+        {"name": "Cy5_500ms"}, [_ref("500 InSol"), _ref("640 InSol")], 2)
+    assert ref is None and reason == "noReference"
+
+
+def test_a_reference_barely_above_the_offset_is_refused(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f, level=20.0)
+    report = bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    [out] = report["channels"]
+    assert out["applied"] is False and out["reason"] == "weakReference"
+    assert sidecar(c)["channels"] == {}
+    assert sidecar(c)["skipped"]["TIRF_488"]["reason"] == "weakReference"
+
+
+def test_a_reference_of_another_size_is_refused(tmp_path):
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f(H, W + 32))
+    [out] = bff.build([c], [{"name": "TIRF_488"}],
+                      [{"path": str(ref), "name": "r.tif"}])["channels"]
+    assert out["reason"] == "sizeMismatch"
+
+
+def test_frames_that_are_not_the_references_counts_are_refused(tmp_path):
+    """An 8-bit movie against a 16-bit reference: the floors are not the offset."""
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f()}, dtype=np.uint8)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    [out] = bff.build([c], [{"name": "TIRF_488"}],
+                      [{"path": str(ref), "name": "r.tif"}])["channels"]
+    assert out["reason"] == "unsupportedData"
+
+
+def test_an_unreadable_reference_says_so_and_spares_the_others(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    bad = tmp_path / "bad.tmp"
+    bad.write_bytes(b"not a tiff at all")
+    good = write_tiff_reference(tmp_path / "good.tmp", f)
+
+    [only_bad] = bff.build([c], [{"name": "TIRF_488"}],
+                           [{"path": str(bad), "name": "broken.tif"}])["channels"]
+    assert only_bad["reason"] == "unreadable"
+    assert "broken.tif" in only_bad["message"]
+    assert str(tmp_path) not in only_bad["message"]  # no server path to the user
+
+    report = bff.build([c], [{"name": "TIRF_488"}],
+                       [{"path": str(bad), "name": "broken.tif"},
+                        {"path": str(good), "name": "InSol.tif"}])
+    assert report["channels"][0]["applied"] is True
+    assert "error" in report["references"][0]
+
+
+def test_a_file_that_is_not_a_reference_type_is_refused(tmp_path):
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
+    other = tmp_path / "x.tmp"
+    other.write_bytes(b"\x89PNG")
+    [out] = bff.build([c], [{"name": "TIRF_488"}],
+                      [{"path": str(other), "name": "flat.png"}])["channels"]
+    assert out["reason"] == "unreadable"
+    assert ".nd2 or .tif" in out["message"]
+
+
+def test_cli_prints_one_json_object_and_writes_the_sidecar(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    spec = {"containers": [str(c)], "channels": [{"name": "TIRF_488"}],
+            "references": [{"path": str(ref), "name": "r.tif"}]}
+    run = subprocess.run([sys.executable, os.path.join(HELPERS, "build_flat_field.py"),
+                          json.dumps(spec)], capture_output=True, text=True, cwd=HELPERS)
+    assert run.returncode == 0, run.stderr
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    assert out["channels"][0]["applied"] is True
+    assert sidecar(c)["schema"] == bff.SIDECAR_SCHEMA
+    assert not (c / (bff.SIDECAR + ".tmp")).exists()
+
+
+@pytest.mark.parametrize("argv", [[], ["{not json"], ['{"containers": []}'],
+                                  ['{"containers": ["/nonexistent"], "channels": [], '
+                                   '"references": []}']])
+def test_cli_refuses_a_malformed_spec(argv):
+    assert bff.main(argv) == 2
