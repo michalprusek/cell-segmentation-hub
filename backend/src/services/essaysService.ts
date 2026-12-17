@@ -287,13 +287,16 @@ export function parseInspection(raw: unknown): ChannelInspection | null {
       return null;
     }
     const options = q.options as string[];
+    // Re-derived rather than read through the guard above: with strict off
+    // (backend/tsconfig.json), `=== null` does not narrow an `unknown`.
+    const target = typeof q.target === 'string' ? q.target : null;
     const suggestion =
       typeof q.suggestion === 'string' && options.includes(q.suggestion)
         ? q.suggestion
         : null;
     questions.push({
       q: q.q,
-      target: q.target,
+      target,
       params: q.params,
       options,
       suggestion,
@@ -303,7 +306,8 @@ export function parseInspection(raw: unknown): ChannelInspection | null {
           : null,
     });
   }
-  const error = raw.error;
+  // Null or a string, as checked above; re-derived for the same reason as target.
+  const error = typeof raw.error === 'string' ? raw.error : null;
   // Ready means nothing to ask and nothing wrong; anything else contradicts itself.
   if (raw.ready && (questions.length > 0 || error !== null)) {
     return null;
@@ -1438,9 +1442,12 @@ export class EssaysService {
       return { ok: false, reason: 'not_found' };
     }
     const open = await this.openQuestions(job);
-    return open.ok
-      ? { ok: true, inspection: open.inspection }
-      : { ok: false, reason: open.reason };
+    // `=== true`, not truthiness: with strict off (backend/tsconfig.json) only
+    // an equality check narrows the `ok` union.
+    if (open.ok === true) {
+      return { ok: true, inspection: open.inspection };
+    }
+    return { ok: false, reason: open.reason };
   }
 
   /**
@@ -1489,7 +1496,8 @@ export class EssaysService {
       return { ok: false, reason: 'not_found' };
     }
     const open = await this.openQuestions(job);
-    if (!open.ok) {
+    // An equality check, as in getChannelQuestions: truthiness does not narrow.
+    if (open.ok === false) {
       return { ok: false, reason: open.reason };
     }
     if (open.inspection.error !== null) {

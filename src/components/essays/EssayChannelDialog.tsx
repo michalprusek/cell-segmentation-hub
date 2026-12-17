@@ -48,12 +48,15 @@ export default function EssayChannelDialog({
   onClose,
   onStarted,
 }: {
-  job: { id: string; name: string } | null;
+  /** `name` is null when the browser gave no folder name (the server then
+   *  names the run itself); the title then names no folder. */
+  job: { id: string; name: string | null } | null;
   onClose: () => void;
   onStarted: () => void;
 }): JSX.Element {
   const { t } = useLanguage();
   const jobId = job?.id ?? null;
+  const jobName = job?.name ?? null;
   const query = useQuery({
     queryKey: ['essay-channels', jobId],
     queryFn: () => apiClient.getEssayChannels(jobId as string),
@@ -84,7 +87,11 @@ export default function EssayChannelDialog({
         data-testid="essay-channel-dialog"
       >
         <DialogHeader>
-          <DialogTitle>{t(`${K}.title`, { name: job?.name ?? '' })}</DialogTitle>
+          <DialogTitle>
+            {jobName !== null && jobName !== ''
+              ? t(`${K}.title`, { name: jobName })
+              : t(`${K}.titleUnnamed`)}
+          </DialogTitle>
           <DialogDescription>
             {later ? t(`${K}.nextRound`) : t(`${K}.intro`)}
           </DialogDescription>

@@ -3446,6 +3446,7 @@ export default {
     },
     channels: {
       title: 'Channels of {{name}}',
+      titleUnnamed: 'Channels of the uploaded folder',
       intro:
         'Answer these questions about the folder’s channels. The run starts once nothing is left to ask; until then nothing is measured.',
       nextRound:

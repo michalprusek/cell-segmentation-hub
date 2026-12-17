@@ -3435,6 +3435,7 @@ export default {
     },
     channels: {
       title: 'Canales de {{name}}',
+      titleUnnamed: 'Canales de la carpeta subida',
       intro:
         'Responda a estas preguntas sobre los canales de la carpeta. La ejecución empieza cuando no queda nada por preguntar; hasta entonces no se mide nada.',
       nextRound:

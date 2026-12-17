@@ -3450,6 +3450,7 @@ export default {
     },
     channels: {
       title: 'Canaux de {{name}}',
+      titleUnnamed: 'Canaux du dossier importé',
       intro:
         'Répondez à ces questions sur les canaux du dossier. L’exécution démarre dès qu’il ne reste plus rien à demander ; d’ici là, rien n’est mesuré.',
       nextRound:

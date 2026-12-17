@@ -3217,6 +3217,7 @@ export default {
     },
     channels: {
       title: '{{name}} 的通道',
+      titleUnnamed: '已上传文件夹的通道',
       intro: '请回答以下有关文件夹通道的问题。没有待回答的问题后运行即开始；在此之前不会测量任何内容。',
       nextRound: '您的回答解决了之前的问题；以下问题由此而来。',
       loading: '正在读取文件夹…',

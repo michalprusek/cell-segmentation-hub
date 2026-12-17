@@ -489,6 +489,11 @@ describe('AutomatedEssays job that waits for channel answers', () => {
     fireEvent.click(await screen.findByText('Upload & process'));
     expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
     expect(mockGetEssayChannels).toHaveBeenCalledWith('job-9');
+    // The staged files carry no folder path, so the browser gave no name:
+    // the title names no folder rather than an empty or "undefined" one.
+    expect(
+      screen.getByRole('heading', { name: 'Channels of the uploaded folder' })
+    ).toBeInTheDocument();
     expect(mockToastInfo).toHaveBeenCalledWith(
       'Upload complete — answer the questions about the folder’s channels to start the run.'
     );

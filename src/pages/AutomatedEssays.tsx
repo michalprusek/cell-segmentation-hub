@@ -59,9 +59,10 @@ const AutomatedEssays: React.FC = () => {
   const [staged, setStaged] = useState<File[]>([]);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   // The job whose channel questions the dialog shows, if any.
-  const [asking, setAsking] = useState<{ id: string; name: string } | null>(
-    null
-  );
+  const [asking, setAsking] = useState<{
+    id: string;
+    name: string | null;
+  } | null>(null);
 
   const totalSize = useMemo(
     () => staged.reduce((s, f) => s + f.size, 0),
@@ -95,7 +96,9 @@ const AutomatedEssays: React.FC = () => {
       // dialog opened from the list would open again on every refetch.
       if (res.status === 'awaiting_channels') {
         toast.info(t('automatedEssays.channelsAsked'));
-        setAsking({ id: res.jobId, name: res.folderName });
+        // No folder name from the browser: the server named the run itself,
+        // and the dialog says "the uploaded folder" instead.
+        setAsking({ id: res.jobId, name: res.folderName ?? null });
       } else if (res.status === 'failed') {
         toast.error(t('automatedEssays.notMeasurable'));
       } else {

@@ -3460,6 +3460,7 @@ export default {
     },
     channels: {
       title: 'Kanäle von {{name}}',
+      titleUnnamed: 'Kanäle des hochgeladenen Ordners',
       intro:
         'Beantworten Sie diese Fragen zu den Kanälen des Ordners. Der Lauf startet, sobald nichts mehr offen ist; bis dahin wird nichts gemessen.',
       nextRound:

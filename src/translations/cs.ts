@@ -3392,6 +3392,7 @@ export default {
     },
     channels: {
       title: 'Kanály složky {{name}}',
+      titleUnnamed: 'Kanály nahrané složky',
       intro:
         'Odpovězte na otázky ke kanálům složky. Běh se spustí, jakmile nezbude nic k zodpovězení; do té doby se nic neměří.',
       nextRound:
