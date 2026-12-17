@@ -45,6 +45,7 @@ import hashlib
 import io
 import logging
 import os
+import sys
 import threading
 import uuid
 from collections import OrderedDict
@@ -75,6 +76,18 @@ from api.mt_geometry_cost import (
     estimate_drift,
     resample,
 )
+
+# The shared illumination-profile module (numpy only). It lives with the
+# backend's Python helpers, which build the profile at upload time; the ml
+# image copies it to ``/app/flat_field.py`` (see ml.optimized.Dockerfile), and
+# in a checkout this puts the helpers directory on the path. Same bootstrap as
+# ``mt_metrics``, which reads the same profiles.
+_HELPERS_DIR = (
+    Path(__file__).resolve().parents[2] / "src" / "services" / "video" / "pythonHelpers"
+)
+if _HELPERS_DIR.is_dir() and str(_HELPERS_DIR) not in sys.path:
+    sys.path.append(str(_HELPERS_DIR))
+import flat_field  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -1054,6 +1067,25 @@ class KymographFrameInput(BaseModel):
     image_path: str  # absolute path the ML service can read
 
 
+class KymographFlatField(BaseModel):
+    """The channel's illumination profile, for the trajectory intensities.
+
+    ``profile`` is one channel entry of the container's ``flat_field.json``
+    sidecar (``flat_field.FlatFieldProfile.to_json``), built at upload from a
+    fluorescent-solution reference. ``shifts`` is the translation every STORED
+    frame carries relative to the sensor, ``[dy, dx]`` by absolute frame index
+    — the ``registration.json`` convention (registration composed with drift
+    correction, ``stored = shift(raw, dy, dx)``). A frame missing from it is
+    unshifted. The kymograph samples the stored PNGs, so without the shift F
+    would be read at the wrong place on a registered or drift-corrected frame.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: Dict[str, Any]
+    shifts: Dict[int, Tuple[float, float]] = Field(default_factory=dict)
+
+
 class KymographRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1223,6 +1255,21 @@ class KymographRequest(BaseModel):
     tracks: Optional[List[KymographSuppliedTrack]] = Field(
         None, max_length=_SUPPLIED_TRACKS_MAX
     )
+    # Flat-field correction of the trajectory intensities (2026-12-18). With
+    # it, every track's and phase's ``intensity_minus_bg`` is the band mean of
+    # ``(pixel - background) / F``, F sampled along THIS row's polyline at the
+    # sensor pixel (see ``_flat_matrix``); ``intensity_signal`` and
+    # ``intensity_background`` stay raw camera counts, and so do the kymograph
+    # image, its CSV, the row cache and what KymoButler sees. F is mean 1 over
+    # the frame, so a corrected value is still in counts, of a microtubule at
+    # the frame's average illumination. ``min_intensity_minus_bg`` therefore
+    # judges the corrected value — the same floor everywhere in the field.
+    #
+    # Read only with ``detect_velocity``; without it nothing is measured, and
+    # the response's ``flat_field_profile`` stays None to say so. Optional and
+    # None by default: an omitted field measures exactly as before, and a Node
+    # container that sends it needs this ml build first (``extra="forbid"``).
+    flat_field: Optional[KymographFlatField] = None
 
     @model_validator(mode="after")
     def _tracks_need_measurement(self):
@@ -1366,6 +1413,10 @@ class KymographResponse(BaseModel):
     # (intensity vs. position) per frame, in frame order. None otherwise, or if
     # the (optional) profile render failed — the base kymograph is never blocked.
     profiles: Optional[List[ProfilePng]] = None
+    # The label of the illumination profile the trajectory intensities were
+    # divided by (``<reference file>:<channel>:<profile id>``), or None when
+    # they were not corrected. See ``KymographRequest.flat_field``.
+    flat_field_profile: Optional[str] = None
 
 
 # Upper bound on the items of ONE batch.
@@ -2408,6 +2459,9 @@ class _KymographPlan(NamedTuple):
     rows: List[Optional[np.ndarray]]
     jobs: List[_RowJob]
     hits: int
+    # ``(F matrix, profile label)`` when the trajectory intensities are to be
+    # flat-field corrected, else None. See ``_flat_matrix``.
+    flat: Optional[Tuple[np.ndarray, str]] = None
 
 
 def _seed_columns(polyline_rc: List[List[float]]) -> Optional[Tuple[int, float]]:
@@ -2500,7 +2554,66 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
     rows, jobs, hits = _plan_rows(
         frames, n_samples, item, req.line_width, req.line_reduce
     )
-    return _KymographPlan(frames, n_samples, px_per_column, rows, jobs, hits)
+    # After ``_plan_rows``: it has already put every image path through the
+    # storage-root guard, and the profile check opens the first one.
+    flat = (
+        _flat_matrix(req.flat_field, frames, n_samples)
+        if req.detect_velocity and req.flat_field is not None
+        else None
+    )
+    return _KymographPlan(
+        frames, n_samples, px_per_column, rows, jobs, hits, flat
+    )
+
+
+def _flat_matrix(
+    req: KymographFlatField,
+    frames: List[KymographFrameInput],
+    n_samples: int,
+) -> Tuple[np.ndarray, str]:
+    """F at every kymograph pixel, shape ``(len(frames), n_samples)``.
+
+    Row ``i`` is F along ``frames[i]``'s polyline, resampled exactly as
+    ``_sample_frame_rows`` resamples it (same float32 cast, same
+    ``_arc_length_resample_polyline``), so column ``j`` of the F row sits on
+    the image point column ``j`` of the intensity row was read from. F is read
+    at the sensor pixel: the stored PNG carries the frame's registration and
+    drift shift, the illumination does not move with it.
+
+    F is evaluated on the centre line. With ``line_width > 1`` the band reaches
+    ``(line_width - 1) / 2`` px to either side, where F differs by far less
+    than a percent: the measured profiles change by tens of percent over
+    hundreds of pixels.
+
+    A row whose polyline cannot be sampled (``_plan_rows`` fills it with
+    zeros) gets F = 1, so it is neither corrected nor turned into a division
+    by a meaningless number.
+
+    Raises 400 on a malformed profile or one built for another frame size.
+    """
+    try:
+        profile = flat_field.profile_from_json(req.profile)
+        from PIL import Image as PILImage
+
+        with PILImage.open(frames[0].image_path) as im:
+            width, height = im.size
+        profile.check_frame(height, width)
+    except flat_field.FlatFieldError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"flat_field ({exc.reason}): {exc}",
+        )
+    out = np.ones((len(frames), n_samples), dtype=np.float64)
+    for i, frame in enumerate(frames):
+        pts = np.asarray(frame.polyline_rc, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 2:
+            continue
+        sampled = _arc_length_resample_polyline(pts, n_samples)
+        dy, dx = req.shifts.get(frame.frame, (0.0, 0.0))
+        out[i] = profile.evaluate(
+            sampled[:, 1], sampled[:, 0], dy=float(dy), dx=float(dx)
+        )
+    return out, profile.label
 
 
 def _batch_output_pixels(items: List[KymographRequest]) -> int:
@@ -2645,6 +2758,7 @@ def _finish_kymograph(
     frames = plan.frames
     n_samples = plan.n_samples
     px_per_column = plan.px_per_column
+    flat_matrix, flat_label = plan.flat if plan.flat is not None else (None, None)
 
     kymo = np.stack(_assert_rows_complete(frames, plan.rows), axis=0)
     if kymo.size == 0:
@@ -2702,6 +2816,7 @@ def _finish_kymograph(
                     intensity_width=req.intensity_width,
                     margin_multiplier=req.intensity_bg_margin,
                     polarity=polarity,
+                    flat=flat_matrix,
                 )
                 # Drop non-processive tracks: |net velocity| below the µm/s cut-off
                 # (oscillatory / static blobs are not directed transport). Needs the
@@ -2755,6 +2870,7 @@ def _finish_kymograph(
                     intensity_width=req.intensity_width,
                     margin_multiplier=req.intensity_bg_margin,
                     polarity=polarity,
+                    flat=flat_matrix,
                 )
                 for tr, sup in zip(raw_tracks, req.tracks):
                     tr["id"], tr["source"] = sup.id, sup.source
@@ -2842,4 +2958,5 @@ def _finish_kymograph(
         velocity_error=velocity_error,
         kymobutler_weights=kymobutler_weights,
         profiles=profiles,
+        flat_field_profile=flat_label,
     )

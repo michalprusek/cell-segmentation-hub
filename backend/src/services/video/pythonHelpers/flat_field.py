@@ -312,7 +312,8 @@ def profile_from_json(d: Any) -> FlatFieldProfile:
         offset_source=str(d.get("offset_source") or "estimated"),
         reference={str(k): v for k, v in reference.items()
                    if isinstance(v, (str, int, float)) and not isinstance(v, bool)},
-        n_fields=int(d.get("n_fields") or 0),
+        n_fields=(d["n_fields"] if isinstance(d.get("n_fields"), int)
+                  and not isinstance(d.get("n_fields"), bool) else 0),
         fit_r2=(None if d.get("fit_r2") is None else _finite(d["fit_r2"], "fit_r2")),
         corner_over_centre=tuple(_finite(v, "corner_over_centre") for v in cc)
         if isinstance(cc, list) else (),

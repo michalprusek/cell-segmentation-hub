@@ -350,6 +350,7 @@ def tracks_intensity(
     *,
     margin_multiplier: float = BG_MARGIN_MULTIPLIER,
     polarity: float = 1.0,
+    flat: Optional[np.ndarray] = None,
 ) -> List[Dict[str, Optional[float]]]:
     """Background-subtracted intensity of every trajectory on one kymograph.
 
@@ -470,6 +471,14 @@ def tracks_intensity(
     costs a detection next to nothing: 1.4-1.5 -> 1.5-1.6 ms per trajectory, 47
     synthetic ones of 39-252 rows on 299x2077.
 
+    ``flat`` is the illumination profile F sampled at every kymograph pixel
+    (same shape as ``kymo``: row t, column j is F at the image position the
+    kymograph sampled there, see ``tracker_kymograph._flat_matrix``). With it,
+    ``intensity_minus_bg`` is the mean over the band of
+    ``(pixel - background) / F`` — the per-microtubule metric's flat-field
+    correction, per pixel — and the two raw fields stay raw. Without it,
+    nothing changes.
+
     Returns one ``{intensity_signal, intensity_background, intensity_minus_bg}``
     dict per entry of ``point_lists``, in the same order. ``intensity_signal`` is
     ``None`` when the trajectory rasterises to no pixels (fewer than two points);
@@ -498,6 +507,12 @@ def tracks_intensity(
         polylines_xy.append(np.ascontiguousarray(arr[:, ::-1], dtype=np.float32))
 
     image = np.asarray(kymo, dtype=np.float64)
+    F = None
+    if flat is not None:
+        F = np.asarray(flat, dtype=np.float64)
+        if F.shape != image.shape:
+            raise ValueError(
+                f"flat-field matrix {F.shape} does not match the kymograph {image.shape}")
     regions = mt_measure.iter_frame_regions(
         polylines_xy, T, X, width, margin_multiplier
     )
@@ -509,14 +524,19 @@ def tracks_intensity(
         bg = mt_measure.region_stats(image[window], ring)
         signal = sig.mean if sig.n else None
         background = bg.median if bg.n else None
+        contrast: Optional[float] = None
+        if signal is not None and background is not None:
+            if F is None:
+                contrast = signal - background
+            else:
+                sel = band.astype(bool)
+                contrast = float(np.mean(
+                    (image[window][sel] - background) / F[window][sel]))
+            contrast = polarity * contrast
         out[i] = {
             "intensity_signal": signal,
             "intensity_background": background,
-            "intensity_minus_bg": (
-                polarity * (signal - background)
-                if (signal is not None and background is not None)
-                else None
-            ),
+            "intensity_minus_bg": contrast,
         }
     return out
 
@@ -585,11 +605,12 @@ def enrich_tracks(
     intensity_width: int,
     margin_multiplier: float,
     polarity: float,
+    flat: Optional[np.ndarray] = None,
 ) -> int:
     """Add the edge flag and the intensities (track and phase) to ``tracks``.
 
     In place, on every trajectory of one kymograph at once. Returns how many of
-    them carry no measured intensity.
+    them carry no measured intensity. ``flat``: see :func:`tracks_intensity`.
     """
     # Enrich each track with the edge-touch flag + background-subtracted
     # intensity along its trajectory, both read off the same kymo.
@@ -614,6 +635,7 @@ def enrich_tracks(
             intensity_width,
             margin_multiplier=margin_multiplier,
             polarity=polarity,
+            flat=flat,
         )
     except Exception:
         logger.exception(
@@ -648,6 +670,7 @@ def enrich_tracks(
                 intensity_width,
                 margin_multiplier=margin_multiplier,
                 polarity=polarity,
+                flat=flat,
             )
         except Exception:
             logger.exception(
@@ -1029,6 +1052,7 @@ def measure_tracks(
     margin_multiplier: float,
     polarity: float,
     pause_thresh: float = 0.10,
+    flat: Optional[np.ndarray] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Measure supplied trajectories the way detected ones are measured.
 
@@ -1046,6 +1070,7 @@ def measure_tracks(
         intensity_width=intensity_width,
         margin_multiplier=margin_multiplier,
         polarity=polarity,
+        flat=flat,
     )
     return tracks, unmeasured
 
