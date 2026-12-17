@@ -145,7 +145,9 @@ server takes minutes.
 ### `EssayJob` → `essay_jobs`
 
 One row per [Automated Essays](../guides/automated-essays.md) run.
-`status` is `queued` | `running` | `completed` | `failed`; `device` records
+`status` is `awaiting_channels` | `queued` | `running` | `completed` | `failed`
+(`awaiting_channels`: the folder raised channel questions at upload and
+nothing runs until they are answered); `device` records
 `cuda`, `cpu`, `cpu-degraded` or `cpu-busy`. `inputKey` and `outputKey` are
 storage keys; `resultZipKey` is set once the archive exists.
 
@@ -157,7 +159,19 @@ position). A run
 refused because a channel has no role is stored `failed` with `error` **null**:
 nothing broke and nothing was measured, and its notices name the channels.
 
-Input retention has **no column**. Every finished run's `input/` is kept for
+Two nullable `JSONB` columns (migration `20261217_essay_job_channel_answers`,
+no backfill) hold the channel questions:
+
+| column             | meaning                                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `channelAnswers`   | Every answer the user gave, `[{q, target, value}]`, accumulated over the rounds. Sent to the worker with every run of the job, **Run again** included; null for a job never asked. A value that cannot be parsed refuses the rerun rather than running without it. |
+| `channelQuestions` | The open round while the job is `awaiting_channels` (the worker's `/inspect` result, `version` 1); cleared (`DbNull`) whenever the job is queued or fails as expired.                                                     |
+
+A job still `awaiting_channels` when its input's retention passes (counted
+from `updatedAt`: its upload or its last answers) has its input removed and is
+set `failed` with `error` `automatedEssays.error.channelsExpired`.
+
+Input retention has **no column**. Every finished or waiting run's `input/` is kept for
 `ESSAYS_INPUT_RETENTION_DAYS` (default 30) counted from `completedAt`, or from
 `updatedAt` for a failed run that has none, and never while the worker's
 marker file `KEEP_INPUT.json` sits in the job folder (a recorded channel was

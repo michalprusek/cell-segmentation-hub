@@ -571,6 +571,28 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     an unclear solution partner defaults to none (`noSolution`), never to
     another wavelength; a well recorded twice or missing a part fails (stage
     `layout`).
+  - **The page asks before the run (2026-12-17).** `layout.inspect_layout`
+    (worker `POST /inspect`: a plain `def`, off the job queue,
+    `evaluate.py --inspect --answers --headers-cache`) returns the open round:
+    Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles. Q2/Q3 carry a
+    `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
+    `EssaysService.submitJob` creates the row `queued`, inspects, and moves it
+    by CAS to `awaiting_channels` (`channelQuestions` stored) or to `failed`
+    (the inspection's error). An unavailable worker (`/inspect` 404, the
+    11-min timeout, a bad shape) dispatches as before and logs "as before the
+    questions". `answerChannels` checks strictly (`checkChannelAnswers`:
+    exactly one answer per open question, a value from its options), adds the
+    answers to `channelAnswers`, inspects again, and either stores the next
+    round (CAS on `updatedAt`) or `requeue`s with every answer. `/process`
+    takes `answers` as an optional field (the ML deploys first) and echoes
+    their count; a mismatch is logged. **Run again replays `channelAnswers`**,
+    and an unparsable stored set refuses the rerun. A legacy exit-3 run
+    (`status.json` questions, input present) is `hasChannelQuestions`, is
+    inspected live, and answering it re-runs it. `awaiting_channels` is in
+    `IDLE_STATES` (delete allowed; the retention sweep expires it to `failed`
+    with `automatedEssays.error.channelsExpired`), and the watchdog never
+    touches it. The dialog opens only from the upload mutation's `onSuccess`
+    (failure pattern 25), never from the polled list.
   - **Read once, geometry once.** `iter_positions` reads each file with ONE
     `asarray` and takes every channel from it (the old reader loaded the whole
     file once per role); `evaluate._position_geometry` builds the bands and

@@ -487,10 +487,24 @@ loopback, **with no authentication layer**.
 | ------ | ------------------ | ----------------------------------------------- |
 | GET    | `/health`          | `{ status, queued, gpu, gpuFreeMib }`           |
 | POST   | `/process`         | Accept a job; returns 202 with a queue position |
+| POST   | `/inspect`         | A folder's channel questions, headers only      |
 | GET    | `/status/{job_id}` | Job status                                      |
 
 A single worker thread drains an in-process queue, so exactly one essays job
-runs at a time and the queue does not survive a restart. Progress is handed to
+runs at a time and the queue does not survive a restart.
+
+`/inspect` takes `{inputDir, options?, answers?}` and answers what the folder
+still needs answered after `answers`: its channels with their roles, the open
+questions (`Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well
+recorded more than once, `Q6` a well lacking a channel) with the run's own
+default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
+never on the job queue, loads no model and touches no GPU, and caches the
+parsed headers next to the job's input (`--headers-cache`) between rounds.
+422 for an input that is not there or an answer to a question the folder does
+not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11
+min). `/process` takes the same `answers`, optional so an older backend's
+requests still pass, and echoes how many it was handed (`answers`), which
+the backend checks. Progress is handed to
 the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).

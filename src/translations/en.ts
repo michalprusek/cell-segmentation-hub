@@ -2464,7 +2464,7 @@ export default {
       mainChannelNote:
         'With several fluorescence channels, you choose the one in results.csv.',
       mainChannelNoteText:
-        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A channel without a solution channel of its own wavelength gets an empty solution column rather than the value of another wavelength, and the card says that too.',
+        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A channel without a solution channel of its own wavelength is never given another one by itself: the page asks which solution channel belongs to it, none suggested, and with none its solution column stays empty, which the card says too.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
         'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job. A job waiting for answers about its channels keeps its files for the same 30 days, counted from the upload or the last answer; left unanswered, it expires and the folder has to be uploaded again.',

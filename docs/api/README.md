@@ -567,18 +567,62 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 | GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                     |
 | POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                       |
 | GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                          |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                                        |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs with the stored channel answers, replacing the result                        |
+| GET    | `/api/essays/jobs/:jobId/channels`       | The folder's channels and the channel questions the job waits on                                        |
+| POST   | `/api/essays/jobs/:jobId/channels`       | Answer them: the next round, or the run starts                                                          |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished or waiting job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
 
 - **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
   and `src/types/essays.ts`) is answered `400`
   `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
   The page checks the count before it sends anything.
+- **The upload answers** `{success: true, jobId, status, message}`. `status`
+  is `queued`, `awaiting_channels` (the folder raises channel questions; the
+  job is not queued until they are answered) or `failed` (the worker's reading
+  of the folder found it unmeasurable, the reason in the job's `error`).
+  Before queueing, the backend asks the essays worker's `POST /inspect`
+  (headers only, an 11-minute ceiling). A worker without `/inspect` (404),
+  one that does not answer, or an answer of the wrong shape leaves the upload
+  queued as before the questions, and the backend logs it. An upload with an
+  explicit channel option (`irmName`, `tirfName`, `solutionName`) is not
+  inspected.
+- **`GET …/channels`** answers `{success: true, inspection}`:
+  `ChannelInspection` (`backend/src/types/essays.ts`) holds `files`,
+  `unreadable`, `channels` (`{key, name, config, wavelength, role, reason, by,
+  solution}`, `role` null while asked), `main`, `questions`
+  (`{q, target, params, options, suggestion, suggestedBy}`, `q` one of
+  `Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well recorded
+  more than once, `Q6` a well lacking a channel), `ready` and `error`. A
+  waiting job's questions are the stored round; a `failed` run that stopped
+  for questions before the page asked (its `status.json` records them) is
+  inspected live, with the answers it already has. Owner only; 404 for
+  another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 400 when
+  its input is no longer stored, 503 when the worker cannot read the folder
+  (nothing is stored then), 500 when the stored answers cannot be parsed.
+- **`POST …/channels`** takes `{answers: [{q, target, value}]}`: exactly one
+  answer per open question, each `value` one of its `options` (at most 5000
+  answers, text values at most 200 characters). Anything else is answered
+  400 `{code: "ESSAYS_ANSWERS_INVALID", details: {problems: [...]}}`, one line
+  per problem, and nothing is stored. The backend adds them to the job's
+  earlier answers and asks the worker again: another round is answered
+  `{success: true, status: "awaiting_channels", inspection}`, with the
+  accumulated answers stored; no question left queues the run with all of
+  them, `{success: true, status: "queued"}`. A worker that refuses the
+  answers is a 400 `ESSAYS_ANSWERS_INVALID` with its reason; a job that
+  changed in the meantime is 409 `ESSAYS_STATE_CONFLICT`; the refusals of
+  `GET` apply too.
 - **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
-  field by field by `toJobDto`. Its 16 keys: `id`, `name`, `status`,
+  field by field by `toJobDto`. Its 17 keys: `id`, `name`, `status`,
   `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
   `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
-  `readouts`. `userId`, `inputKey` and `outputKey` are never sent.
+  `readouts`, `hasChannelQuestions`. `userId`, `inputKey`, `outputKey`,
+  `channelAnswers` and `channelQuestions` are never sent. `status` is
+  `queued`, `running`, `completed`, `failed` or `awaiting_channels`.
+- `hasChannelQuestions` is `true` for a job that waits for channel answers,
+  and for a `failed` run that stopped for channel questions while its input
+  is still stored (the page then offers **Answer** in place of **Run
+  again**). A waiting job has no notices, `canRerun: false`, and can be
+  deleted.
 - `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
   from the worker's `status.json`, followed by an `unmeasured` notice
   (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
@@ -612,7 +656,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text. A run refused for a channel without a role is
-  `failed` with `error: null`: nothing failed, and its notices say why.
+  `failed` with `error: null`: nothing failed, and its notices say why. A job
+  nobody answered within the input retention is `failed` with
+  `automatedEssays.error.channelsExpired`.
 
 See [Automated Essays](../guides/automated-essays.md).
 
