@@ -2368,7 +2368,7 @@ export default {
         sperm:
           'Sperm Metrics — délka hlavičky, krčku, bičíku a celková, jeden řádek na buňku. Každý snímek se přepočítá vlastní velikostí pixelu (sloupec Pixel Size): z JPEGu nebo TIFFu Olympus cellSens se přečte při nahrání a hodnota zadaná při exportu platí pro snímky bez ní',
         microtubules:
-          'Microtubule Metrics + Channel Totals — délka a intenzita po kanálech, jeden řádek na snímek, vlákno a kanál',
+          'Microtubule Metrics + Channel Totals — délka, intenzita po kanálech a u videí rychlost růstu od předchozího snímku téže mikrotubuly (px/snímek a µm/min), jeden řádek na snímek, vlákno a kanál',
         microcapsule:
           'Microcapsule Metrics + Summary — jeden řádek na celou kapsli; kapsle useknuté okrajem se vynechávají',
         neurite:

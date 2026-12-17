@@ -43,6 +43,14 @@ import {
   estimateMlRequestTimeoutMs,
   megapixelsFromFrames,
 } from './mlRequestBudget';
+import {
+  blankGrowth,
+  computeMTGrowth,
+  copiedFrameIndices,
+  MT_GROWTH_COLUMNS,
+  type MTGrowthFields,
+  type MTGrowthObservation,
+} from './mtGrowthRate';
 
 // ----------------------------------------------------------------------------
 //  Types (mirror the Python Pydantic models — keep in sync if either changes)
@@ -61,8 +69,13 @@ export interface MTMetricsOptions {
 /**
  * One emitted row. Long format keyed by (frame, polyline, channel) so
  * downstream pandas/Excel users can pivot freely.
+ *
+ * The growth columns ({@link MTGrowthFields}, see `mtGrowthRate.ts`) compare
+ * this microtubule with its previous observation in the same video. They are
+ * a property of the polyline, not the channel, so every channel row of one
+ * polyline carries the same values — like `lengthPx`.
  */
-export interface MTMetricsRow {
+export interface MTMetricsRow extends MTGrowthFields {
   frameIndex: number;
   /** Human-readable image (frame) name — the frame's `Image.name`, not its DB
    *  UUID. Combined with `frameIndex` it identifies the source frame. */
@@ -184,7 +197,7 @@ export const WIDE_SHARED_HEADERS = [
  * depend on it. This is an additional `metrics_wide.*` view for people who want
  * to compare channels on one line (e.g. IRM vs TIRF for the same MT).
  */
-export interface MTMetricsWideRow {
+export interface MTMetricsWideRow extends MTGrowthFields {
   frameIndex: number;
   imageName: string;
   label: string;
@@ -679,6 +692,9 @@ export async function computeMTMetrics(
       originalPath: true,
       mimeType: true,
       channels: true,
+      // For the growth rate in µm/min. Null when the upload carried no
+      // timing; the px/frame rate is exported regardless.
+      frameIntervalMs: true,
     },
   });
   const containerMap = new Map(containers.map(c => [c.id, c]));
@@ -800,6 +816,9 @@ export async function computeMTMetrics(
     // keyed by the same sent instance_id so the row join below can resolve the
     // class name from the palette.
     const mtTypeBySentId = new Map<string, Map<string, string>>();
+    // `${frame id}\0${sent instance_id}` -> centerline, for the growth rate's
+    // copied-geometry check. The ML response carries no points.
+    const pointsBySentKey = new Map<string, Array<{ x: number; y: number }>>();
     for (const fr of frames) {
       const parsed = safeParsePolygons(fr.segmentation?.polygons);
       const labelByInstanceId = buildInstanceLabelMap(
@@ -822,6 +841,9 @@ export async function computeMTMetrics(
           const mtTypeId = (p as { mtType?: string }).mtType;
           if (mtTypeId) {
             sentIdToMtType.set(sentId, mtTypeId);
+          }
+          if (p.points) {
+            pointsBySentKey.set(`${fr.id}\u0000${sentId}`, p.points);
           }
           return {
             image_id: fr.id,
@@ -955,6 +977,10 @@ export async function computeMTMetrics(
 
     const scale = options.pixelToMicrometerScale;
     const videoRows: MTMetricsRow[] = [];
+    // Parallel to videoRows until the growth fields are stamped (before the
+    // sort below): the polyline each row belongs to.
+    const rowKeys: string[] = [];
+    const observations: MTGrowthObservation[] = [];
     for (const row of mlResponse.rows) {
       // Every polyline we sent has an entry (badge or ''); `undefined` means
       // ML returned an (image_id, instance_id) we never sent — a contract
@@ -990,8 +1016,28 @@ export async function computeMTMetrics(
         medianBackground: row.median_background,
         meanBackground: row.mean_background,
         signalMinusBackground: row.signal_minus_background,
+        ...blankGrowth(),
+      });
+      const key = `${row.image_id}\u0000${row.instance_id}`;
+      rowKeys.push(key);
+      observations.push({
+        key,
+        frameIndex: row.frame_index,
+        trackId: row.track_id,
+        lengthPx: row.length_px,
+        points: pointsBySentKey.get(key) ?? null,
       });
     }
+    // Growth against the previous observation of the same trackId. Per video,
+    // here, because the rows carry no video id once they leave this loop.
+    const growth = computeMTGrowth(observations, {
+      frameIntervalMs: container.frameIntervalMs,
+      pixelToMicrometerScale: scale,
+      copiedFrames: copiedFrameIndices(container.channels, frames),
+    });
+    videoRows.forEach((r, i) => {
+      Object.assign(r, growth.get(rowKeys[i]) ?? blankGrowth());
+    });
     // Order this video's rows by frame (stable sort preserves the ML row order
     // within a frame — polyline then channel) so the sheet reads frame 0, 1, 2…
     // instead of the ML response's grouping. Videos stay grouped (each block is
@@ -1067,21 +1113,49 @@ function polylineLengthPx(points: Array<{ x: number; y: number }>): number {
 }
 
 /**
+ * What the growth columns need to know about a video container: its frame
+ * interval and its `channels` JSON (which segmentation frames are copies).
+ * Keyed by container id. `computeMTMetrics` reads these from its own
+ * container query; the geometry-only fallback has no query of its own, so the
+ * caller passes them in.
+ */
+export interface MTVideoTiming {
+  frameIntervalMs: number | null;
+  channels: unknown;
+}
+
+/**
  * Geometry-only metrics (microtubule length) computed Node-side straight from
  * the stored polylines — no channel raster, no ML call. Used when an MT
  * project is exported WITHOUT a selected channel: length is the fundamental
  * MT measurement and must not be silently dropped just because no intensity
  * channel was chosen. The intensity/area columns (which need the raw raster)
  * are left null so the row schema matches the full intensity export.
+ *
+ * The growth columns are computed exactly as on the intensity path. A video
+ * missing from `videos` still gets its px/frame rate and the geometric copy
+ * check; only µm/min and the metadata copy check need the container.
  */
 export function computeMTGeometry(
   frameImages: FrameImageInput[],
   pixelToMicrometerScale: number | null,
   /** id → class NAME from the project's mtTypeLabels palette. Untyped / unknown
    *  ids resolve to '' (the default empty map). */
-  mtTypeNameById: Map<string, string> = new Map()
+  mtTypeNameById: Map<string, string> = new Map(),
+  /** Container id → frame interval + channels JSON, for the growth columns. */
+  videos: ReadonlyMap<string, MTVideoTiming> = new Map()
 ): MTMetricsRow[] {
   const rows: MTMetricsRow[] = [];
+  // Per video: the rows emitted for it and the observation behind each row,
+  // so the growth fields can be stamped once the whole video has been read.
+  const perVideo = new Map<
+    string,
+    {
+      rows: MTMetricsRow[];
+      observations: MTGrowthObservation[];
+      frames: Array<{ id: string; frameIndex: number | null }>;
+    }
+  >();
   // Emit rows grouped by video, frame-ascending, so the sheet reads frame 0,
   // 1, 2… regardless of the order the frames were passed in.
   const ordered = [...frameImages].sort((a, b) => {
@@ -1103,10 +1177,16 @@ export function computeMTGeometry(
     const polylines = parsed
       .filter(p => (p.geometry ?? 'polygon') === 'polyline')
       .filter(p => Array.isArray(p.points) && p.points!.length >= 2);
-    for (const p of polylines) {
+    let video = perVideo.get(fr.parentVideoId);
+    if (!video) {
+      video = { rows: [], observations: [], frames: [] };
+      perVideo.set(fr.parentVideoId, video);
+    }
+    video.frames.push({ id: fr.id, frameIndex: fr.frameIndex });
+    for (const [index, p] of polylines.entries()) {
       const lengthPx = polylineLengthPx(p.points!);
       const mtTypeId = (p as { mtType?: string }).mtType;
-      rows.push({
+      const row: MTMetricsRow = {
         frameIndex: fr.frameIndex,
         imageName: fr.name ?? '',
         label: p.instanceId ? (labelMap.get(p.instanceId) ?? '') : '',
@@ -1132,8 +1212,34 @@ export function computeMTGeometry(
         medianBackground: null,
         meanBackground: null,
         signalMinusBackground: null,
+        ...blankGrowth(),
+      };
+      rows.push(row);
+      video.rows.push(row);
+      // Positional key: one entry per polyline, so two polylines whose
+      // synthesized `instanceId` fallback collides stay two observations.
+      video.observations.push({
+        key: `${fr.id}\u0000${index}`,
+        frameIndex: fr.frameIndex,
+        trackId: p.trackId,
+        lengthPx,
+        points: p.points,
       });
     }
+  }
+  for (const [videoId, video] of perVideo) {
+    const timing = videos.get(videoId);
+    const growth = computeMTGrowth(video.observations, {
+      frameIntervalMs: timing?.frameIntervalMs ?? null,
+      pixelToMicrometerScale,
+      copiedFrames: copiedFrameIndices(timing?.channels, video.frames),
+    });
+    video.rows.forEach((row, i) => {
+      Object.assign(
+        row,
+        growth.get(video.observations[i].key) ?? blankGrowth()
+      );
+    });
   }
   return rows;
 }
@@ -1218,6 +1324,13 @@ export function pivotMTMetricsWide(
         areaPx: row.areaPx,
         areaUm2: row.areaUm2,
         pixelCount: row.pixelCount,
+        // Per polyline, not per channel: every channel row carries the same
+        // values. `?? null` so rows built before these columns existed (or by
+        // hand) still serialise every key.
+        lengthChangePx: row.lengthChangePx ?? null,
+        framesSincePrevious: row.framesSincePrevious ?? null,
+        growthRatePxPerFrame: row.growthRatePxPerFrame ?? null,
+        growthRateUmPerMin: row.growthRateUmPerMin ?? null,
         // Null-prototype, kept as belt and braces. `isSafeChannelName` now
         // rejects `__proto__` (and every other `Object.prototype` member) at
         // the gate, so a stored name can no longer reach here — but this map
@@ -1302,7 +1415,8 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
 
 /**
  * Full wide header row: the shared identity/geometry columns once, then eight
- * columns per channel. Column count is `11 + 8 * channels` — Excel's
+ * columns per channel, then (see `wideHeaders`) the pair and growth columns.
+ * Column count is `11 + 8 * channels + pairs + 4` — Excel's
  * 16 384-column ceiling is only reached past ~2 045 distinct channel names, so
  * no cap is applied.
  */
@@ -1344,6 +1458,10 @@ function wideHeaders(
     headers.push(competitionColumn('competition', a, b));
     headers.push(competitionColumn('anticorrelation', a, b));
   }
+  // Growth columns at the very END, after the channel and pair blocks, for the
+  // same reason the pair columns sit after the channel blocks: nothing that a
+  // script already reads by position moves.
+  headers.push(...MT_GROWTH_COLUMNS);
   return headers;
 }
 
@@ -1369,6 +1487,9 @@ function wideRowValues(
     values.push(
       row.competition[competitionColumn('anticorrelation', a, b)] ?? null
     );
+  }
+  for (const column of MT_GROWTH_COLUMNS) {
+    values.push(row[column] ?? null);
   }
   return values;
 }
@@ -1427,6 +1548,9 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   // would silently pick this up where it expects `lengthPx`. Last in each
   // channel's block in the wide view too, for the same reason.
   'channelFrameSource',
+  // Growth against the previous observation of the same trackId
+  // (`mtGrowthRate.ts`). Appended after `channelFrameSource` by the same rule.
+  ...MT_GROWTH_COLUMNS,
 ] as const;
 
 function csvCell(v: unknown): string {
@@ -1531,7 +1655,8 @@ export function wideCellCount(wide: {
 }): number {
   const columns =
     WIDE_SHARED_HEADERS.length +
-    WIDE_CHANNEL_MEASURES.length * wide.channels.length;
+    WIDE_CHANNEL_MEASURES.length * wide.channels.length +
+    MT_GROWTH_COLUMNS.length;
   return (wide.rows.length + 1) * columns;
 }
 

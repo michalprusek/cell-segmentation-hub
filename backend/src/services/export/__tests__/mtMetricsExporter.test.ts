@@ -1282,3 +1282,245 @@ describe('computeMTMetrics — sparse channels', () => {
   });
 
 });
+
+// ---------------------------------------------------------------------------
+// Growth columns — wired through BOTH exporter paths (`mtGrowthRate.ts` holds
+// the arithmetic and its own unit tests; these check the plumbing: the per-video
+// grouping, the frame interval from the container, one value per polyline on
+// every channel row, and the copy check fed with the stored points).
+// ---------------------------------------------------------------------------
+
+describe('growth columns', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** A tracked polyline of `length` px; `bend` makes each frame a different
+   *  shape, so it is a re-detection and not a rigid copy of the last one. */
+  const tracked = (length: number, bend: number, extra = {}) =>
+    polylineJson(
+      [
+        { x: 10, y: 50 },
+        { x: 10 + length / 2, y: 50 + bend },
+        { x: 10 + length, y: 50 },
+      ],
+      { instanceId: `i_${length}_${bend}`, trackId: 'T1', ...extra }
+    );
+
+  // Frame 2 is not exported: the rate across it must use 2 frames, not 1.
+  const frames = [
+    makeFrame({ id: 'fr0', frameIndex: 0, segmentation: { polygons: tracked(30, 0.1) } }),
+    makeFrame({ id: 'fr1', frameIndex: 1, segmentation: { polygons: tracked(33, 0.2) } }),
+    makeFrame({ id: 'fr3', frameIndex: 3, segmentation: { polygons: tracked(39, 0.3) } }),
+  ];
+  const ML_LENGTH: Record<number, number> = { 0: 30.5, 1: 33.25, 3: 39.75 };
+
+  it('computeMTMetrics stamps the change against the previous observation on every channel row', async () => {
+    prismaMock.image.findMany.mockResolvedValueOnce([
+      {
+        id: 'video-1',
+        originalPath: 'projects/p1/video.nd2',
+        mimeType: null,
+        channels: [{ name: 'BF' }, { name: 'DAPI' }],
+        frameIntervalMs: 2000,
+      },
+    ]);
+    axiosPostMock.mockImplementationOnce(
+      async (
+        _url: string,
+        body: {
+          channel_names: string[];
+          frames: Array<{
+            frame_index: number;
+            polylines: Array<{ image_id: string; instance_id: string; track_id: string | null }>;
+          }>;
+        }
+      ) => ({
+        data: {
+          rows: body.frames.flatMap(f =>
+            f.polylines.flatMap(pl =>
+              body.channel_names.map(channel => ({
+                frame_index: f.frame_index,
+                image_id: pl.image_id,
+                instance_id: pl.instance_id,
+                track_id: pl.track_id,
+                channel,
+                source_frame_index: f.frame_index,
+                // The ML's own length, NOT the Node polyline length: the
+                // change must be the difference of the lengthPx cells.
+                length_px: ML_LENGTH[f.frame_index],
+                area_px: 10,
+                pixel_count: 10,
+                sum_intensity: 1,
+                mean_intensity: 1,
+                median_intensity: 1,
+                std_intensity: 0,
+                median_background: 0,
+                mean_background: 0,
+                signal_minus_background: 1,
+              }))
+            )
+          ),
+          frames_processed: body.frames.length,
+          frame_height: 512,
+          frame_width: 512,
+        },
+      })
+    );
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', {
+      ...BASE_OPTIONS,
+      channels: [],
+      pixelToMicrometerScale: 0.1,
+    });
+
+    expect(rows).toHaveLength(6); // 3 frames x 2 channels
+    const at = (f: number) => rows.filter(r => r.frameIndex === f);
+    for (const r of at(0)) {
+      expect(r.lengthChangePx).toBeNull();
+      expect(r.growthRatePxPerFrame).toBeNull();
+    }
+    for (const r of at(1)) {
+      expect(r.lengthChangePx).toBeCloseTo(33.25 - 30.5, 9);
+      expect(r.framesSincePrevious).toBe(1);
+      expect(r.growthRatePxPerFrame).toBeCloseTo(2.75, 9);
+      // 2.75 px * 0.1 µm/px over 2 s -> 8.25 µm/min
+      expect(r.growthRateUmPerMin).toBeCloseTo(8.25, 9);
+    }
+    for (const r of at(3)) {
+      expect(r.lengthChangePx).toBeCloseTo(r.lengthPx - at(1)[0].lengthPx, 9);
+      expect(r.framesSincePrevious).toBe(2);
+      expect(r.growthRatePxPerFrame).toBeCloseTo(6.5 / 2, 9);
+      expect(r.growthRateUmPerMin).toBeCloseTo((6.5 * 0.1) / (4000 / 60_000), 9);
+    }
+  });
+
+  it('computeMTMetrics leaves µm/min blank when the video has no frame interval', async () => {
+    prismaMock.image.findMany.mockResolvedValueOnce([
+      {
+        id: 'video-1',
+        originalPath: 'projects/p1/video.nd2',
+        mimeType: null,
+        channels: [{ name: 'DAPI' }],
+        frameIntervalMs: null,
+      },
+    ]);
+    axiosPostMock.mockImplementationOnce(
+      async (
+        _url: string,
+        body: {
+          frames: Array<{
+            frame_index: number;
+            polylines: Array<{ image_id: string; instance_id: string; track_id: string | null }>;
+          }>;
+        }
+      ) => ({
+        data: {
+          rows: body.frames.flatMap(f =>
+            f.polylines.map(pl => ({
+              frame_index: f.frame_index,
+              image_id: pl.image_id,
+              instance_id: pl.instance_id,
+              track_id: pl.track_id,
+              channel: 'DAPI',
+              source_frame_index: f.frame_index,
+              length_px: ML_LENGTH[f.frame_index],
+              area_px: 10,
+              pixel_count: 10,
+              sum_intensity: 1,
+              mean_intensity: 1,
+              median_intensity: 1,
+              std_intensity: 0,
+              median_background: 0,
+              mean_background: 0,
+              signal_minus_background: 1,
+            }))
+          ),
+          frames_processed: body.frames.length,
+          frame_height: 512,
+          frame_width: 512,
+        },
+      })
+    );
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', {
+      ...BASE_OPTIONS,
+      channels: ['DAPI'],
+    });
+    const f1 = rows.find(r => r.frameIndex === 1)!;
+    expect(f1.growthRatePxPerFrame).toBeCloseTo(2.75, 9);
+    expect(f1.growthRateUmPerMin).toBeNull();
+  });
+
+  it('computeMTGeometry computes the same columns from the stored polylines', () => {
+    const rows = computeMTGeometry(frames, 0.1, new Map(), new Map([
+      ['video-1', { frameIntervalMs: 1000, channels: [{ name: 'IRM' }] }],
+    ]));
+    expect(rows.map(r => r.frameIndex)).toEqual([0, 1, 3]);
+    expect(rows[0].growthRatePxPerFrame).toBeNull();
+    expect(rows[1].lengthChangePx).toBeCloseTo(rows[1].lengthPx - rows[0].lengthPx, 9);
+    expect(rows[1].framesSincePrevious).toBe(1);
+    expect(rows[2].framesSincePrevious).toBe(2);
+    expect(rows[2].growthRatePxPerFrame).toBeCloseTo(
+      (rows[2].lengthPx - rows[1].lengthPx) / 2,
+      9
+    );
+    expect(rows[2].growthRateUmPerMin).toBeCloseTo(
+      ((rows[2].lengthPx - rows[1].lengthPx) * 0.1) / (2000 / 60_000),
+      9
+    );
+  });
+
+  it('computeMTGeometry without the container still gives px/frame, not µm/min', () => {
+    const rows = computeMTGeometry(frames, 0.1);
+    expect(rows[1].growthRatePxPerFrame).not.toBeNull();
+    expect(rows[1].growthRateUmPerMin).toBeNull();
+  });
+
+  it('computeMTGeometry blanks a propagated copy and measures across it', () => {
+    const copied = tracked(33, 0.2, { instanceId: 'i_copy' });
+    const rows = computeMTGeometry(
+      [
+        makeFrame({ id: 'fr0', frameIndex: 0, segmentation: { polygons: tracked(30, 0.1) } }),
+        makeFrame({ id: 'fr1', frameIndex: 1, segmentation: { polygons: tracked(33, 0.2) } }),
+        // Frames 2 and 3: the editor's propagate — frame 1's vertices verbatim.
+        makeFrame({ id: 'fr2', frameIndex: 2, segmentation: { polygons: copied } }),
+        makeFrame({ id: 'fr3', frameIndex: 3, segmentation: { polygons: copied } }),
+        makeFrame({ id: 'fr4', frameIndex: 4, segmentation: { polygons: tracked(41, 0.5) } }),
+      ],
+      null
+    );
+    expect(rows[2].lengthChangePx).toBeNull();
+    expect(rows[3].lengthChangePx).toBeNull();
+    expect(rows[4].framesSincePrevious).toBe(3);
+    expect(rows[4].lengthChangePx).toBeCloseTo(rows[4].lengthPx - rows[1].lengthPx, 9);
+  });
+
+  it('computeMTGeometry blanks the gap frames of a sparse segmentation channel', () => {
+    const rows = computeMTGeometry(frames, null, new Map(), new Map([
+      [
+        'video-1',
+        {
+          frameIntervalMs: 1000,
+          channels: [
+            { name: 'IRM', isSegmentationSource: true, sparseSource: true, sparseFill: { '1': 0 } },
+          ],
+        },
+      ],
+    ]));
+    expect(rows[1].growthRatePxPerFrame).toBeNull(); // frame 1 reads frame 0
+    expect(rows[2].framesSincePrevious).toBe(3); // frame 3 against frame 0
+  });
+
+  it('keeps two videos apart even when their trackIds collide', () => {
+    const rows = computeMTGeometry(
+      [
+        makeFrame({ id: 'a0', parentVideoId: 'vidA', frameIndex: 0, segmentation: { polygons: tracked(30, 0.1) } }),
+        makeFrame({ id: 'b1', parentVideoId: 'vidB', frameIndex: 1, segmentation: { polygons: tracked(50, 0.2) } }),
+      ],
+      null
+    );
+    // Same trackId 'T1' in both, but each is the first observation in its video.
+    expect(rows.every(r => r.lengthChangePx === null)).toBe(true);
+  });
+});
