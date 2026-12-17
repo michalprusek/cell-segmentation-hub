@@ -37,7 +37,10 @@ unaffected.
 
 A channel whose role the rules cannot settle stops the run before anything is
 written (exit 3, one ``[question]`` line each); ``--irm-name``, ``--tirf-name``
-and ``--solution-name`` answer such questions.
+and ``--solution-name`` answer such questions, and so does ``--answers``, the
+answers a person gave on the Automated Essays page. ``--inspect`` reads the
+headers only and prints what the folder still needs answered (one
+``[inspect]`` line); the page asks those questions before the run starts.
 
 Quick start
 -----------
@@ -56,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
 import os
 import sys
 import time
@@ -258,6 +262,20 @@ def build_args() -> argparse.Namespace:
                          "channel, the one in results.csv.")
     ap.add_argument("--solution-name", default=None,
                     help="Comma-separated substrings naming the one solution channel.")
+    # The answers a person gave to the folder's questions (mt_pipeline/answers.py),
+    # as the worker's /inspect asked them. Each must answer a question one of the
+    # folder's rounds asks, else the run stops before anything is written.
+    ap.add_argument("--answers", default=None,
+                    help='Answers to the folder\'s questions: a JSON list of {"q", "target", '
+                         '"value"} objects, as --inspect asked them.')
+    ap.add_argument("--inspect", action="store_true",
+                    help="Read the headers only and print what the folder still needs answered, "
+                         "as one [inspect] JSON line. Nothing is measured or written and the "
+                         "model is never loaded.")
+    ap.add_argument("--headers-cache", type=Path, default=None,
+                    help="With --inspect: a JSON file of the headers already read, reused while "
+                         "the folder's files are unchanged, so the next round of questions "
+                         "opens no file.")
     # Output toggles / subsetting.
     ap.add_argument("--no-overlays", action="store_true", help="Skip overlay PNGs.")
     ap.add_argument("--no-json", action="store_true", help="Skip annotation JSON.")
@@ -384,6 +402,104 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
     return answers
 
 
+def _json_answers(text: str | None) -> list:
+    """``--answers`` as answers, given by the user unless an item says who.
+
+    A list of ``{"q", "target", "value"}`` objects (mt_pipeline/answers.py);
+    anything else is a _FlagError, so a malformed list stops the run instead of
+    measuring with defaults. Whether each answers a question the folder asks is
+    checked against the layout (``unasked_answers``), not here.
+    """
+    from mt_pipeline.layout import Answer
+
+    if text is None:
+        return []
+    try:
+        items = json.loads(text)
+    except ValueError as exc:
+        raise _FlagError(f"--answers is not JSON: {exc}") from None
+    if not isinstance(items, list):
+        raise _FlagError("--answers must be a JSON list of answers")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("value"), str):
+            raise _FlagError(f"--answers: {item!r} is not an answer with a string value")
+        try:
+            out.append(Answer.from_json({"by": "user", "target": None, **item}))
+        except (KeyError, ValueError) as exc:
+            raise _FlagError(f"--answers: {item!r} is not an answer: {exc}") from None
+    return out
+
+
+#: The version of the --headers-cache file.
+_HEADERS_CACHE_VERSION = 1
+
+
+def _files_key(nd2_files, root: Path) -> list:
+    """What the cached headers were read from: every file's path, size and mtime."""
+    out = []
+    for p in nd2_files:
+        st = Path(p).stat()
+        out.append([_layout_path(p, root), st.st_size, st.st_mtime_ns])
+    return out
+
+
+def _cached_headers(nd2_files, root: Path, cache: Path | None) -> list:
+    """Every header, from ``cache`` when it was written for exactly these files.
+
+    The questions come in rounds and each round inspects the folder again; a
+    folder of a thousand files is read once, not once per round. A cache that is
+    missing, unreadable, of another version or of other files is read afresh and
+    rewritten; one that cannot be written only costs the next round its time.
+    """
+    from mt_pipeline import read_headers
+    from mt_pipeline.layout import FileHeader
+
+    key = _files_key(nd2_files, root) if cache is not None else None
+    if cache is not None:
+        try:
+            d = json.loads(cache.read_text(encoding="utf-8"))
+            if d.get("version") == _HEADERS_CACHE_VERSION and d.get("files") == key:
+                return [FileHeader.from_json(h) for h in d["headers"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # read afresh below
+    headers = read_headers(nd2_files, root)
+    if cache is not None:
+        # A temp name of this process's own: two inspections of one folder may overlap.
+        tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(json.dumps({"version": _HEADERS_CACHE_VERSION, "files": key,
+                                       "headers": [h.to_json() for h in headers]}), encoding="utf-8")
+            os.replace(tmp, cache)
+        except OSError as exc:
+            print(f"[warn] cannot write the headers cache {cache}: {exc}", file=sys.stderr)
+    return headers
+
+
+def _inspect(args, nd2_files, root: Path) -> int:
+    """``--inspect``: the folder's open questions as one ``[inspect]`` line, exit 0.
+
+    Headers only: no pixel is read, nothing is written but the headers cache,
+    and the model is never loaded. A folder no answer can fix, or answers that
+    cannot be followed, are the result's ``error``, still exit 0; a malformed
+    flag or ``--answers`` is exit 2, as in a run.
+    """
+    from mt_pipeline import resolve
+    from mt_pipeline.layout import inspect_layout
+    from mt_pipeline.notices import json_line
+
+    layout = resolve(_cached_headers(nd2_files, root, args.headers_cache))
+    try:
+        flags = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
+                              solution_name=args.solution_name)
+        given = _json_answers(args.answers)
+    except _FlagError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
+    print(json_line("inspect", inspect_layout(layout, given, base=flags)), flush=True)
+    return 0
+
+
 def main() -> int:
     args = build_args()
 
@@ -397,7 +513,7 @@ def main() -> int:
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
-    from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions
+    from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, unasked_answers
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
@@ -409,11 +525,20 @@ def main() -> int:
     # the whole folder at once, so neither the file order nor the channel order
     # inside a file can decide it.
     root = args.data.parent if args.data.is_file() else args.data
+    if args.inspect:
+        return _inspect(args, nd2_files, root)
     layout = resolve(read_headers(nd2_files, root))
     try:
-        answers = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
-                                solution_name=args.solution_name)
-        plan = headless_plan(layout, on_question="default", answers=answers)
+        flags = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
+                              solution_name=args.solution_name)
+        given = _json_answers(args.answers)
+        # An answer to a question no round asks would change a role the rules
+        # settled, or decide nothing; either way not what the person chose.
+        unasked = unasked_answers(layout, given, flags)
+        if unasked:
+            raise PlanError("answers to questions this folder does not ask: "
+                            + ", ".join(f"{a.q} {a.target or ''}".strip() for a in unasked))
+        plan = headless_plan(layout, on_question="default", answers=[*flags, *given])
     except OpenQuestions as exc:
         # Nothing is written and the model is never loaded: a channel without a
         # role is a question for a person, and the files stay where they are.

@@ -1,9 +1,10 @@
 """The run plan: what every recorded channel is used for, decided before any pixel is read.
 
 A plan is built from the layout and the answers. Without a person at the screen
-(the CLI, and every run until the screen exists) the defaults are fixed and said:
-the main channel is the lowest wavelength, an unclear solution partner is none.
-A channel whose role is unclear is never defaulted: the run stops and asks.
+(the CLI, and a run started without the page's answers) the defaults are fixed
+and said: the main channel is the lowest wavelength, an unclear solution partner
+is none. A channel whose role is unclear is never defaulted: the run stops and
+asks. The page asks every question before the run (test_inspect.py).
 
 Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """

@@ -1,0 +1,342 @@
+"""Asking a person: what a folder needs answered before it can be measured.
+
+The Automated Essays page reads a folder's layout after the upload and, when the
+planner raises any question, asks it before the run starts (``inspect_layout``,
+``evaluate.py --inspect``). A run then takes the answers with ``--answers``.
+Nothing here changes how a role is inferred: the questions, their options and
+the defaults are the planner's own, so ``inspect_layout`` is checked against
+``apply_answers`` and ``headless_plan`` rather than against a copy of the rules.
+
+Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+
+import mt_pipeline  # noqa: E402
+from mt_pipeline import layout  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
+from layout_fakes import AD_NEW_FILE, FakeND2  # noqa: E402
+
+Answer = layout.Answer
+
+
+def _user(q, target, value):
+    return Answer(q, target, value, "user")
+
+
+def _asked(result):
+    return [(q["q"], q["target"]) for q in result["questions"]]
+
+
+#: Two measured channels and a solution channel each: the planner asks the main one.
+TWO_TIRF = fakes.classic(["D04"], split=True, tirf=("TIRF 488", "TIRF 640"), sol=("488 InSol", "640 InSol"))
+
+# --------------------------------------------------------------------------
+# The real headers (tests/fixtures/real_channels.json), as folders of their own
+# --------------------------------------------------------------------------
+
+REAL = {f["file"]: f for f in json.loads(
+    (Path(__file__).parent / "fixtures" / "real_channels.json").read_text())["files"]}
+
+
+def _real(file_id: str, well: str = "D04") -> "layout.FileHeader":
+    """One real header, as read_header would give it for a file of ``well``."""
+    f = REAL[file_id]
+    path = f"Well{well}_{file_id}.nd2"
+    return layout.FileHeader(
+        path, 1000, layout.well_id_of(path),
+        tuple(layout.ChannelHeader(path, c["index"], c["name"], c["config"], c["light"], c["excitationNm"],
+                                   c["bits"]) for c in f["channels"]),
+        f["positions"], f["frames"], f["height"], f["width"], None, None, "2026-11-10T14:46:00Z")
+
+
+def _real_with(*names) -> str:
+    """The first real file that records exactly these channel names."""
+    return next(k for k, f in REAL.items() if tuple(c["name"] for c in f["channels"]) == names)
+
+
+def test_a_folder_the_rules_settle_asks_nothing():
+    r = layout.inspect_layout(layout.resolve(fakes.classic(["D04", "E05"])))
+    assert (r["ready"], r["error"], r["questions"], r["main"]) == (True, None, [], "TIRF_488")
+    assert [(c["key"], c["role"], c["reason"], c["by"], c["solution"]) for c in r["channels"]] == [
+        ("488_InSol", "solution", "ok", "rule", None), ("IRM", "trace", "ok", "rule", None),
+        ("TIRF_488", "measure", "ok", "rule", "488_InSol")]
+
+
+def test_the_result_shape_is_fixed():
+    r = layout.inspect_layout(layout.resolve(TWO_TIRF))
+    assert set(r) == {"version", "signature", "files", "unreadable", "channels", "main", "questions",
+                      "answers", "ready", "error"}
+    assert set(r["channels"][0]) == {"key", "name", "config", "wavelength", "excitationNm", "light",
+                                     "fileKinds", "role", "reason", "by", "solution"}
+    assert set(r["questions"][0]) == {"q", "target", "params", "options", "blocking", "suggestion",
+                                      "suggestedBy"}
+    assert (r["version"], r["files"], r["unreadable"]) == (1, 3, 0)
+    # JSON as the worker reads it off stdout.
+    assert json.loads(json.dumps(r, ensure_ascii=True)) == r
+
+
+def test_two_measured_channels_ask_the_main_one_and_suggest_the_runs_default():
+    lay = layout.resolve(TWO_TIRF)
+    r = layout.inspect_layout(lay)
+    (q,) = r["questions"]
+    assert (q["q"], q["target"], q["options"]) == ("Q2", None, ["TIRF_488", "TIRF_640"])
+    # The suggestion is what a run without a person would pick: the lowest wavelength.
+    assert (q["suggestion"], q["suggestedBy"]) == ("TIRF_488", "lowestWavelength")
+    assert layout.headless_plan(lay, on_question="default").main == q["suggestion"]
+    assert r["ready"] is False and r["main"] is None
+
+    done = layout.inspect_layout(lay, [_user("Q2", None, "TIRF_640")])
+    assert (done["ready"], done["error"], done["questions"], done["main"]) == (True, None, [], "TIRF_640")
+    assert done["answers"] == [{"q": "Q2", "target": None, "value": "TIRF_640", "by": "user", "at": None}]
+
+
+def test_an_unclear_partner_suggests_none_as_a_run_would():
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "TIRF 640", "488 InSol", "InSol"])])
+    r = layout.inspect_layout(lay)
+    q3 = [q for q in r["questions"] if q["q"] == "Q3"]
+    assert q3 and all((q["suggestion"], q["suggestedBy"]) == ("none", "noSolution") for q in q3)
+    assert all(q["options"][-1] == "none" for q in q3)
+    # Exactly what headless_plan answers by itself.
+    plan = layout.headless_plan(lay, on_question="default")
+    assert {(a.q, a.target, a.value) for a in plan.answers if a.q == "Q3"} == {
+        ("Q3", q["target"], "none") for q in q3}
+
+
+def test_roles_come_first_and_alone_then_the_next_round():
+    """Q1 is asked alone; once the roles are answered the folder may ask more."""
+    lay = layout.resolve([AD_NEW_FILE])
+    r = layout.inspect_layout(lay)
+    assert _asked(r) == [("Q1", "New"), ("Q1", "TIRF_488_AD")]
+    # A role is never defaulted: nothing is suggested.
+    assert all(q["suggestion"] is None and q["suggestedBy"] is None for q in r["questions"])
+    assert [q["params"]["reason"] for q in r["questions"]] == ["unknown", "conflict_config"]
+    roles = {c["key"]: (c["role"], c["reason"]) for c in r["channels"]}
+    assert roles == {"IRM": ("trace", "ok"), "New": (None, "unknown"), "TIRF_488_AD": (None, "conflict_config")}
+
+    # Two measured channels after the answers: the main one is asked next.
+    two = layout.inspect_layout(lay, [_user("Q1", "New", "measure"), _user("Q1", "TIRF_488_AD", "measure")])
+    assert _asked(two) == [("Q2", None)] and two["error"] is None
+    assert {c["key"]: c["by"] for c in two["channels"]} == {"IRM": "rule", "New": "user", "TIRF_488_AD": "user"}
+
+    one = layout.inspect_layout(lay, [_user("Q1", "New", "measure"), _user("Q1", "TIRF_488_AD", "skip")])
+    assert (one["ready"], one["main"]) == (True, "New")
+
+
+def test_a_second_trace_reopens_the_one_named_irm():
+    lay = layout.resolve([AD_NEW_FILE])
+    r = layout.inspect_layout(lay, [_user("Q1", "TIRF_488_AD", "trace"), _user("Q1", "New", "measure")])
+    # The IRM channel kept its role by name until another channel was made the trace.
+    (q,) = r["questions"]
+    assert (q["q"], q["target"], q["params"]["reason"]) == ("Q1", "IRM", "two_trace")
+    done = layout.inspect_layout(lay, [_user("Q1", "TIRF_488_AD", "trace"), _user("Q1", "New", "measure"),
+                                       _user("Q1", "IRM", "skip")])
+    assert done["ready"] is True and done["error"] is None
+
+
+@pytest.mark.parametrize("names,expect", [
+    # The objective's name: no role at all.
+    (("R100 10X BR",), [("Q1", "R100_10X_BR", "unknown")]),
+    # Laser lines without a TIRF/IRM keyword.
+    (("488 nm", "640 nm"), [("Q1", "488_nm", "unknown"), ("Q1", "640_nm", "unknown")]),
+    # "New" beside "TIRF 488 AD" recorded on the IRM light path.
+    (("TIRF 488 AD", "New"), [("Q1", "New", "unknown"), ("Q1", "TIRF_488_AD", "conflict_config")]),
+])
+def test_real_headers_that_stop_a_run_today_are_asked(names, expect):
+    """Each of these folders ended a run with exit 3 and no way to answer."""
+    irm = _real(_real_with("IRM"), well="D04")
+    other = _real(_real_with(*names), well="D04")
+    r = layout.inspect_layout(layout.resolve([irm, other]))
+    got = [(q["q"], q["target"], q["params"]["reason"]) for q in r["questions"]]
+    assert got == expect and r["error"] is None and r["ready"] is False
+    with pytest.raises(layout.OpenQuestions):
+        layout.headless_plan(layout.resolve([irm, other]), on_question="default")
+
+
+def test_real_two_colour_headers_ask_the_main_channel():
+    """A real file with TIRF 488 and TIRF 640 beside an IRM: a run picks 488 without asking."""
+    lay = layout.resolve([_real(_real_with("IRM"), "D04"), _real(_real_with("TIRF 488", "TIRF 640"), "D04")])
+    r = layout.inspect_layout(lay)
+    assert [(q["q"], q["options"], q["suggestion"]) for q in r["questions"]] == [
+        ("Q2", ["TIRF_488", "TIRF_640"], "TIRF_488")]
+
+
+def test_wells_recorded_twice_or_missing_a_part_are_asked_without_a_suggestion():
+    twice = [fakes.fh(f"WellD05_{s}.nd2", ["IRM", "TIRF 488", "488 InSol"], acquired_at=f"2026-11-10T{t}:00Z")
+             for s, t in (("a", "15:31"), ("b", "14:46"))]
+    lacking = fakes.classic(["E05"], split=True)[:2]  # E05 without its solution file
+    lay = layout.resolve(twice + fakes.classic(["D04"], split=True) + lacking)
+    r = layout.inspect_layout(lay)
+    q = {(x["q"], x["target"]): x for x in r["questions"]}
+    assert set(q) == {("Q5", "D05"), ("Q6", "E05")}
+    assert q[("Q5", "D05")]["options"] == ["1", "2", "both"]
+    assert q[("Q6", "E05")]["options"] == ["measure", "skip"]
+    # A run leaves both wells unmeasured; neither has a default to suggest.
+    assert all(x["suggestion"] is None for x in r["questions"])
+    done = layout.inspect_layout(lay, [_user("Q5", "D05", "2"), _user("Q6", "E05", "measure")])
+    assert done["ready"] is True
+    plan = layout.apply_answers(lay, [_user("Q5", "D05", "2"), _user("Q6", "E05", "measure")])
+    assert (plan.duplicates, plan.missing) == ({"D05": "2"}, {"E05": "measure"})
+
+
+@pytest.mark.parametrize("answers,needle", [
+    # A role the rules settled is not a question: answering it would change it.
+    ([_user("Q2", None, "TIRF_640"), _user("Q1", "TIRF_640", "skip")], "does not ask: Q1 TIRF_640"),
+    ([_user("Q6", "D04", "skip"), _user("Q2", None, "TIRF_488")], "does not ask: Q6 D04"),
+    ([_user("Q2", None, "IRM")], "'IRM' is not one of TIRF_488, TIRF_640"),
+    ([_user("Q2", None, "TIRF_488"), _user("Q2", None, "TIRF_640")], "two answers to Q2"),
+])
+def test_answers_that_do_not_fit_are_an_error_and_ask_nothing(answers, needle):
+    r = layout.inspect_layout(layout.resolve(TWO_TIRF), answers)
+    assert needle in r["error"] and r["questions"] == [] and r["ready"] is False
+
+
+def test_answers_no_answer_can_fix_are_an_error():
+    r = layout.inspect_layout(layout.resolve([AD_NEW_FILE]), [
+        _user("Q1", "New", "skip"), _user("Q1", "TIRF_488_AD", "skip"), _user("Q1", "IRM", "measure")])
+    assert "exactly one channel must trace" in r["error"] or "no channel" in r["error"]
+    assert r["ready"] is False and r["questions"] == []
+
+
+def test_a_folder_of_unreadable_files_is_an_error():
+    r = layout.inspect_layout(layout.resolve([fakes.fh("WellD04.nd2", [], error="OSError: bad")]))
+    assert "no file could be read" in r["error"] and (r["files"], r["unreadable"]) == (1, 1)
+
+
+def test_unasked_answers_names_only_answers_no_round_asks():
+    lay = layout.resolve(TWO_TIRF)
+    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640")]) == []
+    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640"), _user("Q3", "TIRF_488", "none")]) == [
+        _user("Q3", "TIRF_488", "none")]
+    # The flags count as given, asked or not.
+    flags = [_user("Q1", "TIRF_640", "measure")]
+    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640")], flags) == []
+
+
+# --------------------------------------------------------------------------
+# evaluate.py: --inspect asks, --answers answers
+# --------------------------------------------------------------------------
+
+def _run_main(tmp_path, monkeypatch, *args):
+    import evaluate
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--data", str(tmp_path / "data"), "--out", str(tmp_path / "out"),
+                                      "--weights", str(tmp_path / "fake.pt"), "--device", "cpu", *args])
+    return evaluate.main()
+
+
+def _inspected(out: str) -> dict:
+    (line,) = [x for x in out.splitlines() if x.startswith("[inspect] ")]
+    return json.loads(line[len("[inspect] "):])
+
+
+def _plan_seen(monkeypatch):
+    seen: list = []
+
+    def _iter(source, plan):
+        seen.append(plan)
+        return iter(())
+
+    monkeypatch.setattr(mt_pipeline, "iter_positions", _iter)
+    return seen
+
+
+def test_inspect_prints_the_questions_and_loads_no_model(tmp_path, monkeypatch, capsys):
+    fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    loads = fakes.patch_model(monkeypatch)
+    assert _run_main(tmp_path, monkeypatch, "--inspect") == 0 and loads == []
+    assert not (tmp_path / "out").exists()
+    out = capsys.readouterr().out
+    r = _inspected(out)
+    assert _asked(r) == [("Q1", "New"), ("Q1", "TIRF_488_AD")]
+    # No question line and no notice: the run's exit-3 output is not the inspection's.
+    assert not any(x.startswith(("[question]", "[notice]")) for x in out.splitlines())
+    assert r == layout.inspect_layout(layout.resolve([AD_NEW_FILE]))
+
+
+def test_inspect_takes_the_answers_of_earlier_rounds(tmp_path, monkeypatch, capsys):
+    fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    answers = json.dumps([{"q": "Q1", "target": "New", "value": "measure"},
+                          {"q": "Q1", "target": "TIRF_488_AD", "value": "measure"}])
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--answers", answers) == 0
+    assert _asked(_inspected(capsys.readouterr().out)) == [("Q2", None)]
+
+
+def test_a_run_with_answers_measures_what_the_person_chose(tmp_path, monkeypatch):
+    """The folder that stopped every run with exit 3 runs once its roles are answered."""
+    loads = fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, [AD_NEW_FILE])
+    answers = [{"q": "Q1", "target": "New", "value": "measure"},
+               {"q": "Q1", "target": "TIRF_488_AD", "value": "skip"}]
+    assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps(answers)) == 0
+    assert [x for x in loads if x[0] == "load"]
+    plan = seen.pop()
+    assert {c.key: (c.role, c.by) for c in plan.channels} == {
+        "IRM": ("trace", "rule"), "New": ("measure", "user"), "TIRF_488_AD": ("skip", "user")}
+    assert [(a.q, a.target, a.value, a.by) for a in plan.answers] == [
+        ("Q1", "New", "measure", "user"), ("Q1", "TIRF_488_AD", "skip", "user")]
+    settings = json.loads((tmp_path / "out" / "run_settings.json").read_text())
+    assert [(a["q"], a["target"], a["by"]) for a in settings["plan"]["answers"]] == [
+        ("Q1", "New", "user"), ("Q1", "TIRF_488_AD", "user")]
+
+
+def test_an_answered_main_channel_is_the_one_in_results_csv(tmp_path, monkeypatch, capsys):
+    fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, TWO_TIRF)
+    assert _run_main(tmp_path, monkeypatch, "--answers",
+                     json.dumps([{"q": "Q2", "target": None, "value": "TIRF_640"}])) == 0
+    assert seen.pop().main == "TIRF_640"
+    out = capsys.readouterr().out
+    # The card says the person chose it, not the lowest-wavelength rule.
+    assert '{"code":"mainChannel","level":"info","params":{"channel":"TIRF 640","rule":"answer"}}' in out
+    readouts = json.loads(next(x for x in out.splitlines() if x.startswith("[readouts] "))[len("[readouts] "):])
+    assert readouts["readouts"][0] == {"key": "TIRF_640", "channel": "TIRF 640", "main": True}
+
+
+@pytest.mark.parametrize("answers,needle", [
+    ('[{"q": "Q1", "target": "TIRF_640", "value": "skip"}]', "does not ask: Q1 TIRF_640"),
+    ('{"q": "Q2"}', "must be a JSON list"),
+    ("not json", "not JSON"),
+    ('[{"q": "Q9", "target": null, "value": "x"}]', "unknown question"),
+    ('[{"q": "Q2", "target": null, "value": 3}]', "string value"),
+])
+def test_answers_a_run_cannot_follow_stop_it_before_anything_is_written(tmp_path, monkeypatch, capsys,
+                                                                         answers, needle):
+    loads = fakes.patch_model(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, TWO_TIRF)
+    assert _run_main(tmp_path, monkeypatch, "--answers", answers) == 2 and loads == []
+    assert needle in capsys.readouterr().err
+    assert not (tmp_path / "out").exists() or list((tmp_path / "out").iterdir()) == []
+
+
+def test_the_headers_cache_spares_the_next_round_every_file(tmp_path, monkeypatch, capsys):
+    folder = fakes.install_folder(monkeypatch, root=tmp_path / "data")
+    for f in (folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
+              folder.add("WellD04_ChannelTIRF_Seq0001.nd2", FakeND2(["TIRF 488", "TIRF 640"], base=2000))):
+        assert f.parent == tmp_path / "data"
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda data: sorted(folder.root / n for n in folder.files))
+    cache = tmp_path / "layout_headers.json"
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    first = _inspected(capsys.readouterr().out)
+    assert len(folder.opened) == 2 and json.loads(cache.read_text())["version"] == 1
+
+    folder.opened.clear()
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache),
+                     "--answers", '[{"q": "Q2", "target": null, "value": "TIRF_640"}]') == 0
+    assert folder.opened == [] and _inspected(capsys.readouterr().out)["ready"] is True
+    assert _asked(first) == [("Q2", None)]
+
+    # Another file in the folder: the cache is not the folder's any more and is read afresh.
+    folder.add("WellE05_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000))
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    assert len(folder.opened) == 3

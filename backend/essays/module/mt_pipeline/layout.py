@@ -992,11 +992,151 @@ def headless_plan(layout: Layout, *, on_question: Literal["default", "stop"],
         except OpenQuestions as exc:
             if any(q.q not in ("Q2", "Q3") for q in exc.questions):
                 raise
-            for q in exc.questions:
-                if q.q == "Q2":
-                    measure = [by_key[k] for k in q.params["candidates"]]
-                    main = sorted(measure, key=lambda c: (c.wavelength is None, c.wavelength or 0, c.key))[0]
-                    given.append(Answer("Q2", None, main.key, "default"))
-                else:
-                    given.append(Answer("Q3", q.target, "none", "default"))
+            given += [_default_answer(q, by_key) for q in exc.questions]
     return _build_plan(layout, given, {}, allow_open)
+
+
+def _default_answer(q: Question, by_key: "Mapping[str, LayoutChannel]") -> "Answer | None":
+    """The answer ``headless_plan`` gives ``q`` by itself, or None for a question
+    only a person may answer.
+
+    The main channel (Q2) is the measured channel with the lowest wavelength, and
+    a measured channel whose solution partner is unclear (Q3) gets none. A role
+    (Q1) is never defaulted, nor is a well recorded twice or missing a part (Q5,
+    Q6). The one copy of these defaults: the screen offers the same ones as a
+    suggestion (``inspect_layout``).
+    """
+    if q.q == "Q2":
+        measure = [by_key[k] for k in q.params["candidates"]]
+        main = sorted(measure, key=lambda c: (c.wavelength is None, c.wavelength or 0, c.key))[0]
+        return Answer("Q2", None, main.key, "default")
+    if q.q == "Q3":
+        return Answer("Q3", q.target, "none", "default")
+    return None
+
+
+# --------------------------------------------------------------------------
+# Asking a person: the questions of a folder, round by round
+# --------------------------------------------------------------------------
+
+#: The version of ``inspect_layout``'s result.
+INSPECT_VERSION = 1
+#: Why a question's suggestion is what it is, as the card words it.
+_SUGGESTED_BY = {"Q2": "lowestWavelength", "Q3": "noSolution"}
+
+
+def _where(a: Answer) -> str:
+    return f"{a.q} {a.target or ''}".strip()
+
+
+def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]" = (),
+            ) -> "tuple[tuple[Question, ...], list[Answer], list[Answer], str | None]":
+    """``answers`` given in the rounds that asked them.
+
+    The planner asks in rounds: Q1 alone first, because until every role is
+    known the other questions may still change, and a role answer can open
+    another Q1 (a second trace beside one named IRM). Each round's answers are
+    taken in, then the next round is asked, until no answer is left that the
+    current round asks. ``base`` answers (the name flags) count from the start,
+    asked or not.
+
+    Returns (the questions still open, the answers taken in, the answers no
+    round asked, an error). The error is the planner's: a folder no answer can
+    fix (``LayoutError``), or an answer it cannot follow (``PlanError``: two
+    answers to one question, a value that is not one of the question's
+    options); the answers not taken in then say nothing. Answers no round asks
+    matter on their own: ``_decide`` would apply a role answer to a channel the
+    rules had settled, and ignore any other answer to a question nobody asked,
+    so an answer to the wrong question would quietly change or decide nothing.
+    """
+    pending = list(answers)
+    taken: "list[Answer]" = []
+    questions: "tuple[Question, ...]" = ()
+    while True:
+        try:
+            apply_answers(layout, [*base, *taken])
+            questions = ()
+        except OpenQuestions as exc:
+            questions = exc.questions
+        except (LayoutError, PlanError) as exc:
+            return (), taken, pending, str(exc)
+        asked = {(q.q, q.target): q for q in questions}
+        q5 = [q for q in questions if q.q == "Q5"]
+        now, later = [], []
+        for a in pending:
+            q = asked.get((a.q, a.target))
+            if q is None and not (a.q == "Q5" and a.target == "*" and q5):
+                later.append(a)
+            elif q is not None and a.value not in q.options:
+                return questions, taken, pending, (f"{_where(a)}: {a.value!r} is not one of "
+                                                   f"{', '.join(q.options)}")
+            else:
+                now.append(a)
+        if not now:
+            break
+        taken += now
+        pending = later
+    return questions, taken, pending, None
+
+
+def unasked_answers(layout: Layout, answers: "Sequence[Answer]",
+                    base: "Sequence[Answer]" = ()) -> "list[Answer]":
+    """The answers among ``answers`` that no round of this folder asks (``_replay``).
+
+    None when the planner itself refuses the answers or the folder: the plan
+    built from them raises that error, which says more.
+    """
+    _questions, _taken, pending, error = _replay(layout, answers, base)
+    return [] if error else pending
+
+
+def inspect_layout(layout: Layout, answers: "Sequence[Answer]" = (),
+                   base: "Sequence[Answer]" = ()) -> dict:
+    """What a person must still answer before this folder can be measured.
+
+    The planner in "ask" mode: nothing is defaulted and nothing is left open, so
+    every question ``apply_answers`` raises is returned. Only the current round
+    (``_replay``): ``answers`` are those given to the earlier rounds, ``base``
+    the name flags. Each question carries the answer ``headless_plan`` would
+    give it by itself as ``suggestion`` (None where it gives none: Q1, Q5, Q6)
+    and ``suggestedBy`` says why. The rules decide nothing differently here: the
+    roles, partners and questions are those of the run.
+
+    JSON-shaped, camelCase. ``ready``: nothing is left to ask, and a run given
+    ``answers`` measures what ``channels`` says. ``error``: a folder no answer
+    can fix, or answers that cannot be followed; then ``questions`` is empty.
+    ``channels`` describe every channel after the answers taken in: its role
+    (None while its Q1 is open), why (``reason``, a Q1 reason or "ok"), who
+    decided (``by``) and, for a measured channel, its solution partner.
+    """
+    questions, taken, pending, error = _replay(layout, answers, base)
+    if error is None and pending:
+        error = "answers to questions this folder does not ask: " + ", ".join(_where(a) for a in pending)
+    base_channels, keys = _rule_channels(layout.files)
+    try:
+        given = _index_answers([*base, *taken])
+    except PlanError:
+        given = {}
+    d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys))
+    by_key = {c.key: c for c in layout.channels}
+    asked = []
+    for q in (() if error else questions):
+        default = _default_answer(q, by_key)
+        asked.append({**q.to_json(), "suggestion": default.value if default else None,
+                      "suggestedBy": _SUGGESTED_BY.get(q.q) if default else None})
+    return {
+        "version": INSPECT_VERSION,
+        "signature": layout.signature,
+        "files": len(layout.files),
+        "unreadable": sum(1 for h in layout.files if h.error is not None),
+        "channels": [{"key": c.key, "name": c.name, "config": c.config, "wavelength": c.wavelength,
+                      "excitationNm": c.excitation_nm, "light": c.light, "fileKinds": list(c.file_kinds),
+                      "role": d.roles[c.key], "reason": d.reasons[c.key], "by": d.by[c.key],
+                      "solution": d.partners.get(c.key) if d.roles[c.key] == "measure" else None}
+                     for c in base_channels],
+        "main": d.main,
+        "questions": asked,
+        "answers": [a.to_json() for a in taken],
+        "ready": not asked and error is None,
+        "error": error,
+    }
