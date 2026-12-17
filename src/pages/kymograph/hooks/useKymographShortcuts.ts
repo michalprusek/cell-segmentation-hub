@@ -6,6 +6,9 @@ export type KymoShortcutAction =
   | 'toolDraw'
   | 'toolSplit'
   | 'toolMerge'
+  | 'toolDelete'
+  | 'cycleTool'
+  | 'cycleToolBack'
   | 'deleteTrajectory'
   | 'undo'
   | 'redo'
@@ -13,10 +16,17 @@ export type KymoShortcutAction =
   | 'prevTrack'
   | 'nextTrack'
   | 'finishDraft'
-  | 'cancel';
+  | 'cancel'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'fit'
+  | 'toggleTrajectories'
+  | 'help';
 
 type KeyExample = Pick<KeyboardEvent, 'key'> &
   Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>>;
+
+export type KymoShortcutCategory = 'tools' | 'edit' | 'view' | 'navigation';
 
 export interface KymoShortcut {
   /** What the help shows in the key column. A mouse row (action null) holds
@@ -24,7 +34,7 @@ export interface KymoShortcut {
   keys: string;
   /** Translation key of the description. */
   labelKey: string;
-  category: 'tools' | 'edit' | 'navigation';
+  category: KymoShortcutCategory;
   /** null: a mouse gesture, handled by the overlay and only listed here. */
   action: KymoShortcutAction | null;
   /** Key presses that must match `action`; the test checks every one, so
@@ -34,8 +44,22 @@ export interface KymoShortcut {
 
 const K = 'kymographEditor.shortcuts';
 
-/** The one table: the help is built from it, and the tests match its
- *  examples against `matchKymographShortcut`. */
+/**
+ * The one table: the help is built from it, and the tests match its examples
+ * against `matchKymographShortcut`.
+ *
+ * A concept both editors have answers to the SAME key as in the segmentation
+ * editor (`useKeyboardShortcuts`): V select / view, P draws (its "Create
+ * polyline"), S splits (its Slice), D arms the Delete tool, Delete removes the
+ * selection, Tab and Shift+Tab walk the tools, + / - / 0 / R zoom and fit,
+ * H / ? opens this help. A concept only this editor has takes a key that is
+ * free in BOTH editors, so a key never means two things to someone moving
+ * between them: J merges (Join), T shows or hides the trajectories, PgUp /
+ * PgDn change the microtubule. The arrows are left alone: in the video editor
+ * ←/→ step a frame, and here nothing is a frame step. Until 2026-12-17 D drew,
+ * M merged and ←/→ changed the microtubule, each of which meant something
+ * else in the video editor (Delete, Move, frame step).
+ */
 export const KYMOGRAPH_SHORTCUTS: readonly KymoShortcut[] = [
   {
     keys: 'V',
@@ -45,11 +69,11 @@ export const KYMOGRAPH_SHORTCUTS: readonly KymoShortcut[] = [
     examples: [{ key: 'v' }, { key: 'V' }],
   },
   {
-    keys: 'D',
+    keys: 'P',
     labelKey: `${K}.draw`,
     category: 'tools',
     action: 'toolDraw',
-    examples: [{ key: 'd' }, { key: 'D' }],
+    examples: [{ key: 'p' }, { key: 'P' }],
   },
   {
     keys: 'S',
@@ -59,11 +83,32 @@ export const KYMOGRAPH_SHORTCUTS: readonly KymoShortcut[] = [
     examples: [{ key: 's' }, { key: 'S' }],
   },
   {
-    keys: 'M',
+    keys: 'J',
     labelKey: `${K}.merge`,
     category: 'tools',
     action: 'toolMerge',
-    examples: [{ key: 'm' }, { key: 'M' }],
+    examples: [{ key: 'j' }, { key: 'J' }],
+  },
+  {
+    keys: 'D',
+    labelKey: `${K}.deleteTool`,
+    category: 'tools',
+    action: 'toolDelete',
+    examples: [{ key: 'd' }, { key: 'D' }],
+  },
+  {
+    keys: 'Tab',
+    labelKey: `${K}.cycleTools`,
+    category: 'tools',
+    action: 'cycleTool',
+    examples: [{ key: 'Tab' }],
+  },
+  {
+    keys: 'Shift+Tab',
+    labelKey: `${K}.cycleToolsBack`,
+    category: 'tools',
+    action: 'cycleToolBack',
+    examples: [{ key: 'Tab', shiftKey: true }],
   },
   {
     keys: 'Delete',
@@ -114,20 +159,6 @@ export const KYMOGRAPH_SHORTCUTS: readonly KymoShortcut[] = [
     ],
   },
   {
-    keys: '← / PgUp',
-    labelKey: `${K}.prevTrack`,
-    category: 'navigation',
-    action: 'prevTrack',
-    examples: [{ key: 'ArrowLeft' }, { key: 'PageUp' }],
-  },
-  {
-    keys: '→ / PgDn',
-    labelKey: `${K}.nextTrack`,
-    category: 'navigation',
-    action: 'nextTrack',
-    examples: [{ key: 'ArrowRight' }, { key: 'PageDown' }],
-  },
-  {
     keys: 'Enter',
     labelKey: `${K}.finishDraft`,
     category: 'edit',
@@ -155,21 +186,85 @@ export const KYMOGRAPH_SHORTCUTS: readonly KymoShortcut[] = [
     action: null,
     examples: [],
   },
+  {
+    keys: '+',
+    labelKey: `${K}.zoomIn`,
+    category: 'view',
+    action: 'zoomIn',
+    examples: [{ key: '+' }, { key: '=' }],
+  },
+  {
+    keys: '-',
+    labelKey: `${K}.zoomOut`,
+    category: 'view',
+    action: 'zoomOut',
+    examples: [{ key: '-' }, { key: '_' }],
+  },
+  {
+    keys: '0 / R',
+    labelKey: `${K}.fit`,
+    category: 'view',
+    action: 'fit',
+    examples: [{ key: '0' }, { key: 'r' }, { key: 'R' }],
+  },
+  {
+    keys: 'T',
+    labelKey: `${K}.toggleTrajectories`,
+    category: 'view',
+    action: 'toggleTrajectories',
+    examples: [{ key: 't' }, { key: 'T' }],
+  },
+  {
+    keys: 'H / ?',
+    labelKey: `${K}.help`,
+    category: 'view',
+    action: 'help',
+    examples: [{ key: 'h' }, { key: 'H' }, { key: '?', shiftKey: true }],
+  },
+  {
+    keys: 'PgUp',
+    labelKey: `${K}.prevTrack`,
+    category: 'navigation',
+    action: 'prevTrack',
+    examples: [{ key: 'PageUp' }],
+  },
+  {
+    keys: 'PgDn',
+    labelKey: `${K}.nextTrack`,
+    category: 'navigation',
+    action: 'nextTrack',
+    examples: [{ key: 'PageDown' }],
+  },
 ];
+
+/** The key a table row names, for a tooltip ("Keyboard: P"). */
+export function kymographShortcutKeys(action: KymoShortcutAction): string {
+  const row = KYMOGRAPH_SHORTCUTS.find(r => r.action === action);
+  if (!row) throw new Error(`No shortcut for ${action}`);
+  return row.keys;
+}
 
 const PLAIN: Readonly<Record<string, KymoShortcutAction>> = {
   v: 'toolSelect',
-  d: 'toolDraw',
+  p: 'toolDraw',
   s: 'toolSplit',
-  m: 'toolMerge',
+  j: 'toolMerge',
+  d: 'toolDelete',
   delete: 'deleteTrajectory',
   backspace: 'deleteTrajectory',
-  arrowleft: 'prevTrack',
   pageup: 'prevTrack',
-  arrowright: 'nextTrack',
   pagedown: 'nextTrack',
   enter: 'finishDraft',
   escape: 'cancel',
+  '+': 'zoomIn',
+  '=': 'zoomIn',
+  '-': 'zoomOut',
+  _: 'zoomOut',
+  '0': 'fit',
+  r: 'fit',
+  t: 'toggleTrajectories',
+  h: 'help',
+  '?': 'help',
 };
 
 /** The action of a key press, or null when it is none of the editor's. */
@@ -179,27 +274,31 @@ export function matchKymographShortcut(
   if (e.altKey) return null;
   const key = e.key.toLowerCase();
   // Ctrl (Cmd on a Mac) first: Ctrl+S is Save, never the Split tool. Any
-  // other Ctrl combination stays the browser's (copy, paste, find...).
+  // other Ctrl combination stays the browser's (copy, paste, find, and
+  // Ctrl+plus / minus / 0, the browser's own zoom).
   if (e.ctrlKey || e.metaKey) {
     if (key === 'z') return e.shiftKey ? 'redo' : 'undo';
     if (key === 'y') return 'redo';
     if (key === 's' && !e.shiftKey) return 'save';
     return null;
   }
+  if (key === 'tab') return e.shiftKey ? 'cycleToolBack' : 'cycleTool';
   return PLAIN[key] ?? null;
 }
+
+const CATEGORIES: readonly KymoShortcutCategory[] = [
+  'tools',
+  'edit',
+  'view',
+  'navigation',
+];
 
 /** The help sheet's categories, in table order. */
 export function kymographShortcutCategories(
   t: (k: string) => string
 ): ShortcutCategory[] {
-  const titles = {
-    tools: t(`${K}.categories.tools`),
-    edit: t(`${K}.categories.edit`),
-    navigation: t(`${K}.categories.navigation`),
-  };
-  return (['tools', 'edit', 'navigation'] as const).map(category => ({
-    title: titles[category],
+  return CATEGORIES.map(category => ({
+    title: t(`${K}.categories.${category}`),
     shortcuts: KYMOGRAPH_SHORTCUTS.filter(row => row.category === category).map(
       row => ({
         key: row.action === null ? t(row.keys) : row.keys,
@@ -236,6 +335,33 @@ function isInOpenPopup(target: EventTarget | null): boolean {
 }
 
 /**
+ * The keys a focused slider (the Display panel's), the sidebar's resize
+ * handle or a closed Select move themselves with. Page Up / Page Down step a
+ * slider and are also the microtubule keys here: on a focused Brightness
+ * slider they belong to the slider. Every other key still reaches the editor
+ * from there, so that Ctrl+S or P work after a slider was dragged.
+ */
+const CONTROL_KEYS: ReadonlySet<string> = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+]);
+const KEYED_CONTROL = '[role="slider"], [role="separator"], [role="combobox"]';
+
+function isControlKey(event: KeyboardEvent): boolean {
+  return (
+    CONTROL_KEYS.has(event.key) &&
+    event.target instanceof Element &&
+    event.target.closest(KEYED_CONTROL) !== null
+  );
+}
+
+/**
  * The editor's keyboard shortcuts, on `window`. A handled key is
  * `preventDefault`ed: Ctrl+S must not open the browser's save dialog. A key
  * with no handler is left alone.
@@ -256,6 +382,7 @@ export function useKymographShortcuts(
       // Another control has handled it already.
       if (event.defaultPrevented) return;
       if (isTyping(event.target) || isInOpenPopup(event.target)) return;
+      if (isControlKey(event)) return;
       const action = matchKymographShortcut(event);
       const handler = action ? latest.current[action] : undefined;
       if (!handler) return;

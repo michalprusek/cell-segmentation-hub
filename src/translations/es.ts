@@ -2277,7 +2277,7 @@ export default {
       editing: 'Edición de trayectorias',
       editingList: {
         tools:
-          'Herramientas: V selecciona, D dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, M une dos trayectorias.',
+          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
         vertices:
           'Arrastre un vértice de la trayectoria seleccionada para moverlo y haga clic derecho en él para eliminarlo; Mayús+clic en un segmento de la trayectoria seleccionada inserta uno.',
         firstEdit:
@@ -2290,10 +2290,15 @@ export default {
           'Volver a detectar reemplaza todas las trayectorias tras una confirmación, en un solo paso que puede deshacer. Intensidad mínima en el editor solo se aplica al usar Volver a detectar.',
         metrics:
           'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir.',
+        display:
+          'Visualización, arriba en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda los ajustes por usuario, vídeo y canal, aparte de los del editor de vídeo; hasta que los cambie, Mín y Máx son lo que da Auto en el kimógrafo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
+        hide:
+          'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr no hace nada mientras están ocultas. Este navegador recuerda la elección.',
       },
       shortcutGroups: {
         tools: 'Herramientas',
         actions: 'Edición',
+        view: 'Vista',
         navigation: 'Navegación',
       },
       shortcutsList: {
@@ -2307,6 +2312,11 @@ export default {
         save: 'Guardar',
         finish: 'Terminar el dibujo',
         cancel: 'Cancelar el dibujo o la unión',
+        deleteTool: 'Herramienta Eliminar',
+        cycleTools: 'Herramienta siguiente / anterior',
+        zoom: 'Acercar / alejar, ajustar',
+        toggleTrajectories: 'Mostrar u ocultar las trayectorias',
+        help: 'Atajos de teclado',
         prevNext: 'Microtúbulo anterior / siguiente',
       },
       saving: 'Guardar y compartir',
@@ -3450,7 +3460,7 @@ export default {
       extendFromEnd: 'Haga clic para alargar la trayectoria desde este extremo',
     },
     metrics: {
-      title: 'Trayectorias',
+      title: 'Métricas',
       colSource: 'Origen',
       pending: 'Actualizando…',
       unmeasured: 'Sin medir: menos de 2 puntos están en fotogramas actuales.',
@@ -3515,6 +3525,7 @@ export default {
       categories: {
         tools: 'Herramientas',
         edit: 'Edición',
+        view: 'Vista',
         navigation: 'Navegación',
       },
       select: 'Seleccionar trayectorias y vértices',
@@ -3534,8 +3545,41 @@ export default {
       cancel: 'Cancelar el dibujo o la unión',
       rightClickVertex: 'Clic derecho en un vértice',
       shiftClickSegment: 'Mayús+clic en un segmento',
+      deleteTool:
+        'Herramienta Eliminar: haga clic en una trayectoria para eliminarla',
+      cycleTools: 'Herramienta siguiente',
+      cycleToolsBack: 'Herramienta anterior',
+      zoomIn: 'Acercar',
+      zoomOut: 'Alejar',
+      fit: 'Ajustar a la vista',
+      toggleTrajectories: 'Mostrar u ocultar las trayectorias',
+      help: 'Mostrar los atajos de teclado',
       footerNote:
         'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo ni eligiendo en una lista abierta.',
+    },
+    rail: {
+      select: 'Seleccionar',
+      draw: 'Dibujar trayectoria',
+      split: 'Dividir',
+      merge: 'Unir',
+      delete: 'Eliminar trayectoria',
+    },
+    sidebar: {
+      trajectories: 'Trayectorias',
+    },
+    trajectories: {
+      hide: 'Ocultar trayectorias',
+      show: 'Mostrar trayectorias',
+      hiddenNote:
+        'Las trayectorias están ocultas. Pulse {{key}} o el ojo para mostrarlas; elegir una herramienta también las muestra.',
+    },
+    display: {
+      autoHint:
+        'Ajusta Mín y Máx a este kimógrafo, como Auto en ImageJ. Pulse de nuevo para saturar más.',
+      windowUnavailable:
+        'Mín y Máx necesitan las intensidades sin procesar del kimógrafo, que este servidor aún no envía. Brillo y Contraste siguen funcionando.',
+      windowFailed:
+        'No se pudieron leer las intensidades sin procesar de este kimógrafo, por lo que Mín y Máx no están disponibles. Brillo y Contraste siguen funcionando.',
     },
     header: {
       backToProject: 'Volver al proyecto',

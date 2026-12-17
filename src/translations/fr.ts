@@ -2286,7 +2286,7 @@ export default {
       editing: 'Modifier les trajectoires',
       editingList: {
         tools:
-          'Outils : V sélectionne, D dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, M fusionne deux trajectoires.',
+          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
         vertices:
           'Faites glisser un sommet de la trajectoire sélectionnée pour le déplacer et cliquez droit dessus pour le supprimer ; Maj+clic sur un segment de la trajectoire sélectionnée en insère un.',
         firstEdit:
@@ -2299,10 +2299,15 @@ export default {
           'Redétecter remplace toutes les trajectoires après confirmation, en une seule étape que vous pouvez annuler. Intensité min. dans l’éditeur ne s’applique qu’au moment de Redétecter.',
         metrics:
           'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau.',
+        display:
+          'Affichage, en haut de la barre latérale, fonctionne comme dans l’éditeur vidéo : Lisser l’image, un histogramme avec Auto, Min et Max, Luminosité, Contraste et Réinitialiser. Le kymographe est dessiné dans votre navigateur à partir de ses intensités brutes, dans la couleur du canal. Ce navigateur mémorise les réglages par utilisateur, vidéo et canal, séparément de ceux de l’éditeur vidéo ; tant que vous ne les modifiez pas, Min et Max sont ce que donne Auto sur le kymographe. Si le serveur n’envoie pas d’intensités brutes, Min et Max ne sont pas proposés et Luminosité, Contraste et Lisser l’image agissent sur l’image du serveur.',
+        hide:
+          'L’œil de la barre et de la section Trajectoires (touche T) masque les trajectoires pour que vous voyiez le kymographe en dessous ; les bandes des images modifiées restent. Choisir un outil les affiche à nouveau ; Suppr ne fait rien tant qu’elles sont masquées. Ce navigateur mémorise le choix.',
       },
       shortcutGroups: {
         tools: 'Outils',
         actions: 'Édition',
+        view: 'Affichage',
         navigation: 'Navigation',
       },
       shortcutsList: {
@@ -2316,6 +2321,11 @@ export default {
         save: 'Enregistrer',
         finish: 'Terminer le dessin',
         cancel: 'Annuler le dessin ou la fusion',
+        deleteTool: 'Outil Supprimer',
+        cycleTools: 'Outil suivant / précédent',
+        zoom: 'Zoom avant / arrière, ajuster',
+        toggleTrajectories: 'Afficher ou masquer les trajectoires',
+        help: 'Raccourcis clavier',
         prevNext: 'Microtubule précédent / suivant',
       },
       saving: 'Enregistrement et partage',
@@ -3466,7 +3476,7 @@ export default {
         'Cliquez pour prolonger la trajectoire depuis cette extrémité',
     },
     metrics: {
-      title: 'Trajectoires',
+      title: 'Mesures',
       colSource: 'Source',
       pending: 'Mise à jour…',
       unmeasured:
@@ -3533,6 +3543,7 @@ export default {
       categories: {
         tools: 'Outils',
         edit: 'Édition',
+        view: 'Affichage',
         navigation: 'Navigation',
       },
       select: 'Sélectionner des trajectoires et des sommets',
@@ -3553,8 +3564,41 @@ export default {
       cancel: 'Annuler le dessin ou la fusion',
       rightClickVertex: 'Clic droit sur un sommet',
       shiftClickSegment: 'Maj+clic sur un segment',
+      deleteTool:
+        'Outil Supprimer : cliquez sur une trajectoire pour la supprimer',
+      cycleTools: 'Outil suivant',
+      cycleToolsBack: 'Outil précédent',
+      zoomIn: 'Zoom avant',
+      zoomOut: 'Zoom arrière',
+      fit: 'Ajuster à la vue',
+      toggleTrajectories: 'Afficher ou masquer les trajectoires',
+      help: 'Afficher les raccourcis clavier',
       footerNote:
         'Ces raccourcis fonctionnent dans l’éditeur de kymographes lorsque vous ne saisissez pas de texte dans un champ et ne choisissez pas dans une liste ouverte.',
+    },
+    rail: {
+      select: 'Sélectionner',
+      draw: 'Dessiner une trajectoire',
+      split: 'Couper',
+      merge: 'Fusionner',
+      delete: 'Supprimer la trajectoire',
+    },
+    sidebar: {
+      trajectories: 'Trajectoires',
+    },
+    trajectories: {
+      hide: 'Masquer les trajectoires',
+      show: 'Afficher les trajectoires',
+      hiddenNote:
+        'Les trajectoires sont masquées. Appuyez sur {{key}} ou sur l’œil pour les afficher ; choisir un outil les affiche aussi.',
+    },
+    display: {
+      autoHint:
+        'Ajuste Min et Max à ce kymographe, comme Auto dans ImageJ. Appuyez à nouveau pour saturer davantage.',
+      windowUnavailable:
+        'Min et Max ont besoin des intensités brutes du kymographe, que ce serveur n’envoie pas encore. Luminosité et Contraste restent actifs.',
+      windowFailed:
+        'Les intensités brutes de ce kymographe n’ont pas pu être lues : Min et Max ne sont pas disponibles. Luminosité et Contraste restent actifs.',
     },
     header: {
       backToProject: 'Retour au projet',

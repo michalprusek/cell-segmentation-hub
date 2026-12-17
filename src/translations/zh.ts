@@ -2120,7 +2120,7 @@ export default {
       editing: '编辑轨迹',
       editingList: {
         tools:
-          '工具：V 选择，D 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 在单击处拆分轨迹，M 合并两条轨迹。',
+          '工具位于时空图左侧的工具栏中，与视频编辑器相同：V 选择，P 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 在单击处拆分轨迹，J 合并两条轨迹，D 删除您单击的轨迹。Tab 和 Shift+Tab 依次切换工具；再次单击当前工具会回到“选择”。（2026 年 12 月之前，D 为绘制，M 为合并。）',
         vertices:
           '拖动选中轨迹的顶点可移动它，右键点击顶点可删除它；按住 Shift 点击选中轨迹的某一段可插入一个顶点。',
         firstEdit:
@@ -2133,10 +2133,15 @@ export default {
           '“重新检测”经确认后替换所有轨迹，这是一步可以撤销的操作。编辑器中的“最低强度”仅在“重新检测”时生效。',
         metrics:
           '表格先在您的各点之间按线性插值补全每一帧，再用与检测轨迹相同的代码进行测量（2.5 帧平滑，暂停为每帧至多 0.10 列，一段运动至少持续 6 帧）。它使用编辑器中的线宽、沿线宽方向的合并方式和强度宽度。速度 CSV 下载的就是这些数值；表格显示“正在更新…”时，该按钮不可用，直到您的轨迹重新测量完成。',
+        display:
+          '侧边栏顶部的“显示”与视频编辑器中的相同：平滑图像、带“自动”的直方图、最小值和最大值、亮度、对比度和重置。时空图在您的浏览器中根据其原始强度以通道颜色绘制。此浏览器按用户、视频和通道记住这些设置，与视频编辑器的设置分开；在您更改之前，最小值和最大值取“自动”在该时空图上的结果。如果服务器不提供原始强度，则不提供最小值和最大值，亮度、对比度和平滑图像作用于服务器生成的图像。',
+        hide:
+          '工具栏和“轨迹”部分中的眼睛图标（按键 T）可隐藏轨迹，以便查看其下方的时空图；已更改帧的色带仍然显示。选择工具时轨迹会重新显示；轨迹隐藏时 Delete 键无效。此浏览器会记住该选择。',
       },
       shortcutGroups: {
         tools: '工具',
         actions: '编辑',
+        view: '视图',
         navigation: '导航',
       },
       shortcutsList: {
@@ -2150,6 +2155,11 @@ export default {
         save: '保存',
         finish: '完成绘制',
         cancel: '取消绘制或合并',
+        deleteTool: '删除工具',
+        cycleTools: '下一个 / 上一个工具',
+        zoom: '放大 / 缩小、适应窗口',
+        toggleTrajectories: '显示或隐藏轨迹',
+        help: '键盘快捷键',
         prevNext: '上一条 / 下一条微管',
       },
       saving: '保存与共享',
@@ -3236,7 +3246,7 @@ export default {
       extendFromEnd: '单击以从此端点延长轨迹',
     },
     metrics: {
-      title: '轨迹',
+      title: '测量结果',
       colSource: '来源',
       pending: '正在更新…',
       unmeasured: '未测量：位于当前帧上的点少于 2 个。',
@@ -3297,6 +3307,7 @@ export default {
       categories: {
         tools: '工具',
         edit: '编辑',
+        view: '视图',
         navigation: '导航',
       },
       select: '选择轨迹和顶点',
@@ -3315,8 +3326,36 @@ export default {
       cancel: '取消绘制或合并',
       rightClickVertex: '右键单击顶点',
       shiftClickSegment: 'Shift+单击线段',
+      deleteTool: '删除工具：单击轨迹即可删除',
+      cycleTools: '下一个工具',
+      cycleToolsBack: '上一个工具',
+      zoomIn: '放大',
+      zoomOut: '缩小',
+      fit: '适应窗口',
+      toggleTrajectories: '显示或隐藏轨迹',
+      help: '显示键盘快捷键',
       footerNote:
         '在时空图编辑器中、未在输入框内输入且未在展开的列表中选择时，这些快捷键可用。',
+    },
+    rail: {
+      select: '选择',
+      draw: '绘制轨迹',
+      split: '拆分',
+      merge: '合并',
+      delete: '删除轨迹',
+    },
+    sidebar: {
+      trajectories: '轨迹',
+    },
+    trajectories: {
+      hide: '隐藏轨迹',
+      show: '显示轨迹',
+      hiddenNote: '轨迹已隐藏。按 {{key}} 或点击眼睛图标即可重新显示；选择工具时也会显示。',
+    },
+    display: {
+      autoHint: '按此时空图设置最小值和最大值，与 ImageJ 的“自动”相同。再次点击会饱和更多像素。',
+      windowUnavailable: '最小值和最大值需要时空图的原始强度，而此服务器尚未提供。亮度和对比度仍然有效。',
+      windowFailed: '无法读取此时空图的原始强度，因此最小值和最大值不可用。亮度和对比度仍然有效。',
     },
     header: {
       backToProject: '返回项目',
