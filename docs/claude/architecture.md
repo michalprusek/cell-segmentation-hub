@@ -572,8 +572,9 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     another wavelength; a well recorded twice or missing a part fails (stage
     `layout`).
   - **The page asks before the run (2026-12-17).** `layout.inspect_layout`
-    (worker `POST /inspect`: a plain `def`, off the job queue,
-    `evaluate.py --inspect --answers --headers-cache`) returns the open round:
+    (worker `POST /inspect`: a plain `def`, off the job queue, at most
+    `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
+    --inspect --answers --headers-cache`) returns the open round:
     Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles. Q2/Q3 carry a
     `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
     `EssaysService.submitJob` creates the row `queued`, inspects, and moves it
@@ -592,7 +593,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `IDLE_STATES` (delete allowed; the retention sweep expires it to `failed`
     with `automatedEssays.error.channelsExpired`), and the watchdog never
     touches it. The dialog opens only from the upload mutation's `onSuccess`
-    (failure pattern 25), never from the polled list.
+    (failure pattern 25), never from the polled list. The requests wait on the
+    inspection: the upload under nginx's 3600 s essays-upload location, the
+    channel routes under their own `^/api/essays/jobs/[^/]+/channels$`
+    location (720 s; the generic `/api` block's 600 s is shorter than
+    600 s of headers plus 30 s for a slot).
   - **Read once, geometry once.** `iter_positions` reads each file with ONE
     `asarray` and takes every channel from it (the old reader loaded the whole
     file once per role); `evaluate._position_geometry` builds the bands and

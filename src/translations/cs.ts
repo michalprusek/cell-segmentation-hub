@@ -2437,7 +2437,7 @@ export default {
       mainChannelNote:
         'Je-li fluorescenčních kanálů víc, zvolíte, který bude v results.csv.',
       mainChannelNoteText:
-        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál, který zvolíte po nahrání; předvybraná je nejnižší vlnová délka (TIRF 488 před TIRF 640) a karta běhu uvádí, který kanál to je. Kanálu bez kanálu roztoku své vlnové délky se jiný sám nepřiřadí: stránka se zeptá, který kanál roztoku k němu patří, s návrhem „žádný“, a bez něj zůstane sloupec roztoku prázdný, což karta také uvádí.',
+        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál, který zvolíte po nahrání; předvybraná je nejnižší vlnová délka (TIRF 488 před TIRF 640) a karta běhu uvádí, který kanál to je. Kanál roztoku jiné vlnové délky dostane měřený kanál jen vaší odpovědí: když složka kanály roztoku má, ale žádný jeho vlnové délky, stránka se zeptá, který k němu patří, s návrhem „žádný“. Bez něj zůstane jeho sloupec roztoku prázdný a karta to uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
         'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete. Úloha, která čeká na odpovědi ke kanálům, drží soubory stejných 30 dní, počítáno od nahrání nebo poslední odpovědi; když zůstane bez odpovědi, vyprší a složku je třeba nahrát znovu.',
@@ -3432,6 +3432,8 @@ export default {
       q5: 'Jamka {{well}} je nahraná víckrát. Který záznam platí?',
       q5Recording: 'záznam {{n}}',
       q5Both: 'oba',
+      q5Detail: '{{time}} · pozice: {{positions}} · {{files}}',
+      timeUnknown: 'čas nezaznamenán',
       q6: 'Jamce {{well}} chybí {{channels}}.',
       q6Measure: 'změřit, co má',
       q6Skip: 'jamku neměřit',

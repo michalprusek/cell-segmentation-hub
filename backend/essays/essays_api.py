@@ -847,6 +847,16 @@ def process(req: ProcessRequest) -> dict:
 # is for the largest upload (1152 files) on a slow volume, and a later round
 # reads the headers cache instead of the files.
 INSPECT_TIMEOUT_S = float(os.environ.get("ESSAYS_INSPECT_TIMEOUT_S", "600"))
+# At most this many inspections read headers at once. Each is a process of its
+# own (numpy and the ND2 reader; torch is imported only by a run), started from
+# FastAPI's thread pool, which would otherwise start one per waiting request (40
+# threads by default). One that finds every slot taken waits INSPECT_SLOT_WAIT_S
+# and then answers 503, which the backend reads as a worker that cannot read the
+# folder now, never as a refusal. Wait + timeout stay under the backend's
+# 11-minute ceiling (INSPECT_TIMEOUT_MS in essaysService.ts).
+INSPECT_SLOTS = max(1, int(os.environ.get("ESSAYS_INSPECT_SLOTS", "2")))
+INSPECT_SLOT_WAIT_S = float(os.environ.get("ESSAYS_INSPECT_SLOT_WAIT_S", "30"))
+_inspect_slots = threading.BoundedSemaphore(INSPECT_SLOTS)
 # Beside status.json in the job folder: the headers the first inspection read,
 # reused by the next rounds while the input's files are unchanged.
 HEADERS_CACHE = "layout_headers.json"
@@ -878,8 +888,9 @@ def inspect(req: InspectRequest) -> InspectResult:
     ``evaluate.py --inspect``, which reads ND2 headers only, loads no model and
     touches no GPU (the cap in sitecustomize.py is not asked for). Errors: 422
     for an input that is not there or a malformed name flag or answer, 504 when
-    the headers take longer than INSPECT_TIMEOUT_S, 500 for anything else. Never
-    404: the backend reads a 404 as a worker without this endpoint.
+    the headers take longer than INSPECT_TIMEOUT_S, 503 when INSPECT_SLOTS
+    inspections already run, 500 for anything else. Never 404: the backend reads
+    a 404 as a worker without this endpoint.
     """
     input_dir = _confined(req.inputDir, "inputDir")
     if not Path(input_dir).is_dir():
@@ -888,12 +899,17 @@ def inspect(req: InspectRequest) -> InspectResult:
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env.pop("ESSAYS_APPLY_GPU_CAP", None)
+    if not _inspect_slots.acquire(timeout=INSPECT_SLOT_WAIT_S):
+        raise HTTPException(status_code=503,
+                            detail=f"{INSPECT_SLOTS} folder inspection(s) already running; try again shortly")
     try:
         done = subprocess.run(_inspect_cmd(req), cwd=str(MODULE_DIR), env=env, capture_output=True,
                               encoding="utf-8", errors="replace", timeout=INSPECT_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=504,
                             detail=f"reading the headers took longer than {INSPECT_TIMEOUT_S:.0f} s") from None
+    finally:
+        _inspect_slots.release()
     found = [m.group(1) for m in map(_INSPECT_LINE.match, done.stdout.splitlines()) if m]
     if done.returncode != 0 or len(found) != 1:
         tail = collections.deque((done.stdout + done.stderr).splitlines(), maxlen=_OUTPUT_TAIL_LINES)

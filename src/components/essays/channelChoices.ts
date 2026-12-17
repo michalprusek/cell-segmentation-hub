@@ -32,10 +32,13 @@ export function initialChoices(
 
 /** The text of a failed request, in the reader's language. The worker's and
  *  backend's reasons for answers that do not fit are listed as sent: they
- *  name channels and wells, which are data. */
+ *  name channels and wells, which are data. `fallback` is what any other
+ *  failure says: reading the questions saves nothing, so a failed read is
+ *  "cannot be read now", not "could not be saved". */
 export function requestProblem(
   e: unknown,
-  t: T
+  t: T,
+  fallback: 'failed' | 'unavailable' = 'failed'
 ): { text: string; problems: string[] } {
   const response = (
     e as {
@@ -62,5 +65,17 @@ export function requestProblem(
   if (response?.status === 400) {
     return { text: String(t(`${K}.inputGone`)), problems: [] };
   }
-  return { text: String(t(`${K}.failed`)), problems: [] };
+  return { text: String(t(`${K}.${fallback}`)), problems: [] };
+}
+
+/**
+ * When a recording of a well recorded more than once was acquired, as the
+ * worker sends it (ISO 8601, UTC): date and time to the second, marked UTC,
+ * so two recordings of one day can be told apart. Anything else is shown as
+ * sent; null when the files carry no time.
+ */
+export function recordingTime(acquiredAt: unknown): string | null {
+  if (typeof acquiredAt !== 'string' || acquiredAt === '') return null;
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(acquiredAt);
+  return m ? `${m[1]} ${m[2]} UTC` : acquiredAt;
 }

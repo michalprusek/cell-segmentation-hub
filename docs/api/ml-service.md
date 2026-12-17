@@ -500,9 +500,11 @@ recorded more than once, `Q6` a well lacking a channel) with the run's own
 default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
 never on the job queue, loads no model and touches no GPU, and caches the
 parsed headers next to the job's input (`--headers-cache`) between rounds.
-422 for an input that is not there or an answer to a question the folder does
-not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11
-min). `/process` takes the same `answers`, optional so an older backend's
+At most `ESSAYS_INSPECT_SLOTS` (2) inspections run at once; another waits
+`ESSAYS_INSPECT_SLOT_WAIT_S` (30 s) for a slot and then answers 503. 422 for
+an input that is not there or an answer to a question the folder does not
+ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
+nginx 720 s on the channel routes). `/process` takes the same `answers`, optional so an older backend's
 requests still pass, and echoes how many it was handed (`answers`), which
 the backend checks. Progress is handed to
 the Node backend through an atomically written `status.json` that the backend

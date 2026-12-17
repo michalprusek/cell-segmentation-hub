@@ -122,7 +122,7 @@ answer), or why its role is open, and below them every open question:
 | What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip                           | nothing                                            |
 | Which channel goes into `results.csv`? (several measured)     | every measured channel                                   | the lowest wavelength, marked _suggested_          |
 | Which solution channel belongs to `<channel>`?                | every solution channel, or none                          | none, marked _suggested_                           |
-| Well `<well>` was recorded more than once                     | each recording, or both                                  | nothing                                            |
+| Well `<well>` was recorded more than once                     | each recording (with when it was acquired, its positions and files), or both | nothing                                            |
 | Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out               | nothing                                            |
 
 A channel one file records twice can only be skipped, so its question starts

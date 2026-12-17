@@ -66,7 +66,7 @@ vi.mock('@/contexts/useLanguage', async () => {
 });
 
 import EssayChannelDialog from '../EssayChannelDialog';
-import { initialChoices } from '../channelChoices';
+import { initialChoices, recordingTime } from '../channelChoices';
 
 const channel = (
   key: string,
@@ -286,6 +286,48 @@ describe('EssayChannelDialog', () => {
     );
   });
 
+  it.each([
+    ['a server error', { response: { status: 500, data: {} } }],
+    ['no answer at all', {}],
+  ])('a failed read after %s says the folder cannot be read now, not that answers were lost', async (_what, extra) => {
+    // Reading the questions saves nothing: "could not be saved" would be false.
+    mockGet.mockRejectedValue(Object.assign(new Error('Network Error'), extra));
+    open();
+    const error = await screen.findByTestId('essay-channel-error');
+    expect(error).toHaveTextContent(
+      'The folder cannot be read right now. Try again later; the job keeps waiting.'
+    );
+    expect(error).not.toHaveTextContent('could not be saved');
+  });
+
+  it('tells the recordings of a well apart by time, positions and files', async () => {
+    mockGet.mockResolvedValue(
+      inspection([
+        {
+          q: 'Q5',
+          target: 'D04',
+          params: {
+            recordings: [
+              { recording: 1, files: ['WellD04_a.nd2'], acquiredAt: '2026-06-01T09:13:05Z', positions: 3 },
+              { recording: 2, files: ['WellD04_b.nd2'], acquiredAt: null, positions: 4 },
+            ],
+          },
+          options: ['1', '2', 'both'],
+          suggestion: null,
+          suggestedBy: null,
+        },
+      ])
+    );
+    open();
+    const details = await screen.findAllByTestId('essay-channel-recording');
+    expect(details.map(d => d.textContent)).toEqual([
+      '2026-06-01 09:13:05 UTC · positions: 3 · WellD04_a.nd2',
+      'time not recorded · positions: 4 · WellD04_b.nd2',
+    ]);
+    // "both" is no single recording and carries no detail.
+    expect(screen.getByRole('radio', { name: 'both' })).toBeInTheDocument();
+  });
+
   it('a reason this build has no text for reads as an unclear role', async () => {
     mockGet.mockResolvedValue(
       inspection([{ ...Q1_NEW, params: { name: 'New', reason: 'aReasonAddedLater' } }], [
@@ -329,6 +371,15 @@ describe('EssayChannelDialog', () => {
         { q: 'Q5', target: 'D05', value: 'both' },
       ])
     );
+  });
+});
+
+describe('recordingTime', () => {
+  it('shows the worker’s UTC time to the second and anything else as sent', () => {
+    expect(recordingTime('2026-06-01T20:13:13Z')).toBe('2026-06-01 20:13:13 UTC');
+    expect(recordingTime('5/19/2026  23:48:04')).toBe('5/19/2026  23:48:04');
+    expect(recordingTime(null)).toBeNull();
+    expect(recordingTime('')).toBeNull();
   });
 });
 

@@ -2464,7 +2464,7 @@ export default {
       mainChannelNote:
         'With several fluorescence channels, you choose the one in results.csv.',
       mainChannelNoteText:
-        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A channel without a solution channel of its own wavelength is never given another one by itself: the page asks which solution channel belongs to it, none suggested, and with none its solution column stays empty, which the card says too.',
+        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A measured channel gets a solution channel of another wavelength only by your answer: when the folder has solution channels but none of its wavelength, the page asks which one belongs to it, none suggested. Without one its solution column stays empty, and the card says so.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
         'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job. A job waiting for answers about its channels keeps its files for the same 30 days, counted from the upload or the last answer; left unanswered, it expires and the folder has to be uploaded again.',
@@ -3486,6 +3486,8 @@ export default {
       q5: 'Well {{well}} was recorded more than once. Which recording counts?',
       q5Recording: 'recording {{n}}',
       q5Both: 'both',
+      q5Detail: '{{time}} · positions: {{positions}} · {{files}}',
+      timeUnknown: 'time not recorded',
       q6: 'Well {{well}} lacks {{channels}}.',
       q6Measure: 'measure what it has',
       q6Skip: 'leave the well unmeasured',

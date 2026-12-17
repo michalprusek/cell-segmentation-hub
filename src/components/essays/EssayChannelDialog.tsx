@@ -24,6 +24,7 @@ import {
   CHANNEL_KEYS,
   initialChoices,
   questionId,
+  recordingTime,
   requestProblem,
 } from './channelChoices';
 
@@ -95,7 +96,7 @@ export default function EssayChannelDialog({
               data-testid="essay-channel-error"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              {requestProblem(query.error, t).text}
+              {requestProblem(query.error, t, 'unavailable').text}
             </p>
           ) : (
             <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
@@ -223,6 +224,23 @@ function ChannelForm({
     }
   };
 
+  // What tells the recordings of a well apart: when each was acquired, how
+  // many positions it holds and its files (names are data, shown as sent).
+  const recordingDetail = (q: ChannelQuestion, option: string): string | null => {
+    if (q.q !== 'Q5' || !Array.isArray(q.params.recordings)) return null;
+    const r = (q.params.recordings as Array<Record<string, unknown>>).find(
+      x => String(x?.recording) === option
+    );
+    if (!r) return null;
+    return String(
+      t(`${K}.q5Detail`, {
+        time: recordingTime(r.acquiredAt) ?? String(t(`${K}.timeUnknown`)),
+        positions: String(r.positions ?? '?'),
+        files: Array.isArray(r.files) ? r.files.map(String).join(', ') : '',
+      })
+    );
+  };
+
   // One choice for every well of a kind, among the options all of them offer:
   // a plate recorded twice is asked once per well.
   const bulk = (['Q5', 'Q6'] as const).flatMap(kind => {
@@ -337,27 +355,38 @@ function ChannelForm({
                 }
                 className="gap-1"
               >
-                {q.options.map((option, oi) => (
-                  <Label
-                    key={option}
-                    htmlFor={`essay-q${qi}-o${oi}`}
-                    className="flex cursor-pointer items-center gap-2 font-normal"
-                  >
-                    <RadioGroupItem value={option} id={`essay-q${qi}-o${oi}`} />
-                    <span>{optionText(q, option)}</span>
-                    {option === q.suggestion && (
-                      <span
-                        className="text-xs text-gray-500 dark:text-gray-400"
-                        data-testid="essay-channel-suggestion"
-                      >
-                        {translated(
-                          `${K}.suggested.${String(q.suggestedBy)}`,
-                          String(t(`${K}.suggested.other`))
-                        )}
-                      </span>
-                    )}
-                  </Label>
-                ))}
+                {q.options.map((option, oi) => {
+                  const detail = recordingDetail(q, option);
+                  return (
+                    <Label
+                      key={option}
+                      htmlFor={`essay-q${qi}-o${oi}`}
+                      className="flex cursor-pointer items-center gap-2 font-normal"
+                    >
+                      <RadioGroupItem value={option} id={`essay-q${qi}-o${oi}`} />
+                      <span>{optionText(q, option)}</span>
+                      {detail !== null && (
+                        <span
+                          className="text-xs text-gray-500 dark:text-gray-400 break-all"
+                          data-testid="essay-channel-recording"
+                        >
+                          {detail}
+                        </span>
+                      )}
+                      {option === q.suggestion && (
+                        <span
+                          className="text-xs text-gray-500 dark:text-gray-400"
+                          data-testid="essay-channel-suggestion"
+                        >
+                          {translated(
+                            `${K}.suggested.${String(q.suggestedBy)}`,
+                            String(t(`${K}.suggested.other`))
+                          )}
+                        </span>
+                      )}
+                    </Label>
+                  );
+                })}
               </RadioGroup>
             </fieldset>
           );

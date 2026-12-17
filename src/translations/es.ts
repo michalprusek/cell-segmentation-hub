@@ -2471,7 +2471,7 @@ export default {
       mainChannelNote:
         'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
       mainChannelNoteText:
-        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el canal que elija tras la subida; la longitud de onda más baja (TIRF 488 antes que TIRF 640) aparece preseleccionada, y la tarjeta de la ejecución indica cuál es. A un canal sin canal de solución de su longitud de onda nunca se le asigna otro por sí solo: la página pregunta qué canal de solución le corresponde, con «ninguno» como sugerencia, y sin ninguno su columna de solución queda vacía, lo que la tarjeta también indica.',
+        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el canal que elija tras la subida; la longitud de onda más baja (TIRF 488 antes que TIRF 640) aparece preseleccionada, y la tarjeta de la ejecución indica cuál es. Un canal medido solo recibe un canal de solución de otra longitud de onda por su respuesta: si la carpeta tiene canales de solución pero ninguno de su longitud de onda, la página pregunta cuál le corresponde, con «ninguno» como sugerencia. Sin ninguno, su columna de solución queda vacía y la tarjeta lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
         'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo. Un trabajo que espera respuestas sobre sus canales conserva sus archivos los mismos 30 días, contados desde la subida o la última respuesta; si queda sin responder, caduca y hay que volver a subir la carpeta.',
@@ -3476,6 +3476,8 @@ export default {
       q5: 'El pocillo {{well}} se grabó más de una vez. ¿Qué grabación cuenta?',
       q5Recording: 'grabación {{n}}',
       q5Both: 'ambas',
+      q5Detail: '{{time}} · posiciones: {{positions}} · {{files}}',
+      timeUnknown: 'hora no registrada',
       q6: 'Al pocillo {{well}} le falta {{channels}}.',
       q6Measure: 'medir lo que tiene',
       q6Skip: 'no medir el pocillo',

@@ -160,6 +160,35 @@ def test_inspect_that_takes_too_long_is_504(_root, _runs):
     assert exc.value.status_code == 504
 
 
+def test_inspections_beyond_the_slots_are_503_and_start_nothing(_root, _runs, monkeypatch):
+    """FastAPI's pool would start one header-reading process per waiting request."""
+    slots = essays_api.threading.BoundedSemaphore(1)
+    monkeypatch.setattr(essays_api, "_inspect_slots", slots)
+    monkeypatch.setattr(essays_api, "INSPECT_SLOT_WAIT_S", 0.0)
+    assert slots.acquire(blocking=False)  # another inspection holds the only slot
+    with pytest.raises(essays_api.HTTPException) as exc:
+        _inspect()
+    # 503, which the backend reads as "cannot read the folder now"; never 404 or 422.
+    assert exc.value.status_code == 503 and _runs.calls == []
+    slots.release()
+    assert _inspect().ready is False and len(_runs.calls) == 1
+
+
+@pytest.mark.parametrize("reply", [
+    subprocess.TimeoutExpired(["python"], 600),
+    subprocess.CompletedProcess([], 1, stdout="", stderr="Traceback\n"),
+])
+def test_a_failed_inspection_gives_its_slot_back(_root, _runs, monkeypatch, reply):
+    monkeypatch.setattr(essays_api, "_inspect_slots", essays_api.threading.BoundedSemaphore(1))
+    monkeypatch.setattr(essays_api, "INSPECT_SLOT_WAIT_S", 0.0)
+    _runs.reply = reply
+    with pytest.raises(essays_api.HTTPException):
+        _inspect()
+    _runs.reply = subprocess.CompletedProcess(
+        [], 0, stdout="[inspect] " + json.dumps(_inspect_result()) + "\n", stderr="")
+    assert _inspect().ready is False
+
+
 def test_an_inspect_line_of_another_shape_is_refused(_root, _runs):
     _runs.reply = subprocess.CompletedProcess([], 0, stdout="[inspect] " + json.dumps(_inspect_result(version=2)),
                                               stderr="")

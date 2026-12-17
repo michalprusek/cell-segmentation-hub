@@ -2479,7 +2479,7 @@ export default {
       mainChannelNote:
         'Avec plusieurs canaux de fluorescence, vous choisissez celui de results.csv.',
       mainChannelNoteText:
-        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient le canal que vous choisissez après l’import ; la plus courte longueur d’onde (TIRF 488 avant TIRF 640) est présélectionnée, et la carte de l’exécution indique lequel. Un canal sans canal de solution de sa longueur d’onde n’en reçoit jamais un autre de lui-même : la page demande quel canal de solution lui revient, « aucun » étant suggéré, et sans aucun sa colonne de solution reste vide, ce que la carte signale aussi.',
+        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient le canal que vous choisissez après l’import ; la plus courte longueur d’onde (TIRF 488 avant TIRF 640) est présélectionnée, et la carte de l’exécution indique lequel. Un canal mesuré ne reçoit un canal de solution d’une autre longueur d’onde que par votre réponse : si le dossier a des canaux de solution mais aucun de sa longueur d’onde, la page demande lequel lui revient, « aucun » étant suggéré. Sans aucun, sa colonne de solution reste vide, et la carte le signale.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
         'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits, quelle qu’en soit la raison. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche. Une tâche qui attend des réponses sur ses canaux conserve ses fichiers les mêmes 30 jours, comptés depuis l’import ou la dernière réponse ; restée sans réponse, elle expire et le dossier doit être importé de nouveau.',
@@ -3492,6 +3492,8 @@ export default {
         'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
       q5Recording: 'enregistrement {{n}}',
       q5Both: 'les deux',
+      q5Detail: '{{time}} · positions : {{positions}} · {{files}}',
+      timeUnknown: 'heure non enregistrée',
       q6: 'Il manque {{channels}} au puits {{well}}.',
       q6Measure: 'mesurer ce qu’il contient',
       q6Skip: 'ne pas mesurer le puits',
