@@ -38,8 +38,10 @@ import {
 import {
   getContainerTracks,
   listProjectVideos,
+  toChannelDtos,
 } from '../../services/kymographs/kymographCatalog';
 import { renderKymographTrack } from '../../services/kymographs/kymographRender';
+import { kymographStoreService } from '../../services/kymographs/kymographStoreService';
 import {
   KymoSetConflictError,
   KymoSetNotFoundError,
@@ -329,6 +331,13 @@ kymographRoutes.get(
         return;
       }
       ResponseHelper.success(res, await getContainerTracks(container));
+      // The page that lists a video's microtubules opens them next: fill
+      // their kymograph store (`kymographStoreService.ts`). A full store costs
+      // the job a stat per file and no ML. Not left to the thumbnail request:
+      // the pages ask for a thumbnail only while its version is missing.
+      for (const { name } of toChannelDtos(container.channels)) {
+        kymographStoreService.request(container.id, name);
+      }
     } catch (err) {
       sendKymographError(res, err);
     }

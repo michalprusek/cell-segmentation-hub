@@ -391,6 +391,16 @@ describe('prune', () => {
     );
   });
 
+  it('leaves the kymograph store files alone: the store job prunes its own', async () => {
+    // Of a track the index no longer has, which the prune would otherwise take.
+    const STORE = 't9.0123456789abcdef.image.kymo.json';
+    await put(path.join(chDir(), STORE));
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(await exists(path.join(chDir(), STORE))).toBe(true);
+    expect(await exists(file('t9', OTHER))).toBe(false);
+  });
+
   it('removes channel dirs the container no longer declares', async () => {
     await svc.requestRender(C, 'GFP');
     await idle(svc);

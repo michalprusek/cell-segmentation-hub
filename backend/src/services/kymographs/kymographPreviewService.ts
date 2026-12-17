@@ -60,6 +60,7 @@ import {
   kymographPreviewVersion,
   resolvePreviewColour,
 } from './kymographPreviewPaths';
+import { isKymographStoreFileName } from './kymographRenderStore';
 
 /** ≤ 256 px on the long side. The spec leaves the size to the builder; the
  *  kymograph is fitted inside (`fit: 'inside'`) and never enlarged. */
@@ -453,8 +454,10 @@ export class KymographPreviewService {
    * Superseded versions and re-minted trackIds are removed only here: the
    * storage GC cannot compute versions without the track index. Dot files are
    * an in-flight or crashed write and are never pruned here; the storage GC
-   * removes them after a day. A container that declares no channels at all
-   * (a legacy row) keeps its channel dirs, since nothing says which are gone.
+   * removes them after a day. The kymograph store's files share the channel
+   * dir and are its own job's to prune (`kymographStoreService.ts`). A
+   * container that declares no channels at all (a legacy row) keeps its
+   * channel dirs, since nothing says which are gone.
    */
   private async prune(
     row: ContainerRow,
@@ -468,7 +471,11 @@ export class KymographPreviewService {
     const stale: Array<{ entry: string; abs: string }> = [];
     try {
       for (const entry of await listDir(channelDir)) {
-        if (!entry.name.startsWith('.') && !keep.has(entry.name)) {
+        if (
+          !entry.name.startsWith('.') &&
+          !keep.has(entry.name) &&
+          !isKymographStoreFileName(entry.name)
+        ) {
           stale.push({
             entry: `${channel}/${entry.name}`,
             abs: path.join(channelDir, entry.name),

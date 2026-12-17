@@ -56,6 +56,10 @@ vi.mock(
 vi.mock('../../../services/kymographs/kymographRender', () => ({
   renderKymographTrack: vi.fn(),
 }));
+const storeRequest = vi.hoisted(() => vi.fn());
+vi.mock('../../../services/kymographs/kymographStoreService', () => ({
+  kymographStoreService: { request: storeRequest },
+}));
 vi.mock(
   '../../../services/kymographs/trajectorySetStore',
   async importOriginal => ({
@@ -770,10 +774,20 @@ describe('GET lists', () => {
     expect(res.body).toEqual({ success: true, data: answer });
   });
 
+  it('GET tracks queues the kymograph store of every channel the video declares', async () => {
+    tracks.mockResolvedValue({ containerId: C, tracks: [], orphans: [] } as never);
+    await request(app).get(tracksUrl()).expect(200);
+    expect(storeRequest.mock.calls).toEqual([
+      [C, 'GFP'],
+      [C, 'IRM'],
+    ]);
+  });
+
   it('a failing list is a 500 with its message', async () => {
     tracks.mockRejectedValue(new Error('db down'));
     const res = await request(app).get(tracksUrl()).expect(500);
     expect(res.body).toMatchObject({ success: false, error: 'db down' });
+    expect(storeRequest).not.toHaveBeenCalled();
   });
 });
 

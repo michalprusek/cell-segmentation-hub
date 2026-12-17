@@ -25,6 +25,7 @@ import { authenticate } from '../../middleware/auth';
 import { ResponseHelper } from '../../utils/response';
 import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
 import { kymographPreviewService } from '../../services/kymographs/kymographPreviewService';
+import { kymographStoreService } from '../../services/kymographs/kymographStoreService';
 import { KYMO_PREVIEW_VERSION_PATTERN } from '../../services/kymographs/kymographPreviewPaths';
 import {
   channelValidator,
@@ -99,6 +100,9 @@ kymographPreviewRoutes.post(
         containerId,
         channel
       );
+      // The page that lists the thumbnails is the one whose microtubules
+      // open next: fill their kymograph store too (a no-op when it is full).
+      kymographStoreService.request(containerId, channel);
       ResponseHelper.success(res, result, undefined, result.queued ? 202 : 200);
     } catch (error) {
       sendServerError(res, error);
