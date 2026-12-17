@@ -119,20 +119,22 @@ describe('KymographMetricsTable', () => {
       ]),
     });
 
+    // The title holds the two halves on two lines; Testing Library compares
+    // it with its whitespace collapsed to single spaces.
     const a1 = within(row('a1')).getByTitle(
-      'Reaches the left end (continues off the microtubule)\n' +
+      'Reaches the left end (continues off the microtubule) ' +
         'Reaches the first frame (may have started before the recording)'
     );
     expect(a1).toHaveTextContent('←↑');
     const e1 = within(row('e_1')).getByTitle(
-      'Stays within the microtubule\nReaches the first and the last frame'
+      'Stays within the microtubule Reaches the first and the last frame'
     );
     expect(e1).toHaveTextContent('↕');
     expect(e1).not.toHaveTextContent('—');
     // Neither end of either axis: the dash, and both halves of the tooltip.
     expect(
       within(row('m_1')).getByTitle(
-        'Stays within the microtubule\nStarts and ends within the recording'
+        'Stays within the microtubule Starts and ends within the recording'
       )
     ).toHaveTextContent(/^—$/);
   });
