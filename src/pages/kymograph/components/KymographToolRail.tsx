@@ -171,17 +171,14 @@ export function KymographToolRail({
 
       <RailSeparator />
 
+      {/* A toggle: one name, its state in aria-pressed (pressed = shown).
+          The sidebar's link names the action instead ("Hide trajectories"). */}
       <RailViewButton
         icon={trajectoriesVisible ? Eye : EyeOff}
-        label={String(
-          t(
-            trajectoriesVisible
-              ? 'kymographEditor.trajectories.hide'
-              : 'kymographEditor.trajectories.show'
-          )
-        )}
+        label={String(t('kymographEditor.shortcuts.toggleTrajectories'))}
         shortcut={kymographShortcutKeys('toggleTrajectories')}
         disabled={false}
+        pressed={trajectoriesVisible}
         onClick={() => onTrajectoriesVisibleChange(!trajectoriesVisible)}
       />
     </div>

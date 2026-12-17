@@ -1330,8 +1330,9 @@ export default function KymographEditor() {
           the user goes next, not a tool of this kymograph. */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Below sm (a phone) the side panels would take more than the whole
-            width, so the list narrows and the sidebar steps aside: the
-            kymograph keeps ~260 px. */}
+            width, so the list narrows and the sidebar steps aside; up to lg
+            the sidebar keeps the metrics table's old widths, and from lg on
+            it is the user's (the resize handle). */}
         <aside className="w-24 shrink-0 overflow-y-auto border-r p-3 sm:w-40 md:w-52 lg:w-64">
           <KymographTrackList
             status={listStatus}
@@ -1407,17 +1408,22 @@ export default function KymographEditor() {
               onPointerCancel={sidebar.onResizeEnd}
               onKeyDown={sidebar.onResizeKey}
               title={String(t('segmentation.resizeSidebar'))}
-              className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-violet-400/60 focus-visible:bg-violet-500 focus-visible:outline-none sm:block"
+              className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-violet-400/60 focus-visible:bg-violet-500 focus-visible:outline-none lg:block"
             />
             <aside
               data-testid="kymograph-sidebar"
-              className="hidden shrink-0 flex-col overflow-y-auto sm:flex"
-              style={{ width: sidebar.width }}
+              data-sidebar-width={sidebar.width}
+              className="hidden shrink-0 flex-col overflow-y-auto sm:flex sm:w-56 md:w-72 lg:w-[var(--sidebar-w)]"
+              style={{ ['--sidebar-w' as string]: `${sidebar.width}px` }}
             >
               <KymographDisplaySection
                 display={display}
                 samples={raw.samples}
-                rawStatus={raw.status}
+                // No answer yet is not "no raw PNG": the card says nothing
+                // until the image response is here.
+                rawStatus={
+                  shown && render.image.data ? raw.status : 'decoding'
+                }
                 colour={channelColor ?? '#FFFFFF'}
               />
               <KymographTrajectoriesSection

@@ -34,8 +34,9 @@ export function KymographDisplaySection({
   const shown = display.window;
 
   // As in the video editor: the tracks span the data, and the axis needs a
-  // positive span even for a kymograph of one value.
-  const rangeMax = samples ? Math.max(1, samples.max) : 1;
+  // positive span even for a kymograph of one value. A window kept from a
+  // brighter microtubule of the same video stays on the track.
+  const rangeMax = samples ? Math.max(1, samples.max, shown?.[1] ?? 0) : 1;
   const axisMin = samples ? Math.max(0, Math.min(samples.min, rangeMax - 1)) : 0;
 
   const note =
