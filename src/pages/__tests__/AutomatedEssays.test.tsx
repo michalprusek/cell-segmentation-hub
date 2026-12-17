@@ -253,6 +253,44 @@ describe('AutomatedEssays upload refused for too many files', () => {
   });
 });
 
+describe('AutomatedEssays flat-field switch', () => {
+  const stageAndUpload = async (toggle: boolean) => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({ jobId: 'job-9' });
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    const sw = await screen.findByTestId('essays-flat-field');
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+    expect(
+      screen.getByText('Correct uneven illumination (flat field)')
+    ).toBeInTheDocument();
+    if (toggle) fireEvent.click(sw);
+    fireEvent.click(screen.getByText('Upload & process'));
+    await waitFor(() => expect(mockUploadEssays).toHaveBeenCalledTimes(1));
+    return mockUploadEssays.mock.calls[0][1];
+  };
+
+  it('is on by default and sends flatField: true', async () => {
+    const opts = await stageAndUpload(false);
+    expect(opts.options).toEqual({ flatField: true });
+  });
+
+  it('switched off, sends flatField: false', async () => {
+    const opts = await stageAndUpload(true);
+    expect(opts.options).toEqual({ flatField: false });
+  });
+});
+
 describe('AutomatedEssays run notices and stored error keys', () => {
   it('shows the unmeasured channel of a completed run that has no error', async () => {
     mockListEssayJobs.mockResolvedValue([

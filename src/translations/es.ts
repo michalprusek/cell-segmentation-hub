@@ -3361,6 +3361,9 @@ export default {
     filesSelected: '{{count}} archivo(s) .nd2 seleccionados',
     clear: 'Limpiar',
     uploadAndProcess: 'Subir y procesar',
+    flatField: 'Corregir la iluminación desigual (flat field)',
+    flatFieldHint:
+      'Mide con las imágenes de solución del canal cuánta luz recibe cada punto del campo y divide por ese perfil las intensidades con el fondo restado, de modo que un microtúbulo en una esquina da el mismo valor que en el centro. Las columnas de intensidad sin procesar no cambian; un canal sin imágenes de solución no se corrige.',
     uploading: 'Subiendo… {{percent}} %',
     jobStarted: 'Subida completa: procesamiento iniciado',
     uploadFailed: 'Error al subir',
@@ -3392,7 +3395,7 @@ export default {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
       noSolution:
-        'No hay canal de solución para {{channel}}: la columna de solución está vacía.',
+        'No hay canal de solución para {{channel}}: la columna de solución está vacía, por lo que sus intensidades no pueden corregirse por la iluminación desigual.',
       focusUncalibrated:
         '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
       saturated:
@@ -3404,6 +3407,10 @@ export default {
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
       wellsNotMeasured:
         'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      flatField:
+        '{{channel}}: intensidades corregidas por la iluminación desigual a partir de {{solution}} (imágenes: {{count}}, esquinas al {{corner}} % del centro, perfil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensidades sin corregir por la iluminación desigual, {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
@@ -3421,6 +3428,14 @@ export default {
         'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
       segmentationFailed: 'la segmentación falló en todas las posiciones',
       other: 'por otro motivo',
+    },
+    flatReason: {
+      noSolution: 'no hay canal de solución',
+      weakSolution:
+        'las imágenes de solución apenas superan el offset de la cámara',
+      badFit:
+        'las imágenes de solución no dan un perfil de iluminación utilizable',
+      other: 'no se pudieron usar las imágenes de solución',
     },
     error: {
       emptyOutput:

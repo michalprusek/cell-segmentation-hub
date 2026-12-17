@@ -3154,6 +3154,9 @@ export default {
     filesSelected: '已选择 {{count}} 个 .nd2 文件',
     clear: '清除',
     uploadAndProcess: '上传并处理',
+    flatField: '校正不均匀照明（平场校正）',
+    flatFieldHint:
+      '根据该通道的溶液图像测量视野中各点的照明强度，并用该照明分布去除扣除背景后的强度，使角落中的微管与中心的微管读数一致。原始强度列保持不变；没有溶液图像的通道不做校正。',
     uploading: '上传中… {{percent}}%',
     jobStarted: '上传完成 — 已开始处理',
     uploadFailed: '上传失败',
@@ -3182,7 +3185,8 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
-      noSolution: '{{channel}} 没有溶液通道：溶液列为空。',
+      noSolution:
+        '{{channel}} 没有溶液通道：溶液列为空，因此无法对其强度进行不均匀照明校正。',
       focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
       saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
       noMicrotubules: '没有微管的孔位（{{count}}）：{{wells}}。',
@@ -3192,6 +3196,10 @@ export default {
         'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
       wellsNotMeasured:
         '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
+      flatField:
+        '{{channel}}：已根据 {{solution}} 校正不均匀照明（图像数：{{count}}，角落亮度为中心的 {{corner}} %，分布 {{profile}}）。',
+      flatNotApplied:
+        '{{channel}}：强度未进行不均匀照明校正，{{reason}}。',
     },
     noticeRule: {
       lowestWavelength: '最低波长，未经询问自动选择',
@@ -3208,6 +3216,12 @@ export default {
       unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
       segmentationFailed: '所有位置的分割均失败',
       other: '其他原因',
+    },
+    flatReason: {
+      noSolution: '没有溶液通道',
+      weakSolution: '溶液图像仅略高于相机偏置',
+      badFit: '溶液图像无法得到可用的照明分布',
+      other: '溶液图像无法使用',
     },
     error: {
       emptyOutput:

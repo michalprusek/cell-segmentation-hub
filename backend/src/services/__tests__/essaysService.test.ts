@@ -10,6 +10,7 @@ const { prismaMock, http } = vi.hoisted(() => ({
       findUnique: vi.fn() as any,
       update: vi.fn() as any,
       updateMany: vi.fn() as any,
+      create: vi.fn() as any,
     },
   },
   http: { post: vi.fn(), get: vi.fn() },
@@ -63,6 +64,7 @@ import {
   isRetentionExpired,
   parseNotices,
   parseReadouts,
+  rerunOptions,
 } from '../essaysService';
 import { logger } from '../../utils/logger';
 
@@ -679,6 +681,77 @@ describe('rerunJob', () => {
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
     expect(prismaMock.essayJob.updateMany.mock.calls[0][0].data.status).toBe(
       'queued'
+    );
+  });
+});
+
+// ─── the flat-field switch: stored on submit, replayed on rerun ─────────────
+//
+// The page sends `flatField` (on by default); the worker reads only an explicit
+// false. A rerun must repeat the run's own choice, so it lives on the row. A
+// row from before the switch (NULL) is replayed without it: the worker's
+// default, which is what that run had.
+
+describe('flatField (stored on the row, replayed by a rerun)', () => {
+  const svc = () => EssaysService.getInstance();
+  const file = {
+    originalname: 'WellD03_ChannelIRM_TIRF_488_Seq0000.nd2',
+    path: '/tmp/essays-upload-1',
+  } as Express.Multer.File;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    http.post.mockReset();
+    http.post.mockResolvedValue({ status: 202, data: {} });
+    prismaMock.essayJob.create.mockReset();
+    prismaMock.essayJob.create.mockResolvedValue({});
+    fsMkdir.mockReset();
+    fsMkdir.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    [{ flatField: false }, false],
+    [{ flatField: true }, true],
+    [{}, null],
+  ])('submitJob with %j stores %s and posts the options as sent', async (options, stored) => {
+    await svc().submitJob(USER, [file], options);
+    expect(prismaMock.essayJob.create.mock.calls[0][0].data.flatField).toBe(
+      stored
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      '/process',
+      expect.objectContaining({ options })
+    );
+  });
+
+  it.each([
+    [false, { flatField: false }],
+    [true, { flatField: true }],
+    [null, {}],
+    [undefined, {}],
+  ])('rerunOptions of a row with flatField %s is %j', (flatField, expected) => {
+    expect(rerunOptions({ flatField })).toStrictEqual(expected);
+  });
+
+  it('a rerun of a run that had it off posts it off again', async () => {
+    fsAccess.mockReset();
+    fsAccess.mockResolvedValue(undefined);
+    fsRm.mockReset();
+    fsReadFile.mockReset();
+    prismaMock.essayJob.findFirst.mockReset();
+    prismaMock.essayJob.findFirst.mockResolvedValue({
+      ...row,
+      id: JOB,
+      status: 'completed',
+      flatField: false,
+    });
+    prismaMock.essayJob.updateMany.mockReset();
+    prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    expect(http.post).toHaveBeenCalledWith(
+      '/process',
+      expect.objectContaining({ jobId: JOB, options: { flatField: false } })
     );
   });
 });

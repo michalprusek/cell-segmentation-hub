@@ -123,6 +123,14 @@ export interface EssayJobOptions {
   limitWells?: number;
   noOverlays?: boolean;
   noJson?: boolean;
+  /**
+   * Divide the background-subtracted readouts by the illumination
+   * (flat-field) profile the run builds from its own solution channel
+   * (backend/essays/module/mt_pipeline/flat.py). The worker's default is ON;
+   * only `false` switches it off (`--no-flat-field`). Stored on the job row
+   * (`flatField`) so a rerun repeats the run's own choice.
+   */
+  flatField?: boolean;
 }
 
 /** Shape of the worker's status.json (see backend/essays/essays_api.py). */
@@ -360,6 +368,17 @@ export function keepMarkerOf(ws: WorkerStatus | null): {
 }
 
 const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
+
+/**
+ * The options a rerun posts: the ones the original run stored on its row.
+ * `flatField` NULL means the original request did not send it, so neither
+ * does the rerun (the worker's default).
+ */
+export function rerunOptions(job: {
+  flatField?: boolean | null;
+}): EssayJobOptions {
+  return typeof job.flatField === 'boolean' ? { flatField: job.flatField } : {};
+}
 
 /**
  * Notices that describe the result tables, which only a completed run has.
@@ -748,6 +767,9 @@ export class EssaysService {
         fileCount: files.length,
         inputKey: path.posix.join('essays', userId, jobId, 'input'),
         outputKey: path.posix.join('essays', userId, jobId, 'output'),
+        // Null when the request did not say: the worker's default (on), and
+        // what rerunJob replays as "not sent".
+        flatField: options.flatField ?? null,
       },
     });
 
@@ -802,11 +824,14 @@ export class EssaysService {
    * for a button. The cost is that a partial run's existing zip is replaced by
    * the new run's; the UI says so before asking.
    *
-   * No options are stored or replayed because none are ever sent: the page
-   * posts files and a folder name only, so every run uses the worker's
-   * defaults and a re-run reproduces the original exactly. If an options UI is
-   * ever added, it must persist them on the row and pass them here, or a re-run
-   * will quietly differ from the run it repeats.
+   * The one option the page sends, `flatField`, is stored on the row and
+   * replayed here; a row without it (NULL: submitted before the switch
+   * existed, or by a caller that did not send it) is replayed without it,
+   * which is the worker's default, as the original run was. Every other
+   * option is never sent by the page, so it runs on the worker's default both
+   * times. A new option in the page must be persisted on the row and passed
+   * here the same way, or a re-run will quietly differ from the run it
+   * repeats.
    *
    * Order matters. The previous run's status.json goes first: once the row is
    * queued again, a reconcile tick that still found its 'completed' state
@@ -926,7 +951,7 @@ export class EssaysService {
         jobId,
         inputDir,
         outDir: outputDir,
-        options: {},
+        options: rerunOptions(job),
       });
     } catch (e) {
       const err = e as { code?: string; message?: string };

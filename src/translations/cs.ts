@@ -3320,6 +3320,9 @@ export default {
     filesSelected: 'Vybráno {{count}} souborů .nd2',
     clear: 'Vymazat',
     uploadAndProcess: 'Nahrát a zpracovat',
+    flatField: 'Opravit nerovnoměrné osvětlení (flat field)',
+    flatFieldHint:
+      'Ze snímků roztoku daného kanálu změří, jak silně je osvětlené každé místo zorného pole, a intenzity po odečtení pozadí tímto profilem vydělí. Mikrotubulus v rohu pak má stejnou hodnotu jako ve středu. Surové sloupce intenzit zůstávají beze změny; kanál bez snímků roztoku se neopravuje.',
     uploading: 'Nahrávání… {{percent}} %',
     jobStarted: 'Nahrávání dokončeno — zpracování zahájeno',
     uploadFailed: 'Nahrávání selhalo',
@@ -3351,7 +3354,7 @@ export default {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
       noSolution:
-        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný.',
+        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný, takže jeho intenzity nejde opravit na nerovnoměrné osvětlení.',
       focusUncalibrated:
         '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
       saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
@@ -3362,6 +3365,10 @@ export default {
         'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
       wellsNotMeasured:
         'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
+      flatField:
+        '{{channel}}: intenzity jsou opravené na nerovnoměrné osvětlení podle {{solution}} (počet snímků: {{count}}, rohy mají {{corner}} % jasu středu, profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intenzity nejsou opravené na nerovnoměrné osvětlení, {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
@@ -3378,6 +3385,12 @@ export default {
       unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
       segmentationFailed: 'segmentace selhala na všech pozicích',
       other: 'z jiného důvodu',
+    },
+    flatReason: {
+      noSolution: 'chybí kanál roztoku',
+      weakSolution: 'snímky roztoku jsou jen o málo jasnější než offset kamery',
+      badFit: 'ze snímků roztoku nevyšel použitelný profil osvětlení',
+      other: 'snímky roztoku nešlo použít',
     },
     error: {
       emptyOutput:

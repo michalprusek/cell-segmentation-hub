@@ -3382,6 +3382,9 @@ export default {
     filesSelected: '{{count}} .nd2-Datei(en) ausgewählt',
     clear: 'Leeren',
     uploadAndProcess: 'Hochladen & verarbeiten',
+    flatField: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+    flatFieldHint:
+      'Misst aus den Lösungsaufnahmen des Kanals, wie hell jede Stelle des Bildfelds beleuchtet ist, und teilt die hintergrundbereinigten Intensitäten durch dieses Profil, sodass ein Mikrotubulus in einer Ecke denselben Wert ergibt wie in der Mitte. Rohe Intensitätsspalten bleiben unverändert; ein Kanal ohne Lösungsaufnahmen wird nicht korrigiert.',
     uploading: 'Hochladen… {{percent}} %',
     jobStarted: 'Upload abgeschlossen – Verarbeitung gestartet',
     uploadFailed: 'Upload fehlgeschlagen',
@@ -3414,7 +3417,7 @@ export default {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
       noSolution:
-        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer.',
+        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer, daher können seine Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert werden.',
       focusUncalibrated:
         '{{channel}}: Die Fokusprüfung ist für diesen Kanal nicht kalibriert, nur Werte.',
       saturated:
@@ -3426,6 +3429,10 @@ export default {
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
       wellsNotMeasured:
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      flatField:
+        '{{channel}}: Intensitäten auf ungleichmäßige Ausleuchtung korrigiert anhand von {{solution}} (Aufnahmen: {{count}}, Ecken bei {{corner}} % der Mitte, Profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
@@ -3446,6 +3453,14 @@ export default {
       segmentationFailed:
         'die Segmentierung ist an jeder Position fehlgeschlagen',
       other: 'aus einem anderen Grund',
+    },
+    flatReason: {
+      noSolution: 'es gibt keinen Lösungskanal',
+      weakSolution:
+        'die Lösungsaufnahmen sind kaum heller als der Kamera-Offset',
+      badFit:
+        'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
+      other: 'die Lösungsaufnahmen waren nicht verwendbar',
     },
     error: {
       emptyOutput:

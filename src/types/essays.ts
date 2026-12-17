@@ -115,4 +115,11 @@ export interface EssayJobOptions {
   limitWells?: number;
   noOverlays?: boolean;
   noJson?: boolean;
+  /**
+   * Divide the background-subtracted readouts by the illumination profile the
+   * run builds from its own solution channel. The worker's default is on;
+   * only `false` switches it off. See EssayJobOptions in
+   * backend/src/services/essaysService.ts.
+   */
+  flatField?: boolean;
 }

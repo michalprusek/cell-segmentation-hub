@@ -3372,6 +3372,9 @@ export default {
     filesSelected: '{{count}} .nd2 file(s) selected',
     clear: 'Clear',
     uploadAndProcess: 'Upload & process',
+    flatField: 'Correct uneven illumination (flat field)',
+    flatFieldHint:
+      "Measures how brightly each point of the field is lit from the channel's own solution fields and divides the background-subtracted intensities by it, so a microtubule in a corner reads like one in the centre. Raw intensity columns stay as recorded; a channel without solution fields is not corrected.",
     uploading: 'Uploading… {{percent}}%',
     jobStarted: 'Upload complete — processing started',
     uploadFailed: 'Upload failed',
@@ -3403,7 +3406,7 @@ export default {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
       noSolution:
-        'No solution channel for {{channel}}: the solution column is empty.',
+        'No solution channel for {{channel}}: the solution column is empty, so its intensities cannot be corrected for uneven illumination.',
       focusUncalibrated:
         '{{channel}}: the focus check is not calibrated for this channel, scores only.',
       saturated:
@@ -3415,6 +3418,10 @@ export default {
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
       wellsNotMeasured:
         'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
+      flatField:
+        '{{channel}}: intensities corrected for uneven illumination from {{solution}} ({{count}} field(s), corners at {{corner}} % of the centre, profile {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensities not corrected for uneven illumination, {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',
@@ -3432,6 +3439,13 @@ export default {
         'a file could not be read, or the files do not show the same fields',
       segmentationFailed: 'segmentation failed at every position',
       other: 'for another reason',
+    },
+    flatReason: {
+      noSolution: 'there is no solution channel',
+      weakSolution:
+        'the solution fields are barely brighter than the camera offset',
+      badFit: 'the solution fields give no usable illumination profile',
+      other: 'the solution fields could not be used',
     },
     error: {
       emptyOutput:

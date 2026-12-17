@@ -3373,6 +3373,9 @@ export default {
     filesSelected: '{{count}} fichier(s) .nd2 sélectionné(s)',
     clear: 'Effacer',
     uploadAndProcess: 'Téléverser et traiter',
+    flatField: 'Corriger l’éclairage inégal (flat field)',
+    flatFieldHint:
+      'Mesure, à partir des images de solution du canal, l’éclairement de chaque point du champ et divise par ce profil les intensités après soustraction du fond : un microtubule dans un coin donne la même valeur qu’au centre. Les colonnes d’intensité brutes restent inchangées ; un canal sans images de solution n’est pas corrigé.',
     uploading: 'Téléversement… {{percent}} %',
     jobStarted: 'Téléversement terminé — traitement démarré',
     uploadFailed: 'Échec du téléversement',
@@ -3406,7 +3409,7 @@ export default {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
       noSolution:
-        'Aucun canal de solution pour {{channel}} : la colonne de solution est vide.',
+        'Aucun canal de solution pour {{channel}} : la colonne de solution est vide, ses intensités ne peuvent donc pas être corrigées de l’éclairage inégal.',
       focusUncalibrated:
         '{{channel}} : le contrôle de la mise au point n’est pas calibré pour ce canal, scores uniquement.',
       saturated:
@@ -3418,6 +3421,10 @@ export default {
         'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
       wellsNotMeasured:
         'Non mesuré, {{reason}} : {{wells}}. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+      flatField:
+        '{{channel}} : intensités corrigées de l’éclairage inégal à partir de {{solution}} (images : {{count}}, coins à {{corner}} % du centre, profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}} : intensités non corrigées de l’éclairage inégal, {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
@@ -3436,6 +3443,14 @@ export default {
         'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',
       segmentationFailed: 'la segmentation a échoué à chaque position',
       other: 'pour une autre raison',
+    },
+    flatReason: {
+      noSolution: 'il n’y a pas de canal de solution',
+      weakSolution:
+        'les images de solution dépassent à peine l’offset de la caméra',
+      badFit:
+        'les images de solution ne donnent pas de profil d’éclairage utilisable',
+      other: 'les images de solution n’ont pas pu être utilisées',
     },
     error: {
       emptyOutput:

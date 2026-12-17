@@ -58,6 +58,9 @@ export function parseOptions(raw: unknown): EssayJobOptions {
   if (typeof parsed.noJson === 'boolean') {
     out.noJson = parsed.noJson;
   }
+  if (typeof parsed.flatField === 'boolean') {
+    out.flatField = parsed.flatField;
+  }
   return out;
 }
 

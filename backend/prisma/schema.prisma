@@ -403,6 +403,9 @@ model EssayJob {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   completedAt  DateTime?
+  // The run's flat-field switch (options.flatField), replayed by Rerun. NULL =
+  // not sent (every row before 2026-12-18): the worker's default, which is on.
+  flatField    Boolean?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt], map: "idx_essayjob_user_created")
