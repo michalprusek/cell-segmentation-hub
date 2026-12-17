@@ -14,8 +14,11 @@ const SAMPLES: KymoSamples = {
   max: 60000,
 };
 
+const originalGetContext = HTMLCanvasElement.prototype.getContext;
+
 /** The 2D context every canvas of the test gets, so that what is painted
- *  can be read back (the global mock makes a new context per call). */
+ *  can be read back (the global mock makes a new context per call). As
+ *  MultiChannelCanvas.test installs its shared context. */
 function captureContext() {
   const putImageData = vi.fn();
   const createImageData = vi.fn((width: number, height: number) => ({
@@ -27,9 +30,9 @@ function captureContext() {
     putImageData,
     createImageData,
   });
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-    (() => ctx) as unknown as HTMLCanvasElement['getContext']
-  );
+  HTMLCanvasElement.prototype.getContext = vi.fn((type: string) =>
+    type === '2d' ? ctx : null
+  ) as unknown as HTMLCanvasElement['getContext'];
   return { putImageData, createImageData };
 }
 
@@ -44,7 +47,7 @@ const painted = ({ putImageData }: Captured): number[] => {
 };
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  HTMLCanvasElement.prototype.getContext = originalGetContext;
 });
 
 describe('KymographCanvas', () => {
