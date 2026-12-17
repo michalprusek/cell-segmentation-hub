@@ -12,6 +12,11 @@
  * Every answer carries the geometry hash of the track index read BEFORE the
  * kymograph was built. The editor sends it back when it creates a set, so a
  * set is never created on geometry that changed after the user saw it.
+ *
+ * The editor's two first calls at the default settings, the picture and the
+ * trajectories of a microtubule without a saved set, are answered from the
+ * kymograph store when it holds them (`kymographRenderStore.ts`), and a call
+ * that computes one of them stores it. Every other call computes as before.
  */
 
 import type {
@@ -31,8 +36,21 @@ import {
   type KymographServiceResult,
   type KymographTrack,
 } from '../kymographService';
+import { logger } from '../../utils/logger';
 import type { KymoContainerRow } from './kymographAccess';
-import { getTrackIndex, trackGeometryHash } from './trackIndex';
+import { recolourKymograph } from './kymographRecolour';
+import {
+  channelFrameStamp,
+  kymographStoreVersion,
+  readStoredPart,
+  storePartFor,
+  storedToResult,
+  toStoredPart,
+  writeStoredPart,
+  type KymoStorePart,
+  type KymoStoreTarget,
+} from './kymographRenderStore';
+import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex';
 import {
   loadReconciledSets,
   toSetDto,
@@ -133,6 +151,12 @@ export async function renderKymographTrack(
   // contrast and colour from them. Only the image call carries them; the
   // trajectory calls do not draw.
   const wantsRaw = request.mode === 'image' && request.includeImage !== false;
+  // The store part that can answer this call; for 'saved' only once it is
+  // known that the microtubule has no saved set.
+  const candidate = storePartFor(request);
+  // A call the store answers does not use the Redis response cache: the disk
+  // keeps it, and the raw matrix would double every Redis entry.
+  const useCache = candidate === null;
 
   let serviceInput: KymographServiceInput;
   let origin: KymoRenderResponse['trajectoriesOrigin'];
@@ -145,7 +169,7 @@ export async function renderKymographTrack(
       detectVelocity: false,
       includeCsv,
       ...(wantsRaw ? { includeRaw: true } : {}),
-      useCache: true,
+      useCache,
     };
     origin = 'none';
   } else if (request.mode === 'measure') {
@@ -183,13 +207,29 @@ export async function renderKymographTrack(
         intensityWidth: request.intensityWidth,
         minIntensityMinusBg: request.minIntensityMinusBg,
         includeCsv,
-        useCache: true,
+        useCache,
       };
       origin = 'auto';
     }
   }
 
-  const result = await buildKymograph(serviceInput, options);
+  // 'image' is stored for any request that matches; 'auto' only for an
+  // answer that was detected (no saved set, nothing supplied).
+  const part: KymoStorePart | null =
+    candidate === 'image' || (candidate === 'auto' && origin === 'auto')
+      ? candidate
+      : null;
+  const colour = request.channelColor ?? null;
+  const target = part
+    ? await storeTarget(container, index, trackId, geometryHash, request.channel)
+    : null;
+  let result = part && target ? await fromStore(part, target, colour) : null;
+  if (!result) {
+    result = await buildKymograph(serviceInput, options);
+    if (part && target) {
+      await toStore(part, target, result, colour);
+    }
+  }
 
   let trajectories: KymoMeasuredTrajectory[] = [];
   if (anchors) {
@@ -229,6 +269,116 @@ export async function renderKymographTrack(
     detection,
     geometryHash,
   };
+}
+
+const STORE_LOG = 'KymographStore';
+
+const storeError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** Where this call's stored answer lives; null when that cannot be told (a
+ *  frame file that cannot be read), and the call then computes. */
+async function storeTarget(
+  container: KymoContainerRow,
+  index: TrackIndex,
+  trackId: string,
+  geometryHash: string,
+  channel: string
+): Promise<KymoStoreTarget | null> {
+  try {
+    const frameStamp = await channelFrameStamp(container, index.frames, channel);
+    return {
+      container,
+      trackId,
+      channel,
+      version: kymographStoreVersion({
+        geometryHash,
+        channel,
+        frameStamp,
+        container,
+      }),
+    };
+  } catch (error) {
+    logger.warn('Kymograph store version failed', STORE_LOG, {
+      containerId: container.id,
+      channel,
+      error: storeError(error),
+    });
+    return null;
+  }
+}
+
+/** Whether a picture drawn in `stored` serves a request for `wanted`; both
+ *  null = viridis. */
+function sameColour(stored: string | null, wanted: string | null): boolean {
+  return (stored ?? '').toLowerCase() === (wanted ?? '').toLowerCase();
+}
+
+/**
+ * The stored answer as the service result, or null when there is none and the
+ * call computes. A picture in another colour is drawn from the stored raw
+ * matrix; when that fails (a matrix that does not decode) the call computes.
+ */
+async function fromStore(
+  part: KymoStorePart,
+  target: KymoStoreTarget,
+  colour: string | null
+): Promise<KymographServiceResult | null> {
+  try {
+    const stored = await readStoredPart(target, part);
+    if (!stored) {
+      return null;
+    }
+    if (stored.part === 'auto' || sameColour(stored.colour, colour)) {
+      return storedToResult(stored);
+    }
+    const png = await recolourKymograph(
+      stored.rawPngBase64,
+      stored.rawRange,
+      colour
+    );
+    if (!png) {
+      logger.warn('Kymograph store recolour failed', STORE_LOG, {
+        containerId: target.container.id,
+        trackId: target.trackId,
+        channel: target.channel,
+      });
+      return null;
+    }
+    return storedToResult(stored, png);
+  } catch (error) {
+    logger.warn('Kymograph store read failed', STORE_LOG, {
+      containerId: target.container.id,
+      trackId: target.trackId,
+      channel: target.channel,
+      error: storeError(error),
+    });
+    return null;
+  }
+}
+
+/** Keep a computed answer. Best effort: the answer is served either way, and
+ *  the next call computes again. */
+async function toStore(
+  part: KymoStorePart,
+  target: KymoStoreTarget,
+  result: KymographServiceResult,
+  colour: string | null
+): Promise<void> {
+  const stored = toStoredPart(part, target, result, colour);
+  if (!stored) {
+    return;
+  }
+  try {
+    await writeStoredPart(target, stored);
+  } catch (error) {
+    logger.warn('Kymograph store write failed', STORE_LOG, {
+      containerId: target.container.id,
+      trackId: target.trackId,
+      channel: target.channel,
+      error: storeError(error),
+    });
+  }
 }
 
 /** Measure given trajectories. The detection floor is a detection setting and
