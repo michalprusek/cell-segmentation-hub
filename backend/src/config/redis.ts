@@ -3,6 +3,8 @@ import { logger } from '../utils/logger';
 
 let redisClient: RedisClientType | null = null;
 let isRedisConnected = false;
+// Set by the first successful connection; see reconnectStrategy.
+let hasEverConnected = false;
 
 /**
  * Redis configuration
@@ -11,7 +13,13 @@ const redisConfig = {
   url: process.env.REDIS_URL || 'redis://localhost:6379',
   socket: {
     reconnectStrategy: (retries: number): number | Error => {
-      if (retries > 10) {
+      // The cap is for start-up only: initializeRedis() awaits connect(), and
+      // the app must start without Redis. Once connected, never give up. An
+      // Error here closes the client for good, so a Redis restart of more than
+      // ~5 s left every sign-in answering 503 until the BACKEND was restarted,
+      // while /api/health (its own ioredis client) said healthy. Reproduced
+      // 2026-12-17 on the CERIT-SC copy.
+      if (!hasEverConnected && retries > 10) {
         logger.error('Redis: Maximum reconnection attempts reached');
         return new Error('Maximum reconnection attempts reached');
       }
@@ -52,6 +60,7 @@ export async function initializeRedis(): Promise<void> {
     redisClient.on('ready', () => {
       logger.info('Redis client ready');
       isRedisConnected = true;
+      hasEverConnected = true;
     });
 
     redisClient.on('end', () => {
