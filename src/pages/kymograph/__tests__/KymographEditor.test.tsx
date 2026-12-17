@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   act,
   fireEvent,
@@ -36,6 +36,7 @@ import type {
   KymoTracksResponse,
   KymoTrajectory,
 } from '@/types/kymograph';
+import { autoWindowStep } from '@/pages/segmentation/components/sidebar/autoWindow';
 import KymographEditor from '../KymographEditor';
 import {
   A1,
@@ -65,6 +66,7 @@ import {
   makeAppQueryClient,
   withSelectGaps,
 } from '../testing/kymoTestUtils';
+import { png16, withNodeBlob } from '../testing/png16Fixture';
 
 const nav = vi.hoisted(() => ({ hold: false, held: vi.fn() }));
 
@@ -110,10 +112,15 @@ vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
   useKymographPreviewUpdates: vi.fn(),
 }));
 vi.mock('../components/KymographViewer', () => ({
+  // As the real viewer: the page's own picture (the canvas painted from the
+  // raw samples) in place of the server's image, which takes the display
+  // filter.
   KymographViewer: ({
     children,
     imageSrc,
     imageAlt,
+    imageStyle,
+    picture,
     status,
   }: {
     children?: (api: {
@@ -122,10 +129,15 @@ vi.mock('../components/KymographViewer', () => ({
     }) => ReactNode;
     imageSrc: string | null;
     imageAlt: string;
+    imageStyle?: CSSProperties;
+    picture?: ReactNode;
     status: string;
   }) => (
     <div data-testid="viewer" data-status={status}>
-      {imageSrc ? <img alt={imageAlt} src={imageSrc} /> : null}
+      {picture ??
+        (imageSrc ? (
+          <img alt={imageAlt} src={imageSrc} style={imageStyle} />
+        ) : null)}
       <svg>
         {children?.({
           scale: 1,
@@ -1335,16 +1347,21 @@ describe('KymographEditor: the rest of the page', () => {
     expect(screen.queryByText(UNSAVED_TITLE)).toBeNull();
   });
 
-  it('the arrow keys step through the microtubules without wrapping', async () => {
+  it('PgDn and PgUp step through the microtubules without wrapping', async () => {
     renderPage();
     await loaded();
-    await user.keyboard('{ArrowRight}');
-    await waitFor(() => expect(probe()).toBe(URL_B));
-    await loaded();
+    // The arrows were these keys until 2026-12; they are free now, as in the
+    // video editor, where they belong to the frames.
     await user.keyboard('{ArrowRight}');
     await pause(50);
+    expect(probe()).toBe(URL_A);
+    await user.keyboard('{PageDown}');
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+    await user.keyboard('{PageDown}');
+    await pause(50);
     expect(probe()).toBe(URL_B);
-    await user.keyboard('{ArrowLeft}');
+    await user.keyboard('{PageUp}');
     await waitFor(() => expect(probe()).toBe(URL_A));
   });
 
@@ -1354,9 +1371,8 @@ describe('KymographEditor: the rest of the page', () => {
     renderPage();
     await loaded();
     fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
-    await user.keyboard('d');
-    const draw = () =>
-      screen.getByRole('button', { name: /^Draw a trajectory/ });
+    await user.keyboard('p');
+    const draw = () => screen.getByRole('button', { name: 'Draw trajectory' });
     expect(draw()).toHaveAttribute('aria-pressed', 'true');
 
     await withSelectGaps(async () => {
@@ -1365,7 +1381,7 @@ describe('KymographEditor: the rest of the page', () => {
       );
       const list = await screen.findByRole('listbox');
       await waitFor(() => expect(list).toContainElement(focused()));
-      await user.keyboard('{Backspace}{Delete}{ArrowRight}v');
+      await user.keyboard('{Backspace}{Delete}{PageDown}v');
       await pause(50);
       expect(row(J2.id)).toBeInTheDocument();
       expect(probe()).toBe(URL_A);
@@ -1437,7 +1453,7 @@ describe('KymographEditor: the rest of the page', () => {
   it('tells why an edit was refused', async () => {
     renderPage();
     await loaded();
-    await user.keyboard('d');
+    await user.keyboard('p');
     const background = screen.getByTestId('overlay-background');
     fireEvent.click(background, { clientX: 10, clientY: 2 });
     fireEvent.click(background, { clientX: 12, clientY: 2 });
@@ -1544,7 +1560,7 @@ describe('KymographEditor: the rest of the page', () => {
     const rows = () =>
       document.querySelectorAll('[data-testid^="metrics-row-"]').length;
     expect(rows()).toBe(2);
-    await user.keyboard('d');
+    await user.keyboard('p');
     const background = screen.getByTestId('overlay-background');
     fireEvent.click(background, { clientX: 10, clientY: 0 });
     fireEvent.click(background, { clientX: 12, clientY: 2 });
@@ -1566,7 +1582,7 @@ describe('KymographEditor: the rest of the page', () => {
     const rows = () =>
       document.querySelectorAll('[data-testid^="metrics-row-"]').length;
     fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
-    await user.keyboard('d');
+    await user.keyboard('p');
     const handles = await screen.findAllByTestId('vertex-handle');
     expect(handles.map(h => h.getAttribute('data-extend'))).toEqual([
       'head',
@@ -1700,6 +1716,197 @@ describe('KymographEditor: the rest of the page', () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId('viewer')).toBeNull();
     expect(renderKymographTrack).not.toHaveBeenCalled();
+  });
+});
+
+describe('KymographEditor: the layout of the video editor', () => {
+  const rail = () =>
+    within(screen.getByRole('group', { name: 'Trajectory tools' }));
+  /** The armed tool, by the rail's pressed button. */
+  const armed = () =>
+    rail()
+      .getAllByRole('button')
+      .filter(b => b.getAttribute('aria-pressed') === 'true')
+      .map(b => b.getAttribute('aria-label'));
+  const line = (id: string) => screen.queryByTestId(`trajectory-${id}`);
+  const VISIBLE_KEY = 'spheroseg.kymograph.trajectoriesVisible.u1';
+
+  it('the rail arms a tool, a second click disarms it, and Tab cycles the tools', async () => {
+    renderPage();
+    await loaded();
+    expect(armed()).toEqual(['Select']);
+    await user.click(rail().getByRole('button', { name: 'Split' }));
+    expect(armed()).toEqual(['Split']);
+    await user.click(rail().getByRole('button', { name: 'Split' }));
+    expect(armed()).toEqual(['Select']);
+
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Draw trajectory']);
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(armed()).toEqual(['Select']);
+    // Round the end, as in the video editor.
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(armed()).toEqual(['Delete trajectory']);
+  });
+
+  it('T hides the trajectories, not the list or the measurements; Delete waits; a tool shows them again', async () => {
+    vi.mocked(localStorage.setItem).mockClear();
+    renderPage();
+    await loaded();
+    expect(line(J1.id)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`metrics-row-${J2.id}`));
+
+    await user.keyboard('t');
+    expect(line(J1.id)).toBeNull();
+    expect(line(J2.id)).toBeNull();
+    expect(screen.queryAllByTestId('vertex-handle')).toHaveLength(0);
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(localStorage.setItem).toHaveBeenCalledWith(VISIBLE_KEY, '0');
+    expect(
+      screen.getByRole('button', { name: 'Show or hide the trajectories' })
+    ).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      screen.getByRole('button', { name: 'Show trajectories' })
+    ).toBeInTheDocument();
+
+    // What cannot be seen is not deleted.
+    await user.keyboard('{Delete}');
+    await pause(50);
+    expect(row(J2.id)).toBeInTheDocument();
+    expect(saveState()).toBe('Saved');
+
+    // Choosing a tool shows them: it acts on them.
+    await user.keyboard('p');
+    expect(line(J1.id)).toBeInTheDocument();
+    expect(armed()).toEqual(['Draw trajectory']);
+    expect(localStorage.setItem).toHaveBeenCalledWith(VISIBLE_KEY, '1');
+  });
+
+  it("the rail's eye and the sidebar's link hide and show them too", async () => {
+    renderPage();
+    await loaded();
+    await user.click(
+      screen.getByRole('button', { name: 'Show or hide the trajectories' })
+    );
+    expect(line(J1.id)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show trajectories' }));
+    expect(line(J1.id)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Hide trajectories' }));
+    expect(line(J1.id)).toBeNull();
+    await user.click(rail().getByRole('button', { name: 'Merge' }));
+    expect(line(J1.id)).toBeInTheDocument();
+    expect(armed()).toEqual(['Merge']);
+  });
+
+  it('a hidden overlay stays hidden on the next visit', async () => {
+    vi.mocked(localStorage.getItem).mockImplementation(key =>
+      key === VISIBLE_KEY ? '0' : null
+    );
+    renderPage();
+    await loaded();
+    expect(line(J1.id)).toBeNull();
+    expect(screen.getByTestId('overlay-background')).toBeInTheDocument();
+  });
+
+  /** The Display card: its title row's parent. */
+  const displayCard = () =>
+    screen.getByRole('heading', { name: 'Display' }).parentElement
+      ?.parentElement as HTMLElement;
+
+  it('without raw intensities from the server, Display says why once the kymograph is there, and Brightness still applies', async () => {
+    const image = held<KymoRenderResponse>();
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? image.promise
+          : savedResponse(trackId === 'track_B' ? SET_B : SET)
+    );
+    const note = enT('kymographEditor.display.windowUnavailable');
+    renderPage();
+    await loaded();
+    expect(displayCard()).toBeInTheDocument();
+    // On its way: nothing to explain yet.
+    expect(screen.queryByText(note)).toBeNull();
+
+    await act(async () => image.resolve(imageResponse({ trackId: 'track_A' })));
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(
+      within(displayCard()).queryByRole('button', { name: 'Auto' })
+    ).toBeNull();
+    const [brightness] = within(displayCard()).getAllByRole('spinbutton');
+    fireEvent.change(brightness, { target: { value: '150' } });
+    expect(
+      (screen.getByRole('img', { name: 'Kymograph: T1' }) as HTMLImageElement)
+        .style.filter
+    ).toBe('brightness(1.5) contrast(1)');
+  });
+
+  describe('with raw intensities from the server', () => {
+    withNodeBlob();
+    // 50 columns x 4 rows, the size of the fixtures' kymograph.
+    const VALUES = Array.from({ length: 200 }, (_, i) => 1000 + i * 10);
+
+    it('paints the kymograph itself, through Auto, and Min / Max repaint it', async () => {
+      vi.mocked(renderKymographTrack).mockImplementation(
+        async (_c, trackId, req) =>
+          req.mode === 'image'
+            ? imageResponse({
+                trackId,
+                rawPngBase64: png16(50, 4, VALUES),
+                rawRange: [1000, 2990],
+              })
+            : savedResponse(trackId === 'track_B' ? SET_B : SET)
+      );
+      renderPage();
+      await loaded();
+      const canvas = await screen.findByTestId('kymograph-canvas');
+      expect(canvas).toHaveAttribute('width', '50');
+      expect(canvas).toHaveAttribute('height', '4');
+      expect(canvas).toHaveAccessibleName('Kymograph: T1');
+      // The server's image steps aside; the overlay stays on the canvas.
+      expect(screen.getAllByRole('img', { name: 'Kymograph: T1' })).toEqual([
+        canvas,
+      ]);
+      expect(line(J1.id)).toBeInTheDocument();
+
+      // The first window is what Auto's first press gives, as in the video
+      // editor.
+      const { window: auto } = autoWindowStep(
+        {
+          data: Uint16Array.from(VALUES),
+          bitDepth: 16,
+          min: 1000,
+          max: 2990,
+        },
+        0
+      );
+      const values = () =>
+        within(displayCard())
+          .getAllByRole('spinbutton')
+          .map(b => (b as HTMLInputElement).value);
+      expect(values()).toEqual([
+        String(auto[0]),
+        String(auto[1]),
+        '100',
+        '100',
+      ]);
+      expect(
+        within(displayCard()).getByRole('button', { name: 'Auto' })
+      ).toBeEnabled();
+      expect(
+        screen.queryByText(enT('kymographEditor.display.windowUnavailable'))
+      ).toBeNull();
+
+      const [min, , , contrast] =
+        within(displayCard()).getAllByRole('spinbutton');
+      fireEvent.change(min, { target: { value: '1500' } });
+      expect(values()[0]).toBe('1500');
+      fireEvent.change(contrast, { target: { value: '80' } });
+      expect(screen.getByTestId('kymograph-canvas').style.filter).toBe(
+        'brightness(1) contrast(0.8)'
+      );
+    });
   });
 });
 

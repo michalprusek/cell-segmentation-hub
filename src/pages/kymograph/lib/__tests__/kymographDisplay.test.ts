@@ -1,0 +1,187 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  KYMO_DISPLAY_MAX_VIDEOS,
+  KYMO_SIDEBAR_WIDTH_KEY,
+  KYMO_SMOOTH_KEY,
+  kymoDisplayKey,
+  kymoTrajectoriesVisibleKey,
+  paintKymograph,
+  readKymoDisplay,
+  writeKymoDisplay,
+  type KymoSamples,
+} from '../kymographDisplay';
+
+const samples = (values: number[]): KymoSamples => ({
+  width: values.length,
+  height: 1,
+  bitDepth: 16,
+  data: Uint16Array.from(values),
+  min: Math.min(...values),
+  max: Math.max(...values),
+});
+
+const pixels = (out: Uint8ClampedArray) => {
+  const px: number[][] = [];
+  for (let p = 0; p < out.length; p += 4) {
+    px.push(Array.from(out.slice(p, p + 4)));
+  }
+  return px;
+};
+
+describe('paintKymograph', () => {
+  // Window 100..200 over 16-bit samples, in orange (255, 128, 0). The tone of
+  // a sample s is 0 at or below 100, 255 at or above 200, and
+  // round((s - 100) * 255 / 100) between: 150 -> round(127.5) = 128. A
+  // colour byte is (tone * c) >> 8: 128 * 255 >> 8 = 127, 128 * 128 >> 8 =
+  // 64; full tone 255 * 255 >> 8 = 254, 255 * 128 >> 8 = 127.
+  it('maps the window to black..colour and clips outside it', () => {
+    const s = samples([50, 100, 150, 200, 250, 60000]);
+    const out = new Uint8ClampedArray(s.data.length * 4);
+    paintKymograph(s, [100, 200], '#FF8000', out);
+    expect(pixels(out)).toEqual([
+      [0, 0, 0, 255],
+      [0, 0, 0, 255],
+      [127, 64, 0, 255],
+      [254, 127, 0, 255],
+      [254, 127, 0, 255],
+      [254, 127, 0, 255],
+    ]);
+  });
+
+  it('paints in the channel colour, white for the default', () => {
+    const s = samples([0, 1000]);
+    const green = new Uint8ClampedArray(8);
+    paintKymograph(s, [0, 1000], '#00FF00', green);
+    expect(pixels(green)).toEqual([
+      [0, 0, 0, 255],
+      [0, 254, 0, 255],
+    ]);
+    const white = new Uint8ClampedArray(8);
+    paintKymograph(s, [0, 1000], '#FFFFFF', white);
+    expect(pixels(white)[1]).toEqual([254, 254, 254, 255]);
+  });
+
+  it('a narrower window brightens the same sample', () => {
+    // 600 in 0..1000 is tone round(600 * 255 / 1000) = 153, a red byte of
+    // 153 * 255 >> 8 = 152; in 500..600 it is the window's top: full tone.
+    const s = samples([600]);
+    const wide = new Uint8ClampedArray(4);
+    const narrow = new Uint8ClampedArray(4);
+    paintKymograph(s, [0, 1000], '#FFFFFF', wide);
+    paintKymograph(s, [500, 600], '#FFFFFF', narrow);
+    expect(wide[0]).toBe(152);
+    expect(narrow[0]).toBe(254);
+  });
+});
+
+describe('kymograph display storage', () => {
+  const store = new Map<string, string>();
+  const getItem = vi.mocked(localStorage.getItem);
+  const setItem = vi.mocked(localStorage.setItem);
+  const original = getItem.getMockImplementation();
+
+  beforeEach(() => {
+    store.clear();
+    getItem.mockImplementation(k => store.get(k) ?? null);
+    setItem.mockImplementation((k, v) => {
+      store.set(k, String(v));
+    });
+  });
+  afterEach(() => {
+    if (original) getItem.mockImplementation(original);
+    setItem.mockReset();
+  });
+
+  const settings = {
+    window: [120, 900] as [number, number],
+    brightness: 130,
+    contrast: 90,
+  };
+
+  it('keys: per user for the settings and the visibility, per browser for Smooth and the width', () => {
+    expect(kymoDisplayKey('u1')).toBe('spheroseg.kymograph.display.u1');
+    expect(kymoTrajectoriesVisibleKey('u1')).toBe(
+      'spheroseg.kymograph.trajectoriesVisible.u1'
+    );
+    expect(KYMO_SMOOTH_KEY).toBe('spheroseg.kymograph.smoothImage');
+    expect(KYMO_SIDEBAR_WIDTH_KEY).toBe('spheroseg.kymograph.sidebarWidth');
+    // Never the video editor's keys.
+    expect(KYMO_SMOOTH_KEY).not.toBe('spheroseg.editor.smoothImage');
+    expect(KYMO_SIDEBAR_WIDTH_KEY).not.toBe('spheroseg.editor.sidebarWidth');
+  });
+
+  it('keeps settings per user, video and channel', () => {
+    writeKymoDisplay('u1', 'c1', 'GFP', settings);
+    expect(setItem).toHaveBeenCalledWith(
+      'spheroseg.kymograph.display.u1',
+      expect.any(String)
+    );
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual(settings);
+    expect(readKymoDisplay('u1', 'c1', 'IRM')).toBeNull();
+    expect(readKymoDisplay('u1', 'c2', 'GFP')).toBeNull();
+    expect(readKymoDisplay('u2', 'c1', 'GFP')).toBeNull();
+  });
+
+  it('a window not chosen is stored as null', () => {
+    writeKymoDisplay('u1', 'c1', 'GFP', { ...settings, window: null });
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual({
+      ...settings,
+      window: null,
+    });
+  });
+
+  it('null forgets the channel, and the video once it has none left', () => {
+    writeKymoDisplay('u1', 'c1', 'GFP', settings);
+    writeKymoDisplay('u1', 'c1', 'IRM', settings);
+    writeKymoDisplay('u1', 'c1', 'GFP', null);
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
+    expect(readKymoDisplay('u1', 'c1', 'IRM')).toEqual(settings);
+    writeKymoDisplay('u1', 'c1', 'IRM', null);
+    expect(JSON.parse(store.get(kymoDisplayKey('u1')) ?? '')).toEqual({});
+  });
+
+  it.each([
+    ['not JSON', '{oops'],
+    ['an array', '[1,2]'],
+    [
+      'a brightness past 200 %',
+      JSON.stringify({
+        c1: { at: 1, channels: { GFP: { ...settings, brightness: 500 } } },
+      }),
+    ],
+    [
+      'a window of strings',
+      JSON.stringify({
+        c1: { at: 1, channels: { GFP: { ...settings, window: ['1', '2'] } } },
+      }),
+    ],
+  ])('reads %s as nothing stored', (_what, raw) => {
+    store.set(kymoDisplayKey('u1'), raw);
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
+  });
+
+  it(`keeps the ${KYMO_DISPLAY_MAX_VIDEOS} videos changed last`, () => {
+    for (let i = 0; i <= KYMO_DISPLAY_MAX_VIDEOS; i++) {
+      writeKymoDisplay('u1', `c${i}`, 'GFP', settings, 1000 + i);
+    }
+    expect(readKymoDisplay('u1', 'c0', 'GFP')).toBeNull();
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual(settings);
+    expect(
+      readKymoDisplay('u1', `c${KYMO_DISPLAY_MAX_VIDEOS}`, 'GFP')
+    ).toEqual(settings);
+    expect(
+      Object.keys(JSON.parse(store.get(kymoDisplayKey('u1')) ?? '{}'))
+    ).toHaveLength(KYMO_DISPLAY_MAX_VIDEOS);
+  });
+
+  it('a storage that throws loses the write, not the page', () => {
+    setItem.mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    expect(() => writeKymoDisplay('u1', 'c1', 'GFP', settings)).not.toThrow();
+    getItem.mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
+  });
+});

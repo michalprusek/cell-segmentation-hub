@@ -4,6 +4,7 @@ import { enT } from '@/pages/kymograph/testing/kymoTestUtils';
 import {
   KYMOGRAPH_SHORTCUTS,
   kymographShortcutCategories,
+  kymographShortcutKeys,
   matchKymographShortcut,
   useKymographShortcuts,
   type KymoShortcut,
@@ -54,6 +55,7 @@ describe('KYMOGRAPH_SHORTCUTS', () => {
     expect(categories.map(c => c.title)).toEqual([
       'Tools',
       'Editing',
+      'View',
       'Navigation',
     ]);
     for (const row of rows) {
@@ -97,6 +99,43 @@ describe('matchKymographShortcut', () => {
 
   it('a key that is no shortcut matches nothing', () => {
     expect(matchKymographShortcut(key('x'))).toBeNull();
+  });
+
+  // The video editor's key for a concept both editors have; a key free in
+  // both for a concept only this one has (J, T, PgUp / PgDn). D drew, M
+  // merged and the arrows changed the microtubule until 2026-12-17.
+  it.each<[string, Partial<typeof NO_MODS>, KymoShortcutAction | null]>([
+    ['v', {}, 'toolSelect'],
+    ['p', {}, 'toolDraw'],
+    ['s', {}, 'toolSplit'],
+    ['d', {}, 'toolDelete'],
+    ['j', {}, 'toolMerge'],
+    ['m', {}, null],
+    ['Tab', {}, 'cycleTool'],
+    ['Tab', { shiftKey: true }, 'cycleToolBack'],
+    ['Delete', {}, 'deleteTrajectory'],
+    ['+', {}, 'zoomIn'],
+    ['-', {}, 'zoomOut'],
+    ['0', {}, 'fit'],
+    ['r', {}, 'fit'],
+    ['t', {}, 'toggleTrajectories'],
+    ['h', {}, 'help'],
+    ['?', { shiftKey: true }, 'help'],
+    ['PageUp', {}, 'prevTrack'],
+    ['PageDown', {}, 'nextTrack'],
+    ['ArrowLeft', {}, null],
+    ['ArrowRight', {}, null],
+    ['ArrowUp', {}, null],
+    ['ArrowDown', {}, null],
+  ])('%s %o is %s', (k, mods, action) => {
+    expect(matchKymographShortcut(key(k, mods))).toBe(action);
+  });
+
+  it('names the key of a row for a tooltip', () => {
+    expect(kymographShortcutKeys('toolDraw')).toBe('P');
+    expect(kymographShortcutKeys('toolMerge')).toBe('J');
+    expect(kymographShortcutKeys('toggleTrajectories')).toBe('T');
+    expect(kymographShortcutKeys('nextTrack')).toBe('PgDn');
   });
 });
 
@@ -213,7 +252,7 @@ describe('useKymographShortcuts', () => {
     document.body.appendChild(host);
     nodes.push(host);
     const inner = host.querySelector('[tabindex], button') as HTMLElement;
-    for (const k of ['Backspace', 'Delete', 'ArrowRight', 'v']) {
+    for (const k of ['Backspace', 'Delete', 'PageDown', 'v']) {
       const event = press(k, {}, inner);
       expect(event.defaultPrevented).toBe(false);
     }
@@ -224,11 +263,40 @@ describe('useKymographShortcuts', () => {
     expect(handlers.undo).not.toHaveBeenCalled();
     // The same keys outside it are shortcuts.
     press('Backspace');
-    press('ArrowRight');
+    press('PageDown');
     press('v');
     expect(handlers.deleteTrajectory).toHaveBeenCalledTimes(1);
     expect(handlers.nextTrack).toHaveBeenCalledTimes(1);
     expect(handlers.toolSelect).toHaveBeenCalledTimes(1);
+  });
+
+  // Page Up / Page Down step a focused slider (Brightness, Min) and are the
+  // microtubule keys too: on the slider they are the slider's. The arrows,
+  // Home and End likewise on the sidebar's resize handle.
+  it.each([
+    ['a slider', '<span role="slider" tabindex="0"></span>'],
+    ['the resize handle', '<div role="separator" tabindex="0"></div>'],
+    ['a closed Select', '<button role="combobox">GFP</button>'],
+  ])('leaves the keys %s moves itself with to it', (_what, html) => {
+    const { handlers } = setup();
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    nodes.push(host);
+    const control = host.firstElementChild as HTMLElement;
+    for (const k of ['PageDown', 'PageUp', 'ArrowLeft', 'Home', 'End']) {
+      const event = press(k, {}, control);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(handlers.nextTrack).not.toHaveBeenCalled();
+    // Every other key still reaches the editor from there.
+    press('v', {}, control);
+    press('s', { ctrlKey: true }, control);
+    expect(handlers.toolSelect).toHaveBeenCalledTimes(1);
+    expect(handlers.save).toHaveBeenCalledTimes(1);
+    // And Page Down elsewhere is the next microtubule.
+    press('PageDown');
+    expect(handlers.nextTrack).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing while disabled', () => {
