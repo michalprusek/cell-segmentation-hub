@@ -34,7 +34,7 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
@@ -57,6 +57,17 @@ if str(_MODELS_DIR) not in sys.path:
 import mt_measure  # noqa: E402
 # The competition math, off the same models DIRECTORY and for the same reason.
 import mt_competition  # noqa: E402
+
+# The flat-field profile has one definition, beside the backend helper that
+# builds it at upload (``pythonHelpers/flat_field.py``). The ML image copies it
+# flat onto PYTHONPATH (=/app, like ``large_images.py``); a checkout finds it at
+# its source path, appended for the same no-shadowing reason as above.
+_HELPERS_DIR = (
+    Path(__file__).resolve().parents[2] / "src" / "services" / "video" / "pythonHelpers"
+)
+if _HELPERS_DIR.is_dir() and str(_HELPERS_DIR) not in sys.path:
+    sys.path.append(str(_HELPERS_DIR))
+import flat_field  # noqa: E402
 
 # The filament profile sampler, reused from the kymograph path. Private by name
 # because nothing outside this service should sample a polyline; shared anyway
@@ -226,6 +237,19 @@ class MTMetricsRequest(BaseModel):
     # ``source_frame_index``. Empty / absent = every channel covers every frame,
     # which is every container extracted before 2026-08-28.
     sparse_fill: Dict[str, Dict[str, int]] = Field(default_factory=dict)
+    # Illumination (flat-field) profiles, channel machine name -> the profile as
+    # ``flat_field.FlatFieldProfile.to_json()`` wrote it into the container's
+    # ``flat_field.json`` sidecar at upload. A channel named here has its
+    # BACKGROUND-SUBTRACTED readout (``signal_minus_background``) divided per
+    # pixel by F at the pixel's SENSOR position (the frame's registration offset
+    # undone), and its rows say which profile in ``flat_field_profile``. Raw
+    # columns are never touched. Only volume channels: a PNG-backed (added)
+    # channel was not acquired with the reference.
+    #
+    # Optional with a None default, and omitted by Node when no sampled channel
+    # has a profile: this model is extra="forbid", so an ML build that predates
+    # the field would otherwise 422 every export.
+    flat_field: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 class MTMetricsRow(BaseModel):
@@ -258,7 +282,12 @@ class MTMetricsRow(BaseModel):
     # band mask is empty.
     median_background: Optional[float] = None
     mean_background: Optional[float] = None
+    # Flat-field corrected when ``flat_field_profile`` is set: the mean over the
+    # band of (pixel - median_background) / F(pixel). Otherwise mean - median.
     signal_minus_background: Optional[float] = None
+    # The profile ``signal_minus_background`` was divided by
+    # (``<reference file>:<reference channel>:<id>``), or None when it was not.
+    flat_field_profile: Optional[str] = None
 
 
 class MTChannelSummary(BaseModel):
@@ -697,6 +726,8 @@ def _emit_channel_rows(
     profiles_out: Optional[Dict[str, List[Optional[np.ndarray]]]] = None,
     backgrounds_out: Optional[Dict[str, List[Optional[float]]]] = None,
     thickness: int = 5,
+    flat: Optional["flat_field.FlatFieldProfile"] = None,
+    flat_shift: Tuple[float, float] = (0.0, 0.0),
 ) -> None:
     """Append one row per polyline for ``channel_name`` on frame ``fr``.
 
@@ -710,7 +741,15 @@ def _emit_channel_rows(
     own index except on a sparse channel's gap frame. It is carried on every row
     rather than derived downstream so the sheet says, per measurement, whether
     it is an independent observation.
+
+    ``flat`` is the channel's illumination profile, if it has one. Then
+    ``signal_minus_background`` is the mean over the band of
+    ``(pixel - median_background) / F``, with F read at each band pixel's SENSOR
+    position: ``flat_shift`` is the ``(dy, dx)`` this frame was shifted by into
+    the registered space the polylines live in, the same offset ``frame_arr``
+    was shifted by. Every other column stays raw.
     """
+    flat_label = flat.label if flat is not None else None
     for pl_idx, pl in enumerate(fr.polylines):
         sig = mt_measure.region_stats(frame_arr, band_masks[pl_idx])
         # Per-MT LOCAL background: pixels in this microtubule's vicinity ring.
@@ -726,6 +765,14 @@ def _emit_channel_rows(
             (sig.mean - median_bg)
             if (sig.n and median_bg is not None) else None
         )
+        if flat is not None and signal_minus_bg is not None and median_bg is not None:
+            # Per pixel, not (mean - bg) / mean(F): a filament running from the
+            # centre towards a corner sees a different F along its length.
+            signal_minus_bg = flat_field.corrected_band_mean(
+                frame_arr, band_masks[pl_idx], median_bg, flat,
+                dy=flat_shift[0], dx=flat_shift[1],
+                bbox=mt_measure.mask_bbox(band_masks[pl_idx]),
+            )
 
         # Competition needs the PROFILE along the filament, which the band
         # statistics above deliberately collapse. Sampled here rather than in a
@@ -754,7 +801,42 @@ def _emit_channel_rows(
             median_background=median_bg,
             mean_background=mean_bg,
             signal_minus_background=signal_minus_bg,
+            flat_field_profile=flat_label,
         ))
+
+
+def _parse_flat_fields(
+    raw: Optional[Dict[str, Dict[str, Any]]],
+    channel_names: List[str],
+    height: int,
+    width: int,
+) -> Dict[str, "flat_field.FlatFieldProfile"]:
+    """Validate the request's profiles against THIS file, or 400.
+
+    A profile that is malformed, falls too low anywhere in its frame, or was
+    fitted for another frame size would divide by the wrong F. It is refused
+    with the reason rather than skipped: a skipped profile would ship the
+    uncorrected number in a column the user asked to have corrected. A profile
+    for a channel this request does not sample from the volume is ignored.
+    """
+    out: Dict[str, flat_field.FlatFieldProfile] = {}
+    for name, payload in (raw or {}).items():
+        if name not in channel_names:
+            logger.info(
+                "mt-metrics: flat-field profile for %s ignored (not a sampled "
+                "volume channel)", scrub(name),
+            )
+            continue
+        try:
+            profile = flat_field.profile_from_json(payload)
+            profile.check_frame(height, width)
+        except flat_field.FlatFieldError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"flat-field profile for channel {name}: {exc} ({exc.reason})",
+            )
+        out[name] = profile
+    return out
 
 
 # ----------------------------------------------------------------------------
@@ -819,6 +901,15 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
 
     # PNG-backed (added) channels live next to the original as per-frame PNGs.
     frames_dir = path.parent / "frames"
+
+    # Illumination profiles, validated against this file's frame size up front
+    # so a bad one fails the request before any measuring starts.
+    flats = _parse_flat_fields(req.flat_field, list(req.channel_names), H, W)
+    if flats:
+        logger.info(
+            "mt-metrics: flat-field correction of signal_minus_background on %s",
+            ", ".join(f"{scrub(n)} ({p.id})" for n, p in flats.items()),
+        )
 
     # Gap frames per channel, resolved once (the frame loop below is the outer
     # one, so doing it per (frame, channel) would re-validate the same map on
@@ -972,8 +1063,10 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             # Shift the raw channel into the registered (channel-0) space the
             # polylines live in, so intensity is sampled where the microtubule
             # actually is in this channel. Channel 0 / no-offset is a no-op.
+            shift = (0, 0)
             if frame_offsets is not None and ci < len(frame_offsets):
                 off_dy, off_dx = frame_offsets[ci]
+                shift = (int(off_dy), int(off_dx))
                 if off_dy or off_dx:
                     raw = _shift_frame(raw, int(off_dy), int(off_dx))
             # Cast to float64 once per channel so all reductions are in
@@ -985,6 +1078,10 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 frame_profiles if want_competition else None,
                 frame_backgrounds if want_competition else None,
                 req.thickness_px,
+                # F is fixed to the sensor; the band is in registered space, so
+                # it is read back at the pixels this frame was shifted from.
+                flat=flats.get(channel_name),
+                flat_shift=(float(shift[0]), float(shift[1])),
             )
 
         # PNG-backed (added) channels: sampled from the per-frame PNG, already
