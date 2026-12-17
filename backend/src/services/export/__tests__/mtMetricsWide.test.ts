@@ -54,18 +54,24 @@ import {
   type MTMetricsRow,
   type MTChannelSummaryRow,
 } from '../mtMetricsExporter';
+import { blankGrowth, MT_GROWTH_COLUMNS } from '../mtGrowthRate';
 import { logger } from '../../../utils/logger';
 
 // ---------------------------------------------------------------------------
 // Real captured rows
 // ---------------------------------------------------------------------------
 
-const REAL_ROWS: MTMetricsRow[] = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, 'fixtures', 'mt_metrics_real_rows.json'),
-    'utf8'
-  )
-) as MTMetricsRow[];
+// The capture predates the growth columns, so it carries none. Blank them
+// rather than edit the captured file: `computeMTGrowth` needs the centerline
+// points, which the ML response (and so this capture) does not contain.
+const REAL_ROWS: MTMetricsRow[] = (
+  JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, 'fixtures', 'mt_metrics_real_rows.json'),
+      'utf8'
+    )
+  ) as MTMetricsRow[]
+).map(r => ({ ...r, ...blankGrowth() }));
 
 /** Fresh deep copy per test — the pivot must never mutate its input. */
 const rows = (): MTMetricsRow[] =>
@@ -101,6 +107,10 @@ function unpivot(wide: ReturnType<typeof pivotMTMetricsWide>): MTMetricsRow[] {
         areaPx: w.areaPx,
         areaUm2: w.areaUm2,
         pixelCount: w.pixelCount,
+        lengthChangePx: w.lengthChangePx,
+        framesSincePrevious: w.framesSincePrevious,
+        growthRatePxPerFrame: w.growthRatePxPerFrame,
+        growthRateUmPerMin: w.growthRateUmPerMin,
         ...m,
       });
     }
@@ -319,11 +329,14 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     },
   ];
 
+  // The growth columns come LAST, after every channel block, so no column a
+  // script already reads by position moves.
   const expectedWideHeader = [
     ...WIDE_SHARED_HEADERS,
     ...['IRM', 'TIRF_488'].flatMap(c =>
       WIDE_CHANNEL_MEASURES.map(m => `${c}_${m}`)
     ),
+    ...MT_GROWTH_COLUMNS,
   ];
 
   it('writes metrics_wide.csv with one row per (frame, MT)', async () => {
@@ -353,7 +366,8 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
       'frameIndex,imageName,label,mtType,instanceId,trackId,channel,lengthPx,' +
         'lengthUm,areaPx,areaUm2,pixelCount,sumIntensity,meanIntensity,' +
         'medianIntensity,stdIntensity,medianBackground,meanBackground,' +
-        'signalMinusBackground,channelFrameSource'
+        'signalMinusBackground,channelFrameSource,lengthChangePx,' +
+        'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin'
     );
     expect(lines).toHaveLength(93); // header + all 92 long rows
   });
@@ -367,6 +381,52 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(Object.keys(parsed[0])).toEqual(expectedWideHeader);
     expect(parsed[0].IRM_medianIntensity).toBe(20710);
     expect(parsed[0].TIRF_488_medianIntensity).toBe(108);
+  });
+
+  it('carries the growth columns into both views, once per microtubule-frame', async () => {
+    // Give frame 1 of the first microtubule a rate, on BOTH of its channel
+    // rows, the way computeMTMetrics stamps it.
+    const input = rows().map(r =>
+      r.trackId === 'track_98d97d0a0d' && r.frameIndex === 1
+        ? {
+            ...r,
+            lengthChangePx: -4.5,
+            framesSincePrevious: 1,
+            growthRatePxPerFrame: -4.5,
+            growthRateUmPerMin: -9.78075,
+          }
+        : r
+    );
+    await writeMTMetrics(input, dir, ['csv', 'json'], summaries);
+
+    const long = (await fsp.readFile(path.join(dir, 'metrics.csv'), 'utf8'))
+      .trimEnd()
+      .split('\n');
+    const lc = long[0].split(',');
+    const stamped = long
+      .slice(1)
+      .map(l => l.split(','))
+      .filter(c => c[lc.indexOf('growthRatePxPerFrame')] !== '');
+    expect(stamped).toHaveLength(2); // IRM + TIRF_488 rows of one MT-frame
+    for (const c of stamped) {
+      expect(c[lc.indexOf('lengthChangePx')]).toBe('-4.5');
+      expect(c[lc.indexOf('growthRateUmPerMin')]).toBe('-9.78075');
+    }
+
+    const wide = JSON.parse(
+      await fsp.readFile(path.join(dir, 'metrics_wide.json'), 'utf8')
+    ) as Array<Record<string, unknown>>;
+    const withRate = wide.filter(r => r.growthRatePxPerFrame !== null);
+    expect(withRate).toHaveLength(1);
+    expect(withRate[0]).toMatchObject({
+      trackId: 'track_98d97d0a0d',
+      frameIndex: 1,
+      lengthChangePx: -4.5,
+      framesSincePrevious: 1,
+      growthRateUmPerMin: -9.78075,
+    });
+    // Blank, not 0, everywhere else — and the key is still written.
+    expect(wide[0].growthRatePxPerFrame).toBeNull();
   });
 
   it('blanks the columns of a channel that produced no measurement', async () => {
@@ -442,9 +502,9 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 27 columns
-      // (11 shared + 8 measures x 2 channels).
-      expect.objectContaining({ cells: 1269, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 31 columns
+      // (11 shared + 8 measures x 2 channels + 4 growth).
+      expect.objectContaining({ cells: 1457, budget: 100 })
     );
   });
 

@@ -40,6 +40,7 @@ import {
   generateMetricsGuide,
   generateAnnotationGuides,
 } from '../exportDocs';
+import { MT_GROWTH_COLUMNS } from '../mtGrowthRate';
 import type { ExportOptions, ProjectWithImages } from '../../exportService';
 
 function makeProject(
@@ -239,6 +240,22 @@ describe('generateMetricsGuide — microtubules', () => {
     // A missing pair is written blank, and the guide must not let that read
     // as "distributed identically".
     expect(guide).toContain('blank cell is not a zero');
+  });
+
+  it('documents every growth column the metrics files carry', () => {
+    // `MT_GROWTH_COLUMNS` is appended to both the long and the wide header, so
+    // a guide that does not name each one describes a sheet the user lacks.
+    const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
+    for (const column of MT_GROWTH_COLUMNS) {
+      expect(guide).toContain(column);
+    }
+    expect(guide).toContain('### Growth rate between frames');
+    // Sign, unit, when blank, and why one frame is not enough.
+    expect(guide).toContain('Positive = growth, negative = shrinkage');
+    expect(guide).toContain('µm/min');
+    expect(guide).toContain('Blank, not 0');
+    expect(guide).toContain('copied, not detected');
+    expect(guide).toContain('Per-frame values are noisy');
   });
 
   it('keeps every markdown heading on a single line', () => {
