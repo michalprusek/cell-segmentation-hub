@@ -1452,8 +1452,9 @@ function wideHeaders(
       headers.push(wideChannelColumn(channel, measure));
     }
   }
-  // Cross-channel pair columns last, so a reader that predates them sees the
-  // familiar sheet with extra columns appended rather than shifted.
+  // Cross-channel pair columns after the channel blocks, so a reader that
+  // predates them sees the familiar sheet with extra columns appended rather
+  // than shifted.
   for (const [a, b] of competitionPairs(fluorescent)) {
     headers.push(competitionColumn('competition', a, b));
     headers.push(competitionColumn('anticorrelation', a, b));

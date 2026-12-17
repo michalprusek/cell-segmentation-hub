@@ -707,8 +707,11 @@ untracked one's \`<video>__<polyline>__<channel>.png\`.
   large loss of length (checked on synthetic filaments, not yet on a real
   dynamic-microtubule video); the event shows up as a large negative
   \`growthRatePxPerFrame\` within that \`trackId\`. A microtubule that shrinks
-  below the detector's minimum length (about 10 px) disappears, and if it
-  regrows more than three frames later it gets a new \`trackId\`.
+  below the detector's minimum length (10 px: \`min_length\` 15 at the
+  instancer's 1.5x working scale) disappears. The tracker bridges a gap of up
+  to two missing frames (\`max_gap\` 3, counted from the last frame seen to the
+  frame it returns); a microtubule missing for three or more frames in a row
+  comes back under a new \`trackId\`.
 `;
 }
 
