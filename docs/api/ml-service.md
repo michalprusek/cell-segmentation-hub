@@ -502,8 +502,8 @@ never on the job queue, loads no model and touches no GPU, and caches the
 parsed headers next to the job's input (`--headers-cache`) between rounds.
 At most `ESSAYS_INSPECT_SLOTS` (2) inspections run at once; another waits
 `ESSAYS_INSPECT_SLOT_WAIT_S` (30 s) for a slot and then answers 503. 422 for
-an input that is not there or an answer to a question the folder does not
-ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
+an input that is not there, the storage root itself (the headers cache goes
+beside the input), or an answer to a question the folder does not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
 nginx 720 s on the channel routes). `/process` takes the same `answers`, optional so an older backend's
 requests still pass, and echoes how many it was handed (`answers`), which
 the backend checks. Progress is handed to
