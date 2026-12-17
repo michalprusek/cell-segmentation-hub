@@ -329,6 +329,63 @@ def edge_touch(
     return "none"
 
 
+# Rows of slack at each end of the kymograph's TIME axis for
+# ``time_edge_touch``. Rows are frames: 5 means "within 5 frames of the first
+# or last frame of this kymograph".
+#
+# Why 5 and not 0 or 1: the detector never reaches the border row. The
+# bidirectional pipeline thins the network's band and then prunes every
+# skeleton end 3 times (``process_segmentation_bi``, ``_prune_branches(...,
+# iterations=3)``), so each detected trajectory starts and ends a few rows
+# INSIDE the streak it traces. Measured 2026-12-17 with the stub network of the
+# parity tests (a clean band, no noise in the trackness map), 7 velocities from
+# -0.6 to +0.6 col/frame and 4 kymograph lengths (30, 64, 100, 128 rows): a
+# streak that runs over the WHOLE recording was detected from row 3, 4 or 5 and
+# to 3, 4 or 5 rows before the last one, never closer; a streak starting at row
+# 1..8 was detected 3 to 5 rows after its start in the same way. With 0 or 1 the
+# flag would never fire on an automatic trajectory. 5 flags every full-length
+# streak of that measurement. The cost is the other mistake: a particle that
+# really appears on frame 1 or 2, or that a user drew starting on frame 3, is
+# flagged as censored too. That error only labels a run more conservatively,
+# while the miss would let a run cut by the recording window enter a statistic
+# as a complete one, which is what the flag exists to prevent.
+TIME_EDGE_TOL_ROWS = 5
+
+
+def time_edge_touch(
+    points: List[List[float]], n_rows: int, tol: int = TIME_EDGE_TOL_ROWS
+) -> str:
+    """Flag whether a trajectory reaches the first/last ROW of the kymograph.
+
+    Rows are the kymograph's TIME axis: row 0 is the first frame this request
+    sampled (frames sorted by ``frame``), row ``n_rows - 1`` the last. They are
+    the rows of THIS kymograph, i.e. the first and last frame of the MT's frame
+    plan as Node sent them, never frame 0 of the video: a deleted first frame
+    moves row 0 to the next one, and that is still where the recording starts
+    for this kymograph.
+
+    A trajectory on the first row was already moving (or sitting) when the
+    recording began, and one on the last row was still there when it ended, so
+    its start or end, and its run length, are censored by the recording window
+    rather than observed. Complements ``edge_touch`` (the position axis).
+    ``tol`` is in rows; see ``TIME_EDGE_TOL_ROWS`` for why the default is 5.
+
+    Returns ``"first"``, ``"last"``, ``"both"`` or ``"none"``.
+    """
+    if not points or n_rows <= 0:
+        return "none"
+    rows = [p[0] for p in points]
+    first = min(rows) <= tol
+    last = max(rows) >= (n_rows - 1) - tol
+    if first and last:
+        return "both"
+    if first:
+        return "first"
+    if last:
+        return "last"
+    return "none"
+
+
 # Background-ring margin for the trajectory intensity metric, as a multiple of
 # the signal band's width. Same parameterisation, same default and the same
 # meaning as the per-microtubule metric's ``MTMetricsRequest.margin_multiplier``
@@ -586,7 +643,8 @@ def enrich_tracks(
     margin_multiplier: float,
     polarity: float,
 ) -> int:
-    """Add the edge flag and the intensities (track and phase) to ``tracks``.
+    """Add the edge flags (position and time) and the intensities (track and
+    phase) to ``tracks``.
 
     In place, on every trajectory of one kymograph at once. Returns how many of
     them carry no measured intensity.
@@ -622,6 +680,10 @@ def enrich_tracks(
         intensities = [dict(EMPTY_INTENSITY) for _ in tracks]
     for tr, vals in zip(tracks, intensities):
         tr["edge"] = edge_touch(tr["points"], n_samples)
+        # The rows of THIS kymograph: ``kymo.shape[0]`` is the frame count the
+        # request sampled, so row 0 and the last row are its first and last
+        # frame, whatever their frameIndex.
+        tr["time_edge"] = time_edge_touch(tr["points"], int(kymo.shape[0]))
         tr.update(vals)
     # Per-phase intensity, measured by the same estimator. Passing the
     # phases as if they were tracks is not a shortcut: they tile the
