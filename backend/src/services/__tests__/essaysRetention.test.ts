@@ -694,6 +694,41 @@ describe('sweepExpiredInputs', () => {
     completedAt: null,
   });
 
+  it('never removes a waiting job\'s input before its window ends; at the end, removes it and fails the job', async () => {
+    // Answering a waiting job needs its uploaded files. One sweep over four
+    // waiting jobs, the window 30 days from the upload or the last answers:
+    //   young  uploaded 29 days ago: kept, row untouched;
+    //   edge   answered 29 days 23 h ago: kept;
+    //   stale  a completedAt an earlier run left 400 days ago, answered
+    //          yesterday: kept, the window counts from the answers;
+    //   old    uploaded 31 days ago, never answered: input removed, row failed.
+    const now = new Date('2026-12-02T00:00:00Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    for (const id of ['young', 'edge', 'stale', 'old']) {
+      await makeJob(id, {});
+    }
+    rows = [
+      awaiting('young', ago(29 * DAY).toISOString()),
+      awaiting('edge', ago(30 * DAY - 60 * 60 * 1000).toISOString()),
+      { ...awaiting('stale', ago(DAY).toISOString()), completedAt: ago(400 * DAY) },
+      awaiting('old', ago(31 * DAY).toISOString()),
+    ];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    expect(await svc.sweepExpiredInputs(now)).toEqual({ removed: 1, kept: 0 });
+    expect(
+      ['young', 'edge', 'stale', 'old'].map((id) => existsSync(join(inputOf(id), 'a.nd2')))
+    ).toEqual([true, true, true, false]);
+    // Only the expired one was re-read and failed, in that order of events.
+    expect(prisma.essayJob.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'old', status: 'awaiting_channels' }),
+        data: expect.objectContaining({ status: 'failed', error: mod.CHANNELS_EXPIRED_ERROR }),
+      })
+    );
+  });
+
   it('keeps the input of a job that waits for answers within the window', async () => {
     await makeJob('aw1', {});
     rows = [awaiting('aw1', '2026-12-01')];
@@ -844,12 +879,15 @@ describe('sweepExpiredInputs', () => {
     prisma.essayJob.findFirst.mockResolvedValue(null);
     await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
     expect(existsSync(join(inputOf('c1'), 'a.nd2'))).toBe(true);
-    // The re-read is a compare-and-set on what was listed.
+    // The re-read is a compare-and-set on what was listed: any status the
+    // sweep lists (a waiting job too, so it can expire), AND the listed
+    // updatedAt, which every write moves, so a row that changed in between
+    // (a rerun queued it, an answer moved a waiting job) is never swept.
     expect(prisma.essayJob.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: 'c1',
-          status: { in: ['completed', 'failed'] },
+          status: { in: ['completed', 'failed', 'awaiting_channels'] },
           updatedAt: rows[0].updatedAt,
         },
       })
@@ -1277,10 +1315,16 @@ describe('deleteJob', () => {
 
     expect(writes.mock.calls.filter(([p]) => writesManifestOf(p, id))).toHaveLength(1);
     expect(onDiskWhenRowWent).toEqual([false, false]);
-    // By compare-and-set on the finished status, as on the journal path.
+    // By compare-and-set on the idle statuses, as on the journal path: a
+    // finished run, or a job that waits for channel answers (not with the
+    // worker either, so the user may delete it); never a queued or running one.
     expect(prisma.essayJob.deleteMany).toHaveBeenCalledTimes(1);
     expect(prisma.essayJob.deleteMany).toHaveBeenCalledWith({
-      where: { id, userId: 'u1', status: { in: ['completed', 'failed'] } },
+      where: {
+        id,
+        userId: 'u1',
+        status: { in: ['completed', 'failed', 'awaiting_channels'] },
+      },
     });
     expect(table).toEqual([]);
     expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([

@@ -1140,6 +1140,8 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [unmeasured],
       keepInput: true,
       readouts: [TIRF_488],
+      // A completed run asks nothing.
+      hasChannelQuestions: false,
     });
   });
 

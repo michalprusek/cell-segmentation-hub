@@ -2569,13 +2569,14 @@ export class EssaysService {
     let kept = 0;
     if (ESSAYS_INPUT_RETENTION_DAYS > 0) {
       for await (const row of this.finishedRows()) {
-        if (
-          !isRetentionExpired(
-            row.completedAt ?? row.updatedAt,
-            ESSAYS_INPUT_RETENTION_DAYS,
-            now
-          )
-        ) {
+        // A waiting job has not run: its window counts from its upload or its
+        // last answers (updatedAt), never from a completedAt an earlier run of
+        // the job may have left, so answering keeps its input another window.
+        const since =
+          row.status === AWAITING_CHANNELS
+            ? row.updatedAt
+            : (row.completedAt ?? row.updatedAt);
+        if (!isRetentionExpired(since, ESSAYS_INPUT_RETENTION_DAYS, now)) {
           continue;
         }
         // From the re-read to the removal under the input's lock, the one a
