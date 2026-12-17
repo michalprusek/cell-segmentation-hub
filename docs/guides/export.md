@@ -251,8 +251,11 @@ interval; blank otherwise). They are **blank, not 0**, on a track's first
 observation, without a `trackId`, and where the geometry was copied rather than
 detected (a still-image or sparse segmentation channel, a microtubule
 propagated in the editor). Per-frame values are noisy because the detector
-re-traces the filament every frame; average over several frames. Full
-definitions are in the archive's `metrics_guide.md` (written when the export
+re-traces the filament every frame; average over several frames. For an MP4
+the frame interval is the playback rate, so a time-lapse saved at 30 fps
+inflates µm/min by its speed-up; use `growthRatePxPerFrame` with your own
+acquisition interval there. Full definitions are in the archive's
+`metrics_guide.md` (written when the export
 includes documentation).
 
 Every channel of the container is measured, not only the segmentation source —

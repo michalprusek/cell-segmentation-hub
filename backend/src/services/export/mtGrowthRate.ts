@@ -39,8 +39,11 @@
  * segmentation SOURCE now, not which channel a given frame was segmented from
  * (the Segmentation row records no channel and a batch may override it), so it
  * is backed by a geometric check that needs no metadata at all: an observation
- * whose vertices are exactly the previous observation's vertices moved by one
- * common translation is a copy ({@link isRigidCopy}). A propagate, a static
+ * whose vertices are exactly the vertices of ANY earlier geometry of the same
+ * track (copies included) moved by one common translation is a copy
+ * ({@link isRigidCopy}). Any earlier one, not just the reference: a propagate
+ * stamps one source onto every later frame, so after the user hand-edits one of
+ * those frames, the frames beyond it still hold the old copy. A propagate, a static
  * projection (aligned or not) and a sparse fill all reproduce every vertex; this
  * is also the only way to catch a manual propagate, which has no metadata. Two
  * independent detections almost never do, because the detector re-traces the
@@ -48,8 +51,8 @@
  * frames (`test_tracker_cost_equivalence.py`, 614 polylines, whole-pixel
  * coordinates from the model before V16): ONE polyline, a 2-vertex segment, was
  * an exact translation of a polyline in the frame before — of any polyline, not
- * necessarily its own predecessor, so the rate for a real track is at most
- * ~0.2 %. V16 writes sub-pixel coordinates, which makes such a coincidence rarer
+ * necessarily one of its own track, so the rate for a real track is at most
+ * ~0.2 % per earlier frame of that track. V16 writes sub-pixel coordinates, which makes such a coincidence rarer
  * still. The cost of one is a blank cell, never a wrong number.
  *
  * A copied observation is skipped as a reference as well as blanked: the next
@@ -57,8 +60,21 @@
  * frames between them. Comparing it with the copy would divide the true change
  * by too few frames.
  *
+ * NOT CAUGHT: a propagated copy that is the FIRST observation of its track in
+ * the export (its source frame has no trackId, or a frame-subset export starts
+ * inside a run of copies). Nothing marks it, so it becomes the reference, the
+ * copies after it are blank, and the next real observation is measured from the
+ * copy's frame, over too few frames. A static or sparse copy is caught there
+ * too, because the channel metadata names its frames.
+ *
  * Pure: no I/O, no logger. Both exporter paths (`computeMTMetrics` and the
- * geometry-only `computeMTGeometry`) use it, so the two cannot disagree.
+ * geometry-only `computeMTGeometry`) use it, so they apply the same rule. They
+ * key the polylines of a frame differently, though: the main path by the id it
+ * sends the ML (the `instanceId`, else `mt_<frame>_<vertex count>`), the
+ * geometry path by position. Two polylines on one frame with no `instanceId`
+ * and the same vertex count therefore share a key on the main path, which
+ * blanks both when their tracks or lengths differ, while the geometry path
+ * measures each. Only polylines without an `instanceId` are affected.
  */
 
 import {
@@ -135,6 +151,13 @@ const COPY_TOLERANCE_PX = 1e-6;
 /** Lengths of channel rows of one polyline agree to this (they are one
  *  number repeated; the ML side measures geometry once per frame). */
 const SAME_LENGTH_TOLERANCE_PX = 1e-6;
+/**
+ * Pre-filter before {@link isRigidCopy}, per segment: within COPY_TOLERANCE_PX
+ * per coordinate, each segment of a translated copy keeps its length to
+ * 2·√2·1e-6 px, so a whole copy of n vertices to (n − 1) times that. Two
+ * different polylines rarely share a length that closely.
+ */
+const COPY_LENGTH_PREFILTER_PER_SEGMENT_PX = 3e-6;
 
 /**
  * True when `b` is `a` moved by one common translation, vertex for vertex.
@@ -170,6 +193,22 @@ export function isRigidCopy(
 
 function positiveFinite(v: number | null | undefined): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+interface EarlierGeometry {
+  points: readonly MTGrowthPoint[];
+  lengthPx: number;
+}
+
+function polylineLengthPx(points: readonly MTGrowthPoint[]): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(
+      points[i].x - points[i - 1].x,
+      points[i].y - points[i - 1].y
+    );
+  }
+  return total;
 }
 
 interface Merged {
@@ -252,24 +291,60 @@ export function computeMTGrowth(
 
   for (const frames of byTrack.values()) {
     const ordered = [...frames.keys()].sort((a, b) => a - b);
+    // Every geometry this track has had so far, copies and ambiguous frames
+    // included, bucketed by vertex count. A propagate copies ONE source onto
+    // every later frame, so after a hand edit of one of them the frames beyond
+    // it still hold the old copy: it matches an earlier geometry, not the
+    // edited one that is now the reference.
+    const history = new Map<number, EarlierGeometry[]>();
+    const remember = (points: readonly MTGrowthPoint[] | null): void => {
+      if (!points || points.length < 2) {
+        return;
+      }
+      const bucket = history.get(points.length);
+      const geometry = { points, lengthPx: polylineLengthPx(points) };
+      if (bucket) {
+        bucket.push(geometry);
+      } else {
+        history.set(points.length, [geometry]);
+      }
+    };
+    const copiesEarlier = (points: readonly MTGrowthPoint[]): boolean => {
+      const bucket = history.get(points.length);
+      if (!bucket) {
+        return false;
+      }
+      // A translation keeps the length, so the length rules out almost every
+      // candidate before the vertex-by-vertex comparison.
+      const lengthPx = polylineLengthPx(points);
+      return bucket.some(
+        g =>
+          Math.abs(g.lengthPx - lengthPx) <=
+            COPY_LENGTH_PREFILTER_PER_SEGMENT_PX * points.length &&
+          isRigidCopy(g.points, points)
+      );
+    };
+
     let previous: Merged | null = null;
     for (const frameIndex of ordered) {
       const keys = frames.get(frameIndex) ?? [];
       // Two polylines claim one track on one frame: neither is "the"
-      // observation, and neither becomes the reference.
+      // observation, and neither becomes the reference. Their geometry is
+      // still remembered, so a later copy of either is recognised.
       const current = keys.length === 1 ? merged.get(keys[0]) : undefined;
       if (!current) {
+        for (const key of keys) {
+          remember(merged.get(key)?.points ?? null);
+        }
         continue;
       }
-      if (copied?.has(frameIndex)) {
-        continue;
-      }
-      if (
-        previous &&
-        previous.points &&
-        current.points &&
-        isRigidCopy(previous.points, current.points)
-      ) {
+      const isCopy =
+        copied?.has(frameIndex) === true ||
+        (current.points !== null && copiesEarlier(current.points));
+      remember(current.points);
+      // A copy is blank and never the reference: the next real observation is
+      // compared with the last REAL one, over the real number of frames.
+      if (isCopy) {
         continue;
       }
       if (previous) {

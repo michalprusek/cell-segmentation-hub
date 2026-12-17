@@ -221,3 +221,59 @@ def test_cases_have_the_length_change_they_claim():
     assert length(shrink[0]) - length(shrink[-1]) == pytest.approx(3.0 * (N_FRAMES - 1))
     cat = CASES["catastrophe_then_regrowth"]()["mt"]
     assert length(cat[8]) == pytest.approx(0.4 * length(cat[7]))
+
+
+# ---------------------------------------------------------------------------
+#  Missed detections and endpoint noise
+# ---------------------------------------------------------------------------
+#
+# What the cases above show is that identity SURVIVES a length change. They do not show that the
+# tracker models growth (it does not: `_predict_filament` translates the old centerline), and in
+# them every filament is detected on every frame. The two cases below add what real dynamic-MT
+# videos add: a frame on which the detector misses the filament, and ends that the detector
+# re-traces a little shorter or longer each frame.
+
+@pytest.mark.parametrize("background", [True, False], ids=["in_field", "alone"])
+@pytest.mark.parametrize("missing", [(7,), (7, 8)], ids=["1_missing", "2_missing"])
+def test_growth_across_missed_detections(missing, background):
+    """3 px/frame plus-end growth with the filament absent on one or two frames. Gap closing
+    (`max_gap` 3, counted end-to-start, so up to two missing frames) has to re-link it although
+    it is 6-9 px longer when it reappears."""
+    lines: List[Optional[List[List[float]]]] = list(
+        _plus_end((260.0, 120.0), 0.0, _linear(30.0, 3.0))
+    )
+    for t in missing:
+        lines[t] = None
+    m, bg = _run({"mt": lines}, background=background)
+    assert len(m["mt"]) == N_FRAMES - len(missing)
+    _assert_one_identity_each(m, bg)
+
+
+def _endpoint_noise(lengths: Sequence[float], amplitude: float, seed: int):
+    """Plus-end growth whose two ends are each re-traced up to `amplitude` px short of or past
+    the true end, independently per frame: the detector's endpoint noise, which is larger than
+    the per-vertex jitter and changes the length by up to 2 x `amplitude` between frames."""
+    rng = np.random.default_rng(1000 + seed)
+    out = []
+    for L in lengths:
+        s, e = rng.uniform(-amplitude, amplitude, size=2)
+        out.append(_line((260.0, 120.0 + s), 0.0, L - s + e))
+    return out
+
+
+@pytest.mark.parametrize("background", [True, False], ids=["in_field", "alone"])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_growth_with_endpoint_noise(seed, background):
+    """3 px/frame growth with +/-2 px of noise at EACH end on every frame, three seeds."""
+    lines = _endpoint_noise(_linear(30.0, 3.0), 2.0, seed)
+    m, bg = _run({"mt": lines}, background=background, seed=seed)
+    _assert_one_identity_each(m, bg)
+
+
+def test_endpoint_noise_fixture_is_as_noisy_as_claimed():
+    """The noise must actually move both ends by up to 2 px, or the test above tests nothing."""
+    lines = _endpoint_noise(_linear(30.0, 3.0), 2.0, 0)
+    starts = np.array([p[0][1] for p in lines]) - 120.0
+    ends = np.array([p[-1][1] for p in lines]) - (120.0 + np.asarray(_linear(30.0, 3.0)))
+    assert np.abs(starts).max() > 1.0 and np.abs(starts).max() <= 2.0
+    assert np.abs(ends).max() > 1.0 and np.abs(ends).max() <= 2.0

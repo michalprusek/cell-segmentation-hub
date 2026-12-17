@@ -234,6 +234,78 @@ describe('computeMTGrowth', () => {
       expect(g.get('f1_t1')).toEqual(blankGrowth());
     });
 
+    // In-video propagate writes ONE source onto every later frame. A hand edit
+    // of one of them leaves the frames after it holding the OLD copy, which is
+    // not a copy of the edited reference, only of an earlier geometry.
+    const propagatedThenEdited = (
+      frame6?: MTGrowthObservation
+    ): Map<string, ReturnType<typeof blankGrowth>> => {
+      const source = line(30); // detected on frame 0, propagated to 1..6
+      const copy = (f: number): MTGrowthObservation =>
+        obs(f, 30, { points: source.map(p => ({ ...p })) });
+      return computeMTGrowth(
+        [
+          obs(0, 30, { points: source }),
+          copy(1),
+          copy(2),
+          // Frame 3 edited by hand: 8 px longer.
+          obs(3, 38, { points: line(38, 10, 50, 0.9) }),
+          copy(4),
+          copy(5),
+          frame6 ?? copy(6),
+        ],
+        { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
+      );
+    };
+
+    it('blanks the stale copies after a hand-edited frame of a propagated run', () => {
+      const g = propagatedThenEdited();
+      expect(g.get('f1_t1')).toEqual(blankGrowth());
+      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f3_t1')).toMatchObject({
+        lengthChangePx: 8,
+        framesSincePrevious: 3,
+      });
+      // Not −8 over 1 against the edit: these still hold frame 0's copy.
+      expect(g.get('f4_t1')).toEqual(blankGrowth());
+      expect(g.get('f5_t1')).toEqual(blankGrowth());
+      expect(g.get('f6_t1')).toEqual(blankGrowth());
+    });
+
+    it('measures a later edit against the last real observation, not a stale copy', () => {
+      const g = propagatedThenEdited(
+        obs(6, 41, { points: line(41, 12, 50, 1.3) })
+      );
+      expect(g.get('f4_t1')).toEqual(blankGrowth());
+      expect(g.get('f5_t1')).toEqual(blankGrowth());
+      // Against the edited frame 3, over 3 frames.
+      expect(g.get('f6_t1')).toMatchObject({
+        lengthChangePx: 3,
+        framesSincePrevious: 3,
+        growthRatePxPerFrame: 1,
+      });
+    });
+
+    it('recognises a copy of a geometry seen only on an ambiguous frame', () => {
+      const piece = line(12, 90, 50, 0.7);
+      const g = computeMTGrowth(
+        [
+          obs(0, 30),
+          obs(1, 33, { key: 'piece-1' }),
+          obs(1, 12, { key: 'piece-2', points: piece }),
+          // Frame 2 holds only a propagated copy of piece-2.
+          obs(2, 12, { points: piece.map(p => ({ ...p })) }),
+          obs(3, 36),
+        ],
+        { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
+      );
+      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f3_t1')).toMatchObject({
+        lengthChangePx: 6,
+        framesSincePrevious: 3,
+      });
+    });
+
     it('still reports a real zero change when the filament was re-traced', () => {
       // Same length, different vertices: a genuine observation that the MT
       // did not change. That zero is a measurement and is kept.

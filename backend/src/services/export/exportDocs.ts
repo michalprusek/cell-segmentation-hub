@@ -332,9 +332,17 @@ of the same video:
 - **growthRateUmPerMin** — the same rate in **µm/min**:
   \`lengthChangePx × µm/px ÷ (framesSincePrevious × frame interval)\`. The
   µm/px scale is the one entered in the export dialog (the same one behind
-  \`lengthUm\`); the frame interval is the one stored with the video at upload
-  (ND2 / TIFF timing metadata, or the frame rate of an MP4). Blank when either
-  is unknown — the px/frame rate is still given.
+  \`lengthUm\`); the frame interval is the one stored with the video at upload.
+  Blank when either is unknown — the px/frame rate is still given. Where the
+  interval comes from matters:
+  - **ND2 / TIFF:** the **median** step between the per-frame timestamps of the
+    file. This assumes evenly spaced frames; an acquisition with pauses or
+    changing intervals gets a single typical interval.
+  - **MP4 and other encoded video:** the **playback** frame rate (duration ÷
+    (frames − 1)), because the file records nothing about the acquisition. A
+    time-lapse exported at 30 fps therefore shows a µm/min inflated by the
+    speed-up of the time-lapse. Use \`growthRatePxPerFrame\` and your own
+    acquisition interval instead.
 
 Like \`lengthPx\`, the four values belong to the microtubule, not the channel,
 so they repeat on each of its channel rows.
@@ -354,14 +362,27 @@ the microtubule did not change:
 
 How the copied frames are recognised: the still-image and sparse cases from the
 video's channel settings, and every copy (propagate included) from its geometry
-— a copy has exactly the same vertices as the original, at most shifted as a
-whole. Two independent detections almost never do (on real production frames,
-about one short two-point polyline in 600 by coincidence, which then leaves one
-cell blank, never a wrong value). Two consequences: a
-propagated microtubule that you then **edit by hand** counts as an observation
-again; and the channel settings describe the CURRENT segmentation channel, so a
-video segmented from a different channel than the one now marked as the
-source is covered by the geometric check alone.
+— a copy has exactly the same vertices as an **earlier** geometry of the same
+track (any earlier one, copies included), at most shifted as a whole. Two
+independent detections almost never do (on real production frames, about one
+short two-point polyline in 600 by coincidence, which then leaves one cell
+blank, never a wrong value). Consequences:
+
+- A propagated microtubule that you then **edit by hand** counts as an
+  observation again. The frames after it that still hold the old copy stay
+  blank, and the next real observation is compared with your edit.
+- The channel settings describe the **current** segmentation channel, not the
+  one each frame was segmented from. If a video was segmented from a different
+  channel, only the geometric check applies. If the segmentation channel is
+  switched **later** to a still-image or sparse channel, frames that were
+  really detected are blanked as copies — blank cells, never wrong numbers.
+- **Not caught:** a propagated copy that is the **first** exported observation
+  of its track (its source frame has no \`trackId\`, or the export covers only
+  part of the video and starts inside a run of copies). It becomes the
+  reference, so the next real observation is measured from the copy's frame,
+  over too few frames, and its rate comes out too large (growth or shrinkage
+  alike). Export the whole video, or make sure the source frame is tracked, if
+  you propagated.
 
 **Per-frame values are noisy.** The detector traces each filament afresh on
 every frame and may cover a slightly different stretch of it, so the length of

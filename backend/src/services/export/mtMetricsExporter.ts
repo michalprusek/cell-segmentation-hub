@@ -1416,9 +1416,12 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
 /**
  * Full wide header row: the shared identity/geometry columns once, then eight
  * columns per channel, then (see `wideHeaders`) the pair and growth columns.
- * Column count is `11 + 8 * channels + pairs + 4` — Excel's
- * 16 384-column ceiling is only reached past ~2 045 distinct channel names, so
- * no cap is applied.
+ * Column count is `11 + 8 * channels + 2 * pairs + 4` (each fluorescent pair
+ * adds a competition and an anticorrelation column) — Excel's 16 384-column
+ * ceiling is only reached past ~2 045 distinct channel names, so no cap is
+ * applied. `wideCellCount` counts `11 + 8 * channels + 4` per row: it leaves
+ * the pair columns out, so its cell budget is a slight undercount whenever a
+ * video has two or more fluorescent channels.
  */
 /** Unordered channel pairs, in the order their columns should appear. */
 export function competitionPairs(
@@ -1649,7 +1652,11 @@ function maxWideXlsxCells(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_WIDE_XLSX_CELLS;
 }
 
-/** Cells the wide sheet would occupy, header row included. */
+/**
+ * Cells the wide sheet would occupy, header row included. The competition /
+ * anticorrelation pair columns are not counted (this takes no fluorescent
+ * list), so with two or more fluorescent channels it undercounts slightly.
+ */
 export function wideCellCount(wide: {
   channels: readonly string[];
   rows: readonly MTMetricsWideRow[];

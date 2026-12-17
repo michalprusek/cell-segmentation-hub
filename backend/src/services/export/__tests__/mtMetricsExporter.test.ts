@@ -1524,3 +1524,147 @@ describe('growth columns', () => {
     expect(rows.every(r => r.lengthChangePx === null)).toBe(true);
   });
 });
+
+// The main export path (computeMTMetrics) has to find copies by itself: the
+// ML returns no points, so the copy check needs the points the exporter sent
+// (`pointsBySentKey`), and the static/sparse check needs the container's
+// `channels`. Without either, a copied frame would read as a zero rate.
+describe('growth columns — copied frames on the main path', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const pts = (length: number, bend: number) => [
+    { x: 10, y: 50 },
+    { x: 10 + length / 2, y: 50 + bend },
+    { x: 10 + length, y: 50 },
+  ];
+
+  /** ML stub: one TIRF row per polyline sent, with the given ML length. */
+  const mlAnswers = (lengthByFrame: Record<number, number>) =>
+    axiosPostMock.mockImplementationOnce(
+      async (
+        _url: string,
+        body: {
+          frames: Array<{
+            frame_index: number;
+            polylines: Array<{
+              image_id: string;
+              instance_id: string;
+              track_id: string | null;
+            }>;
+          }>;
+        }
+      ) => ({
+        data: {
+          rows: body.frames.flatMap(f =>
+            f.polylines.map(pl => ({
+              frame_index: f.frame_index,
+              image_id: pl.image_id,
+              instance_id: pl.instance_id,
+              track_id: pl.track_id,
+              channel: 'TIRF',
+              source_frame_index: f.frame_index,
+              length_px: lengthByFrame[f.frame_index],
+              area_px: 10,
+              pixel_count: 10,
+              sum_intensity: 1,
+              mean_intensity: 1,
+              median_intensity: 1,
+              std_intensity: 0,
+              median_background: 0,
+              mean_background: 0,
+              signal_minus_background: 1,
+            }))
+          ),
+          frames_processed: body.frames.length,
+          frame_height: 512,
+          frame_width: 512,
+        },
+      })
+    );
+
+  const container = (channels: unknown[]) =>
+    prismaMock.image.findMany.mockResolvedValueOnce([
+      {
+        id: 'video-1',
+        originalPath: 'projects/p1/video.nd2',
+        mimeType: null,
+        channels,
+        frameIntervalMs: 1000,
+      },
+    ]);
+
+  const byFrame = (rows: Array<{ frameIndex: number }>, f: number) =>
+    rows.find(r => r.frameIndex === f) as Record<string, unknown>;
+
+  it('blanks the frames a static segmentation channel covers and measures across them', async () => {
+    // Every frame re-traced (a different bend), so ONLY the channel metadata
+    // can say that frame 1 is the static picture, not an observation.
+    container([
+      { name: 'IRM', isSegmentationSource: true, staticSource: true, frameIds: ['fr1'] },
+      { name: 'TIRF' },
+    ]);
+    mlAnswers({ 0: 30, 1: 30, 2: 36 });
+    const frames = [0, 1, 2].map(i =>
+      makeFrame({
+        id: `fr${i}`,
+        frameIndex: i,
+        segmentation: {
+          polygons: polylineJson(pts([30, 30, 36][i], 0.1 * (i + 1)), {
+            instanceId: `i${i}`,
+            trackId: 'T1',
+          }),
+        },
+      })
+    );
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', {
+      ...BASE_OPTIONS,
+      channels: [],
+    });
+
+    expect(rows).toHaveLength(3);
+    expect(byFrame(rows, 1).lengthChangePx).toBeNull();
+    expect(byFrame(rows, 1).growthRatePxPerFrame).toBeNull();
+    expect(byFrame(rows, 2)).toMatchObject({
+      lengthChangePx: 6,
+      framesSincePrevious: 2,
+      growthRatePxPerFrame: 3,
+    });
+  });
+
+  it('blanks a propagated (rigid) copy, which carries no marker at all', async () => {
+    container([{ name: 'TIRF' }]);
+    mlAnswers({ 0: 30, 1: 30, 2: 30, 3: 36 });
+    const source = pts(30, 0.1);
+    const frames = [0, 1, 2, 3].map(i =>
+      makeFrame({
+        id: `fr${i}`,
+        frameIndex: i,
+        segmentation: {
+          // Frames 1-2: the editor's propagate, same vertices, same instanceId.
+          polygons: polylineJson(i === 3 ? pts(36, 0.9) : source, {
+            instanceId: i === 3 ? 'i3' : 'i0',
+            trackId: 'T1',
+          }),
+        },
+      })
+    );
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', {
+      ...BASE_OPTIONS,
+      channels: [],
+    });
+
+    expect(rows).toHaveLength(4);
+    // A zero here would be the copy measured against its own source.
+    expect(byFrame(rows, 1).lengthChangePx).toBeNull();
+    expect(byFrame(rows, 2).lengthChangePx).toBeNull();
+    expect(byFrame(rows, 3)).toMatchObject({
+      lengthChangePx: 6,
+      framesSincePrevious: 3,
+      growthRatePxPerFrame: 2,
+    });
+  });
+});
