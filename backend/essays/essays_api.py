@@ -887,12 +887,18 @@ def inspect(req: InspectRequest) -> InspectResult:
     job queue (``_work``) and a run in progress never delays it. It starts
     ``evaluate.py --inspect``, which reads ND2 headers only, loads no model and
     touches no GPU (the cap in sitecustomize.py is not asked for). Errors: 422
-    for an input that is not there or a malformed name flag or answer, 504 when
-    the headers take longer than INSPECT_TIMEOUT_S, 503 when INSPECT_SLOTS
-    inspections already run, 500 for anything else. Never 404: the backend reads
+    for an input that is not there, the storage root itself, or a malformed
+    name flag or answer, 504 when the headers take longer than
+    INSPECT_TIMEOUT_S, 503 when INSPECT_SLOTS inspections already run, 500 for
+    anything else. Never 404: the backend reads
     a 404 as a worker without this endpoint.
     """
     input_dir = _confined(req.inputDir, "inputDir")
+    # _confined accepts the root itself, but the headers cache is written beside
+    # the input (in the job folder), which for the root is outside it.
+    if input_dir == ESSAYS_ROOT:
+        raise HTTPException(status_code=422,
+                            detail="inputDir must be a job's input folder, not the essays storage root")
     if not Path(input_dir).is_dir():
         raise HTTPException(status_code=422, detail=f"input directory not found: {req.inputDir}")
     req = req.model_copy(update={"inputDir": input_dir})

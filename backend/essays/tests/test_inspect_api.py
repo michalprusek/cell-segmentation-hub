@@ -133,6 +133,15 @@ def test_inspect_confines_its_path_like_process(_root, _runs, raw):
     assert exc.value.status_code == 400 and _runs.calls == []
 
 
+@pytest.mark.parametrize("raw", ["", ".", "essays/..", "{root}"])
+def test_the_storage_root_itself_is_no_input(_root, _runs, raw):
+    """_confined accepts the root; its headers cache would land beside it, outside the root."""
+    with pytest.raises(essays_api.HTTPException) as exc:
+        _inspect(inputDir=raw.format(root=_root.resolve()))
+    assert exc.value.status_code == 422 and _runs.calls == []
+    assert not (_root.parent / essays_api.HEADERS_CACHE).exists()
+
+
 def test_a_missing_input_is_422_never_404(_root, _runs):
     """404 would read as a worker without /inspect, and the backend would run the folder unasked."""
     with pytest.raises(essays_api.HTTPException) as exc:
