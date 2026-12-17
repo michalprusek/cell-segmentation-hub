@@ -1308,7 +1308,7 @@ class KymographTrack(BaseModel):
     # Does the trajectory reach the first / last ROW of this kymograph (it was
     # already there when the recording began, or still there when it ended), so
     # its run is censored by the recording window. Rows are the frames this
-    # request sampled, not frame 0 of the video. See ``time_edge_touch``.
+    # request sampled (by row, never by frame number). See ``time_edge_touch``.
     # Response only (supplied tracks are ``KymographSuppliedTrack``), so an
     # older backend, which maps the fields it knows by name, ignores it.
     time_edge: Literal["first", "last", "both", "none"] = "none"

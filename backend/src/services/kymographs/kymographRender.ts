@@ -56,6 +56,7 @@ function metricsOf(track: KymographTrack): KymoTrajectoryMetrics {
     intensityBackground: track.intensityBackground,
     intensityMinusBackground: track.intensityMinusBackground,
     edge: track.edge,
+    timeEdge: track.timeEdge,
     bright: track.bright,
     phases: track.phases.map(p => ({
       kind: p.kind,
@@ -128,6 +129,10 @@ export async function renderKymographTrack(
     lineReduce: request.lineReduce,
   };
   const includeCsv = request.includeCsv === true;
+  // The raw samples go with the picture: the editor renders its window,
+  // contrast and colour from them. Only the image call carries them; the
+  // trajectory calls do not draw.
+  const wantsRaw = request.mode === 'image' && request.includeImage !== false;
 
   let serviceInput: KymographServiceInput;
   let origin: KymoRenderResponse['trajectoriesOrigin'];
@@ -135,7 +140,13 @@ export async function renderKymographTrack(
   let set: KymoSetRecord | null = null;
 
   if (request.mode === 'image') {
-    serviceInput = { ...base, detectVelocity: false, includeCsv, useCache: true };
+    serviceInput = {
+      ...base,
+      detectVelocity: false,
+      includeCsv,
+      ...(wantsRaw ? { includeRaw: true } : {}),
+      useCache: true,
+    };
     origin = 'none';
   } else if (request.mode === 'measure') {
     const { value, error } = validateTrajectories(request.trajectories, {
@@ -202,6 +213,8 @@ export async function renderKymographTrack(
     mode: request.mode,
     pngBase64: request.includeImage === false ? null : result.pngBase64,
     csvBase64: includeCsv ? result.csvBase64 : null,
+    rawPngBase64: wantsRaw ? result.rawPngBase64 : null,
+    rawRange: wantsRaw ? result.rawRange : null,
     nColumns: result.lengthPx,
     frames: result.rowFrames,
     pixelSizeUm: result.pixelSizeUm,

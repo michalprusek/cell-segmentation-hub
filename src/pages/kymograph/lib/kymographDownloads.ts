@@ -30,6 +30,8 @@ export const TRAJECTORY_CSV_HEADER: readonly string[] = [
   'intensity_minus_background',
   'bright',
   'edge_touch',
+  // Last, as in the workbook, where it was appended after the calibration.
+  'time_edge',
 ];
 
 const cell = (value: number | boolean | string | null | undefined): string =>
@@ -62,6 +64,7 @@ export function trajectoriesToCsv(
         m?.intensityMinusBackground,
         m?.bright,
         m?.edge,
+        m?.timeEdge,
       ]
         .map(cell)
         .join(',')

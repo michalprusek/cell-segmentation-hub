@@ -387,9 +387,20 @@ The other fields: `channelColor` `#RRGGBB` (else viridis), `lineWidth` 1–51,
 `lineReduce` `mean` | `max`, `intensityWidth` 1–50 (default 5),
 `minIntensityMinusBg` ≥ 0 (detection only), `includeImage` (default true),
 `includeCsv` (default false). The answer carries `pngBase64`, `csvBase64`,
-`nColumns`, `frames` (`frames[row]` = the frameIndex of kymograph row `row`),
-the calibration, the trajectories with their metrics (null for one that could
-not be measured), the filter counts, `velocityError` and `geometryHash`.
+`rawPngBase64` and `rawRange`, `nColumns`, `frames` (`frames[row]` = the
+frameIndex of kymograph row `row`), the calibration, the trajectories with
+their metrics (null for one that could not be measured), the filter counts,
+`velocityError` and `geometryHash`.
+
+`rawPngBase64` is the sampled matrix itself, for a client that draws the
+kymograph with its own window and colours: a 16-bit single-channel grayscale
+PNG, one pixel row per kymograph row (frame) and one column per sample along
+the microtubule, values `round(sample)` clipped to 0–65535 (round half to
+even). `rawRange` is `[min, max]` of the unrounded samples. Both are filled in
+mode `image` when `includeImage` is not false, and null otherwise. A
+trajectory's metrics carry `edge` (`left` / `right` / `both` / `none`, the
+position axis) and `timeEdge` (`first` / `last` / `both` / `none`: it reaches
+the kymograph's first or last row, within 5 rows).
 
 **`geometryHash` and `expectedGeometryHash`.** Every render carries
 `geometryHash`, a hash of the microtubule's polyline on every row as the server

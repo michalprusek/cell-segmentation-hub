@@ -2306,7 +2306,7 @@ export default {
         redetect:
           'Neu erkennen ersetzt nach einer Bestätigung alle Trajektorien, als ein Schritt, den Sie rückgängig machen können. Min. Intensität im Editor gilt nur für Neu erkennen.',
         metrics:
-          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind.',
+          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind. Die Spalte Rand zeigt ← → ↔, wenn eine Trajektorie das linke oder rechte Ende des Kymographen erreicht, und ↑ ↓ ↕, wenn sie den ersten oder letzten Frame erreicht (bis auf 5 Frames): Ihr Lauf ist dann durch das Sichtfeld oder die Aufnahme abgeschnitten.',
       },
       shortcutGroups: {
         tools: 'Werkzeuge',
@@ -3279,6 +3279,12 @@ export default {
         right: 'Erreicht das rechte Ende (läuft über den Mikrotubulus hinaus)',
         both: 'Erreicht beide Enden',
         none: 'Bleibt innerhalb des Mikrotubulus',
+      },
+      timeEdge: {
+        first: 'Erreicht das erste Bild (begann möglicherweise vor der Aufnahme)',
+        last: 'Erreicht das letzte Bild (läuft möglicherweise nach der Aufnahme weiter)',
+        both: 'Erreicht das erste und das letzte Bild',
+        none: 'Beginnt und endet innerhalb der Aufnahme',
       },
       noBlobs: 'Keine bewegten Partikel erkannt',
       velocityFailed: 'Geschwindigkeitserkennung fehlgeschlagen.',

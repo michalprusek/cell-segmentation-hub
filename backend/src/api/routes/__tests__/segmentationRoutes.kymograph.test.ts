@@ -212,6 +212,8 @@ describe('POST /api/segmentation/kymograph', () => {
           lineWidth: 3,
           lineReduce: 'max',
           minIntensityMinusBg: 2.5,
+          // A detecting call does not draw from the raw samples.
+          includeRaw: false,
           useCache: true,
         },
         { signal: expect.any(AbortSignal), priority: 'interactive' }
@@ -238,6 +240,8 @@ describe('POST /api/segmentation/kymograph', () => {
       .expect(200);
     const input = build.mock.calls[0][0];
     expect(input.detectVelocity).toBe(false);
+    // The image-only call is the editor's picture: it asks for the raw samples.
+    expect(input.includeRaw).toBe(true);
     expect(input.useCache).toBe(true);
     for (const key of [
       'channelColor',

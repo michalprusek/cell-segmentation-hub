@@ -93,6 +93,10 @@ export interface TransientKymographRequest {
 interface TransientKymographPayload {
   pngBase64: string;
   csvBase64: string | null;
+  /** The sampled matrix as a 16-bit grayscale PNG and its range: present on an
+   *  image-only answer, null (or absent from an older backend) otherwise. */
+  rawPngBase64?: string | null;
+  rawRange?: [number, number] | null;
   lengthPx: number;
   sourceChannel: string;
   /** The track the request was served for; null for an untracked polyline. */
@@ -237,6 +241,8 @@ export async function renderTransientKymograph(
     mode: detected ? 'auto' : 'image',
     pngBase64: res.pngBase64,
     csvBase64: res.csvBase64,
+    rawPngBase64: res.rawPngBase64 ?? null,
+    rawRange: res.rawRange ?? null,
     nColumns: res.lengthPx,
     frames: res.rowFrames,
     pixelSizeUm: res.pixelSizeUm,

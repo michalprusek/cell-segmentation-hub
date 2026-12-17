@@ -607,6 +607,9 @@ router.post(
             req.body.minIntensityMinusBg != null
               ? Number(req.body.minIntensityMinusBg)
               : undefined,
+          // The image-only call is the editor's picture, which it renders from
+          // the raw samples, as it does for a tracked microtubule.
+          includeRaw: req.body.detectVelocity !== true,
           // The same transient kymograph is asked for again each time the
           // user opens it, so a cached response pays for itself here.
           useCache: true,

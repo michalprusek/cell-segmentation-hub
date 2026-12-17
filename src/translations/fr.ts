@@ -2298,7 +2298,7 @@ export default {
         redetect:
           'Redétecter remplace toutes les trajectoires après confirmation, en une seule étape que vous pouvez annuler. Intensité min. dans l’éditeur ne s’applique qu’au moment de Redétecter.',
         metrics:
-          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau.',
+          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau. La colonne Bord affiche ← → ↔ quand une trajectoire atteint le bord gauche ou droit du kymographe et ↑ ↓ ↕ quand elle atteint la première ou la dernière image (à 5 images près) : sa course est alors coupée par le champ de vue ou par l’enregistrement.',
       },
       shortcutGroups: {
         tools: 'Outils',
@@ -3270,6 +3270,12 @@ export default {
         right: 'Atteint le bord droit (continue au-delà du microtubule)',
         both: 'Atteint les deux bords',
         none: "Reste à l'intérieur du microtubule",
+      },
+      timeEdge: {
+        first: "Atteint la première trame (a pu commencer avant l'enregistrement)",
+        last: "Atteint la dernière trame (peut se poursuivre après l'enregistrement)",
+        both: 'Atteint la première et la dernière trame',
+        none: "Commence et se termine pendant l'enregistrement",
       },
       noBlobs: 'Aucune particule en mouvement détectée',
       velocityFailed: 'La détection de vitesse a échoué.',

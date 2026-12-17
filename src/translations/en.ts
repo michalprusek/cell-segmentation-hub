@@ -2284,7 +2284,7 @@ export default {
         redetect:
           'Re-detect replaces every trajectory after a confirmation, as one step you can undo. Min. intensity in the editor applies only when you Re-detect.',
         metrics:
-          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again.',
+          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again. The Edge column shows ← → ↔ when a trajectory reaches the left or right end of the kymograph and ↑ ↓ ↕ when it reaches the first or last frame (within 5 frames): its run is then cut short by the field of view or by the recording.',
       },
       shortcutGroups: {
         tools: 'Tools',
@@ -3269,6 +3269,12 @@ export default {
         right: 'Reaches the right end (continues off the microtubule)',
         both: 'Reaches both ends',
         none: 'Stays within the microtubule',
+      },
+      timeEdge: {
+        first: 'Reaches the first frame (may have started before the recording)',
+        last: 'Reaches the last frame (may continue after the recording)',
+        both: 'Reaches the first and the last frame',
+        none: 'Starts and ends within the recording',
       },
       noBlobs: 'No moving particles detected',
       velocityFailed: 'Velocity detection failed.',

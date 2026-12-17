@@ -2289,7 +2289,7 @@ export default {
         redetect:
           'Volver a detectar reemplaza todas las trayectorias tras una confirmación, en un solo paso que puede deshacer. Intensidad mínima en el editor solo se aplica al usar Volver a detectar.',
         metrics:
-          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir.',
+          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir. La columna Borde muestra ← → ↔ cuando una trayectoria alcanza el extremo izquierdo o derecho del kimograma y ↑ ↓ ↕ cuando alcanza el primer o el último fotograma (con un margen de 5 fotogramas): su carrera queda entonces cortada por el campo de visión o por la grabación.',
       },
       shortcutGroups: {
         tools: 'Herramientas',
@@ -3258,6 +3258,12 @@ export default {
         right: 'Alcanza el extremo derecho (continúa fuera del microtúbulo)',
         both: 'Alcanza ambos extremos',
         none: 'Se mantiene dentro del microtúbulo',
+      },
+      timeEdge: {
+        first: 'Alcanza el primer fotograma (pudo empezar antes de la grabación)',
+        last: 'Alcanza el último fotograma (puede continuar después de la grabación)',
+        both: 'Alcanza el primer y el último fotograma',
+        none: 'Empieza y termina dentro de la grabación',
       },
       noBlobs: 'No se detectaron partículas en movimiento',
       velocityFailed: 'Error en la detección de velocidad.',

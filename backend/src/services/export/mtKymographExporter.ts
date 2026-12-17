@@ -1240,6 +1240,7 @@ export async function exportMicrotubuleKymographs(
               tr.edge,
               result.pixelSizeUm,
               result.frameIntervalMs,
+              tr.timeEdge,
             ]);
           }
         } catch (err) {

@@ -1,9 +1,9 @@
 """`/kymograph`'s time-edge flag (`time_edge`): does a trajectory reach the first or last ROW.
 
 Rows are the frames of THIS request sorted by `frame`, so the first row is the first frame
-Node planned for the microtubule, not frame 0 of the video. These tests number the frames
-from 100, with gaps, and measure supplied trajectories (the saved-set path, which runs on CPU
-with no model) to show that the flag follows rows and never the frame numbers.
+of the plan Node sent, whatever its number. These tests number the frames from 100, with
+gaps, and measure supplied trajectories (the saved-set path, which runs on CPU with no model)
+to show that the flag follows rows and never the frame numbers.
 
 Here and not in `segmentation/tests` because CI collects this directory and not that one. The
 detector side, where KymoButler stops a few rows short of the border and the tolerance has to

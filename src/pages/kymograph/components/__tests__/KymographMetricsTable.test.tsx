@@ -44,6 +44,7 @@ const metrics = (
   intensityBackground: 20,
   intensityMinusBackground: 80,
   edge: 'none',
+  timeEdge: 'none',
   bright: false,
   phases: [],
   ...over,
@@ -107,6 +108,33 @@ describe('KymographMetricsTable', () => {
     expect(within(row('e_1')).getByText('Edited')).toBeInTheDocument();
     expect(within(row('m_1')).getByText('Manual')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+  });
+
+  it('marks the ends a trajectory reaches on both axes, position first', () => {
+    setup({
+      metrics: view([
+        ['a1', metrics({ edge: 'left', timeEdge: 'first' })],
+        ['e_1', metrics({ edge: 'none', timeEdge: 'both' })],
+        ['m_1', metrics()],
+      ]),
+    });
+
+    const a1 = within(row('a1')).getByTitle(
+      'Reaches the left end (continues off the microtubule)\n' +
+        'Reaches the first frame (may have started before the recording)'
+    );
+    expect(a1).toHaveTextContent('←↑');
+    const e1 = within(row('e_1')).getByTitle(
+      'Stays within the microtubule\nReaches the first and the last frame'
+    );
+    expect(e1).toHaveTextContent('↕');
+    expect(e1).not.toHaveTextContent('—');
+    // Neither end of either axis: the dash, and both halves of the tooltip.
+    expect(
+      within(row('m_1')).getByTitle(
+        'Stays within the microtubule\nStarts and ends within the recording'
+      )
+    ).toHaveTextContent(/^—$/);
   });
 
   it('shows the velocity in µm/s, or in px/fr without a calibration', () => {

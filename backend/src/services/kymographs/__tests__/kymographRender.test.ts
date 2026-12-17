@@ -129,6 +129,7 @@ function metrics(seed: number): KymoTrajectoryMetrics {
     intensityBackground: 4,
     intensityMinusBackground: 6 + seed,
     edge: 'left',
+    timeEdge: 'first',
     bright: seed > 1,
     phases: [
       {
@@ -163,6 +164,8 @@ function result(
   return {
     pngBase64: 'PNG',
     csvBase64: null,
+    rawPngBase64: null,
+    rawRange: null,
     frameCount: 3,
     lengthPx: 11,
     tracked: true,
@@ -295,6 +298,9 @@ beforeEach(() => {
 
 describe("mode 'image'", () => {
   it('renders the track without detection, through the response cache, with the options passed on', async () => {
+    build.mockResolvedValueOnce(
+      result({ rawPngBase64: 'RAW', rawRange: [101.25, 4000.5] })
+    );
     const response = await render({ channel: 'GFP', mode: 'image' });
     expect(build).toHaveBeenCalledTimes(1);
     expect(build).toHaveBeenCalledWith(
@@ -307,6 +313,7 @@ describe("mode 'image'", () => {
         lineReduce: undefined,
         detectVelocity: false,
         includeCsv: false,
+        includeRaw: true,
         useCache: true,
       },
       OPTIONS
@@ -319,6 +326,8 @@ describe("mode 'image'", () => {
       mode: 'image',
       pngBase64: 'PNG',
       csvBase64: null,
+      rawPngBase64: 'RAW',
+      rawRange: [101.25, 4000.5],
       nColumns: 11,
       frames: [0, 1, 3],
       pixelSizeUm: 0.1,
@@ -822,14 +831,30 @@ describe('every mode', () => {
     }
   );
 
-  it('includeImage: false -> no PNG in the answer', async () => {
+  it('includeImage: false -> no PNG in the answer, and no raw samples asked for', async () => {
     const response = await render({
       channel: 'GFP',
       mode: 'image',
       includeImage: false,
     });
     expect(response.pngBase64).toBeNull();
+    expect(build.mock.calls[0][0]).not.toHaveProperty('includeRaw');
+    expect(response.rawPngBase64).toBeNull();
+    expect(response.rawRange).toBeNull();
   });
+
+  it.each(['auto', 'saved'] as const)(
+    "mode '%s' neither asks for nor answers the raw samples",
+    async mode => {
+      build.mockResolvedValueOnce(
+        result({ rawPngBase64: 'RAW', rawRange: [1, 2] })
+      );
+      const response = await render({ channel: 'GFP', mode });
+      expect(build.mock.calls[0][0]).not.toHaveProperty('includeRaw');
+      expect(response.rawPngBase64).toBeNull();
+      expect(response.rawRange).toBeNull();
+    }
+  );
 
   it('includeCsv: true -> the CSV is asked for and answered', async () => {
     build.mockResolvedValueOnce(result({ csvBase64: 'CSV' }));

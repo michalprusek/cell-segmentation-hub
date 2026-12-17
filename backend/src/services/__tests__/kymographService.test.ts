@@ -748,6 +748,9 @@ describe('buildKymograph', () => {
         rowFrames: [0],
         // An ml container without the field answers nothing; null, not absent.
         kymobutlerWeights: null,
+        // Not asked for: null, not absent.
+        rawPngBase64: null,
+        rawRange: null,
       });
     });
 
@@ -1131,10 +1134,23 @@ describe('buildKymograph', () => {
       expect(res.tracks?.[0].intensityBackground).toBe(100);
       expect(res.tracks?.[0].intensityMinusBackground).toBe(700);
       expect(res.tracks?.[0].edge).toBe('right');
+      // An ml container older than the time-edge flag sends none: 'none'.
+      expect(res.tracks?.[0].timeEdge).toBe('none');
       // Bright flag defaults to false when the ML track omits it.
       expect(res.tracks?.[0].bright).toBe(false);
       expect(res.pixelSizeUm).toBe(0.07245);
       expect(res.frameIntervalMs).toBe(400);
+    });
+
+    it('passes the time-edge flag through from the ML response', async () => {
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: {
+          ...ML_WITH_TRACKS.data,
+          tracks: [{ ...ML_WITH_TRACKS.data.tracks[0], time_edge: 'both' }],
+        },
+      });
+      const res = await call(true);
+      expect(res.tracks?.[0].timeEdge).toBe('both');
     });
 
     it('passes the bright outlier flag through from the ML response', async () => {
@@ -1286,6 +1302,37 @@ describe('buildKymograph', () => {
       expect(mockAxios.post).toHaveBeenCalledTimes(1);
       expect(warm).toEqual(cold);
       expect(lookupKey(1)).toBe(lookupKey(0));
+    });
+
+    it('a request for the raw samples never reads an entry without them', async () => {
+      await buildKymograph(INPUT);
+      await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+      expect(lookupKey(1)).not.toBe(lookupKey(0));
+      expect(mockAxios.post.mock.calls[1][1].include_raw).toBe(true);
+    });
+
+    it('an answer that lacks the raw samples it was asked for is not cached', async () => {
+      // The default ML answer here carries no raw fields. Cached, it would sit
+      // under the raw key for 30 minutes and every editor open in that time
+      // would get a picture it cannot window.
+      await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(cacheMocks.set).not.toHaveBeenCalled();
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: {
+          png_base64: 'iVBOR',
+          csv_base64: 'ZnJhbW',
+          frame_count: 2,
+          length_px: 55,
+          raw_png_b64: 'UkFX',
+          raw_min: 1,
+          raw_max: 9,
+        },
+      });
+      const second = await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(mockAxios.post).toHaveBeenCalledTimes(1);
+      expect(second.rawPngBase64).toBe('UkFX');
+      expect(cacheMocks.set).toHaveBeenCalledTimes(1);
     });
 
     it('a warm hit does not read any frame polygons', async () => {
@@ -2977,6 +3024,55 @@ describe('buildKymographBatch', () => {
     expect(mockAxios.post.mock.calls[0][1].items[0].include_csv).toBe(false);
     expect(out[0].result?.csvBase64).toBeNull();
   });
+
+  it('forwards include_raw:true and maps the raw matrix and its range back', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({
+      data: {
+        results: [
+          item({ raw_png_b64: 'UkFX', raw_min: 101.25, raw_max: 4000.5 }),
+        ],
+      },
+    });
+    const out = await buildKymographBatch([
+      inputFor('poly-a', { includeRaw: true }),
+    ]);
+    expect(mockAxios.post.mock.calls[0][1].items[0].include_raw).toBe(true);
+    expect(out[0].result?.rawPngBase64).toBe('UkFX');
+    expect(out[0].result?.rawRange).toEqual([101.25, 4000.5]);
+  });
+
+  it('omits include_raw when the caller did not ask, and answers null', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({ data: { results: [item()] } });
+    const out = await buildKymographBatch([
+      inputFor('poly-a', { includeRaw: false }),
+    ]);
+    expect(mockAxios.post.mock.calls[0][1].items[0]).not.toHaveProperty(
+      'include_raw'
+    );
+    expect(out[0].result?.rawPngBase64).toBeNull();
+    expect(out[0].result?.rawRange).toBeNull();
+  });
+
+  it.each([
+    ['no range', { raw_png_b64: 'UkFX' }],
+    ['a null end', { raw_png_b64: 'UkFX', raw_min: null, raw_max: 9 }],
+    ['a non-number end', { raw_png_b64: 'UkFX', raw_min: '1', raw_max: 9 }],
+    ['a range without the PNG', { raw_min: 1, raw_max: 9 }],
+  ])(
+    'a raw answer with %s is no raw answer at all',
+    async (_label, fields) => {
+      // The editor cannot window a matrix without its range, nor a range
+      // without the matrix: both or neither.
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValue({ data: { results: [item(fields)] } });
+      const out = await buildKymographBatch([
+        inputFor('poly-a', { includeRaw: true }),
+      ]);
+      expect(out[0].result?.rawPngBase64).toBeNull();
+      expect(out[0].result?.rawRange).toBeNull();
+    }
+  );
 
   it('omits include_csv entirely when the caller did not opt out', async () => {
     // So a caller that never heard of the field posts byte-for-byte the body

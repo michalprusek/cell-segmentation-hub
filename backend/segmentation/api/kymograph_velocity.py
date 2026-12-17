@@ -359,10 +359,11 @@ def time_edge_touch(
 
     Rows are the kymograph's TIME axis: row 0 is the first frame this request
     sampled (frames sorted by ``frame``), row ``n_rows - 1`` the last. They are
-    the rows of THIS kymograph, i.e. the first and last frame of the MT's frame
-    plan as Node sent them, never frame 0 of the video: a deleted first frame
-    moves row 0 to the next one, and that is still where the recording starts
-    for this kymograph.
+    the rows of THIS kymograph, i.e. the first and last frame of the frame plan
+    Node sent. A tracked microtubule's plan has a row for every frame of the
+    video, so those are the video's first and last frames that still exist; the
+    flag never compares with frame number 0, since a deleted first frame moves
+    row 0 to the next one, and that is where the recording now starts.
 
     A trajectory on the first row was already moving (or sitting) when the
     recording began, and one on the last row was still there when it ended, so

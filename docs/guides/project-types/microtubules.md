@@ -294,6 +294,12 @@ Editing:
   to detection only: a trajectory you keep is measured. Notes under the table
   say how many detected trajectories they hid, and when the video has no pixel
   size or frame interval (velocities are then in px/frame).
+- The **Edge** column shows ← → ↔ when a trajectory reaches the left or right
+  end of the kymograph and ↑ ↓ ↕ when it reaches its first or last frame
+  (within 5 frames, because detection stops a few frames short of a streak's
+  real ends); the tooltip names both. Such a run is cut short by the field of
+  view or by the recording, so its length is a lower bound. The same flags are
+  the `edge_touch` and `time_edge` columns of the CSV and of the export.
 - **Velocity CSV** downloads the table's numbers. While the table says
   **Updating…** (an edit or a new setting is being measured), the button is
   greyed out: the numbers at hand belong to the trajectories as they were

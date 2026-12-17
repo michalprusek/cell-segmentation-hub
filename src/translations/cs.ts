@@ -2257,7 +2257,7 @@ export default {
         redetect:
           'Znovu detekovat po potvrzení nahradí všechny trajektorie, a to jako jeden krok, který lze vrátit. Min. intenzita v editoru platí jen pro Znovu detekovat.',
         metrics:
-          'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří.',
+          'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří. Sloupec Kraj ukazuje ← → ↔, když trajektorie dosáhne levého nebo pravého konce kymografu, a ↑ ↓ ↕, když dosáhne prvního nebo posledního snímku (do 5 snímků): její běh pak useklo zorné pole nebo konec záznamu.',
       },
       shortcutGroups: {
         tools: 'Nástroje',
@@ -3218,6 +3218,12 @@ export default {
         right: 'Dosahuje pravého konce (pokračuje za mikrotubuli)',
         both: 'Dosahuje obou konců',
         none: 'Zůstává v rámci mikrotubule',
+      },
+      timeEdge: {
+        first: 'Dosahuje prvního snímku (mohla začít už před záznamem)',
+        last: 'Dosahuje posledního snímku (může pokračovat i po konci záznamu)',
+        both: 'Dosahuje prvního i posledního snímku',
+        none: 'Začíná i končí během záznamu',
       },
       noBlobs: 'Nedetekovány žádné pohyblivé částice',
       velocityFailed: 'Detekce rychlosti selhala.',
