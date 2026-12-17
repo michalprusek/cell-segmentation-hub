@@ -1685,8 +1685,9 @@ describe('KymographEditor: the rest of the page', () => {
     expect(calls).toHaveLength(1);
     const lines = (await textOf(calls[0][0])).split('\n');
     expect(lines.slice(1)).toEqual([
-      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none',
-      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none',
+      // ... edge_touch, time_edge
+      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none,none',
+      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none,none',
     ]);
   });
 

@@ -357,7 +357,10 @@ function validStored(
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const v = value as Partial<StoredImage & StoredAuto>;
+  // Every field either part may have; `part` is checked below.
+  const v = value as Partial<
+    Omit<StoredImage, 'part'> & Omit<StoredAuto, 'part'>
+  > & { part?: unknown };
   if (
     v.schema !== KYMO_STORE_SCHEMA ||
     v.part !== part ||

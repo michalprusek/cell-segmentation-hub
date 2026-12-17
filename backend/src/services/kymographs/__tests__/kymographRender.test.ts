@@ -421,14 +421,14 @@ describe("mode 'auto'", () => {
     );
   });
 
-  it('answers the detected trajectories with their 11 metrics', async () => {
+  it('answers the detected trajectories with their 12 metrics', async () => {
     build.mockResolvedValueOnce(result({ tracks: DETECTED }));
     const response = await render({ channel: 'GFP', mode: 'auto' });
     expect(response.trajectoriesOrigin).toBe('auto');
     expect(response.set).toBeNull();
     expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
     expect(Object.keys(response.trajectories[0].metrics ?? {})).toHaveLength(
-      11
+      12
     );
   });
 

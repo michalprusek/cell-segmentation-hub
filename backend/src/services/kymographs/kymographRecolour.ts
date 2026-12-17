@@ -195,10 +195,15 @@ export async function decodeRawKymograph(
   for (let i = 0; i < values.length; i++) {
     const v = rows.readUInt16BE(i * 2);
     values[i] = v;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
+    if (v < lo) {
+      lo = v;
+    }
+    if (v > hi) {
+      hi = v;
+    }
   }
-  const clip = (x: number) => Math.min(Math.max(roundHalfEven(x), 0), 65535);
+  const clip = (x: number): number =>
+    Math.min(Math.max(roundHalfEven(x), 0), 65535);
   if (lo !== clip(rawRange[0]) || hi !== clip(rawRange[1])) {
     return null;
   }
@@ -243,7 +248,7 @@ export function colourKymograph(
 }
 
 /** The PNG chunk CRC (ISO 3309), table-driven. */
-const CRC_TABLE: Uint32Array = (() => {
+const CRC_TABLE: Uint32Array = ((): Uint32Array => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
