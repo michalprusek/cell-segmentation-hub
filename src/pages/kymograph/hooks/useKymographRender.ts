@@ -1,7 +1,15 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   skipToken,
   useQuery,
+  useQueryClient,
   type QueryFunction,
   type QueryKey,
   type UseQueryResult,
@@ -17,6 +25,7 @@ import type {
   KymoChannelDto,
   KymoRenderRequest,
   KymoRenderResponse,
+  KymoTrackSummary,
   KymoTrajectory,
   KymoTrajectoryMetrics,
 } from '@/types/kymograph';
@@ -68,6 +77,19 @@ export interface KymographRenderInput {
   /** The settings it was loaded with; null until it has loaded, that is as long
    *  as `snapshot` may still be the working set of the target before. */
   loadedSettings: KymoMeasureSettings | null;
+  /** The listed microtubules, in list order. With them, the one opened shows
+   *  its thumbnail while its kymograph is on its way (`placeholder`), and the
+   *  images of the two beside it are asked for once its own is there. */
+  tracks?: readonly KymoTrackSummary[];
+  /** Rows of every kymograph of the video: its frame count. */
+  frameCount?: number;
+}
+
+/** A thumbnail to draw at the size of the kymograph it stands for. */
+export interface KymoPlaceholder {
+  url: string;
+  nColumns: number;
+  nRows: number;
 }
 
 type MetricsById = ReadonlyMap<string, KymoTrajectoryMetrics | null>;
@@ -95,6 +117,10 @@ export interface KymographRender {
   loadable: KymoRenderResponse | null;
   /** null: the working set on screen was not loaded from this target. */
   metrics: KymoMetricsView | null;
+  /** The thumbnail of the microtubule while its image is on its way (also
+   *  during the settle delay); null once it is there, when it failed, or
+   *  when there is no thumbnail to show. */
+  placeholder: KymoPlaceholder | null;
   redetect(signal?: AbortSignal): Promise<KymoRenderResponse>;
   /** The intensity matrix, base64; null when there is none. */
   fetchMatrixCsv(): Promise<string | null>;
@@ -126,10 +152,27 @@ const trackQuery = (
   trackId: string,
   body: KymoRenderRequest,
   queryKey: QueryKey
-): RenderQuery => ({
+): { queryKey: QueryKey; queryFn: QueryFunction<KymoRenderResponse> } => ({
   queryKey,
   queryFn: ({ signal }) =>
     renderKymographTrack(containerId, trackId, body, signal),
+});
+
+/** The image of a tracked MT. The server keeps this answer for the default
+ *  line (`kymographRenderStore.ts`), so opening an MT reads a file. */
+const trackImageBody = (
+  channel: string,
+  channelColor: string | undefined,
+  lineWidth: number,
+  lineReduce: 'mean' | 'max'
+): KymoRenderRequest => ({
+  channel,
+  mode: 'image',
+  channelColor,
+  lineWidth,
+  lineReduce,
+  includeImage: true,
+  includeCsv: false,
 });
 
 const transientQuery = (
@@ -192,6 +235,8 @@ export function useKymographRender(
     snapshot,
     loadedSeq,
     loadedSettings,
+    tracks,
+    frameCount = 0,
   } = input;
   const trackId = target?.kind === 'track' ? target.trackId : null;
   const isTransient = target?.kind === 'transient';
@@ -220,6 +265,17 @@ export function useKymographRender(
   const isStaying = useDebounce(selectionKey, KYMO_SETTLE_MS) === selectionKey;
   const settled = isStaying || selection.isFirst;
 
+  const trackImageQuery = (
+    id: string,
+    ch: string
+  ): ReturnType<typeof trackQuery> => {
+    const body = trackImageBody(ch, channelColor, lineWidth, lineReduce);
+    return trackQuery(containerId, id, body, [
+      ...kymographKeys.render(containerId, id, body),
+      epoch,
+    ]);
+  };
+
   const imageQuery = (): RenderQuery => {
     if (target === null || channel === null) return noQuery('image');
     if (target.kind === 'transient') {
@@ -235,19 +291,7 @@ export function useKymographRender(
       };
       return transientQuery(body, [...kymographKeys.transient(body), epoch]);
     }
-    const body: KymoRenderRequest = {
-      channel,
-      mode: 'image',
-      channelColor,
-      lineWidth,
-      lineReduce,
-      includeImage: true,
-      includeCsv: false,
-    };
-    return trackQuery(containerId, target.trackId, body, [
-      ...kymographKeys.render(containerId, target.trackId, body),
-      epoch,
-    ]);
+    return trackImageQuery(target.trackId, channel);
   };
 
   // No colour here, or a recolour would detect again; and no intensity floor,
@@ -302,6 +346,55 @@ export function useKymographRender(
     ...RENDER_CACHE,
     enabled: settled,
   });
+
+  // Opening an MT shows its thumbnail, drawn at the kymograph's size, until
+  // its image is there: the list has it already, and the server may still be
+  // computing (a microtubule its background job has not reached yet).
+  const listed =
+    trackId === null ? undefined : tracks?.find(t => t.trackId === trackId);
+  const thumbnail =
+    listed && channel !== null ? listed.previews[channel] : undefined;
+  const placeholder = useMemo(
+    (): KymoPlaceholder | null =>
+      listed && thumbnail?.ready && frameCount > 0
+        ? { url: thumbnail.url, nColumns: listed.nColumns, nRows: frameCount }
+        : null,
+    [listed, thumbnail, frameCount]
+  );
+  const waitingForImage = image.data === undefined && image.error === null;
+
+  // Once the image of this MT is there, the images of the two beside it in the
+  // list are asked for: stepping to one shows its kymograph at once, as a
+  // cached answer is shown before the settle delay is over. Not their
+  // trajectories: the server answers those from its store as fast, and they
+  // are loaded only after the delay anyway.
+  const queryClient = useQueryClient();
+  const imageReady = settled && image.data !== undefined;
+  const neighbours = useMemo((): string[] => {
+    if (!imageReady || trackId === null || !tracks) return [];
+    const at = tracks.findIndex(t => t.trackId === trackId);
+    if (at < 0) return [];
+    return [tracks[at - 1], tracks[at + 1]]
+      .filter((t): t is KymoTrackSummary => t !== undefined)
+      .map(t => t.trackId);
+  }, [imageReady, trackId, tracks]);
+  const neighbourKey = JSON.stringify(neighbours);
+  const prefetchRef = useRef<(id: string, ch: string) => void>();
+  prefetchRef.current = (id, ch) => {
+    void queryClient.prefetchQuery({
+      ...trackImageQuery(id, ch),
+      staleTime: RENDER_CACHE.staleTime,
+      gcTime: RENDER_CACHE.gcTime,
+      retry: RENDER_CACHE.retry,
+    });
+  };
+  useEffect(() => {
+    if (channel === null) return;
+    for (const id of JSON.parse(neighbourKey) as string[]) {
+      prefetchRef.current?.(id, channel);
+    }
+    // What the image key holds: another value prefetches again.
+  }, [neighbourKey, channel, channelColor, lineWidth, lineReduce, epoch]);
 
   // `isStale` is what the mark of a save sets: nothing else makes an answer out
   // of date here.
@@ -512,6 +605,7 @@ export function useKymographRender(
     trajectories,
     loadable,
     metrics,
+    placeholder: waitingForImage ? placeholder : null,
     redetect,
     fetchMatrixCsv,
   };

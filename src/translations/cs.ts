@@ -2241,6 +2241,8 @@ export default {
           'Klikněte pravým tlačítkem na polylajn a zvolte Zobrazit kymograf.',
         untracked:
           'Polylajn bez stopy se otevře jen pro čtení: jeho kymograf i detekci si prohlédnete, ale jeho trajektorie nelze uložit. Pokud už stopu má, když se editor otevírá, editor otevře rovnou tuto stopu.',
+        precomputed:
+          'Kymografy se počítají na pozadí, jakmile je video sledované, takže mikrotubul se obvykle otevře rovnou se svým kymografem. Když ještě hotový není, editor ukáže zvětšenou miniaturu mikrotubulu s nápisem Počítám kymograf…, dokud nedorazí celý kymograf. Mikrotubuly těsně před a za otevřeným se načtou předem, takže předchozí / další se ukáže hned.',
       },
       editing: 'Úpravy trajektorií',
       editingList: {
