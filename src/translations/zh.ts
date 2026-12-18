@@ -2317,7 +2317,7 @@ export default {
         '可选环节失败只会产生警告，压缩包的其余部分照常生成。对于微管强度，降级运行还会记录在压缩包内的 metrics_status.json 以及测量说明的开头 — 在依赖某张表单之前请先查看这两处。',
       flatFieldNote: '经不均匀照明校正的强度',
       flatFieldNoteText:
-        '如果视频上传时附带了荧光溶液参考图像，Microtubule Metrics 中的 signalMinusBackground 以及时空图轨迹表和片段表中的 intensity_minus_background 会除以测得的照明分布。最后一列 flatFieldProfile（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。原始条带值和背景值从不改变。',
+        '如果视频上传时附带了荧光溶液参考图像，Microtubule Metrics 中的 signalMinusBackground 以及时空图轨迹表和片段表中的 intensity_minus_background 会除以测得的照明分布。flatFieldProfile 列（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。原始条带值和背景值从不改变。',
     },
 
     // 自动化实验

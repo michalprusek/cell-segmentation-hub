@@ -519,8 +519,9 @@ runs and pauses are still found in rows.
   kymograph, within 5 frames: such a run started before the recording or went
   on after it, so its length is a lower bound. A tracked microtubule's
   kymograph has a row for every frame of the video, so these are the video's
-  first and last frames. `time_edge` and then `flat_field_profile` were
-  appended in December 2026 so the earlier columns kept their positions.
+  first and last frames. `time_edge`, then `flat_field_profile`, then
+  `time_basis` were appended in December 2026 so the earlier columns kept
+  their positions.
 - `start_frame` and `end_frame` are 0-based frame indices, while the kymograph
   editor counts frames from 1 as the video editor's frame counter does.
   Deleting a frame shifts the editor's numbers of the later frames but not

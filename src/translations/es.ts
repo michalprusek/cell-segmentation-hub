@@ -2486,7 +2486,7 @@ export default {
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
       flatFieldNote: 'Intensidades corregidas por iluminación desigual',
       flatFieldNoteText:
-        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La última columna, flatFieldProfile (flat_field_profile en las hojas del kimógrafo), indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
+        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La columna flatFieldProfile (flat_field_profile en las hojas del kimógrafo) indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
     },
 
     // Ensayos automatizados

@@ -2495,7 +2495,7 @@ export default {
         'Les étapes facultatives se soldent par un avertissement et le reste de l’archive est tout de même produit. Pour l’intensité des microtubules, une exécution dégradée est en outre consignée dans l’archive elle-même, dans metrics_status.json et en tête du guide des mesures : consultez-les avant de vous fier à une feuille.',
       flatFieldNote: 'Intensités corrigées de l’éclairage inégal',
       flatFieldNoteText:
-        'Si une vidéo a été téléversée avec une référence de solution fluorescente, signalMinusBackground dans Microtubule Metrics et intensity_minus_background dans les feuilles de trajectoires et de segments des kymographes sont divisés par l’éclairage mesuré. La dernière colonne, flatFieldProfile (flat_field_profile dans les feuilles des kymographes), nomme le profil utilisé et reste vide là où rien n’a été corrigé. Les valeurs brutes de la bande et du fond ne changent jamais.',
+        'Si une vidéo a été téléversée avec une référence de solution fluorescente, signalMinusBackground dans Microtubule Metrics et intensity_minus_background dans les feuilles de trajectoires et de segments des kymographes sont divisés par l’éclairage mesuré. La colonne flatFieldProfile (flat_field_profile dans les feuilles des kymographes) nomme le profil utilisé et reste vide là où rien n’a été corrigé. Les valeurs brutes de la bande et du fond ne changent jamais.',
     },
 
     // Essais automatisés

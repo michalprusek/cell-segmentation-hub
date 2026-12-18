@@ -2478,7 +2478,7 @@ export default {
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
       flatFieldNote: 'Intensities corrected for uneven illumination',
       flatFieldNoteText:
-        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The last column, flatFieldProfile (flat_field_profile in the kymograph sheets), names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
+        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
     },
 
     // Automated Essays
