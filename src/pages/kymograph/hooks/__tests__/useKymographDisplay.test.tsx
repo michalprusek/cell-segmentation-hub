@@ -11,7 +11,11 @@ import {
   useRawKymograph,
   useTrajectoriesVisible,
 } from '../useKymographDisplay';
-import { png16, withNodeBlob } from '../../testing/png16Fixture';
+import {
+  levelsOver,
+  png16,
+  withNodeBlob,
+} from '../../testing/png16Fixture';
 
 // ---- An in-memory localStorage behind the setup's mocks ----
 const store = new Map<string, string>();
@@ -283,11 +287,14 @@ describe('useTrajectoriesVisible', () => {
 withNodeBlob();
 
 describe('useRawKymograph', () => {
-  // 3 columns x 2 rows (frames), values above 8 bits.
-  const RAW = png16(3, 2, [100, 200, 300, 4000, 50000, 65535]);
+  // 3 columns x 2 rows (frames): the server's levels over the kymograph's
+  // range. 13107 is 65535 / 5, so over [100, 600] they are whole counts.
+  const LEVELS = [0, 13107, 26214, 39321, 52428, 65535];
+  const RANGE: [number, number] = [100, 600];
+  const RAW = png16(3, 2, LEVELS);
 
-  it('decodes the 16-bit samples at the size the overlay is laid out on', async () => {
-    const { result } = renderHook(() => useRawKymograph(RAW, 3, 2));
+  it('turns the 16-bit levels into counts over the range, at the size the overlay is laid out on', async () => {
+    const { result } = renderHook(() => useRawKymograph(RAW, RANGE, 3, 2));
     expect(result.current.status).toBe('decoding');
     await waitFor(() => expect(result.current.status).toBe('ready'));
     const samples = result.current.samples;
@@ -296,32 +303,79 @@ describe('useRawKymograph', () => {
       height: 2,
       bitDepth: 16,
       min: 100,
-      max: 65535,
+      max: 600,
     });
+    expect(samples?.data).toBeInstanceOf(Uint16Array);
     expect(Array.from(samples?.data ?? [])).toEqual([
-      100, 200, 300, 4000, 50000, 65535,
+      100, 200, 300, 400, 500, 600,
     ]);
   });
 
+  it('gives the counts a kymograph was sampled in, whatever its range', async () => {
+    // What the window is kept in: counts of the frames, so that it means the
+    // same intensity on every microtubule of the video. Each count comes
+    // back exactly, as a level is 1990 / 65535 of a count here.
+    const counts = [1000, 1007, 1500, 2222, 2989, 2990];
+    const range: [number, number] = [1000, 2990];
+    const raw = png16(3, 2, levelsOver(counts, range));
+    const { result } = renderHook(() => useRawKymograph(raw, range, 3, 2));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(Array.from(result.current.samples?.data ?? [])).toEqual(counts);
+  });
+
+  it('an empty range is its one value everywhere', async () => {
+    const raw = png16(3, 2, [0, 0, 0, 0, 0, 0]);
+    const { result } = renderHook(() =>
+      useRawKymograph(raw, [700, 700], 3, 2)
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.samples).toMatchObject({ min: 700, max: 700 });
+    expect(Array.from(result.current.samples?.data ?? [])).toEqual([
+      700, 700, 700, 700, 700, 700,
+    ]);
+  });
+
+  it('a PNG of counts (the first contract), or levels without their range, is not drawn', async () => {
+    // Read as levels, counts 100..4000 would be painted through the wrong
+    // window; the server's image shows instead.
+    const counts = png16(3, 2, [100, 200, 300, 4000, 3000, 2000]);
+    const first = renderHook(() =>
+      useRawKymograph(counts, [100, 4000], 3, 2)
+    );
+    await waitFor(() => expect(first.result.current.status).toBe('failed'));
+    expect(first.result.current.samples).toBeNull();
+    const noRange = renderHook(() => useRawKymograph(RAW, null, 3, 2));
+    expect(noRange.result.current).toEqual({
+      status: 'failed',
+      samples: null,
+    });
+  });
+
   it('a PNG of another size than columns x rows is not drawn', async () => {
-    const { result } = renderHook(() => useRawKymograph(RAW, 4, 2));
+    const { result } = renderHook(() => useRawKymograph(RAW, RANGE, 4, 2));
     await waitFor(() => expect(result.current.status).toBe('failed'));
     expect(result.current.samples).toBeNull();
   });
 
   it('bytes that are no PNG fail, and no raw PNG is none', async () => {
     const bad = renderHook(() =>
-      useRawKymograph(Buffer.from('not a png').toString('base64'), 3, 2)
+      useRawKymograph(
+        Buffer.from('not a png').toString('base64'),
+        RANGE,
+        3,
+        2
+      )
     );
     await waitFor(() => expect(bad.result.current.status).toBe('failed'));
-    const none = renderHook(() => useRawKymograph(null, 3, 2));
+    const none = renderHook(() => useRawKymograph(null, null, 3, 2));
     expect(none.result.current).toEqual({ status: 'none', samples: null });
   });
 
   it('decodes rows in every PNG filter, split over several IDAT chunks', async () => {
     // What a real encoder writes: a filter per row (None, Sub, Up, Average,
     // Paeth) and the compressed data in pieces. Values that carry across
-    // the byte boundary, so a filter applied to the wrong byte shows.
+    // the byte boundary, so a filter applied to the wrong byte shows; over
+    // [0, 65535] a level is its own count.
     const values = [
       100, 65535, 256, //   None
       65535, 1, 32768, //   Sub
@@ -333,21 +387,27 @@ describe('useRawKymograph', () => {
     const bytes = Buffer.from(raw, 'base64').toString('latin1');
     expect(bytes.split('IDAT').length - 1).toBe(3);
 
-    const { result } = renderHook(() => useRawKymograph(raw, 3, 5));
+    const { result } = renderHook(() =>
+      useRawKymograph(raw, [0, 65535], 3, 5)
+    );
     await waitFor(() => expect(result.current.status).toBe('ready'));
     expect(Array.from(result.current.samples?.data ?? [])).toEqual(values);
     expect(result.current.samples).toMatchObject({ min: 0, max: 65535 });
   });
 
-  it('never shows the answer for the PNG before', async () => {
-    const other = png16(3, 2, [1, 2, 3, 4, 5, 6]);
+  it('never shows the answer for the PNG before, nor for the same PNG over another range', async () => {
+    const other = png16(3, 2, [0, 65535, 0, 65535, 0, 65535]);
     const { result, rerender } = renderHook(
-      ({ raw }: { raw: string }) => useRawKymograph(raw, 3, 2),
-      { initialProps: { raw: RAW } }
+      ({ raw, range }: { raw: string; range: [number, number] }) =>
+        useRawKymograph(raw, range, 3, 2),
+      { initialProps: { raw: RAW, range: RANGE } }
     );
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    rerender({ raw: other });
+    rerender({ raw: other, range: [1, 6] });
     expect(result.current).toEqual({ status: 'decoding', samples: null });
     await waitFor(() => expect(result.current.samples?.max).toBe(6));
+    rerender({ raw: other, range: [1, 9] });
+    expect(result.current).toEqual({ status: 'decoding', samples: null });
+    await waitFor(() => expect(result.current.samples?.max).toBe(9));
   });
 });

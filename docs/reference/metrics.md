@@ -294,9 +294,21 @@ matrix.
 
 Reported per trajectory: net velocity in µm/s and in px/frame, signal-to-noise
 ratio, total run length and time, the signal and background intensities and
-their difference, the phases, and two flags — `bright` (a brightness outlier)
-and `edge_touch` (the trajectory reaches the edge of the kymograph, so the run
-may be truncated).
+their difference, the phases, and three flags — `bright` (a brightness
+outlier), `edge_touch` (the trajectory reaches the left or right end of the
+kymograph, so the run may be truncated in space) and `time_edge` (it reaches
+the first or last row, so the run may be truncated in time).
+
+- **`time_edge`** is `first`, `last`, `both` or `none`: whether the
+  trajectory's first row is within 5 rows of the kymograph's first row, and
+  its last row within 5 rows of the last one (`time_edge_touch` in
+  `api/kymograph_velocity.py`). Rows, not frame numbers: row 0 is the first
+  frame the kymograph has. 5 because KymoButler prunes every skeleton end 3
+  times, so a detected trajectory starts and ends 3 to 5 rows inside the streak
+  it traces (measured on a synthetic kymograph with the network stubbed, 7
+  velocities and 4 lengths); with 0 or 1 a detected trajectory over the whole
+  recording would never be flagged. A trajectory that really starts on frame 1
+  to 5 is flagged as well.
 
 - **Net velocity** is (last column − first column) / (last row − first row),
   converted to µm/s with the image pixels per column, `pixel_size_um` and

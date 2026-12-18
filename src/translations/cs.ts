@@ -2241,6 +2241,8 @@ export default {
           'Klikněte pravým tlačítkem na polylajn a zvolte Zobrazit kymograf.',
         untracked:
           'Polylajn bez stopy se otevře jen pro čtení: jeho kymograf i detekci si prohlédnete, ale jeho trajektorie nelze uložit. Pokud už stopu má, když se editor otevírá, editor otevře rovnou tuto stopu.',
+        precomputed:
+          'Kymografy se počítají na pozadí, jakmile je video sledované, takže mikrotubul se obvykle otevře rovnou se svým kymografem. Když ještě hotový není, editor ukáže zvětšenou miniaturu mikrotubulu s nápisem Počítám kymograf…, dokud nedorazí celý kymograf. Při výchozí Šířce linie 1 se mikrotubuly těsně před a za otevřeným načtou předem, takže předchozí / další se ukáže hned.',
       },
       editing: 'Úpravy trajektorií',
       editingList: {
@@ -2257,7 +2259,7 @@ export default {
         redetect:
           'Znovu detekovat po potvrzení nahradí všechny trajektorie, a to jako jeden krok, který lze vrátit. Min. intenzita v editoru platí jen pro Znovu detekovat.',
         metrics:
-          'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří.',
+          'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří. Sloupec Kraj ukazuje ← → ↔, když trajektorie dosáhne levého nebo pravého konce kymografu, a ↑ ↓ ↕, když dosáhne prvního nebo posledního snímku (do 5 snímků): její běh pak useklo zorné pole nebo konec záznamu.',
         display:
           'Zobrazení nahoře v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
         hide:
@@ -3230,6 +3232,12 @@ export default {
         right: 'Dosahuje pravého konce (pokračuje za mikrotubuli)',
         both: 'Dosahuje obou konců',
         none: 'Zůstává v rámci mikrotubule',
+      },
+      timeEdge: {
+        first: 'Dosahuje prvního snímku (mohla začít už před záznamem)',
+        last: 'Dosahuje posledního snímku (může pokračovat i po konci záznamu)',
+        both: 'Dosahuje prvního i posledního snímku',
+        none: 'Začíná i končí během záznamu',
       },
       noBlobs: 'Nedetekovány žádné pohyblivé částice',
       velocityFailed: 'Detekce rychlosti selhala.',

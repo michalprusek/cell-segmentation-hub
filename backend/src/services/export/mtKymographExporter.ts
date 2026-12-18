@@ -1240,6 +1240,9 @@ export async function exportMicrotubuleKymographs(
               tr.edge,
               result.pixelSizeUm,
               result.frameIntervalMs,
+              // null from an ML older than the field: an empty cell, which
+              // says "not known", never 'none'.
+              tr.timeEdge,
             ]);
           }
         } catch (err) {

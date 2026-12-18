@@ -691,6 +691,14 @@ The trajectory sheet then has:
   outside the imaged segment, so its run length is right-censored).
 - \`pixel_size_um\` / \`frame_interval_ms\` — the video's calibration; blank
   when the upload carried none.
+- \`time_edge\` — \`first\` / \`last\` / \`both\` / \`none\`: whether the
+  trajectory reaches the first or last frame of its kymograph (the particle
+  was already there when the recording began, or still there when it ended,
+  so its run is censored by the recording window). Within 5 frames counts,
+  because automatic detection stops a few frames short of a trajectory's real
+  ends. A microtubule's kymograph has a row for every frame of the video, so
+  these are the video's first and last frames that still exist. The last
+  column, after the calibration, so the earlier columns keep their positions.
 
 ### Segments sheet (\`<channel> segments\`)
 

@@ -17,6 +17,7 @@ const s = vi.hoisted(() => ({
   requestRender: vi.fn(),
   resolvePreviewFile: vi.fn(),
   access: vi.fn(),
+  requestStore: vi.fn(),
 }));
 vi.mock('../../../middleware/auth');
 vi.mock('../../../utils/logger', () => ({
@@ -56,6 +57,9 @@ vi.mock('../../../services/kymographs/kymographPreviewService', () => ({
     requestRender: s.requestRender,
     resolvePreviewFile: s.resolvePreviewFile,
   },
+}));
+vi.mock('../../../services/kymographs/kymographStoreService', () => ({
+  kymographStoreService: { request: s.requestStore },
 }));
 // Real toChannelDtos (isDeclaredChannel uses it); the two DB readers stubbed.
 vi.mock(
@@ -157,6 +161,13 @@ describe('POST /api/kymographs/videos/:containerId/previews', () => {
     expect(s.access).toHaveBeenCalledWith('test-user-id', C);
   });
 
+  it('queues the kymograph store of the channel too: its microtubules open next', async () => {
+    s.requestRender.mockResolvedValue({ queued: true, missing: 5 });
+    await request(app).post(previewsUrl()).send({ channel: 'GFP' });
+    expect(s.requestStore).toHaveBeenCalledTimes(1);
+    expect(s.requestStore).toHaveBeenCalledWith(C, 'GFP');
+  });
+
   it('200 when nothing is missing', async () => {
     s.requestRender.mockResolvedValue({ queued: false, missing: 0 });
     const res = await request(app).post(previewsUrl()).send({ channel: 'GFP' });
@@ -165,6 +176,8 @@ describe('POST /api/kymographs/videos/:containerId/previews', () => {
       success: true,
       data: { queued: false, missing: 0 },
     });
+    // The store is its own job: full thumbnails say nothing about it.
+    expect(s.requestStore).toHaveBeenCalledWith(C, 'GFP');
   });
 
   // Thumbnails backed off after a failed render are still missing, but no
@@ -205,6 +218,7 @@ describe('POST /api/kymographs/videos/:containerId/previews', () => {
     expect(res.body.code).toBe('VALIDATION_ERROR');
     expect(res.body.details.channel).toBeDefined();
     expect(s.requestRender).not.toHaveBeenCalled();
+    expect(s.requestStore).not.toHaveBeenCalled();
   });
 
   it('accepts any safe channel when the video declares none', async () => {
@@ -237,6 +251,7 @@ describe('POST /api/kymographs/videos/:containerId/previews', () => {
     expect(res.status).toBe(status);
     expect(res.body.code).toBe(code);
     expect(s.requestRender).not.toHaveBeenCalled();
+    expect(s.requestStore).not.toHaveBeenCalled();
   });
 
   it('500 when the render request fails', async () => {

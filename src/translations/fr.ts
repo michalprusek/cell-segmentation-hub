@@ -2282,6 +2282,8 @@ export default {
           'Cliquez droit sur une polyligne et choisissez Afficher le kymographe.',
         untracked:
           'Une polyligne sans piste s’ouvre en lecture seule : vous voyez son kymographe et sa détection, mais ses trajectoires ne peuvent pas être enregistrées. Si elle a une piste au moment où l’éditeur s’ouvre, l’éditeur ouvre cette piste à la place.',
+        precomputed:
+          'Les kymographes sont calculés en arrière-plan dès qu’une vidéo est suivie ; un microtubule s’ouvre donc en général aussitôt avec son kymographe. S’il n’est pas encore prêt, l’éditeur affiche la miniature du microtubule, agrandie, avec Calcul du kymographe… jusqu’à l’arrivée du kymographe complet. Avec une Largeur de ligne de 1, la valeur par défaut, les microtubules juste avant et après celui qui est ouvert sont chargés à l’avance, si bien que précédent / suivant les affiche aussitôt.',
       },
       editing: 'Modifier les trajectoires',
       editingList: {
@@ -2298,7 +2300,7 @@ export default {
         redetect:
           'Redétecter remplace toutes les trajectoires après confirmation, en une seule étape que vous pouvez annuler. Intensité min. dans l’éditeur ne s’applique qu’au moment de Redétecter.',
         metrics:
-          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau.',
+          'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau. La colonne Bord affiche ← → ↔ quand une trajectoire atteint le bord gauche ou droit du kymographe et ↑ ↓ ↕ quand elle atteint la première ou la dernière image (à 5 images près) : sa course est alors coupée par le champ de vue ou par l’enregistrement.',
         display:
           'Affichage, en haut de la barre latérale, fonctionne comme dans l’éditeur vidéo : Lisser l’image, un histogramme avec Auto, Min et Max, Luminosité, Contraste et Réinitialiser. Le kymographe est dessiné dans votre navigateur à partir de ses intensités brutes, dans la couleur du canal. Ce navigateur mémorise Min, Max, Luminosité et Contraste par utilisateur, vidéo et canal, séparément de ceux de l’éditeur vidéo, et Lisser l’image pour tous les kymographes ; tant que vous ne les modifiez pas, Min et Max couvrent toutes les intensités du kymographe, de la plus sombre à la plus claire, comme dans l’éditeur vidéo. Si le serveur n’envoie pas d’intensités brutes, Min et Max ne sont pas proposés et Luminosité, Contraste et Lisser l’image agissent sur l’image du serveur.',
         hide:
@@ -3282,6 +3284,12 @@ export default {
         right: 'Atteint le bord droit (continue au-delà du microtubule)',
         both: 'Atteint les deux bords',
         none: "Reste à l'intérieur du microtubule",
+      },
+      timeEdge: {
+        first: "Atteint la première trame (a pu commencer avant l'enregistrement)",
+        last: "Atteint la dernière trame (peut se poursuivre après l'enregistrement)",
+        both: 'Atteint la première et la dernière trame',
+        none: "Commence et se termine pendant l'enregistrement",
       },
       noBlobs: 'Aucune particule en mouvement détectée',
       velocityFailed: 'La détection de vitesse a échoué.',

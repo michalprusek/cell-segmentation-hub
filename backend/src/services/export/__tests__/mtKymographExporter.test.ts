@@ -255,6 +255,7 @@ function kymoResult(tracks: number, seed: number): unknown {
       intensityBackground: 1,
       intensityMinusBackground: 1,
       edge: 'none',
+      timeEdge: t === 0 ? 'both' : 'none',
       bright: false,
     })),
   };
@@ -1622,7 +1623,7 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
         'total_run_time_s', 'intensity_signal', 'intensity_background',
         'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
-        'frame_interval_ms',
+        'frame_interval_ms', 'time_edge',
       ]);
       expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
         'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
@@ -1697,6 +1698,22 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       expect(identityRows((await readWorkbook()).getWorksheet('g'))).toEqual([
         ['A', 'p1', null, 1, 'auto', 'auto'],
       ]);
+    });
+
+    it('writes the time edge in the last column, after the calibration', async () => {
+      oneTrackedVideo(['T1']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(() => ({ result: resultWith([{ source: 'auto' }]) }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const ws = (await readWorkbook()).getWorksheet('g');
+      const header = headerOf(ws);
+      const cells = ws!.getRow(2).values as unknown[];
+      expect(header.indexOf('time_edge')).toBe(header.length - 1);
+      expect(cells[header.indexOf('time_edge') + 1]).toBe('both');
+      expect(cells[header.indexOf('frame_interval_ms') + 1]).toBe(100);
     });
 
     it('copies phase frames as given (the service maps rows to frames)', async () => {

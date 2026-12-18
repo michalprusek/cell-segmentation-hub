@@ -1,5 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
 
+// The global setup mocks the file system; the kymograph store writes real
+// files, in a directory of this suite's own.
+vi.unmock('fs/promises');
+vi.unmock('fs');
+const h = vi.hoisted(() => ({ uploadDir: '' }));
+vi.mock('../../../utils/config', () => ({
+  config: {
+    get UPLOAD_DIR() {
+      return h.uploadDir;
+    },
+  },
+}));
 vi.mock('../../../db/prismaClient', () => ({ prisma: {} }));
 vi.mock('../../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -8,6 +23,7 @@ const cache = vi.hoisted(() => {
   const store = new Map<string, unknown>();
   type Options = { namespace?: string };
   return {
+    store,
     get: vi.fn(
       async (key: string, opts?: Options) =>
         store.get(`${opts?.namespace}:${key}`) ?? null
@@ -34,6 +50,11 @@ vi.mock('../../kymographService', async importOriginal => ({
 vi.mock('../trackIndex', async importOriginal => ({
   ...(await importOriginal<typeof import('../trackIndex')>()),
   getTrackIndex: vi.fn(),
+  containerStamp: vi.fn(),
+}));
+vi.mock('../kymographMlVersion', () => ({
+  kymographAnswerVersion: vi.fn(),
+  noteKymographAnswerVersion: vi.fn(),
 }));
 // The real wire mapping; a stub for the reconciled read.
 vi.mock('../trajectorySetStore', async importOriginal => ({
@@ -51,6 +72,7 @@ import type {
 import {
   KymographTrackNotFoundError,
   buildKymograph,
+  framePngPath,
   type KymographCallOptions,
   type KymographServiceResult,
   type KymographTrack,
@@ -58,19 +80,34 @@ import {
 import type { KymoContainerRow } from '../kymographAccess';
 import { renderKymographTrack } from '../kymographRender';
 import {
+  containerStamp,
   getTrackIndex,
   trackGeometryHash,
   type TrackIndex,
 } from '../trackIndex';
+import { kymographAnswerVersion } from '../kymographMlVersion';
+import {
+  FRAME_STAMP_TTL_MS,
+  invalidateChannelFrameStamps,
+} from '../kymographRenderStore';
 import {
   loadReconciledSets,
   toSetDto,
   type KymoSetRecord,
 } from '../trajectorySetStore';
 import { KymoTrajectoryInvalidError } from '../trajectoryValidation';
+import { logger } from '../../../utils/logger';
+import { recolourKymograph } from '../kymographRecolour';
+import {
+  kymographPreviewAbsPath,
+  kymographPreviewChannelDirKey,
+} from '../kymographPreviewPaths';
+import parity from './fixtures/recolourParity.json';
 
 const build = vi.mocked(buildKymograph);
 const indexRead = vi.mocked(getTrackIndex);
+const stampRead = vi.mocked(containerStamp);
+const mlVersion = vi.mocked(kymographAnswerVersion);
 const reconciled = vi.mocked(loadReconciledSets);
 
 const CONTAINER: KymoContainerRow = {
@@ -129,6 +166,7 @@ function metrics(seed: number): KymoTrajectoryMetrics {
     intensityBackground: 4,
     intensityMinusBackground: 6 + seed,
     edge: 'left',
+    timeEdge: 'first',
     bright: seed > 1,
     phases: [
       {
@@ -163,6 +201,8 @@ function result(
   return {
     pngBase64: 'PNG',
     csvBase64: null,
+    rawPngBase64: null,
+    rawRange: null,
     frameCount: 3,
     lengthPx: 11,
     tracked: true,
@@ -176,6 +216,7 @@ function result(
     trackId: 'T',
     rowFrames: [0, 1, 3],
     kymobutlerWeights: 'finetuned',
+    answerVersion: 'ml-v1',
     ...overrides,
   };
 }
@@ -283,18 +324,34 @@ function render(request: KymoRenderRequest, trackId = 'T') {
   );
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
-  for (const mock of [build, indexRead, reconciled]) {
+  for (const mock of [build, indexRead, stampRead, mlVersion, reconciled]) {
     mock.mockReset();
   }
+  h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-render-'));
+  invalidateChannelFrameStamps('c1');
+  cache.store.clear();
   indexRead.mockResolvedValue(INDEX_A);
+  // Nothing written since the render read its index, unless a test says so.
+  stampRead.mockImplementation(async () => {
+    const last = indexRead.mock.results.at(-1);
+    const index = last ? await (last.value as Promise<TrackIndex>) : INDEX_A;
+    return { stamp: index.stamp, frames: index.frames };
+  });
+  mlVersion.mockResolvedValue('ml-v1');
   reconciled.mockResolvedValue({ index: INDEX_A, sets: [] });
   build.mockResolvedValue(result());
 });
+afterEach(async () => {
+  await fs.rm(h.uploadDir, { recursive: true, force: true });
+});
 
 describe("mode 'image'", () => {
-  it('renders the track without detection, through the response cache, with the options passed on', async () => {
+  it('renders the track without detection, with the raw samples, through the kymograph store and not the response cache, with the options passed on', async () => {
+    build.mockResolvedValueOnce(
+      result({ rawPngBase64: 'RAW', rawRange: [101.25, 4000.5] })
+    );
     const response = await render({ channel: 'GFP', mode: 'image' });
     expect(build).toHaveBeenCalledTimes(1);
     expect(build).toHaveBeenCalledWith(
@@ -307,7 +364,8 @@ describe("mode 'image'", () => {
         lineReduce: undefined,
         detectVelocity: false,
         includeCsv: false,
-        useCache: true,
+        includeRaw: true,
+        useCache: false,
       },
       OPTIONS
     );
@@ -319,6 +377,8 @@ describe("mode 'image'", () => {
       mode: 'image',
       pngBase64: 'PNG',
       csvBase64: null,
+      rawPngBase64: 'RAW',
+      rawRange: [101.25, 4000.5],
       nColumns: 11,
       frames: [0, 1, 3],
       pixelSizeUm: 0.1,
@@ -385,14 +445,14 @@ describe("mode 'auto'", () => {
     );
   });
 
-  it('answers the detected trajectories with their 11 metrics', async () => {
+  it('answers the detected trajectories with their 12 metrics', async () => {
     build.mockResolvedValueOnce(result({ tracks: DETECTED }));
     const response = await render({ channel: 'GFP', mode: 'auto' });
     expect(response.trajectoriesOrigin).toBe('auto');
     expect(response.set).toBeNull();
     expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
     expect(Object.keys(response.trajectories[0].metrics ?? {})).toHaveLength(
-      11
+      12
     );
   });
 
@@ -822,14 +882,30 @@ describe('every mode', () => {
     }
   );
 
-  it('includeImage: false -> no PNG in the answer', async () => {
+  it('includeImage: false -> no PNG in the answer, and no raw samples asked for', async () => {
     const response = await render({
       channel: 'GFP',
       mode: 'image',
       includeImage: false,
     });
     expect(response.pngBase64).toBeNull();
+    expect(build.mock.calls[0][0]).not.toHaveProperty('includeRaw');
+    expect(response.rawPngBase64).toBeNull();
+    expect(response.rawRange).toBeNull();
   });
+
+  it.each(['auto', 'saved'] as const)(
+    "mode '%s' neither asks for nor answers the raw samples",
+    async mode => {
+      build.mockResolvedValueOnce(
+        result({ rawPngBase64: 'RAW', rawRange: [1, 2] })
+      );
+      const response = await render({ channel: 'GFP', mode });
+      expect(build.mock.calls[0][0]).not.toHaveProperty('includeRaw');
+      expect(response.rawPngBase64).toBeNull();
+      expect(response.rawRange).toBeNull();
+    }
+  );
 
   it('includeCsv: true -> the CSV is asked for and answered', async () => {
     build.mockResolvedValueOnce(result({ csvBase64: 'CSV' }));
@@ -862,5 +938,374 @@ describe('every mode', () => {
     expect(response.filteredTrackCount).toBe(4);
     expect(response.filteredDimTrackCount).toBe(2);
     expect(response.unmeasuredTrackCount).toBe(1);
+  });
+});
+
+describe('the kymograph store', () => {
+  /** The editor's two first calls for an MT (`useKymographRender.ts`). */
+  const IMAGE: KymoRenderRequest = {
+    channel: 'GFP',
+    mode: 'image',
+    channelColor: '#00ff00',
+    lineWidth: 1,
+    lineReduce: 'mean',
+    includeImage: true,
+    includeCsv: false,
+  };
+  const TRAJECTORIES: KymoRenderRequest = {
+    channel: 'GFP',
+    mode: 'saved',
+    lineWidth: 1,
+    lineReduce: 'mean',
+    intensityWidth: 5,
+    minIntensityMinusBg: 0,
+    includeImage: false,
+    includeCsv: false,
+  };
+  // A raw PNG as the ML writes it (`scripts/kymograph/gen-recolour-parity.py`).
+  const WIDE = parity.raws.wide;
+  const WIDE_RANGE = WIDE.rawRange as [number, number];
+  const imageResult = () =>
+    result({ rawPngBase64: WIDE.rawPngBase64, rawRange: WIDE_RANGE });
+
+  const storeFiles = async (channel = 'GFP') =>
+    fs
+      .readdir(
+        kymographPreviewAbsPath(
+          kymographPreviewChannelDirKey('p1', 'c1', channel)
+        )
+      )
+      .catch(() => [] as string[]);
+
+  async function putFrame(frameIndex: number, bytes: string) {
+    const file = framePngPath('p1', 'c1', frameIndex, 'GFP');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, bytes);
+  }
+
+  it('a second open of the picture does not call the ML, and answers the same', async () => {
+    build.mockResolvedValueOnce(imageResult());
+    const first = await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(1);
+    // Named by geometry: no trackId, which every tracking pass re-mints.
+    expect(await storeFiles()).toEqual([
+      expect.stringMatching(/^[0-9a-f]{16}\.image\.kymo\.json$/),
+    ]);
+
+    const second = await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(second).toStrictEqual(first);
+    expect(second.rawPngBase64).toBe(WIDE.rawPngBase64);
+  });
+
+  it('a second open of the trajectories of an MT without a saved set does not call the ML, and answers the same', async () => {
+    build.mockResolvedValueOnce(result({ tracks: DETECTED }));
+    const first = await render(TRAJECTORIES);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(build.mock.calls[0][0]).toMatchObject({
+      detectVelocity: true,
+      useCache: false,
+    });
+    expect(first.trajectoriesOrigin).toBe('auto');
+
+    const second = await render(TRAJECTORIES);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(second).toStrictEqual(first);
+    expect(second.trajectories).toStrictEqual(DETECTED_ANSWER);
+    // The saved-set check still runs on every call.
+    expect(reconciled).toHaveBeenCalledTimes(2);
+  });
+
+  it("mode 'auto' drawing nothing is served from the same file", async () => {
+    build.mockResolvedValueOnce(result({ tracks: DETECTED }));
+    await render(TRAJECTORIES);
+    const auto = await render({ ...TRAJECTORIES, mode: 'auto' });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(auto.trajectories).toStrictEqual(DETECTED_ANSWER);
+    expect(auto.mode).toBe('auto');
+  });
+
+  it('a picture in another colour is drawn from the stored raw samples, without the ML', async () => {
+    build.mockResolvedValueOnce(imageResult());
+    await render({ ...IMAGE, channelColor: undefined });
+    const magenta = await render({ ...IMAGE, channelColor: '#ff00ff' });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(magenta.pngBase64).toBe(
+      await recolourKymograph(WIDE.rawPngBase64, WIDE_RANGE, '#ff00ff')
+    );
+    expect(magenta.rawPngBase64).toBe(WIDE.rawPngBase64);
+  });
+
+  it('the stored colour is served as stored, whatever its case', async () => {
+    build.mockResolvedValueOnce(imageResult());
+    await render(IMAGE);
+    const again = await render({ ...IMAGE, channelColor: '#00FF00' });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(again.pngBase64).toBe('PNG');
+  });
+
+  it('raw samples that do not decode are not drawn: the call computes', async () => {
+    build.mockResolvedValue(result({ rawPngBase64: 'RAW', rawRange: [1, 2] }));
+    await render(IMAGE);
+    await render({ ...IMAGE, channelColor: '#ff00ff' });
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Kymograph store recolour failed',
+      'KymographStore',
+      expect.objectContaining({ trackId: 'T', channel: 'GFP' })
+    );
+  });
+
+  it('a saved set is measured on every call and never stored', async () => {
+    reconciled.mockResolvedValue({
+      index: INDEX_A,
+      sets: [setRecord('s1', 'T', 'GFP', 'ok', STORED)],
+    });
+    await render(TRAJECTORIES);
+    await render(TRAJECTORIES);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(build.mock.calls[1][0].trajectories).toEqual(STORED);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('a set saved after the detections were stored is what the next call measures', async () => {
+    build.mockResolvedValueOnce(result({ tracks: DETECTED }));
+    await render(TRAJECTORIES);
+    reconciled.mockResolvedValue({
+      index: INDEX_A,
+      sets: [setRecord('s1', 'T', 'GFP', 'ok', STORED)],
+    });
+    const after = await render(TRAJECTORIES);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(after.trajectoriesOrigin).toBe('saved');
+  });
+
+  it('changed geometry is a miss: the call computes and answers the new hash', async () => {
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    indexRead.mockResolvedValue(INDEX_B);
+    const moved = await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(moved.geometryHash).toBe(trackGeometryHash(INDEX_B, 'T'));
+    expect(await storeFiles()).toHaveLength(2);
+  });
+
+  /** Run `body` with `Date.now` on a clock of the test's own. */
+  async function withClock(body: (advance: (ms: number) => void) => Promise<void>) {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await body(ms => {
+        now += ms;
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it('a rewritten frame file of the channel is a miss once the kept frame stamp runs out', async () => {
+    await withClock(async advance => {
+      await putFrame(1, 'before');
+      build.mockResolvedValue(imageResult());
+      await render(IMAGE);
+      await putFrame(1, 'after, longer');
+      await render(IMAGE);
+      // The stamp is kept for FRAME_STAMP_TTL_MS: one stat pass per channel,
+      // not per call.
+      expect(build).toHaveBeenCalledTimes(1);
+      advance(FRAME_STAMP_TTL_MS + 1);
+      await render(IMAGE);
+      expect(build).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('a frame file whose mtime alone changed is a miss', async () => {
+    await withClock(async advance => {
+      await putFrame(1, 'same bytes');
+      build.mockResolvedValue(imageResult());
+      await render(IMAGE);
+      // The same size and content: only the mtime says the frame was written.
+      const file = framePngPath('p1', 'c1', 1, 'GFP');
+      const later = new Date(Date.now() + 60_000);
+      await fs.utimes(file, later, later);
+      advance(FRAME_STAMP_TTL_MS + 1);
+      await render(IMAGE);
+      expect(build).toHaveBeenCalledTimes(2);
+      expect(await storeFiles()).toHaveLength(2);
+    });
+  });
+
+  it('a frame file rewritten while the ML computed: the answer is served, not stored', async () => {
+    build.mockImplementation(async () => {
+      await putFrame(1, 'written while the ML read the frames');
+      return imageResult();
+    });
+    const response = await render(IMAGE);
+    expect(response.pngBase64).toBe('PNG');
+    expect(await storeFiles()).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Kymograph changed while it computed: not stored',
+      'KymographStore',
+      expect.objectContaining({ framesChanged: true, geometryChanged: false })
+    );
+  });
+
+  it('segmentations written while the ML computed (a tracking pass): the answer is served, not stored', async () => {
+    build.mockResolvedValue(imageResult());
+    stampRead.mockResolvedValue({ stamp: 'tracked-meanwhile', frames: INDEX_A.frames });
+    const response = await render(IMAGE);
+    expect(response.pngBase64).toBe('PNG');
+    expect(response.geometryHash).toBe(trackGeometryHash(INDEX_A, 'T'));
+    expect(await storeFiles()).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Kymograph changed while it computed: not stored',
+      'KymographStore',
+      expect.objectContaining({ geometryChanged: true, framesChanged: false })
+    );
+  });
+
+  it('another ML answer version is a miss: an ml deploy retires what was stored', async () => {
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    mlVersion.mockResolvedValue('ml-v2');
+    build.mockResolvedValue({ ...imageResult(), answerVersion: 'ml-v2' });
+    await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(await storeFiles()).toHaveLength(2);
+    // And the new one is found again.
+    await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('an answer of an ML other than the one the version names is not stored', async () => {
+    build.mockResolvedValue({ ...imageResult(), answerVersion: 'ml-v2' });
+    await render(IMAGE);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('no ML answer version known: nothing is stored, and the response cache serves the call', async () => {
+    mlVersion.mockResolvedValue(null);
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    expect(build.mock.calls[0][0]).toMatchObject({ includeRaw: true, useCache: true });
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('trajectories of an ML older than time_edge are served as "none" and never stored', async () => {
+    build.mockResolvedValue(
+      result({ tracks: DETECTED.map(t => ({ ...t, timeEdge: null })) })
+    );
+    const response = await render(TRAJECTORIES);
+    expect(response.trajectories.map(t => t.metrics?.timeEdge)).toEqual([
+      'none',
+      'none',
+    ]);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('a picture in another colour is drawn once: the next call reads it from Redis', async () => {
+    build.mockResolvedValueOnce(imageResult());
+    await render(IMAGE);
+    const first = await render({ ...IMAGE, channelColor: '#FF00FF' });
+    const recolourSets = () =>
+      cache.set.mock.calls.filter(([, , o]) => o?.namespace === 'kymograph-recolour');
+    expect(recolourSets()).toHaveLength(1);
+    const second = await render({ ...IMAGE, channelColor: '#ff00ff' });
+    expect(recolourSets()).toHaveLength(1);
+    expect(second.pngBase64).toBe(first.pngBase64);
+    expect(build).toHaveBeenCalledTimes(1);
+  });
+
+  it('another channel is its own store', async () => {
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    await render({ ...IMAGE, channel: 'IRM' });
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(await storeFiles('IRM')).toHaveLength(1);
+  });
+
+  it('a track of other geometry is its own store', async () => {
+    const twoTracks: TrackIndex = {
+      ...INDEX_A,
+      tracks: [
+        ...INDEX_A.tracks,
+        {
+          ...INDEX_A.tracks[0],
+          trackId: 'T2',
+          label: 'T2',
+          ordinal: 2,
+          presentHashes: { '0': 'other0', '3': 'other3' },
+        },
+      ],
+    };
+    indexRead.mockResolvedValue(twoTracks);
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    await render(IMAGE, 'T2');
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('a re-minted trackId of the same geometry opens from the stored files, answered for itself', async () => {
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    const reminted: TrackIndex = {
+      ...INDEX_A,
+      stamp: 'after-a-tracking-pass',
+      tracks: [{ ...INDEX_A.tracks[0], trackId: 'T9' }],
+    };
+    indexRead.mockResolvedValue(reminted);
+    const response = await render(IMAGE, 'T9');
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(response.trackId).toBe('T9');
+    expect(response.geometryHash).toBe(trackGeometryHash(INDEX_A, 'T'));
+  });
+
+  it.each<[string, KymoRenderRequest]>([
+    ['a wider line', { ...IMAGE, lineWidth: 3 }],
+    ['the CSV', { ...IMAGE, includeCsv: true }],
+    ['another intensity width', { ...TRAJECTORIES, intensityWidth: 7 }],
+    ['an intensity floor', { ...TRAJECTORIES, minIntensityMinusBg: 12.5 }],
+  ])('%s: computed through the response cache, never stored', async (_name, request) => {
+    build.mockResolvedValue(imageResult());
+    await render(request);
+    await render(request);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(build.mock.calls[0][0].useCache).toBe(true);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('a failed detection is not stored: the next call detects again', async () => {
+    build.mockResolvedValue(
+      result({ velocityError: 'KymoButler failed', tracks: [] })
+    );
+    const first = await render(TRAJECTORIES);
+    expect(first.velocityError).toBe('KymoButler failed');
+    await render(TRAJECTORIES);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('a picture without raw samples (an ML from before them) is not stored', async () => {
+    build.mockResolvedValue(result());
+    await render(IMAGE);
+    await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('a store that cannot be written does not fail the render', async () => {
+    // A file where the channel directory should be: mkdir fails.
+    const dir = kymographPreviewAbsPath(
+      kymographPreviewChannelDirKey('p1', 'c1', 'GFP')
+    );
+    await fs.mkdir(path.dirname(dir), { recursive: true });
+    await fs.writeFile(dir, 'not a directory');
+    build.mockResolvedValue(imageResult());
+    const response = await render(IMAGE);
+    expect(response.pngBase64).toBe('PNG');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Kymograph store write failed',
+      'KymographStore',
+      expect.objectContaining({ trackId: 'T', channel: 'GFP' })
+    );
   });
 });

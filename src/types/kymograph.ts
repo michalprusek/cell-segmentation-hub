@@ -55,7 +55,14 @@ export interface KymoDetectionProvenance {
   minIntensityMinusBg: number;
 }
 
+/** Which end(s) of the kymograph's POSITION axis (its first or last column) a trajectory reaches. */
 export type KymoEdgeFlag = 'left' | 'right' | 'both' | 'none';
+
+/** Which end(s) of the kymograph's TIME axis a trajectory reaches: its first row and/or its last row,
+ *  i.e. the first or last frame of the MT's frame plan (`trackFramePlan.ts`), which is not frame 0 of
+ *  the video once a frame is deleted. Its start or end is then cut by the recording window
+ *  (censored), not observed. `time_edge` of the ML (`time_edge_touch` in kymograph_velocity.py). */
+export type KymoTimeEdgeFlag = 'first' | 'last' | 'both' | 'none';
 
 export interface KymoPhase {
   kind: 'run' | 'pause';
@@ -83,6 +90,9 @@ export interface KymoTrajectoryMetrics {
   intensityBackground: number | null;
   intensityMinusBackground: number | null;
   edge: KymoEdgeFlag;
+  /** Absent from a backend from before the time axis (2026-12-18): not
+   *  known, which is not 'none'. */
+  timeEdge?: KymoTimeEdgeFlag;
   bright: boolean;
   phases: KymoPhase[];
 }
@@ -214,6 +224,17 @@ export interface KymoRenderResponse {
   mode: KymoRenderMode;
   pngBase64: string | null;
   csvBase64: string | null;
+  /** The sampled matrix as a base64 16-bit single-channel grayscale PNG: row r = frames[r], column c =
+   *  sample c along the MT (a mean across lineWidth, or a max). Its levels span rawRange:
+   *  q = rint((sample - min) / (max - min) * 65535), so a level is min + q * (max - min) / 65535 in
+   *  the native units of the source frames, and every level is 0 when max - min <= 1e-9. Filled iff
+   *  mode === 'image' and includeImage !== false; the editor draws the kymograph from it with its own
+   *  window and colour, after turning the levels back into counts (levelsToCounts). `pngBase64` stays the server-coloured image, which exports and thumbnails
+   *  use. */
+  rawPngBase64: string | null;
+  /** [min, max] of the matrix: the range pngBase64 was normalised with and the raw levels span;
+   *  null iff rawPngBase64 is null. */
+  rawRange: [number, number] | null;
   nColumns: number;
   /** frames[row] = Image.frameIndex of kymograph row `row` */
   frames: number[];
@@ -234,8 +255,6 @@ export interface KymoRenderResponse {
    *  track index read BEFORE the kymograph was built; null only for a transient render. The editor
    *  sends it back as KymoSaveSetRequest.expectedGeometryHash. */
   geometryHash: string | null;
-  rawPngBase64?: string | null;
-  rawRange?: [number, number] | null;
 }
 
 export interface KymoSaveSetRequest {
