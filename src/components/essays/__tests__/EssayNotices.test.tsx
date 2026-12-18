@@ -138,7 +138,19 @@ describe('EssayNotices: the notices of a run that measures every channel', () =>
       'noSolution',
       'warn',
       { channel: 'TIRF 640' },
-      'No solution channel for TIRF 640: the solution column is empty.',
+      'No solution channel for TIRF 640: the solution column is empty, so its intensities cannot be corrected for uneven illumination.',
+    ],
+    [
+      'flatField',
+      'info',
+      {
+        channel: 'TIRF 488',
+        corner: 62,
+        n: 8,
+        profile: '3f9a0c12b4de',
+        solution: '488 InSol',
+      },
+      'TIRF 488: intensities corrected for uneven illumination from 488 InSol (8 field(s), corners at 62 % of the centre, profile 3f9a0c12b4de).',
     ],
     [
       'focusUncalibrated',
@@ -254,6 +266,72 @@ describe('essayErrorText', () => {
     );
     expect(lookups).toEqual([]);
   });
+});
+
+describe('EssayNotices: a channel left without flat-field correction', () => {
+  // The worker sends a reason code; the card names it in words. A code this
+  // build has no text for reads as the worker's catch-all, `other`, because
+  // the sentence still names the channel that was left uncorrected.
+  it.each([
+    [
+      'weakSolution',
+      'TIRF 640: intensities not corrected for uneven illumination, the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it.',
+    ],
+    [
+      'badFit',
+      'TIRF 640: intensities not corrected for uneven illumination, the solution fields give no usable illumination profile.',
+    ],
+    [
+      'other',
+      'TIRF 640: intensities not corrected for uneven illumination, the solution fields could not be used.',
+    ],
+    [
+      'somethingNew',
+      'TIRF 640: intensities not corrected for uneven illumination, the solution fields could not be used.',
+    ],
+  ])('names the reason: %s', (reason, text) => {
+    render(
+      <EssayNotices
+        notices={[
+          {
+            code: 'flatNotApplied',
+            level: 'warn',
+            params: { channel: 'TIRF 640', reason },
+          },
+        ]}
+      />
+    );
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li.textContent).toBe(text);
+    expect(li).toHaveAttribute('data-level', 'warn');
+    expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+  });
+
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
+    '%s: every reason the worker sends has a text, and so do both notices',
+    async lang => {
+      const texts = (await import(`@/translations/${lang}.ts`)).default
+        .automatedEssays;
+      // SKIP_REASONS in backend/essays/module/mt_pipeline/flat.py.
+      for (const reason of [
+        'noSolution',
+        'weakSolution',
+        'badFit',
+        'notSmooth',
+        'saturated',
+        'offsetMismatch',
+        'otherLine',
+        'other',
+      ]) {
+        expect(typeof texts.flatReason[reason]).toBe('string');
+      }
+      expect(texts.notice.flatField).toContain('{{corner}}');
+      expect(texts.notice.flatField).toContain('{{count}}');
+      expect(texts.notice.flatNotApplied).toContain('{{reason}}');
+      expect(typeof texts.flatField).toBe('string');
+      expect(typeof texts.flatFieldHint).toBe('string');
+    }
+  );
 });
 
 describe('EssayNotices: wells a run could not measure', () => {

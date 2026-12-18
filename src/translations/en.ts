@@ -470,6 +470,47 @@ export default {
       confirm: 'Register & upload',
       decline: 'Upload without registering',
     },
+    flatField: {
+      label: 'Correct uneven illumination (flat field)',
+      help:
+        'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      pick: 'Choose reference files',
+      pickHint:
+        'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. A single-channel .tif names its line in the file name (InSol 488.tif). IRM is never corrected.',
+      remove: 'Remove {{name}}',
+      needReference: 'Choose a reference file, or switch the correction off.',
+      stillImages:
+        'Only videos and stacks (.nd2, multi-page .tif) are corrected; still images are uploaded as they are.',
+      tooLarge: '{{name}} is over 1 GB; a solution reference is a few frames.',
+      tooMany: 'At most {{max}} reference files.',
+      wrongType: '{{name}}: a reference must be an .nd2 or .tif file.',
+      applied:
+        '{{file}}: intensities of {{channels}} will be corrected for uneven illumination.',
+      notApplied:
+        '{{file}}: {{channel}} will not be corrected for uneven illumination, {{reason}}.',
+      reason: {
+        noReference: 'no reference file matches it',
+        ambiguous:
+          'more than one reference matches it: upload a single solution image of its laser line',
+        unreadable: 'the reference file could not be read',
+        sizeMismatch: 'the reference has a different frame size',
+        unsupportedData: 'its frames are not raw camera counts',
+        noPlanes: 'no frame to estimate the camera offset from',
+        weakReference:
+          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it',
+        badFit: 'the reference gives no usable illumination profile',
+        otherLine: 'the reference is of another laser line',
+        irmChannel: 'its file records it on the IRM light path',
+        lineConflict:
+          'a channel name and the laser line its file stores disagree',
+        notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
+        saturated: 'the reference is saturated (overexposed)',
+        offsetMismatch: 'the reference was recorded with another camera setting',
+        other: 'the profile could not be built',
+      },
+      timeApart:
+        '{{file}}: the reference for {{channel}} was recorded {{hours}} h apart from the video. If the microscope was realigned in between, record a new one.',
+    },
     projectRequired: 'You must select a project before you can upload images',
     pending: 'Pending',
     uploading: 'Uploading',
@@ -523,6 +564,7 @@ export default {
           'Correcting stage drift (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Generating thumbnail',
+        flatField: 'Building illumination profile',
         persistingPositions: 'Persisting positions',
         videoReady: 'Video ready',
       },
@@ -1959,6 +2001,8 @@ export default {
           'Cross-frame tracking runs automatically once every frame is finished, giving each filament a stable identity and colour. Before it runs, each frame segmented from the project page is decoded once more with the curves of its two neighbouring frames, so a filament is split the same way from frame to frame; a frame you have edited, or re-segmented in the editor, is left as it is.',
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
+        flatField:
+          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 
@@ -2430,6 +2474,9 @@ export default {
       exportNote: 'A failed stage does not fail the export.',
       exportNoteText:
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
+      flatFieldNote: 'Intensities corrected for uneven illumination',
+      flatFieldNoteText:
+        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The last column, flatFieldProfile (flat_field_profile in the kymograph sheets), names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
     },
 
     // Automated Essays
@@ -2480,6 +2527,9 @@ export default {
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
         'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job. A job waiting for answers about its channels keeps its files for the same 30 days, counted from the upload or the last answer; left unanswered, it expires and the folder has to be uploaded again.',
+      flatFieldNote: 'Uneven illumination is corrected by default.',
+      flatFieldNoteText:
+        'A TIRF field is dimmer at its edges, so the run measures the illumination from its own solution channel and divides signal_minus_background and net_mean_intensity by it; column flat_field_profile names the profile, and every other column stays raw. A channel without a usable solution channel is left uncorrected and the run card says so. Turn off Correct uneven illumination on the upload page to get plain differences; Run again keeps the choice.',
     },
 
     // Segmenter
@@ -3398,6 +3448,9 @@ export default {
     filesSelected: '{{count}} .nd2 file(s) selected',
     clear: 'Clear',
     uploadAndProcess: 'Upload & process',
+    flatField: 'Correct uneven illumination (flat field)',
+    flatFieldHint:
+      "Measures how brightly each point of the field is lit from the channel's own solution fields and divides the background-subtracted intensities by it, so a microtubule in a corner reads like one in the centre. Raw intensity columns stay as recorded; a channel without solution fields is not corrected.",
     uploading: 'Uploading… {{percent}}%',
     jobStarted: 'Upload complete — processing started',
     uploadFailed: 'Upload failed',
@@ -3446,7 +3499,7 @@ export default {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
       noSolution:
-        'No solution channel for {{channel}}: the solution column is empty.',
+        'No solution channel for {{channel}}: the solution column is empty, so its intensities cannot be corrected for uneven illumination.',
       focusUncalibrated:
         '{{channel}}: the focus check is not calibrated for this channel, scores only.',
       saturated:
@@ -3458,6 +3511,10 @@ export default {
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
       wellsNotMeasured:
         'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
+      flatField:
+        '{{channel}}: intensities corrected for uneven illumination from {{solution}} ({{count}} field(s), corners at {{corner}} % of the centre, profile {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensities not corrected for uneven illumination, {{reason}}.',
       wellsSkipped: 'Wells left out as you answered ({{count}}): {{wells}}.',
       answerNoLongerApplies:
         'An earlier answer was not used, because the folder no longer asks it: {{reason}}.',
@@ -3480,6 +3537,18 @@ export default {
         'a file could not be read, or the files do not show the same fields',
       segmentationFailed: 'segmentation failed at every position',
       other: 'for another reason',
+    },
+    flatReason: {
+      noSolution: 'there is no solution channel',
+      weakSolution:
+        'the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it',
+      badFit: 'the solution fields give no usable illumination profile',
+      notSmooth: 'the solution fields are not smooth (a bubble, an edge or debris)',
+      saturated: 'the solution fields are saturated (overexposed)',
+      offsetMismatch: 'the solution fields were recorded with another camera setting',
+      otherLine:
+        'the solution channel chosen for it does not name the same laser line',
+      other: 'the solution fields could not be used',
     },
     answerReason: {
       roleByRule:

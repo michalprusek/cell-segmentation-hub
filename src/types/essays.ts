@@ -19,6 +19,7 @@ export const NOTICE_CODES = [
   'flatNotApplied',
   'wellsNotMeasured',
   'wellsSkipped',
+  'flatField',
   'answerNoLongerApplies',
 ] as const;
 
@@ -219,6 +220,14 @@ export interface EssayJobOptions {
   limitWells?: number;
   noOverlays?: boolean;
   noJson?: boolean;
+  /**
+   * Divide the background-subtracted readouts by the illumination profile the
+   * run builds from its own solution channel. The server stores the resolved
+   * value with the job (true unless the request says false) and a rerun
+   * repeats it. See EssayJobOptions in
+   * backend/src/services/essaysOptions.ts.
+   */
+  flatField?: boolean;
 }
 
 /** An `awaiting_channels` job the worker has not read yet: nothing to answer

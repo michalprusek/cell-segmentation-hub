@@ -98,6 +98,18 @@ _VALUE_FLAGS = {
     "limitWells": "--limit-wells",
 }
 _BOOL_FLAGS = {"noOverlays": "--no-overlays", "noJson": "--no-json"}
+# Options the module runs ON by default but the worker runs only when the
+# request says JSON `true`: anything else (absent, false, not a boolean) passes
+# the flag that switches it off.
+# flatField: the illumination correction from the run's solution channel
+# (mt_pipeline/flat.py), since 2026-12-18. The backend stores the switch
+# resolved with every new job (runOptions) and sends it with every run; a job
+# without it ran before the correction existed, or was written by a backend
+# that does not know the option (the old one during a deploy, or after a
+# rollback), and is run as such a job ran: uncorrected. So no stored row needs
+# rewriting, and a mismatch between backend and worker can only leave numbers
+# uncorrected, never correct them unasked (review of PR #717, finding 3).
+_ON_ONLY_IF_TRUE = {"flatField": "--no-flat-field"}
 
 _INFO_TOTAL = re.compile(r"\[info\]\s+(\d+)\s+well file")
 _OK_LINE = re.compile(r"\[ok\]\s+\((\d+)/(\d+)\)\s+(\S+):\s+(\d+)\s+MT")
@@ -449,6 +461,9 @@ def _build_cmd(req: ProcessRequest, device: Device) -> list[str]:
     cmd += _name_flags(opts)
     for key, flag in _BOOL_FLAGS.items():
         if opts.get(key):
+            cmd.append(flag)
+    for key, flag in _ON_ONLY_IF_TRUE.items():
+        if opts.get(key) is not True:
             cmd.append(flag)
     return cmd + _answer_flags(req.answers) + _answer_flags(req.droppedAnswers, "--dropped-answers")
 

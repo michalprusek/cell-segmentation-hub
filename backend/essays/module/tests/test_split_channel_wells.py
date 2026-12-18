@@ -660,9 +660,13 @@ def real_run(tmp_path, monkeypatch):
 
     def _run(files, capsys):
         monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: sorted(files))
+        # The flat field off: every fake plane is one constant value, which no
+        # solution image is, so the run would only report that it could not
+        # build one. Its own tests (test_flat_field_run.py) use real fields.
         monkeypatch.setattr(sys, "argv", [
             "evaluate.py", "--data", "/data", "--out", str(out_dir),
-            "--weights", str(tmp_path / "fake.pt"), "--device", "cpu", "--no-json"])
+            "--weights", str(tmp_path / "fake.pt"), "--device", "cpu", "--no-json",
+            "--no-flat-field"])
         capsys.readouterr()
         assert evaluate.main() == 0
         with open(out_dir / "results.csv", newline="") as fh:

@@ -663,6 +663,7 @@ const RESULT_NOTICES: ReadonlySet<string> = new Set([
   'noMicrotubules',
   'sharpnessVaries',
   'flatNotApplied',
+  'flatField',
 ]);
 
 /**
@@ -1065,7 +1066,15 @@ export class EssaysService {
     const name =
       folderName?.trim() ||
       `essays_${new Date().toISOString().slice(0, 10)}`;
-    const named = namesChannels(options);
+    // flatField resolved (the request's choice, else on) and stored, so every
+    // run of the job repeats it: the run its channel answers start, and a
+    // rerun. The worker corrects only for `true` (essays_api.py), so a job
+    // without the key (from before the switch) reruns uncorrected, as it ran.
+    const runOptions: EssayJobOptions = {
+      ...options,
+      flatField: options.flatField ?? true,
+    };
+    const named = namesChannels(runOptions);
     const row = {
       id: jobId,
       userId,
@@ -1074,7 +1083,7 @@ export class EssaysService {
       fileCount: files.length,
       inputKey: path.posix.join('essays', userId, jobId, 'input'),
       outputKey: path.posix.join('essays', userId, jobId, 'output'),
-      ...(Object.keys(options).length > 0 ? { runOptions: json(options) } : {}),
+      runOptions: json(runOptions),
     };
 
     if (!named) {
@@ -1124,7 +1133,7 @@ export class EssaysService {
         jobId,
         inputDir,
         outDir: outputDir,
-        options,
+        options: runOptions,
       });
     } catch (e) {
       const err = e as { code?: string; message?: string };
@@ -1580,13 +1589,16 @@ export class EssaysService {
    * for a button. The cost is that a partial run's existing zip is replaced by
    * the new run's; the UI says so before asking.
    *
-   * The options the upload sent (the page sends none; an API caller may) are
-   * stored with the job (runOptions) and handed to every run, this one too,
+   * The options the upload sent (the page sends flatField; an API caller may
+   * send more) are stored with the job (runOptions) and handed to every run,
+   * this one too,
    * and so are the answers to the folder's channel questions
    * (channelAnswers): without them a rerun of a folder whose roles a person
    * answered would stop at the same questions, or quietly measure the
    * defaults the person was asked about. A row whose stored answers cannot be
-   * read is refused rather than run without them.
+   * read is refused rather than run without them. A job from before the
+   * flat-field switch has no `flatField` there, and the worker runs the
+   * correction only for `true`, so its rerun runs without it, as it ran.
    *
    * A job whose options name no channels is asked first, as an upload is
    * (settleChannels), with the answers it has: the worker's rules may have

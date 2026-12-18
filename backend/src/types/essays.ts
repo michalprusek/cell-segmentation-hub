@@ -22,6 +22,7 @@ export const NOTICE_CODES = [
   'flatNotApplied',
   'wellsNotMeasured',
   'wellsSkipped',
+  'flatField',
   'answerNoLongerApplies',
 ] as const;
 

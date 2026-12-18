@@ -471,6 +471,49 @@ export default {
       confirm: 'Registrar y subir',
       decline: 'Subir sin registrar',
     },
+    flatField: {
+      label: 'Corregir la iluminación desigual (flat field)',
+      help:
+        'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      pick: 'Elegir archivos de referencia',
+      pickHint:
+        'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. Un .tif de un solo canal indica su línea en el nombre del archivo (InSol 488.tif). El IRM nunca se corrige.',
+      remove: 'Quitar {{name}}',
+      needReference:
+        'Elige un archivo de referencia o desactiva la corrección.',
+      stillImages:
+        'Solo se corrigen vídeos y pilas (.nd2, .tif de varias páginas); las imágenes sueltas se suben tal cual.',
+      tooLarge:
+        '{{name}} supera 1 GB; una referencia de solución tiene pocos fotogramas.',
+      tooMany: 'Como máximo {{max}} archivos de referencia.',
+      wrongType: '{{name}}: una referencia debe ser un archivo .nd2 o .tif.',
+      applied:
+        '{{file}}: las intensidades de {{channels}} se corregirán por la iluminación desigual.',
+      notApplied:
+        '{{file}}: {{channel}} no se corregirá por la iluminación desigual, {{reason}}.',
+      reason: {
+        noReference: 'ningún archivo de referencia le corresponde',
+        ambiguous:
+          'le corresponde más de una referencia: suba una sola imagen de solución de su línea láser',
+        unreadable: 'no se pudo leer el archivo de referencia',
+        sizeMismatch: 'la referencia tiene otro tamaño de fotograma',
+        unsupportedData: 'sus fotogramas no son valores brutos de la cámara',
+        noPlanes: 'no hay fotograma para estimar el offset de la cámara',
+        weakReference:
+          'la referencia es demasiado tenue para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
+        badFit: 'la referencia no da un perfil de iluminación utilizable',
+        otherLine: 'la referencia es de otra línea láser',
+        irmChannel: 'su archivo lo registra en la trayectoria de luz IRM',
+        lineConflict:
+          'el nombre de un canal y la línea láser que guarda su archivo no coinciden',
+        notSmooth: 'la referencia no es lisa (una burbuja, un borde o suciedad)',
+        saturated: 'la referencia está saturada (sobreexpuesta)',
+        offsetMismatch: 'la referencia se adquirió con otro ajuste de la cámara',
+        other: 'no se pudo construir el perfil',
+      },
+      timeApart:
+        '{{file}}: la referencia de {{channel}} se adquirió a {{hours}} h del vídeo. Si el microscopio se realineó entre medias, adquiere una nueva.',
+    },
     projectRequired:
       'Debes seleccionar un proyecto antes de poder subir imágenes',
     pending: 'Pendiente',
@@ -525,6 +568,7 @@ export default {
           'Corrigiendo la deriva (posición {{index}}/{{total}})',
         position: 'Posición {{index}}/{{total}}',
         generatingThumbnail: 'Generando miniatura',
+        flatField: 'Construyendo el perfil de iluminación',
         persistingPositions: 'Guardando posiciones',
         videoReady: 'Vídeo listo',
       },
@@ -1962,6 +2006,8 @@ export default {
           'El seguimiento entre fotogramas se ejecuta automáticamente cuando todos los fotogramas han terminado, y da a cada filamento una identidad y un color estables. Antes, cada fotograma segmentado desde la página del proyecto se decodifica una vez más con las curvas de sus dos fotogramas vecinos, para que un filamento se divida igual de un fotograma a otro; un fotograma que usted haya editado, o vuelto a segmentar en el editor, se deja como está.',
         kymographs:
           'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
+        flatField:
+          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
       },
     },
 
@@ -2436,6 +2482,9 @@ export default {
       exportNote: 'Que falle una etapa no hace fallar la exportación.',
       exportNoteText:
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
+      flatFieldNote: 'Intensidades corregidas por iluminación desigual',
+      flatFieldNoteText:
+        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La última columna, flatFieldProfile (flat_field_profile en las hojas del kimógrafo), indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
     },
 
     // Ensayos automatizados
@@ -2487,6 +2536,9 @@ export default {
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
         'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo. Un trabajo que espera respuestas sobre sus canales conserva sus archivos los mismos 30 días, contados desde la subida o la última respuesta; si queda sin responder, caduca y hay que volver a subir la carpeta.',
+      flatFieldNote: 'La iluminación desigual se corrige por defecto.',
+      flatFieldNoteText:
+        'Un campo TIRF es más oscuro en los bordes, así que la ejecución mide la iluminación a partir de su propio canal de solución y divide por ella signal_minus_background y net_mean_intensity; la columna flat_field_profile indica el perfil y todas las demás columnas quedan en bruto. Un canal sin un canal de solución utilizable queda sin corregir y la tarjeta de la ejecución lo indica. Desactiva Corregir la iluminación desigual en la página de subida para obtener diferencias simples; Ejecutar de nuevo conserva la elección.',
     },
 
     // Segmenter
@@ -3387,6 +3439,9 @@ export default {
     filesSelected: '{{count}} archivo(s) .nd2 seleccionados',
     clear: 'Limpiar',
     uploadAndProcess: 'Subir y procesar',
+    flatField: 'Corregir la iluminación desigual (flat field)',
+    flatFieldHint:
+      'Mide con las imágenes de solución del canal cuánta luz recibe cada punto del campo y divide por ese perfil las intensidades con el fondo restado, de modo que un microtúbulo en una esquina da el mismo valor que en el centro. Las columnas de intensidad sin procesar no cambian; un canal sin imágenes de solución no se corrige.',
     uploading: 'Subiendo… {{percent}} %',
     jobStarted: 'Subida completa: procesamiento iniciado',
     uploadFailed: 'Error al subir',
@@ -3435,7 +3490,7 @@ export default {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
       noSolution:
-        'No hay canal de solución para {{channel}}: la columna de solución está vacía.',
+        'No hay canal de solución para {{channel}}: la columna de solución está vacía, por lo que sus intensidades no pueden corregirse por la iluminación desigual.',
       focusUncalibrated:
         '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
       saturated:
@@ -3447,6 +3502,10 @@ export default {
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
       wellsNotMeasured:
         'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      flatField:
+        '{{channel}}: intensidades corregidas por la iluminación desigual a partir de {{solution}} (imágenes: {{count}}, esquinas al {{corner}} % del centro, perfil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensidades sin corregir por la iluminación desigual, {{reason}}.',
       wellsSkipped:
         'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
       answerNoLongerApplies:
@@ -3470,6 +3529,19 @@ export default {
         'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
       segmentationFailed: 'la segmentación falló en todas las posiciones',
       other: 'por otro motivo',
+    },
+    flatReason: {
+      noSolution: 'no hay canal de solución',
+      weakSolution:
+        'las imágenes de solución son demasiado tenues para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
+      badFit:
+        'las imágenes de solución no dan un perfil de iluminación utilizable',
+      notSmooth: 'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
+      saturated: 'las imágenes de solución están saturadas (sobreexpuestas)',
+      offsetMismatch: 'las imágenes de solución se adquirieron con otro ajuste de la cámara',
+      otherLine:
+        'el canal de solución elegido para él no indica la misma línea láser',
+      other: 'no se pudieron usar las imágenes de solución',
     },
     answerReason: {
       roleByRule:

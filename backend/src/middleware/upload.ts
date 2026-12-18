@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { createWriteStream, mkdirSync, promises as fsPromises } from 'fs';
 import path from 'path';
 import * as os from 'os';
 import { Request, Response, NextFunction } from 'express';
@@ -24,6 +25,10 @@ const ALL_SUPPORTED_EXTENSIONS = [
 ] as readonly string[];
 import { getUploadLimitsForEnvironment } from '../config/uploadLimits';
 import { VIDEO_UPLOAD_TMP_DIR } from '../config/videoUploadTmpDir';
+import {
+  FLAT_FIELD_REFERENCE_MAX_BYTES,
+  MAX_FLAT_FIELD_REFERENCES,
+} from '../constants/flatField';
 import { ResponseHelper } from '../utils/response';
 import { logger } from '../utils/logger';
 import { ESSAYS_MAX_FILES } from '../types/essays';
@@ -173,7 +178,6 @@ const videoUpload = multer({
 
 // Ensure the tmp dir exists at boot — diskStorage will throw EEXIST/ENOENT
 // otherwise on first upload.
-import { mkdirSync } from 'fs';
 try {
   mkdirSync(VIDEO_UPLOAD_TMP_DIR, { recursive: true });
 } catch (err) {
@@ -183,12 +187,119 @@ try {
   );
 }
 
+/** The form field the flat-field references ride in. */
+export const FLAT_FIELD_REFERENCE_FIELD = 'flatFieldReference';
+
 /**
- * Middleware for a single video upload (form field name: "video"). The
- * MIME check is shared with image uploads; only the field name and the
- * per-file size budget differ.
+ * Disk storage that stops a flat-field reference at
+ * {@link FLAT_FIELD_REFERENCE_MAX_BYTES} WHILE it streams, not after it is on
+ * disk: multer's `limits.fileSize` is one number for every field, and the
+ * video beside the references may be 100 GB. Every other field goes to the
+ * plain disk storage.
+ *
+ * A reference over the cap: its partial file is closed and deleted, the rest
+ * of its bytes are read and discarded (multer's storage contract: the part
+ * stream is always consumed and never destroyed, or busboy hangs), and the
+ * request fails with `LIMIT_FILE_SIZE` on this field. `file.path` is set
+ * before the first byte is written, so multer's own clean-up finds a file
+ * that is still being written when the request fails for another reason.
  */
-export const uploadSingleVideo = videoUpload.single('video');
+export function referenceLimitedStorage(
+  limitBytes: number,
+  destination: string = VIDEO_UPLOAD_TMP_DIR
+): multer.StorageEngine {
+  const disk = multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, destination),
+    filename: (_req, file, cb) => cb(null, tempUploadName(file.originalname)),
+  });
+  return {
+    _handleFile(req, file, cb): void {
+      if (file.fieldname !== FLAT_FIELD_REFERENCE_FIELD) {
+        disk._handleFile(req, file, cb);
+        return;
+      }
+      const filename = tempUploadName(file.originalname);
+      const target = path.join(destination, filename);
+      Object.assign(file, { destination, filename, path: target });
+      const out = createWriteStream(target);
+      let size = 0;
+      let settled = false;
+      const settle = (err: Error | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (err) {
+          out.destroy();
+          // Keep draining whatever is still to come of this part.
+          file.stream.resume();
+          fsPromises.rm(target, { force: true }).then(
+            () => cb(err),
+            () => cb(err)
+          );
+          return;
+        }
+        cb(null, { destination, filename, path: target, size });
+      };
+      file.stream.on('data', (chunk: Buffer) => {
+        if (settled) {
+          return; // over the cap or failed: discard
+        }
+        size += chunk.length;
+        if (size > limitBytes) {
+          settle(new multer.MulterError('LIMIT_FILE_SIZE', file.fieldname));
+          return;
+        }
+        if (!out.write(chunk)) {
+          file.stream.pause();
+          out.once('drain', () => file.stream.resume());
+        }
+      });
+      file.stream.on('end', () => {
+        if (!settled) {
+          out.end(() => settle(null));
+        }
+      });
+      file.stream.on('error', (err: Error) => settle(err));
+      out.on('error', (err: Error) => settle(err));
+    },
+    _removeFile(req, file, cb): void {
+      if (file.fieldname !== FLAT_FIELD_REFERENCE_FIELD) {
+        disk._removeFile(req, file, cb);
+        return;
+      }
+      fsPromises.rm(file.path, { force: true }).then(
+        () => cb(null),
+        (err: Error) => cb(err)
+      );
+    },
+  };
+}
+
+// Its own instance, not `videoUpload`: that one allows exactly one file and is
+// shared with "Add channel", which must stay single-file.
+const videoWithReferencesUpload = multer({
+  storage: referenceLimitedStorage(FLAT_FIELD_REFERENCE_MAX_BYTES),
+  limits: {
+    fileSize: VIDEO_UPLOAD_MAX_BYTES,
+    files: 1 + MAX_FLAT_FIELD_REFERENCES,
+    fields: uploadLimits.MAX_FIELDS,
+    fieldSize: uploadLimits.MAX_FIELD_SIZE_KB * 1024,
+  },
+  fileFilter: sharedFileFilter,
+});
+
+/**
+ * Middleware for a single video upload (form field name: "video"), plus the
+ * optional flat-field references (``flatFieldReference``, up to
+ * {@link MAX_FLAT_FIELD_REFERENCES}). The MIME check is shared with image
+ * uploads. multer puts the files on ``req.files``, keyed by field; the handler
+ * reads the video from there.
+ */
+export const uploadSingleVideo = videoWithReferencesUpload.fields([
+  { name: 'video', maxCount: 1 },
+  { name: FLAT_FIELD_REFERENCE_FIELD, maxCount: MAX_FLAT_FIELD_REFERENCES },
+]);
 
 /**
  * Middleware for the "Add channel" source upload (form field name: "file").
@@ -320,6 +431,14 @@ export const handleUploadError = (
         // handleUploadError is shared across the image (20 MB), video
         // (100 GB) and feedback (50 GB) routes, so report the cap that
         // actually applies to THIS request instead of the image default.
+        if (error.field === FLAT_FIELD_REFERENCE_FIELD) {
+          ResponseHelper.validationError(
+            res,
+            'Referenční snímek pro korekci osvětlení je příliš velký. ' +
+              'Maximální velikost: 1 GB'
+          );
+          return;
+        }
         const url = req.originalUrl || '';
         const limitLabel = url.includes('/feedback')
           ? '50 GB'

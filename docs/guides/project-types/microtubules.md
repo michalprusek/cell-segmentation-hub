@@ -470,9 +470,14 @@ have no area.
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
-`growthRateUmPerMin`.
+`growthRateUmPerMin`, `flatFieldProfile`.
 
-**Growth between frames (videos).** The last four columns compare a microtubule
+`flatFieldProfile`, the last column, names the illumination profile
+`signalMinusBackground` was divided by when the video was uploaded with a
+fluorescent-solution reference, and is blank otherwise; see
+[Flat-field correction](../videos-and-channels.md#flat-field-correction-uneven-illumination).
+
+**Growth between frames (videos).** The four columns before it compare a microtubule
 with the previous observation of the same `trackId` in the same video:
 `lengthChangePx` (positive = growth, negative = shrinkage),
 `framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame` and

@@ -27,7 +27,7 @@ def test_codes_are_the_fixed_list_in_order():
     assert NOTICE_CODES == ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated", "saturated",
                             "noMicrotubules", "sharpnessVaries", "layoutRefused", "mainChannel",
                             "incompleteWell", "flatNotApplied", "wellsNotMeasured", "wellsSkipped",
-                            "answerNoLongerApplies")
+                            "flatField", "answerNoLongerApplies")
 
 
 def test_the_line_is_ascii_compact_and_sorted():

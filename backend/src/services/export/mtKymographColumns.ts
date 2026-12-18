@@ -52,6 +52,8 @@ export const VELOCITY_HEADER: readonly string[] = [
   // keeps working. Whether the trajectory reaches the first / last frame of
   // its kymograph (first / last / both / none).
   'time_edge',
+  // Appended: the profile `intensity_minus_background` was divided by.
+  'flat_field_profile',
 ];
 
 export const SEGMENT_HEADER: readonly string[] = [
@@ -75,6 +77,7 @@ export const SEGMENT_HEADER: readonly string[] = [
   'intensity_minus_background',
   'pixel_size_um',
   'frame_interval_ms',
+  'flat_field_profile',
 ];
 
 /** The `set_status` column. */

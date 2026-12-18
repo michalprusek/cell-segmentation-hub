@@ -476,6 +476,51 @@ export default {
       confirm: 'Registrieren & hochladen',
       decline: 'Ohne Registrierung hochladen',
     },
+    flatField: {
+      label: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+      help:
+        'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      pick: 'Referenzdateien auswählen',
+      pickHint:
+        'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. Eine einkanalige .tif nennt ihre Linie im Dateinamen (InSol 488.tif). IRM wird nie korrigiert.',
+      remove: '{{name}} entfernen',
+      needReference:
+        'Wählen Sie eine Referenzdatei oder schalten Sie die Korrektur aus.',
+      stillImages:
+        'Korrigiert werden nur Videos und Stapel (.nd2, mehrseitige .tif); Einzelbilder werden unverändert hochgeladen.',
+      tooLarge:
+        '{{name}} ist größer als 1 GB; eine Lösungsreferenz besteht aus wenigen Bildern.',
+      tooMany: 'Höchstens {{max}} Referenzdateien.',
+      wrongType:
+        '{{name}}: Eine Referenz muss eine .nd2- oder .tif-Datei sein.',
+      applied:
+        '{{file}}: Die Intensitäten von {{channels}} werden auf ungleichmäßige Ausleuchtung korrigiert.',
+      notApplied:
+        '{{file}}: {{channel}} wird nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
+      reason: {
+        noReference: 'keine Referenzdatei passt dazu',
+        ambiguous:
+          'mehrere Referenzen passen dazu: laden Sie für seine Laserlinie ein einziges Bild der Lösung hoch',
+        unreadable: 'die Referenzdatei konnte nicht gelesen werden',
+        sizeMismatch: 'die Referenz hat eine andere Bildgröße',
+        unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',
+        noPlanes:
+          'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
+        weakReference:
+          'die Referenz ist für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
+        badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+        otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
+        irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
+        lineConflict:
+          'ein Kanalname und die in der Datei gespeicherte Laserlinie widersprechen sich',
+        notSmooth: 'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
+        saturated: 'die Referenz ist gesättigt (überbelichtet)',
+        offsetMismatch: 'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
+        other: 'das Profil konnte nicht erstellt werden',
+      },
+      timeApart:
+        '{{file}}: Die Referenz für {{channel}} wurde {{hours}} h vom Video entfernt aufgenommen. Wurde das Mikroskop dazwischen neu justiert, nehmen Sie eine neue auf.',
+    },
     projectRequired:
       'Sie müssen ein Projekt auswählen, bevor Sie Bilder hochladen können',
     pending: 'Ausstehend',
@@ -532,6 +577,7 @@ export default {
           'Bilddrift wird korrigiert (Position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Vorschaubild wird erzeugt',
+        flatField: 'Ausleuchtungsprofil wird erstellt',
         persistingPositions: 'Positionen werden gespeichert',
         videoReady: 'Video bereit',
       },
@@ -1978,6 +2024,8 @@ export default {
           'Bildübergreifendes Tracking läuft automatisch, sobald alle Einzelbilder fertig sind, und gibt jedem Filament eine stabile Identität und Farbe. Vorher wird jedes von der Projektseite aus segmentierte Einzelbild noch einmal mit den Kurven seiner beiden Nachbarbilder dekodiert, damit ein Filament von Bild zu Bild gleich geteilt wird; ein Einzelbild, das Sie bearbeitet oder im Editor neu segmentiert haben, bleibt, wie es ist.',
         kymographs:
           'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
+        flatField:
+          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
       },
     },
 
@@ -2452,6 +2500,9 @@ export default {
       exportNote: 'Eine fehlgeschlagene Teilstufe bricht den Export nicht ab.',
       exportNoteText:
         'Optionale Stufen enden mit einer Warnung, der Rest des Pakets entsteht trotzdem. Bei der Mikrotubuli-Intensität wird ein eingeschränkter Lauf zusätzlich im Paket selbst festgehalten — in metrics_status.json und am Anfang des Messwert-Leitfadens. Prüfen Sie das, bevor Sie sich auf ein Blatt verlassen.',
+      flatFieldNote: 'Auf ungleichmäßige Ausleuchtung korrigierte Intensitäten',
+      flatFieldNoteText:
+        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die letzte Spalte, flatFieldProfile (flat_field_profile in den Kymographentabellen), nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
     },
 
     // Automatisierte Assays
@@ -2504,6 +2555,9 @@ export default {
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
         'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen. Ein Auftrag, der auf Antworten zu seinen Kanälen wartet, behält seine Dateien ebenfalls 30 Tage, gezählt ab dem Hochladen oder der letzten Antwort; bleibt er unbeantwortet, läuft er ab, und der Ordner muss erneut hochgeladen werden.',
+      flatFieldNote: 'Ungleichmäßige Ausleuchtung wird standardmäßig korrigiert.',
+      flatFieldNoteText:
+        'Ein TIRF-Feld ist an den Rändern dunkler, daher misst der Lauf die Ausleuchtung aus seinem eigenen Lösungskanal und teilt signal_minus_background und net_mean_intensity dadurch; die Spalte flat_field_profile nennt das Profil, alle anderen Spalten bleiben roh. Ein Kanal ohne verwendbaren Lösungskanal bleibt unkorrigiert, und die Laufkarte sagt das. Schalten Sie „Ungleichmäßige Ausleuchtung korrigieren“ auf der Upload-Seite aus, um einfache Differenzen zu erhalten; „Erneut ausführen“ behält die Wahl bei.',
     },
 
     // Segmenter
@@ -3408,6 +3462,9 @@ export default {
     filesSelected: '{{count}} .nd2-Datei(en) ausgewählt',
     clear: 'Leeren',
     uploadAndProcess: 'Hochladen & verarbeiten',
+    flatField: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+    flatFieldHint:
+      'Misst aus den Lösungsaufnahmen des Kanals, wie hell jede Stelle des Bildfelds beleuchtet ist, und teilt die hintergrundbereinigten Intensitäten durch dieses Profil, sodass ein Mikrotubulus in einer Ecke denselben Wert ergibt wie in der Mitte. Rohe Intensitätsspalten bleiben unverändert; ein Kanal ohne Lösungsaufnahmen wird nicht korrigiert.',
     uploading: 'Hochladen… {{percent}} %',
     jobStarted: 'Upload abgeschlossen – Verarbeitung gestartet',
     uploadFailed: 'Upload fehlgeschlagen',
@@ -3457,7 +3514,7 @@ export default {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
       noSolution:
-        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer.',
+        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer, daher können seine Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert werden.',
       focusUncalibrated:
         '{{channel}}: Die Fokusprüfung ist für diesen Kanal nicht kalibriert, nur Werte.',
       saturated:
@@ -3469,6 +3526,10 @@ export default {
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
       wellsNotMeasured:
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      flatField:
+        '{{channel}}: Intensitäten auf ungleichmäßige Ausleuchtung korrigiert anhand von {{solution}} (Aufnahmen: {{count}}, Ecken bei {{corner}} % der Mitte, Profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
       wellsSkipped:
         'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
       answerNoLongerApplies:
@@ -3495,6 +3556,19 @@ export default {
       segmentationFailed:
         'die Segmentierung ist an jeder Position fehlgeschlagen',
       other: 'aus einem anderen Grund',
+    },
+    flatReason: {
+      noSolution: 'es gibt keinen Lösungskanal',
+      weakSolution:
+        'die Lösungsaufnahmen sind für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
+      badFit:
+        'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
+      notSmooth: 'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
+      saturated: 'die Lösungsaufnahmen sind gesättigt (überbelichtet)',
+      offsetMismatch: 'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
+      otherLine:
+        'der dafür gewählte Lösungskanal nennt nicht dieselbe Laserlinie',
+      other: 'die Lösungsaufnahmen waren nicht verwendbar',
     },
     answerReason: {
       roleByRule:

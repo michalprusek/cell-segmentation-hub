@@ -144,6 +144,7 @@ import type {
   EssayJob,
   EssayJobOptions,
 } from '@/types/essays';
+import type { FlatFieldUploadOutcome } from '@/lib/flatField';
 
 /** One microtubule type-label in a project's palette (SSOT for name + colour).
  *  A polyline references it by `id` via its `mtType` field. */
@@ -1532,7 +1533,11 @@ class ApiClient {
     file: File,
     onProgress?: (progressPercent: number) => void,
     registerChannels?: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** Fluorescent-solution reference files for flat-field correction (the
+     *  upload dialog's option, MT projects only). Sent with every video of the
+     *  batch; the server keeps only the profile it fits from them. */
+    flatFieldReferences?: File[]
   ): Promise<
     | {
         storedAs?: undefined;
@@ -1545,6 +1550,9 @@ class ApiClient {
           displayColor?: string;
           isSegmentationSource: boolean;
         }>;
+        /** Per correctable channel: corrected (with the profile's label) or
+         *  why not. Present only when references were sent. */
+        flatField?: FlatFieldUploadOutcome;
       }
     | { storedAs: 'image'; imageId: string }
   > {
@@ -1563,6 +1571,15 @@ class ApiClient {
     if (registerChannels) {
       formData.append('registerChannels', 'true');
     }
+    // Flat-field references ride in the same request (multer field
+    // `flatFieldReference`). The flag is what asks for the correction; the
+    // server corrects nothing on references alone.
+    if (flatFieldReferences?.length) {
+      formData.append('flatField', 'true');
+      for (const ref of flatFieldReferences) {
+        formData.append('flatFieldReference', ref);
+      }
+    }
 
     const response = await this.instance.post(
       `/projects/${projectId}/videos`,
@@ -1572,8 +1589,12 @@ class ApiClient {
         // Transfer + server-side extraction must both fit in this one request.
         // Scale the timeout to the file size (a fixed 20-min cap was timing out
         // multi-GB ND2 uploads mid-transfer); small clips still get a 20-min
-        // floor, huge files up to a 4-hour ceiling.
-        timeout: videoUploadTimeoutMs(payload.size),
+        // floor, huge files up to a 4-hour ceiling. The references travel in
+        // the same request, so their bytes count too.
+        timeout: videoUploadTimeoutMs(
+          payload.size +
+            (flatFieldReferences ?? []).reduce((n, f) => n + f.size, 0)
+        ),
         // Lets the "Cancel" button actually abort the in-flight upload. Without
         // this the video POST is a single blocking request the loop can't
         // interrupt (it only guards BETWEEN files), so Cancel was a no-op.

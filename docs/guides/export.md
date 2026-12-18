@@ -236,13 +236,34 @@ with the field names as headers:
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
-`growthRateUmPerMin`.
+`growthRateUmPerMin`, `flatFieldProfile`.
 
 `label` is the per-frame badge (`MT1`, `MT2`, …); `mtType` is the class name from
 your project palette; `trackId` is the cross-frame identity. Intensity columns
-are empty on geometry-only rows.
+are empty on geometry-only rows. `channelFrameSource` is the frame the row's
+pixels were read from (it differs from `frameIndex` only on a channel the
+microscope did not refresh every frame).
 
-**Growth between frames (videos).** The last four columns compare a microtubule
+`flatFieldProfile` names the illumination profile `signalMinusBackground` was
+divided by, when the video was uploaded with a fluorescent-solution reference
+(see [Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination));
+it is blank on every uncorrected row. Only `signalMinusBackground` is
+corrected: the raw statistics and the backgrounds never are. It is the last
+column, after the growth columns, so a script that reads the sheet by column
+number keeps working.
+
+**The wide sheet is different.** In `metrics_wide.csv` (the
+`Microtubule Metrics (wide)` sheet of `metrics.xlsx`) the profile is one of
+each channel's own columns, `<channel>_flatFieldProfile`, the last of the
+channel's nine, because a reference covers some channels and not others. Every
+channel's block is therefore one column wider than in exports made before
+flat-field correction (2026-12-18), and every column after the first channel's
+block, the pair and growth columns included, sits further right. A script that
+reads the wide sheet by column number needs updating; one that reads it by
+header name does not.
+
+**Growth between frames (videos).** The four columns before
+`flatFieldProfile` compare a microtubule
 with the previous observation of the same `trackId` in the same video:
 `lengthChangePx` (positive = growth, negative = shrinkage),
 `framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame` and
@@ -454,13 +475,13 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
 `source`, `set_status`, `net_velocity_um_s`, `net_velocity_px_frame`, `snr`,
 `total_run_length_um`, `total_run_time_s`, `intensity_signal`,
 `intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
-`pixel_size_um`, `frame_interval_ms`, `time_edge`. Each channel also has a
-`<channel> segments` sheet with one row per run or pause: `video`,
+`pixel_size_um`, `frame_interval_ms`, `time_edge`, `flat_field_profile`. Each
+channel also has a `<channel> segments` sheet with one row per run or pause: `video`,
 `microtubule`, `trackId`, `track`, `source`, `set_status`, `segment`, `kind`,
 `direction`, `start_frame`, `end_frame`, `run_time_s`, `run_length_um`,
 `velocity_um_s`, `velocity_px_frame`, `intensity_signal`,
 `intensity_background`, `intensity_minus_background`, `pixel_size_um`,
-`frame_interval_ms`.
+`frame_interval_ms`, `flat_field_profile`.
 
 - `microtubule` is the label of a tracked microtubule, or the polyline id in
   an untracked video, where `trackId` is empty.
@@ -476,8 +497,8 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
   kymograph, within 5 frames: such a run started before the recording or went
   on after it, so its length is a lower bound. A tracked microtubule's
   kymograph has a row for every frame of the video, so these are the video's
-  first and last frames. `time_edge` is the last column, appended in December
-  2026 so the earlier columns kept their positions.
+  first and last frames. `time_edge` and then `flat_field_profile` were
+  appended in December 2026 so the earlier columns kept their positions.
 - `start_frame` and `end_frame` are 0-based frame indices, while the kymograph
   editor counts frames from 1 as the video editor's frame counter does.
   Deleting a frame shifts the editor's numbers of the later frames but not
@@ -485,6 +506,11 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
 - `snr` is read along each trajectory at its own sub-pixel column, for
   detected and saved trajectories alike, so it is not comparable with exports
   made before the kymograph editor.
+- `flat_field_profile` names the illumination profile
+  `intensity_minus_background` was divided by (a video uploaded with a
+  fluorescent-solution reference), blank when uncorrected. `intensity_signal`
+  and `intensity_background` stay raw. The kymograph editor's trajectory CSV
+  carries the same column.
 
 Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3) when the ML has none of those kymograph rows cached. Rows the ML still holds from an earlier request (its row cache, 64 MB by default) are not decoded again. Measured for one thumbnail job (channel 488 nm): 32.9 s, in production on 2026-12-03, on a 300-frame video with 148 tracked microtubules.
 ceil(N/60) is a lower bound: a chunk whose kymographs are too large together
@@ -504,6 +530,14 @@ This matters for reproducibility:
   Those PNGs are written losslessly for 8- and 16-bit sources, so for ordinary
   microscopy data both paths see the same values; only unusual float or 32-bit
   integer sources get a per-frame rescale on the PNG path.
+- **Flat-field correction**, when the upload had a solution reference, divides
+  `signalMinusBackground` and `intensity_minus_background` by the illumination
+  profile at each pixel's camera position, on both paths. The stored frames
+  carry the registration and drift shifts, so the profile is read at the
+  unshifted position; the profile is the same either way. A profile fitted
+  for another frame size than the video's is not applied: those rows stay
+  uncorrected (blank profile column) and the server log says why, rather than
+  the export failing.
 
 Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
 2026-09-01; before that it read the nearest pixel), and reads 0 outside the

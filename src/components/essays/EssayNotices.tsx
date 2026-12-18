@@ -19,7 +19,10 @@ import { NOTICE_CODES, type Notice } from '@/types/essays';
  * a well lacks (`channels`) or the files without a usable acquisition time
  * (`files`). A well left unmeasured keeps the run's raw files whatever the
  * reason, so its line says so, as the lines of an unmeasured channel and of a
- * channel without a role do.
+ * channel without a role do. The reason a channel's intensities were not
+ * flat-field corrected (`flatNotApplied`) is a word of its own as well; one
+ * without a text reads as `other`, because the sentence still names the
+ * channel left uncorrected.
  *
  * A stored answer a rerun no longer used (`answerNoLongerApplies`) is named by
  * its reason's text, which says which question it answered and why the folder
@@ -67,6 +70,14 @@ export default function EssayNotices({
       o.reason =
         reason === reasonKey
           ? String(t('automatedEssays.wellReason.other'))
+          : reason;
+    }
+    if (n.code === 'flatNotApplied') {
+      const reasonKey = `automatedEssays.flatReason.${n.params.reason}`;
+      const reason = String(t(reasonKey));
+      o.reason =
+        reason === reasonKey
+          ? String(t('automatedEssays.flatReason.other'))
           : reason;
     }
     if (n.code === 'answerNoLongerApplies') {

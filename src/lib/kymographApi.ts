@@ -105,6 +105,8 @@ interface TransientKymographPayload {
   frameIntervalMs: number | null;
   rowFrames: number[];
   kymobutlerWeights: string | null;
+  /** Absent from a backend that predates flat-field correction. */
+  flatFieldProfile?: string | null;
   tracks?: Array<KymoTrajectory & KymoTrajectoryMetrics>;
   filteredTrackCount: number;
   filteredDimTrackCount: number;
@@ -271,6 +273,7 @@ export async function renderTransientKymograph(
         }
       : null,
     geometryHash: null,
+    flatFieldProfile: res.flatFieldProfile ?? null,
   };
 }
 

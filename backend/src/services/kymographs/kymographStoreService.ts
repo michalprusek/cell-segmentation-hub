@@ -59,6 +59,7 @@ import { logger } from '../../utils/logger';
 import {
   DEFAULT_INTENSITY_WIDTH,
   buildKymographBatch,
+  kymographFlatFieldStamp,
   type KymographBatchOutcome,
   type KymographServiceInput,
 } from '../kymographService';
@@ -76,6 +77,7 @@ import {
   kymographStoreFileName,
   kymographStoreVersion,
   pruneStore,
+  storePartVersion,
   toStoredPart,
   writeStoredPart,
   type KymoStorePart,
@@ -236,7 +238,10 @@ export class KymographStoreService {
   /** Per version, not per trackId: a tracking pass re-mints every trackId,
    *  and a part that keeps failing would start over after each. */
   private failureKey(target: KymoStoreTarget, part: KymoStorePart): string {
-    return `${target.container.id}:${target.channel}:${target.version}:${part}`;
+    return `${target.container.id}:${target.channel}:${storePartVersion(
+      target,
+      part
+    )}:${part}`;
   }
 
   private isBackedOff(target: KymoStoreTarget, part: KymoStorePart): boolean {
@@ -325,6 +330,11 @@ export class KymographStoreService {
       fresh: true,
     });
     const withSet = await this.tracksWithSet(containerId, channel);
+    // What the auto parts' requests send as `flat_field`: part of their
+    // version (`storePartVersion`). One read per job; the sidecar is written
+    // once, at upload.
+    const { stamp: flatField, profileId: flatFieldProfileId } =
+      await kymographFlatFieldStamp(row, channel);
 
     const keep = new Set<string>();
     const work: Work[] = [];
@@ -344,18 +354,21 @@ export class KymographStoreService {
         version,
         answerVersion,
         frameStamp,
+        flatField,
+        flatFieldProfileId,
       };
       const parts: KymoStorePart[] = [];
       for (const part of PARTS) {
-        keep.add(kymographStoreFileName(version, part));
+        const partVersion = storePartVersion(target, part);
+        keep.add(kymographStoreFileName(partVersion, part));
         if (
           (part === 'image' || !withSet.has(trackId)) &&
-          !versions.has(`${version}:${part}`) &&
+          !versions.has(`${partVersion}:${part}`) &&
           !this.isBackedOff(target, part) &&
           !(await hasStoredPart(target, part))
         ) {
           parts.push(part);
-          versions.add(`${version}:${part}`);
+          versions.add(`${partVersion}:${part}`);
         }
       }
       if (parts.length > 0) {
