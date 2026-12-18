@@ -213,7 +213,7 @@ export function referenceLimitedStorage(
     filename: (_req, file, cb) => cb(null, tempUploadName(file.originalname)),
   });
   return {
-    _handleFile(req, file, cb) {
+    _handleFile(req, file, cb): void {
       if (file.fieldname !== FLAT_FIELD_REFERENCE_FIELD) {
         disk._handleFile(req, file, cb);
         return;
@@ -263,7 +263,7 @@ export function referenceLimitedStorage(
       file.stream.on('error', (err: Error) => settle(err));
       out.on('error', (err: Error) => settle(err));
     },
-    _removeFile(req, file, cb) {
+    _removeFile(req, file, cb): void {
       if (file.fieldname !== FLAT_FIELD_REFERENCE_FIELD) {
         disk._removeFile(req, file, cb);
         return;
