@@ -605,11 +605,24 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     as `details.inspection`. `/process` takes `answers` as an optional field
     (the ML deploys first) and echoes their count; a mismatch marks the job
     `failed` with `automatedEssays.error.answersIgnored` (the worker's run
-    goes on, has no cancel, and is never packaged). **Run again replays
-    `channelAnswers`**, and an unparsable stored set refuses the rerun; a job
-    with no answers and no channel options is inspected first (it may now
-    wait for answers; an unavailable worker refuses the rerun, nothing
-    changed). Before that reading the rerun re-reads the row's status and
+    goes on, has no cancel, and is never packaged). **Run again inspects
+    with `channelAnswers` before it replays them** (every job whose options
+    name no channel), and an unparsable stored set refuses the rerun. Taken
+    with nothing left to ask: dispatched with them. Refused (422, or
+    `error` set): `settleChannels` drops ALL of them and reads again with
+    none, but only when that bare reading is clean (a folder failing without
+    them too keeps them); one answer can be what made another invalid (a
+    main channel that leaves a well only `skip`), so no subset is kept. Any
+    round stored after reading with answers the job had carries
+    `questionsChanged: true` inside `channelQuestions` (no column, no
+    migration), surfaced as the DTO's `channelQuestionsChanged` and the
+    dialog's first-round notice; answering a round clears it. An unavailable
+    worker: a job with no answers refuses the rerun, nothing changed; a job
+    with answers is moved to `awaiting_channels` with `channelQuestions` null
+    (`waitForChannels`, CAS under the lock, `hasInput` checked) and left to
+    `retryUnreadChannels`, so nothing runs on unchecked answers; the rerun
+    answers `channelsPending`. Its readings share `CHANNELS_REQUEST_BUDGET_MS`.
+    Before that reading the rerun re-reads the row's status and
     checks `input/` under `withInputLock`: a delete or the retention sweep
     removing the files finishes first, and the rerun answers `not_found` or
     `input_gone` with nothing sent to the worker (a check outside the lock
@@ -620,8 +633,8 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `hasChannelQuestions`, is inspected live (kept answers set aside if
     refused; nothing to ask drops `layout_headers.json`, reads again, and
     then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,
-    removing set-aside answers from the row so Run again inspects rather
-    than replays them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    removing set-aside answers from the row so Run again inspects without
+    them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
     allowed; the retention sweep expires it to `failed` with
     `automatedEssays.error.channelsExpired`), and the watchdog never touches
     it. The dialog opens only from the upload or rerun mutation's

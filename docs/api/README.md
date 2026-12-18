@@ -595,12 +595,26 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   The options the upload sent (the `options` form field, a JSON string
   whitelisted by `pickJobOptions`) are stored with the job (`runOptions`) and
   sent with every run of it, **Run again** included.
-- **`POST …/rerun`** answers `{success: true, status}`. A job with stored
-  channel answers, or whose options name the channels, is queued (`queued`).
-  Any other is inspected first, as an upload is: `awaiting_channels` when the
-  folder raises questions now (nothing runs until they are answered),
-  `queued` otherwise. A worker that cannot read the folder now is a 503 and
-  nothing changes (the job stays finished, its result kept). 404 for an
+- **`POST …/rerun`** answers `{success: true, status}`, plus
+  `channelsPending: true` as for an upload. A job whose options name the
+  channels is queued (`queued`) without a reading. Any other is inspected
+  first, as an upload is, with the channel answers stored with it: `queued`
+  when the worker takes them and asks nothing more (the run gets them),
+  `awaiting_channels` when the folder raises questions now (nothing runs
+  until they are answered). Stored answers the worker refuses (a 422, or a
+  reading whose `error` is set) are dropped, all of them, and the folder is
+  read without them; the round it asks then is stored with
+  `questionsChanged: true`. Answers it takes with a further question left
+  are kept, the round marked the same way. When the folder fails without
+  the answers too, they are kept and the run is queued, reporting the reason
+  itself. A worker without `/inspect` (404) queues the run with the stored
+  answers as before. A worker that cannot read the folder now: for a job
+  with no answers stored a 503, nothing changed (the job stays finished, its
+  result kept); for a job with answers `awaiting_channels` with
+  `channelsPending: true` and no questions stored, read again in the
+  background like an upload (and failed with
+  `automatedEssays.error.channelsUnread` after 6 h), nothing dispatched.
+  The readings share the 690 s budget of the channel routes. 404 for an
   unknown job, 400 for one that is queued or running, 400
   `ESSAYS_INPUT_GONE` when its input is no longer stored, 500
   `ESSAYS_ANSWERS_IGNORED` (see below).
@@ -614,13 +628,15 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   `Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well recorded
   more than once, `Q6` a well lacking a channel; `skip` only, flagged
   `traceMissing` or `mainMissing` in `params`, for a well without the trace
-  or the main channel), `ready` and `error`. A
+  or the main channel), `ready` and `error`, plus `questionsChanged: true` on
+  a round asked again because the answers of the job's earlier run no longer
+  fit (set by the backend, see `…/rerun`; the dialog says why above it). A
   waiting job's questions are the stored round; a `failed` run that stopped
   for questions before the page asked (its `status.json` records them) is
   inspected live, with the answers it already has (answers the worker
   refuses are set aside and it is read with none; when it then asks nothing,
-  they are removed from the job, so `…/rerun` reads the folder afresh instead
-  of replaying them). Owner only; 404 for
+  they are removed from the job, so `…/rerun` reads the folder afresh
+  without them). Owner only; 404 for
   another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 409
   `ESSAYS_NOTHING_TO_ASK` for a stopped run whose folder, read again (its
   headers cache dropped), asks nothing (run it again instead), 400
@@ -652,10 +668,11 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   retries those, and a retry would hand the same answers to the same
   worker.
 - **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
-  field by field by `toJobDto`. Its 17 keys: `id`, `name`, `status`,
+  field by field by `toJobDto`. Its 18 keys: `id`, `name`, `status`,
   `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
   `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
-  `readouts`, `hasChannelQuestions`. `userId`, `inputKey`, `outputKey`,
+  `readouts`, `hasChannelQuestions`, `channelQuestionsChanged`. `userId`,
+  `inputKey`, `outputKey`,
   `channelAnswers` and `channelQuestions` are never sent. `status` is
   `queued`, `running`, `completed`, `failed` or `awaiting_channels`.
 - `hasChannelQuestions` is `true` for a job that waits for channel answers
@@ -664,6 +681,10 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   in place of **Run again**). It is `false` for an `awaiting_channels` job
   the worker has not read yet (the page shows **Reading channels** and polls).
   A waiting job has no notices, `canRerun: false`, and can be deleted.
+  `channelQuestionsChanged` is `true` for a waiting job whose stored round
+  carries `questionsChanged` (asked again because the answers of its earlier
+  run no longer fit): the card says so beside **Answer**. It clears once a
+  round is answered.
 - `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
   from the worker's `status.json`, followed by an `unmeasured` notice
   (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the

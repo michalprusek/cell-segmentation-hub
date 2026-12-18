@@ -152,7 +152,9 @@ its last answers (see [Retention](#retention)), and then fails with a line
 saying the folder has to be uploaded again.
 
 The answers are stored with the job, and **Run again** uses them again, so a
-re-run measures what the first run measured. A run that stopped for questions
+re-run measures what the first run measured, as long as the folder still takes
+them (see [Downloading and re-running](#downloading-and-re-running) for what
+happens after an update of the analysis). A run that stopped for questions
 before the page asked (see above) is answered the same way, from its card;
 submitting the last round starts it again on the stored files.
 
@@ -336,15 +338,25 @@ used again, so a re-run reproduces the original exactly. A run that stopped
 for questions shows **Answer** in place of **Run again**: run again, it would
 only stop at the same question.
 
-A run nobody answered questions for (the folder raised none, or it ran before
-the page asked them) has its folder read again first, as an upload has: the
-rules may have changed since. If the folder raises questions now, the window
-opens and the job waits for the answers instead of running on defaults; while
-it waits, its earlier result is no longer offered for download (the
-confirmation said it would be replaced). When
-the analysis service cannot read the folder at that moment, nothing changes,
-the result is kept, and the page says to try again later. The read is skipped
-for an upload whose options name the channels.
+Every **Run again** has its folder read again first, as an upload has, with
+the answers the job already has: the rules may have changed since. If the
+folder takes them and asks nothing more, the run starts with them. If it
+raises questions now, the window opens and the job waits for the answers
+instead of running on defaults; while it waits, its earlier result is no
+longer offered for download (the confirmation said it would be replaced).
+Stored answers the folder no longer takes (an update of the analysis changed
+what it asks) are dropped, all of them, since one answer can be what made
+another one invalid; the card and the window then say the questions changed
+since the last run, and you answer the current ones. Answers it still takes
+with something more to ask are kept, and only the new questions are asked.
+When the analysis service cannot read the folder at that moment, a run with
+no answers stored stays as it was, its result kept, and the page says to try
+again later. A run with answers stored waits instead (**Reading channels**):
+nothing is started on answers the service has not checked, the server reads
+the folder again by itself as it does after an upload, and then starts the
+run, asks or drops the answers as above; after 6 hours without a reading it
+fails with a line saying so. The read is skipped for an upload whose options
+name the channels.
 
 The button only appears when the inputs are still on disk, which is at least
 30 days after the last run (see [Retention](#retention)). That is checked
