@@ -343,10 +343,16 @@ export class EssaysController {
         return;
       }
       const result = await this.service.rerunJob(userId, jobId);
-      // status: 'queued', or 'awaiting_channels' when the folder, asked again
-      // (a job nobody answered questions for), raises questions the page asks.
+      // status: 'queued', or 'awaiting_channels' when the folder, read again
+      // with the answers the job has, raises questions the page asks (with
+      // channelsPending when the worker could not read it now: the job waits
+      // for it with its answers, the backend keeps trying, nothing to ask yet).
       if (result.ok === true) {
-        res.json({ success: true, status: result.status });
+        res.json({
+          success: true,
+          status: result.status,
+          ...(result.channelsPending ? { channelsPending: true } : {}),
+        });
         return;
       }
       // Distinct statuses, because the refusals mean different things to the

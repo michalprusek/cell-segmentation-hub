@@ -129,6 +129,13 @@ export interface ChannelInspection {
   ready: boolean;
   /** A folder no answer can fix, or answers that cannot be followed. */
   error: string | null;
+  /**
+   * Set by this backend, never by the worker, on a set it stores: the folder
+   * was read with answers the job already had from an earlier run (a rerun,
+   * or the background reading of one), and asks again. Answers it no longer
+   * took were dropped. The page says why it asks before showing the round.
+   */
+  questionsChanged?: boolean;
 }
 
 /**
@@ -171,4 +178,10 @@ export interface EssayJobDto {
    * for them (exit 3) and its input is still stored. Answering starts the run.
    */
   hasChannelQuestions: boolean;
+  /**
+   * The job waits for answers to questions asked again after a rerun: the
+   * answers of its earlier run no longer fit what the folder asks
+   * (ChannelInspection.questionsChanged). The card says so beside Answer.
+   */
+  channelQuestionsChanged: boolean;
 }

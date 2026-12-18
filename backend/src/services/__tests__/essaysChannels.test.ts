@@ -1,6 +1,6 @@
 /**
  * The channel questions of an Automated Essays folder: asked after the upload,
- * answered on the page, replayed by every rerun.
+ * answered on the page, checked again and replayed by every rerun.
  *
  * The worker's /inspect and /process are stubbed by what they answer
  * (backend/essays/tests/test_inspect_api.py tests the worker's side against
@@ -739,9 +739,8 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
   });
 
   it('drops kept answers the folder refuses, so Run again reads the folder afresh', async () => {
-    // Review of #715: the page offers Run again here, and a rerun with
-    // stored answers replays them without reading the folder; refused ones
-    // would only stop that run again.
+    // Review of #715: the page offers Run again here, and refused answers
+    // left on the row would cost that rerun a reading with them first.
     const old = { q: 'Q1', target: 'Old', value: 'measure' };
     files.set('status.json', STOPPED);
     table = [jobRow({ status: 'failed', channelAnswers: [old] })];
@@ -772,21 +771,183 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
   });
 });
 
-describe('rerunJob replays the stored answers', () => {
-  it('hands the worker the answers the job was run with', async () => {
-    const answers = [
-      { q: 'Q1', target: 'New', value: 'measure' },
-      { q: 'Q2', target: null, value: 'TIRF_640' },
-    ];
-    table = [jobRow({ status: 'completed', channelAnswers: answers })];
+describe('rerunJob reads the folder with the stored answers', () => {
+  const ANSWERS = [
+    { q: 'Q1', target: 'New', value: 'measure' },
+    { q: 'Q2', target: null, value: 'TIRF_640' },
+  ];
+  // What the worker answers for answers its rules no longer take (production
+  // 2026-12-18, job 16383dc0: answered before a well without the main channel
+  // became skip-only): a 200 whose error names the answer, never a 422.
+  const REFUSED = "Q6 alice066: 'measure' is not one of ('skip',)";
+  const refused = () => inspection([], { ready: false, error: REFUSED });
+  const Q6_E05 = {
+    q: 'Q6',
+    target: 'E05',
+    params: { missing: ['TIRF_640'], traceMissing: false, mainMissing: false },
+    options: ['measure', 'skip'],
+    blocking: true,
+    suggestion: null,
+    suggestedBy: null,
+  };
+  // The background scan, as the reconcile timer runs it once the job is due.
+  const scanNow = async (): Promise<void> => {
+    const s = svc() as unknown as {
+      retryUnreadChannels(): Promise<void>;
+      lastChannelScan: number;
+      channelRetry: Map<string, unknown>;
+    };
+    s.channelRetry.clear();
+    s.lastChannelScan = 0;
+    await s.retryUnreadChannels();
+  };
+
+  it('answers the folder still takes, with nothing more to ask: run with them', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [inspection([])];
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
-    // Answered once: not asked again.
-    expect(posted('/inspect')).toEqual([]);
+    // Checked by the worker first: its rules may have changed since the run.
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT, answers: ANSWERS }]);
     expect(posted('/process')).toEqual([
-      expect.objectContaining({ jobId: JOB, options: {}, answers }),
+      expect.objectContaining({ jobId: JOB, options: {}, answers: ANSWERS }),
     ]);
     // Kept for the next rerun.
-    expect(table[0].channelAnswers).toEqual(answers);
+    expect(table[0].channelAnswers).toEqual(ANSWERS);
+  });
+
+  it('answers the folder refuses: dropped, the job waits for the new round and says why', async () => {
+    table = [
+      jobRow({ status: 'completed', resultZipKey: 'job-1.zip', channelAnswers: ANSWERS }),
+    ];
+    inspectReplies = [refused(), inspection([Q2])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    // Read with them, refused, read without them; nothing run.
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT, answers: ANSWERS }, { inputDir: INPUT }]);
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
+    const asked = { ...kept(inspection([Q2])), questionsChanged: true };
+    expect(parseInspection(table[0].channelQuestions)).toEqual(asked);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer takes its 2 stored channel answer(s)'),
+      expect.anything()
+    );
+    // The card offers Answer and says why; the dialog gets the mark too.
+    expect(await svc().getJob(USER, JOB)).toMatchObject({
+      hasChannelQuestions: true,
+      channelQuestionsChanged: true,
+    });
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: true,
+      inspection: asked,
+    });
+    // Answered, the next round is an ordinary one.
+    inspectReplies = [inspection([Q1_NEW])];
+    await expect(
+      svc().answerChannels(USER, JOB, [{ q: 'Q2', target: null, value: 'TIRF_488' }])
+    ).resolves.toMatchObject({ ok: true, status: AWAITING_CHANNELS });
+    expect((await svc().getJob(USER, JOB))?.channelQuestionsChanged).toBe(false);
+  });
+
+  it('answers the folder takes that leave a question open: kept, the job waits for it', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [inspection([Q6_E05])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT, answers: ANSWERS }]);
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: ANSWERS });
+    expect(parseInspection(table[0].channelQuestions)).toEqual({
+      ...kept(inspection([Q6_E05])),
+      questionsChanged: true,
+    });
+  });
+
+  it('a worker that cannot say now: the job waits for it with its answers, nothing runs blind', async () => {
+    table = [
+      jobRow({ status: 'completed', resultZipKey: 'job-1.zip', channelAnswers: ANSWERS }),
+    ];
+    inspectReplies = [httpError(503, 'busy')];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+      channelsPending: true,
+    });
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toMatchObject({
+      status: AWAITING_CHANNELS,
+      channelQuestions: null,
+      channelAnswers: ANSWERS,
+    });
+    // The card says it waits for the worker, not that it has questions.
+    expect((await svc().getJob(USER, JOB))?.hasChannelQuestions).toBe(false);
+
+    // Read again in the background with the answers, and run on them once
+    // the worker takes them.
+    inspectReplies = [inspection([])];
+    await scanNow();
+    expect(posted('/inspect')).toEqual([
+      { inputDir: INPUT, answers: ANSWERS },
+      { inputDir: INPUT, answers: ANSWERS },
+    ]);
+    expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: ANSWERS });
+  });
+
+  it('refused answers and a worker that then cannot say: waits, and the retry drops them', async () => {
+    table = [jobRow({ status: 'failed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), httpError(504, 'slow')];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+      channelsPending: true,
+    });
+    // Nothing decided on a reading the worker did not finish.
+    expect(table[0]).toMatchObject({ channelQuestions: null, channelAnswers: ANSWERS });
+
+    inspectReplies = [refused(), inspection([Q2])];
+    await scanNow();
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
+    expect(parseInspection(table[0].channelQuestions)).toEqual({
+      ...kept(inspection([Q2])),
+      questionsChanged: true,
+    });
+  });
+
+  it('answers refused by a folder that cannot be measured without them either: kept', async () => {
+    // The folder is the problem, not the answers: a rerun is dispatched all
+    // the same, and the run reports the reason itself, as before.
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([], { ready: false, error: 'no channel to trace' })];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
+    expect(table[0].channelAnswers).toEqual(ANSWERS);
+  });
+
+  it('a worker from before /inspect runs the stored answers, as before', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [httpError(404)];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
+    expect(table[0].channelAnswers).toEqual(ANSWERS);
+  });
+
+  it('a worker that took the rerun without the answers refuses it, as before', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [inspection([])];
+    http.post.mockImplementation(async (url: string) =>
+      url === '/inspect' ? { data: inspectReplies.shift() } : { status: 202, data: { jobId: JOB } }
+    );
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'answers_ignored',
+    });
+    expect(table[0]).toMatchObject({ status: 'failed', error: ANSWERS_IGNORED_ERROR });
   });
 
   it('a job that asked nothing is asked first, then run without answers', async () => {

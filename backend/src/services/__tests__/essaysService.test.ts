@@ -1084,6 +1084,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       keepInput: true,
       readouts: [TIRF_488, TIRF_640_READOUT],
       hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
     expect(running).toStrictEqual({
       id: 'b',
@@ -1103,9 +1104,11 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       keepInput: false,
       readouts: [],
       hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
     expect(Object.keys(dto).sort()).toEqual([
       'canRerun',
+      'channelQuestionsChanged',
       'completedAt',
       'createdAt',
       'device',
@@ -1205,6 +1208,7 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       readouts: [TIRF_488],
       // A completed run asks nothing.
       hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
   });
 
