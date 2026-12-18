@@ -404,7 +404,12 @@ samples: level `q = rint((sample - min) / (max - min) * 65535)` (round half to
 even), so a level is `min + q * (max - min) / 65535` in the frames' native
 units, to within half a level; every level is 0 when `max - min <= 1e-9`.
 (Until 2026-12-18 the levels were the samples rounded to whole counts, which
-lost the detail of a narrow range.) Both are filled in mode `image` when
+lost the detail of a narrow range.) The kymograph editor turns the levels
+back into counts (`levelsToCounts`,
+`src/pages/kymograph/lib/kymographDisplay.ts`), so that its Display window,
+kept per video and channel, means the same intensity on every microtubule;
+it refuses a PNG whose levels do not reach 0 and 65535. Both are filled in
+mode `image` when
 `includeImage` is not false, and null otherwise. A
 trajectory's metrics carry `edge` (`left` / `right` / `both` / `none`, the
 position axis) and `timeEdge` (`first` / `last` / `both` / `none`: it reaches

@@ -5,6 +5,7 @@ import {
   KYMO_SMOOTH_KEY,
   kymoDisplayKey,
   kymoTrajectoriesVisibleKey,
+  levelsToCounts,
   paintKymograph,
   readKymoDisplay,
   writeKymoDisplay,
@@ -183,5 +184,31 @@ describe('kymograph display storage', () => {
       throw new Error('SecurityError');
     });
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
+  });
+});
+
+describe('levelsToCounts', () => {
+  it('maps level q to lo + q * (hi - lo) / 65535, rounded to a count', () => {
+    const out = levelsToCounts(samples([0, 32768, 65535]), [10, 20]);
+    // 32768 / 65535 of 10 counts is 5.0001: count 15.
+    expect(Array.from(out?.data ?? [])).toEqual([10, 15, 20]);
+    expect(out).toMatchObject({ bitDepth: 16, min: 10, max: 20 });
+  });
+
+  it('keeps a count within a 16-bit sample', () => {
+    const out = levelsToCounts(samples([0, 1, 65534, 65535]), [-3, 65540]);
+    expect(out?.data[0]).toBe(0);
+    expect(out?.data[3]).toBe(65535);
+    expect(out).toMatchObject({ min: 0, max: 65535 });
+  });
+
+  it('refuses levels that do not span 0..65535, an 8-bit PNG, and a lit level over an empty range', () => {
+    expect(levelsToCounts(samples([100, 4000]), [100, 4000])).toBeNull();
+    expect(levelsToCounts(samples([0, 65534]), [0, 1])).toBeNull();
+    expect(
+      levelsToCounts({ ...samples([0, 255]), bitDepth: 8 }, [0, 1])
+    ).toBeNull();
+    expect(levelsToCounts(samples([0, 1]), [5, 5])).toBeNull();
+    expect(levelsToCounts(samples([0, 65535]), [0, Number.NaN])).toBeNull();
   });
 });

@@ -93,6 +93,24 @@ export function png16(
 }
 
 /**
+ * The levels the server writes for kymograph samples `values` (the frames'
+ * units) over `[lo, hi]`: `rint((v - lo) / (hi - lo) * 65535)`, every level 0
+ * over an empty range (docs/api/README.md). `Math.round` rounds a half up
+ * where the ML rounds it to even; no test value lands on a half.
+ */
+export function levelsOver(
+  values: number[],
+  [lo, hi]: readonly [number, number]
+): number[] {
+  const span = hi - lo;
+  return values.map(v =>
+    span > 1e-9
+      ? Math.min(65535, Math.max(0, Math.round(((v - lo) / span) * 65535)))
+      : 0
+  );
+}
+
+/**
  * Node's Blob for the calling file's tests. jsdom's Blob has no `.stream()`,
  * which the decoder's inflate needs (see src/lib/__tests__/png16.test.ts).
  * Call at the top of a file or a describe block.

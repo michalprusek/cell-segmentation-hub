@@ -1173,6 +1173,7 @@ export default function KymographEditor() {
   // from a server that sends no raw PNG, the server's image is shown.
   const raw = useRawKymograph(
     shown ? render.image.data?.rawPngBase64 : null,
+    shown ? render.image.data?.rawRange : null,
     nColumns,
     nRows
   );

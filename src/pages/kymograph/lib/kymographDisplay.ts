@@ -8,8 +8,9 @@
  * image): a kymograph is one microtubule's intensity over time, often with a
  * narrower range than the frame it is cut from, and a window fitted to it
  * would wash out the video. They live in this browser, per user; the window
- * is in the source frames' native units (the raw PNG's values), so it holds
- * for every microtubule of that video and channel.
+ * is in the source frames' native units (the raw PNG's levels turned back
+ * into counts over `rawRange`, `levelsToCounts`), so it holds for every
+ * microtubule of that video and channel.
  */
 
 import { hexToRgb } from '@/lib/hexColor';
@@ -143,6 +144,64 @@ export interface KymoSamples {
   data: Uint16Array | Uint8Array;
   min: number;
   max: number;
+}
+
+/** The top level of the raw PNG, and the top of a sample: the frames are
+ *  16-bit. */
+const LEVEL_MAX = 65535;
+
+/** At or below this width `rawRange` is empty and every level is 0: the
+ *  1e-9 the ML's picture divides by. */
+const EMPTY_RANGE = 1e-9;
+
+/**
+ * The raw PNG's levels as whole counts in the source frames' units, the
+ * unit the window, the histogram and the paint work in. The server writes a
+ * sample `v` of the kymograph as the level `q = rint((v - lo) / (hi - lo) *
+ * 65535)` over its own `rawRange` `[lo, hi]` (docs/api/README.md), so the
+ * PNG always holds 0 and 65535; it is `lo + q * (hi - lo) / 65535` here,
+ * rounded and kept within 0..65535 as a sample of a 16-bit frame is. Counts,
+ * not levels, so that a window kept for a video and channel means the same
+ * intensity on every microtubule of it.
+ *
+ * null for a PNG that is not such levels: not 16-bit, or (over a range that
+ * is not empty) without a 0 and a 65535, e.g. the first contract's counts,
+ * which read as levels would be painted through the wrong window.
+ */
+export function levelsToCounts(
+  levels: KymoSamples,
+  [lo, hi]: readonly [number, number]
+): KymoSamples | null {
+  if (levels.bitDepth !== 16 || !Number.isFinite(lo) || !Number.isFinite(hi)) {
+    return null;
+  }
+  const span = hi - lo;
+  const empty = !(span > EMPTY_RANGE);
+  const spansLevels = empty
+    ? levels.max === 0
+    : levels.min === 0 && levels.max === LEVEL_MAX;
+  if (!spansLevels) {
+    return null;
+  }
+  // One entry per level: a lookup per sample, not a multiply and a round.
+  const lut = new Uint16Array(LEVEL_MAX + 1);
+  const step = empty ? 0 : span / LEVEL_MAX;
+  for (let q = 0; q <= LEVEL_MAX; q++) {
+    lut[q] = Math.min(LEVEL_MAX, Math.max(0, Math.round(lo + q * step)));
+  }
+  const data = new Uint16Array(levels.data.length);
+  for (let i = 0; i < data.length; i++) {
+    data[i] = lut[levels.data[i]];
+  }
+  return {
+    width: levels.width,
+    height: levels.height,
+    bitDepth: 16,
+    data,
+    // The table never decreases, so the extremes map to the extremes.
+    min: lut[levels.min],
+    max: lut[levels.max],
+  };
 }
 
 /**
