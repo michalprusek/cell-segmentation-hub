@@ -372,7 +372,7 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
     so every other channel the names make a trace is left out; otherwise a folder
     with an IRM channel could not be segmented on another one at all.
     """
-    from mt_pipeline.layout import Answer
+    from mt_pipeline.layout import Answer, rule_roles
 
     claimed: dict[str, str] = {}
 
@@ -398,8 +398,12 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
         parts = [s.strip().lower() for s in solution_name.split(",") if s.strip()]
         answers.append(Answer("Q1", one("--solution-name", solution_name, parts).key, "solution", "user"))
     if irm_name is not None:
+        # The traces of rules 1-2: the layout's own role and reason are those after
+        # rule 3, and a second IRM only a refused well holds is reasoned
+        # only_refused_wells there, not two_trace (review of PR #718, B1).
+        traces = rule_roles(layout)
         answers += [Answer("Q1", c.key, "skip", "user") for c in layout.channels
-                    if c.key not in claimed and (c.role == "trace" or c.reason == "two_trace")]
+                    if c.key not in claimed and traces[c.key] == "trace"]
     return answers
 
 

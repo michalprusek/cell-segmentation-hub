@@ -610,6 +610,13 @@ def _rule_channels(headers: "Sequence[FileHeader]",
     return channels, keys
 
 
+def rule_roles(layout: "Layout") -> "dict[str, Role | None]":
+    """Each channel's role by rules 1-2 alone (name, light, configuration), before
+    rule 3 reopens two traces or none and before any answer. A trace by name stays
+    one here whatever Q1 reason the layout then gives it."""
+    return {c.key: c.role for c in _rule_channels(layout.files)[0]}
+
+
 def _file_kinds(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
                 ) -> "tuple[FileKind, ...]":
     kinds: "dict[str, list[FileHeader]]" = {}

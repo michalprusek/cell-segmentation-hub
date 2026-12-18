@@ -717,6 +717,37 @@ def test_a_channel_only_a_well_the_reader_refuses_has_leaves_the_others_measured
     assert [n["params"]["rule"] for n in _notices(printed) if n["code"] == "mainChannel"] == ["onlyMeasurable"]
 
 
+def _run_measured(tmp_path, monkeypatch, files, *args) -> "tuple[int, Path]":
+    """``evaluate.main()`` over these fakes with a model that finds one microtubule."""
+    import evaluate
+    fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [{"mt_id": 1}])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    return _run_main(tmp_path, monkeypatch, "--no-json", *args), tmp_path / "out"
+
+
+def test_irm_name_leaves_out_a_second_irm_only_a_refused_well_has(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718 (B1). IRM B, an IRM by name, is only in E05, which the
+    layout refuses (IRM A in two files); its Q1 reason is only_refused_wells, not
+    two_trace. ``--irm-name "IRM A"`` names THE channel to segment, so IRM B is
+    left out as every other channel the names make a trace is: the run measures
+    D04 and D05. Before the fix it stopped at exit 3 asking about IRM B."""
+    classic = ["IRM A", "TIRF 488", "488 InSol"]
+    files = [folder.add("WellD04_Seq0000.nd2", FakeND2(classic, base=1000)),
+             folder.add("WellD05_Seq0000.nd2", FakeND2(classic, base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM A", "IRM B", "TIRF 488"], base=1000)),
+             folder.add("WellE05_b.nd2", FakeND2(["IRM A"], base=1000))]
+    rc, out = _run_measured(tmp_path, monkeypatch, files, "--irm-name", "IRM A")
+    assert rc == 0, capsys.readouterr()
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    assert [(r["well_id"], r["stage"]) for r in _csv(out / "failures.csv")] == [("E05", "layout")]
+    s = json.loads((out / "run_settings.json").read_text())
+    assert {c["key"]: (c["role"], c["by"]) for c in s["plan"]["channels"]
+            if c["key"].startswith("IRM")} == {"IRM_A": ("trace", "user"), "IRM_B": ("skip", "user")}
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""
