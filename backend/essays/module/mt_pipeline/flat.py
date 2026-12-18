@@ -24,8 +24,9 @@ read at the frame's average illumination.
 The offset D is the median of the low percentile (0.1 %) of the 4 x 4 block
 means of the MEASURED channel's own raw frames, never the solution's (whose
 darkest pixels are offset plus signal); over single pixels the noise would put
-it ~12 counts low. A few counts of error in D move F by about a percent; see
-``flat_field.estimate_offset``.
+it ~12 counts low. A few counts of error in D move F by about a percent, and
+the gate bounds both sides of it: the movie's background above, the noise of
+its block means below (``flat_field.MovieSample``, ``DEFAULT_OFFSET_UNCERTAINTY``).
 
 One profile per measured channel and frame size. A channel without a solution
 partner, a solution too dim to describe an illumination, or a fit that does not
@@ -184,10 +185,9 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
     conflicts = {c.key: msg for c in measured
                  if (msg := partner_line_conflict(c, plan)) is not None}
     stacks: "dict[tuple[str, tuple[int, int]], flat_field.ReferenceStack]" = {}
-    floors: "dict[tuple[str, tuple[int, int]], list[float]]" = {}
-    # Block means of the same readout planes: the movie the offset's
-    # uncertainty is read from (flat_field.movie_background).
-    movies: "dict[tuple[str, tuple[int, int]], list]" = {}
+    # The readout planes the offset, the movie's background and the block
+    # noise come from (flat_field.MovieSample: reduced as read, not kept).
+    samples: "dict[tuple[str, tuple[int, int]], flat_field.MovieSample]" = {}
     seen: "set[tuple[str, tuple[int, int]]]" = set()
 
     for source in sources:
@@ -226,15 +226,11 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
             shape = (int(readout.shape[-2]), int(readout.shape[-1]))
             k = (c.key, shape)
             seen.add(k)
-            fl = floors.setdefault(k, [])
-            mv = movies.setdefault(k, [])
+            sample = samples.setdefault(k, flat_field.MovieSample(MAX_OFFSET_PLANES))
             for p in range(readout.shape[0]):
-                if len(fl) >= MAX_OFFSET_PLANES:
+                if sample.full:
                     break
-                v = flat_field.plane_floor(readout[p, 0])
-                if v is not None:
-                    fl.append(v)
-                    mv.append(flat_field.movie_block(readout[p, 0]))
+                sample.add(readout[p, 0])
             solution = planes.get(("solution", c.key))
             # A solution of another frame size is another acquisition; the run
             # refuses such a well anyway (nd2_io.iter_positions).
@@ -262,14 +258,14 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                              f"all {stack.skipped_constant} solution field(s) are constant")
             continue
         try:
-            offset = float(np.median(floors[k])) if floors.get(k) else None
-            if offset is None:
+            sample = samples.get(k)
+            if sample is None or len(sample) == 0:
                 raise flat_field.FlatFieldError(
                     "no_planes", "no non-constant frame of the measured channel to "
                                  "estimate the camera offset from")
-            profile = stack.build(offset=offset, offset_source="estimated",
+            profile = stack.build(offset=sample.offset(), offset_source="estimated",
                                   reference={"channel": partner, "source": "run solution fields"},
-                                  movie=flat_field.movie_median(movies.get(k, [])))
+                                  movie=sample.movie(), block_noise=sample.noise())
         except Exception as exc:  # noqa: BLE001 - a run is never lost to its flat field
             out[k] = RunFlat(key, c.name, partner, shape, None, _skip_reason(exc), str(exc))
             continue

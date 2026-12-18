@@ -669,8 +669,10 @@ offset of ~109), so it looks flat. The offset D is the median of the 0.1 %
 percentile of the 4×4 block means of the measured channel's own frames, never
 the solution's (over single pixels the noise put it 12 counts low). A
 solution field is used only when an offset error of δ moves F by at most 2 %
-at its dimmest point, `δ(1 − f_min) / (f_min (s − δ)) ≤ 0.02` (δ = 5 counts,
-or the movie's own background at the dimmest point if larger); dimmer and
+at its dimmest point, `δ(1 − f_min) / (f_min (s − δ)) ≤ 0.02` (δ the largest
+of 5 counts, the movie's own background at the dimmest point, which lifts the
+estimate, and 3.09 times the noise of its block means, which pulls it down;
+about 4 counts on the production camera); dimmer and
 saturated fields are left out first. A channel without a solution partner, or
 whose solution has no field left, is not smooth (fit residual over 32 px
 blocks > 1.5 %: a bubble or an edge in every field), lies below the camera

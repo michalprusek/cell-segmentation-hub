@@ -360,8 +360,13 @@ The fit is refused rather than trusted when the reference cannot carry it:
   ```
 
   with `f_min` the dimmest point of F (F has mean 1), `s` the field's signal
-  above D, and δ = 5 counts or the movie's own background at the dimmest point,
-  whichever is larger (a background lifts the darkest blocks above D). Dimmer
+  above D, and δ the largest of 5 counts, the movie's own background at the
+  dimmest point (a background lifts the darkest blocks above D) and 3.09 times
+  the noise of the movie's 4×4 block means (noise pulls their 0.1 % floor below
+  D, by up to that much). On the production camera the noise term is about 4
+  counts and never decides; on a camera with 16 counts of pixel noise it is
+  about 12, and a reference that would otherwise pass with F 2.5 % off is
+  refused. Dimmer
   fields are left out first; the reference is refused only when none is left.
   On five real sessions the movie's background made δ 6.5-6.9 counts, and with
   the measured fall-off (dimmest point 0.63 of the mean) a field needed 201-211

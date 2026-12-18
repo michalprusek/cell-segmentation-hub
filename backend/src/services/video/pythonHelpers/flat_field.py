@@ -97,11 +97,29 @@ DOWNSAMPLE = 4
 OFFSET_PERCENTILE = 0.1
 
 #: How well the offset is known at best, in camera counts (ADU): the floor of
-#: the uncertainty :meth:`ReferenceStack.build` works with. When the movie is
-#: passed in, the uncertainty grows to the movie's own background at the dimmest
-#: point of the field (see :func:`movie_background`), because that is how far
-#: the percentile estimate can sit above the true offset.
+#: the uncertainty :meth:`ReferenceStack.build` works with. It grows to the
+#: larger of two bounds, one per side the estimate can err to:
+#:
+#: * ABOVE the offset by up to the movie's own background at the dimmest point
+#:   of the field (:func:`movie_background`): the low percentile sits on it;
+#: * BELOW it by up to :data:`OFFSET_NOISE_SIGMAS` times the noise of a block
+#:   mean (:func:`block_noise`): the 0.1 % tail of a noisy plane reaches that
+#:   far under its mean.
+#:
+#: The larger, not the sum: the two pull the estimate in opposite directions.
+#: Production camera (2026-12-18): background 6.5-6.9 counts; the noise bound,
+#: derived from the gap between the pixel and the block-mean percentile (12
+#: counts, so ~5 counts of pixel noise, ~1.25 per block mean), is ~3.9, under
+#: both this floor and the background, so it changes nothing there. On a camera
+#: with 16 counts of pixel noise it is ~12 counts and decides (review of PR
+#: #717, finding 4: the estimate sat 12 counts LOW and F was 2.5 % off while
+#: the gate, then blind to that side, reported 0.95 %).
 DEFAULT_OFFSET_UNCERTAINTY = 5.0
+
+#: How far below a block mean's own level, in its noise sigmas, the 0.1 %
+#: percentile of a plane's block means can sit: the 0.1 % point of a normal
+#: distribution, 3.09 sigma under its mean.
+OFFSET_NOISE_SIGMAS = 3.09
 
 #: A reference is refused unless its median signal above the offset is at least
 #: this many times the offset uncertainty. A coarse first gate: what decides is
@@ -440,8 +458,9 @@ def plane_floor(plane: np.ndarray, percentile: float = OFFSET_PERCENTILE) -> Opt
     :data:`DOWNSAMPLE` blocks the fit works in), not single pixels: a pixel's
     noise puts the 0.1 % tail ~3 sigma below the offset (12 counts on the
     production camera, see :data:`OFFSET_PERCENTILE`), and a 4 x 4 mean cuts
-    that four-fold, so the estimate errs where :func:`offset_error` assumes it
-    does, high by the background. A block holding an exact zero is left out: a
+    that four-fold. What is left of it (:func:`block_noise`) still pulls the
+    estimate down, and the background pushes it up; :meth:`ReferenceStack.build`
+    bounds both (:data:`DEFAULT_OFFSET_UNCERTAINTY`). A block holding an exact zero is left out: a
     registered or de-drifted frame is zero-filled at its shifted border, and a
     2 px shift of a 1500 px frame already puts more than 0.1 % of its pixels
     there. A constant plane (the fill an acquisition writes for a timepoint it
@@ -451,13 +470,97 @@ def plane_floor(plane: np.ndarray, percentile: float = OFFSET_PERCENTILE) -> Opt
     a = np.asarray(plane)
     if a.ndim != 2 or min(a.shape) < DOWNSAMPLE:
         return None
-    b = movie_block(a)
-    if b is None:
+    return block_floor(movie_block(a), percentile)
+
+
+def block_floor(block: Optional[np.ndarray],
+                percentile: float = OFFSET_PERCENTILE) -> Optional[float]:
+    """:func:`plane_floor` of a plane already block-averaged (:func:`movie_block`)."""
+    if block is None:
         return None
-    vals = b[np.isfinite(b)]
+    vals = block[np.isfinite(block)]
     if vals.size == 0:
         return None
     return float(np.percentile(vals, percentile))
+
+
+def block_noise(block: Optional[np.ndarray]) -> Optional[float]:
+    """The noise of one plane's block means, in counts; None when it cannot say.
+
+    From the differences of horizontally and vertically adjacent blocks, as a
+    robust sigma (1.4826 x their median absolute deviation) divided by
+    sqrt(2): a smooth illumination barely changes from one 4 px block to the
+    next, and the few blocks a microtubule or a speck crosses are outvoted.
+    Measured on the blocks themselves, so noise correlated between
+    neighbouring pixels counts as it does in the percentile.
+    """
+    if block is None:
+        return None
+    b = np.asarray(block, dtype=np.float64)
+    if b.ndim != 2 or min(b.shape) < 2:
+        return None
+    d = np.concatenate([(b[:, 1:] - b[:, :-1]).ravel(), (b[1:, :] - b[:-1, :]).ravel()])
+    d = d[np.isfinite(d)]
+    if d.size < 16:
+        return None
+    mad = float(np.median(np.abs(d - np.median(d))))
+    return 1.4826 * mad / math.sqrt(2.0)
+
+
+class MovieSample:
+    """The corrected channel's own raw planes, reduced as they are read.
+
+    Each plane leaves its floor (:func:`plane_floor`), its block means
+    (:func:`movie_block`, 1/16 of the plane) and their noise
+    (:func:`block_noise`), and is not kept: 64 planes of 2048 x 2048 would be
+    ~1 GB held at once (review of PR #717, finding 6). At most ``limit``
+    planes count; :meth:`add` says False once full or for a plane that cannot
+    say anything (constant, or smaller than one block).
+    """
+
+    def __init__(self, limit: int = 64):
+        self.limit = int(limit)
+        self._floors: list[float] = []
+        self._blocks: list[np.ndarray] = []
+        self._noise: list[float] = []
+
+    def __len__(self) -> int:
+        return len(self._floors)
+
+    @property
+    def full(self) -> bool:
+        return len(self._floors) >= self.limit
+
+    def add(self, plane: np.ndarray) -> bool:
+        if self.full:
+            return False
+        a = np.asarray(plane)
+        if a.ndim != 2 or min(a.shape) < DOWNSAMPLE:
+            return False
+        b = movie_block(a)
+        floor = block_floor(b)
+        if b is None or floor is None:
+            return False
+        self._floors.append(floor)
+        self._blocks.append(b)
+        noise = block_noise(b)
+        if noise is not None:
+            self._noise.append(noise)
+        return True
+
+    def offset(self) -> float:
+        """The camera offset: the median of the planes' floors (as :func:`estimate_offset`)."""
+        if not self._floors:
+            raise FlatFieldError("no_planes", "no non-constant plane to estimate the camera offset from")
+        return float(np.median(self._floors))
+
+    def movie(self) -> Optional[np.ndarray]:
+        """:func:`movie_median` of the planes' block means, or None."""
+        return movie_median(self._blocks)
+
+    def noise(self) -> Optional[float]:
+        """The median of the planes' :func:`block_noise`, or None."""
+        return float(np.median(self._noise)) if self._noise else None
 
 
 def estimate_offset(planes: Iterable[np.ndarray],
@@ -487,9 +590,11 @@ def offset_error(delta: float, s_mean: float, f_min: float) -> float:
 
         e = delta * (1 - f_min) / (f_min * (s_mean - delta))
 
-    for an offset estimated too HIGH, the side a background pushes the
-    percentile estimate to (too low gives a slightly smaller error of the
-    other sign). Infinite when the signal does not clear ``delta`` at all.
+    for an offset estimated too HIGH. Too LOW by ``delta`` (noise pulls the
+    percentile there, see :func:`block_noise`) gives
+    ``delta * (1 - f_min) / (f_min * (s_mean + delta))``, a slightly smaller
+    error of the other sign, so this one bounds both. Infinite when the signal
+    does not clear ``delta`` at all.
     """
     delta, s_mean, f_min = float(delta), float(s_mean), float(f_min)
     if not (s_mean > delta and f_min > 0):
@@ -790,7 +895,8 @@ class ReferenceStack:
     def build(self, *, offset: float, offset_source: str = "estimated",
               offset_uncertainty: float = DEFAULT_OFFSET_UNCERTAINTY,
               reference: Optional[dict] = None,
-              movie: Optional[np.ndarray] = None) -> FlatFieldProfile:
+              movie: Optional[np.ndarray] = None,
+              block_noise: Optional[float] = None) -> FlatFieldProfile:
         """Fit the profile. See :func:`build_profile`."""
         if not self._fields or self.frame_shape is None:
             raise FlatFieldError("no_fields", "no usable reference field")
@@ -813,7 +919,13 @@ class ReferenceStack:
         levels = np.median(stack.reshape(len(stack), -1), axis=1)
         diag["levels"] = [round(float(v), 2) for v in levels]
         top = float(levels.max())
+        # How far below the offset the floor estimate can sit: noise pulls it
+        # down (see DEFAULT_OFFSET_UNCERTAINTY); the background bound comes
+        # with the movie, below.
         delta = float(offset_uncertainty)
+        if block_noise is not None and math.isfinite(block_noise):
+            diag["block_noise"] = float(block_noise)
+            delta = max(delta, OFFSET_NOISE_SIGMAS * float(block_noise))
         if not top >= MIN_SIGNAL_RATIO * delta:
             raise FlatFieldError(
                 "weak_reference",
@@ -919,7 +1031,8 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
                   offset_uncertainty: float = DEFAULT_OFFSET_UNCERTAINTY,
                   reference: Optional[dict] = None,
                   movie: Optional[np.ndarray] = None,
-                  ceiling: Optional[float] = None) -> FlatFieldProfile:
+                  ceiling: Optional[float] = None,
+                  block_noise: Optional[float] = None) -> FlatFieldProfile:
     """F from reference fields of a fluorescent solution.
 
     1. every field is block-averaged and the offset ``offset`` subtracted; a
@@ -931,7 +1044,9 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
        gets (F's minimum); with
        ``movie`` (:func:`movie_image` of the corrected channel), the offset
        uncertainty grows to the movie's own background there
-       (:func:`movie_background`);
+       (:func:`movie_background`), and with ``block_noise``
+       (:meth:`MovieSample.noise`) to :data:`OFFSET_NOISE_SIGMAS` times it, the
+       larger of the two;
     3. fields too dim for that uncertainty (:func:`offset_error` above
        :data:`MAX_OFFSET_ERROR`) are left out; none left is
        ``weak_reference``; the offset must lie below the reference's own
@@ -953,7 +1068,7 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
         stack.add(f, ceiling=ceiling)
     return stack.build(offset=offset, offset_source=offset_source,
                        offset_uncertainty=offset_uncertainty, reference=reference,
-                       movie=movie)
+                       movie=movie, block_noise=block_noise)
 
 
 # ---------------------------------------------------------------------------

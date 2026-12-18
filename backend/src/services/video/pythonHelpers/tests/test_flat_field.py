@@ -368,8 +368,10 @@ def test_offset_estimate_ignores_zero_fill_and_constant_planes():
 def test_offset_estimate_is_not_pulled_below_the_offset_by_pixel_noise():
     # Production, 2026-12-18 (five 488 sessions): the 0.1 % tail of single
     # pixels sat 11.6-12.2 counts below the same tail of 4 x 4 block means
-    # (96-97 against 107.9-108.6), and the solution fields' own regression put
-    # the offset at 108.7-110.0. A movie like theirs: a few counts of
+    # (96-97 against 107.9-108.6), and the solution fields' own per-pixel
+    # regression put the offset at 106.6-109.0 in the three sessions where it
+    # works (108.7-110.0 in the 2026-12-17 experiment, from another sample of
+    # the same sessions' fields). A movie like theirs: a few counts of
     # background that follows the illumination, and ~5 counts of noise per
     # pixel (what a 12-count gap between the two tails implies).
     rng = np.random.default_rng(5)
@@ -492,3 +494,93 @@ def test_per_pixel_division_is_not_mean_over_mean_F():
     ratio = float((img[m] - OFFSET).mean() / p.evaluate(xs, ys).mean())
     assert per_pixel == pytest.approx(float(sig[m].mean()), rel=0.03)
     assert abs(per_pixel - ratio) / per_pixel > 0.005
+
+
+# --- the offset's low side (review of PR #717, finding 4) -------------------
+#
+# On a noisier camera the 0.1 % floor of the block means sits BELOW the
+# offset, by up to ~3.1 sigma of a block mean, and nothing but the 5-count
+# floor bounded that side. The reviewer's case, reproduced here: F with a
+# minimum of ~0.63 (a surface the degree-4 fit represents exactly, so what is
+# left is the offset's error), four reference fields, eight movie planes
+# without background.
+
+NOISY_H = NOISY_W = 600
+NOISY_D = 100.0
+
+
+def _noisy_f() -> np.ndarray:
+    y, x = np.mgrid[0:NOISY_H, 0:NOISY_W].astype(np.float64)
+    r2 = ((x / (NOISY_W - 1) - 0.46) * 2) ** 2 + ((y / (NOISY_H - 1) - 0.48) * 2) ** 2
+    f = 1.0 - 0.2 * r2
+    return f / f.mean()
+
+
+def _noisy_build(sigma: float, level: float, *, noise_term: bool = True):
+    """(profile or FlatFieldError, its fields, the true-offset profile's F)."""
+    rng = np.random.default_rng(7)
+    f = _noisy_f()
+    sample = ff.MovieSample()
+    for _ in range(8):
+        sample.add(np.rint(NOISY_D + rng.normal(0, sigma, f.shape)))
+    fields = [np.rint(NOISY_D + level * f + rng.normal(0, sigma, f.shape)) for _ in range(4)]
+    truth = ff.build_profile(fields, offset=NOISY_D, offset_uncertainty=0.1).field(NOISY_H, NOISY_W)
+    try:
+        profile = ff.build_profile(fields, offset=sample.offset(), movie=sample.movie(),
+                                   block_noise=sample.noise() if noise_term else None)
+    except ff.FlatFieldError as exc:
+        return exc, sample, truth
+    return profile, sample, truth
+
+
+def test_block_noise_is_the_noise_of_a_block_mean():
+    rng = np.random.default_rng(3)
+    plane = 100.0 + 30.0 * _noisy_f() + rng.normal(0, 8.0, (NOISY_H, NOISY_W))
+    assert ff.block_noise(ff.movie_block(plane)) == pytest.approx(8.0 / 4, rel=0.05)
+    # Microtubules (bright lines over a few percent of the blocks) are outvoted.
+    for r in range(20, NOISY_H, 60):
+        plane[r:r + 3, 50:550] += 60.0
+    assert ff.block_noise(ff.movie_block(plane)) == pytest.approx(8.0 / 4, rel=0.15)
+    assert ff.block_noise(None) is None
+
+
+@pytest.mark.parametrize("sigma,level", [(16.0, 260.0), (25.0, 400.0)])
+def test_a_low_offset_estimate_on_a_noisy_camera_is_refused(sigma, level):
+    """Without the noise bound both were accepted, the gate saying 1.00 % and
+    0.64 % while F was off by 2.5 % (the offset estimate 12 and 19 counts low)."""
+    result, sample, truth = _noisy_build(sigma, level)
+    assert sample.offset() < NOISY_D - 10.0
+    assert isinstance(result, ff.FlatFieldError) and result.reason == "weak_reference"
+    old, _, _ = _noisy_build(sigma, level, noise_term=False)
+    assert isinstance(old, ff.FlatFieldProfile)
+    assert float(np.max(np.abs(old.field(NOISY_H, NOISY_W) / truth - 1))) > ff.MAX_OFFSET_ERROR
+
+
+@pytest.mark.parametrize("sigma,level", [(16.0, 400.0), (25.0, 600.0), (5.0, 260.0)])
+def test_what_the_gate_accepts_on_a_noisy_camera_is_within_its_limit(sigma, level):
+    profile, sample, truth = _noisy_build(sigma, level)
+    assert isinstance(profile, ff.FlatFieldProfile), profile
+    real = float(np.max(np.abs(profile.field(NOISY_H, NOISY_W) / truth - 1)))
+    assert real <= ff.MAX_OFFSET_ERROR
+    # The gate's number now bounds the real error instead of a third of it.
+    assert profile.offset_error >= 0.9 * real
+    # The production camera (~5 counts per pixel): the floor of 5 counts still decides.
+    if sigma == 5.0:
+        assert profile.offset_uncertainty == ff.DEFAULT_OFFSET_UNCERTAINTY
+
+
+def test_movie_sample_keeps_block_means_not_planes():
+    """Review of PR #717, finding 6: 64 full planes of 2048 x 2048 were held
+    at once. The sample keeps what the offset needs and nothing else."""
+    rng = np.random.default_rng(4)
+    planes = [OFFSET + rng.normal(0, 5.0, (64, 96)) for _ in range(5)]
+    sample = ff.MovieSample(limit=4)
+    assert [sample.add(p) for p in planes] == [True, True, True, True, False]
+    assert sample.add(np.full((64, 96), 7.0)) is False
+    assert sample.offset() == pytest.approx(ff.estimate_offset(planes[:4]))
+    np.testing.assert_allclose(sample.movie(), ff.movie_image(planes[:4]))
+    assert all(b.shape == (16, 24) for b in sample._blocks)
+    with pytest.raises(ff.FlatFieldError) as e:
+        ff.MovieSample().offset()
+    assert e.value.reason == "no_planes"
+
