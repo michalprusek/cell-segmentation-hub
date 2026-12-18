@@ -35,6 +35,13 @@ describe('KymographStatusBar', () => {
     expect(status()).toContain('Points:5');
   });
 
+  // A detected trajectory stores a point on every row and shows its anchors:
+  // the editor counts those, the handles the user sees.
+  it('counts the points it is given, the handles on the kymograph', () => {
+    render(<KymographStatusBar {...props({ points: 4 })} />);
+    expect(status()).toContain('Points:4');
+  });
+
   it('counts nothing until the trajectories are loaded', () => {
     render(<KymographStatusBar {...props({ trajectories: null })} />);
     expect(status()).not.toContain('Trajectories:');

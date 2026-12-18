@@ -511,6 +511,36 @@ describe('TrajectoryOverlay', () => {
     expect(p.onSelect).not.toHaveBeenCalled();
   });
 
+  it('a zoom from the keyboard moves the end of the line with the kymograph under the pointer', () => {
+    const { p, rerender } = setup({ tool: 'split', selectedId: 'm_1' });
+    const cutting = { tool: 'split' as const, selectedId: 'm_1' };
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4 });
+    rerender({ ...cutting, cutFrom: { row: 4.4, column: 10 } });
+    fireEvent.mouseMove(background(), { clientX: 30, clientY: 5.2 });
+
+    // + zooms in twice as far around the origin; the pointer has not moved.
+    const zoomed = (x: number, y: number) => ({ column: x / 2, row: y / 2 });
+    rerender({
+      ...cutting,
+      cutFrom: { row: 4.4, column: 10 },
+      toKymo: zoomed,
+    });
+    const cut = screen.getByTestId('cut-line');
+    expect([cut.getAttribute('x2'), cut.getAttribute('y2')]).toEqual([
+      '15',
+      '2.6',
+    ]);
+
+    // The click there cuts along the line shown.
+    fireEvent.click(background(), { clientX: 30, clientY: 5.2 });
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'cut',
+      id: 'm_1',
+      from: { row: 4.4, column: 10 },
+      to: { row: 2.6, column: 15 },
+    });
+  });
+
   it('the second click of a double click does not end the line where it starts', () => {
     const { p } = setup({
       tool: 'split',
@@ -519,6 +549,27 @@ describe('TrajectoryOverlay', () => {
     });
     fireEvent.click(background(), { clientX: 10, clientY: 4.4, detail: 2 });
     expect(p.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('a quick second click away from the first is a point of the line', () => {
+    const { p, rerender } = setup({ tool: 'split', selectedId: 'm_1' });
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4, detail: 1 });
+    rerender({
+      tool: 'split',
+      selectedId: 'm_1',
+      cutFrom: { row: 4.4, column: 10 },
+    });
+    // On the spot of the first: a double click, nothing.
+    fireEvent.click(background(), { clientX: 11, clientY: 4.4, detail: 2 });
+    expect(p.onCommand).not.toHaveBeenCalled();
+    // Away from it, as quick: the line ends there.
+    fireEvent.click(background(), { clientX: 30, clientY: 5.2, detail: 3 });
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'cut',
+      id: 'm_1',
+      from: { row: 4.4, column: 10 },
+      to: { row: 5.2, column: 30 },
+    });
   });
 
   it('a cut line ends on the kymograph', () => {

@@ -3720,13 +3720,11 @@ export default {
       empty: 'Keine Trajektorien auf diesem Kymograph.',
     },
     trackList: {
-      title: 'Mikrotubuli',
       empty:
         'Dieses Video hat keine verfolgten Mikrotubuli. Mit „Kymograph anzeigen“ auf einer Polylinie im Video-Editor sehen Sie eine nicht verfolgte.',
       edited: 'Bearbeitet',
       needsReview: 'Zu prüfen',
       frames: 'Frames {{first}}–{{last}}',
-      previewPending: 'Vorschau noch nicht erstellt',
       untracked: 'Nicht verfolgte Polylinie · Frame {{frame}}',
       untrackedNoFrame: 'Nicht verfolgte Polylinie',
       orphansTitle: 'Verwaiste Bearbeitungen',

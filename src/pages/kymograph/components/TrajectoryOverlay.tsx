@@ -159,8 +159,17 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       column: clamp(p.column, -0.5, nColumns - 0.5),
     };
   };
-  // Where the cut line being drawn ends: under the pointer.
-  const [cutTo, setCutTo] = useState<KymoCutPoint | null>(null);
+  // Where the cut line being drawn ends: under the pointer. Kept where the
+  // pointer is on the screen and mapped at every render, as the click that
+  // ends the line will be: a zoom from the keyboard (+, −, 0) moves the
+  // kymograph under a pointer that stays put.
+  const [cutPointer, setCutPointer] = useState<{
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const cutTo = cutPointer && exactPointer(cutPointer);
+  // Where the last click of the Split tool was, on the screen.
+  const lastCutClick = useRef<{ x: number; y: number } | null>(null);
 
   // The window listeners of a drag outlive the render that started it.
   const latest = useRef({
@@ -301,8 +310,19 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
    * it. Until a trajectory is selected, a click on empty space does nothing.
    */
   const cutClick = (tr: KymoTrajectory | null, e: ReactMouseEvent) => {
-    // The second click of a double click would end the line where it starts.
-    if (e.detail > 1) return;
+    const last = lastCutClick.current;
+    lastCutClick.current = { x: e.clientX, y: e.clientY };
+    // The second click of a double click, on the spot of the first, would end
+    // the line where it starts (or start one where the first selected). A
+    // quick click elsewhere is a point like any other: at a high zoom a short
+    // line takes two quick clicks.
+    if (
+      e.detail > 1 &&
+      (!last ||
+        Math.hypot(e.clientX - last.x, e.clientY - last.y) <= CLICK_SLOP_PX)
+    ) {
+      return;
+    }
     if (!selected) {
       if (tr) props.onSelect(tr.id);
       return;
@@ -310,7 +330,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     const at = exactPointer(e);
     if (cutFrom === null) {
       props.onCutFrom?.(at);
-      setCutTo(at);
+      setCutPointer({ clientX: e.clientX, clientY: e.clientY });
     } else {
       props.onCommand({ type: 'cut', id: selected.id, from: cutFrom, to: at });
     }
@@ -407,7 +427,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     <g
       onMouseMove={e => {
         props.onRowFocus(pointer(e).row);
-        if (cutLine) setCutTo(exactPointer(e));
+        if (cutLine) setCutPointer({ clientX: e.clientX, clientY: e.clientY });
       }}
     >
       <g

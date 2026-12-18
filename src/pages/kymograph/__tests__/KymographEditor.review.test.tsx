@@ -791,6 +791,49 @@ describe('KymographEditor: orphaned edits', () => {
     await waitFor(() => expect(lists()).toBe(again + 1));
   });
 
+  // The sidebar steps aside below sm (a phone); orphaned edits, attached and
+  // deleted only in their section, go under the kymograph there. One section,
+  // never two: its confirm and buttons exist once.
+  it('are in the sidebar from sm up, and under the kymograph on a phone', async () => {
+    // The test setup's matchMedia is a mock of its own: replaced here and put
+    // back, never spied on (restoring a spy of it empties it for every test
+    // after this one).
+    const setupMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(min-width: 640px)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      listWith({ orphans: [ORPHAN] });
+      serveAutoForA();
+      const view = renderPage();
+      await loaded(A2.id);
+      const section = screen.getByRole('region', { name: 'Orphaned edits' });
+      expect(screen.getByTestId('kymograph-sidebar')).toContainElement(section);
+      view.unmount();
+    } finally {
+      window.matchMedia = setupMatchMedia;
+    }
+
+    // The test setup's matchMedia matches nothing: a phone.
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    renderPage();
+    await loaded(A2.id);
+    const regions = screen.getAllByRole('region', { name: 'Orphaned edits' });
+    expect(regions).toHaveLength(1);
+    expect(screen.getByTestId('kymograph-sidebar')).not.toContainElement(
+      regions[0]
+    );
+    expect(screen.getByRole('main')).toContainElement(regions[0]);
+  });
+
   it('a trajectory being drawn counts as unsaved work', async () => {
     listWith({ orphans: [ORPHAN] });
     serveAutoForA();
@@ -1188,42 +1231,8 @@ describe('KymographEditor: set changes that overlap', () => {
   });
 });
 
-/** An IntersectionObserver under which everything it watches is in view, as
- *  for a short list: the list's thumbnails load once their row is near. */
-class AllInView {
-  private on = true;
-  constructor(
-    private readonly callback: (
-      entries: Array<{ target: Element; isIntersecting: boolean }>
-    ) => void
-  ) {}
-  observe(target: Element) {
-    // A browser reports after the next layout, never inside observe().
-    queueMicrotask(() => {
-      if (this.on) this.callback([{ target, isIntersecting: true }]);
-    });
-  }
-  disconnect() {
-    this.on = false;
-  }
-  unobserve() {}
-  takeRecords() {
-    return [];
-  }
-}
-
 describe('KymographEditor: previews', () => {
-  let originalObserver: typeof globalThis.IntersectionObserver;
-  beforeEach(() => {
-    originalObserver = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver =
-      AllInView as unknown as typeof globalThis.IntersectionObserver;
-  });
-  afterEach(() => {
-    globalThis.IntersectionObserver = originalObserver;
-  });
-
-  it('asks once for the previews the channel is missing, and shows them as they arrive', async () => {
+  it('asks once for the previews the channel is missing, and takes each into the list as it arrives', async () => {
     const list = tracksResponse();
     list.tracks[1] = {
       ...list.tracks[1],

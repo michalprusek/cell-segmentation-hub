@@ -3706,13 +3706,11 @@ export default {
       empty: 'Aucune trajectoire sur ce kymographe.',
     },
     trackList: {
-      title: 'Microtubules',
       empty:
         'Cette vidéo n’a aucun microtubule suivi. Utilisez « Afficher le kymographe » sur une polyligne dans l’éditeur vidéo pour en voir une non suivie.',
       edited: 'Modifié',
       needsReview: 'À vérifier',
       frames: 'Images {{first}}–{{last}}',
-      previewPending: 'Aperçu pas encore généré',
       untracked: 'Polyligne non suivie · image {{frame}}',
       untrackedNoFrame: 'Polyligne non suivie',
       orphansTitle: 'Modifications orphelines',

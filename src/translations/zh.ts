@@ -3448,13 +3448,11 @@ export default {
       empty: '此时空图上没有轨迹。',
     },
     trackList: {
-      title: '微管',
       empty:
         '此视频没有已跟踪的微管。在视频编辑器中对折线使用“显示时空图”，可查看未跟踪的折线。',
       edited: '已编辑',
       needsReview: '需要复核',
       frames: '帧 {{first}}–{{last}}',
-      previewPending: '预览尚未生成',
       untracked: '未跟踪的折线 · 第 {{frame}} 帧',
       untrackedNoFrame: '未跟踪的折线',
       orphansTitle: '孤立的编辑',

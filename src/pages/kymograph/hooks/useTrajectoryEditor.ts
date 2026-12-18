@@ -317,12 +317,16 @@ export function trajectoryEditorReducer(
         return told(cut ? { ...s, cutFrom: null } : s, result.refusal);
       }
       const next = pushed(s, result.trajectories, present.detection);
+      const selectedId = result.selectId ?? next.selectedId;
       const edited: TrajectoryEditorState = cut
         ? { ...next, tool: 'select', selectedId: null, cutFrom: null }
         : {
             ...next,
-            selectedId: result.selectId ?? next.selectedId,
+            selectedId,
             mergeFrom: a.cmd.type === 'merge' ? null : next.mergeFrom,
+            // A line drawn for one trajectory never cuts another, as in
+            // `select`: an edit that selects another one drops it.
+            cutFrom: selectedId === s.selectedId ? next.cutFrom : null,
           };
       return result.warning ? told(edited, result.warning) : edited;
     }

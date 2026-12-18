@@ -108,6 +108,7 @@ import {
   KYMO_SETTINGS_DEBOUNCE_MS,
   useNumericField,
 } from './hooks/useNumericField';
+import { useMinWidth } from './hooks/useMinWidth';
 import { useSetMutations, type SaveNow } from './hooks/useSetMutations';
 import {
   KYMO_TOOLS,
@@ -117,6 +118,7 @@ import {
 import { useUnsavedGuard, type GuardTarget } from './hooks/useUnsavedGuard';
 import { base64ToBlob, trajectoriesToCsv } from './lib/kymographDownloads';
 import { KYMO_TOOL_BORDER } from './lib/toolColours';
+import { editableAnchors } from './lib/trajectoryOps';
 
 /** Visits of the page. A visit's renders are cached under its own number: the
  *  geometry can change in the video editor between two visits. */
@@ -272,6 +274,8 @@ export default function KymographEditor() {
     row: number;
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  // The Select card's 5 s, once per visit of the page, not once per load.
+  const [selectCardShown, setSelectCardShown] = useState(true);
   // The sidebar's Revert / Re-detect confirm (in the header until 2026-12-17),
   // and the list's orphan delete one.
   const [headerConfirmOpen, setHeaderConfirmOpen] = useState(false);
@@ -947,7 +951,15 @@ export default function KymographEditor() {
   const index =
     trackId === null ? -1 : list.findIndex(tr => tr.trackId === trackId);
   const prev = index > 0 ? list[index - 1] : null;
-  const next = index >= 0 && index < list.length - 1 ? list[index + 1] : null;
+  // From a view outside the list (an untracked polyline) Next opens the first
+  // microtubule: since the list at the left is gone (2026-12-18), previous /
+  // next are the editor's only way to the others.
+  const next =
+    index < 0
+      ? (list[0] ?? null)
+      : index < list.length - 1
+        ? list[index + 1]
+        : null;
 
   const geometry = isLoaded ? editor.state.geometry : null;
   const imageIdByFrame = useMemo(
@@ -1150,6 +1162,18 @@ export default function KymographEditor() {
     ? trajectories.findIndex(tr => tr.id === editor.state.selectedId)
     : -1;
   const selectedNumber = selectedAt >= 0 ? selectedAt + 1 : null;
+  // The points the user sees, a handle each: a detected trajectory stores
+  // one per row and shows its anchors.
+  const handleCount = useMemo(
+    () =>
+      geometry
+        ? trajectories.reduce(
+            (sum, tr) => sum + editableAnchors(tr, geometry).length,
+            0
+          )
+        : null,
+    [trajectories, geometry]
+  );
   const { fetchMatrixCsv } = render;
 
   const downloadPng = pngBase64
@@ -1243,6 +1267,9 @@ export default function KymographEditor() {
   // had its own key and 448 px for the metrics table until 2026-12-18; the
   // table scrolls sideways in the narrower panel.
   const sidebar = useSidebarWidth();
+  // Below sm (a phone) the sidebar steps aside, but Orphaned edits cannot:
+  // they are attached or deleted only there. They go under the kymograph.
+  const sidebarShown = useMinWidth(640);
   const imageStyle = {
     filter: displayFilter(display.brightness, display.contrast),
     imageRendering: imageRenderingFor(display.smoothImage),
@@ -1333,6 +1360,8 @@ export default function KymographEditor() {
               drawing={editor.state.draft.length > 0}
               merging={editor.state.mergeFrom !== null}
               cutting={editor.state.cutFrom !== null}
+              selectCardShown={selectCardShown}
+              onSelectCardShownChange={setSelectCardShown}
             />
           )
         }
@@ -1369,6 +1398,22 @@ export default function KymographEditor() {
       </KymographViewer>
     );
   }
+
+  const orphansSection = (
+    <KymographOrphansSection
+      orphans={orphans}
+      frames={videoFrames}
+      channels={channels}
+      active={
+        isTransient ? null : (list.find(tr => tr.trackId === trackId) ?? null)
+      }
+      attachDisabled={hasUnsavedWork}
+      busy={mutations.busy}
+      onConfirmOpenChange={setListConfirmOpen}
+      onAttachOrphan={onAttachOrphan}
+      onDeleteOrphan={onDeleteOrphan}
+    />
+  );
 
   return (
     // The page never scrolls, at any window size (as in the segmentation
@@ -1496,11 +1541,18 @@ export default function KymographEditor() {
           >
             {centre}
           </div>
+          {!sidebarShown && (
+            // Empty (no orphans) it takes no room: the section renders nothing.
+            <div className="max-h-[40%] shrink-0 overflow-y-auto border-t border-gray-200 p-2 empty:hidden dark:border-gray-700">
+              {orphansSection}
+            </div>
+          )}
         </main>
-        {/* Below sm (a phone) the sidebar steps aside; up to lg it keeps
-            fixed widths, and from lg on it is the user's (the resize handle),
-            shared with the video editor. A video without microtubules still
-            shows it when it has orphaned edits, which are listed here. */}
+        {/* Below sm (a phone) the sidebar steps aside (its orphaned edits
+            go under the kymograph); up to lg it keeps fixed widths, and from
+            lg on it is the user's (the resize handle), shared with the video
+            editor. A video without microtubules still shows it when it has
+            orphaned edits, which are listed here. */}
         {!tracks.isPending && (!noTracks || orphans.length > 0) && (
           <>
             <div
@@ -1525,21 +1577,7 @@ export default function KymographEditor() {
               className="hidden shrink-0 flex-col overflow-y-auto sm:flex sm:w-56 md:w-72 lg:w-[var(--sidebar-w)]"
               style={{ ['--sidebar-w' as string]: `${sidebar.width}px` }}
             >
-              <KymographOrphansSection
-                orphans={orphans}
-                frames={videoFrames}
-                channels={channels}
-                active={
-                  isTransient
-                    ? null
-                    : (list.find(tr => tr.trackId === trackId) ?? null)
-                }
-                attachDisabled={hasUnsavedWork}
-                busy={mutations.busy}
-                onConfirmOpenChange={setListConfirmOpen}
-                onAttachOrphan={onAttachOrphan}
-                onDeleteOrphan={onDeleteOrphan}
-              />
+              {sidebarShown && orphansSection}
               {!noTracks && (
                 <>
                   <KymographDisplaySection
@@ -1598,6 +1636,7 @@ export default function KymographEditor() {
           />
         }
         trajectories={isLoaded && shown ? trajectories : null}
+        points={handleCount}
         trajectoriesHidden={!trajectoriesVisible}
         selectedNumber={selectedNumber}
       />

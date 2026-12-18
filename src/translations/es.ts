@@ -3689,13 +3689,11 @@ export default {
       empty: 'No hay trayectorias en este kimógrafo.',
     },
     trackList: {
-      title: 'Microtúbulos',
       empty:
         'Este vídeo no tiene microtúbulos seguidos. Use «Mostrar kimógrafo» sobre una polilínea en el editor de vídeo para ver una sin seguimiento.',
       edited: 'Editado',
       needsReview: 'Requiere revisión',
       frames: 'Fotogramas {{first}}–{{last}}',
-      previewPending: 'Vista previa aún no generada',
       untracked: 'Polilínea sin seguimiento · fotograma {{frame}}',
       untrackedNoFrame: 'Polilínea sin seguimiento',
       orphansTitle: 'Ediciones huérfanas',

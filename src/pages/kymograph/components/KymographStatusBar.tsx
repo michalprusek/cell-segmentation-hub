@@ -8,6 +8,9 @@ export interface KymographStatusBarProps {
   shortcutsHelp: ReactNode;
   /** The trajectories on the kymograph; null until they are loaded. */
   trajectories: readonly { points: readonly unknown[] }[] | null;
+  /** Their points as the user sees them (the handles); without it, the
+   *  points they store. */
+  points?: number | null;
   /** The trajectories are hidden from the kymograph (the eye on the rail). */
   trajectoriesHidden: boolean;
   /** The selected trajectory's number in the table (from 1); null when none
@@ -29,12 +32,16 @@ const LABEL = 'text-gray-600 dark:text-gray-400';
 export function KymographStatusBar({
   shortcutsHelp,
   trajectories,
+  points: shownPoints,
   trajectoriesHidden,
   selectedNumber,
 }: KymographStatusBarProps) {
   const { t } = useLanguage();
   const points =
-    trajectories?.reduce((sum, tr) => sum + tr.points.length, 0) ?? null;
+    trajectories === null
+      ? null
+      : (shownPoints ??
+        trajectories.reduce((sum, tr) => sum + tr.points.length, 0));
 
   return (
     <footer className="flex shrink-0 items-stretch border-t border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800">

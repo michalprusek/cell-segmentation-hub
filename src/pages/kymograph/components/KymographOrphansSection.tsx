@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -70,6 +70,14 @@ export function KymographOrphansSection({
     setConfirming(set);
     onConfirmOpenChange?.(set !== null);
   };
+  // Unmounted with its confirm open (the sidebar goes with its last orphan,
+  // or the window crosses 640 px and the section moves), the page must not
+  // keep its shortcuts off for a confirm that is gone.
+  const confirmOpen = confirming !== null;
+  useEffect(() => {
+    if (!confirmOpen) return;
+    return () => onConfirmOpenChange?.(false);
+  }, [confirmOpen, onConfirmOpenChange]);
   const channelLabel = (name: string): string =>
     channels.find(c => c.name === name)?.displayName || name;
 

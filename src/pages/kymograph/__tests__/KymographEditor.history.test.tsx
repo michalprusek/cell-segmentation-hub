@@ -259,6 +259,13 @@ describe('KymographEditor and the browser Back button', () => {
     expect(probe().textContent).toBe('/project/p1?view=kymographs');
   });
 
+  it('Home asks about unsaved changes, as Back to project does', async () => {
+    await openAndEdit();
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    expect(await screen.findByText(UNSAVED_TITLE)).toBeInTheDocument();
+    expect(probe().textContent).toBe(URL_A);
+  });
+
   it('Save in the Back prompt saves, then leaves', async () => {
     await openAndEdit();
 

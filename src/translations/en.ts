@@ -3693,13 +3693,11 @@ export default {
       empty: 'No trajectories on this kymograph.',
     },
     trackList: {
-      title: 'Microtubules',
       empty:
         'This video has no tracked microtubules. Use "Show kymograph" on a polyline in the video editor to view an untracked one.',
       edited: 'Edited',
       needsReview: 'Needs review',
       frames: 'Frames {{first}}–{{last}}',
-      previewPending: 'Preview not rendered yet',
       untracked: 'Untracked polyline · frame {{frame}}',
       untrackedNoFrame: 'Untracked polyline',
       orphansTitle: 'Orphaned edits',

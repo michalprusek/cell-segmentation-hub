@@ -981,11 +981,24 @@ describe('cutting', () => {
     expect(redetected.cutFrom).toBeNull();
   });
 
-  it('an edit of another trajectory keeps the line', () => {
-    const other = apply({ type: 'deleteVertex', id: 'm_B', vertexIndex: 0 });
-    // B has two points: deleting one is refused, which changes nothing here.
-    expect(run(armed(), other).cutFrom).toEqual(FROM);
+  it('an edit of the selected trajectory keeps the line', () => {
     expect(run(armed(), MOVE).cutFrom).toEqual(FROM);
+    // A refused edit of another trajectory changes nothing either.
+    const refused = apply({ type: 'deleteVertex', id: 'm_B', vertexIndex: 0 });
+    expect(run(armed(), refused).cutFrom).toEqual(FROM);
+  });
+
+  it('an edit that selects another trajectory drops the line, which was drawn for the first', () => {
+    const onB = apply({
+      type: 'moveVertex',
+      id: 'm_B',
+      vertexIndex: 0,
+      row: 21,
+      column: 41,
+    });
+    const s = run(armed(), onB);
+    expect(s.selectedId).toBe('m_B');
+    expect(s.cutFrom).toBeNull();
   });
 });
 

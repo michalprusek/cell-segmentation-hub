@@ -3637,13 +3637,11 @@ export default {
       empty: 'Na tomto kymografu nejsou žádné trajektorie.',
     },
     trackList: {
-      title: 'Mikrotubuly',
       empty:
         'Toto video nemá žádné sledované mikrotubuly. Nesledovaný zobrazíte příkazem „Zobrazit kymograf“ na polylajnu ve video editoru.',
       edited: 'Upraveno',
       needsReview: 'Ke kontrole',
       frames: 'Snímky {{first}}–{{last}}',
-      previewPending: 'Náhled ještě není vykreslen',
       untracked: 'Nesledovaný polylajn · snímek {{frame}}',
       untrackedNoFrame: 'Nesledovaný polylajn',
       orphansTitle: 'Osiřelé úpravy',

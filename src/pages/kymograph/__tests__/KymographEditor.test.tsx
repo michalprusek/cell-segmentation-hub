@@ -1931,6 +1931,31 @@ describe('KymographEditor: the layout of the video editor', () => {
     expect(frame()).toContain('border-gray-200');
   });
 
+  // The card is mounted again after every load; the video editor's stays
+  // across frames, and a Select card the user closed stays closed there.
+  it('a closed Select card does not come back over the next microtubule', async () => {
+    renderPage();
+    await loaded();
+    fireEvent.click(
+      within(screen.getByTestId('kymograph-mode-instructions')).getByRole(
+        'button',
+        { name: 'Close' }
+      )
+    );
+    expect(screen.queryByTestId('kymograph-mode-instructions')).toBeNull();
+    await user.keyboard('{PageDown}');
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+    expect(screen.queryByTestId('kymograph-mode-instructions')).toBeNull();
+    // Another tool and back to Select shows it again, as in the video editor.
+    await user.keyboard('s');
+    await user.keyboard('v');
+    expect(screen.getByTestId('kymograph-mode-instructions')).toHaveAttribute(
+      'data-tool',
+      'select'
+    );
+  });
+
   it('Split: a line that misses the trajectory is refused and forgotten', async () => {
     renderPage();
     await loaded();
@@ -2250,6 +2275,19 @@ describe('KymographEditor: an untracked polyline', () => {
     expect(saveKymographSet).not.toHaveBeenCalled();
     expect(probe()).toBe(TRANSIENT);
     expect(saveState()).toBe('Read only: untracked polyline');
+  });
+
+  // The list at the left that led from here to the microtubules is gone:
+  // Next (and PgDn) opens the first one, and there is nothing before it.
+  it('Next opens the first microtubule, as PgDn does', async () => {
+    renderPage(TRANSIENT);
+    await loaded(A2.id);
+    expect(
+      screen.getByRole('button', { name: 'Previous microtubule' })
+    ).toBeDisabled();
+    expect(nextTrackButton()).toBeEnabled();
+    await user.keyboard('{PageDown}');
+    await waitFor(() => expect(probe()).toBe(URL_A));
   });
 
   it('an untracked polyline opened from the video editor, with no channel, keeps its frame', async () => {

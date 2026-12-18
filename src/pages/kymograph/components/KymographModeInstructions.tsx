@@ -15,6 +15,10 @@ export interface KymographModeInstructionsProps {
   merging: boolean;
   /** A cut line has its first point. */
   cutting: boolean;
+  /** Whether the Select card is still to be shown, kept by the editor so
+   *  that it outlives the card; the card keeps it itself without it. */
+  selectCardShown?: boolean;
+  onSelectCardShownChange?: (shown: boolean) => void;
 }
 
 const M = 'kymographEditor.modeInstructions';
@@ -34,18 +38,26 @@ export function KymographModeInstructions({
   drawing,
   merging,
   cutting,
+  selectCardShown: keptShown,
+  onSelectCardShownChange,
 }: KymographModeInstructionsProps) {
   const { t } = useLanguage();
-  const [selectCardShown, setSelectCardShown] = useState(true);
+  // The editor keeps it (`selectCardShown`): the card is mounted again after
+  // every load, and a Select card the user saw or closed must not come back
+  // over the next microtubule, as the video editor's stays across frames.
+  const [ownShown, setOwnShown] = useState(true);
+  const selectCardShown = keptShown ?? ownShown;
+  const setSelectCardShown = onSelectCardShownChange ?? setOwnShown;
 
   useEffect(() => {
     if (tool !== 'select') {
       setSelectCardShown(true);
       return;
     }
+    if (!selectCardShown) return;
     const timer = setTimeout(() => setSelectCardShown(false), SELECT_CARD_MS);
     return () => clearTimeout(timer);
-  }, [tool]);
+  }, [tool, selectCardShown, setSelectCardShown]);
 
   if (tool === 'select' && !selectCardShown) return null;
 
