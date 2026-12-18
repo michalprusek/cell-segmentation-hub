@@ -42,14 +42,19 @@ taking its wells from ``plan.missing`` measured it too). Properties:
    is read with it, and gives none when no such recording is (round 3);
    otherwise Q3 asks, offering exactly the solution channels with which such a
    recording is read beside the other channels' partners, or no partner is
-   left to offer. Q3 never offers only other laser lines while the folder has
-   solution channels of the measured channel's own (round 3). The partners
-   are weighed together, as the reader takes them (round 3): when those the
-   rule chose leave no recording read together, Q3 asks about each of them; one
-   that no recording read with the others holds beside its channel is none, and
-   so is one the only main channel on offer leaves so. The main channels on
-   offer (Q2) are the measured channels a recording read with these partners
-   holds.
+   left to offer. The partners are weighed together, as the reader takes them
+   (round 3): when those the rule chose leave no recording read together, Q3
+   asks about each of them that leaves a recording read without partners
+   unread (the follow-up review, finding 3: one read in every well is kept);
+   one that no recording read with the others holds beside its channel is
+   none, and so is one the only main channel on offer leaves so. The main
+   channels on offer (Q2) are the measured channels a recording read with these
+   partners holds.
+   **Q3 never offers only other laser lines** while the folder has solution
+   channels of the measured channel's own (round 3, the owner's decision): an
+   outcome of every round, read off the options and the names alone, not off
+   the reference above (the follow-up review, finding 5: the reference was
+   written as the code's algorithm, and a hole both shared passed).
 6. **Nothing read, nothing narrowed** (round 3): when the roles leave no
    recording the reader takes, rule 4 and Q3 are those of the names alone and
    every measured channel is on offer as the main one; the run then names
@@ -283,12 +288,15 @@ def _by_rule4(facts: Facts, roles) -> tuple:
     channel of another laser line says nothing about ``m`` (round 3, the owner's
     decision); with none of the wavelength at all Q3 asks, as main did. Then the
     reader takes the partners together (round 3): when those the rule kept leave
-    no recording read at all, Q3 asks about each of them instead; else one that
-    no recording read with all of them holds beside its channel is none. Q3
-    offers the candidates still usable beside the others' partners, and with
-    none left there is no partner. The main channels on offer are the measured
-    channels some recording read with those partners holds; when only one is, a
-    partner it leaves beside its channel in no recording read is none.
+    no recording read at all, Q3 asks instead about each of them that, alone,
+    leaves a recording read without partners unread (the follow-up review,
+    finding 3); then one that no recording read with all those kept holds
+    beside its channel is none. Q3 offers the candidates still usable beside
+    the others' partners; with none left, or none of ``m``'s wavelength left
+    while the folder has some (finding 1), there is no partner. The main
+    channels on offer are the measured channels some recording read with those
+    partners holds; when only one is, a partner it leaves beside its channel in
+    no recording read is none.
     """
     solutions = sorted(n for n, r in roles.items() if r == "solution")
     measured = sorted(n for n, r in roles.items() if r == "measure")
@@ -300,23 +308,26 @@ def _by_rule4(facts: Facts, roles) -> tuple:
         return any(m in held and s in held for held in read({**beside, m: s}))
 
     alone = {m: [s for s in solutions if usable(m, s, {})] for m in measured}
+    same = {m: {s for s in solutions if _wavelength(s) is not None and _wavelength(s) == _wavelength(m)}
+            for m in measured}
     rule: "dict[str, str]" = {}
     asked: "set[str]" = set()
     for m in measured:
         partner, ask = _rule(m, solutions, measured)
-        same = {s for s in solutions if _wavelength(s) is not None and _wavelength(s) == _wavelength(m)}
-        if ask and not (same and not same & set(alone[m])):
+        if ask and not (same[m] and not same[m] & set(alone[m])):
             asked.add(m)
         elif partner in alone[m]:
             rule[m] = partner
     if rule and not read(rule):
-        asked |= set(rule)
-        rule = {}
+        bare = read({})
+        crossed = {m for m, p in rule.items() if len(read({m: p})) < len(bare)}
+        asked |= crossed
+        rule = {m: p for m, p in rule.items() if m not in crossed}
     rule = {m: p for m, p in rule.items() if any(m in held and p in held for held in read(rule))}
     want = {m: ("pair", rule.get(m)) for m in measured}
     for m in sorted(asked):
         candidates = [s for s in alone[m] if usable(m, s, {k: p for k, p in rule.items() if k != m})]
-        if candidates:
+        if candidates and not (same[m] and not same[m] & set(candidates)):
             want[m] = ("ask", candidates)
     mains = [m for m in measured if any(m in held for held in read(rule))]
     main = mains[0] if len(mains) == 1 else None
@@ -354,6 +365,18 @@ def _offered(facts: Facts, r, given) -> list:
                 if ("Q3", key[m]) in asked else ("pair", partners.get(m)))
 
     partners = {name[c["key"]]: name[c["solution"]] for c in r["channels"] if c["role"] == "measure" and c["solution"]}
+    # Property 5, the owner's decision of round 3, as an outcome of every round:
+    # a Q3 that offers solution channels offers one of its channel's own laser
+    # line when the folder has any, read off the names alone.
+    solution_names = {n for n, ro in roles.items() if ro == "solution"}
+    for (q, target), options in asked.items():
+        if q != "Q3":
+            continue
+        line = _wavelength(name[target])
+        own = {s for s in solution_names if line is not None and _wavelength(s) == line}
+        offered = {name[o] for o in options if o != "none"}
+        if own and offered and not own & offered:
+            bad.append(("other-line-only", _where(given), name[target], sorted(offered)))
     q2 = sorted(name[o] for o in asked.get(("Q2", None), []))
     measured = sorted(n for n, ro in roles.items() if ro == "measure")
     if first and measured and not facts.taken(roles, {}):
@@ -646,6 +669,27 @@ PICKED = [
     pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488", "640 InSol")) for w in ("D04", "D05")]
                  + [F("WellE05_a.nd2", ("IRM", "TIRF 488", "488 InSol")), F("WellE05_b.nd2", ("IRM",))],
                  id="its-line-only-in-a-refused-well"),
+    # The follow-up review of round 3, finding 1 (P1): TIRF 488's own solution channels
+    # are only in D04, which is not read beside 640 InSol, TIRF 640's partner by rule,
+    # and Q3 offered 640 InSol alone. Now TIRF 488 has no partner, unasked.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("488 InSol",)),
+                  F("WellD04_c.nd2", ("488 Solution",)), F("WellD04_d.nd2", ("640 InSol",), stage="shifted"),
+                  F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("640 InSol",))],
+                 id="its-line-only-where-a-rule-partner-does-not-fit"),
+    # Finding 3 (P3): the crossed partners of round 3 beside 561 InSol, which fits in
+    # both wells: only the crossed two are asked about.
+    pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488", "TIRF 561", "TIRF 640")) for w in ("D04", "D05")]
+                 + [F(f"Well{w}_{x}.nd2", (n,), stage="shifted" if (w, n) in {("D04", "640 InSol"),
+                                                                             ("D05", "488 InSol")} else "fields")
+                    for w in ("D04", "D05") for x, n in (("b", "488 InSol"), ("c", "561 InSol"), ("d", "640 InSol"))],
+                 id="rule-partners-crossed-beside-one-that-fits"),
+    # Finding 7 (P2): the crossed partners and a third well with no solution channel,
+    # which every partner leaves read: nobody is asked, and none is kept.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("488 InSol",)),
+                  F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
+                  F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("488 InSol",), stage="shifted"),
+                  F("WellD05_c.nd2", ("640 InSol",)), F("WellD06_a.nd2", THREE)],
+                 id="rule-partners-crossed-and-a-well-without-solutions"),
     # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
     # read under the roles, and the partners and the main channel are the names' alone.
     pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),
