@@ -3,7 +3,7 @@
  *
  * Pure function, no mocks. Each test builds observations the way the exporter
  * does — one per (frame, polyline), optionally repeated per channel — and reads
- * the four fields back by key.
+ * the fields back by key.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -12,7 +12,9 @@ import {
   computeMTGrowth,
   copiedFrameIndices,
   isRigidCopy,
+  MT_FRAME_TIME_COLUMNS,
   MT_GROWTH_COLUMNS,
+  MT_GROWTH_RATE_COLUMNS,
   type MTGrowthObservation,
 } from '../mtGrowthRate';
 
@@ -51,13 +53,24 @@ function obs(
 
 const MIN = 60_000;
 
+/** The growth part of a record left blank. The time stamp (`frameTimeS`,
+ *  `timeBasis`) is filled on every row of a video with a clock, so a row with
+ *  nothing to compare is matched on these fields only. */
+const NO_GROWTH = {
+  lengthChangePx: null,
+  framesSincePrevious: null,
+  growthRatePxPerFrame: null,
+  growthRateUmPerMin: null,
+  secondsSincePrevious: null,
+};
+
 describe('computeMTGrowth', () => {
   it('reports growth as a positive change, per frame and per minute', () => {
     const g = computeMTGrowth([obs(0, 30), obs(1, 33), obs(2, 39)], {
       frameIntervalMs: 2000,
       pixelToMicrometerScale: 0.1,
     });
-    expect(g.get('f0_t1')).toEqual(blankGrowth()); // first observation
+    expect(g.get('f0_t1')).toMatchObject(NO_GROWTH); // first observation
     expect(g.get('f1_t1')).toMatchObject({
       lengthChangePx: 3,
       framesSincePrevious: 1,
@@ -123,9 +136,9 @@ describe('computeMTGrowth', () => {
       ],
       { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
     );
-    expect(g.get('untracked')).toEqual(blankGrowth());
-    expect(g.get('also-untracked')).toEqual(blankGrowth());
-    expect(g.get('f1_t1')).toEqual(blankGrowth()); // first of its track
+    expect(g.get('untracked')).toMatchObject(NO_GROWTH);
+    expect(g.get('also-untracked')).toMatchObject(NO_GROWTH);
+    expect(g.get('f1_t1')).toMatchObject(NO_GROWTH); // first of its track
   });
 
   it('keeps two interleaved tracks apart', () => {
@@ -141,8 +154,8 @@ describe('computeMTGrowth', () => {
     expect(g.get('a2')!.lengthChangePx).toBe(3);
     expect(g.get('b1')!.lengthChangePx).toBe(-5);
     expect(g.get('b2')!.lengthChangePx).toBe(-5);
-    expect(g.get('a0')).toEqual(blankGrowth());
-    expect(g.get('b0')).toEqual(blankGrowth());
+    expect(g.get('a0')).toMatchObject(NO_GROWTH);
+    expect(g.get('b0')).toMatchObject(NO_GROWTH);
   });
 
   it('measures each polyline once, however many channel rows repeat it', () => {
@@ -160,7 +173,7 @@ describe('computeMTGrowth', () => {
       frameIntervalMs: 1000,
       pixelToMicrometerScale: 0.1,
     });
-    expect(g.get('f1_t1')).toEqual(blankGrowth());
+    expect(g.get('f1_t1')).toMatchObject(NO_GROWTH);
   });
 
   it('gives no rate when one frame holds two polylines of the same track', () => {
@@ -173,8 +186,8 @@ describe('computeMTGrowth', () => {
       ],
       { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
     );
-    expect(g.get('piece-1')).toEqual(blankGrowth());
-    expect(g.get('piece-2')).toEqual(blankGrowth());
+    expect(g.get('piece-1')).toMatchObject(NO_GROWTH);
+    expect(g.get('piece-2')).toMatchObject(NO_GROWTH);
     // Frame 2 falls back to the last unambiguous observation, frame 0.
     expect(g.get('f2_t1')).toMatchObject({
       lengthChangePx: 6,
@@ -193,8 +206,8 @@ describe('computeMTGrowth', () => {
           copiedFrames: new Set([1, 2]),
         }
       );
-      expect(g.get('f1_t1')).toEqual(blankGrowth());
-      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f1_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f2_t1')).toMatchObject(NO_GROWTH);
       // Against frame 0 over 3 frames, not against the copy over 1.
       expect(g.get('f3_t1')).toMatchObject({
         lengthChangePx: 9,
@@ -215,8 +228,8 @@ describe('computeMTGrowth', () => {
         ],
         { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
       );
-      expect(g.get('f1_t1')).toEqual(blankGrowth());
-      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f1_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f2_t1')).toMatchObject(NO_GROWTH);
       expect(g.get('f3_t1')).toMatchObject({
         lengthChangePx: 6,
         framesSincePrevious: 3,
@@ -231,7 +244,7 @@ describe('computeMTGrowth', () => {
         [obs(0, 30, { points: source }), obs(1, 30, { points: shifted })],
         { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
       );
-      expect(g.get('f1_t1')).toEqual(blankGrowth());
+      expect(g.get('f1_t1')).toMatchObject(NO_GROWTH);
     });
 
     // In-video propagate writes ONE source onto every later frame. A hand edit
@@ -260,24 +273,24 @@ describe('computeMTGrowth', () => {
 
     it('blanks the stale copies after a hand-edited frame of a propagated run', () => {
       const g = propagatedThenEdited();
-      expect(g.get('f1_t1')).toEqual(blankGrowth());
-      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f1_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f2_t1')).toMatchObject(NO_GROWTH);
       expect(g.get('f3_t1')).toMatchObject({
         lengthChangePx: 8,
         framesSincePrevious: 3,
       });
       // Not −8 over 1 against the edit: these still hold frame 0's copy.
-      expect(g.get('f4_t1')).toEqual(blankGrowth());
-      expect(g.get('f5_t1')).toEqual(blankGrowth());
-      expect(g.get('f6_t1')).toEqual(blankGrowth());
+      expect(g.get('f4_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f5_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f6_t1')).toMatchObject(NO_GROWTH);
     });
 
     it('measures a later edit against the last real observation, not a stale copy', () => {
       const g = propagatedThenEdited(
         obs(6, 41, { points: line(41, 12, 50, 1.3) })
       );
-      expect(g.get('f4_t1')).toEqual(blankGrowth());
-      expect(g.get('f5_t1')).toEqual(blankGrowth());
+      expect(g.get('f4_t1')).toMatchObject(NO_GROWTH);
+      expect(g.get('f5_t1')).toMatchObject(NO_GROWTH);
       // Against the edited frame 3, over 3 frames.
       expect(g.get('f6_t1')).toMatchObject({
         lengthChangePx: 3,
@@ -299,7 +312,7 @@ describe('computeMTGrowth', () => {
         ],
         { frameIntervalMs: 1000, pixelToMicrometerScale: 0.1 }
       );
-      expect(g.get('f2_t1')).toEqual(blankGrowth());
+      expect(g.get('f2_t1')).toMatchObject(NO_GROWTH);
       expect(g.get('f3_t1')).toMatchObject({
         lengthChangePx: 6,
         framesSincePrevious: 3,
@@ -325,6 +338,92 @@ describe('computeMTGrowth', () => {
       expect(g.get('f1_t1')).toMatchObject({
         lengthChangePx: 0,
         growthRatePxPerFrame: 0,
+      });
+    });
+  });
+
+  describe('on the recorded clock (the times the microscope stored)', () => {
+    // The shape of a real ND2 time-lapse (2026-12-18): a 4 s step, but 44.7 s
+    // before frame 3. On the nominal clock that step would be 4 s and the
+    // growth across it 11x too fast.
+    const TIMES_MS = [41, 4731, 8731, 53_427, 57_450, 61_464];
+    const ctx = {
+      frameTimesMs: TIMES_MS,
+      frameCount: TIMES_MS.length,
+      frameIntervalMs: 4023, // the median step, stored for the nominal fallback
+      pixelToMicrometerScale: 0.1,
+    };
+
+    it('divides by the real time across an acquisition pause', () => {
+      const g = computeMTGrowth([obs(2, 30), obs(3, 36), obs(4, 37)], ctx);
+      const f3 = g.get('f3_t1')!;
+      expect(f3.framesSincePrevious).toBe(1);
+      expect(f3.growthRatePxPerFrame).toBe(6);
+      expect(f3.secondsSincePrevious).toBeCloseTo(44.696, 9);
+      // 6 px * 0.1 µm/px = 0.6 µm over 44.696 s, not over 4.023 s.
+      expect(f3.growthRateUmPerMin).toBeCloseTo((0.6 * MIN) / 44_696, 9);
+      expect(f3.timeBasis).toBe('recorded');
+      // The next step is an ordinary 4.023 s.
+      expect(g.get('f4_t1')!.secondsSincePrevious).toBeCloseTo(4.023, 9);
+    });
+
+    it('spans a tracking gap with the recorded times of its two ends', () => {
+      const g = computeMTGrowth([obs(1, 30), obs(5, 40)], ctx);
+      const f5 = g.get('f5_t1')!;
+      expect(f5.framesSincePrevious).toBe(4);
+      expect(f5.secondsSincePrevious).toBeCloseTo((61_464 - 4731) / 1000, 9);
+      expect(f5.growthRateUmPerMin).toBeCloseTo((1 * MIN) / (61_464 - 4731), 9);
+    });
+
+    it('stamps every row with its time from the first frame, tracked or not', () => {
+      const g = computeMTGrowth(
+        [obs(0, 30), obs(3, 31, { key: 'untracked', trackId: null })],
+        ctx
+      );
+      expect(g.get('f0_t1')).toMatchObject({
+        ...NO_GROWTH,
+        frameTimeS: 0,
+        timeBasis: 'recorded',
+      });
+      expect(g.get('untracked')).toMatchObject({
+        ...NO_GROWTH,
+        frameTimeS: (53_427 - 41) / 1000,
+        timeBasis: 'recorded',
+      });
+    });
+
+    it('falls back to the nominal clock for the WHOLE video, never per frame', () => {
+      // One time short of the frame count: not a usable recording.
+      for (const frameTimesMs of [
+        TIMES_MS.slice(0, 5),
+        [41, 4731, 4731, 53_427, 57_450, 61_464], // not increasing
+        [41, 4731, Number.NaN, 53_427, 57_450, 61_464],
+        'not an array',
+        null,
+      ]) {
+        const g = computeMTGrowth([obs(2, 30), obs(3, 36)], {
+          ...ctx,
+          frameTimesMs,
+        });
+        const f3 = g.get('f3_t1')!;
+        expect(f3.timeBasis).toBe('nominal');
+        expect(f3.secondsSincePrevious).toBeCloseTo(4.023, 9);
+        expect(f3.frameTimeS).toBeCloseTo(3 * 4.023, 9);
+      }
+    });
+
+    it('leaves the time blank for a frame the recording does not cover', () => {
+      // Never the nominal interval for that one frame: its seconds and µm/min
+      // are blank, the frame-based change is still given.
+      const g = computeMTGrowth([obs(4, 30), obs(9, 36)], ctx);
+      expect(g.get('f9_t1')).toMatchObject({
+        lengthChangePx: 6,
+        framesSincePrevious: 5,
+        growthRatePxPerFrame: 6 / 5,
+        secondsSincePrevious: null,
+        growthRateUmPerMin: null,
+        frameTimeS: null,
+        timeBasis: 'recorded',
       });
     });
   });
@@ -411,7 +510,15 @@ describe('MT_GROWTH_COLUMNS', () => {
       'framesSincePrevious',
       'growthRatePxPerFrame',
       'growthRateUmPerMin',
+      // Appended after the first four, so their positions do not move.
+      'secondsSincePrevious',
+      'frameTimeS',
+      'timeBasis',
     ]);
     expect(Object.keys(blankGrowth())).toEqual([...MT_GROWTH_COLUMNS]);
+    // The long writer puts `flatFieldProfile` between the two groups.
+    expect([...MT_GROWTH_RATE_COLUMNS, ...MT_FRAME_TIME_COLUMNS]).toEqual([
+      ...MT_GROWTH_COLUMNS,
+    ]);
   });
 });

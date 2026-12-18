@@ -87,6 +87,9 @@ export interface KymographContainerContext {
     channels: unknown;
     pixelSizeUm: number | null;
     frameIntervalMs: number | null;
+    /** `Image.frameTimesMs` (recorded clock, see video/frameClock.ts). */
+    frameTimesMs: unknown;
+    frameCount: number | null;
     /** Part of the response-cache key — covers the rest of the container row,
      *  notably the `channels` JSON. */
     updatedAt: Date;
@@ -110,6 +113,8 @@ export async function loadKymographContainerRow(
       channels: true,
       pixelSizeUm: true,
       frameIntervalMs: true,
+      frameTimesMs: true,
+      frameCount: true,
       updatedAt: true,
     },
   });
@@ -122,6 +127,8 @@ export async function loadKymographContainerRow(
     channels: row.channels,
     pixelSizeUm: row.pixelSizeUm ?? null,
     frameIntervalMs: row.frameIntervalMs ?? null,
+    frameTimesMs: row.frameTimesMs ?? null,
+    frameCount: row.frameCount ?? null,
     updatedAt: row.updatedAt,
   };
 }

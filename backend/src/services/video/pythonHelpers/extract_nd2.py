@@ -44,10 +44,12 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 
 from frame_png import save_frame_png
+from frame_times import interval_from_times_ms, validated_frame_times_ms
 from channel_registration import (
     initial_reasons,
     register_plane,
@@ -390,7 +392,10 @@ class Nd2Frames:
     def __len__(self) -> int:
         return self._t_count
 
-    def __getitem__(self, t) -> np.ndarray:
+    def _ranges_and_seqs(self, t: int) -> tuple[list, list[int]]:
+        """Loop coordinates of timepoint ``t`` (this position) and the sequence
+        indices they map to — the one mapping both the pixels and the frame
+        times (:meth:`first_seq`) are read through."""
         t = int(t)
         if not 0 <= t < self._t_count:
             raise IndexError(f"timepoint {t} out of range 0..{self._t_count - 1}")
@@ -409,6 +414,15 @@ class Nd2Frames:
             ]
         else:
             seqs = [0]  # a single-frame file: nd2 reads it as sequence 0
+        return ranges, seqs
+
+    def first_seq(self, t: int) -> int:
+        """The first sequence index of timepoint ``t`` (Z = 0 of a Z-stack):
+        the acquisition whose timestamp is the frame's time."""
+        return self._ranges_and_seqs(t)[1][0]
+
+    def __getitem__(self, t) -> np.ndarray:
+        ranges, seqs = self._ranges_and_seqs(t)
 
         # Filled frame by frame so only one raw frame is alive besides the block.
         block = None
@@ -504,6 +518,33 @@ def _median_interval_ms(timestamps_s: list[float]) -> float | None:
     if pos.size == 0:
         return None
     return float(np.median(pos) * 1000.0)
+
+
+def frame_times_ms(f, seqs: Sequence[int]) -> list[float] | None:
+    """Recorded acquisition time of each frame, in ms from the start of the
+    acquisition, read per SEQUENCE index from the frame metadata
+    (``frame_metadata(seq).channels[0].time.relativeTimeMs``).
+
+    Not ``events()``: its ``Time [s]`` list carries entries that are not frames
+    (measured 2026-12-18 on two real dynamic-microtubule ND2 files: 123 events
+    for 121 frames and 78 for 76, the extra ones between frames 0 and 3), so
+    the n-th event is not the n-th frame. ``seqs`` holds one sequence index per
+    timepoint (:meth:`Nd2Frames.first_seq`), so a multi-position or Z-stack
+    file is read through the same mapping as its pixels.
+
+    None when any frame lacks the field or the times fail
+    :func:`validated_frame_times_ms`; the caller then keeps the nominal
+    interval only.
+    """
+    try:
+        times = [
+            float(f.frame_metadata(int(s)).channels[0].time.relativeTimeMs)
+            for s in seqs
+        ]
+    except Exception as exc:  # metadata layout differs between NIS versions
+        sys.stderr.write(f"ND2 per-frame time read failed: {exc}\n")
+        return None
+    return validated_frame_times_ms(times)
 
 
 def _read_position_meta(f, p_count: int) -> list[dict]:
@@ -899,17 +940,27 @@ def main() -> int:
                 write_registration_sidecar(dest, channel_names, offsets, reasons)
             channels_result = _channels_with_coverage(channels_out, blanks, "")
 
+            # Recorded time of every frame, when the file has one per frame;
+            # the nominal interval is then their median step. The events()
+            # list is only the fallback (it is not aligned with the frames, see
+            # `frame_times_ms`).
+            times_ms = frame_times_ms(f, [arr.first_seq(t) for t in range(T)])
             duration_ms = None
-            frame_interval_ms = _median_interval_ms(timestamps)
-            if len(timestamps) >= 2:
-                duration_ms = int((timestamps[-1] - timestamps[0]) * 1000)
-            elif frame_interval_ms is not None and T > 1:
-                duration_ms = int(round(frame_interval_ms * (T - 1)))
+            if times_ms is not None:
+                frame_interval_ms = interval_from_times_ms(times_ms)
+                duration_ms = int(round(times_ms[-1] - times_ms[0]))
+            else:
+                frame_interval_ms = _median_interval_ms(timestamps)
+                if len(timestamps) >= 2:
+                    duration_ms = int((timestamps[-1] - timestamps[0]) * 1000)
+                elif frame_interval_ms is not None and T > 1:
+                    duration_ms = int(round(frame_interval_ms * (T - 1)))
 
             print(json.dumps({
                 "frameCount": int(T),
                 "durationMs": duration_ms,
                 "frameIntervalMs": frame_interval_ms,
+                "frameTimesMs": times_ms,
                 "pixelSizeUm": pixel_size_um,
                 "width": int(W),
                 "height": int(H),
@@ -966,14 +1017,21 @@ def main() -> int:
             # archived original stays un-registered; sampling applies the offset.
             _save_position_tiff(norm, dest / subdir / "original.tif")
 
-            frame_interval_ms = _position_interval_ms(
-                timestamps, p, t_count, p_count, time_outer
-            )
-            duration_ms = (
-                int(round(frame_interval_ms * (T - 1)))
-                if frame_interval_ms is not None and T > 1
-                else None
-            )
+            times_ms = frame_times_ms(f, [norm.first_seq(t) for t in range(T)])
+            if times_ms is not None:
+                frame_interval_ms = interval_from_times_ms(times_ms)
+                duration_ms = int(round(times_ms[-1] - times_ms[0]))
+            else:
+                # Fallback; returns None whenever events() holds anything but
+                # exactly T*P frame events.
+                frame_interval_ms = _position_interval_ms(
+                    timestamps, p, t_count, p_count, time_outer
+                )
+                duration_ms = (
+                    int(round(frame_interval_ms * (T - 1)))
+                    if frame_interval_ms is not None and T > 1
+                    else None
+                )
 
             positions_out.append({
                 "index": p,
@@ -985,6 +1043,7 @@ def main() -> int:
                 "frameCount": int(T),
                 "durationMs": duration_ms,
                 "frameIntervalMs": frame_interval_ms,
+                "frameTimesMs": times_ms,
                 "pixelSizeUm": pixel_size_um,
                 "width": int(W),
                 "height": int(H),

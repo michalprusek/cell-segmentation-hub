@@ -52,11 +52,61 @@ vi.mock('../../../utils/logger', () => ({
 import {
   computeMTMetrics,
   computeMTGeometry,
+  videoPixelScale,
+  MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsOptions,
   type MTMetricsRow,
 } from '../mtMetricsExporter';
 import { logger } from '../../../utils/logger';
 import { config } from '../../../utils/config';
+
+describe('videoPixelScale', () => {
+  // Two real ND2 films of one project (2026-12-18): 0.0722 and 0.0731 µm/px.
+  it("prefers the video's own pixel size to the export's", () => {
+    expect(videoPixelScale(0.0722, 0.0731)).toBe(0.0722);
+    expect(videoPixelScale(0.0731, 0.0731)).toBe(0.0731);
+  });
+  it("fills in the export's scale for a video without a usable one", () => {
+    for (const own of [null, undefined, 0, -1, Number.NaN]) {
+      expect(videoPixelScale(own, 0.1)).toBe(0.1);
+    }
+  });
+  it('lets a typed scale override every video', () => {
+    expect(videoPixelScale(0.0722, 0.1, true)).toBe(0.1);
+    // An override without a usable value overrides nothing.
+    expect(videoPixelScale(0.0722, null, true)).toBe(0.0722);
+    expect(videoPixelScale(0.0722, 0, true)).toBe(0.0722);
+  });
+  it('is null when neither is known', () => {
+    expect(videoPixelScale(null, null)).toBeNull();
+    expect(videoPixelScale(undefined, undefined, true)).toBeNull();
+  });
+  // A TIFF whose only calibration is 72 dpi in inches reads as 352.78 µm/px
+  // (extract_tiff_stack.py's resolution-tag fallback): a print resolution,
+  // which must not replace the project's or the dialog's microscope scale.
+  it("passes over a print resolution for the export's scale", () => {
+    const dpi72 = 25_400 / 72;
+    expect(videoPixelScale(dpi72, 0.073)).toBe(0.073);
+    expect(videoPixelScale(25_400 / 2400, 0.073)).toBe(0.073);
+    expect(videoPixelScale(dpi72, null)).toBeNull();
+    // The bound itself is still a usable microscope scale.
+    expect(videoPixelScale(MT_MAX_VIDEO_UM_PER_PX, 0.073)).toBe(
+      MT_MAX_VIDEO_UM_PER_PX
+    );
+    expect(videoPixelScale(1.6, 0.073)).toBe(1.6);
+  });
+
+  // The dialog prefills from the videos' own calibration, so a one-video
+  // project of a 72 dpi TIFF sends 352.78 as the prefill: it must not come
+  // back in as the fill-in. Typed, it is the user's call.
+  it('passes over a print resolution offered as the fill-in, not when typed', () => {
+    const dpi72 = 25_400 / 72;
+    expect(videoPixelScale(dpi72, dpi72)).toBeNull();
+    expect(videoPixelScale(null, dpi72)).toBeNull();
+    expect(videoPixelScale(0.0722, dpi72)).toBe(0.0722);
+    expect(videoPixelScale(dpi72, dpi72, true)).toBe(dpi72);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -726,6 +776,8 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
     expect(r.lengthUm).toBeCloseTo(28.28 * scale, 6);
     expect(r.areaPx).toBeCloseTo(56.56, 3);
     expect(r.areaUm2).toBeCloseTo(56.56 * scale * scale, 6);
+    // The scale those two used, on the row itself.
+    expect(r.pixelSizeUm).toBe(scale);
     expect(r.pixelCount).toBe(100);
     expect(r.sumIntensity).toBe(5000);
     expect(r.meanIntensity).toBe(50);
@@ -874,6 +926,7 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
 
     expect(rows[0].lengthUm).toBeNull();
     expect(rows[0].areaUm2).toBeNull();
+    expect(rows[0].pixelSizeUm).toBeNull();
   });
 
   it('re-throws when ML request fails', async () => {
@@ -1702,6 +1755,58 @@ describe('growth columns', () => {
       ((rows[2].lengthPx - rows[1].lengthPx) * 0.1) / (2000 / 60_000),
       9
     );
+  });
+
+  it('computeMTGeometry divides by the recorded time across a pause', () => {
+    // Frame 2 came 28 s after frame 1 instead of 2 s (an acquisition pause);
+    // the nominal interval stored beside the times is the median step.
+    const rows = computeMTGeometry(frames, 0.1, new Map(), new Map([
+      [
+        'video-1',
+        {
+          frameIntervalMs: 2000,
+          frameTimesMs: [100, 2100, 30_100, 32_100],
+          frameCount: 4,
+          channels: [{ name: 'IRM' }],
+        },
+      ],
+    ]));
+    expect(rows.map(r => r.frameIndex)).toEqual([0, 1, 3]);
+    expect(rows[0]).toMatchObject({ frameTimeS: 0, timeBasis: 'recorded' });
+    expect(rows[1].secondsSincePrevious).toBeCloseTo(2, 9);
+    // Frame 3 against frame 1: 30 s of real time, not 2 x 2 s.
+    expect(rows[2].framesSincePrevious).toBe(2);
+    expect(rows[2].secondsSincePrevious).toBeCloseTo(30, 9);
+    expect(rows[2].frameTimeS).toBeCloseTo(32, 9);
+    expect(rows[2].growthRateUmPerMin).toBeCloseTo(
+      ((rows[2].lengthPx - rows[1].lengthPx) * 0.1) / (30 / 60),
+      9
+    );
+  });
+
+  it("computeMTGeometry converts each video with its own pixel size unless one was typed", () => {
+    const videos = new Map([
+      ['video-1', { frameIntervalMs: 1000, pixelSizeUm: 0.0722, channels: [] }],
+    ]);
+    const own = computeMTGeometry(frames, 0.1, new Map(), videos);
+    expect(own[0].lengthUm).toBeCloseTo(own[0].lengthPx * 0.0722, 9);
+    // Each row (frames 0, 1 and 3 of the one video) says which scale it used:
+    // the video's own, here.
+    expect(own.map(r => r.pixelSizeUm)).toEqual([0.0722, 0.0722, 0.0722]);
+    expect(own[1].growthRateUmPerMin).toBeCloseTo(
+      ((own[1].lengthPx - own[0].lengthPx) * 0.0722) / (1 / 60),
+      9
+    );
+    // Typed in the export dialog: replaces the file's.
+    const typed = computeMTGeometry(frames, 0.1, new Map(), videos, true);
+    expect(typed[0].lengthUm).toBeCloseTo(typed[0].lengthPx * 0.1, 9);
+    expect(typed.map(r => r.pixelSizeUm)).toEqual([0.1, 0.1, 0.1]);
+    // A video without one falls back to the export's scale.
+    const none = computeMTGeometry(frames, 0.1, new Map(), new Map([
+      ['video-1', { frameIntervalMs: 1000, pixelSizeUm: null, channels: [] }],
+    ]));
+    expect(none[0].lengthUm).toBeCloseTo(none[0].lengthPx * 0.1, 9);
+    expect(none[0].pixelSizeUm).toBe(0.1);
   });
 
   it('computeMTGeometry without the container still gives px/frame, not µm/min', () => {

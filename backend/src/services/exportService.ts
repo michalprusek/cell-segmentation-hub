@@ -54,6 +54,8 @@ import {
   computeMTMetrics,
   computeMTGeometry,
   writeMTMetrics,
+  plausibleVideoScale,
+  MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsRow,
   type MTChannelSummaryRow,
   type MTVideoTiming,
@@ -99,6 +101,14 @@ export interface ExportOptions {
   includeDocumentation?: boolean;
   selectedImageIds?: string[];
   pixelToMicrometerScale?: number;
+  /**
+   * True when `pixelToMicrometerScale` is the export dialog's PREFILL (from the
+   * images' or the project's calibration), not a value the user typed. For
+   * microtubule metrics a prefilled scale only fills in for videos without a
+   * pixel size of their own; any other scale (typed, or sent by an API caller,
+   * where the flag is absent) replaces every video's (`videoPixelScale`).
+   */
+  pixelScalePrefilled?: boolean;
   /**
    * Microtubule-only export options. For ``microtubules`` projects the MT
    * metrics exporter owns the standard ``metrics.{csv,xlsx,json}`` files:
@@ -758,7 +768,20 @@ export class ExportService {
         mtIntensityStatusPromise = this.generateMicrotubuleMetrics(
           project.images as ImageWithSegmentation[],
           exportDir,
-          options,
+          // The project's pixel size stands in for a scale the caller did not
+          // send (an API export), as for every other project type. It is a
+          // fallback only: each video's own pixel size still wins, unless the
+          // user typed the scale (`videoPixelScale`).
+          {
+            ...options,
+            pixelToMicrometerScale:
+              options.pixelToMicrometerScale ?? project.pixelSizeUm ?? undefined,
+            // The project's value is a fallback, never an explicit choice.
+            pixelScalePrefilled:
+              options.pixelToMicrometerScale == null
+                ? true
+                : options.pixelScalePrefilled === true,
+          },
           jobId,
           mlRequestGate
         );
@@ -1973,17 +1996,30 @@ export class ExportService {
       const parents =
         (await prisma.image.findMany({
           where: { id: { in: parentIds } },
-          select: { id: true, frameIntervalMs: true, channels: true },
+          select: {
+            id: true,
+            frameIntervalMs: true,
+            frameTimesMs: true,
+            frameCount: true,
+            pixelSizeUm: true,
+            channels: true,
+          },
         })) ?? [];
       return new Map(
         parents.map(p => [
           p.id,
-          { frameIntervalMs: p.frameIntervalMs, channels: p.channels },
+          {
+            frameIntervalMs: p.frameIntervalMs,
+            frameTimesMs: p.frameTimesMs,
+            frameCount: p.frameCount,
+            pixelSizeUm: p.pixelSizeUm,
+            channels: p.channels,
+          },
         ])
       );
     } catch (err) {
       logger.warn(
-        'MT growth columns: video container lookup failed; growth in µm/min left blank',
+        'MT growth columns: video container lookup failed; growth in µm/min and per-video µm/px fall back',
         'ExportService',
         { error: err instanceof Error ? err.message : String(err) }
       );
@@ -2246,6 +2282,19 @@ export class ExportService {
       ? options.metricsFormats
       : (['csv'] as const);
     const scale = options.pixelToMicrometerScale ?? null;
+    // Typed in the dialog or sent by an API caller: it replaces each video's
+    // own pixel size. A prefill (or the project's value) only fills in.
+    const explicitScale = scale !== null && options.pixelScalePrefilled !== true;
+    if (!explicitScale && scale !== null && plausibleVideoScale(scale) === null) {
+      // A print resolution prefilled from a video's own calibration (see
+      // `videoPixelScale`): passed over, so say why the µm columns are blank.
+      logger.warn(
+        `MT metrics: fill-in scale ${scale} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+          '(a print resolution); videos without a pixel size of their own stay in px',
+        'ExportService',
+        { projectId, scale }
+      );
+    }
     const frameInputs = images.map(i => ({
       id: i.id,
       name: i.name,
@@ -2305,6 +2354,7 @@ export class ExportService {
           marginMultiplier,
           channels,
           pixelToMicrometerScale: scale,
+          pixelScaleOverride: explicitScale,
         },
         mlGate
       );
@@ -2352,7 +2402,8 @@ export class ExportService {
         frameInputs,
         scale,
         mtTypeNameById,
-        await this.containerGrowthTiming(images)
+        await this.containerGrowthTiming(images),
+        explicitScale
       );
     }
 

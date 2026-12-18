@@ -1705,6 +1705,8 @@ export default {
     pixelToMicrometerScale: 'Kalibrace pixel na mikrometry',
     scaleDescription:
       'Určete, kolik mikrometrů představuje jeden pixel pro převod měření',
+    scaleMicrotubuleHint:
+      'U videí mikrotubulů se pro každé video použije velikost pixelu uložená v jeho souboru a tato hodnota jen doplní videa, která ji nemají. Hodnota, kterou sem zadáte ručně, ji v tabulkách metrik nahradí u všech videí; kymografy si ponechají vlastní velikost pixelu každého videa.',
     scalePlaceholder: 'např. 0,5 (1 pixel = 0,5 µm)',
     scaleUnit: 'µm/pixel',
     scaleWarning:
@@ -2449,7 +2451,7 @@ export default {
         'Volitelné fáze skončí jen varováním a zbytek balíčku se vytvoří. U intenzit mikrotubulů se navíc omezený běh zapíše přímo do balíčku, do metrics_status.json a do záhlaví průvodce metrikami — než se na list spolehnete, podívejte se tam.',
       flatFieldNote: 'Intenzity opravené na nerovnoměrné osvětlení',
       flatFieldNoteText:
-        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Poslední sloupec, flatFieldProfile (v listech kymografu flat_field_profile), uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
+        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Sloupec flatFieldProfile (v listech kymografu flat_field_profile) uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
     },
 
     // Automatizované eseje

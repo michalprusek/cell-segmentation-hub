@@ -1735,6 +1735,8 @@ export default {
     pixelToMicrometerScale: 'Pixelgröße',
     scaleDescription:
       'Geben Sie an, wie viele Mikrometer ein Pixel repräsentiert, um Messungen umzurechnen',
+    scaleMicrotubuleHint:
+      'Bei Mikrotubuli-Videos verwendet jedes Video die in seiner eigenen Datei gespeicherte Pixelgröße; dieser Wert gilt nur für Videos ohne eigene. Ein hier eingegebener Wert ersetzt sie in den Metrik-Tabellen für alle Videos; die Kymographen behalten die eigene Pixelgröße jedes Videos.',
     scalePlaceholder: 'z.B. 0.5 (1 Pixel = 0.5 µm)',
     scaleUnit: 'µm/Pixel',
     scaleWarning:
@@ -2502,7 +2504,7 @@ export default {
         'Optionale Stufen enden mit einer Warnung, der Rest des Pakets entsteht trotzdem. Bei der Mikrotubuli-Intensität wird ein eingeschränkter Lauf zusätzlich im Paket selbst festgehalten — in metrics_status.json und am Anfang des Messwert-Leitfadens. Prüfen Sie das, bevor Sie sich auf ein Blatt verlassen.',
       flatFieldNote: 'Auf ungleichmäßige Ausleuchtung korrigierte Intensitäten',
       flatFieldNoteText:
-        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die letzte Spalte, flatFieldProfile (flat_field_profile in den Kymographentabellen), nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
+        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die Spalte flatFieldProfile (flat_field_profile in den Kymographentabellen) nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
     },
 
     // Automatisierte Assays

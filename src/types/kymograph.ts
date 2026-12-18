@@ -70,7 +70,8 @@ export interface KymoPhase {
   /** Real Image.frameIndex values (mapped by Node from ML rows). */
   startFrame: number;
   endFrame: number;
-  /** (t1row - t0row) * frameInterval, i.e. computed in ROW units before the frame mapping. */
+  /** From row t0's frame to row t1's: the difference of their recorded times when the video has a
+   *  per-frame clock, else (t1row - t0row) * frameInterval (`KymoRenderResponse.timeBasis`). */
   durationS: number | null;
   velocityPxPerFrame: number;
   velocityUmPerSec: number | null;
@@ -240,6 +241,10 @@ export interface KymoRenderResponse {
   frames: number[];
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  /** The clock every second and µm/s of this answer is on: 'recorded' = the per-frame times the
+   *  microscope stored, 'nominal' = frame steps x frameIntervalMs, null = neither is known
+   *  (backend/src/services/video/frameClock.ts). Absent from a backend from before the field. */
+  timeBasis?: 'recorded' | 'nominal' | null;
   trajectoriesOrigin: 'none' | 'auto' | 'saved' | 'supplied';
   /** the reconciled set for (trackId, channel); populated in mode 'saved' only, else null */
   set: KymoSetDto | null;

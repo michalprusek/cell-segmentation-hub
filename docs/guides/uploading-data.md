@@ -125,6 +125,7 @@ it:
 | ----------------- | ----------------------------------------------------------------- |
 | `pixelSizeUm`     | ND2 voxel size, OME-TIFF `PhysicalSizeX`, or ImageJ TIFF metadata |
 | `frameIntervalMs` | Wall-clock interval between frames, when recorded                 |
+| `frameTimesMs`    | The recorded time of every frame (ND2 frame metadata, OME `DeltaT`) |
 
 Both are stored on the **container** row, and are surfaced on frames so the
 export dialog can pre-fill the pixel scale. If a file carries no calibration,

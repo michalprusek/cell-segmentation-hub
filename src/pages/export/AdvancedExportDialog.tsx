@@ -258,7 +258,12 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
           projectPixelSizeUm,
         });
         if (prefill) {
-          updateExportOptions({ pixelToMicrometerScale: prefill });
+          // Marked as the prefill: for microtubule videos it only fills in
+          // for a video without a pixel size of its own.
+          updateExportOptions({
+            pixelToMicrometerScale: prefill,
+            pixelScalePrefilled: true,
+          });
         }
       }, [
         images,
@@ -395,6 +400,11 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                       <CardDescription className="text-xs sm:text-sm">
                         {t('export.scaleDescription')}
                       </CardDescription>
+                      {isMTProject && (
+                        <CardDescription className="text-xs sm:text-sm">
+                          {t('export.scaleMicrotubuleHint')}
+                        </CardDescription>
+                      )}
                     </CardHeader>
                     <CardContent className="space-y-3 sm:space-y-4 p-0">
                       <div className="space-y-2 sm:space-y-3">
@@ -450,6 +460,7 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                               lastPushedScaleRef.current = undefined;
                               updateExportOptions({
                                 pixelToMicrometerScale: undefined,
+                                pixelScalePrefilled: false,
                               });
                               return;
                             }
@@ -469,8 +480,11 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                               Math.round(numValue * SCALE_PRECISION) /
                               SCALE_PRECISION;
                             lastPushedScaleRef.current = roundedValue;
+                            // TYPED, not prefilled: for microtubule videos it
+                            // then replaces each video's own pixel size.
                             updateExportOptions({
                               pixelToMicrometerScale: roundedValue,
+                              pixelScalePrefilled: false,
                             });
                           }}
                           className="w-full"

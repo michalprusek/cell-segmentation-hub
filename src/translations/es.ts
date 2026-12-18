@@ -1719,6 +1719,8 @@ export default {
     pixelToMicrometerScale: 'Tamaño del Píxel',
     scaleDescription:
       'Especifique cuántos micrómetros representa un píxel para convertir mediciones',
+    scaleMicrotubuleHint:
+      'En los vídeos de microtúbulos, cada vídeo usa el tamaño de píxel guardado en su propio archivo y este valor solo se aplica a los vídeos que no lo tienen. Un valor que escriba aquí lo sustituye en todos los vídeos en las hojas de métricas; los kimógrafos conservan el tamaño propio de cada vídeo.',
     scalePlaceholder: 'ej. 0,5 (1 píxel = 0,5 µm)',
     scaleUnit: 'µm/píxel',
     scaleWarning:
@@ -2484,7 +2486,7 @@ export default {
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
       flatFieldNote: 'Intensidades corregidas por iluminación desigual',
       flatFieldNoteText:
-        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La última columna, flatFieldProfile (flat_field_profile en las hojas del kimógrafo), indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
+        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La columna flatFieldProfile (flat_field_profile en las hojas del kimógrafo) indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
     },
 
     // Ensayos automatizados

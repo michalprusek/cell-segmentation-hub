@@ -44,6 +44,7 @@ import {
 } from '../../utils/instanceLabels';
 import { Semaphore, runGated } from '../../utils/concurrency';
 import { neutraliseCsvFormula } from './csvSafety';
+import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from './mtScale';
 import {
   estimateMlRequestTimeoutMs,
   megapixelsFromFrames,
@@ -52,7 +53,9 @@ import {
   blankGrowth,
   computeMTGrowth,
   copiedFrameIndices,
+  MT_FRAME_TIME_COLUMNS,
   MT_GROWTH_COLUMNS,
+  MT_GROWTH_RATE_COLUMNS,
   type MTGrowthFields,
   type MTGrowthObservation,
 } from './mtGrowthRate';
@@ -67,8 +70,75 @@ export interface MTMetricsOptions {
   /** Channel display names to sample. Empty => ALL channels of each container
    *  (per-channel intensity is always exported for MT projects). */
   channels: string[];
-  /** From `ExportOptions.pixelToMicrometerScale`. ``null`` => no µm cols. */
+  /** From `ExportOptions.pixelToMicrometerScale`. A FALLBACK for videos that
+   *  carry no pixel size of their own, unless `pixelScaleOverride` is set
+   *  (see {@link videoPixelScale}). ``null`` and no video size => no µm cols. */
   pixelToMicrometerScale: number | null;
+  /** True when the scale is an explicit choice (typed in the export dialog,
+   *  or sent by an API caller), not the dialog's prefill or the project's
+   *  value: it then applies to every video, replacing each video's own pixel
+   *  size. Derived by exportService from `ExportOptions.pixelScalePrefilled`. */
+  pixelScaleOverride?: boolean;
+}
+
+function usableScale(v: number | null | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+// These live in a module without a DB import, so the README and guide
+// generator (`exportDocs.ts`) can quote them.
+export { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN };
+
+/** A video's own pixel size when it is one a microscope could have given. */
+export function plausibleVideoScale(
+  videoPixelSizeUm: number | null | undefined
+): number | null {
+  const own = usableScale(videoPixelSizeUm);
+  return own !== null && own <= MT_MAX_VIDEO_UM_PER_PX ? own : null;
+}
+
+/** Log, once per video and export, a pixel size {@link videoPixelScale}
+ *  passed over as a print resolution. */
+function warnImplausibleVideoScale(
+  videoId: string,
+  videoPixelSizeUm: number | null | undefined
+): void {
+  const own = usableScale(videoPixelSizeUm);
+  if (own !== null && plausibleVideoScale(own) === null) {
+    logger.warn(
+      `MT metrics: video pixel size ${own} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+        "(a print resolution, not a microscope's); the export's scale is used",
+      'mtMetricsExporter',
+      { videoId, pixelSizeUm: own }
+    );
+  }
+}
+
+/**
+ * µm per px for ONE video. A project can hold videos at different pixel sizes
+ * (two real ND2 films of one project, 2026-12-18: 0.0722 and 0.0731 µm/px), so
+ * one number for the whole export is wrong for some of them. The video's own
+ * `pixelSizeUm` (read from its file at upload) wins when it is plausible
+ * ({@link MT_MAX_VIDEO_UM_PER_PX}); the export's scale fills in for a video
+ * without one, and replaces every video's when the user typed it (`override`).
+ *
+ * The fill-in passes the same limit: the dialog prefills from the videos' own
+ * calibration (`resolveScalePrefill`), so a project whose one video is a
+ * 72 dpi TIFF arrives with 352.78 as its "prefill" and would otherwise put it
+ * back. Only a value the user TYPED is taken as given.
+ */
+export function videoPixelScale(
+  videoPixelSizeUm: number | null | undefined,
+  exportScale: number | null | undefined,
+  override = false
+): number | null {
+  const typed = usableScale(exportScale);
+  if (override && typed !== null) {
+    return typed;
+  }
+  return (
+    plausibleVideoScale(videoPixelSizeUm) ?? plausibleVideoScale(exportScale)
+  );
 }
 
 /**
@@ -139,9 +209,19 @@ export interface MTMetricsRow extends MTGrowthFields {
    * not corrected: no reference at upload, a channel the reference did not
    * cover, an IRM or added (PNG-backed) channel, or a geometry-only row. The
    * raw columns (`sum/mean/median/stdIntensity`, the backgrounds) are never
-   * corrected. Appended last, like `channelFrameSource`.
+   * corrected. Appended after the columns that shipped before it, like
+   * `channelFrameSource`.
    */
   flatFieldProfile: string | null;
+  /**
+   * The µm/px scale this row's `lengthUm`, `areaUm2` and `growthRateUmPerMin`
+   * were computed with (see {@link videoPixelScale}): the video's own pixel
+   * size, else the export dialog's value, or that value for every video when
+   * the user typed it as an override. `null` when no scale applied, so every
+   * µm column of the row is blank. Videos of one export can differ, which is
+   * why it is a per-row column and not a README line. Appended last.
+   */
+  pixelSizeUm: number | null;
 }
 
 /**
@@ -227,6 +307,8 @@ export interface MTMetricsWideRow extends MTGrowthFields {
   areaPx: number | null;
   areaUm2: number | null;
   pixelCount: number | null;
+  /** Same as {@link MTMetricsRow.pixelSizeUm}: one value per video. */
+  pixelSizeUm: number | null;
   /**
    * Channel machine name → its per-channel measures. A channel MISSING from
    * this map produced no measurement for this microtubule (e.g. a PNG-backed
@@ -657,9 +739,14 @@ export async function computeMTMetrics(
       originalPath: true,
       mimeType: true,
       channels: true,
-      // For the growth rate in µm/min. Null when the upload carried no
-      // timing; the px/frame rate is exported regardless.
+      // For the growth rate in µm/min (video/frameClock.ts): the recorded
+      // time of every frame when stored, else the nominal interval. Null when
+      // the upload carried no timing; the px/frame rate is exported regardless.
       frameIntervalMs: true,
+      frameTimesMs: true,
+      frameCount: true,
+      // The video's own µm/px (videoPixelScale).
+      pixelSizeUm: true,
     },
   });
   const containerMap = new Map(containers.map(c => [c.id, c]));
@@ -964,7 +1051,14 @@ export async function computeMTMetrics(
       );
     }
 
-    const scale = options.pixelToMicrometerScale;
+    if (options.pixelScaleOverride !== true) {
+      warnImplausibleVideoScale(videoId, container.pixelSizeUm);
+    }
+    const scale = videoPixelScale(
+      container.pixelSizeUm,
+      options.pixelToMicrometerScale,
+      options.pixelScaleOverride === true
+    );
     const videoRows: MTMetricsRow[] = [];
     // Parallel to videoRows until the growth fields are stamped (before the
     // sort below): the polyline each row belongs to.
@@ -1008,6 +1102,7 @@ export async function computeMTMetrics(
         ...blankGrowth(),
         // After the growth fields, so metrics.json keys follow the CSV order.
         flatFieldProfile: row.flat_field_profile ?? null,
+        pixelSizeUm: scale,
       });
       const key = `${row.image_id}\u0000${row.instance_id}`;
       rowKeys.push(key);
@@ -1023,6 +1118,8 @@ export async function computeMTMetrics(
     // here, because the rows carry no video id once they leave this loop.
     const growth = computeMTGrowth(observations, {
       frameIntervalMs: container.frameIntervalMs,
+      frameTimesMs: container.frameTimesMs,
+      frameCount: container.frameCount,
       pixelToMicrometerScale: scale,
       copiedFrames: copiedFrameIndices(container.channels, frames),
     });
@@ -1112,6 +1209,11 @@ function polylineLengthPx(points: Array<{ x: number; y: number }>): number {
  */
 export interface MTVideoTiming {
   frameIntervalMs: number | null;
+  /** `Image.frameTimesMs` (recorded clock); absent = nominal only. */
+  frameTimesMs?: unknown;
+  frameCount?: number | null;
+  /** The video's own µm/px (`videoPixelScale`). */
+  pixelSizeUm?: number | null;
   channels: unknown;
 }
 
@@ -1133,8 +1235,10 @@ export function computeMTGeometry(
   /** id → class NAME from the project's mtTypeLabels palette. Untyped / unknown
    *  ids resolve to '' (the default empty map). */
   mtTypeNameById: Map<string, string> = new Map(),
-  /** Container id → frame interval + channels JSON, for the growth columns. */
-  videos: ReadonlyMap<string, MTVideoTiming> = new Map()
+  /** Container id → clock, pixel size and channels JSON. */
+  videos: ReadonlyMap<string, MTVideoTiming> = new Map(),
+  /** The scale was typed by the user: it replaces each video's own. */
+  pixelScaleOverride = false
 ): MTMetricsRow[] {
   const rows: MTMetricsRow[] = [];
   // Per video: the rows emitted for it and the observation behind each row,
@@ -1172,8 +1276,19 @@ export function computeMTGeometry(
     if (!video) {
       video = { rows: [], observations: [], frames: [] };
       perVideo.set(fr.parentVideoId, video);
+      if (pixelScaleOverride !== true) {
+        warnImplausibleVideoScale(
+          fr.parentVideoId,
+          videos.get(fr.parentVideoId)?.pixelSizeUm
+        );
+      }
     }
     video.frames.push({ id: fr.id, frameIndex: fr.frameIndex });
+    const lengthScale = videoPixelScale(
+      videos.get(fr.parentVideoId)?.pixelSizeUm,
+      pixelToMicrometerScale,
+      pixelScaleOverride
+    );
     for (const [index, p] of polylines.entries()) {
       const lengthPx = polylineLengthPx(p.points!);
       const mtTypeId = (p as { mtType?: string }).mtType;
@@ -1189,10 +1304,7 @@ export function computeMTGeometry(
         // Nothing was measured, so no frame was read — not even this one.
         channelFrameSource: null,
         lengthPx,
-        lengthUm:
-          pixelToMicrometerScale != null
-            ? lengthPx * pixelToMicrometerScale
-            : null,
+        lengthUm: lengthScale !== null ? lengthPx * lengthScale : null,
         areaPx: null,
         areaUm2: null,
         pixelCount: null,
@@ -1205,6 +1317,7 @@ export function computeMTGeometry(
         signalMinusBackground: null,
         ...blankGrowth(),
         flatFieldProfile: null,
+        pixelSizeUm: lengthScale,
       };
       rows.push(row);
       video.rows.push(row);
@@ -1223,7 +1336,13 @@ export function computeMTGeometry(
     const timing = videos.get(videoId);
     const growth = computeMTGrowth(video.observations, {
       frameIntervalMs: timing?.frameIntervalMs ?? null,
-      pixelToMicrometerScale,
+      frameTimesMs: timing?.frameTimesMs,
+      frameCount: timing?.frameCount ?? null,
+      pixelToMicrometerScale: videoPixelScale(
+        timing?.pixelSizeUm,
+        pixelToMicrometerScale,
+        pixelScaleOverride
+      ),
       copiedFrames: copiedFrameIndices(timing?.channels, video.frames),
     });
     video.rows.forEach((row, i) => {
@@ -1323,6 +1442,10 @@ export function pivotMTMetricsWide(
         framesSincePrevious: row.framesSincePrevious ?? null,
         growthRatePxPerFrame: row.growthRatePxPerFrame ?? null,
         growthRateUmPerMin: row.growthRateUmPerMin ?? null,
+        secondsSincePrevious: row.secondsSincePrevious ?? null,
+        frameTimeS: row.frameTimeS ?? null,
+        timeBasis: row.timeBasis ?? null,
+        pixelSizeUm: row.pixelSizeUm ?? null,
         // Null-prototype, kept as belt and braces. `isSafeChannelName` now
         // rejects `__proto__` (and every other `Object.prototype` member) at
         // the gate, so a stored name can no longer reach here — but this map
@@ -1457,10 +1580,13 @@ function wideHeaders(
     headers.push(competitionColumn('competition', a, b));
     headers.push(competitionColumn('anticorrelation', a, b));
   }
-  // Growth columns at the very END, after the channel and pair blocks, for the
-  // same reason the pair columns sit after the channel blocks: nothing that a
+  // Growth columns after the channel and pair blocks (only the scale follows
+  // them), for the same reason the pair columns sit after the channel blocks: nothing that a
   // script already reads by position moves.
   headers.push(...MT_GROWTH_COLUMNS);
+  // The scale the row's µm columns used, after the growth block that shipped
+  // before it.
+  headers.push(MT_ROW_SCALE_COLUMN);
   return headers;
 }
 
@@ -1490,6 +1616,7 @@ function wideRowValues(
   for (const column of MT_GROWTH_COLUMNS) {
     values.push(row[column] ?? null);
   }
+  values.push(row.pixelSizeUm ?? null);
   return values;
 }
 
@@ -1549,10 +1676,15 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   'channelFrameSource',
   // Growth against the previous observation of the same trackId
   // (`mtGrowthRate.ts`). Appended after `channelFrameSource` by the same rule.
-  ...MT_GROWTH_COLUMNS,
+  ...MT_GROWTH_RATE_COLUMNS,
   // The flat-field profile `signalMinusBackground` was divided by. Appended
   // after the growth columns (which shipped first) for the same reason.
   'flatFieldProfile',
+  // The clock of the growth record (real frame times), appended after the
+  // flat-field profile, which shipped before it.
+  ...MT_FRAME_TIME_COLUMNS,
+  // The µm/px scale the row's µm columns used; videos of one export can differ.
+  MT_ROW_SCALE_COLUMN,
 ] as const;
 
 function csvCell(v: unknown): string {
@@ -1662,7 +1794,8 @@ export function wideCellCount(wide: {
   const columns =
     WIDE_SHARED_HEADERS.length +
     WIDE_CHANNEL_MEASURES.length * wide.channels.length +
-    MT_GROWTH_COLUMNS.length;
+    MT_GROWTH_COLUMNS.length +
+    1; // MT_ROW_SCALE_COLUMN
   return (wide.rows.length + 1) * columns;
 }
 
