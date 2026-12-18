@@ -81,8 +81,8 @@ export function validFrameTimesMs(
 
 const NO_CLOCK: FrameClock = {
   basis: null,
-  elapsedMs: () => null,
-  frameTimeMs: () => null,
+  elapsedMs: (): number | null => null,
+  frameTimeMs: (): number | null => null,
 };
 
 /**
@@ -107,12 +107,12 @@ export function frameClock(container: FrameClockSource): FrameClock {
         : null;
     return {
       basis: 'recorded',
-      elapsedMs: (from, to) => {
+      elapsedMs: (from: number, to: number): number | null => {
         const a = at(from);
         const b = at(to);
         return a === null || b === null ? null : b - a;
       },
-      frameTimeMs: frame => {
+      frameTimeMs: (frame: number): number | null => {
         const t = at(frame);
         return t === null ? null : t - times[0];
       },
@@ -124,11 +124,11 @@ export function frameClock(container: FrameClockSource): FrameClock {
   }
   return {
     basis: 'nominal',
-    elapsedMs: (from, to) =>
+    elapsedMs: (from: number, to: number): number | null =>
       Number.isFinite(from) && Number.isFinite(to)
         ? (to - from) * intervalMs
         : null,
-    frameTimeMs: frame =>
+    frameTimeMs: (frame: number): number | null =>
       Number.isFinite(frame) && frame >= 0 ? frame * intervalMs : null,
   };
 }
