@@ -29,7 +29,9 @@ The stored frame PNGs carry the raw integer counts for uint8/uint16 sources
 (``extract_nd2._to_png_dtype`` writes those as-is), which is every ND2 this
 deployment has seen. A source of another type is stored offset or rescaled, so
 its PNG floors are not the camera's: such a channel is refused
-(``unsupportedData``), never corrected with a wrong offset.
+(``unsupportedData``), never corrected with a wrong offset. The type is read
+from the uploaded movie's header (:func:`video_dtype`), because a rescaled
+16-bit PNG looks like a raw one.
 
 WHICH REFERENCE BELONGS TO WHICH CHANNEL
 ----------------------------------------
@@ -71,7 +73,9 @@ Usage:
      "references": [{"path": "/abs/tmp/file", "name": "InSol 488.nd2"}, ...],
      "video":      "/abs/container/dir/original.nd2"}      (optional)
 
-``video`` is the uploaded movie, read only for its acquisition time: a
+``video`` is the uploaded movie, read for its pixel type (a movie that is not
+raw uint8/uint16 counts is refused, see :func:`video_dtype`) and its
+acquisition time: a
 reference recorded more than :data:`MAX_HOURS_APART` hours away from it is
 still used, but the channel's outcome carries a ``timeApart`` warning (the lamp,
 the alignment or the TIRF angle may have changed in between).
@@ -460,21 +464,67 @@ def _frame_pngs(container: Path, channel: str) -> list[Path]:
             if (d / f"{channel}.png").is_file()]
 
 
+RAW_DTYPES = ("uint8", "uint16")
+
+
+def video_dtype(path: Optional[Path]) -> Optional[str]:
+    """The uploaded movie's pixel type from its header (ND2 or TIFF), or None.
+
+    The frame PNGs cannot say it: ``extract_nd2._to_png_dtype`` stores uint8
+    and uint16 as they are, int16 shifted by 32768 and anything else (float,
+    int32) rescaled per frame to the full 16-bit range, and a rescaled PNG is
+    a 16-bit PNG like a raw one (review of PR #717, finding 5).
+    """
+    if path is None or not path.is_file():
+        return None
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".nd2":
+            import nd2
+
+            with nd2.ND2File(str(path)) as f:
+                return np.dtype(f.dtype).name
+        if suffix in (".tif", ".tiff"):
+            import tifffile
+
+            with tifffile.TiffFile(str(path)) as t:
+                return np.dtype(t.series[0].dtype).name
+    except Exception:  # noqa: BLE001 - unreadable header: the PNG check still applies
+        return None
+    return None
+
+
 def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
-                 ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray]]:
+                 source_dtype: Optional[str] = None,
+                 ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray], Optional[float]]:
     """Camera offset of ``channel`` from its stored frames.
 
-    ``(D, planes, (h, w), movie)``: ``movie`` is the same planes' block-mean
-    median (:func:`flat_field.movie_image`), which tells how far the movie's
-    own background can lift the offset estimate. Raises ``ValueError``
-    (``unsupportedData``) when the PNGs are not the raw integer counts the
-    reference is in, and ``flat_field.FlatFieldError`` (``no_planes``) when no
+    ``(D, planes, (h, w), movie, noise)``: ``movie`` is the same planes'
+    block-mean median (:func:`flat_field.movie_image`), which tells how far the
+    movie's own background can lift the offset estimate, and ``noise`` the
+    noise of their block means (:func:`flat_field.block_noise`), which tells
+    how far it can sit below. Each frame is reduced as it is read and not kept
+    (:class:`flat_field.MovieSample`). Raises ``ValueError``
+    (``unsupportedData``) when the frames are not the raw integer counts the
+    reference is in: the uploaded movie's own type (``source_dtype``, from
+    :func:`video_dtype`) is not uint8/uint16, or the PNGs' bit depth is not the
+    reference's. Raises ``flat_field.FlatFieldError`` (``no_planes``) when no
     frame can say."""
+    if reference_dtype not in RAW_DTYPES:
+        raise ValueError(f"the reference holds {reference_dtype} data; only raw "
+                         "uint8/uint16 counts can be corrected")
+    if source_dtype is not None and source_dtype not in RAW_DTYPES:
+        raise ValueError(
+            f"the movie holds {source_dtype} data, which its stored frames carry shifted "
+            "or rescaled, not as the camera's counts; only raw uint8/uint16 data can be "
+            "corrected")
+    if source_dtype is not None and (source_dtype == "uint8") != (reference_dtype == "uint8"):
+        raise ValueError(f"the movie holds {source_dtype} counts and the reference "
+                         f"{reference_dtype}; they are not one camera setting")
     paths = [p for c in containers for p in _frame_pngs(c, channel)]
     if not paths:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
-    planes = []
-    blocks = []
+    sample = flat_field.MovieSample(MAX_OFFSET_PLANES)
     shape: Optional[tuple[int, int]] = None
     for p in _spread(paths, MAX_OFFSET_PLANES):
         with Image.open(p) as im:
@@ -483,15 +533,14 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
             raise ValueError(f"{p.name} of {channel} is not a single-channel frame")
         # A 16-bit PNG opens as uint16 (I;16) or int32 (I); an 8-bit one as uint8.
         bits = 8 if a.dtype == np.uint8 else 16
-        if (reference_dtype == "uint8") != (bits == 8) or reference_dtype not in ("uint8", "uint16"):
+        if (reference_dtype == "uint8") != (bits == 8):
             raise ValueError(
                 f"{channel} is stored as {bits}-bit frames and the reference holds "
                 f"{reference_dtype} counts; only raw uint8/uint16 data can be corrected")
         shape = (int(a.shape[0]), int(a.shape[1]))
-        planes.append(a)
-        blocks.append(flat_field.movie_block(a))
-    offset = flat_field.estimate_offset(planes)
-    return offset, len(planes), shape, flat_field.movie_median(blocks)  # type: ignore[return-value]
+        sample.add(a)
+        del a
+    return sample.offset(), len(sample), shape, sample.movie(), sample.noise()  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -513,6 +562,7 @@ def build(containers: list[Path], channels: list[dict],
           references: list[dict], video: Optional[Path] = None) -> dict:
     """Read the references, match, fit, write the sidecars. Returns the report."""
     video_time = video_acquired_at(video)
+    source_dtype = video_dtype(video)
     candidates: list[RefChannel] = []
     ref_report = []
     for ref in references:
@@ -544,7 +594,8 @@ def build(containers: list[Path], channels: list[dict],
             outcomes.append(Outcome(name, False, reason, message))
             continue
         try:
-            offset, n_planes, shape, movie = movie_offset(containers, name, ref.dtype)
+            offset, n_planes, shape, movie, noise = movie_offset(
+                containers, name, ref.dtype, source_dtype)
             if ref.stack.frame_shape is not None and ref.stack.frame_shape != shape:
                 raise flat_field.FlatFieldError(
                     "size_mismatch",
@@ -558,7 +609,7 @@ def build(containers: list[Path], channels: list[dict],
                 reference={"file": ref.file, "channel": ref.label,
                            "source": "uploaded reference",
                            "offsetPlanes": n_planes},
-                movie=movie)
+                movie=movie, block_noise=noise)
             apart = hours_apart(video_time, ref.acquired_at)
             warning = ({"code": "timeApart", "hours": int(round(apart))}
                        if apart is not None and apart > MAX_HOURS_APART else None)

@@ -89,6 +89,10 @@ class FakeND2:
             types.SimpleNamespace(channel=types.SimpleNamespace(
                 name=n, emissionLambdaNm=e)) for n, e in zip(names, emission)])
 
+    @property
+    def dtype(self):
+        return self._planes.dtype
+
     def __enter__(self):
         return self
 
@@ -343,6 +347,39 @@ def test_frames_that_are_not_the_references_counts_are_refused(tmp_path):
     ref = write_tiff_reference(tmp_path / "r.tif", true_f())
     [out] = bff.build([c], [{"name": "TIRF_488"}],
                       [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["reason"] == "unsupportedData"
+
+
+@pytest.mark.parametrize("dtype,applied", [
+    ("float32", False), ("int32", False), ("int16", False), ("uint16", True)])
+def test_a_movie_stored_rescaled_is_refused_by_its_own_type(tmp_path, dtype, applied):
+    """Review of PR #717, finding 5. A float or int32 movie is stored as 16-bit
+    PNGs rescaled per frame (an int16 one shifted by 32768); the PNGs look like
+    raw counts, so the type is read from the uploaded movie's header."""
+    import tifffile
+
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    video = tmp_path / "original.tif"
+    tifffile.imwrite(str(video), np.zeros((2, H, W), dtype=dtype), photometric="minisblack")
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = bff.build([c], [{"name": "TIRF_488"}],
+                      [{"path": str(ref), "name": "InSol 488.tif"}], video=video)["channels"]
+    assert out["applied"] is applied
+    if not applied:
+        assert out["reason"] == "unsupportedData" and dtype in out["message"]
+
+
+def test_an_nd2_movie_of_another_type_is_refused_too(tmp_path, fake_nd2):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    video = tmp_path / "original.nd2"
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = FakeND2(np.zeros((1, 1, H, W), np.float32), ["TIRF 488"], [525.0])
+    assert bff.video_dtype(video) == "float32"
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = bff.build([c], [{"name": "TIRF_488"}],
+                      [{"path": str(ref), "name": "InSol 488.tif"}], video=video)["channels"]
     assert out["reason"] == "unsupportedData"
 
 
