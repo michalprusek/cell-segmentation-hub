@@ -3512,7 +3512,7 @@ export default {
         twice_in_file:
           'it is recorded twice in one file, so it can only be skipped',
         only_refused_wells:
-          'only wells whose files do not make one recording have it, so no well the run measures has it and it can only be skipped',
+          'only wells whose files cannot be read or do not make one recording have it, so no well the run measures has it and it can only be skipped',
         other: 'its role is not clear',
       },
       q1: 'What is {{name}}?',

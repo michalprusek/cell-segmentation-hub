@@ -126,7 +126,10 @@ measures neither:
 both are listed in `failures.csv` with stage `layout` and the reason, and in
 `wells.csv`; nothing of them is overwritten or guessed. So is a well whose
 measured channels hold different numbers of frames, because every table must
-have the same rows.
+have the same rows, and one whose measured or solution files show other fields
+of view than the IRM's (another number of positions, another frame size, other
+stage positions), because the microtubules found on the IRM would be measured
+on pixels of another place.
 
 ### Questions about the channels
 
@@ -138,10 +141,10 @@ answer), or why its role is open, and below them every open question:
 
 | Question                                                      | Options                                                  | Preselected                                        |
 | ------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
-| What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace; no role with which no well could be measured while another role leaves one) | nothing                                            |
+| What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace; no role with which no well could be measured while another role leaves one; answers fine alone that leave no well together are refused when sent, saying why) | nothing                                            |
 | Which channel goes into `results.csv`? (several measured)     | every measured channel a well the run measures has       | the lowest wavelength, marked _suggested_          |
-| Which solution channel belongs to `<channel>`?                | every solution channel a well the run measures has, or none | none, marked _suggested_                           |
-| Well `<well>` was recorded more than once                     | each recording (with when it was acquired, its positions and files), or both | nothing                                            |
+| Which solution channel belongs to `<channel>`?                | every solution channel a well the run measures has and with which a well is still measured, or none | none, marked _suggested_                           |
+| Well `<well>` was recorded more than once                     | each recording the run can measure (with when it was acquired, its positions and files), or both | nothing                                            |
 | Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out (only the latter without the trace or the main channel) | nothing                                            |
 
 A channel one file records twice, or one that only wells whose files do not
@@ -488,15 +491,16 @@ the retry ran and the error outlived it), `error_type`, `error_message`. The
 stage says when the well was lost, and so where to look:
 
 - `read`: an ND2 could not be opened, or opening the well's files showed that
-  they do not fit together: another frame size, another number of positions,
-  other stage coordinates, or a file that changed after its header was read.
-  The whole well is gone, and `source_file` names every file of it
+  they do not fit together after all: a file that changed after its header was
+  read. The whole well is gone, and `source_file` names every file of it
   (`;`-joined), each as its path under the uploaded folder. So a `read` row may mean files that do not belong together,
   not a broken file; `error_message` says which.
 - `layout`: the headers alone show that the well cannot be measured as it
   stands, for example recorded twice and nobody chose, a part other wells
-  have is missing, its kinds of file occur unevenly, or its measured channels
-  hold different numbers of frames. A well recorded twice with one file per
+  have is missing, its kinds of file occur unevenly, its measured channels
+  hold different numbers of frames, or its measured or solution files show
+  other fields than the IRM's (another frame size, another number of
+  positions, other stage coordinates). A well recorded twice with one file per
   channel is split into its two recordings by each file's acquisition time;
   when a file records none (or only the acquisition PC's local date string),
   the well is refused as "cannot be assembled" rather than paired by a guess,

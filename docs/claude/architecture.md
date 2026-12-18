@@ -449,6 +449,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     position count, same frame size, stage XY within 5 µm. A stage loop in one
     file and none in the other is refused too (of 73 real files, all 3
     multi-position ones carry one and none of the 70 single-position ones does).
+    One comparison, `layout.fields_differ`: `build_wells` refuses such a well
+    from the headers (`layout.misaligned`, `filesDoNotFit`, stage `layout`) and
+    the questions never offer what only it holds; `iter_positions` checks the
+    pixels by it again, for a file changed after its header was read.
   - **Frame times go through `loop_indices`**, never `p * n_t + t`: a
     time-outer file read the NEXT position's clock (2.376 s for 16.939 s on a
     real recording) while every position-outer fake stayed green.
