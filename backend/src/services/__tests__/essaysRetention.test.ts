@@ -1510,6 +1510,30 @@ describe('deleteJob', () => {
     expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
     expect(inputLocks().size).toBe(0);
   });
+
+  it('a delete that lands while the worker reads the folder for a rerun leaves nothing to dispatch', async () => {
+    // The other order: the rerun's check under the lock has passed and the
+    // worker is reading the folder (no lock is held for that request, which
+    // may take minutes). The delete takes the lock and removes the files and
+    // the row; the rerun's claim, under the lock again, finds the row gone.
+    const id = 'nw-late';
+    const { dir, zip } = await finishedWithZip(id);
+    await manifestWriteFails(id);
+    const service = mod.EssaysService.getInstance();
+    let deleted: unknown;
+    http.post.mockImplementationOnce(async () => {
+      deleted = await service.deleteJob('u1', id);
+      return { data: READY };
+    });
+
+    expect(await service.rerunJob('u1', id)).toEqual({ ok: false, reason: 'not_found' });
+
+    expect(deleted).toEqual({ ok: true });
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual(['/inspect']);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
+    expect(inputLocks().size).toBe(0);
+  });
 });
 
 describe('rerunJob and the notices on the card', () => {
