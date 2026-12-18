@@ -102,8 +102,11 @@ measured and a second one was lost.
 A well recorded **twice** (two complete sets of files under one well name) is
 a question too: which recording counts, or both, each then measured as a
 recording of its own. So is a well that lacks a channel the run reads in the
-other wells: measure what it has, or leave it out of the run (a well without
-its trace channel can only be left out). A run nobody asked measures neither:
+other wells: measure what it has, or leave it out of the run. A well without
+its trace channel, or without the main channel, can only be left out: nothing
+of it could be measured, and the window says why. While the main channel is
+still being asked, a well that lacks one of the measured channels is asked
+about only in the next round, once the main channel is chosen. A run nobody asked measures neither:
 both are listed in `failures.csv` with stage `layout` and the reason, and in
 `wells.csv`; nothing of them is overwritten or guessed. So is a well whose
 measured channels hold different numbers of frames, because every table must
@@ -123,7 +126,7 @@ answer), or why its role is open, and below them every open question:
 | Which channel goes into `results.csv`? (several measured)     | every measured channel                                   | the lowest wavelength, marked _suggested_          |
 | Which solution channel belongs to `<channel>`?                | every solution channel, or none                          | none, marked _suggested_                           |
 | Well `<well>` was recorded more than once                     | each recording (with when it was acquired, its positions and files), or both | nothing                                            |
-| Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out               | nothing                                            |
+| Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out (only the latter without the trace or the main channel) | nothing                                            |
 
 A channel one file records twice can only be skipped, so its question starts
 on that one option. When several wells ask the same question, one button

@@ -612,7 +612,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   solution}`, `role` null while asked), `main`, `questions`
   (`{q, target, params, options, suggestion, suggestedBy}`, `q` one of
   `Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well recorded
-  more than once, `Q6` a well lacking a channel), `ready` and `error`. A
+  more than once, `Q6` a well lacking a channel; `skip` only, flagged
+  `traceMissing` or `mainMissing` in `params`, for a well without the trace
+  or the main channel), `ready` and `error`. A
   waiting job's questions are the stored round; a `failed` run that stopped
   for questions before the page asked (its `status.json` records them) is
   inspected live, with the answers it already has (answers the worker

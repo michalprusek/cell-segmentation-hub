@@ -496,7 +496,10 @@ runs at a time and the queue does not survive a restart.
 `/inspect` takes `{inputDir, options?, answers?}` and answers what the folder
 still needs answered after `answers`: its channels with their roles, the open
 questions (`Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well
-recorded more than once, `Q6` a well lacking a channel) with the run's own
+recorded more than once, `Q6` a well lacking a channel: `skip` only, with
+`traceMissing` or `mainMissing` in its params, for a well without the trace or
+the main channel, and asked only once `Q2` is answered when the well lacks a
+measured channel) with the run's own
 default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
 never on the job queue, loads no model and touches no GPU, and caches the
 parsed headers next to the job's input (`--headers-cache`,

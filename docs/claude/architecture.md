@@ -575,7 +575,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     (worker `POST /inspect`: a plain `def`, off the job queue, at most
     `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
     --inspect --answers --headers-cache`) returns the open round:
-    Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles. Q2/Q3 carry a
+    Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles; a Q6 of a
+    well short of a measured channel waits for Q2's answer (the round after),
+    and a well without the trace or the main channel is offered `skip` only
+    (`traceMissing` / `mainMissing`), as `nd2_io._recording_problem` refuses
+    it (a "measure" there ran into that refusal on 2026-12-18). Q2/Q3 carry a
     `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
     `EssaysService.submitJob` creates the row `awaiting_channels` with no
     set (`readingChannels` marks it first), and `settleChannels` inspects and
