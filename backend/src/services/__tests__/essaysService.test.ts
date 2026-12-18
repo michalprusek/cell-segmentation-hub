@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
 import { Prisma } from '@prisma/client';
 
@@ -69,6 +69,16 @@ import { logger } from '../../utils/logger';
 
 const USER = 'user-1';
 const JOB = 'job-1';
+
+// The constructor starts the 5 s reconcile timer, which also reads the
+// channels of waiting jobs (retryUnreadChannels: findMany, then /inspect).
+// The one instance of this file is built under fake intervals, so the timer
+// never fires and adds nothing to the call lists asserted below.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  EssaysService.getInstance();
+  vi.useRealTimers();
+});
 
 const fsError = (code: string) =>
   Object.assign(new Error(`${code}: test`), { code });
