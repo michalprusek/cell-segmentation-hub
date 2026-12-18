@@ -1,6 +1,6 @@
 """The questions against the reader: generated folders, judged by an oracle of their own.
 
-Review of PR #718 (T1-T4, and round 2). The properties in test_inspect.py ask
+Review of PR #718 (T1-T4, rounds 2 and 3). The properties in test_inspect.py ask
 whether the reader takes a well through ``build_wells``, whose refusals are
 ``layout.reader_refusal``, the rule that also narrows the options. A rule both
 sides got wrong the same way could not show there, and neither could a refusal
@@ -17,8 +17,11 @@ over ``FakeND2``. Which recording the reader takes is judged twice:
 The reference takes the wells and their recordings from the layout (which
 files make one recording is not what is tested here). It imports none of the
 rules that narrow the questions: ``_measurable`` decides what the reader takes,
-and ``_rule4`` pairs a solution channel by the wavelength in its name.
-Properties:
+``_by_rule4`` pairs a solution channel by the wavelength in its name, for every
+measured channel at once, and the wells a run leaves out (Q6 "skip") or the
+recordings it picks (Q5) are read off the answers sent, never off the plan
+(round 3: a well to skip that the plan dropped was measured, and a reference
+taking its wells from ``plan.missing`` measured it too). Properties:
 
 1. **The reader is the reference.** In every run the page can start, the code
    measures exactly the recordings the reference measures, under the roles,
@@ -40,13 +43,33 @@ Properties:
    otherwise Q3 asks, offering exactly the solution channels with which such a
    recording is read beside the other channels' partners, or no partner is
    left to offer. Q3 never offers only other laser lines while the folder has
-   solution channels of the measured channel's own (round 3).
+   solution channels of the measured channel's own (round 3). The partners
+   are weighed together, as the reader takes them (round 3): when those the
+   rule chose leave no recording read together, Q3 asks about each of them; one
+   that no recording read with the others holds beside its channel is none, and
+   so is one the only main channel on offer leaves so. The main channels on
+   offer (Q2) are the measured channels a recording read with these partners
+   holds.
+6. **Nothing read, nothing narrowed** (round 3): when the roles leave no
+   recording the reader takes, rule 4 and Q3 are those of the names alone and
+   every measured channel is on offer as the main one; the run then names
+   every well's problem.
+7. **An answer the page offered is followed, or refused with the reason**
+   (round 3): in a run the page can start, every answer sent is in the plan and
+   the plan does what it says (the role, the main channel, the partner, the
+   recording, the well left out), and no recording of a well answered "skip" is
+   measured. No round offers a question an answer of the same round takes away
+   again: the planner's net for that ("the later answers leave ... unasked")
+   never fires on answers the page offered.
+8. **A partner is read beside its channel** (round 3): in a run the page can
+   start that measures anything, every partner the plan names is held beside
+   its channel by some recording the reader takes.
 
-Properties 4 and 5 are checked in the first round after the roles (Q2, Q3, Q5
+Properties 4-6 are checked in the first round after the roles (Q2, Q3, Q5
 are all asked there, the partners of rule 4 known), Q1 in every round that
-asks it, Q6 wherever it is asked. None of them is checked when no recording
-can be read under the roles at all: then the questions are not narrowed, and
-the run names every well's problem.
+asks it, Q6 wherever it is asked; 4 and 5 not when no recording can be read
+under the roles at all (property 6 is checked then). Properties 1, 3, 7 and 8
+are checked in every run the page can start, and the net of 7 in every round.
 """
 from __future__ import annotations
 
@@ -69,8 +92,10 @@ import layout_fakes as fakes  # noqa: E402
 from layout_fakes import FakeND2  # noqa: E402
 
 ROOT = Path("/data")
-#: The fields of a well, moved 50 um: another place on the plate.
+#: The fields of a well, moved 50 um along x or along y: another place on the plate
+#: (round 3, N1: a reader comparing x alone took a well moved along y).
 SHIFTED = [(x + 50.0, y) for x, y in fakes.FIELDS]
+SHIFTED_Y = [(x, y + 50.0) for x, y in fakes.FIELDS]
 #: Frames are not square, so a reader that swapped height and width would show.
 SIZE = (6, 8)
 TRANSPOSED = (8, 6)
@@ -85,12 +110,13 @@ class F:
     frames: int = 1
     positions: int = 4
     size: "int | tuple[int, int]" = SIZE
-    stage: str = "fields"           # "fields", "shifted" or "none" (no stage loop)
+    stage: str = "fields"           # "fields", "shifted", "shifted_y" or "none" (no stage loop)
     start_s: float = 0.0            # the second recording of a well: later
 
     def fake(self) -> FakeND2:
         return FakeND2(list(self.channels), base=1000, frames=self.frames, positions=self.positions,
-                       size=self.size, stage={"fields": fakes.FIELDS, "shifted": SHIFTED, "none": None}[self.stage],
+                       size=self.size, stage={"fields": fakes.FIELDS, "shifted": SHIFTED, "shifted_y": SHIFTED_Y,
+                              "none": None}[self.stage],
                        start_s=self.start_s)
 
     @property
@@ -158,23 +184,60 @@ class Facts:
         return False
 
 
-def _reference(facts: Facts, plan, *, chosen: bool = True) -> "set[tuple[str, int]]":
-    """The recordings a run of ``plan`` measures, from the files' facts alone, under
-    the plan's roles, partners and main channel. ``chosen``: only the wells and
-    recordings the answers keep (Q6 "skip" drops a well, Q5 picks recordings);
-    else every recording of every well the layout accepts."""
+def _run(plan) -> tuple:
+    """The roles, the partners and the main channel of ``plan``, by channel name."""
     name_of = {c.key: c.name for c in plan.channels}
     roles = {c.name: c.role for c in plan.channels}
     partners = {c.name: name_of[c.solution] for c in plan.channels if c.role == "measure" and c.solution}
+    return roles, partners, name_of[plan.main]
+
+
+def _reference(facts: Facts, plan, given=(), *, chosen: bool = True) -> "set[tuple[str, int]]":
+    """The recordings a run of ``plan`` measures, from the files' facts alone, under
+    the plan's roles, partners and main channel. ``chosen``: only the wells and
+    recordings the answers ``given`` keep, read off the answers themselves, not
+    off the plan (a Q6 "skip" drops a well, a Q5 answer picks its recordings);
+    else every recording of every well the layout accepts."""
+    roles, partners, main = _run(plan)
     which = None
     if chosen:
-        which = set()
-        for w in facts.wells:
-            if plan.missing.get(w.well_id) == "skip":
-                continue
-            choice = plan.duplicates.get(w.well_id) if len(w.recordings) > 1 else "both"
-            which |= {(w.well_id, r.recording) for r in w.recordings if choice == "both" or str(r.recording) == choice}
-    return facts.taken(roles, partners, name_of[plan.main], which)
+        skipped = {a.target for a in given if a.q == "Q6" and a.value == "skip"}
+        picked = {a.target: a.value for a in given if a.q == "Q5"}
+        which = {(w.well_id, r.recording) for w in facts.wells if w.well_id not in skipped
+                 for r in w.recordings
+                 if len(w.recordings) == 1 or picked.get(w.well_id, "both") in ("both", str(r.recording))}
+    return facts.taken(roles, partners, main, which)
+
+
+#: What a plan does with each answer it follows (property 7).
+FOLLOWED = {
+    "Q1": lambda plan, a: {c.key: c.role for c in plan.channels}.get(a.target) == a.value,
+    "Q2": lambda plan, a: plan.main == a.value,
+    "Q3": lambda plan, a: ({c.key: c.solution for c in plan.channels}.get(a.target)
+                           == (None if a.value == "none" else a.value)),
+    "Q5": lambda plan, a: plan.duplicates.get(a.target) == a.value,
+    "Q6": lambda plan, a: plan.missing.get(a.target) == a.value,
+}
+
+
+def _followed(facts: Facts, plan, given, code) -> list:
+    """Breaches of properties 7 and 8 in a run the page can start: an answer sent
+    that the plan does not hold or does not do, a recording measured of a well
+    answered "skip", a partner held beside its channel by no recording read."""
+    bad: list = []
+    kept = {(a.q, a.target, a.value) for a in plan.answers}
+    for a in given:
+        if (a.q, a.target, a.value) not in kept or not FOLLOWED[a.q](plan, a):
+            bad.append(("not-followed", _where(given), (a.q, a.target, a.value)))
+    skipped = {a.target for a in given if a.q == "Q6" and a.value == "skip"}
+    if any(well in skipped for well, _recording in code):
+        bad.append(("skipped-measured", _where(given), sorted(rec for rec in code if rec[0] in skipped)))
+    roles, partners, main = _run(plan)
+    read = [facts.held[rec] for rec in sorted(facts.taken(roles, partners, main))]
+    for m, p in sorted(partners.items()):
+        if read and not any(m in held and p in held for held in read):
+            bad.append(("partner-unread", _where(given), m, p))
+    return bad
 
 
 def _code(lay, plan) -> "set[tuple[str, int]]":
@@ -193,39 +256,76 @@ def _code(lay, plan) -> "set[tuple[str, int]]":
     return out
 
 
-def _rule4(facts: Facts, m: str, roles, others: "dict[str, str]") -> tuple:
-    """What rule 4 and Q3 should make of measured channel ``m``, from the names
-    and the facts: ("pair", partner or None) or ("ask", the candidates).
+def _rule(m: str, solutions: "list[str]", measured: "list[str]") -> "tuple[str | None, bool]":
+    """Rule 4 by the names alone: (the partner of ``m``, whether Q3 asks instead).
+    The one solution channel of ``m``'s wavelength, or the lone pair when neither
+    name carries one; with several, or none of the wavelength, Q3 asks."""
+    if not solutions:
+        return None, False
+    same = [s for s in solutions if _wavelength(s) is not None and _wavelength(s) == _wavelength(m)]
+    if len(same) == 1:
+        return same[0], False
+    if len(measured) == 1 and len(solutions) == 1 and _wavelength(m) is None and _wavelength(solutions[0]) is None:
+        return solutions[0], False
+    return None, True
 
-    A solution channel is usable when a recording holding it and ``m`` is read
-    with it (alone, for the rule; beside the ``others`` partners, for what Q3
-    offers). The rule pairs the one solution channel of ``m``'s wavelength, or
-    the lone pair when neither name carries one, when it is usable, and gives
-    none when it is not. With several of the wavelength Q3 asks among the
-    usable ones, unless none of those of the wavelength is usable: a solution
-    channel of another laser line says nothing about ``m`` (round 3, the
-    owner's decision). With none of the wavelength at all Q3 asks, as main
-    did. With nothing usable to offer, no partner.
+
+def _by_rule4(facts: Facts, roles) -> tuple:
+    """What rule 4, Q3 and Q2 should make of every measured channel at once, from
+    the names and the facts alone: (measured channel -> ("pair", partner or None)
+    or ("ask", the candidates); the measured channels on offer as the main one;
+    the main channel when only one is).
+
+    A solution channel is usable for ``m`` beside some partners when a recording
+    holding both is read with them. The rule's partner is kept when usable alone,
+    and is none when it is not. Q3 asks where the rule asks, among the channels
+    usable alone, unless none of ``m``'s wavelength the folder has is: a solution
+    channel of another laser line says nothing about ``m`` (round 3, the owner's
+    decision); with none of the wavelength at all Q3 asks, as main did. Then the
+    reader takes the partners together (round 3): when those the rule kept leave
+    no recording read at all, Q3 asks about each of them instead; else one that
+    no recording read with all of them holds beside its channel is none. Q3
+    offers the candidates still usable beside the others' partners, and with
+    none left there is no partner. The main channels on offer are the measured
+    channels some recording read with those partners holds; when only one is, a
+    partner it leaves beside its channel in no recording read is none.
     """
     solutions = sorted(n for n, r in roles.items() if r == "solution")
-    measured = [n for n, r in roles.items() if r == "measure"]
+    measured = sorted(n for n, r in roles.items() if r == "measure")
 
-    def usable(s, beside):
-        return any(m in held and s in held and _measurable(held, roles, {**beside, m: s}, None)
-                   for held in facts.held.values())
+    def read(partners, main=None):
+        return [held for held in facts.held.values() if _measurable(held, roles, partners, main)]
 
-    if not solutions:
-        return ("pair", None)
-    same = [s for s in solutions if _wavelength(s) is not None and _wavelength(s) == _wavelength(m)]
-    rule = (same[0] if len(same) == 1 else
-            solutions[0] if (len(measured) == 1 and len(solutions) == 1 and _wavelength(m) is None
-                             and _wavelength(solutions[0]) is None) else None)
-    if rule is not None:
-        return ("pair", rule if usable(rule, {}) else None)
-    if same and not any(usable(s, {}) for s in same):
-        return ("pair", None)
-    candidates = [s for s in solutions if usable(s, {}) and usable(s, others)]
-    return ("ask", candidates) if candidates else ("pair", None)
+    def usable(m, s, beside):
+        return any(m in held and s in held for held in read({**beside, m: s}))
+
+    alone = {m: [s for s in solutions if usable(m, s, {})] for m in measured}
+    rule: "dict[str, str]" = {}
+    asked: "set[str]" = set()
+    for m in measured:
+        partner, ask = _rule(m, solutions, measured)
+        same = {s for s in solutions if _wavelength(s) is not None and _wavelength(s) == _wavelength(m)}
+        if ask and not (same and not same & set(alone[m])):
+            asked.add(m)
+        elif partner in alone[m]:
+            rule[m] = partner
+    if rule and not read(rule):
+        asked |= set(rule)
+        rule = {}
+    rule = {m: p for m, p in rule.items() if any(m in held and p in held for held in read(rule))}
+    want = {m: ("pair", rule.get(m)) for m in measured}
+    for m in sorted(asked):
+        candidates = [s for s in alone[m] if usable(m, s, {k: p for k, p in rule.items() if k != m})]
+        if candidates:
+            want[m] = ("ask", candidates)
+    mains = [m for m in measured if any(m in held for held in read(rule))]
+    main = mains[0] if len(mains) == 1 else None
+    if main is not None:
+        kept = read(rule, main)
+        for m, p in rule.items():
+            if not any(m in held and p in held for held in kept):
+                want[m] = ("pair", None)
+    return want, mains, main
 
 
 def _round(given, r):
@@ -244,10 +344,32 @@ def _offered(facts: Facts, r, given) -> list:
     name = {c["key"]: c["name"] for c in r["channels"]}
     key = {v: k for k, v in name.items()}
     roles = {c["name"]: c["role"] for c in r["channels"]}
+    asked = {(q["q"], q["target"]): q["options"] for q in r["questions"]}
+    main = name.get(r["main"]) if r["main"] else None
+    first = (not any(q == "Q1" for q, _t in asked)
+             and not any(a.q in ("Q2", "Q3", "Q5", "Q6") for a in given))
+
+    def got(m):
+        return (("ask", sorted(name[o] for o in asked[("Q3", key[m])] if o != "none"))
+                if ("Q3", key[m]) in asked else ("pair", partners.get(m)))
+
+    partners = {name[c["key"]]: name[c["solution"]] for c in r["channels"] if c["role"] == "measure" and c["solution"]}
+    q2 = sorted(name[o] for o in asked.get(("Q2", None), []))
+    measured = sorted(n for n, ro in roles.items() if ro == "measure")
+    if first and measured and not facts.taken(roles, {}):
+        # Property 6: nothing read under these roles, nothing narrowed.
+        solutions = sorted(n for n, ro in roles.items() if ro == "solution")
+        for m in measured:
+            partner, ask = _rule(m, solutions, measured)
+            want = ("ask", solutions) if ask else ("pair", partner)
+            if got(m) != want:
+                bad.append(("unnarrowed-partner", _where(given), m, got(m), want))
+        if (q2 or [main]) != (measured if len(measured) >= 2 else [measured[0]]):
+            bad.append(("unnarrowed-main", _where(given), q2 or main, measured))
+        return bad
     if not facts.any_role_reads({n: ro for n, ro in roles.items() if ro is not None},
                                 [n for n, ro in roles.items() if ro is None]):
         return bad  # nothing narrowed: no recording can be read whatever is answered
-    asked = {(q["q"], q["target"]): q["options"] for q in r["questions"]}
     q1 = [name[t] for (q, t) in asked if q == "Q1"]
     answered = {name[a.target] for a in given if a.q == "Q1"}
     for (q, target), options in asked.items():
@@ -269,34 +391,27 @@ def _offered(facts: Facts, r, given) -> list:
                 bad.append(("not-offered", _where(given), ("Q1", target, role)))
     if q1:
         return bad
-    partners = {name[c["key"]]: name[c["solution"]] for c in r["channels"] if c["role"] == "measure" and c["solution"]}
-    main = name.get(r["main"]) if r["main"] else None
     for (q, target), options in asked.items():
         if q == "Q6" and options == ["skip"]:
             if facts.taken(roles, partners, main, {rec for rec in facts.held if rec[0] == target}):
                 bad.append(("not-offered", _where(given), ("Q6", target, "measure")))
-    if any(a.q in ("Q2", "Q3", "Q5", "Q6") for a in given):
+    if not first or not facts.taken(roles, {}):
         return bad
-    # The first round after the roles: Q2, Q3 and Q5 are asked here if anywhere.
-    if not facts.taken(roles, {}):
-        return bad
-    measured = sorted(n for n, ro in roles.items() if ro == "measure")
+    # The first round after the roles: Q2, Q3 and Q5 are asked here if anywhere,
+    # and the reference decides every partner and the main channel itself.
+    want, mains, main_ref = _by_rule4(facts, roles)
     for m in measured:
-        want = _rule4(facts, m, roles, {n: p for n, p in partners.items() if n != m})
-        got = (("ask", sorted(name[o] for o in asked[("Q3", key[m])] if o != "none"))
-               if ("Q3", key[m]) in asked else ("pair", partners.get(m)))
-        if got != want:
-            bad.append(("partner", _where(given), m, got, want))
-    mains = [x for x in measured if any(x in held and _measurable(held, roles, partners, None)
-                                        for held in facts.held.values())]
-    if len(mains) >= 2 and sorted(name[o] for o in asked.get(("Q2", None), [])) != mains:
-        bad.append(("main", _where(given), sorted(name[o] for o in asked.get(("Q2", None), [])), mains))
-    if len(mains) == 1 and (("Q2", None) in asked or main != mains[0]):
+        if got(m) != want[m]:
+            bad.append(("partner", _where(given), m, got(m), want[m]))
+    if len(mains) >= 2 and q2 != mains:
+        bad.append(("main", _where(given), q2, mains))
+    if len(mains) == 1 and (q2 or main != main_ref):
         bad.append(("main", _where(given), main, mains))
+    kept = {m: d[1] for m, d in want.items() if d[0] == "pair" and d[1]}
     for w in facts.wells:
         if len(w.recordings) < 2:
             continue
-        read = sorted(str(rec[1]) for rec in facts.taken(roles, partners, main,
+        read = sorted(str(rec[1]) for rec in facts.taken(roles, kept, main_ref,
                                                          {(w.well_id, r.recording) for r in w.recordings}))
         want = (read or [str(r.recording) for r in w.recordings]) + ["both"]
         if asked.get(("Q5", w.well_id)) != want:
@@ -304,8 +419,13 @@ def _offered(facts: Facts, r, given) -> list:
     return bad
 
 
+#: How the planner's net (``layout._unfollowed``) refuses an answer a later answer
+#: of its round took away; test_readouts.py holds the message to it.
+UNFOLLOWED = "the later answers leave "
+
+
 def violations(folder, files: "list[F]") -> list:
-    """Every breach of the five properties in one folder, as readable tuples."""
+    """Every breach of the eight properties in one folder, as readable tuples."""
     folder.files.clear()
     paths = [folder.add(f.name, f.fake()) for f in files]
     spec = {f.name: f for f in files}
@@ -322,15 +442,18 @@ def violations(folder, files: "list[F]") -> list:
         r = layout.inspect_layout(lay, list(given))
         oks: list = []
         if r["error"] is not None:
+            if r["error"].startswith(UNFOLLOWED):
+                bad.append(("unfollowed", _where(given), r["error"]))
             ok = False
         else:
             bad.extend(_offered(facts, r, given))
             if r["ready"]:
                 plan = layout.apply_answers(lay, list(given))
-                ref = _reference(facts, plan)
+                ref = _reference(facts, plan, given)
                 code = _code(lay, plan)
                 if code != ref:
                     bad.append(("reader", _where(given), sorted(code), sorted(ref)))
+                bad.extend(_followed(facts, plan, given, code))
                 if (not _reference(facts, plan, chosen=False)
                         and not any(a.q == "Q1" and a.value == "skip" for a in given)):
                     empty_without_skip.append(_where(given))
@@ -372,6 +495,7 @@ def folder(monkeypatch):
 # --------------------------------------------------------------------------
 
 CLASSIC = ("IRM", "TIRF 488", "488 InSol")
+THREE = ("IRM", "TIRF 488", "TIRF 640")
 
 PICKED = [
     # Review of #715, reproduction A: TIRF 640 only in E05, which has no IRM.
@@ -477,11 +601,53 @@ PICKED = [
                   F("WellD04_b2.nd2", ("488 InSol",), stage="shifted", start_s=900),
                   F("WellD04_c2.nd2", ("488 Solution",), start_s=900)], id="second-recording-whose-partner-differs"),
     # Q3 weighs a candidate beside the partners the rule chose: 488 Solution fits only
-    # in D04, where 640 InSol, TIRF 640's partner by rule, is at another place.
+    # in D04, where 640 InSol, TIRF 640's partner by rule, is at another place. The
+    # hole generated seeds 910 and 2525 found in a wider run (kept here, round 3: the
+    # seeds draw other folders since the generator moves files along y too).
     pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF 488", "TIRF 640")), F("WellD04_b.nd2", ("488 InSol", "488 Solution")),
                   F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
                   F("WellD05_a.nd2", ("IRM", "TIRF 488", "TIRF 640")), F("WellD05_b.nd2", ("488 InSol",)),
                   F("WellD05_c.nd2", ("640 InSol",))], id="candidate-only-where-a-rule-partner-does-not-fit"),
+    # Round 3, finding 1: E05 lacks TIRF 488 and holds 640 InSol in the only file of it
+    # that fits (D04's has 2 positions); whether E05 lacks a channel the run reads
+    # depends on the main channel, answered in the same round as its well.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("640 InSol",), positions=2),
+                  F("WellD05_a.nd2", THREE),
+                  F("WellE05_a.nd2", ("IRM", "TIRF 640")), F("WellE05_b.nd2", ("640 InSol",))],
+                 id="well-to-skip-decided-by-the-main-channel"),
+    # Round 3, finding 2: each partner of the rule is read beside its channel alone, but
+    # 640 InSol only in D05, which holds no 488 InSol: together only D05 is read.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("488 InSol",)),
+                  F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
+                  F("WellD05_a.nd2", THREE), F("WellD05_c.nd2", ("640 InSol",))], id="rule-partners-each-alone"),
+    # Round 3, finding 3: each partner of the rule fits in one well, of another place in
+    # the other; together they leave no recording, and Q3 asks about both.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("488 InSol",)),
+                  F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
+                  F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("488 InSol",), stage="shifted"),
+                  F("WellD05_c.nd2", ("640 InSol",))], id="rule-partners-crossed"),
+    # Round 3, finding 8 and N13, N23: a partner of TIRF 488 answered beside Q2 may leave
+    # TIRF 640 in no recording read; the main channel then on offer is weighed with it.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD04_b.nd2", ("488 InSol",)),
+                  F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
+                  F("WellD05_a.nd2", ("IRM", "TIRF 488")), F("WellD05_b.nd2", ("488 InSol",)),
+                  F("WellD05_c.nd2", ("640 InSol",)), F("WellD05_d.nd2", ("488 Solution",))],
+                 id="main-channel-beside-an-answered-partner"),
+    pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF 640")), F("WellD04_b.nd2", ("640 InSol",)),
+                  F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("488 InSol",)),
+                  F("WellD05_c.nd2", ("640 InSol",), stage="shifted")], id="main-channel-beside-the-rule-partners"),
+    # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
+    # read under the roles, and the partners and the main channel are the names' alone.
+    pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),
+                  F("WellD05_a.nd2", ("IRM", "TIRF 488", "TIRF 640", "488 InSol", "640 InSol")),
+                  F("WellD05_b.nd2", ("IRM",))], id="nothing-read-under-the-roles"),
+    # Round 3, N1: files moved along y alone, not along x.
+    pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488")) for w in ("D04", "D05")]
+                 + [F(f"Well{w}_b.nd2", ("488 InSol",), stage="shifted_y") for w in ("D04", "D05")],
+                 id="partner-moved-along-y-everywhere"),
+    pytest.param([F("WellD04_a.nd2", CLASSIC), F("WellD05_a.nd2", CLASSIC),
+                  F("WellE05_a.nd2", CLASSIC), F("WellE05_b.nd2", ("TIRF 640",), stage="shifted_y")],
+                 id="640-only-in-a-well-whose-fields-differ-along-y"),
     # The lone pair: neither name carries a wavelength.
     pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF", "InSol")) for w in ("D04", "D05")], id="lone-pair"),
     pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF")), F("WellD04_b.nd2", ("InSol",), size=TRANSPOSED),
@@ -510,8 +676,8 @@ def _well(rng: random.Random, well: str, wide: bool = False) -> "list[F]":
     two, with now and then a channel twice in a file, an IRM in two files (a
     well the layout refuses) or a second recording, and each file with its own
     frames, positions, frame size and place. ``wide``: the wider pool, three
-    files a well at most, and files without a stage loop; the draws of a
-    narrow well are those the seeds in FOUND were found with."""
+    files a well at most, and files without a stage loop. A file at another
+    place is moved along x or along y, as often as before (round 3, N1)."""
     names = [c for c in (WIDE_POOL if wide else POOL) if rng.random() < 0.4]
     if wide:
         # Seven channels in one well make a tree of questions a minute long to walk.
@@ -533,12 +699,14 @@ def _well(rng: random.Random, well: str, wide: bool = False) -> "list[F]":
     out = []
     for recording in range(2 if rng.random() < 0.12 else 1):
         for i, part in enumerate(parts):
+            frames = 3 if rng.random() < 0.2 else 1
+            positions = 2 if rng.random() < 0.12 else 4
+            size = TRANSPOSED if rng.random() < 0.08 else SIZE
+            place = rng.random()
+            stage = ("shifted" if place < 0.04 else "shifted_y" if place < 0.08
+                     else "none" if wide and rng.random() < 0.1 else "fields")
             out.append(F(f"Well{well}_{'abcd'[i]}{recording + 1 if recording else ''}.nd2", tuple(part),
-                         frames=3 if rng.random() < 0.2 else 1, positions=2 if rng.random() < 0.12 else 4,
-                         size=TRANSPOSED if rng.random() < 0.08 else SIZE,
-                         stage="shifted" if rng.random() < 0.08 else ("none" if wide and rng.random() < 0.1
-                                                                     else "fields"),
-                         start_s=900.0 * recording))
+                         frames=frames, positions=positions, size=size, stage=stage, start_s=900.0 * recording))
     return out
 
 
@@ -549,17 +717,6 @@ def generated(seed: int, wide: bool = False) -> "list[F]":
 
 #: Generated folders per CI chunk; ESSAYS_SWEEP_FOLDERS widens a local run.
 PER_CHUNK = int(os.environ.get("ESSAYS_SWEEP_FOLDERS", "60"))
-
-
-#: Seeds beyond the CI chunks that found a hole in a wider run, kept: a partner
-#: question (Q3) offered a channel whose file fits the trace's only in the well
-#: a partner the rule chose for another channel had already refused.
-FOUND = [910, 2525]
-
-
-@pytest.mark.parametrize("seed", FOUND)
-def test_seeds_that_found_a_hole(folder, seed):
-    assert violations(folder, generated(seed)) == []
 
 
 @pytest.mark.parametrize("wide,chunk", [(False, c) for c in range(4)] + [(True, c) for c in range(2)])

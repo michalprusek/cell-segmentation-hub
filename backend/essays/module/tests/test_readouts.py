@@ -907,6 +907,8 @@ def test_an_answer_a_later_round_leaves_unasked_is_refused_not_dropped(folder):
     q2 = _user("Q2", None, "TIRF_488")
     problem = layout._unfollowed(lay, [], [q2, _user("Q6", "D05", "skip")])
     assert problem is not None and "Q6 D05 (answered 'skip')" in problem
+    # The oracle (test_questions_against_the_reader.UNFOLLOWED) knows the net by this.
+    assert problem.startswith("the later answers leave ")
     assert layout._unfollowed(lay, [], [q2, _user("Q6", "E05", "skip")]) is None
 
 
