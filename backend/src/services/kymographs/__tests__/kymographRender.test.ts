@@ -217,6 +217,7 @@ function result(
     rowFrames: [0, 1, 3],
     kymobutlerWeights: 'finetuned',
     answerVersion: 'ml-v1',
+    flatFieldProfile: null,
     ...overrides,
   };
 }
@@ -392,6 +393,7 @@ describe("mode 'image'", () => {
       velocityError: null,
       detection: null,
       geometryHash: trackGeometryHash(INDEX_A, 'T'),
+      flatFieldProfile: null,
     });
   });
 
@@ -939,6 +941,20 @@ describe('every mode', () => {
     expect(response.filteredDimTrackCount).toBe(2);
     expect(response.unmeasuredTrackCount).toBe(1);
   });
+
+  it('passes the flat-field profile through', async () => {
+    build.mockResolvedValueOnce(
+      result({ flatFieldProfile: 'insol.nd2:488:a1b2c3d4e5f6' })
+    );
+    const response = await render({ channel: 'GFP', mode: 'auto' });
+    expect(response.flatFieldProfile).toBe('insol.nd2:488:a1b2c3d4e5f6');
+  });
+
+  it('answers null for a build without a flat-field profile', async () => {
+    build.mockResolvedValueOnce(result());
+    const response = await render({ channel: 'GFP', mode: 'auto' });
+    expect(response.flatFieldProfile).toBeNull();
+  });
 });
 
 describe('the kymograph store', () => {
@@ -1290,6 +1306,129 @@ describe('the kymograph store', () => {
     await render(IMAGE);
     await render(IMAGE);
     expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  describe('with a flat-field profile on file (#717)', () => {
+    const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
+    const PROFILE = {
+      schema: 'spheroseg.flat_field/1',
+      id: 'a1b2c3d4e5f6',
+      label: LABEL,
+      degree: 1,
+      coefficients: [1, 0.05, -0.05],
+      width: 64,
+      height: 64,
+      offset: 109.5,
+      offset_source: 'estimated',
+      reference: { file: 'insol.nd2', channel: '488' },
+      n_fields: 4,
+      fit_r2: 0.99,
+      corner_over_centre: [0.7, 0.68, 0.66, 0.65],
+      signal_above_offset: 820,
+      clipped_fraction: 0,
+    };
+    async function putSidecar(profile: Record<string, unknown>) {
+      const file = path.join(
+        h.uploadDir,
+        'projects',
+        'p1',
+        'images',
+        'c1',
+        'flat_field.json'
+      );
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(
+        file,
+        JSON.stringify({
+          schema: 'spheroseg.flat_field_sidecar/1',
+          createdAt: '2026-12-18T00:00:00Z',
+          references: ['insol.nd2'],
+          channels: { GFP: profile },
+          skipped: {},
+        })
+      );
+    }
+    const prefix = (name: string) => name.split('.')[0];
+
+    it('the trajectories are stored and served with the profile, under a version of their own', async () => {
+      await putSidecar(PROFILE);
+      build.mockResolvedValueOnce(imageResult());
+      await render(IMAGE);
+      build.mockResolvedValueOnce(
+        result({ tracks: DETECTED, flatFieldProfile: LABEL })
+      );
+      const first = await render(TRAJECTORIES);
+      expect(first.flatFieldProfile).toBe(LABEL);
+
+      const second = await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+      expect(second).toStrictEqual(first);
+      expect(second.flatFieldProfile).toBe(LABEL);
+
+      const files = await storeFiles();
+      const image = files.find(f => f.endsWith('.image.kymo.json'));
+      const auto = files.find(f => f.endsWith('.auto.kymo.json'));
+      expect(files).toHaveLength(2);
+      expect(prefix(auto!)).not.toBe(prefix(image!));
+    });
+
+    it('another profile is a miss for the trajectories, not for the picture', async () => {
+      await putSidecar(PROFILE);
+      build.mockResolvedValueOnce(imageResult());
+      await render(IMAGE);
+      build.mockResolvedValueOnce(
+        result({ tracks: DETECTED, flatFieldProfile: LABEL })
+      );
+      await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+
+      await putSidecar({ ...PROFILE, coefficients: [1, 0.06, -0.05] });
+      build.mockResolvedValueOnce(
+        result({ tracks: DETECTED, flatFieldProfile: LABEL })
+      );
+      await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(3);
+      await render(IMAGE);
+      expect(build).toHaveBeenCalledTimes(3);
+    });
+
+    it('a profile written after the trajectories were stored is a miss: they were not corrected', async () => {
+      build.mockResolvedValueOnce(result({ tracks: DETECTED }));
+      const plain = await render(TRAJECTORIES);
+      expect(plain.flatFieldProfile).toBeNull();
+      await putSidecar(PROFILE);
+      build.mockResolvedValueOnce(
+        result({ tracks: DETECTED, flatFieldProfile: LABEL })
+      );
+      const corrected = await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+      expect(corrected.flatFieldProfile).toBe(LABEL);
+    });
+
+    it('trajectories corrected with another profile than the one on file are served, not stored', async () => {
+      // Review of #717, round 2, finding 4: the stamp is read before the
+      // request, the request reads the sidecar again. An answer naming
+      // another profile id than the stamp's is not kept under the stamp.
+      await putSidecar(PROFILE);
+      build.mockResolvedValue(
+        result({ tracks: DETECTED, flatFieldProfile: 'insol.nd2:488:0123456789ab' })
+      );
+      const response = await render(TRAJECTORIES);
+      expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
+      expect(await storeFiles()).toEqual([]);
+      await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+    });
+
+    it('uncorrected trajectories under a profile are served, not stored', async () => {
+      await putSidecar(PROFILE);
+      build.mockResolvedValue(result({ tracks: DETECTED }));
+      const response = await render(TRAJECTORIES);
+      expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
+      expect(await storeFiles()).toEqual([]);
+      await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('a store that cannot be written does not fail the render', async () => {

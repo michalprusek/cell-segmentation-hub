@@ -676,6 +676,56 @@ describe('images', () => {
     expect(cfg?.signal).toBe(controller.signal);
   });
 
+  it('uploadVideo — sends the flat-field flag and every reference', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+    const refs = [
+      new File([new Blob(['a'])], 'insol_488.nd2'),
+      new File([new Blob(['b'])], 'insol_561.tif'),
+    ];
+
+    // The calls, not `getAll`: the test setup's FormData polyfill keeps only
+    // the last value of a key, where a browser's keeps every one.
+    const append = vi.spyOn(FormData.prototype, 'append');
+    try {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
+
+      const sent = append.mock.calls.map(([key, value]) => [
+        key,
+        value instanceof File ? value.name : value,
+      ]);
+      expect(sent).toEqual([
+        ['video', 'v.nd2'],
+        ['registerChannels', 'true'],
+        ['flatField', 'true'],
+        ['flatFieldReference', 'insol_488.nd2'],
+        ['flatFieldReference', 'insol_561.tif'],
+      ]);
+    } finally {
+      append.mockRestore();
+    }
+  });
+
+  it('uploadVideo — sends no flat-field field without references', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+
+    for (const refs of [undefined, []]) {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
+      const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
+      expect(body.has('flatField')).toBe(false);
+      expect(body.has('flatFieldReference')).toBe(false);
+    }
+  });
+
   it('uploadVideo — leaves config.signal undefined without a signal', async () => {
     mockAxiosInstance.post.mockResolvedValue({
       data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },

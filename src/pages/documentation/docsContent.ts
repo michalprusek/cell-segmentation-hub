@@ -304,6 +304,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'addChannel',
             'tracking',
             'kymographs',
+            'flatField',
           ]),
         },
       ],
@@ -856,6 +857,12 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           label: s('docs.exportFeatures.exportNote'),
           text: s('docs.exportFeatures.exportNoteText'),
         },
+        {
+          kind: 'note',
+          tone: 'info',
+          label: s('docs.exportFeatures.flatFieldNote'),
+          text: s('docs.exportFeatures.flatFieldNoteText'),
+        },
       ],
     },
 
@@ -915,6 +922,12 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           tone: 'info',
           label: s('docs.automatedEssays.retentionNote'),
           text: s('docs.automatedEssays.retentionNoteText'),
+        },
+        {
+          kind: 'note',
+          tone: 'info',
+          label: s('docs.automatedEssays.flatFieldNote'),
+          text: s('docs.automatedEssays.flatFieldNoteText'),
         },
       ],
     },

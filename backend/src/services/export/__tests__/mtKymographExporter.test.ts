@@ -1623,14 +1623,47 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
         'total_run_time_s', 'intensity_signal', 'intensity_background',
         'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
-        'frame_interval_ms', 'time_edge',
+        'frame_interval_ms', 'time_edge', 'flat_field_profile',
       ]);
       expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
         'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
         'segment', 'kind', 'direction', 'start_frame', 'end_frame', 'run_time_s',
         'run_length_um', 'velocity_um_s', 'velocity_px_frame', 'intensity_signal',
         'intensity_background', 'intensity_minus_background', 'pixel_size_um',
-        'frame_interval_ms',
+        'frame_interval_ms', 'flat_field_profile',
+      ]);
+    });
+
+    it('names the flat-field profile last on every row, blank when none', async () => {
+      oneTrackedVideo(['T1', 'kinesin']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result: {
+            ...(resultWith([{ source: 'auto', phases: [phase(0, 2)] }]) as object),
+            flatFieldProfile:
+              i.trackId === 't1' ? 'insol.nd2:488:a1b2c3d4e5f6' : null,
+          },
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      const lastCells = (name: string): unknown[] => {
+        const out: unknown[] = [];
+        wb.getWorksheet(name)!.eachRow((row, i) => {
+          if (i > 1) {
+            const values = row.values as unknown[];
+            // A blank trailing cell is not stored, so read the column itself.
+            out.push(values[headerOf(wb.getWorksheet(name)).length] ?? null);
+          }
+        });
+        return out;
+      };
+      expect(lastCells('g')).toEqual([null, 'insol.nd2:488:a1b2c3d4e5f6']);
+      expect(lastCells('g segments')).toEqual([
+        null,
+        'insol.nd2:488:a1b2c3d4e5f6',
       ]);
     });
 
@@ -1700,7 +1733,7 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       ]);
     });
 
-    it('writes the time edge in the last column, after the calibration', async () => {
+    it('writes the time edge right after the calibration', async () => {
       oneTrackedVideo(['T1']);
       mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
         inputs.map(() => ({ result: resultWith([{ source: 'auto' }]) }))
@@ -1711,7 +1744,12 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       const ws = (await readWorkbook()).getWorksheet('g');
       const header = headerOf(ws);
       const cells = ws!.getRow(2).values as unknown[];
-      expect(header.indexOf('time_edge')).toBe(header.length - 1);
+      // After the calibration, before the flat-field profile (#717), which
+      // was appended after it.
+      expect(header.indexOf('time_edge')).toBe(
+        header.indexOf('frame_interval_ms') + 1
+      );
+      expect(header.indexOf('flat_field_profile')).toBe(header.length - 1);
       expect(cells[header.indexOf('time_edge') + 1]).toBe('both');
       expect(cells[header.indexOf('frame_interval_ms') + 1]).toBe(100);
     });

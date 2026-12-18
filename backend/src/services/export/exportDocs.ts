@@ -297,7 +297,11 @@ notice a missing column.
   bright neighbourhood no longer averages away a dim one (this changed from a
   single frame-global background; older exports are not directly comparable).
 - **signalMinusBackground** — meanIntensity − medianBackground
-  (background-corrected mean).
+  (background-corrected mean). When the video was uploaded with a
+  fluorescent-solution reference, this column is also corrected for uneven
+  illumination: the band mean of (pixel − medianBackground) / F(pixel), where
+  F is the illumination profile (see "Uneven illumination" below and
+  \`flatFieldProfile\`).
 - **channelFrameSource** — the frame this row's intensity was actually measured
   on. It equals \`frameIndex\` on every ordinary row, and differs only for a
   channel the microscope refreshed every N-th timepoint (see "Channels the
@@ -307,9 +311,16 @@ notice a missing column.
 - **lengthChangePx / framesSincePrevious / growthRatePxPerFrame /
   growthRateUmPerMin** — how much this microtubule grew since its previous
   observation in the same video; see "Growth rate between frames" below. They
-  are the **last** four columns, after \`channelFrameSource\`, so that every
-  earlier column keeps its position for scripts that read \`metrics.csv\` by
-  column number.
+  come after \`channelFrameSource\`, followed only by \`flatFieldProfile\`, so
+  that every earlier column keeps its position for scripts that read
+  \`metrics.csv\` by column number.
+- **flatFieldProfile** — the illumination profile \`signalMinusBackground\`
+  was divided by, as \`<reference file>:<reference channel>:<profile id>\`;
+  blank when the row was not corrected (no reference at upload, a channel the
+  reference did not cover, an IRM channel, a channel added after upload, or a
+  geometry-only row). The raw statistics and the backgrounds are never
+  corrected. It is the **last** column, after the growth columns, for the
+  same reason.
 
 Intensity is derived from the **raw 16-bit** ND2/TIFF signal, not the 8-bit
 display-normalised per-channel PNGs. The sampling band width (\`thickness\`)
@@ -438,6 +449,28 @@ The **Channel totals** below follow the same rule: such a channel's un-exposed
 planes are left out of them too, and the \`frames\` column says how many went
 in.
 
+### Uneven illumination (flat-field correction)
+
+A TIRF field is not lit evenly: once the camera offset is subtracted, its
+corners typically receive 0.6-0.7 of the centre's light, and the brightest
+point is often slightly off-centre. The same microtubule therefore reads up to
+~40 % dimmer in a corner than in the centre.
+
+When the video was uploaded with **"Correct uneven illumination"** and an
+image of a uniform fluorescent solution taken with the same settings, the
+illumination profile F (mean 1 over the frame) was fitted from that image at
+upload. \`signalMinusBackground\` is then divided by F pixel by pixel, at the
+pixel's position on the camera (registration and drift shifts undone), so a
+microtubule in a corner and one in the centre are comparable. Nothing else
+changes: the raw statistics, the backgrounds, the displayed frames and the
+segmentation are untouched, and a corrected value is still in camera counts,
+of a microtubule at the field's average illumination.
+
+The movie cannot serve as its own reference: a raw TIRF frame is about 90 %
+camera offset, so it looks flat even when the illumination is not. That is why
+a separate solution image is needed. \`flatFieldProfile\` names the profile
+each row was corrected with, and is blank on every uncorrected row.
+
 ### Wide view — \`metrics_wide.csv\` / \`.json\`, or the "Microtubule Metrics (wide)" sheet
 
 The same numbers, pivoted: **one row per (frame, microtubule)**, with each
@@ -450,10 +483,10 @@ line without pivoting yourself.
   depend on the channel.
 - Every other column is named **\`<channel>_<measure>\`** — e.g.
   \`IRM_meanIntensity\`, \`TIRF_488_meanIntensity\`,
-  \`IRM_signalMinusBackground\`. The eight per-channel columns are
+  \`IRM_signalMinusBackground\`. The nine per-channel columns are
   \`sumIntensity\`, \`meanIntensity\`, \`medianIntensity\`, \`stdIntensity\`,
-  \`medianBackground\`, \`meanBackground\`, \`signalMinusBackground\` and
-  \`channelFrameSource\`; they mean exactly what the same-named columns in
+  \`medianBackground\`, \`meanBackground\`, \`signalMinusBackground\`,
+  \`channelFrameSource\` and \`flatFieldProfile\`; they mean exactly what the same-named columns in
   \`metrics.csv\` mean, and are read from the same **raw 16-bit** source.
   Two or more fluorescent channels append a further block of **cross-channel
   pair** columns after them — see "Competition between two labelled proteins"
@@ -682,7 +715,12 @@ The trajectory sheet then has:
   uncalibrated blank. **Changed 2026-09-01**: before that date the background
   was two 1-D blocks of columns beside the trajectory, which a neighbouring
   streak could fall inside, and the median was numpy's rather than ImageJ's —
-  so these three columns are not comparable across that date.
+  so these three columns are not comparable across that date. On a video
+  uploaded with a fluorescent-solution reference,
+  \`intensity_minus_background\` is also corrected for uneven illumination
+  (each sample divided by the profile F at its camera position, see
+  \`flat_field_profile\`); \`intensity_signal\` and
+  \`intensity_background\` stay raw.
 - \`bright\` — \`TRUE\` when the trajectory's signal is an intensity outlier
   (\`> median + 3.5·MAD\` of the other trajectories on the same kymograph),
   typically a multi-motor aggregate rather than a single motor.
@@ -697,8 +735,12 @@ The trajectory sheet then has:
   so its run is censored by the recording window). Within 5 frames counts,
   because automatic detection stops a few frames short of a trajectory's real
   ends. A microtubule's kymograph has a row for every frame of the video, so
-  these are the video's first and last frames that still exist. The last
-  column, after the calibration, so the earlier columns keep their positions.
+  these are the video's first and last frames that still exist. Right after
+  the calibration, so the earlier columns keep their positions.
+- \`flat_field_profile\` — the illumination profile
+  \`intensity_minus_background\` was divided by
+  (\`<reference file>:<reference channel>:<profile id>\`); blank when it was
+  not corrected. The same for every row of one video and channel.
 
 ### Segments sheet (\`<channel> segments\`)
 
@@ -715,6 +757,7 @@ pause is as much a phase as a run. After the six identity columns:
 - \`intensity_signal\` / \`intensity_background\` /
   \`intensity_minus_background\` — as above, measured over the phase.
 - \`pixel_size_um\` / \`frame_interval_ms\` — as above.
+- \`flat_field_profile\` — as above.
 
 ## Visualisation
 

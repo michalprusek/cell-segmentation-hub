@@ -160,6 +160,21 @@ export interface UploadOperation {
  *  would need eight of them per language. Usually it holds exactly one entry. */
 export type UploadOperationText = UploadOperation[];
 
+/** A line the upload card keeps showing after the upload finished, for
+ *  something the user should know about the result rather than the progress
+ *  (today: which channels the flat-field correction applies to, and which it
+ *  does not and why). A key like every other line: see {@link UploadOperation}.
+ *
+ *  `reasonKey` is translated first and passed to `key` as `{{reason}}`, so one
+ *  sentence serves every reason. A card holding a `warn` notice is not
+ *  dismissed on its own timer; the user closes it. */
+export interface UploadNotice {
+  key: string;
+  params?: Record<string, string | number>;
+  reasonKey?: string;
+  level: 'info' | 'warn';
+}
+
 export interface ChunkProgress {
   chunkIndex: number;
   totalChunks: number;

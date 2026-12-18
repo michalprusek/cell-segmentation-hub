@@ -135,3 +135,22 @@ describe('the kymograph editor section', () => {
     expect(text).toContain('A save stores the state you saved.');
   });
 });
+
+describe('flat-field correction', () => {
+  // Three new strings in three sections; a key outside the builder's lists
+  // would pass the parity checks and render nowhere.
+  it.each([
+    ['videos-channels', 'docs.videosChannels.mtExtrasList.flatField'],
+    ['export-features', 'docs.exportFeatures.flatFieldNoteText'],
+    ['automated-essays', 'docs.automatedEssays.flatFieldNoteText'],
+  ])('renders it in the %s section', (id, key) => {
+    const value = at(en, key);
+    expect(typeof value, key).toBe('string');
+    expect(sectionText(id)).toContain(value as string);
+  });
+
+  it('names the columns that carry the profile', () => {
+    expect(sectionText('export-features')).toContain('flatFieldProfile');
+    expect(sectionText('automated-essays')).toContain('flat_field_profile');
+  });
+});

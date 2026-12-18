@@ -122,6 +122,13 @@ describe('parseOptions (evaluate.py option whitelist)', () => {
     });
   });
 
+  it('keeps flatField only as a boolean (the worker reads only an explicit false)', () => {
+    expect(parseOptions('{"flatField":false}')).toEqual({ flatField: false });
+    expect(parseOptions('{"flatField":true}')).toEqual({ flatField: true });
+    expect(parseOptions('{"flatField":"false"}')).toEqual({});
+    expect(parseOptions('{"flatField":0}')).toEqual({});
+  });
+
   it('carries irmName independently of tirfName', () => {
     // The two channel roles are separate on purpose: the module segments IRM
     // and measures TIRF. A whitelist that let only one through would silently

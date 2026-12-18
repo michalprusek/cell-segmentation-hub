@@ -352,7 +352,11 @@ FLAGGED_488 = _focus("TIRF 488", 0.0, True, 0.184, "oof:TIRF 488")
 
 def test_columns_37_and_38_are_appended():
     assert COLUMNS[33:38] == ["readout_channel", "solution_channel", "solution_source_file",
-                              "readout_label", "recording"] and len(COLUMNS) == 38
+                              "readout_label", "recording"]
+
+
+def test_column_39_is_appended():
+    assert COLUMNS[38] == "flat_field_profile" and len(COLUMNS) == 39
 
 
 def test_position_stem():

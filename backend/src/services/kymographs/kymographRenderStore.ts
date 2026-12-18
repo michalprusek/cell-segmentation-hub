@@ -37,7 +37,15 @@
  * the default settings above, and the ML's answer version
  * (`kymographMlVersion.ts`: its kymograph revision and default BiNet
  * weights), so an ml deploy that would answer differently retires every
- * stored answer with no change here. Not the container's `updatedAt`: a colour
+ * stored answer with no change here. The auto part's version also names the
+ * channel's flat-field profile, when the container has one
+ * (`kymographFlatFieldStamp`: a hash of the exact `flat_field` its request
+ * sends), since the trajectories' `intensityMinusBackground` is divided by
+ * it; the image does not depend on it (`storePartVersion`). Trajectories are
+ * kept only when the ML's answer names the profile of that stamp
+ * (`flatFieldProfileId`, read with it), so a sidecar changed between the
+ * stamp and the request is never stored under the stamp. Not the
+ * container's `updatedAt`: a colour
  * picked for a channel or a playback proxy built writes the row, and neither
  * changes a kymograph (another colour is drawn from the raw matrix). A request
  * whose own version names no file computes as before and writes the file it
@@ -64,6 +72,7 @@ import path from 'path';
 import { logger } from '../../utils/logger';
 import { assertSafeStorageSegment } from '../../utils/storagePath';
 import type { KymoRenderRequest } from '../../types/kymograph';
+import { flatFieldLabelId } from '../video/containerSidecars';
 import {
   DEFAULT_INTENSITY_WIDTH,
   MIN_NET_VELOCITY_UM_S,
@@ -83,8 +92,11 @@ import type { TrackIndex } from './trackIndex';
 /** Raise to retire every stored answer: a change of the stored shape, of
  *  `mapMlPayload` or of the store defaults (the module comment says more).
  *  2 (2026-12-18): files named by geometry, not trackId; the ML's answer
- *  version in every version; raw samples as levels over their range. */
-export const KYMO_STORE_SCHEMA = 2;
+ *  version in every version; raw samples as levels over their range.
+ *  3 (2026-12-18, PR #717): an answer names the flat-field profile its
+ *  intensities were divided by (`flatFieldProfile`, kept in the auto part),
+ *  and the auto part's version names the profile sent. */
+export const KYMO_STORE_SCHEMA = 3;
 
 export type KymoStorePart = 'image' | 'auto';
 
@@ -199,7 +211,8 @@ export function invalidateChannelFrameStamps(containerId: string): void {
   }
 }
 
-/** The version of one track's stored answers on one channel. */
+/** The version of one track's stored answers on one channel: the image
+ *  part's, and the auto part's base (`storePartVersion`). */
 export function kymographStoreVersion(inputs: {
   geometryHash: string;
   channel: string;
@@ -221,6 +234,23 @@ export function kymographStoreVersion(inputs: {
       inputs.answerVersion,
     ])
   ).slice(0, 16);
+}
+
+/**
+ * The version a part is stored under. The image part's is the target's
+ * version. The auto part's also names the flat-field profile its request
+ * sends (`flatField`), which its intensities depend on; without one it is the
+ * target's version too, so a container uploaded without a reference keeps
+ * one version for both parts.
+ */
+export function storePartVersion(
+  target: Pick<KymoStoreTarget, 'version' | 'flatField'>,
+  part: KymoStorePart
+): string {
+  if (part === 'image' || target.flatField === 'none') {
+    return target.version;
+  }
+  return sha1(JSON.stringify([target.version, target.flatField])).slice(0, 16);
 }
 
 export function kymographStoreFileName(
@@ -303,6 +333,8 @@ export interface StoredAuto extends StoredCommon {
   filteredDimTrackCount: number;
   unmeasuredTrackCount: number;
   kymobutlerWeights: string | null;
+  /** The profile the intensities were divided by; null when uncorrected. */
+  flatFieldProfile: string | null;
 }
 
 export type StoredPart = StoredImage | StoredAuto;
@@ -316,15 +348,40 @@ export interface KymoStoreTarget {
   /** What the version was made of, for a writer to check it still holds. */
   answerVersion: string;
   frameStamp: string;
+  /** `kymographFlatFieldStamp` of the channel: what the auto part's request
+   *  sends as `flat_field`, 'none' when nothing. Part of the auto part's
+   *  version only (`storePartVersion`). */
+  flatField: string;
+  /** The id of the profile that stamp sends, read with it; null when none is
+   *  sent or the sidecar names no id. */
+  flatFieldProfileId: string | null;
+}
+
+/** Whether an answer's `flatFieldProfile` is the profile the target's stamp
+ *  names: none for 'none', else a label ending with that profile's id. An
+ *  answer of a profile without an id is never kept. */
+function answersTheStampedProfile(
+  target: Pick<KymoStoreTarget, 'flatField' | 'flatFieldProfileId'>,
+  label: string | null
+): boolean {
+  if (target.flatField === 'none') {
+    return label === null;
+  }
+  return (
+    label !== null &&
+    target.flatFieldProfileId !== null &&
+    flatFieldLabelId(label) === target.flatFieldProfileId
+  );
 }
 
 function common(
   target: KymoStoreTarget,
+  part: KymoStorePart,
   result: KymographServiceResult
 ): StoredCommon {
   return {
     schema: KYMO_STORE_SCHEMA,
-    version: target.version,
+    version: storePartVersion(target, part),
     answerVersion: target.answerVersion,
     containerId: target.container.id,
     channel: target.channel,
@@ -339,8 +396,12 @@ function common(
  * The stored form of a computed answer, or null when it must not be stored:
  * an image without its PNG or its raw matrix, a detection that failed, an
  * answer of an ML other than the one the version names (one deployed while
- * it computed) or one older than a field (a track without `timeEdge`).
- * Those are transient, and a stored one would be served for ever.
+ * it computed) or one older than a field (a track without `timeEdge`), and
+ * trajectories corrected when the version names no profile, uncorrected when
+ * it names one, or corrected with another profile than the one it names
+ * (`answersTheStampedProfile`). The version and the request each read the
+ * sidecar, and an unreadable one reads as no profile. Those are transient,
+ * and a stored one would be served for ever.
  */
 export function toStoredPart(
   part: KymoStorePart,
@@ -360,7 +421,7 @@ export function toStoredPart(
       return null;
     }
     return {
-      ...common(target, result),
+      ...common(target, 'image', result),
       part,
       colour,
       pngBase64: result.pngBase64,
@@ -368,6 +429,7 @@ export function toStoredPart(
       rawRange: result.rawRange,
     };
   }
+  const flatFieldProfile = result.flatFieldProfile ?? null;
   if (
     result.velocityError ||
     !Array.isArray(result.tracks) ||
@@ -375,14 +437,37 @@ export function toStoredPart(
   ) {
     return null;
   }
+  if (!answersTheStampedProfile(target, flatFieldProfile)) {
+    // Not stored, so the next request computes it again. A mismatch that
+    // persists (the ML labels a profile with another id than the sidecar
+    // names) makes that every request, and this line is what says why
+    // (review of #717, round 3).
+    logger.warn(
+      'Kymograph trajectories not stored: corrected with another flat-field profile than the version names',
+      LOG_CONTEXT,
+      {
+        containerId: target.container.id,
+        channel: target.channel,
+        trackId: target.trackId,
+        expectedProfileId:
+          target.flatField === 'none' ? null : target.flatFieldProfileId,
+        answeredProfileId:
+          flatFieldProfile === null
+            ? null
+            : flatFieldLabelId(flatFieldProfile),
+      }
+    );
+    return null;
+  }
   return {
-    ...common(target, result),
+    ...common(target, 'auto', result),
     part,
     tracks: result.tracks,
     filteredTrackCount: result.filteredTrackCount,
     filteredDimTrackCount: result.filteredDimTrackCount,
     unmeasuredTrackCount: result.unmeasuredTrackCount,
     kymobutlerWeights: result.kymobutlerWeights,
+    flatFieldProfile,
   };
 }
 
@@ -418,6 +503,7 @@ export function storedToResult(
       filteredDimTrackCount: 0,
       unmeasuredTrackCount: 0,
       kymobutlerWeights: null,
+      flatFieldProfile: null,
       rawPngBase64: stored.rawPngBase64,
       rawRange: stored.rawRange,
     };
@@ -430,6 +516,7 @@ export function storedToResult(
     filteredDimTrackCount: stored.filteredDimTrackCount,
     unmeasuredTrackCount: stored.unmeasuredTrackCount,
     kymobutlerWeights: stored.kymobutlerWeights,
+    flatFieldProfile: stored.flatFieldProfile,
     rawPngBase64: null,
     rawRange: null,
   };
@@ -454,7 +541,7 @@ function validStored(
   if (
     v.schema !== KYMO_STORE_SCHEMA ||
     v.part !== part ||
-    v.version !== target.version ||
+    v.version !== storePartVersion(target, part) ||
     v.answerVersion !== target.answerVersion ||
     v.containerId !== target.container.id ||
     v.channel !== target.channel ||
@@ -472,7 +559,10 @@ function validStored(
       ? (v as StoredImage)
       : null;
   }
-  return Array.isArray(v.tracks) ? (v as StoredAuto) : null;
+  return Array.isArray(v.tracks) &&
+    (v.flatFieldProfile === null || typeof v.flatFieldProfile === 'string')
+    ? (v as StoredAuto)
+    : null;
 }
 
 /** The stored part, or null when there is none (or it is not readable, which
@@ -484,7 +574,7 @@ export async function readStoredPart(
   const file = kymographStoreAbsPath(
     target.container,
     target.channel,
-    target.version,
+    storePartVersion(target, part),
     part
   );
   let text: string;
@@ -523,7 +613,7 @@ export async function hasStoredPart(
       kymographStoreAbsPath(
         target.container,
         target.channel,
-        target.version,
+        storePartVersion(target, part),
         part
       )
     );
@@ -542,7 +632,7 @@ export async function writeStoredPart(
   const file = kymographStoreAbsPath(
     target.container,
     target.channel,
-    target.version,
+    storePartVersion(target, stored.part),
     stored.part
   );
   const dir = path.dirname(file);
