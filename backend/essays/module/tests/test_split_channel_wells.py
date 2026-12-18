@@ -379,9 +379,39 @@ def test_tirf_frames_of_another_size_are_refused(folder):
 
 
 def test_solution_frames_of_another_size_are_refused_too(folder):
-    """Only a median is read from it - but it is another acquisition's median."""
+    """Only a median is read from it - but it is another acquisition's median, and
+    the well whose solution file it is is refused (from the headers, before any
+    pixel is read). Another well, whose solution file fits, keeps its partner."""
+    files = _split_well(folder, sol={"size": 8}) + _split_well(folder, well="D05")
+    plan, wells = _wells(files)
+    assert {c.key: c.solution for c in plan.channels}["TIRF_488"] == "488_InSol"
+    lost = {w.well_id: w for w in wells}["D04"]
+    assert (lost.problem_reason, lost.problem_stage) == ("filesDoNotFit", "layout")
     with pytest.raises(ValueError, match="InSol.*8x8 px.*6x6 px"):
-        _one(_split_well(folder, sol={"size": 8}))
+        list(iter_positions(lost, plan))
+
+
+def test_a_solution_file_of_another_size_in_every_well_is_no_partner(folder):
+    """Review of #718: paired by wavelength (rule 4), a solution file that fits
+    the IRM's in no well left every well refused and the run empty. The rule
+    pairs only a channel with which some well is still read: the TIRF is
+    measured, without a solution, and no median of another acquisition is
+    written (the card warns noSolution)."""
+    plan, (well,) = _wells(_split_well(folder, sol={"size": 8}))
+    assert {c.key: c.solution for c in plan.channels}["TIRF_488"] is None
+    positions = list(iter_positions(well, plan))
+    assert len(positions) == 4 and all(r.solution is None for p in positions for r in p.readouts)
+
+
+def test_pixels_that_no_longer_fit_their_header_are_refused_when_read(folder):
+    """The headers decide first (layout.misaligned); the reader checks the pixels
+    by the same rule (layout.fields_differ), for a file that changed since."""
+    files = _split_well(folder)
+    plan, (well,) = _wells(files)
+    assert well.problem is None
+    folder.files["WellD04_ChannelTIRF_488_Seq0001.nd2"] = FakeND2([TIRF], base=2000, frames=5, size=8)
+    with pytest.raises(ValueError, match="TIRF_488.*8x8 px.*6x6 px"):
+        list(iter_positions(well, plan))
 
 
 def test_a_shorter_list_of_stage_positions_is_refused(folder):

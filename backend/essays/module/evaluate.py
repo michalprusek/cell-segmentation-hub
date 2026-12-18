@@ -557,8 +557,8 @@ def main() -> int:
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
-    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, readable_channels,
-                                    unasked_answers)
+    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, answers_problem,
+                                    partner_offers, readable_channels)
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
@@ -578,11 +578,11 @@ def main() -> int:
                               solution_name=args.solution_name)
         given = _json_answers(args.answers)
         # An answer to a question no round asks would change a role the rules
-        # settled, or decide nothing; either way not what the person chose.
-        unasked = unasked_answers(layout, given, flags)
-        if unasked:
-            raise PlanError("answers to questions this folder does not ask: "
-                            + ", ".join(f"{a.q} {a.target or ''}".strip() for a in unasked))
+        # settled, or decide nothing; either way not what the person chose. One
+        # that is none of its round's options would be taken by the plan alone.
+        problem = answers_problem(layout, given, flags)
+        if problem:
+            raise PlanError(problem)
         plan = headless_plan(layout, on_question="default", answers=[*flags, *given])
     except OpenQuestions as exc:
         # Nothing is written and the model is never loaded: a channel without a
@@ -624,7 +624,10 @@ def main() -> int:
             say(Notice("noSolution", "warn", {"channel": c.name}))
     # A channel the user left out is information; one the rules left out is a
     # warning, because nobody chose to lose it.
-    unused = unused_channels(plan, readable_channels(layout, {c.key: c.role for c in plan.channels}))
+    roles = {c.key: c.role for c in plan.channels}
+    offered = readable_channels(layout, roles) - {
+        c.key for c in plan.channels if c.role == "solution"} | partner_offers(layout, roles)
+    unused = unused_channels(plan, offered)
     for item in unused:
         say(Notice("unmeasured", "info" if item["by"] == "user" else "warn", item))
     # A well an answer left out (Q6 "skip") has no row anywhere, not even in

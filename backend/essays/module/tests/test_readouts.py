@@ -623,7 +623,7 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
              folder.add("WellE05_a.nd2", OSError("boom")),
              *[folder.add(f"WellF06_Seq000{i}.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000))
                for i in (0, 1)],
-             # Headers that fit, pixels that do not: only opening the files shows it.
+             # Frames of another size: the headers show it (review of #718, D1).
              folder.add("WellG07_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000)),
              folder.add("WellG07_ChannelTIRF_488_Seq0001.nd2", FakeND2(["TIRF 488"], base=2000, size=8)),
              folder.add("WellG07_Channel488_InSol_Seq0002.nd2", FakeND2(["488 InSol"], base=3000))]
@@ -638,16 +638,17 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
     assert [(r["well_id"], r["stage"], r["source_file"]) for r in rows] == [
         ("E05", "read", "WellE05_a.nd2"), ("F06", "layout", "WellF06_Seq0000.nd2"),
         ("F06", "layout", "WellF06_Seq0001.nd2"),
-        ("G07", "read", "WellG07_Channel488_InSol_Seq0002.nd2;WellG07_ChannelIRM_Seq0000.nd2;"
-                        "WellG07_ChannelTIRF_488_Seq0001.nd2")]
+        ("G07", "layout", "WellG07_Channel488_InSol_Seq0002.nd2;WellG07_ChannelIRM_Seq0000.nd2;"
+                          "WellG07_ChannelTIRF_488_Seq0001.nd2")]
     assert rows[3]["error_message"] == ("WellG07_ChannelTIRF_488_Seq0001.nd2 frames are 8x8 px but "
                                         "WellG07_ChannelIRM_Seq0000.nd2 frames are 6x6 px")
     # Every lost well is counted, whether the layout refused it or its files could not be read together.
     out = capsys.readouterr().out
     assert _done_failures(out) == len(rows) == 4
-    # A well whose files turn out not to fit only when read is named on the card with the unreadable one.
+    # A well whose files do not show the same fields is named as such, not as unreadable (N7).
     assert [n["params"] for n in _notices(out) if n["code"] == "wellsNotMeasured"] == [
-        {"reason": "recordedTwice", "n": 1, "wells": "F06"}, {"reason": "unreadable", "n": 2, "wells": "E05, G07"}]
+        {"reason": "recordedTwice", "n": 1, "wells": "F06"}, {"reason": "filesDoNotFit", "n": 1, "wells": "G07"},
+        {"reason": "unreadable", "n": 1, "wells": "E05"}]
     with open(tmp_path / "out" / "results.csv", newline="") as fh:
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 
@@ -689,11 +690,16 @@ def test_a_channel_only_a_refused_well_has_leaves_the_other_wells_measured(tmp_p
     ({"WellE05_ChannelIRM_TIRF_488_Seq0000.nd2": FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000),
       "WellE05_ChannelTIRF_640_Seq0001.nd2": FakeND2(["TIRF 640"], base=2000, frames=3)}, None,
      [("E05", "layout")]),
-], ids=["e05-without-irm", "e05-frames-differ"])
+    # Review of #718, D1: E05's TIRF 640 file holds 2 positions, its other file 4.
+    ({"WellE05_ChannelIRM_TIRF_488_Seq0000.nd2": FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000),
+      "WellE05_ChannelTIRF_640_Seq0001.nd2": FakeND2(["TIRF 640"], base=2000, positions=2)}, None,
+     [("E05", "layout")]),
+], ids=["e05-without-irm", "e05-frames-differ", "e05-positions-differ"])
 def test_a_channel_only_a_well_the_reader_refuses_has_leaves_the_others_measured(
         tmp_path, monkeypatch, folder, capsys, e05, answers, failed):
-    """Review of PR #715 round 7: TIRF 640 is only in E05, which the reader refuses.
-    Offered as the main channel it left D04 and D05 skip-only and the run empty.
+    """Review of PR #715 round 7 and of #718 (D1): TIRF 640 is only in E05, which the
+    reader refuses. Offered as the main channel it left D04 and D05 skip-only and
+    the run empty.
     Through the real reader, with the answers the page now asks for, D04 and D05
     are measured on TIRF 488, and E05 is left out or named as not measured."""
     import evaluate

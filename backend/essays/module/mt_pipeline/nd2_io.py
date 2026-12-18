@@ -46,9 +46,9 @@ import numpy as np
 import nd2
 
 # Moved to the layout, which reads headers without this module; imported back for the reader.
-from .layout import (FOCUS_CALIBRATED_NM, calibrated_px_um, channel_key, config_suffix,
-                     identity_keys, read_acquisition_time, readable_channels, reader_refusal,
-                     stage_positions)
+from .layout import (FOCUS_CALIBRATED_NM, Fields, calibrated_px_um, channel_key, config_suffix,
+                     fields_differ, identity_keys, misaligned, read_acquisition_time, readable_channels,
+                     reader_refusal, stage_positions)
 
 if TYPE_CHECKING:
     from .layout import Layout
@@ -707,7 +707,8 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
     used = {k for k, c in roles.items() if c.role in ("trace", "measure")} | partners
     # A well lacks only what a well the run measures has, as the questions said (Q6).
-    measurable = readable_channels(layout, {k: c.role for k, c in roles.items()})
+    measurable = readable_channels(layout, {k: c.role for k, c in roles.items()}, plan.main,
+                                   {k: c.solution for k, c in roles.items() if c.role == "measure"})
     out: "list[WellSource]" = []
     for w in layout.wells:
         if w.problem is not None:
@@ -770,8 +771,9 @@ def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path,
         return f"well {well_id}: the plan does not know channel {', '.join(unknown)}", "other", ()
     roles = {c.key: c for c in plan.channels}
     # The rules are layout.reader_refusal's, which the questions offer by.
-    present = {key: by_path[path].frames for key, path, _index in channels}
-    why = reader_refusal(present, {k: c.role for k, c in roles.items()}, plan.main)
+    present = {key: by_path[path] for key, path, _index in channels}
+    partners = {k: c.solution for k, c in roles.items() if c.role == "measure"}
+    why = reader_refusal(present, {k: c.role for k, c in roles.items()}, plan.main, partners)
     if why == "trace":
         trace = next(k for k, c in roles.items() if c.role == "trace")
         return (f"well {well_id} has no {roles[trace].name} channel to find microtubules on", "missingPart",
@@ -780,10 +782,13 @@ def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path,
         return (f"well {well_id} lacks the main channel {roles[plan.main].name}", "missingPart",
                 (roles[plan.main].name,))
     if why == "frames":
-        listed = ", ".join(f"{roles[k].name}: {n}" for k, n in sorted(present.items())
+        listed = ", ".join(f"{roles[k].name}: {h.frames}" for k, h in sorted(present.items())
                            if roles[k].role == "measure")
         return (f"well {well_id}: its measured channels hold different numbers of frames ({listed}); "
                 "every table needs the same rows, so nothing of it was measured", "framesDiffer", ())
+    if why == "fields":
+        # Read from the headers, as iter_positions would find it in the pixels.
+        return misaligned(present, {k: c.role for k, c in roles.items()}, partners), "filesDoNotFit", ()
     return None
 
 
@@ -816,38 +821,9 @@ def _file_frames(f: "nd2.ND2File") -> np.ndarray:
     return np.transpose(arr, [axes.index(a) for a in ("P", "T", "C", "Y", "X")])
 
 
-#: How far apart two files may place "the same" position. The stage reports
-#: what it was told to do, so files of one well agree to the micron; a field
-#: of view here is ~110 um wide, so 5 um can only be a different field.
-_SAME_POSITION_UM = 5.0
-
-
-def _check_same_positions(reference: "tuple[str, nd2.ND2File]",
-                          other: "tuple[str, nd2.ND2File]") -> None:
-    """Refuse to pair fields of view that are not the same fields."""
-    (ref_name, ref_file), (name, f) = reference, other
-    ref_xy, xy = stage_positions(ref_file), stage_positions(f)
-    if ref_xy is None and xy is None:
-        return  # Nothing to compare; the position COUNT is checked by shape.
-    # Of 73 real files, all 3 multi-position ones carry a stage loop and none
-    # of the 70 single-position ones does. A loop on one side only leaves
-    # nothing to compare the fields against, so the pairing is refused.
-    if ref_xy is None or xy is None:
-        missing, present, n = (ref_name, name, len(xy)) if ref_xy is None else (name, ref_name, len(ref_xy))
-        raise ValueError(f"{missing} records no stage positions but {present} records {n}: "
-                         "the files cannot be shown to hold the same fields of view")
-    if len(ref_xy) != len(xy):
-        # `zip` below would stop at the shorter list and call the rest "the
-        # same fields" without having looked at them.
-        raise ValueError(
-            f"{name} lists {len(xy)} stage position(s) but {ref_name} lists "
-            f"{len(ref_xy)}: the files do not show the same fields of view")
-    for index, ((x0, y0), (x1, y1)) in enumerate(zip(ref_xy, xy)):
-        if max(abs(x0 - x1), abs(y0 - y1)) > _SAME_POSITION_UM:
-            raise ValueError(
-                f"position {index} of {name} is at stage "
-                f"({x1:.1f}, {y1:.1f}) um but at ({x0:.1f}, {y0:.1f}) um in "
-                f"{ref_name}: the files do not show the same fields of view")
+def _fields(arr: np.ndarray, f: "nd2.ND2File") -> Fields:
+    """The fields of view a file's pixels show, ``arr`` as ``_file_frames`` gives it."""
+    return Fields(arr.shape[0], arr.shape[3], arr.shape[4], stage_positions(f))
 
 
 def _frame_times_s(f: "nd2.ND2File", n_pos: int, n_t: int,
@@ -926,18 +902,16 @@ def iter_positions(source: WellSource, plan: "Plan") -> Iterator[Position]:
         # pixels the centerlines are laid on. For a solution file only a median
         # is taken, but a frame of another size is another acquisition all the
         # same - and its median would be written into the row as this well's.
+        # build_wells refused this from the headers already (layout.misaligned);
+        # the pixels are checked by the same rule, for a file that changed since.
         ref = frames[trace_path]
         for path in dict.fromkeys(located[k][0] for k in measured + partners):
             if path == trace_path:
                 continue
-            arr = frames[path]
-            if arr.shape[0] != ref.shape[0]:
-                raise ValueError(f"{path} has {arr.shape[0]} position(s) but {trace_path} "
-                                 f"has {ref.shape[0]}")
-            if arr.shape[3:] != ref.shape[3:]:
-                raise ValueError(f"{path} frames are {arr.shape[4]}x{arr.shape[3]} px but {trace_path} "
-                                 f"frames are {ref.shape[4]}x{ref.shape[3]} px")
-            _check_same_positions((trace_path, opened[trace_path]), (path, opened[path]))
+            why = fields_differ(trace_path, _fields(ref, opened[trace_path]), path,
+                                _fields(frames[path], opened[path]))
+            if why:
+                raise ValueError(why)
 
         # The model segments ONE IRM frame per position. A time series there
         # (or in a solution channel) has no defined meaning yet, so the first

@@ -11,6 +11,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import sys
@@ -319,9 +320,10 @@ def test_a_solution_channel_only_a_refused_well_has_is_no_partner_on_offer():
 def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_path, monkeypatch, capsys,
                                                                        flag, code, main):
     """``--tirf-name`` is a Q2 answer nobody was asked. Naming TIRF 640, which only
-    the refused E05 has, stops the run before the model loads, as it would beside two
-    channels on offer; it is not quietly replaced by TIRF 488. Naming the channel on
-    offer runs, and the card says the main channel was answered."""
+    the refused E05 has, stops the run before the model loads: like any channel only
+    refused wells hold, it can only be left out (review of #718, S4); it is not
+    quietly replaced by TIRF 488. Naming the channel on offer runs, and the card
+    says the main channel was answered."""
     loads = fakes.patch_model(monkeypatch)
     fakes.patch_layout(monkeypatch, mt_pipeline, BROKEN_E05)
     seen = _plan_seen(monkeypatch)
@@ -329,7 +331,8 @@ def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_pat
     printed = capsys.readouterr()
     if main is None:
         assert loads == [] and seen == []
-        assert "Q2: 'TIRF_640' is not a measured channel the measured wells have" in printed.err
+        assert ("Q1 TIRF_640: TIRF 640 is only in wells whose files cannot be read or do not make one recording"
+                in printed.err)
         return
     # The reader is handed the plan once per measured well, D04 and D05.
     assert len(seen) == 2 and seen[0] is seen[1]
@@ -404,18 +407,44 @@ def test_a_channel_only_a_well_with_mismatched_frames_holds_is_never_offered():
     assert "TIRF 488: 1, TIRF 640: 3" in built["E05"].problem
 
 
+def _held(**files) -> dict:
+    """Channel key -> header of the file holding it; a file per keyword, its
+    channels named by the key, ``frames``/``positions``/``stage`` in a dict."""
+    out = {}
+    for name, (keys, kw) in files.items():
+        h = dataclasses.replace(fakes.fh(f"{name}.nd2", [k.replace("_", " ") for k in keys],
+                                         **{k: v for k, v in kw.items() if k != "stage"}),
+                                stage_xy=kw.get("stage"))
+        out.update({k: h for k in keys})
+    return out
+
+
 def test_the_reader_and_the_questions_refuse_a_recording_by_one_rule():
     roles = {"IRM": "trace", "TIRF_488": "measure", "TIRF_640": "measure", "488_InSol": "solution"}
-    assert layout.reader_refusal({"TIRF_488": 1, "TIRF_640": 1}, roles) == "trace"
-    assert layout.reader_refusal({"IRM": 1, "TIRF_640": 1}, roles, "TIRF_488") == "main"
-    assert layout.reader_refusal({"IRM": 1, "TIRF_640": 1}, roles) is None
-    assert layout.reader_refusal({"IRM": 9, "TIRF_488": 1, "TIRF_640": 3}, roles) == "frames"
+    one = lambda *keys, **kw: _held(a=(keys, kw))  # noqa: E731 - one file holding these keys
+    assert layout.reader_refusal(one("TIRF_488", "TIRF_640"), roles) == "trace"
+    assert layout.reader_refusal(one("IRM", "TIRF_640"), roles, "TIRF_488") == "main"
+    assert layout.reader_refusal(one("IRM", "TIRF_640"), roles) is None
+    assert layout.reader_refusal(_held(a=(["IRM", "TIRF_488"], {}), b=(["TIRF_640"], {"frames": 3})),
+                                 roles) == "frames"
     # The trace's and the solution's frames do not count, and an open role checks no trace.
-    assert layout.reader_refusal({"IRM": 9, "TIRF_488": 3, "488_InSol": 1}, roles, "TIRF_488") is None
-    assert layout.reader_refusal({"TIRF_488": 1}, {**roles, "IRM": None}) is None
+    assert layout.reader_refusal(_held(a=(["IRM"], {"frames": 9}), b=(["TIRF_488"], {"frames": 3}),
+                                       c=(["488_InSol"], {})), roles, "TIRF_488") is None
+    assert layout.reader_refusal(one("TIRF_488"), {**roles, "IRM": None}) is None
     # Whatever the main channel turns out to be, a recording holding none of the
     # measured channels lacks it.
-    assert layout.reader_refusal({"IRM": 1, "488_InSol": 1}, roles) == "main"
+    assert layout.reader_refusal(one("IRM", "488_InSol"), roles) == "main"
+    # Review of #718, D1: a measured channel's file, or a partner's, that shows other
+    # fields than the trace's (their number, size or place) is refused, as
+    # iter_positions refuses it from the pixels. A solution no channel pairs with is not read.
+    for kw in ({"positions": 2}, {"stage": ((0.0, 0.0),) * 5}):
+        apart = _held(a=(["IRM"], {}), b=(["TIRF_488"], kw), c=(["488_InSol"], {}))
+        assert layout.reader_refusal(apart, roles) == "fields"
+        apart = _held(a=(["IRM", "TIRF_488"], {}), c=(["488_InSol"], kw))
+        assert layout.reader_refusal(apart, roles) is None
+        assert layout.reader_refusal(apart, roles, partners={"TIRF_488": "488_InSol"}) == "fields"
+        why = layout.misaligned(apart, roles, {"TIRF_488": "488_InSol"})
+        assert "c.nd2" in why and "a.nd2" in why
 
 
 def test_a_role_only_refused_wells_hold_can_only_be_left_out():
@@ -429,7 +458,7 @@ def test_a_role_only_refused_wells_hold_can_only_be_left_out():
     done = layout.inspect_layout(lay, [_user("Q1", "New", "skip")])
     assert (done["ready"], done["main"], done["questions"]) == (True, "TIRF_488", [])
     # A name flag (--irm-name New) may not give it a role either.
-    with pytest.raises(PlanError, match="only in wells whose files do not make one recording"):
+    with pytest.raises(PlanError, match="only in wells whose files cannot be read or do not make one recording"):
         layout.headless_plan(lay, on_question="default",
                              answers=[_user("Q1", "New", "trace"), _user("Q1", "IRM", "skip")])
     # A channel the refused well shares with the others is asked as before.
@@ -460,6 +489,131 @@ def test_a_role_with_which_no_well_could_be_read_is_not_offered():
     r = layout.inspect_layout(layout.resolve(NO_IRM))
     assert [(q["target"], q["options"]) for q in r["questions"]] == [
         ("New", ["trace", "measure", "skip"]), ("TIRF_488", ["trace", "measure", "skip"])]
+
+
+#: Review of #718, D1: TIRF 640 only in E05, in a file of 2 positions beside one of 5.
+POSITIONS_DIFFER_E05 = fakes.classic(["D04", "D05"]) + [
+    fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488", "488 InSol"]), fakes.fh("WellE05_b.nd2", ["TIRF 640"], positions=2)]
+
+
+def test_a_channel_only_a_well_whose_files_show_other_fields_holds_is_never_offered():
+    """Review of #718, D1. iter_positions refused E05 (its files show other fields),
+    which the questions did not know: Q2 offered TIRF 640, after which D04 and D05
+    could only be left out. The headers say it: no question, E05 named."""
+    lay = layout.resolve(POSITIONS_DIFFER_E05)
+    r = layout.inspect_layout(lay)
+    assert (r["questions"], r["ready"], r["main"]) == ([], True, "TIRF_488")
+    built = {w.well_id: w for w in nd2_io.build_wells(lay, layout.apply_answers(lay, []), Path("/data"))}
+    assert (built["D04"].problem, built["D05"].problem) == (None, None)
+    assert (built["E05"].problem_reason, built["E05"].problem_stage) == ("filesDoNotFit", "layout")
+    assert built["E05"].problem == "WellE05_b.nd2 has 2 position(s) but WellE05_a.nd2 has 5"
+
+
+#: Review of #718, S1: 640 InSol, TIRF 640's partner by wavelength, only in E05 (no IRM).
+PARTNER_ONLY_WITHOUT_IRM = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 640", "488 InSol"]) for w in ("D04", "D05")] + [
+    fakes.fh("WellE05_a.nd2", ["TIRF 640", "640 InSol"])]
+
+
+def test_the_rule_pairs_no_partner_only_unmeasured_wells_hold(tmp_path, monkeypatch, capsys):
+    """Review of #718, S1. Rule 4 paired TIRF 640 with 640 InSol, which only E05
+    holds: run_settings.json named it the partner, the column stayed empty and no
+    noSolution was said. Now the rule pairs among what a measured well holds, so
+    Q3 asks; answered "none", the card says there is no solution channel."""
+    lay = layout.resolve(PARTNER_ONLY_WITHOUT_IRM)
+    r = layout.inspect_layout(lay)
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [
+        ("Q3", "TIRF_640", ["488_InSol", "none"]), ("Q6", "E05", ["skip"])]
+    fakes.patch_model(monkeypatch)
+    _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, PARTNER_ONLY_WITHOUT_IRM)
+    answers = [_user("Q3", "TIRF_640", "none"), _user("Q6", "E05", "skip")]
+    assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps([a.to_json() for a in answers])) == 0
+    assert {"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 640"}} in _notice_lines(
+        capsys.readouterr().out)
+    channels = json.loads((tmp_path / "out" / "run_settings.json").read_text())["plan"]["channels"]
+    assert {c["key"]: c["solution"] for c in channels if c["role"] == "measure"} == {"TIRF_640": None}
+
+
+#: Review of #718, S2: New and Other, each fine as the measured channel, hold 1 and 3 frames.
+TWO_MEASURED_FRAMES_DIFFER = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "New"]) for w in ("D04", "D05")] + [
+    fakes.fh(f"Well{w}_b.nd2", ["Other"], frames=3) for w in ("D04", "D05")]
+
+
+def test_answers_fine_alone_that_empty_the_run_together_are_refused(tmp_path, monkeypatch, capsys):
+    """Review of #718, S2. Each Q1 option is weighed alone; both channels measured,
+    every well holds measured channels of different frame counts and the run came
+    out empty. Such answers are refused when sent, saying why; one of them changed,
+    the run goes on. A folder no answer can read is not refused: its run names
+    every well (test_measure_channels_with_different_frame_counts_fail)."""
+    lay = layout.resolve(TWO_MEASURED_FRAMES_DIFFER)
+    both = [_user("Q1", "New", "measure"), _user("Q1", "Other", "measure")]
+    r = layout.inspect_layout(lay, both)
+    assert r["error"] == ("these answers leave no well the run can measure (Q1 New = measure, Q1 Other = measure): "
+                          "in well D04, its measured channels hold different numbers of frames; "
+                          "answer one of them differently")
+    assert layout.inspect_layout(lay, [both[0], _user("Q1", "Other", "skip")])["ready"]
+    loads = fakes.patch_model(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, TWO_MEASURED_FRAMES_DIFFER)
+    assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps([a.to_json() for a in both])) == 2
+    assert loads == [] and "leave no well the run can measure" in capsys.readouterr().err
+
+
+def test_once_the_main_channel_is_known_a_well_lacks_only_what_is_read():
+    """Review of #718, S3. TIRF 640 is only in E05; with TIRF 488 the main channel,
+    E05 lacks it and is read nowhere, so D04 lacks nothing: no Q6 for D04, and a run
+    nobody asked (the main channel by default) measures D04 instead of failing it."""
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488"]),
+                          fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 640"])])
+    assert [q["q"] for q in layout.inspect_layout(lay)["questions"]] == ["Q2"]
+    r = layout.inspect_layout(lay, [_user("Q2", None, "TIRF_488")])
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [("Q6", "E05", ["skip"])]
+    plan = layout.headless_plan(lay, on_question="default")
+    assert [(w.well_id, w.problem_reason) for w in nd2_io.build_wells(lay, plan, Path("/data"))] == [
+        ("D04", ""), ("E05", "missingPart")]
+
+
+def test_a_name_flag_gives_no_role_to_a_channel_only_refused_wells_hold(tmp_path, monkeypatch, capsys):
+    """Review of #718, S4. IRM 2, an IRM by name, is only in E05, which the layout
+    refuses; the page offers it "skip" alone. ``--irm-name "IRM 2"`` made it the
+    trace all the same (the check read the role the rules left open, and its rule
+    role is trace), and D04 and D05 failed without one. Now the run stops first."""
+    folder = fakes.classic(["D04", "D05"]) + [fakes.fh("WellE05_a.nd2", ["IRM", "IRM 2", "TIRF 488"]),
+                                              fakes.fh("WellE05_b.nd2", ["IRM"])]
+    assert [(q["target"], q["options"]) for q in layout.inspect_layout(layout.resolve(folder))["questions"]] == [
+        ("IRM", ["trace", "skip"]), ("IRM_2", ["skip"])]
+    loads = fakes.patch_model(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, folder)
+    assert _run_main(tmp_path, monkeypatch, "--irm-name", "IRM 2") == 2
+    assert loads == [] and "Q1 IRM_2: IRM 2 is only in wells whose files" in capsys.readouterr().err
+
+
+def test_a_recording_the_reader_refuses_is_not_offered_alone():
+    """Review of #718, N1. D04 was recorded twice; in the second recording TIRF 640
+    holds 3 frames beside TIRF 488's one. Q5 "2" left D04, the only well, unread."""
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488"]), fakes.fh("WellD04_b.nd2", ["TIRF 640"]),
+                          fakes.fh("WellD04_a2.nd2", ["IRM", "TIRF 488"], acquired_at="2026-11-10T15:01:00Z"),
+                          fakes.fh("WellD04_b2.nd2", ["TIRF 640"], frames=3, acquired_at="2026-11-10T15:01:00Z")])
+    q5 = {q["target"]: q["options"] for q in layout.inspect_layout(lay)["questions"] if q["q"] == "Q5"}
+    assert q5 == {"D04": ["1", "both"]}
+
+
+def test_a_channel_whose_only_answer_is_skip_is_not_counted_on():
+    """Review of #718, N2. Foo is twice in one file, so it can only be left out;
+    Bar as a solution channel left nothing to measure (Foo was counted as one)."""
+    r = layout.inspect_layout(layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "Foo", "Foo", "Bar"])]))
+    assert [(q["target"], q["options"]) for q in r["questions"]] == [
+        ("Bar", ["trace", "measure", "skip"]), ("Foo", ["skip"])]
+
+
+def test_a_stored_role_answer_no_round_offers_any_more_stops_the_run(tmp_path, monkeypatch, capsys):
+    """Review of #718, N3. New, alone in E05, may not be the trace (no well holds it
+    beside a channel to measure). /inspect refused New = trace, but a run given it in
+    --answers took it, the plan alone accepting any role, and ran empty."""
+    loads = fakes.patch_model(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, NEW_ALONE_IN_E05)
+    stale = json.dumps([_user("Q1", "New", "trace").to_json()])
+    assert _run_main(tmp_path, monkeypatch, "--answers", stale) == 2
+    assert loads == [] and "Q1 New: 'trace' is not one of measure, solution, skip" in capsys.readouterr().err
 
 
 def test_a_solution_channel_no_question_offered_is_left_out_by_the_rules(tmp_path, monkeypatch, capsys):
@@ -561,118 +715,9 @@ def test_every_answer_offered_is_followed_and_no_well_is_refused(request, header
             {w.well_id for w in lay.wells} - skipped - problems), answers
 
 
-def _measures_a_well(lay, given, memo) -> bool:
-    """Whether some way of answering the rounds after ``given`` ends in a run
-    that measures at least one well (the reader takes it: no problem)."""
-    key = tuple(sorted((a.q, a.target or "", a.value) for a in given))
-    if key not in memo:
-        r = layout.inspect_layout(lay, list(given))
-        if r["error"] is not None:
-            memo[key] = False
-        elif r["ready"]:
-            plan = layout.apply_answers(lay, list(given))
-            memo[key] = any(w.problem is None for w in nd2_io.build_wells(lay, plan, Path("/data")))
-        else:
-            memo[key] = any(_measures_a_well(lay, child, memo) for _values, child in _round(given, r))
-    return memo[key]
-
-
-def _round(given, r):
-    """Every way of answering the round ``r`` asks after ``given``, with the answers so far."""
-    asked = r["questions"]
-    for values in itertools.product(*(q["options"] for q in asked)):
-        yield values, [*given, *(_user(q["q"], q["target"], v) for q, v in zip(asked, values))]
-
-
-@pytest.mark.parametrize("headers", FOLDERS)
-def test_no_option_offered_leaves_only_an_empty_run(headers):
-    """Review of PR #715 round 7. When some answers measure a well, no option the
-    page offers may leave only runs that measure nothing: such a run fails
-    (emptyOutput), and Run again replays the same answers. Leaving a well or a
-    channel out ("skip") is the person's own choice and is not checked; every
-    other option is, in every round reachable from answers that can still
-    measure a well."""
-    lay = layout.resolve(headers)
-    memo: dict = {}
-    assert _measures_a_well(lay, [], memo)
-    rounds = [[]]
-    while rounds:
-        given = rounds.pop()
-        r = layout.inspect_layout(lay, given)
-        if r["error"] is not None or r["ready"]:
-            continue
-        children = [(values, child, _measures_a_well(lay, child, memo)) for values, child in _round(given, r)]
-        for i, q in enumerate(r["questions"]):
-            for option in q["options"]:
-                if option != "skip":
-                    assert any(ok for values, _child, ok in children if values[i] == option), (
-                        f"after {[(a.q, a.target, a.value) for a in given]}, {q['q']} {q['target']} = "
-                        f"{option!r} leaves only runs that measure nothing")
-        rounds += [child for _values, child, ok in children if ok]
-
-
-def _empty_only_options(lay) -> list:
-    """Every option (but "skip") after which no answers measure a well, while some do."""
-    memo: dict = {}
-    if not _measures_a_well(lay, [], memo):
-        return []
-    found, rounds = [], [[]]
-    while rounds:
-        given = rounds.pop()
-        r = layout.inspect_layout(lay, given)
-        if r["error"] is not None or r["ready"]:
-            continue
-        children = [(values, child, _measures_a_well(lay, child, memo)) for values, child in _round(given, r)]
-        found += [(q["q"], q["target"], o) for i, q in enumerate(r["questions"]) for o in q["options"]
-                  if o != "skip" and not any(ok for values, _c, ok in children if values[i] == o)]
-        rounds += [child for _values, child, ok in children if ok]
-    return found
-
-
-def _refused_by_the_reader(lay) -> list:
-    """Wells the reader refuses although the layout accepts them and no answer left
-    them out, for every set of answers offered, but framesDiffer (no question can
-    change it) and answers after which no recording is readable at all (a role
-    left out: then the questions are not narrowed, and the run says why)."""
-    keys = layout.identity_keys(lay.files)
-    accepted = layout._accepted_recordings(lay.files, keys, lay.wells)
-    problems = {w.well_id for w in lay.wells if w.problem}
-    found = []
-    for answers in _every_answer(lay, refused=[]):
-        plan = layout.apply_answers(lay, answers)
-        if layout._readable(accepted, {c.key: c.role for c in plan.channels}) is None:
-            continue
-        found += [(w.well_id, w.problem_reason) for w in nd2_io.build_wells(lay, plan, Path("/data"))
-                  if w.problem and w.well_id not in problems and w.problem_reason != "framesDiffer"]
-    return found
-
-
-#: Wells D04 and D05 holding every combination of these, one file each.
-SWEEP = {"irm-488-640-new": ["IRM", "TIRF 488", "TIRF 640", "New"],
-         "irm-488-new-insol": ["IRM", "TIRF 488", "New", "488 InSol"]}
-#: Beside them, no E05, an E05 the layout refuses, or one whose frames differ.
-SWEEP_E05 = {"no-e05": [],
-             "refused-e05": [fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488", "New"]), fakes.fh("WellE05_b.nd2", ["IRM"])],
-             "frames-e05": [fakes.fh("WellE05_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"]),
-                            fakes.fh("WellE05_ChannelTIRF_640_Seq0001.nd2", ["TIRF 640"], frames=3)]}
-
-
-@pytest.mark.parametrize("pool", list(SWEEP))
-def test_generated_folders_offer_no_option_that_only_empties_the_run(pool):
-    """Both properties over every pair of channel sets for D04 and D05, beside each
-    E05: folders nobody picked by hand. A run over five channels (1325 folders that
-    measure something) found nothing either; it takes a minute, so CI runs two
-    pools of four."""
-    channels = SWEEP[pool]
-    sets = [list(c) for n in range(1, len(channels) + 1) for c in itertools.combinations(channels, n)]
-    bad = []
-    for a, b in itertools.combinations_with_replacement(sets, 2):
-        for e05, extra in SWEEP_E05.items():
-            lay = layout.resolve([fakes.fh("WellD04_a.nd2", a), fakes.fh("WellD05_a.nd2", b), *extra])
-            found = _empty_only_options(lay) + _refused_by_the_reader(lay)
-            if found:
-                bad.append((a, b, e05, found[:3]))
-    assert bad == []
+# The properties that no option offered leaves only runs that measure nothing,
+# over these folders and generated ones, judged by an oracle written from the
+# files' facts rather than by the rule under test: test_questions_against_the_reader.py.
 
 
 @pytest.mark.parametrize("answers,needle", [
