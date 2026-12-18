@@ -3839,6 +3839,38 @@ export default {
       windowFailed:
         'Die Rohintensitäten dieses Kymographen konnten nicht gelesen werden, daher sind Min und Max nicht verfügbar. Helligkeit und Kontrast wirken weiterhin.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Klicken Sie eine Trajektorie an, um sie auszuwählen; ziehen Sie ihre Punkte, um sie zu verschieben',
+        vertices:
+          'Umschalt+Klick auf die ausgewählte Trajektorie fügt einen Punkt hinzu; Rechtsklick auf einen Punkt löscht ihn',
+      },
+      draw: {
+        start: 'Klicken Sie, um den ersten Punkt zu setzen',
+        extend:
+          'Oder klicken Sie auf ein Ende der ausgewählten Trajektorie, um sie von dort zu verlängern',
+        next: 'Klicken Sie, um Punkte hinzuzufügen',
+        finish: 'Doppelklick oder Enter beendet; Esc bricht ab',
+      },
+      split: {
+        select: '1. Klicken Sie eine Trajektorie an, um sie auszuwählen',
+        first: '2. Klicken Sie, wo die Schnittlinie beginnt',
+        second:
+          '3. Klicken Sie, wo sie endet: Die Trajektorie wird geteilt, wo die Linie sie kreuzt',
+        cancel: 'Esc geht einen Schritt zurück',
+      },
+      merge: {
+        first: '1. Klicken Sie auf einen Punkt einer Trajektorie',
+        second:
+          '2. Klicken Sie auf einen Punkt der anderen: Die frühere bleibt bis zu ihrem Punkt, die spätere ab ihrem Punkt',
+        cancel: 'Esc bricht ab',
+      },
+      delete: {
+        click: 'Klicken Sie eine Trajektorie an, um sie zu löschen',
+        undo: 'Strg+Z holt sie zurück',
+      },
+    },
     statusBar: {
       trajectories: 'Trajektorien:',
       points: 'Punkte:',

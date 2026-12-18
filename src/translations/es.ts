@@ -3805,6 +3805,38 @@ export default {
       windowFailed:
         'No se pudieron leer las intensidades sin procesar de este kimógrafo, por lo que Mín y Máx no están disponibles. Brillo y Contraste siguen funcionando.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Haga clic en una trayectoria para seleccionarla; arrastre sus puntos para moverlos',
+        vertices:
+          'Mayús+clic en la trayectoria seleccionada añade un punto; clic derecho en un punto lo elimina',
+      },
+      draw: {
+        start: 'Haga clic para colocar el primer punto',
+        extend:
+          'O haga clic en un extremo de la trayectoria seleccionada para alargarla desde allí',
+        next: 'Haga clic para añadir puntos',
+        finish: 'Doble clic o Enter termina; Esc cancela',
+      },
+      split: {
+        select: '1. Haga clic en una trayectoria para seleccionarla',
+        first: '2. Haga clic donde empieza la línea de corte',
+        second:
+          '3. Haga clic donde termina: la trayectoria se divide donde la línea la cruza',
+        cancel: 'Esc retrocede un paso',
+      },
+      merge: {
+        first: '1. Haga clic en un punto de una trayectoria',
+        second:
+          '2. Haga clic en un punto de la otra: la anterior se conserva hasta su punto y la posterior desde el suyo',
+        cancel: 'Esc cancela',
+      },
+      delete: {
+        click: 'Haga clic en una trayectoria para eliminarla',
+        undo: 'Ctrl+Z la recupera',
+      },
+    },
     statusBar: {
       trajectories: 'Trayectorias:',
       points: 'Puntos:',

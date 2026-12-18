@@ -3824,6 +3824,38 @@ export default {
       windowFailed:
         'Les intensités brutes de ce kymographe n’ont pas pu être lues : Min et Max ne sont pas disponibles. Luminosité et Contraste restent actifs.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Cliquez sur une trajectoire pour la sélectionner ; faites glisser ses points pour les déplacer',
+        vertices:
+          'Maj+clic sur la trajectoire sélectionnée ajoute un point ; clic droit sur un point le supprime',
+      },
+      draw: {
+        start: 'Cliquez pour placer le premier point',
+        extend:
+          'Ou cliquez sur une extrémité de la trajectoire sélectionnée pour la prolonger à partir de là',
+        next: 'Cliquez pour ajouter des points',
+        finish: 'Double-clic ou Entrée termine ; Échap annule',
+      },
+      split: {
+        select: '1. Cliquez sur une trajectoire pour la sélectionner',
+        first: '2. Cliquez là où la ligne de coupe commence',
+        second:
+          '3. Cliquez là où elle se termine : la trajectoire est coupée là où la ligne la traverse',
+        cancel: 'Échap revient d’une étape',
+      },
+      merge: {
+        first: '1. Cliquez sur un point d’une trajectoire',
+        second:
+          '2. Cliquez sur un point de l’autre : la plus précoce est gardée jusqu’à son point, la plus tardive à partir du sien',
+        cancel: 'Échap annule',
+      },
+      delete: {
+        click: 'Cliquez sur une trajectoire pour la supprimer',
+        undo: 'Ctrl+Z la rétablit',
+      },
+    },
     statusBar: {
       trajectories: 'Trajectoires :',
       points: 'Points :',

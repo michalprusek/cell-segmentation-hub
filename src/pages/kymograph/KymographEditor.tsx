@@ -64,6 +64,7 @@ import {
 import { KymographCanvas } from './components/KymographCanvas';
 import { KymographDisplaySection } from './components/KymographDisplaySection';
 import { KymographEditorHeader } from './components/KymographEditorHeader';
+import { KymographModeInstructions } from './components/KymographModeInstructions';
 import {
   KymographMetricsTable,
   type KymoResultNotices,
@@ -115,6 +116,7 @@ import {
 } from './hooks/useTrajectoryEditor';
 import { useUnsavedGuard, type GuardTarget } from './hooks/useUnsavedGuard';
 import { base64ToBlob, trajectoriesToCsv } from './lib/kymographDownloads';
+import { KYMO_TOOL_BORDER } from './lib/toolColours';
 
 /** Visits of the page. A visit's renders are cached under its own number: the
  *  geometry can change in the video editor between two visits. */
@@ -1252,6 +1254,12 @@ export default function KymographEditor() {
       ? render.trajectories.error.message
       : null;
 
+  // The tool the kymograph answers to, as the overlay works it out: Select
+  // while nothing can be edited (a re-detection on its way, an untracked
+  // polyline) or the trajectories are hidden.
+  const toolInHand =
+    !readOnly && editable && trajectoriesVisible ? editor.state.tool : 'select';
+
   // "No tracked microtubules" only of a list that was read: not while it is
   // on its way, nor when reading it failed (the centre says so).
   const noTracks = tracks.isSuccess && list.length === 0 && !isTransient;
@@ -1314,6 +1322,19 @@ export default function KymographEditor() {
         errorMessage={imageError?.message}
         panOnLeftDrag={
           readOnly || !trajectoriesVisible || editor.state.tool === 'select'
+        }
+        frameClassName={KYMO_TOOL_BORDER[toolInHand]}
+        overlay={
+          // An untracked polyline has nothing to edit: its banner says so.
+          readOnly || !isLoaded ? null : (
+            <KymographModeInstructions
+              tool={toolInHand}
+              selected={editor.state.selectedId !== null}
+              drawing={editor.state.draft.length > 0}
+              merging={editor.state.mergeFrom !== null}
+              cutting={editor.state.cutFrom !== null}
+            />
+          )
         }
       >
         {api =>

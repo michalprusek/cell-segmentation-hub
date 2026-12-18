@@ -3557,6 +3557,34 @@ export default {
       windowFailed:
         '无法读取此时空图的原始强度，因此最小值和最大值不可用。亮度和对比度仍然有效。',
     },
+    modeInstructions: {
+      select: {
+        select: '单击轨迹即可选中；拖动其点即可移动',
+        vertices: '按住 Shift 单击所选轨迹可添加点；右键单击点可删除',
+      },
+      draw: {
+        start: '单击放置第一个点',
+        extend: '或单击所选轨迹的端点，从该处延长它',
+        next: '单击添加点',
+        finish: '双击或按 Enter 完成；按 Esc 取消',
+      },
+      split: {
+        select: '1. 单击轨迹将其选中',
+        first: '2. 单击切割线的起点',
+        second: '3. 单击终点：轨迹将在线段与其相交处拆分',
+        cancel: '按 Esc 后退一步',
+      },
+      merge: {
+        first: '1. 单击一条轨迹上的点',
+        second:
+          '2. 单击另一条轨迹上的点：较早的轨迹保留到其点为止，较晚的从其点开始',
+        cancel: '按 Esc 取消',
+      },
+      delete: {
+        click: '单击轨迹即可删除',
+        undo: '按 Ctrl+Z 可恢复',
+      },
+    },
     statusBar: {
       trajectories: '轨迹：',
       points: '点：',

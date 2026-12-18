@@ -127,6 +127,8 @@ vi.mock('../components/KymographViewer', () => ({
     imageStyle,
     picture,
     status,
+    frameClassName,
+    overlay,
   }: {
     children?: (api: {
       scale: number;
@@ -137,8 +139,11 @@ vi.mock('../components/KymographViewer', () => ({
     imageStyle?: CSSProperties;
     picture?: ReactNode;
     status: string;
+    frameClassName?: string;
+    overlay?: ReactNode;
   }) => (
-    <div data-testid="viewer" data-status={status}>
+    <div data-testid="viewer" data-status={status} data-frame={frameClassName}>
+      {overlay}
       {picture ??
         (imageSrc ? (
           <img alt={imageAlt} src={imageSrc} style={imageStyle} />
@@ -1899,6 +1904,31 @@ describe('KymographEditor: the layout of the video editor', () => {
     await user.keyboard('{Escape}');
     expect(status()).not.toContain('Selected:');
     expect(armed()).toEqual(['Split']);
+  });
+
+  it('the kymograph says what the tool in hand does, framed in its colour', async () => {
+    renderPage();
+    await loaded();
+    const card = () => screen.getByTestId('kymograph-mode-instructions');
+    const frame = () => screen.getByTestId('viewer').getAttribute('data-frame');
+    expect(card()).toHaveAttribute('data-tool', 'select');
+    expect(frame()).toContain('border-gray-200');
+
+    await user.keyboard('s');
+    expect(card()).toHaveAttribute('data-tool', 'split');
+    expect(card().textContent).toContain('1. Click a trajectory to select it');
+    expect(frame()).toBe('border-amber-500');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    expect(card().textContent).toContain('2. Click where the cut line starts');
+
+    await user.keyboard('d');
+    expect(frame()).toBe('border-red-500');
+    // Hidden trajectories leave Select in hand, whatever the rail shows.
+    await user.keyboard('t');
+    expect(frame()).toContain('border-gray-200');
   });
 
   it('Split: a line that misses the trajectory is refused and forgotten', async () => {

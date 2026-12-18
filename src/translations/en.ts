@@ -3806,6 +3806,37 @@ export default {
       windowFailed:
         'The raw intensities of this kymograph could not be read, so Min and Max are not available. Brightness and Contrast still apply.',
     },
+    modeInstructions: {
+      select: {
+        select: 'Click a trajectory to select it; drag its points to move them',
+        vertices:
+          'Shift-click the selected trajectory to add a point; right-click a point to delete it',
+      },
+      draw: {
+        start: 'Click to place the first point',
+        extend:
+          'Or click an end of the selected trajectory to extend it from there',
+        next: 'Click to add points',
+        finish: 'Double-click or Enter finishes; Esc cancels',
+      },
+      split: {
+        select: '1. Click a trajectory to select it',
+        first: '2. Click where the cut line starts',
+        second:
+          '3. Click where it ends: the trajectory is cut where the line crosses it',
+        cancel: 'Esc steps back',
+      },
+      merge: {
+        first: '1. Click a point on one trajectory',
+        second:
+          '2. Click a point on the other: the earlier one is kept up to its point, the later one from its point',
+        cancel: 'Esc cancels',
+      },
+      delete: {
+        click: 'Click a trajectory to delete it',
+        undo: 'Ctrl+Z brings it back',
+      },
+    },
     statusBar: {
       trajectories: 'Trajectories:',
       points: 'Points:',

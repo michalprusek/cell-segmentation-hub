@@ -3752,6 +3752,38 @@ export default {
       windowFailed:
         'Surové intenzity tohoto kymografu se nepodařilo načíst, Min a Max proto nejsou k dispozici. Jas a Kontrast fungují dál.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Kliknutím trajektorii vyberete; tažením jejích bodů je posunete',
+        vertices:
+          'Shift+kliknutím na vybranou trajektorii přidáte bod; pravým kliknutím bod smažete',
+      },
+      draw: {
+        start: 'Kliknutím umístíte první bod',
+        extend:
+          'Nebo klikněte na konec vybrané trajektorie a prodlužte ji odtud',
+        next: 'Kliknutím přidáváte body',
+        finish: 'Dvojklik nebo Enter kreslení dokončí; Esc ho zruší',
+      },
+      split: {
+        select: '1. Klikněte na trajektorii a vyberte ji',
+        first: '2. Klikněte, kde úsečka řezu začíná',
+        second:
+          '3. Klikněte, kde končí: trajektorie se rozdělí tam, kde ji úsečka protne',
+        cancel: 'Esc vrací o krok zpět',
+      },
+      merge: {
+        first: '1. Klikněte na bod jedné trajektorie',
+        second:
+          '2. Klikněte na bod druhé: dřívější zůstane do svého bodu, pozdější od svého bodu',
+        cancel: 'Esc zruší',
+      },
+      delete: {
+        click: 'Kliknutím na trajektorii ji smažete',
+        undo: 'Ctrl+Z ji vrátí',
+      },
+    },
     statusBar: {
       trajectories: 'Trajektorie:',
       points: 'Body:',
