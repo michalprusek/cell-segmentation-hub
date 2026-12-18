@@ -319,17 +319,27 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 Each fluorescent channel of the movie is matched to **one** reference channel.
 A channel's laser line is the excitation an `.nd2` file stores for it, for
 the movie's channels and the references' alike, because the microscope wrote
-it; without one, the line its name carries as its own token (`Cy5_500ms` is
-not a laser line); and for a reference file with a single channel that names
-no line, the line in the file name (`InSol 488.tif`). When a name and the
-stored excitation give two different lines, nothing is guessed: that channel,
-or a reference channel whose name or stored line is the channel's, is refused
-(`lineConflict`). Then, in this order:
+it; and the laser line its name carries as its own three-digit token, read as
+the Assays module reads it (`Cy5_500ms` and `pll338 500x` name no laser line).
+For a reference file with a single channel that names no line, the file name
+gives it, but only a laser line standing alone (`InSol 488.tif`; a date such
+as `20260619` or a `pll445` gives none). When a name and the stored
+excitation are more than 15 nm apart (the tolerance Assays uses for the same
+check), nothing is guessed: that channel, or a reference channel whose name or
+stored line is the channel's, is refused (`lineConflict`). A channel named
+after its dye and stored with the laser that excites it (`647_OPTO_SR`, stored
+640) is not a conflict, and it takes a reference named either 647 or 640.
+When both sides store their excitation, the stored lasers decide: 640 and 647
+(or 561 and 568) are two lines, whatever the names say. Then, in this order:
 
 1. the laser line: `TIRF_488` takes the reference channel whose line is 488.
-   Of several reference channels of one line, the one recorded as the same
-   channel (the same channel name in the same `.nd2` optical configuration)
-   is taken when exactly one is;
+   Of several reference channels of one line, a channel named as a solution
+   (`488 InSol`, `solution`, or the only channel of a file so named) is taken
+   before the others, so a reference recorded as a whole well (IRM,
+   `488 InSol` and the sample in `TIRF 488`) gives its solution, never its
+   sample; otherwise the one recorded as the same channel (the same channel
+   name in the same `.nd2` optical configuration) is taken when exactly one
+   is;
 2. the emission wavelength in the files' metadata, within 5 nm, **only when
    neither side knows its laser line** (a file can record one emission for
    several lines, through a multi-band filter);
@@ -337,7 +347,8 @@ or a reference channel whose name or stored line is the channel's, is refused
    neither of them knows a laser line or a wavelength**.
 
 Two candidates at the rule that decides leave the channel uncorrected
-(`ambiguous`). A reference of another laser line or wavelength is never used,
+(`ambiguous`); the card then asks for a single solution image of that line.
+A reference of another laser line or wavelength is never used,
 however few files there are (`otherLine`): a 561 solution does not describe
 the 488 illumination. When only one side knows its line (the movie says 488,
 the reference file says nothing, in its names or its metadata), the two cannot
@@ -407,7 +418,8 @@ The fit is refused rather than trusted when the reference cannot carry it:
 
 The upload card then says what happened: one line naming the channels that will
 be corrected, and an amber line for each channel that will not, with the
-reason (no reference matches it, more than one does, the only one is of
+reason (no reference matches it, more than one does and a single solution
+image of its line should be uploaded, the only one is of
 another laser line, the movie records the channel on the IRM light path, a
 channel name and the laser line its file stores disagree, the reference could
 not be read, has another frame size,
