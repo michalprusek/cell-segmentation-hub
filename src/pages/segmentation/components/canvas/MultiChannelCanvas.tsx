@@ -65,7 +65,7 @@ import {
   noteProxyRange,
 } from '@/lib/playbackProxyWindow';
 import { speculativeFrameRequests } from '@/lib/requestThrottle';
-import { buildLut } from '@/lib/windowLevel';
+import { buildLut, tintThroughLut } from '@/lib/windowLevel';
 import { hexToRgb } from '@/lib/hexColor';
 import {
   createCompositor,
@@ -814,9 +814,8 @@ export default function MultiChannelCanvas({
     const out = outImg.data;
 
     for (const cs of loaded) {
-      const [cR, cG, cB] = hexToRgb(channelColors[cs.channel] ?? '#FFFFFF');
+      const rgb = hexToRgb(channelColors[cs.channel] ?? '#FFFFFF');
       const opacity = (channelOpacities[cs.channel] ?? 100) / 100;
-      const scale = opacity >= 1 ? 1 : opacity;
       // One table per channel: they are windowed independently, so they cannot
       // share one. This does move the build inside the loop — N tables per
       // composite where there was one — but `buildLut` is O(rangeMax) against a
@@ -830,16 +829,7 @@ export default function MultiChannelCanvas({
         continue;
       }
       const lut = buildLut(cw.min, cw.max, cw.rangeMax);
-      const maxIdx = lut.length - 1;
-      const src = cs.data;
-      for (let i = 0, p = 0; i < src.length; i++, p += 4) {
-        const s = src[i];
-        const v = lut[s > maxIdx ? maxIdx : s];
-        out[p] = ((v * cR) >> 8) * scale;
-        out[p + 1] = ((v * cG) >> 8) * scale;
-        out[p + 2] = ((v * cB) >> 8) * scale;
-        out[p + 3] = 255;
-      }
+      tintThroughLut(cs.data, lut, rgb, opacity, out);
       offCtx.putImageData(outImg, 0, 0);
       ctx.drawImage(off, 0, 0);
     }

@@ -643,6 +643,8 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'splitMerge',
             'redetect',
             'metrics',
+            'display',
+            'hide',
           ]),
         },
         {
@@ -652,9 +654,17 @@ export function buildDocsSections(t: Translate): DocsSection[] {
               title: s('docs.kymographs.shortcutGroups.tools'),
               items: [
                 { keys: 'V', label: s('docs.kymographs.shortcutsList.select') },
-                { keys: 'D', label: s('docs.kymographs.shortcutsList.draw') },
+                { keys: 'P', label: s('docs.kymographs.shortcutsList.draw') },
                 { keys: 'S', label: s('docs.kymographs.shortcutsList.split') },
-                { keys: 'M', label: s('docs.kymographs.shortcutsList.merge') },
+                { keys: 'J', label: s('docs.kymographs.shortcutsList.merge') },
+                {
+                  keys: 'D',
+                  label: s('docs.kymographs.shortcutsList.deleteTool'),
+                },
+                {
+                  keys: 'Tab  Shift+Tab',
+                  label: s('docs.kymographs.shortcutsList.cycleTools'),
+                },
               ],
             },
             {
@@ -687,10 +697,27 @@ export function buildDocsSections(t: Translate): DocsSection[] {
               ],
             },
             {
+              title: s('docs.kymographs.shortcutGroups.view'),
+              items: [
+                {
+                  keys: '+  -  0  R',
+                  label: s('docs.kymographs.shortcutsList.zoom'),
+                },
+                {
+                  keys: 'T',
+                  label: s('docs.kymographs.shortcutsList.toggleTrajectories'),
+                },
+                {
+                  keys: 'H  ?',
+                  label: s('docs.kymographs.shortcutsList.help'),
+                },
+              ],
+            },
+            {
               title: s('docs.kymographs.shortcutGroups.navigation'),
               items: [
                 {
-                  keys: '←  →  PgUp  PgDn',
+                  keys: 'PgUp  PgDn',
                   label: s('docs.kymographs.shortcutsList.prevNext'),
                 },
               ],

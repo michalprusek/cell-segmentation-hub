@@ -24,13 +24,25 @@ import {
  *  fine enough to land on a width that just fits a long type label. */
 const KEYBOARD_STEP = 16;
 
-export function useSidebarWidth() {
+export interface SidebarWidthOptions {
+  /** Where the width is remembered; the video editor's key by default. */
+  storageKey?: string;
+  /** The width before any drag, and what Enter on the handle goes back to. */
+  defaultWidth?: number;
+}
+
+export function useSidebarWidth({
+  storageKey = PANEL_WIDTH_STORAGE_KEY,
+  defaultWidth = DEFAULT_PANEL_WIDTH,
+}: SidebarWidthOptions = {}) {
   // Read storage lazily inside the initialiser: on the server (and in a test
   // without a DOM) `window` is absent, and `readStoredPanelWidth(null)` is the
   // documented fallback rather than a crash.
   const [width, setWidth] = useState<number>(() =>
     readStoredPanelWidth(
-      typeof window === 'undefined' ? null : window.localStorage
+      typeof window === 'undefined' ? null : window.localStorage,
+      storageKey,
+      defaultWidth
     )
   );
 
@@ -39,7 +51,7 @@ export function useSidebarWidth() {
   useEffect(() => {
     const id = setTimeout(() => {
       try {
-        window.localStorage.setItem(PANEL_WIDTH_STORAGE_KEY, String(width));
+        window.localStorage.setItem(storageKey, String(width));
       } catch {
         // A private window can refuse the write. The panel still resizes for
         // this session; only the memory of it is lost, which is not worth a
@@ -47,7 +59,7 @@ export function useSidebarWidth() {
       }
     }, 300);
     return () => clearTimeout(id);
-  }, [width]);
+  }, [width, storageKey]);
 
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -116,9 +128,9 @@ export function useSidebarWidth() {
       // was resizable, so a user who dragged it somewhere unusable can recover
       // without hunting for the edge.
       e.preventDefault();
-      setWidth(DEFAULT_PANEL_WIDTH);
+      setWidth(defaultWidth);
     }
-  }, []);
+  }, [defaultWidth]);
 
   return { width, onResizeStart, onResizeMove, onResizeEnd, onResizeKey };
 }
