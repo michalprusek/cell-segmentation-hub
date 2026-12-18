@@ -992,8 +992,9 @@ export async function computeMTMetrics(
         medianBackground: row.median_background,
         meanBackground: row.mean_background,
         signalMinusBackground: row.signal_minus_background,
-        flatFieldProfile: row.flat_field_profile ?? null,
         ...blankGrowth(),
+        // After the growth fields, so metrics.json keys follow the CSV order.
+        flatFieldProfile: row.flat_field_profile ?? null,
       });
       const key = `${row.image_id}\u0000${row.instance_id}`;
       rowKeys.push(key);
@@ -1189,8 +1190,8 @@ export function computeMTGeometry(
         medianBackground: null,
         meanBackground: null,
         signalMinusBackground: null,
-        flatFieldProfile: null,
         ...blankGrowth(),
+        flatFieldProfile: null,
       };
       rows.push(row);
       video.rows.push(row);

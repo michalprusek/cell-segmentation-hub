@@ -290,9 +290,9 @@ has a switch, **"Correct uneven illumination (flat field)"**, off by default.
 
 A TIRF field is not lit evenly. On the InSol (fluorescent solution) images of
 real sessions, once the camera offset is subtracted, the corners receive 0.60
-to 0.69 of the light at the brightest point, which sits slightly off-centre. The
-same microtubule therefore reads up to about 40 % dimmer in a corner than in the
-brightest part of the field. Background subtraction removes the camera offset, not
+to 0.69 of the centre's light, and the brightest point sits slightly
+off-centre. The same microtubule therefore reads up to about 40 % dimmer in a
+corner than in the centre. Background subtraction removes the camera offset, not
 this fall-off.
 
 ### Why it needs a reference image

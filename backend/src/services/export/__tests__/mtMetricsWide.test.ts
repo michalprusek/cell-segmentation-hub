@@ -61,9 +61,11 @@ import { logger } from '../../../utils/logger';
 // Real captured rows
 // ---------------------------------------------------------------------------
 
-// The capture predates the growth columns, so it carries none. Blank them
-// rather than edit the captured file: `computeMTGrowth` needs the centerline
-// points, which the ML response (and so this capture) does not contain.
+// The capture predates the growth columns and the flat-field provenance, so it
+// carries neither. Blank them rather than edit the captured file:
+// `computeMTGrowth` needs the centerline points, which the ML response (and so
+// this capture) does not contain, and the capture's video had no reference.
+// The pivot writes `null` for both, so the round trip needs the key present.
 const REAL_ROWS: MTMetricsRow[] = (
   JSON.parse(
     fs.readFileSync(
@@ -71,7 +73,7 @@ const REAL_ROWS: MTMetricsRow[] = (
       'utf8'
     )
   ) as MTMetricsRow[]
-).map(r => ({ ...r, ...blankGrowth() }));
+).map(r => ({ ...r, ...blankGrowth(), flatFieldProfile: null }));
 
 /** Fresh deep copy per test — the pivot must never mutate its input. */
 const rows = (): MTMetricsRow[] =>
@@ -505,9 +507,9 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 31 columns
-      // (11 shared + 8 measures x 2 channels + 4 growth).
-      expect.objectContaining({ cells: 1457, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 33 columns
+      // (11 shared + 9 measures x 2 channels + 4 growth).
+      expect.objectContaining({ cells: 1551, budget: 100 })
     );
   });
 

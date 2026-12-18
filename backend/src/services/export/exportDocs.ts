@@ -452,9 +452,9 @@ in.
 ### Uneven illumination (flat-field correction)
 
 A TIRF field is not lit evenly: once the camera offset is subtracted, its
-corners typically receive 0.6-0.7 of the light at the brightest point, which
-is often not the centre. The same microtubule therefore reads up to ~40 %
-dimmer in a corner than in the brightest part of the field.
+corners typically receive 0.6-0.7 of the centre's light, and the brightest
+point is often slightly off-centre. The same microtubule therefore reads up to
+~40 % dimmer in a corner than in the centre.
 
 When the video was uploaded with **"Correct uneven illumination"** and an
 image of a uniform fluorescent solution taken with the same settings, the

@@ -646,9 +646,10 @@ background-subtracted signal. All intensities are raw 16-bit camera counts (the
 images are not pre-scaled).
 
 **Uneven illumination (flat field).** A TIRF field is not evenly lit: on
-real InSol images the corners receive 0.60-0.69 of the centre's light
-point once the camera offset is subtracted, so a microtubule in a corner reads
-up to ~40 % dimmer than the same one in the centre. A pixel is
+real InSol images the corners receive 0.60-0.69 of the centre's light once
+the camera offset is subtracted (the brightest point is slightly off-centre),
+so a microtubule in a corner reads up to ~40 % dimmer than the same one in the
+centre. A pixel is
 `D + F(x)·s(x)` (camera offset, illumination, sample); background subtraction
 removes D, not F. Unless `--no-flat-field` is given, the run fits F for each
 measured channel from its own solution channel (frame 0 of the solution partner
@@ -662,7 +663,8 @@ percentile of the measured channel's own frames, never the solution's. A channel
 without a solution partner, or whose solution is too dim or fits no
 illumination, is left uncorrected and the run says so (`flatNotApplied`).
 Building the profiles reads every measured and solution file once more before
-the first position (12-16 s for a whole 7-position run). The code is
+the first position (the IRM file is not read); a whole 7-position run with it
+took 12-16 s, of which that extra read is a fraction. The code is
 `mt_pipeline/flat.py` and the shared `flat_field.py`
 (`backend/src/services/video/pythonHelpers/flat_field.py`).
 

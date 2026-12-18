@@ -23,7 +23,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fsp from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 
 // Hoist mocks before all imports so the factory runs first.
@@ -99,7 +98,6 @@ import {
 } from '../kymographs/kymographMlGate';
 import { prisma } from '../../db/prismaClient';
 import { logger } from '../../utils/logger';
-import { config } from '../../utils/config';
 import axios from 'axios';
 
 const mockPrisma = prisma as unknown as {
@@ -717,12 +715,20 @@ describe('buildKymograph', () => {
 
   // ── Flat-field profile ────────────────────────────────────────────────────
   //
-  // A real flat_field.json and registration.json in a temp UPLOAD_DIR, read
-  // the way production reads them.
+  // flat_field.json and registration.json as the container directory holds
+  // them. The global test setup replaces fs/promises with bare mocks, so
+  // `readFile` answers from `files` by absolute path (ENOENT otherwise) and
+  // the real readers in containerSidecars.ts parse them.
 
   describe('flat-field profile', () => {
-    let dir = '';
-    let containerDir = '';
+    const containerDir = path.join(
+      '/uploads',
+      'projects',
+      'proj-42',
+      'images',
+      'container-1'
+    );
+    const files = new Map<string, string>();
 
     const profile = {
       schema: 'spheroseg.flat_field/1',
@@ -742,12 +748,18 @@ describe('buildKymograph', () => {
       clipped_fraction: 0,
     };
 
-    beforeEach(async () => {
-      dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kymo-flat-'));
-      (config as { UPLOAD_DIR: string }).UPLOAD_DIR = dir;
-      containerDir = path.join(dir, 'projects', 'proj-42', 'images', 'container-1');
-      await fsp.mkdir(containerDir, { recursive: true });
-      await fsp.writeFile(
+    beforeEach(() => {
+      files.clear();
+      vi.mocked(fsp.readFile).mockImplementation((async (file: unknown) => {
+        const content = files.get(String(file));
+        if (content === undefined) {
+          throw Object.assign(new Error(`ENOENT: ${String(file)}`), {
+            code: 'ENOENT',
+          });
+        }
+        return content;
+      }) as unknown as typeof fsp.readFile);
+      files.set(
         path.join(containerDir, 'flat_field.json'),
         JSON.stringify({
           schema: 'spheroseg.flat_field_sidecar/1',
@@ -758,7 +770,7 @@ describe('buildKymograph', () => {
         })
       );
       // Frame 0 of TIRF_488 (C index 1) is stored shifted; frame 1 is not.
-      await fsp.writeFile(
+      files.set(
         path.join(containerDir, 'registration.json'),
         JSON.stringify({
           channels: ['IRM', 'TIRF_488'],
@@ -790,9 +802,8 @@ describe('buildKymograph', () => {
       ]);
     });
 
-    afterEach(async () => {
-      (config as { UPLOAD_DIR: string }).UPLOAD_DIR = '/uploads';
-      await fsp.rm(dir, { recursive: true, force: true });
+    afterEach(() => {
+      vi.mocked(fsp.readFile).mockReset();
     });
 
     const request = (sourceChannel: string, detectVelocity = true) =>
@@ -887,6 +898,8 @@ describe('buildKymograph', () => {
         rowFrames: [0],
         // An ml container without the field answers nothing; null, not absent.
         kymobutlerWeights: null,
+        // Likewise: no profile was sent, so nothing was corrected.
+        flatFieldProfile: null,
       });
     });
 

@@ -176,6 +176,7 @@ function result(
     trackId: 'T',
     rowFrames: [0, 1, 3],
     kymobutlerWeights: 'finetuned',
+    flatFieldProfile: null,
     ...overrides,
   };
 }
@@ -332,6 +333,7 @@ describe("mode 'image'", () => {
       velocityError: null,
       detection: null,
       geometryHash: trackGeometryHash(INDEX_A, 'T'),
+      flatFieldProfile: null,
     });
   });
 
@@ -862,5 +864,19 @@ describe('every mode', () => {
     expect(response.filteredTrackCount).toBe(4);
     expect(response.filteredDimTrackCount).toBe(2);
     expect(response.unmeasuredTrackCount).toBe(1);
+  });
+
+  it('passes the flat-field profile through', async () => {
+    build.mockResolvedValueOnce(
+      result({ flatFieldProfile: 'insol.nd2:488:a1b2c3d4e5f6' })
+    );
+    const response = await render({ channel: 'GFP', mode: 'auto' });
+    expect(response.flatFieldProfile).toBe('insol.nd2:488:a1b2c3d4e5f6');
+  });
+
+  it('answers null for a build without a flat-field profile', async () => {
+    build.mockResolvedValueOnce(result());
+    const response = await render({ channel: 'GFP', mode: 'auto' });
+    expect(response.flatFieldProfile).toBeNull();
   });
 });

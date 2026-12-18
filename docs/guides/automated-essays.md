@@ -129,7 +129,7 @@ not rejected.
 
 **"Correct uneven illumination (flat field)"** is on by default. A TIRF
 field is not evenly lit: on real InSol images the corners receive 0.60-0.69 of
-the light at the brightest point once the camera offset is subtracted, so a
+the centre's light once the camera offset is subtracted, so a
 microtubule in a corner reads up to ~40 % dimmer than the same one in the
 centre. With the switch on, the run builds an illumination profile F for each
 measured channel from **its own solution channel** (frame 0 of the solution
@@ -140,8 +140,9 @@ TIRF is ~90 % camera offset, so it looks flat even when the illumination is
 not. The camera offset is taken from the measured channel's own frames, never
 from the solution's. A channel without a solution partner is left uncorrected,
 and the card says so. Building the profiles reads each measured and solution
-file once more before the first position is measured (12-16 s for a whole
-7-position run).
+file once more before the first position is measured (the IRM file is not
+read); a whole 7-position run with it took 12-16 s, of which that extra read is
+a fraction.
 
 The **well id** is parsed from each filename with
 `Well[\s_]*([A-Za-z])0*(\d{1,2})(?!\d)`, case-insensitively, and written as a

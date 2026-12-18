@@ -103,6 +103,7 @@ const response = (
   velocityError: null,
   detection: DET,
   geometryHash: 'a'.repeat(40),
+  flatFieldProfile: null,
   ...over,
 });
 

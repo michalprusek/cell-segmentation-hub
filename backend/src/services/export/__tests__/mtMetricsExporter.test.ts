@@ -13,7 +13,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fsp from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 
 // ---------------------------------------------------------------------------
@@ -1288,25 +1287,38 @@ describe('computeMTMetrics — sparse channels', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Flat-field profiles: read from the container's flat_field.json (a real file
-// in a temp UPLOAD_DIR), sent for volume channels only, and the ML's label
-// carried into `flatFieldProfile`.
+// Flat-field profiles: read from the container's flat_field.json, sent for
+// volume channels only, and the ML's label carried into `flatFieldProfile`.
+// The global test setup replaces fs/promises with bare mocks, so `readFile`
+// answers from `files` by absolute path (ENOENT otherwise) and the real reader
+// in containerSidecars.ts parses what it returns.
 // ---------------------------------------------------------------------------
 
 describe('computeMTMetrics — flat-field profiles', () => {
-  const uploadDirBefore = config.UPLOAD_DIR;
-  let dir = '';
+  const sidecarPath = path.join(
+    config.UPLOAD_DIR,
+    'projects',
+    'p1',
+    'flat_field.json'
+  );
+  const files = new Map<string, string>();
 
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.clearAllMocks();
-    dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mt-flat-'));
-    await fsp.mkdir(path.join(dir, 'projects', 'p1'), { recursive: true });
-    (config as { UPLOAD_DIR: string }).UPLOAD_DIR = dir;
+    files.clear();
+    vi.mocked(fsp.readFile).mockImplementation((async (file: unknown) => {
+      const content = files.get(String(file));
+      if (content === undefined) {
+        throw Object.assign(new Error(`ENOENT: ${String(file)}`), {
+          code: 'ENOENT',
+        });
+      }
+      return content;
+    }) as unknown as typeof fsp.readFile);
   });
 
-  afterEach(async () => {
-    (config as { UPLOAD_DIR: string }).UPLOAD_DIR = uploadDirBefore;
-    await fsp.rm(dir, { recursive: true, force: true });
+  afterEach(() => {
+    vi.mocked(fsp.readFile).mockReset();
   });
 
   const container = {
@@ -1352,8 +1364,8 @@ describe('computeMTMetrics — flat-field profiles', () => {
   });
 
   const writeSidecar = (channels: Record<string, unknown>) =>
-    fsp.writeFile(
-      path.join(dir, 'projects', 'p1', 'flat_field.json'),
+    files.set(
+      sidecarPath,
       JSON.stringify({
         schema: 'spheroseg.flat_field_sidecar/1',
         createdAt: '2026-12-18T00:00:00Z',
@@ -1396,7 +1408,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
   });
 
   it('sends the profile of a volume channel and labels its rows', async () => {
-    await writeSidecar({
+    writeSidecar({
       TIRF_488: profile(),
       // Never sent: an added channel was not acquired with the reference.
       added_561: profile(),
@@ -1468,7 +1480,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
     ['another schema', { schema: 'spheroseg.flat_field/2' }],
     ['no frame size', { width: 0 }],
   ])('drops a profile with %s and says so', async (_what, bad) => {
-    await writeSidecar({ TIRF_488: profile(bad) });
+    writeSidecar({ TIRF_488: profile(bad) });
     prismaMock.image.findMany.mockResolvedValueOnce([container]);
     axiosPostMock.mockResolvedValueOnce({
       data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
@@ -1486,10 +1498,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
   });
 
   it('a sidecar that is not JSON leaves the export uncorrected, loudly', async () => {
-    await fsp.writeFile(
-      path.join(dir, 'projects', 'p1', 'flat_field.json'),
-      '{"schema": "spheroseg.flat_field_sidecar/1", "chan'
-    );
+    files.set(sidecarPath, '{"schema": "spheroseg.flat_field_sidecar/1", "chan');
     prismaMock.image.findMany.mockResolvedValueOnce([container]);
     axiosPostMock.mockResolvedValueOnce({
       data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },

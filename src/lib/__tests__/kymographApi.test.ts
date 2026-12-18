@@ -437,6 +437,9 @@ describe('kymographApi', () => {
         minIntensityMinusBg: 0,
       },
       geometryHash: null,
+      // An answer without the field (an older backend, or no reference at
+      // upload) reads as uncorrected.
+      flatFieldProfile: null,
     };
 
     it('posts the body with the abort signal and the render timeout', async () => {
@@ -520,6 +523,16 @@ describe('kymographApi', () => {
         trajectories: [],
         detection: null,
         geometryHash: null,
+      });
+    });
+
+    it('carries the flat-field profile the intensities were divided by', async () => {
+      const label = 'insol.nd2:488:a1b2c3d4e5f6';
+      api.post.mockResolvedValue(ok({ ...payload, flatFieldProfile: label }));
+
+      await expect(renderTransientKymograph(body)).resolves.toEqual({
+        ...adapted,
+        flatFieldProfile: label,
       });
     });
 
