@@ -1704,29 +1704,43 @@ describe('the MTs beside the one open', () => {
     ]);
   });
 
-  it('drops what it asked for once another opens, but not the image of the one opened', async () => {
+  it('drops what it asked for once another opens, and asks for the image of the one opened again as an editor request', async () => {
     render.mockImplementation((_c, trackId, body) =>
       trackId === 'track_B' && body.mode === 'image'
         ? imageAnswer(body)
         : never()
     );
-    const { rerender } = mount(listed('track_B'));
+    const { result, rerender } = mount(listed('track_B'));
     await deliver();
-    const signalOf = (trackId: string) =>
-      render.mock.calls.find(c => c[1] === trackId && c[2].mode === 'image')?.[3];
-    expect(signalOf('track_A')?.aborted).toBe(false);
-    expect(signalOf('track_C')?.aborted).toBe(false);
+    const images = (trackId: string) =>
+      render.mock.calls.filter(c => c[1] === trackId && c[2].mode === 'image');
+    const [besideA] = images('track_A');
+    const [besideC] = images('track_C');
+    expect(besideA[3]?.aborted).toBe(false);
+    expect(besideC[3]?.aborted).toBe(false);
+    expect(besideC[4]).toEqual({ priority: 'background' });
 
     rerender(listed('track_C'));
     await tick(1);
-    // track_A is nobody's any more; track_C's answer is what the editor now
-    // waits for.
-    expect(signalOf('track_A')?.aborted).toBe(true);
-    expect(signalOf('track_C')?.aborted).toBe(false);
-    await tick(300);
-    expect(
-      render.mock.calls.filter(c => c[1] === 'track_C' && c[2].mode === 'image')
-    ).toHaveLength(1);
+    // track_A's is nobody's any more. track_C's has no answer yet, and as
+    // background work it would wait for the ML behind every request of the
+    // editor: dropped too, while the thumbnail shows.
+    expect(besideA[3]?.aborted).toBe(true);
+    expect(besideC[3]?.aborted).toBe(true);
+    expect(images('track_C')).toHaveLength(1);
+    expect(result.current.image.error).toBeNull();
+    expect(result.current.placeholder).toMatchObject({
+      url: '/previews/track_C/GFP.png',
+    });
+
+    // Once track_C settles, its image query asks again, as the editor.
+    await tick(250);
+    await deliver();
+    const asOpen = images('track_C');
+    expect(asOpen).toHaveLength(2);
+    expect(asOpen[1][2]).toStrictEqual(IMAGE_BODY);
+    expect(asOpen[1][4]).toBeUndefined();
+    expect(asOpen[1][3]?.aborted).toBe(false);
   });
 
   it('drops what it asked for when the editor closes', async () => {

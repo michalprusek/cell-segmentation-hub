@@ -377,8 +377,12 @@ export function useKymographRender(
   // 1), the one the server keeps (`isDefaultLineSampling`): on any other the
   // server would compute both on the ML for microtubules nobody may open.
   // Asked for as 'background', so they wait for the ML after every request
-  // of the editor; and dropped once the open microtubule changes, unless one
-  // of them is the microtubule now open (its image query reads that answer).
+  // of the editor; and dropped once the open microtubule changes. The one
+  // now open keeps an answer that is there (its image query shows it at
+  // once); one still on its way is dropped too, as it would wait behind every
+  // request of the editor, and the image query asks again, as an editor
+  // request, once the new microtubule settles. The priority is not in the
+  // key, so that a prefetched answer is the open microtubule's.
   const queryClient = useQueryClient();
   const imageReady = settled && image.data !== undefined;
   const storeAnswers = lineWidth === 1;
@@ -407,10 +411,13 @@ export function useKymographRender(
         ? JSON.stringify(trackImageQuery(trackId, channel).queryKey)
         : null;
     for (const [hash, queryKey] of prefetched) {
-      if (!wanted.has(hash) && hash !== open) {
-        // A query that is not fetching any more is left as it is.
-        void queryClient.cancelQueries({ queryKey, exact: true });
+      if (wanted.has(hash)) continue;
+      if (hash === open && queryClient.getQueryData(queryKey) !== undefined) {
+        continue;
       }
+      // A query that is not fetching any more is left as it is; one that is
+      // goes back to having asked nothing.
+      void queryClient.cancelQueries({ queryKey, exact: true });
     }
     prefetched.clear();
     for (const [hash, query] of wanted) {

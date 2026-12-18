@@ -373,6 +373,11 @@ kymograph row, and a sub-pixel column in `[0, nColumns - 1]`.
 `POST …/render?priority=background` asks for a render ahead of its being
 opened (the editor does, for the images of the microtubules beside the open
 one): on the ML it waits after every other render. Any other value is a 400.
+When the user opens such a microtubule before its answer is there, the editor
+drops that request and asks again without the parameter, once the selection
+settles: a request already on the ML is still finished, and the store lookup
+comes before the ML queue, so the second request then waits for it and
+computes again.
 
 **Render modes** (`POST …/render`, `mode`):
 
