@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import {
   Eye,
   EyeOff,
@@ -135,18 +136,23 @@ export function KymographToolRail({
         {TOOLS.map(({ tool: value, action, icon, labelKey, accent }) => {
           const active = tool === value;
           return (
-            <RailToolButton
-              key={value}
-              icon={icon}
-              label={String(t(labelKey))}
-              shortcutText={keyText(action)}
-              accent={accent}
-              active={active}
-              disabled={readOnly}
-              onClick={() =>
-                onToolChange(active && value !== 'select' ? 'select' : value)
-              }
-            />
+            <Fragment key={value}>
+              {/* Delete in its own group, as on the video editor's rail: a
+                  delete-on-click tool is never one mis-aimed pixel away from
+                  a drawing tool. */}
+              {value === 'delete' && <RailSeparator />}
+              <RailToolButton
+                icon={icon}
+                label={String(t(labelKey))}
+                shortcutText={keyText(action)}
+                accent={accent}
+                active={active}
+                disabled={readOnly}
+                onClick={() =>
+                  onToolChange(active && value !== 'select' ? 'select' : value)
+                }
+              />
+            </Fragment>
           );
         })}
       </div>

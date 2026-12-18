@@ -237,15 +237,15 @@ describe('KymographMetricsTable', () => {
     expect(p.onSelect).toHaveBeenCalledWith('m_1');
 
     rerender({ selectedId: 'm_1' });
-    expect(row('m_1')).toHaveClass('bg-accent');
-    expect(row('a1')).not.toHaveClass('bg-accent');
+    expect(row('m_1')).toHaveClass('bg-violet-50');
+    expect(row('a1')).not.toHaveClass('bg-violet-50');
 
     // A line hovered on the kymograph is lit in the table too, less strongly.
     rerender({ selectedId: 'm_1', hoveredId: 'e_1' });
-    expect(row('e_1')).toHaveClass('bg-accent/50');
-    expect(row('e_1')).not.toHaveClass('bg-accent');
-    expect(row('m_1')).toHaveClass('bg-accent');
-    expect(row('m_1')).not.toHaveClass('bg-accent/50');
+    expect(row('e_1')).toHaveClass('bg-gray-50');
+    expect(row('e_1')).not.toHaveClass('bg-violet-50');
+    expect(row('m_1')).toHaveClass('bg-violet-50');
+    expect(row('m_1')).not.toHaveClass('bg-gray-50');
   });
 
   it('colours each row by the measured velocity, as the overlay colours its line', () => {

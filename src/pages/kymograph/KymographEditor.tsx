@@ -1411,12 +1411,12 @@ export default function KymographEditor() {
         }
       />
       {isTransient && shown && (
-        <div className="border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="border-b bg-amber-50 px-4 sm:px-6 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           {t('kymographEditor.page.transientBanner')}
         </div>
       )}
       {needsReview && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-4 sm:px-6 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <span className="min-w-0 flex-1">
             {t('kymographEditor.review.banner', {
               count: currentSet?.changedFrames?.length ?? 0,
@@ -1566,24 +1566,22 @@ export default function KymographEditor() {
                     saving={saveState === 'saving'}
                     onConfirmOpenChange={setHeaderConfirmOpen}
                   />
-                  <div className="border-b border-l border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800">
-                    <KymographMetricsTable
-                      trajectories={trajectories}
-                      frames={geometry?.frames ?? []}
-                      metrics={metrics}
-                      calibrated={
-                        tracks.data?.pixelSizeUm != null &&
-                        tracks.data?.frameIntervalMs != null
-                      }
-                      notices={isLoaded ? notices : null}
-                      loading={!isLoaded && trajectoriesError === null}
-                      error={trajectoriesError}
-                      selectedId={editor.state.selectedId}
-                      hoveredId={hoveredId}
-                      onSelect={select}
-                      onHover={setHoveredId}
-                    />
-                  </div>
+                  <KymographMetricsTable
+                    trajectories={trajectories}
+                    frames={geometry?.frames ?? []}
+                    metrics={metrics}
+                    calibrated={
+                      tracks.data?.pixelSizeUm != null &&
+                      tracks.data?.frameIntervalMs != null
+                    }
+                    notices={isLoaded ? notices : null}
+                    loading={!isLoaded && trajectoriesError === null}
+                    error={trajectoriesError}
+                    selectedId={editor.state.selectedId}
+                    hoveredId={hoveredId}
+                    onSelect={select}
+                    onHover={setHoveredId}
+                  />
                 </>
               )}
             </aside>

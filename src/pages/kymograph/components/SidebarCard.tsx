@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 export interface SidebarCardProps {
   title: ReactNode;
@@ -12,7 +12,7 @@ export interface SidebarCardProps {
 /**
  * A section of the kymograph editor's right sidebar, drawn as the video
  * editor's sidebar cards are (`DisplayControls`): a title row with its
- * actions, a rule, the body.
+ * actions, a rule, the body. Its title names it (a region).
  */
 export function SidebarCard({
   title,
@@ -20,10 +20,17 @@ export function SidebarCard({
   children,
   bodyClassName = 'space-y-3 p-4',
 }: SidebarCardProps) {
+  const titleId = useId();
   return (
-    <section className="w-full shrink-0 border-b border-l border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <section
+      aria-labelledby={titleId}
+      className="w-full shrink-0 border-b border-l border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800"
+    >
       <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
-        <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+        <h3
+          id={titleId}
+          className="text-sm font-medium text-gray-900 dark:text-gray-100"
+        >
           {title}
         </h3>
         {actions && <div className="flex items-center gap-1">{actions}</div>}

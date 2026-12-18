@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +17,7 @@ import type {
   KymoSetDto,
   KymoTrackSummary,
 } from '@/types/kymograph';
+import { SidebarCard } from './SidebarCard';
 
 export interface KymographOrphansSectionProps {
   orphans: readonly KymoSetDto[];
@@ -64,7 +65,6 @@ export function KymographOrphansSection({
   onDeleteOrphan,
 }: KymographOrphansSectionProps) {
   const { t } = useLanguage();
-  const titleId = useId();
   const [confirming, setConfirming] = useState<KymoSetDto | null>(null);
   const showConfirm = (set: KymoSetDto | null) => {
     setConfirming(set);
@@ -76,105 +76,95 @@ export function KymographOrphansSection({
   if (orphans.length === 0 && confirming === null) return null;
 
   return (
-    <section
-      aria-labelledby={titleId}
-      className="w-full shrink-0 border-b border-l border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800"
+    <SidebarCard
+      title={t('kymographEditor.trackList.orphansTitle')}
+      bodyClassName="space-y-2 p-4"
     >
-      <div className="border-b border-gray-200 p-4 dark:border-gray-700">
-        <h3
-          id={titleId}
-          className="text-sm font-medium text-gray-900 dark:text-gray-100"
-        >
-          {t('kymographEditor.trackList.orphansTitle')}
-        </h3>
-      </div>
-      <div className="space-y-2 p-4">
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          {t('kymographEditor.trackList.orphansHint')}
-        </p>
-        <ul className="space-y-2">
-          {orphans.map(set => {
-            // Listed because its microtubule is not current, but the server
-            // has not orphaned it: the video is still being segmented or
-            // tracked, and the set may return by itself. Attaching it answers
-            // 422 until then.
-            const unsettled = set.status !== 'orphaned';
-            // One (channel, microtubule) holds one set: the server would
-            // answer KYMOGRAPH_SET_EXISTS.
-            const taken = active?.sets[set.channel] !== undefined;
-            const seedFrame = shownFrame(frames, set.seedFrameIndex);
-            const canAttach = !busy && !unsettled && !taken && !attachDisabled;
-            // While a change is on its way the buttons are only disabled: a
-            // reason would be stale a moment later.
-            let hint: string | null = null;
-            if (!busy && !unsettled && active) {
-              if (taken) {
-                hint = String(
-                  t('kymographEditor.trackList.attachBlocked', {
-                    label: active.label,
-                    channel: channelLabel(set.channel),
-                  })
-                );
-              } else if (attachDisabled) {
-                hint = String(t('kymographEditor.trackList.attachDirty'));
-              }
+      <p className="text-xs text-gray-500 dark:text-gray-400">
+        {t('kymographEditor.trackList.orphansHint')}
+      </p>
+      <ul className="space-y-2">
+        {orphans.map(set => {
+          // Listed because its microtubule is not current, but the server
+          // has not orphaned it: the video is still being segmented or
+          // tracked, and the set may return by itself. Attaching it answers
+          // 422 until then.
+          const unsettled = set.status !== 'orphaned';
+          // One (channel, microtubule) holds one set: the server would
+          // answer KYMOGRAPH_SET_EXISTS.
+          const taken = active?.sets[set.channel] !== undefined;
+          const seedFrame = shownFrame(frames, set.seedFrameIndex);
+          const canAttach = !busy && !unsettled && !taken && !attachDisabled;
+          // While a change is on its way the buttons are only disabled: a
+          // reason would be stale a moment later.
+          let hint: string | null = null;
+          if (!busy && !unsettled && active) {
+            if (taken) {
+              hint = String(
+                t('kymographEditor.trackList.attachBlocked', {
+                  label: active.label,
+                  channel: channelLabel(set.channel),
+                })
+              );
+            } else if (attachDisabled) {
+              hint = String(t('kymographEditor.trackList.attachDirty'));
             }
-            return (
-              <li
-                key={set.id}
-                className="space-y-1.5 rounded-md border border-gray-200 px-2 py-2 dark:border-gray-700"
-              >
-                <p className="text-xs text-gray-700 dark:text-gray-300">
-                  {seedFrame === null
-                    ? t('kymographEditor.trackList.orphanSummaryFrameDeleted', {
-                        channel: channelLabel(set.channel),
-                        count: set.trajectories.length,
-                      })
-                    : t('kymographEditor.trackList.orphanSummary', {
-                        channel: channelLabel(set.channel),
-                        count: set.trajectories.length,
-                        frame: seedFrame,
-                      })}
+          }
+          return (
+            <li
+              key={set.id}
+              className="space-y-1.5 rounded-md border border-gray-200 px-2 py-2 dark:border-gray-700"
+            >
+              <p className="text-xs text-gray-700 dark:text-gray-300">
+                {seedFrame === null
+                  ? t('kymographEditor.trackList.orphanSummaryFrameDeleted', {
+                      channel: channelLabel(set.channel),
+                      count: set.trajectories.length,
+                    })
+                  : t('kymographEditor.trackList.orphanSummary', {
+                      channel: channelLabel(set.channel),
+                      count: set.trajectories.length,
+                      frame: seedFrame,
+                    })}
+              </p>
+              {unsettled && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  {t('kymographEditor.trackList.attachPending')}
                 </p>
-                {unsettled && (
-                  <p className="text-xs text-amber-700 dark:text-amber-300">
-                    {t('kymographEditor.trackList.attachPending')}
-                  </p>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {active && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-xs"
-                      disabled={!canAttach}
-                      onClick={() => onAttachOrphan(set)}
-                    >
-                      {t('kymographEditor.trackList.attachHere', {
-                        label: active.label,
-                      })}
-                    </Button>
-                  )}
+              )}
+              <div className="flex flex-wrap gap-2">
+                {active && (
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 px-2 text-xs text-red-600 hover:text-red-700 dark:text-red-400"
-                    disabled={busy}
-                    onClick={() => showConfirm(set)}
+                    className="h-7 px-2 text-xs"
+                    disabled={!canAttach}
+                    onClick={() => onAttachOrphan(set)}
                   >
-                    {t('kymographEditor.trackList.delete')}
+                    {t('kymographEditor.trackList.attachHere', {
+                      label: active.label,
+                    })}
                   </Button>
-                </div>
-                {hint && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {hint}
-                  </p>
                 )}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs text-red-600 hover:text-red-700 dark:text-red-400"
+                  disabled={busy}
+                  onClick={() => showConfirm(set)}
+                >
+                  {t('kymographEditor.trackList.delete')}
+                </Button>
+              </div>
+              {hint && (
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {hint}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
 
       <AlertDialog
         open={confirming !== null}
@@ -209,6 +199,6 @@ export function KymographOrphansSection({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </SidebarCard>
   );
 }
