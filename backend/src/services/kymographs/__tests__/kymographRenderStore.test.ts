@@ -55,6 +55,7 @@ import {
   type KymoStoreTarget,
 } from '../kymographRenderStore';
 import type { TrackIndex } from '../trackIndex';
+import { logger } from '../../../utils/logger';
 
 const CONTAINER: KymoStoreContainer = {
   id: '22222222-2222-4222-8222-222222222222',
@@ -489,6 +490,56 @@ describe('the flat-field profile (#717)', () => {
         null
       )
     ).toBeNull();
+  });
+
+  it('says which two profile ids differ when it does not store', () => {
+    // Review of #717, round 3: a mismatch that persists recomputes on every
+    // request, so the log names both ids, once per answer it does not keep.
+    expect(
+      toStoredPart(
+        'auto',
+        withProfile(),
+        result({
+          tracks: [TRACK],
+          flatFieldProfile: 'insol.nd2:488:0123456789ab',
+        }),
+        null
+      )
+    ).toBeNull();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('another flat-field profile'),
+      'KymographStore',
+      {
+        containerId: CONTAINER.id,
+        channel: 'GFP',
+        trackId: 't1',
+        expectedProfileId: 'a1b2c3d4e5f6',
+        answeredProfileId: '0123456789ab',
+      }
+    );
+    vi.mocked(logger.warn).mockClear();
+    // Uncorrected under a stamp of 'none' is what it should be: no line.
+    expect(
+      toStoredPart('auto', target(), result({ tracks: [TRACK] }), null)
+    ).not.toBeNull();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(
+      toStoredPart(
+        'auto',
+        target(),
+        result({ tracks: [TRACK], flatFieldProfile: PROFILE }),
+        null
+      )
+    ).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      'KymographStore',
+      expect.objectContaining({
+        expectedProfileId: null,
+        answeredProfileId: 'a1b2c3d4e5f6',
+      })
+    );
   });
 
   it.each([

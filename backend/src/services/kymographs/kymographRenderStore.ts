@@ -433,9 +433,30 @@ export function toStoredPart(
   if (
     result.velocityError ||
     !Array.isArray(result.tracks) ||
-    !everyTrackHasTimeEdge(result) ||
-    !answersTheStampedProfile(target, flatFieldProfile)
+    !everyTrackHasTimeEdge(result)
   ) {
+    return null;
+  }
+  if (!answersTheStampedProfile(target, flatFieldProfile)) {
+    // Not stored, so the next request computes it again. A mismatch that
+    // persists (the ML labels a profile with another id than the sidecar
+    // names) makes that every request, and this line is what says why
+    // (review of #717, round 3).
+    logger.warn(
+      'Kymograph trajectories not stored: corrected with another flat-field profile than the version names',
+      LOG_CONTEXT,
+      {
+        containerId: target.container.id,
+        channel: target.channel,
+        trackId: target.trackId,
+        expectedProfileId:
+          target.flatField === 'none' ? null : target.flatFieldProfileId,
+        answeredProfileId:
+          flatFieldProfile === null
+            ? null
+            : flatFieldLabelId(flatFieldProfile),
+      }
+    );
     return null;
   }
   return {
