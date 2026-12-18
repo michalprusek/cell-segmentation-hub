@@ -2456,10 +2456,12 @@ export default {
         step1: 'Otevřete Automatizované eseje v nabídce pod svým profilem',
         step2:
           'Přetáhněte složku se soubory .nd2 na stránku, nebo použijte tlačítko pro výběr složky',
+        channels:
+          'Pokud má složka otázky ke svým kanálům, okno se na ně zeptá hned po nahrání; dokud neodpovíte, nic se nespustí. Složka bez otázek se spustí hned. Když server kanály zatím přečíst nedokáže, karta úlohy to uvede a běh se spustí sám, nebo karta nabídne otázky, jakmile to půjde',
         step3:
           'Vyčkejte — úlohy běží po jedné a seznam se sám obnovuje, dokud něco běží',
         step4:
-          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání',
+          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání. Spustit znovu nejdřív složku načte s odpověďmi, které úloha už má; když se nic dalšího neptá, běh se hned spustí, jinak se zeptá na kartě úlohy, a pokud dřívější odpovědi už nesedí, řekne proč',
       },
       results: 'Co dostanete zpět',
       resultsList: {
@@ -2485,14 +2487,14 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Kanál, jehož roli to neurčí (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), zastaví běh dřív, než se cokoli změří: karta ho jmenuje a nahrané soubory zůstanou. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije, dokud je složka přijímá; Odpovědět později nechá úlohu čekat. Jamku bez kanálu IRM nebo bez hlavního kanálu lze jen vynechat, protože z ní nejde nic změřit: stránka nabídne jen to a karta běhu vyjmenuje každou jamku, kterou odpověď vynechala. Běh, na který se nikdo neptal (například když volby při nahrání kanály pojmenovaly), takovou jamku ohlásí jako nezměřenou, místo aby ji segmentoval z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
       mainChannelNote:
-        'Je-li fluorescenčních kanálů víc, results.csv obsahuje ten s nejnižší vlnovou délkou.',
+        'Je-li fluorescenčních kanálů víc, zvolíte, který bude v results.csv.',
       mainChannelNoteText:
-        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál s nejnižší vlnovou délkou (TIRF 488 před TIRF 640) a karta běhu uvádí, který to je. Kanál bez kanálu roztoku své vlnové délky má sloupec roztoku prázdný, nikdy hodnotu jiné vlnové délky, a karta to také uvádí.',
+        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál, který zvolíte po nahrání; předvybraná je nejnižší vlnová délka (TIRF 488 před TIRF 640) a karta běhu uvádí, který kanál to je. Kanál roztoku jiné vlnové délky dostane měřený kanál jen vaší odpovědí: když složka kanály roztoku má, ale žádný jeho vlnové délky, stránka se zeptá, který k němu patří, s návrhem „žádný“. Bez něj zůstane jeho sloupec roztoku prázdný a karta to uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
-        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete.',
+        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete. Úloha, která čeká na odpovědi ke kanálům, drží soubory stejných 30 dní, počítáno od nahrání nebo poslední odpovědi; když zůstane bez odpovědi, vyprší a složku je třeba nahrát znovu.',
       flatFieldNote: 'Nerovnoměrné osvětlení se ve výchozím stavu opravuje.',
       flatFieldNoteText:
         'Pole TIRF je na okrajích tmavší, a proto běh změří osvětlení z vlastního kanálu roztoku a vydělí jím signal_minus_background a net_mean_intensity; sloupec flat_field_profile uvádí použitý profil a všechny ostatní sloupce zůstávají surové. Kanál bez použitelného kanálu roztoku zůstane neopravený a karta běhu to uvede. Když na stránce nahrávání vypnete Opravit nerovnoměrné osvětlení, dostanete prosté rozdíly; Spustit znovu volbu zachová.',
@@ -3362,6 +3364,12 @@ export default {
       'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud není změřený některý nahraný kanál nebo některá jamka, nebo některý kanál nemá roli.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
+    rerunNotMeasurable:
+      'Tuto složku nelze změřit, a tak se nic nespustilo; důvod je uvedený na její kartě.',
+    rerunUnavailable:
+      'Analytická služba teď složku nedokázala načíst, takže se nic nespustilo a běh zůstal beze změny. Zkuste to později.',
+    rerunInputGone:
+      'Nahrané soubory už nejsou uložené, takže tuto složku nelze spustit znovu. Pro změření ji nahrajte znovu.',
     rerunConfirm:
       'Spustit tuto složku znovu? Použijí se soubory, které už jsou na serveru.',
     rerunConfirmReplace:
@@ -3407,6 +3415,23 @@ export default {
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
     tooManyFiles:
       'Vybráno {{count}} souborů, ale najednou lze nahrát nejvýše {{max}}. Nahrajte složku po částech.',
+    answerChannels: 'Odpovědět',
+    awaitingChannels:
+      'Složka potřebuje odpovědi na otázky ke svým kanálům, než se dá změřit. Dokud neodpovíte, nic se nespustí.',
+    stoppedForChannels:
+      'Běh se zastavil, protože složka potřebuje odpovědi na otázky ke svým kanálům. Po odpovědi se spustí; nahrané soubory jsou stále uložené.',
+    channelsAsked:
+      'Nahrávání dokončeno — odpovězte na otázky ke kanálům složky a běh se spustí.',
+    notMeasurable:
+      'Nahrávání dokončeno, ale tuto složku nejde změřit; proč, uvádí její karta.',
+    channelsPending:
+      'Nahráno — server zatím nedokázal přečíst kanály složky. Zkouší to dál a pak běh spustí sám, nebo se vás zeptá na kartě úlohy.',
+    awaitingChannelsPending:
+      'Čeká se, až server přečte kanály složky. Běh se pak spustí sám, nebo se vás zeptá tady.',
+    channelsChanged:
+      'Otázky k této složce se od jejího posledního běhu změnily (analýza byla aktualizována). Odpovězte na nové otázky a složka poběží znovu; dokud neodpovíte, nic se nespustí.',
+    rerunChannelsAsked:
+      'Nic se nespustilo: složka se teď ptá na své kanály. Odpovězte a poběží znovu.',
     notice: {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
@@ -3426,11 +3451,14 @@ export default {
         '{{channel}}: intenzity jsou opravené na nerovnoměrné osvětlení podle {{solution}} (počet snímků: {{count}}, rohy mají {{corner}} % jasu středu, profil {{profile}}).',
       flatNotApplied:
         '{{channel}}: intenzity nejsou opravené na nerovnoměrné osvětlení, {{reason}}.',
+      wellsSkipped:
+        'Jamky vynechané podle vaší odpovědi ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
       answer: 'vaše volba',
       memory: 'zapamatováno z dřívější složky',
+      onlyMeasurable: 'jediný měřený kanál, který měřené jamky mají',
     },
     wellReason: {
       recordedTwice: 'nahráno dvakrát a nikdo nevybral, který záznam platí',
@@ -3453,15 +3481,101 @@ export default {
       offsetMismatch: 'snímky roztoku byly pořízeny s jiným nastavením kamery',
       other: 'snímky roztoku nešlo použít',
     },
+    channels: {
+      title: 'Kanály složky {{name}}',
+      titleUnnamed: 'Kanály nahrané složky',
+      intro:
+        'Odpovězte na otázky ke kanálům složky. Běh se spustí, jakmile nezbude nic k zodpovězení; do té doby se nic neměří.',
+      nextRound:
+        'Vaše odpovědi vyřešily předchozí otázky; tyto z nich vyplývají.',
+      loading: 'Čte se složka…',
+      colChannel: 'Kanál',
+      colRole: 'Role',
+      roleOpen: 'čeká na odpověď',
+      role: {
+        trace: 'trasování (hledají se na něm mikrotubuly)',
+        measure: 'měření (intenzita pod mikrotubuly)',
+        solution: 'roztok (signál v roztoku)',
+        skip: 'vynechat (nepoužije se)',
+      },
+      by: {
+        rule: 'podle názvu',
+        user: 'vaše odpověď',
+        memory: 'zapamatováno',
+        default: 'výchozí',
+      },
+      reason: {
+        unknown: 'z názvu není poznat, co to je',
+        two_roles: 'název uvádí víc než jednu roli',
+        conflict_config: 'název a optická konfigurace si odporují',
+        conflict_light: 'název a světelná cesta si odporují',
+        conflict_wavelength: 'název a excitační vlnová délka si odporují',
+        two_trace: 'na trasovací kanál vypadá víc než jeden kanál',
+        no_trace: 'žádný kanál nebyl rozpoznán jako trasovací',
+        twice_in_file:
+          'je v jednom souboru nahraný dvakrát, takže ho lze jen vynechat',
+        other: 'jeho role není jasná',
+      },
+      q1: 'Co je {{name}}?',
+      q2:
+        'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
+      q3: 'Který kanál roztoku patří ke kanálu {{channel}}?',
+      q3None: 'žádný (sloupec roztoku zůstane prázdný)',
+      q5: 'Jamka {{well}} je nahraná víckrát. Který záznam platí?',
+      q5Recording: 'záznam {{n}}',
+      q5Both: 'oba',
+      q5Detail: '{{time}} · pozice: {{positions}} · {{files}}',
+      timeUnknown: 'čas nezaznamenán',
+      q6: 'Jamce {{well}} chybí {{channels}}.',
+      q6Measure: 'změřit, co má',
+      q6Skip: 'jamku neměřit',
+      q6TraceMissing:
+        'Jamka nemá kanál, na kterém se hledají mikrotubuly, takže ji lze jen vynechat.',
+      q6MainMissing:
+        'Jamka nemá {{channel}}, hlavní kanál (ten v results.csv), takže ji lze jen vynechat.',
+      allWells: 'Všech {{count}} jamek:',
+      suggested: {
+        lowestWavelength: 'návrh: nejnižší vlnová délka',
+        noSolution: 'návrh: bez kanálu roztoku',
+        other: 'návrh',
+      },
+      submit: 'Odeslat odpovědi',
+      later: 'Odpovědět později',
+      started: 'Odpovědi uloženy — běh se spustil.',
+      invalid: 'Tyto odpovědi ke složce nesedí:',
+      failed: 'Odpovědi se nepodařilo uložit. Zkuste to znovu.',
+      unavailable:
+        'Složku teď nejde přečíst. Zkuste to později; úloha dál čeká.',
+      inputGone:
+        'Nahrané soubory už nejsou uložené, takže na otázky nejde odpovědět.',
+      changed:
+        'Úloha se mezitím změnila. Zavřete toto okno a otevřete ho znovu.',
+      questionsChanged:
+        'Otázky k této složce se od chvíle, kdy byly položeny, změnily (analýza byla aktualizována). Odpovězte prosím na nové:',
+      nothingToAsk:
+        'Běh se zastavil kvůli otázkám ke kanálům, ale složka po novém načtení žádné neklade. Spusťte ho znovu: běh složku načte nanovo.',
+      answersIgnored:
+        'Analytická služba převzala běh bez vašich odpovědí (je starší než otázky ke kanálům), proto je úloha označená jako neúspěšná. Spusťte ji znovu, až bude služba aktualizovaná.',
+      startedNoQuestions:
+        'Server přečetl kanály složky: není potřeba nic odpovídat a běh se spustil.',
+    },
     error: {
       emptyOutput:
         'Běh skončil, aniž by v results.csv bylo cokoli změřeno, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
+      channelsExpired:
+        'Na otázky ke kanálům této složky nikdo neodpověděl dřív, než vypršely její nahrané soubory, a ty byly smazány. Chcete-li ji změřit, nahrajte složku znovu.',
+      channelsUnread:
+        'Server nedokázal 6 hodin přečíst kanály této složky, takže se nic nespustilo. Zkuste to znovu tlačítkem Spustit znovu; nahrané soubory jsou stále uložené.',
+      answersIgnored:
+        'Analytická služba převzala tento běh bez vašich odpovědí ke kanálům (je starší než otázky), takže se jeho výsledek nepoužije. Spusťte ho znovu, až bude služba aktualizovaná.',
     },
     status: {
       queued: 'Ve frontě',
       running: 'Zpracovává se',
       completed: 'Dokončeno',
       failed: 'Selhalo',
+      awaiting_channels: 'Čeká na odpovědi',
+      readingChannels: 'Čte kanály',
     },
   },
   kymographEditor: {

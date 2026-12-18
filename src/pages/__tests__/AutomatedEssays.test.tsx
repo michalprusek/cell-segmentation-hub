@@ -37,12 +37,20 @@ const {
   mockListEssayJobs,
   mockUploadEssays,
   mockToastError,
+  mockToastInfo,
   mockDeleteEssayJob,
+  mockGetEssayChannels,
+  mockRerunEssayJob,
+  mockToastSuccess,
 } = vi.hoisted(() => ({
   mockListEssayJobs: vi.fn(),
   mockUploadEssays: vi.fn(),
   mockToastError: vi.fn(),
+  mockToastInfo: vi.fn(),
   mockDeleteEssayJob: vi.fn(),
+  mockGetEssayChannels: vi.fn(),
+  mockRerunEssayJob: vi.fn(),
+  mockToastSuccess: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -50,6 +58,9 @@ vi.mock('@/lib/api', () => ({
     listEssayJobs: mockListEssayJobs,
     uploadEssays: mockUploadEssays,
     deleteEssayJob: mockDeleteEssayJob,
+    getEssayChannels: mockGetEssayChannels,
+    answerEssayChannels: vi.fn(),
+    rerunEssayJob: mockRerunEssayJob,
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
   },
@@ -70,7 +81,11 @@ vi.mock('@/components/essays/EssaysDropzone', () => ({
   ),
 }));
 vi.mock('sonner', () => ({
-  toast: { error: mockToastError, info: vi.fn(), success: vi.fn() },
+  toast: {
+    error: mockToastError,
+    info: mockToastInfo,
+    success: mockToastSuccess,
+  },
 }));
 // t() looks keys up in the real English file and fills {{x}} as the app
 // does; a key that is not there comes back unchanged, as in the app.
@@ -412,28 +427,51 @@ describe('AutomatedEssays measured channels on the card', () => {
     expect(screen.queryByTestId('essay-job-readouts')).not.toBeInTheDocument();
   });
 
-  it('shows why a run refused for open questions measured nothing, without an error', async () => {
-    // The worker stops before the model loads; the backend keeps error null,
-    // so the notice is the whole explanation on the card. This is the whole
-    // job as the backend sends it for such a run: one notice, the refusal,
-    // although the run's keep marker names the same channel.
+  // A run refused for open questions: the worker stops before the model
+  // loads and the backend keeps error null. This is the whole job as the
+  // backend sends it for such a run: one notice, the refusal, although the
+  // run's keep marker names the same channel.
+  const stopped = (over: Partial<EssayJob> = {}) =>
+    job({
+      status: 'failed',
+      error: null,
+      resultZipKey: null,
+      mtCount: 0,
+      canRerun: true,
+      keepInput: true,
+      readouts: [],
+      notices: [
+        {
+          code: 'layoutRefused',
+          level: 'warn',
+          params: { n: 1, channels: 'New' },
+        },
+      ],
+      ...over,
+    });
+
+  it('offers the questions of a run that stopped for them, not a dead end', async () => {
+    // It used to say only that the channel needs a role, with Run again,
+    // which stops at the same question. Now the card asks it.
+    mockListEssayJobs.mockResolvedValue([stopped({ hasChannelQuestions: true })]);
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    renderList();
+    expect(await screen.findByTestId('essay-job-questions')).toHaveTextContent(
+      'This run stopped because the folder needs answers about its channels. Answer them to run it; the uploaded files are still stored.'
+    );
+    expect(screen.queryByTestId('essay-job-notice')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Run again/ })).toBeNull();
+    expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('essay-job-answer'));
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-1');
+  });
+
+  it('still says why a stopped run measured nothing when its questions cannot be answered', async () => {
+    // Its input is gone (or the backend predates the questions): the
+    // refusal is the whole explanation on the card.
     mockListEssayJobs.mockResolvedValue([
-      job({
-        status: 'failed',
-        error: null,
-        resultZipKey: null,
-        mtCount: 0,
-        canRerun: true,
-        keepInput: true,
-        readouts: [],
-        notices: [
-          {
-            code: 'layoutRefused',
-            level: 'warn',
-            params: { n: 1, channels: 'New' },
-          },
-        ],
-      }),
+      stopped({ hasChannelQuestions: false, canRerun: false }),
     ]);
     renderList();
     const li = await screen.findByTestId('essay-job-notice');
@@ -441,7 +479,234 @@ describe('AutomatedEssays measured channels on the card', () => {
     expect(li).toHaveTextContent(
       'Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept.'
     );
+    expect(screen.queryByTestId('essay-job-questions')).not.toBeInTheDocument();
     expect(screen.queryByTestId('essay-job-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('AutomatedEssays job that waits for channel answers', () => {
+  const renderWaitingPage = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  const waiting = job({
+    status: 'awaiting_channels',
+    progress: 0,
+    mtCount: 0,
+    resultZipKey: null,
+    completedAt: null,
+    canRerun: false,
+    readouts: [],
+    hasChannelQuestions: true,
+  });
+
+  it('says what it waits for, offers the answer and a delete, and no download', async () => {
+    mockListEssayJobs.mockResolvedValue([waiting]);
+    renderWaitingPage();
+    expect(await screen.findByText('Needs answers')).toBeInTheDocument();
+    expect(screen.getByTestId('essay-job-questions')).toHaveTextContent(
+      'This folder needs answers about its channels before it can be measured. Nothing runs until you answer.'
+    );
+    expect(screen.getByTestId('essay-job-answer')).toHaveTextContent('Answer');
+    // Not with the worker, so it can go like a finished run.
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    // Nothing opens by itself from the list.
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+  });
+
+  it('a job asked again after a rerun says why beside the answer', async () => {
+    // The answers of its last run no longer fit what the folder asks.
+    mockListEssayJobs.mockResolvedValue([
+      { ...waiting, channelQuestionsChanged: true },
+    ]);
+    renderWaitingPage();
+    expect(await screen.findByTestId('essay-job-questions')).toHaveTextContent(
+      'The questions about this folder have changed since its last run (the analysis was updated). Answer the new questions to run it again; nothing runs until you do.'
+    );
+    expect(screen.getByTestId('essay-job-answer')).toHaveTextContent('Answer');
+  });
+
+  it('an upload whose folder raises questions asks them at once', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({
+      jobId: 'job-9',
+      status: 'awaiting_channels',
+    });
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-9');
+    // The staged files carry no folder path, so the browser gave no name:
+    // the title names no folder rather than an empty or "undefined" one.
+    expect(
+      screen.getByRole('heading', { name: 'Channels of the uploaded folder' })
+    ).toBeInTheDocument();
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'Upload complete — answer the questions about the folder’s channels to start the run.'
+    );
+  });
+
+  it('an upload whose channels the server could not read yet asks nothing yet', async () => {
+    // The worker was busy or down at upload: there is nothing to ask until
+    // it has read the folder, and the server keeps trying by itself.
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({
+      jobId: 'job-11',
+      status: 'awaiting_channels',
+      channelsPending: true,
+    });
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    await waitFor(() =>
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        'Upload complete — the server could not read the folder’s channels yet. It keeps trying, then starts the run by itself or asks you on the job’s card.'
+      )
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+    expect(mockGetEssayChannels).not.toHaveBeenCalled();
+  });
+
+  it('a job whose channels are not read yet waits for the server, with nothing to answer', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      { ...waiting, hasChannelQuestions: false },
+    ]);
+    renderWaitingPage();
+    expect(await screen.findByText('Reading channels')).toBeInTheDocument();
+    expect(screen.queryByText('Needs answers')).not.toBeInTheDocument();
+    expect(screen.getByTestId('essay-job-channels-pending')).toHaveTextContent(
+      'Waiting until the server can read the folder’s channels. The run then starts by itself, or you are asked here.'
+    );
+    expect(screen.queryByTestId('essay-job-answer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('essay-job-questions')).not.toBeInTheDocument();
+    // It is not with the worker either, so it can go.
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
+  it('an upload that asks nothing opens nothing', async () => {
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({ jobId: 'job-10', status: 'queued' });
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    await waitFor(() => expect(mockUploadEssays).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByText('Upload & process')).not.toBeInTheDocument()
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+    expect(mockGetEssayChannels).not.toHaveBeenCalled();
+  });
+});
+
+describe('AutomatedEssays run again', () => {
+  // A rerun reads the folder first, with the answers the job has: the folder
+  // may raise questions now (a worker update, or a run from before them).
+  const finished = job({
+    status: 'failed',
+    error: 'evaluate.py exited with code 1',
+    resultZipKey: null,
+    canRerun: true,
+    keepInput: true,
+    hasChannelQuestions: false,
+  });
+  const runAgain = async () => {
+    mockListEssayJobs.mockResolvedValue([finished]);
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(await screen.findByRole('button', { name: /Run again/ }));
+    await waitFor(() => expect(mockRerunEssayJob).toHaveBeenCalledWith('job-1'));
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a run that starts says so and opens nothing', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'queued' });
+    await runAgain();
+    await waitFor(() =>
+      expect(mockToastSuccess).toHaveBeenCalledWith(
+        'The run has been queued again.'
+      )
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+  });
+
+  it('a folder that asks now opens its questions instead of running on defaults', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'awaiting_channels' });
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    await runAgain();
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-1');
+    expect(
+      screen.getByRole('heading', { name: 'Channels of 20260601_201313_389' })
+    ).toBeInTheDocument();
+    // A rerun's own words, not the upload's.
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'Nothing was started: the folder now asks questions about its channels. Answer them to run it again.'
+    );
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('a folder that cannot be measured is not reported as started', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'failed' });
+    await runAgain();
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        'This folder cannot be measured, so nothing was run; its card says why.'
+      )
+    );
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'its files are gone',
+      400,
+      'ESSAYS_INPUT_GONE',
+      'The uploaded files are no longer stored, so this folder cannot be run again. Upload it again to measure it.',
+    ],
+    [
+      'the folder cannot be read now',
+      503,
+      'SERVICE_UNAVAILABLE',
+      'The analysis service could not read the folder right now, so nothing was started and the run is unchanged. Try again later.',
+    ],
+    [
+      'the service took the run without its answers',
+      500,
+      'ESSAYS_ANSWERS_IGNORED',
+      'The analysis service took the run without your answers (it is older than the channel questions), so the job is marked failed. Run it again once the service has been updated.',
+    ],
+    // A 400 is also a malformed request: it does not mean the files are gone.
+    ['anything else', 400, 'VALIDATION_ERROR', 'Could not start the run again.'],
+  ])('a refusal because %s is told by its code', async (_why, status, code, text) => {
+    mockRerunEssayJob.mockRejectedValue(
+      Object.assign(new Error(`Request failed with status code ${status}`), {
+        response: { status, data: { code } },
+      })
+    );
+    await runAgain();
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(text));
   });
 });
 

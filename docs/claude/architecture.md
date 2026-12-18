@@ -571,6 +571,86 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     an unclear solution partner defaults to none (`noSolution`), never to
     another wavelength; a well recorded twice or missing a part fails (stage
     `layout`).
+  - **The page asks before the run (2026-12-17).** `layout.inspect_layout`
+    (worker `POST /inspect`: a plain `def`, off the job queue, at most
+    `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
+    --inspect --answers --headers-cache`) returns the open round:
+    Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles; a Q6 of a
+    well short of a measured channel waits for Q2's answer (the round after),
+    one short of a solution channel an open Q3 offers for Q3's (answered
+    "none", the well lacked nothing and a "skip" beside it was dropped),
+    and a well without the trace or the main channel is offered `skip` only
+    (`traceMissing` / `mainMissing`), as `nd2_io._recording_problem` refuses
+    it (a "measure" there ran into that refusal on 2026-12-18). Q2/Q3 carry a
+    `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
+    `EssaysService.submitJob` creates the row `awaiting_channels` with no
+    set (`readingChannels` marks it first), and `settleChannels` inspects and
+    moves it by CAS: the set stored, `failed` (the inspection's error), or
+    `requeue`d when nothing is open. Only a worker without the endpoint
+    (`/inspect` 404) or a reply of another shape (`missing`) dispatches as
+    before and logs "as before the questions". A busy (503), slow (504),
+    failing (500) or silent worker is `unavailable`: the row stays
+    `awaiting_channels` with `channelQuestions` null (`channelsPending` to the
+    page, `hasChannelQuestions: false`), and `retryUnreadChannels` (on the
+    reconcile timer, every 30 s, rows read from the DB so a restart loses
+    none) reads it again with a per-job backoff of 30 s doubling to 30 min,
+    failing it with `automatedEssays.error.channelsUnread` after 6 h of row
+    age. The upload's options are stored (`runOptions`, `pickJobOptions` in
+    `essaysOptions.ts`) and sent with every run. `answerChannels` checks
+    strictly (`checkChannelAnswers`: exactly one answer per open question, a
+    value from its options), adds the answers to `channelAnswers`, inspects
+    again, and either stores the next round (CAS on `updatedAt`) or
+    `requeue`s with every answer. A stored round the worker now refuses is
+    re-read (`refreshQuestions`) and replaced, the 400 carrying the new one
+    as `details.inspection`. `/process` takes `answers` as an optional field
+    (the ML deploys first) and echoes their count; a mismatch marks the job
+    `failed` with `automatedEssays.error.answersIgnored` (the worker's run
+    goes on, has no cancel, and is never packaged). **Run again inspects
+    with `channelAnswers` before it replays them** (every job whose options
+    name no channel), and an unparsable stored set refuses the rerun. Taken
+    with nothing left to ask: dispatched with them. Refused (422, or
+    `error` set): `settleChannels` drops ALL of them and reads again with
+    none, but only when that bare reading is clean (a folder failing without
+    them too keeps them); one answer can be what made another invalid (a
+    main channel that leaves a well only `skip`), so no subset is kept. Any
+    round stored after reading with answers the job had carries
+    `questionsChanged: true` inside `channelQuestions` (no column, no
+    migration), surfaced as the DTO's `channelQuestionsChanged` and the
+    dialog's first-round notice; answering a round clears it. An unavailable
+    worker refuses the rerun (503) with nothing changed, answers or not: the
+    row stays finished and its zip offered (round 7 removed the wait in
+    `awaiting_channels`, which hid a completed run's download and failed it
+    after 6 h although nothing ran). `settleChannels` is one table for every
+    path, by what the readings say: answers refused and the folder failing
+    without them too (422 or `error`, either reading) are kept and
+    dispatched; only a waiting job read with no answers fails at once on an
+    `error`. Its readings share `CHANNELS_REQUEST_BUDGET_MS`.
+    Before that reading the rerun re-reads the row's status and
+    checks `input/` under `withInputLock`: a delete or the retention sweep
+    removing the files finishes first, and the rerun answers `not_found` or
+    `input_gone` with nothing sent to the worker (a check outside the lock
+    let it post `/inspect` for a folder a delete was removing). A round of
+    questions is stored only if `input/` is still there, checked under the
+    lock with the compare-and-set, since the sweep removes a finished run's
+    input without changing its row. A legacy exit-3 run (`status.json` questions, input present) is
+    `hasChannelQuestions`, is inspected live (kept answers set aside if
+    refused; nothing to ask drops `layout_headers.json`, reads again, and
+    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,
+    removing set-aside answers from the row so Run again inspects without
+    them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    allowed; the retention sweep expires it to `failed` with
+    `automatedEssays.error.channelsExpired`), and the watchdog never touches
+    it. The dialog opens only from the upload or rerun mutation's
+    `onSuccess` (failure pattern 25), never from the polled list; the page
+    keys its messages on the backend's `code`, never on a bare 400/409. The
+    requests wait on the inspection: the upload under nginx's 3600 s
+    essays-upload location, the channel and rerun routes under their own
+    `^/api/essays/jobs/[^/]+/(channels|rerun)$` location (720 s; the generic
+    `/api` block's 600 s is shorter than 600 s of headers plus 30 s for a
+    slot). The readings one channel request may need (the open round, a
+    refused set read again, the next round) share one 690 s budget
+    (`CHANNELS_REQUEST_BUDGET_MS`): each is cut at what is left, and none
+    starts with under 20 s left (503).
   - **Read once, geometry once.** `iter_positions` reads each file with ONE
     `asarray` and takes every channel from it (the old reader loaded the whole
     file once per role); `evaluate._position_geometry` builds the bands and
@@ -679,7 +759,7 @@ Where the pieces live. The user's view is `docs/guides/project-types/microtubule
 - Cross-frame MT tracking: a pass is scheduled when a queued frame finishes WITH detections (`queueService.ts`, the non-empty completion path; the empty-result path schedules nothing) or after the editor's batch re-segment (`scheduleTrackingForBatch`), and runs once no frame of the container is queued or processing: `segmented`, `no_segmentation` (also a frame never queued) and `failed` all count as final (`FINAL_SEGMENTATION_STATUSES` in `trackerService.ts`). So a partly segmented video is tracked over the frames it has, and a video whose last frame to finish had no detection is not tracked until a frame is re-segmented. `trackerService.ts` POSTs to ML `/track`, patches `trackId` into `Segmentation.polygons`. Every completed pass re-mints every `trackId`: one visible re-track can re-mint more than once, and a re-run may come much later (it waits for queued frames); see `MAX_CONSECUTIVE_TRACKER_RERUNS` and `MAX_TRACKER_BATCH_WAITS` in `trackerService.ts`. Until the last pass a video can hold old and new ids side by side (a frame the pass skipped keeps the old one). Kymograph sets follow by geometry, on read: `trajectorySetStore.ts` re-attaches a set whose trackId is gone (see the kymograph section above).
 - MEDUSA (`filopodia` projects, 2026-12-14): the same trigger (above: scheduled from the non-empty completion path or an editor re-segment, run once nothing is queued or processing), in-flight slot, re-runs and compare-and-set write-back as the MT tracker; `_runTrackingForContainerInner` branches on the container's project type at the ML call only. Closed filopodium polygons (`tracking/filopodiaPolygons.ts`: closed, not internal, ≥ 3 points, whatever the class, because the editor stamps hand-drawn polygons with its default class) go as `[x, y]` to ML `/api/v1/filopodia/track` (no inference slot, `trackerTimeoutMs`), which answers `track_ids` per frame, named `filo_<pass>_<n>` with a fresh `<pass>` per call (so an id a skipped frame kept from an earlier pass never names a filopodium of the new one; the export reports mixed passes in `tracking_status`); the write-back key is `${frameIndex}::${polygonId}` as for MTs. The editor strokes a closed filopodium with a `trackId` in its track colour (`CanvasPolygon.tsx`). The export adds `filopodia_metrics/<video or image>/*.csv` from ML `/api/v1/filopodia/metrics`, one call per container (frames in `frameIndex` order) or still (`export/filopodiaMetricsExporter.ts`); pixel size container → image → modal/project, a unit without one gets a README and no call; `frame_interval_s` from the container's `frameIntervalMs`. No re-track endpoint exists: re-segmenting frames in the editor re-triggers tracking (`scheduleTrackingForBatch`).
 - Queue fairness: `getNextBatchExcluding` (via `getMultipleBatches`) deprioritizes users recently processed so a 200-frame video can't monopolize.
-- **Flat-field (uneven illumination) correction, 2026-12-18 (PR #717).** One fit lives in ONE file, `backend/src/services/video/pythonHelpers/flat_field.py` (degree-4 polynomial, mean 1 over the frame, floor `MIN_F` 0.2; profile schema `spheroseg.flat_field/1`, label `<file>:<channel>:<id>`, id = sha256[:12] of degree, size and coefficients). The ML and essays images copy it in (`docker/ml.optimized.Dockerfile`, `docker/essays.Dockerfile`) and the essays module finds it with `ensure_flat_field_on_path` (`_mt_package.py`); do not fork it. **Video uploads:** an MT upload with `flatField=true` and `flatFieldReference` files runs `build_flat_field.py` once the containers exist and writes `flat_field.json` (`spheroseg.flat_field_sidecar/1`, `{channels: {<name>: profile}}`) beside `original.*` in EVERY container of the upload; non-fatal, MT projects only, fluorescent volume channels only (never IRM, never a PNG-backed added channel). No DB column: the sidecar is the record. **Readers:** `services/video/containerSidecars.ts` (`readFlatFieldProfiles`, which rebuilds every profile key by key and drops a malformed channel with a warning; `readRegistrationOffsets`, shared with the MT export). `mtMetricsExporter.ts` sends `flat_field` (per volume channel) and `kymographService.ts` sends `flat_field: {profile, shifts}` only when `detect_velocity` is set; both ML fields are Optional under `extra='forbid'`, so **the ML deploys first** or the backend's requests are refused. F is sensor-fixed and stored frames are shifted by `registration.json`, so the ML reads F at `(x−dx, y−dy)` (`channelShifts`). Corrected: background-subtracted readouts only (`signalMinusBackground`, kymograph `intensity_minus_bg` of trajectories and phases); provenance is the LAST column of the long MT sheet (`flatFieldProfile`, after the growth columns) and of the kymograph trajectory and segment sheets (`flat_field_profile`), and the last measure of each channel block in the wide MT sheet; appended, never reordered. The kymograph label rides on the render response, not on the persisted detection (its validator is exact-keys); `CACHE_SCHEMA_VERSION` went 4 → 5 so a cached render without it is not served. **Essays** builds F from the run's own solution channel (`mt_pipeline/flat.py`, `--no-flat-field` to switch off); `EssayJob.flatField Boolean?` stores the switch and `rerunOptions` replays it; the migration set every earlier job to `false` (they ran uncorrected), only a new upload stores `true` by default, and `NULL` exists only for a row written between the migration and the new backend. **Offset:** D = median over the measured channel's frames of the 0.1 % floor of their 4×4 block means (`plane_floor`, zero-filled border blocks out); over single pixels it read 12 counts low on the production camera (96-97 against 107.9-108.6), outside the uncertainty the gates assume, so do not move it back to pixels. **Gates (review 2026-12-18), all in `ReferenceStack.build`:** the first fit uses the fields ≥ half the brightest and at least the three brightest that clear the coarse gate (one odd bright field alone made a production file `degenerate`); saturated fields out; a field kept only when an offset error δ moves F by ≤ `MAX_OFFSET_ERROR` 2 % at its dimmest point, `δ(1−f_min)/(f_min(s−δ))`, δ = max(5, the movie's background at the dimmest point, `movie_background`); offset below the reference's own floor (`offset_mismatch`); smoothed fit residual ≤ `MAX_FIT_RESIDUAL` 1.5 % (`not_smooth`). Every refusal is a reason on the card, never a failed upload or run; a new refusal needs an entry in essays `_REASONS` (pinned by `test_every_refusal_of_a_solution_has_a_card_reason`) and texts in six languages. Matching (`build_flat_field.match_reference`): the 1:1 fallback only when neither side names a line or emission; a contradiction is `otherLine`. A profile for another frame size is skipped with `flat_field_skipped` by the ML (logged by the backend), a malformed one is 400. Measurements behind the design: `notes/cell-segmentation-hub/prilohy/flat-field-2026-12-17/` (outside this repo).
+- **Flat-field (uneven illumination) correction, 2026-12-18 (PR #717).** One fit lives in ONE file, `backend/src/services/video/pythonHelpers/flat_field.py` (degree-4 polynomial, mean 1 over the frame, floor `MIN_F` 0.2; profile schema `spheroseg.flat_field/1`, label `<file>:<channel>:<id>`, id = sha256[:12] of degree, size and coefficients). The ML and essays images copy it in (`docker/ml.optimized.Dockerfile`, `docker/essays.Dockerfile`) and the essays module finds it with `ensure_flat_field_on_path` (`_mt_package.py`); do not fork it. **Video uploads:** an MT upload with `flatField=true` and `flatFieldReference` files runs `build_flat_field.py` once the containers exist and writes `flat_field.json` (`spheroseg.flat_field_sidecar/1`, `{channels: {<name>: profile}}`) beside `original.*` in EVERY container of the upload; non-fatal, MT projects only, fluorescent volume channels only (never IRM, never a PNG-backed added channel). No DB column: the sidecar is the record. **Readers:** `services/video/containerSidecars.ts` (`readFlatFieldProfiles`, which rebuilds every profile key by key and drops a malformed channel with a warning; `readRegistrationOffsets`, shared with the MT export). `mtMetricsExporter.ts` sends `flat_field` (per volume channel) and `kymographService.ts` sends `flat_field: {profile, shifts}` only when `detect_velocity` is set; both ML fields are Optional under `extra='forbid'`, so **the ML deploys first** or the backend's requests are refused. F is sensor-fixed and stored frames are shifted by `registration.json`, so the ML reads F at `(x−dx, y−dy)` (`channelShifts`). Corrected: background-subtracted readouts only (`signalMinusBackground`, kymograph `intensity_minus_bg` of trajectories and phases); provenance is the LAST column of the long MT sheet (`flatFieldProfile`, after the growth columns) and of the kymograph trajectory and segment sheets (`flat_field_profile`), and the last measure of each channel block in the wide MT sheet; appended, never reordered. The kymograph label rides on the render response, not on the persisted detection (its validator is exact-keys); `CACHE_SCHEMA_VERSION` went 4 → 5 so a cached render without it is not served. **Essays** builds F from the run's own solution channel (`mt_pipeline/flat.py`, `--no-flat-field` to switch off); the switch is `flatField` in `essay_jobs.runOptions` (`pickJobOptions`, `essaysOptions.ts`), stored resolved by `submitJob` (`true` unless switched off) so every run of the job, the one its channel answers start and **Run again** included, gets it; migration `20261219_essay_job_flat_field_off` gave every earlier job `false` (they ran uncorrected), and a row without the key exists only from the old backend in the deploy window. Tests: `essaysChannels.test.ts` ("flat-field switch"). **Offset:** D = median over the measured channel's frames of the 0.1 % floor of their 4×4 block means (`plane_floor`, zero-filled border blocks out); over single pixels it read 12 counts low on the production camera (96-97 against 107.9-108.6), outside the uncertainty the gates assume, so do not move it back to pixels. **Gates (review 2026-12-18), all in `ReferenceStack.build`:** the first fit uses the fields ≥ half the brightest and at least the three brightest that clear the coarse gate (one odd bright field alone made a production file `degenerate`); saturated fields out; a field kept only when an offset error δ moves F by ≤ `MAX_OFFSET_ERROR` 2 % at its dimmest point, `δ(1−f_min)/(f_min(s−δ))`, δ = max(5, the movie's background at the dimmest point, `movie_background`); offset below the reference's own floor (`offset_mismatch`); smoothed fit residual ≤ `MAX_FIT_RESIDUAL` 1.5 % (`not_smooth`). Every refusal is a reason on the card, never a failed upload or run; a new refusal needs an entry in essays `_REASONS` (pinned by `test_every_refusal_of_a_solution_has_a_card_reason`) and texts in six languages. Matching (`build_flat_field.match_reference`): the 1:1 fallback only when neither side names a line or emission; a contradiction is `otherLine`. A profile for another frame size is skipped with `flat_field_skipped` by the ML (logged by the backend), a malformed one is 400. Measurements behind the design: `notes/cell-segmentation-hub/prilohy/flat-field-2026-12-17/` (outside this repo).
 
 ### Key shared libraries (`/src/lib/`)
 

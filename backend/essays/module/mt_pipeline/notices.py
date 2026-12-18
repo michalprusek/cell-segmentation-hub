@@ -15,7 +15,7 @@ from typing import Literal, Mapping
 NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated",
                                  "saturated", "noMicrotubules", "sharpnessVaries", "layoutRefused",
                                  "mainChannel", "incompleteWell", "flatNotApplied", "wellsNotMeasured",
-                                 "flatField")
+                                 "wellsSkipped", "flatField")
 NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
 # Why a whole well was not measured (notice wellsNotMeasured, param ``reason``), in the order

@@ -3,7 +3,12 @@ import path from 'path';
 import { ResponseHelper } from '../../utils/response';
 import { logger } from '../../utils/logger';
 import { AuthRequest } from '../../types/auth';
-import { EssaysService, EssayJobOptions } from '../../services/essaysService';
+import {
+  EssaysService,
+  EssayJobOptions,
+  type ChannelRefusal,
+} from '../../services/essaysService';
+import { pickJobOptions } from '../../services/essaysOptions';
 import { recordExportEvent } from '../../services/exportAuditService';
 import { issueDownloadToken } from '../../services/export/downloadTokenService';
 import { resolveDownloadToken } from '../../services/export/downloadTokenAuth';
@@ -17,51 +22,50 @@ const PROJECT_SENTINEL = 'essays';
 const toErr = (e: unknown): Error =>
   e instanceof Error ? e : new Error(String(e));
 
-/** Parse and whitelist evaluate.py options sent as a JSON string form field. */
+/** Parse and whitelist evaluate.py options sent as a JSON string form field
+ *  (pickJobOptions keeps each known key of its type, the row's copy too). */
 export function parseOptions(raw: unknown): EssayJobOptions {
   if (typeof raw !== 'string' || raw.trim() === '') {
     return {};
   }
-  let parsed: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as Record<string, unknown>;
+    parsed = JSON.parse(raw);
   } catch {
     return {};
   }
-  const out: EssayJobOptions = {};
-  const num = (v: unknown): number | undefined =>
-    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-  if (num(parsed.threshold) !== undefined) {
-    out.threshold = num(parsed.threshold);
-  }
-  if (num(parsed.mtWidth) !== undefined) {
-    out.mtWidth = num(parsed.mtWidth);
-  }
-  if (num(parsed.bgMargin) !== undefined) {
-    out.bgMargin = num(parsed.bgMargin);
-  }
-  if (num(parsed.limitWells) !== undefined) {
-    out.limitWells = num(parsed.limitWells);
-  }
-  if (typeof parsed.irmName === 'string') {
-    out.irmName = parsed.irmName;
-  }
-  if (typeof parsed.tirfName === 'string') {
-    out.tirfName = parsed.tirfName;
-  }
-  if (typeof parsed.solutionName === 'string') {
-    out.solutionName = parsed.solutionName;
-  }
-  if (typeof parsed.noOverlays === 'boolean') {
-    out.noOverlays = parsed.noOverlays;
-  }
-  if (typeof parsed.noJson === 'boolean') {
-    out.noJson = parsed.noJson;
-  }
-  if (typeof parsed.flatField === 'boolean') {
-    out.flatField = parsed.flatField;
-  }
-  return out;
+  return pickJobOptions(parsed);
+}
+
+/** The reply to a request the worker took without its channel answers. A
+ *  500, not a 502 or 503: the client retries those, and a retry would only
+ *  hand the same answers to the same worker. */
+function answersIgnored(res: Response): void {
+  ResponseHelper.error(
+    res,
+    {
+      code: 'ESSAYS_ANSWERS_IGNORED',
+      message:
+        'The essays worker took the run without the channel answers (it predates them); the job is marked failed',
+    },
+    500,
+    undefined,
+    CTX
+  );
+}
+
+/** The reply for a job whose uploaded files are gone. */
+function inputGone(res: Response, what: string): void {
+  ResponseHelper.error(
+    res,
+    {
+      code: 'ESSAYS_INPUT_GONE',
+      message: `The uploaded files for this job are no longer stored, so ${what}`,
+    },
+    400,
+    undefined,
+    CTX
+  );
 }
 
 export class EssaysController {
@@ -76,6 +80,8 @@ export class EssaysController {
     this.downloadJob = this.downloadJob.bind(this);
     this.deleteJob = this.deleteJob.bind(this);
     this.rerunJob = this.rerunJob.bind(this);
+    this.getChannels = this.getChannels.bind(this);
+    this.answerChannels = this.answerChannels.bind(this);
   }
 
   /** POST /api/essays/upload — stage a folder of .nd2 wells and start a job. */
@@ -109,13 +115,34 @@ export class EssaysController {
       const folderName =
         typeof body.folderName === 'string' ? body.folderName : undefined;
 
-      const { jobId } = await this.service.submitJob(
+      // status: 'queued', or 'awaiting_channels' when the folder raised
+      // channel questions the page must ask before anything runs (with
+      // channelsPending when the worker could not read them yet: the backend
+      // keeps trying, nothing to ask now), or 'failed' when no answer could
+      // fix the folder; the row's status as re-read when another request
+      // changed it meanwhile.
+      const { jobId, status, channelsPending } = await this.service.submitJob(
         userId,
         files,
         options,
         folderName
       );
-      res.json({ success: true, jobId, message: 'Essays job started' });
+      res.json({
+        success: true,
+        jobId,
+        status,
+        ...(channelsPending ? { channelsPending: true } : {}),
+        message:
+          status === 'queued'
+            ? 'Essays job started'
+            : status === 'awaiting_channels'
+              ? channelsPending
+                ? 'Essays job waits until the worker can read its channels'
+                : 'Essays job waits for answers about its channels'
+              : status === 'failed'
+                ? 'Essays job cannot be measured'
+                : `Essays job is ${status}`,
+      });
     } catch (error) {
       const err = toErr(error);
       if (err.message.includes('worker is unavailable')) {
@@ -316,13 +343,16 @@ export class EssaysController {
         return;
       }
       const result = await this.service.rerunJob(userId, jobId);
+      // status: 'queued', or 'awaiting_channels' when the folder, read again
+      // with the answers the job has, raises questions the page asks. A
+      // worker that cannot read it now is a 503 below, the job unchanged.
       if (result.ok === true) {
-        res.json({ success: true });
+        res.json({ success: true, status: result.status });
         return;
       }
-      // Distinct statuses, because the three refusals mean different things to
-      // the user: one is a wrong id, one is "wait", one is "the data is gone
-      // and you do have to upload it again".
+      // Distinct statuses, because the refusals mean different things to the
+      // user: a wrong id, "wait", "the data is gone and you do have to upload
+      // it again", "the worker cannot read the folder now, try later".
       if (result.reason === 'not_found') {
         ResponseHelper.notFound(res, 'Essays job not found', CTX);
       } else if (result.reason === 'in_flight') {
@@ -331,12 +361,16 @@ export class EssaysController {
           'This job is still running; wait for it to finish',
           CTX
         );
-      } else {
-        ResponseHelper.badRequest(
+      } else if (result.reason === 'unavailable') {
+        ResponseHelper.serviceUnavailable(
           res,
-          'The uploaded files for this job are no longer stored, so it cannot be re-run',
+          'The essays worker cannot read the folder right now; nothing was changed, please try again later',
           CTX
         );
+      } else if (result.reason === 'answers_ignored') {
+        answersIgnored(res);
+      } else {
+        inputGone(res, 'it cannot be re-run');
       }
     } catch (error) {
       ResponseHelper.internalError(
@@ -345,6 +379,155 @@ export class EssaysController {
         'Failed to re-run essays job',
         CTX
       );
+    }
+  }
+
+  /** GET /api/essays/jobs/:jobId/channels — the channel questions the job
+   *  waits on (or a stopped run stopped for), with the channels and the
+   *  roles inferred so far. */
+  async getChannels(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const userId = req.user?.id;
+      const { jobId } = req.params;
+      if (!userId) {
+        ResponseHelper.unauthorized(res, 'Unauthorized', CTX);
+        return;
+      }
+      const result = await this.service.getChannelQuestions(userId, jobId);
+      // started: the job waited for the worker to read its channels, they
+      // asked nothing, and its run has started.
+      if (result.ok === true) {
+        res.json({
+          success: true,
+          inspection: result.inspection,
+          ...(result.started ? { started: true } : {}),
+        });
+        return;
+      }
+      this.channelRefusal(res, result.reason);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        toErr(error),
+        'Failed to read the channel questions',
+        CTX
+      );
+    }
+  }
+
+  /** POST /api/essays/jobs/:jobId/channels — answer them. Body
+   *  `{answers: [{q, target, value}]}`, answering exactly the questions open
+   *  now. The reply is `queued` (the run started) or `awaiting_channels` with
+   *  the next round of questions. */
+  async answerChannels(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const userId = req.user?.id;
+      const { jobId } = req.params;
+      if (!userId) {
+        ResponseHelper.unauthorized(res, 'Unauthorized', CTX);
+        return;
+      }
+      const body = (req.body ?? {}) as { answers?: unknown };
+      const result = await this.service.answerChannels(
+        userId,
+        jobId,
+        body.answers
+      );
+      if (result.ok === true) {
+        res.json({
+          success: true,
+          status: result.status,
+          ...(result.status === 'awaiting_channels'
+            ? { inspection: result.inspection }
+            : {}),
+        });
+        return;
+      }
+      if (result.reason === 'invalid') {
+        // inspection: the questions the folder asks now, when they are not
+        // the ones the answers were given to (stored before a worker deploy
+        // that changed them); the page asks those instead.
+        ResponseHelper.error(
+          res,
+          {
+            code: 'ESSAYS_ANSWERS_INVALID',
+            message: 'These answers do not fit the questions the folder asks',
+            details: {
+              problems: result.problems,
+              ...(result.inspection ? { inspection: result.inspection } : {}),
+            },
+          },
+          400,
+          undefined,
+          CTX
+        );
+        return;
+      }
+      if (result.reason === 'in_flight') {
+        ResponseHelper.conflict(
+          res,
+          'This job changed while the answers were checked; reload it and answer again',
+          CTX,
+          'ESSAYS_STATE_CONFLICT'
+        );
+        return;
+      }
+      this.channelRefusal(res, result.reason);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        toErr(error),
+        'Failed to take the channel answers',
+        CTX
+      );
+    }
+  }
+
+  private channelRefusal(
+    res: Response,
+    reason: 'not_found' | ChannelRefusal
+  ): void {
+    switch (reason) {
+      case 'not_found':
+        ResponseHelper.notFound(res, 'Essays job not found', CTX);
+        return;
+      case 'no_questions':
+        ResponseHelper.conflict(
+          res,
+          'This job has no channel questions to answer',
+          CTX,
+          'ESSAYS_NO_QUESTIONS'
+        );
+        return;
+      case 'input_gone':
+        inputGone(res, 'its questions cannot be answered');
+        return;
+      case 'nothing_to_ask':
+        ResponseHelper.conflict(
+          res,
+          'The run stopped for channel questions, but the folder, read again, asks none; run it again',
+          CTX,
+          'ESSAYS_NOTHING_TO_ASK'
+        );
+        return;
+      case 'answers_ignored':
+        answersIgnored(res);
+        return;
+      case 'unavailable':
+        ResponseHelper.serviceUnavailable(
+          res,
+          'The essays worker cannot read the folder right now; please try again later',
+          CTX
+        );
+        return;
+      case 'answers_unreadable':
+        ResponseHelper.internalError(
+          res,
+          new Error('stored channel answers cannot be read'),
+          'The answers stored with this job cannot be read',
+          CTX
+        );
+        return;
     }
   }
 

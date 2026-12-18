@@ -391,7 +391,7 @@ model EssayJob {
   id           String    @id @default(uuid())
   userId       String
   name         String // display name (uploaded folder name)
-  status       String    @default("queued")
+  status       String    @default("queued") // queued | running | completed | failed | awaiting_channels
   progress     Int       @default(0)
   fileCount    Int       @default(0)
   mtCount      Int       @default(0)
@@ -403,11 +403,24 @@ model EssayJob {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   completedAt  DateTime?
-  // The run's flat-field switch (options.flatField), replayed by Rerun. Every
-  // row before 2026-12-18 is false (the migration backfills it: those runs had
-  // no correction); new rows store the resolved value. NULL = not sent, replayed
-  // as not sent (the worker's default, on); only the old backend writes it.
-  flatField    Boolean?
+  // The answers to the folder's channel questions, in the order they were given
+  // (the worker's /inspect asks them after the upload; status
+  // "awaiting_channels" while they are open). Every run of the job is handed
+  // them, a rerun too. Null: the folder asked nothing, or the job predates the
+  // questions. Read through parseChannelAnswers, never cast.
+  channelAnswers   Json?
+  // The worker's /inspect result while the job awaits answers: what the page
+  // shows and what the next answers are checked against. Null otherwise; null
+  // while awaiting_channels: the worker has not read the channels yet, and
+  // the backend reads them again in the background.
+  channelQuestions Json?
+  // The evaluate.py options the upload sent (EssayJobOptions; the page sends
+  // flatField, an API caller may send more), handed to every run of the job, a
+  // rerun too. Null: none. Read through pickJobOptions, never cast. flatField is
+  // stored resolved (the request's choice, else on); every job from before the
+  // flat-field switch holds `false` (migration 20261219_essay_job_flat_field_off:
+  // they ran without it), so its rerun runs as it ran.
+  runOptions       Json?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt], map: "idx_essayjob_user_created")

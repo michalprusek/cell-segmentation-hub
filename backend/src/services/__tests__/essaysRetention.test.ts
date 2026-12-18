@@ -26,6 +26,7 @@ import {
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
+import { Prisma } from '@prisma/client';
 import { logger } from '../../utils/logger';
 import { sweepPendingCleanups } from '../accountFiles';
 import { createZipArchive } from '../export/exportFileOperations';
@@ -51,6 +52,23 @@ const { prisma, http } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../db', () => ({ prisma }));
+
+// The worker. A rerun of a job nobody answered channel questions for reads
+// the folder first (POST /inspect); here it asks nothing, so the rerun goes
+// on to POST /process as it did before the questions. `dispatch` answers
+// /process, set by each test as it set http.post before; http.post itself
+// counts every request, so "the worker was never asked" stays http.post.
+const dispatch = vi.fn();
+const READY = {
+  version: 1,
+  files: 1,
+  unreadable: 0,
+  channels: [],
+  main: null,
+  questions: [],
+  ready: true,
+  error: null,
+};
 vi.mock('../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -218,6 +236,9 @@ afterAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
+  http.post.mockImplementation(async (url: string, body: unknown) =>
+    url === '/inspect' ? { data: READY } : dispatch(url, body)
+  );
   prisma.essayJob.update.mockResolvedValue({});
   rows = [];
   prisma.essayJob.findMany.mockImplementation(async (a) => pageOf(a));
@@ -683,6 +704,115 @@ describe('sweepExpiredInputs', () => {
     expect((await service.getJob('u1', id))?.canRerun).toBe(false);
   });
 
+  // A job that waits for channel answers has not run: its input is all it
+  // has, and it waits for as long as a finished run's input stays.
+  const awaiting = (id: string, since: string): SweepRow => ({
+    id,
+    userId: 'u1',
+    status: 'awaiting_channels',
+    updatedAt: new Date(since),
+    completedAt: null,
+  });
+
+  it('never removes a waiting job\'s input before its window ends; at the end, removes it and fails the job', async () => {
+    // Answering a waiting job needs its uploaded files. One sweep over four
+    // waiting jobs, the window 30 days from the upload or the last answers:
+    //   young  uploaded 29 days ago: kept, row untouched;
+    //   edge   answered 29 days 23 h ago: kept;
+    //   stale  a completedAt an earlier run left 400 days ago, answered
+    //          yesterday: kept, the window counts from the answers;
+    //   old    uploaded 31 days ago, never answered: input removed, row failed.
+    const now = new Date('2026-12-02T00:00:00Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    for (const id of ['young', 'edge', 'stale', 'old']) {
+      await makeJob(id, {});
+    }
+    rows = [
+      awaiting('young', ago(29 * DAY).toISOString()),
+      awaiting('edge', ago(30 * DAY - 60 * 60 * 1000).toISOString()),
+      { ...awaiting('stale', ago(DAY).toISOString()), completedAt: ago(400 * DAY) },
+      awaiting('old', ago(31 * DAY).toISOString()),
+    ];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    expect(await svc.sweepExpiredInputs(now)).toEqual({ removed: 1, kept: 0 });
+    expect(
+      ['young', 'edge', 'stale', 'old'].map((id) => existsSync(join(inputOf(id), 'a.nd2')))
+    ).toEqual([true, true, true, false]);
+    // Only the expired one was re-read and failed, in that order of events.
+    expect(prisma.essayJob.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'old', status: 'awaiting_channels' }),
+        data: expect.objectContaining({ status: 'failed', error: mod.CHANNELS_EXPIRED_ERROR }),
+      })
+    );
+  });
+
+  it('keeps the input of a job that waits for answers within the window', async () => {
+    await makeJob('aw1', {});
+    rows = [awaiting('aw1', '2026-12-01')];
+    expect(
+      await svc.sweepExpiredInputs(new Date('2026-12-03T00:00:00Z'))
+    ).toEqual({ removed: 0, kept: 0 });
+    expect(existsSync(join(inputOf('aw1'), 'a.nd2'))).toBe(true);
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('expires one nobody answered, and fails it so the card says why', async () => {
+    const dir = await makeJob('aw2', {});
+    rows = [awaiting('aw2', '2026-10-01')];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    const now = new Date('2026-12-02T00:00:00Z');
+    expect(await svc.sweepExpiredInputs(now)).toEqual({ removed: 1, kept: 0 });
+    expect(existsSync(inputOf('aw2'))).toBe(false);
+    expect(existsSync(join(dir, 'input.expired'))).toBe(false);
+    // The re-read takes the row as listed, waiting included.
+    expect(prisma.essayJob.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'aw2',
+          status: { in: ['completed', 'failed', 'awaiting_channels'] },
+        }),
+      })
+    );
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'aw2',
+        status: 'awaiting_channels',
+        updatedAt: new Date('2026-10-01'),
+      },
+      data: {
+        status: 'failed',
+        error: mod.CHANNELS_EXPIRED_ERROR,
+        channelQuestions: Prisma.DbNull,
+        completedAt: now,
+      },
+    });
+  });
+
+  it('fails a waiting job whose input is already gone, rather than leave it waiting', async () => {
+    await mkdir(jobDir('aw3'), { recursive: true });
+    rows = [awaiting('aw3', '2026-10-01')];
+    prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ error: mod.CHANNELS_EXPIRED_ERROR }),
+      })
+    );
+  });
+
+  it('a waiting job answered since the listing is left alone', async () => {
+    await makeJob('aw4', {});
+    rows = [awaiting('aw4', '2026-10-01')];
+    // The re-read misses: the row moved on (answered, queued) since the listing.
+    prisma.essayJob.findFirst.mockResolvedValue(null);
+    await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
+    expect(existsSync(join(inputOf('aw4'), 'a.nd2'))).toBe(true);
+    expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
+  });
+
   it('skips an expired row whose input is already gone, every sweep', async () => {
     // Expired rows only accumulate; each would otherwise be read again, run a
     // no-op rm, count as removed and log the removal on every sweep, forever.
@@ -769,12 +899,15 @@ describe('sweepExpiredInputs', () => {
     prisma.essayJob.findFirst.mockResolvedValue(null);
     await svc.sweepExpiredInputs(new Date('2026-12-02T00:00:00Z'));
     expect(existsSync(join(inputOf('c1'), 'a.nd2'))).toBe(true);
-    // The re-read is a compare-and-set on what was listed.
+    // The re-read is a compare-and-set on what was listed: any status the
+    // sweep lists (a waiting job too, so it can expire), AND the listed
+    // updatedAt, which every write moves, so a row that changed in between
+    // (a rerun queued it, an answer moved a waiting job) is never swept.
     expect(prisma.essayJob.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: 'c1',
-          status: { in: ['completed', 'failed'] },
+          status: { in: ['completed', 'failed', 'awaiting_channels'] },
           updatedAt: rows[0].updatedAt,
         },
       })
@@ -1014,6 +1147,17 @@ describe('deleteJob', () => {
     }
   );
 
+  it('deletes a job that waits for channel answers: the worker holds no run of it', async () => {
+    const id = 'f-awaiting';
+    const dir = await makeJob(id, {});
+    table = [{ ...row(id), status: 'awaiting_channels' }];
+    expect(await mod.EssaysService.getInstance().deleteJob('u1', id)).toEqual({
+      ok: true,
+    });
+    expect(existsSync(dir)).toBe(false);
+    expect(table).toHaveLength(0);
+  });
+
   it('a rerun re-queueing the run between the read and the delete keeps its row and its folder', async () => {
     // Two tabs: Delete reads the finished run, then the other tab's rerun
     // passes its own compare-and-set and posts /process before Delete acts.
@@ -1027,11 +1171,11 @@ describe('deleteJob', () => {
     await writeFile(zip, 'the earlier run');
     table = [{ ...row(id), status: 'completed', resultZipKey: `essays-results/${id}.zip` }];
     const service = mod.EssaysService.getInstance();
-    http.post.mockResolvedValueOnce({ data: { jobId: id, state: 'queued', queuePosition: 0 } });
+    dispatch.mockResolvedValueOnce({ data: { jobId: id, state: 'queued', queuePosition: 0 } });
     const read = prisma.essayJob.findFirst.getMockImplementation()!;
     prisma.essayJob.findFirst.mockImplementationOnce(async (a: { where: Where }) => {
       const seen = await read(a);
-      await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+      await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true, status: 'queued' });
       return seen;
     });
 
@@ -1191,10 +1335,16 @@ describe('deleteJob', () => {
 
     expect(writes.mock.calls.filter(([p]) => writesManifestOf(p, id))).toHaveLength(1);
     expect(onDiskWhenRowWent).toEqual([false, false]);
-    // By compare-and-set on the finished status, as on the journal path.
+    // By compare-and-set on the idle statuses, as on the journal path: a
+    // finished run, or a job that waits for channel answers (not with the
+    // worker either, so the user may delete it); never a queued or running one.
     expect(prisma.essayJob.deleteMany).toHaveBeenCalledTimes(1);
     expect(prisma.essayJob.deleteMany).toHaveBeenCalledWith({
-      where: { id, userId: 'u1', status: { in: ['completed', 'failed'] } },
+      where: {
+        id,
+        userId: 'u1',
+        status: { in: ['completed', 'failed', 'awaiting_channels'] },
+      },
     });
     expect(table).toEqual([]);
     expect([existsSync(dir), existsSync(zip), existsSync(manifestOf(id))]).toEqual([
@@ -1238,7 +1388,7 @@ describe('deleteJob', () => {
     const realWrite = fsp.writeFile.bind(fsp);
     vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, data, o) => {
       if (writesManifestOf(p, id)) {
-        await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+        await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true, status: 'queued' });
         throw Object.assign(new Error('ENOSPC: no space left on device'), {
           code: 'ENOSPC',
         });
@@ -1248,7 +1398,7 @@ describe('deleteJob', () => {
 
     expect(await service.deleteJob('u1', id)).toEqual({ ok: false, reason: 'in_flight' });
 
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(table).toEqual([expect.objectContaining({ id, status: 'queued' })]);
     expect([
       existsSync(join(dir, 'input', 'a.nd2')),
@@ -1360,6 +1510,30 @@ describe('deleteJob', () => {
     expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
     expect(inputLocks().size).toBe(0);
   });
+
+  it('a delete that lands while the worker reads the folder for a rerun leaves nothing to dispatch', async () => {
+    // The other order: the rerun's check under the lock has passed and the
+    // worker is reading the folder (no lock is held for that request, which
+    // may take minutes). The delete takes the lock and removes the files and
+    // the row; the rerun's claim, under the lock again, finds the row gone.
+    const id = 'nw-late';
+    const { dir, zip } = await finishedWithZip(id);
+    await manifestWriteFails(id);
+    const service = mod.EssaysService.getInstance();
+    let deleted: unknown;
+    http.post.mockImplementationOnce(async () => {
+      deleted = await service.deleteJob('u1', id);
+      return { data: READY };
+    });
+
+    expect(await service.rerunJob('u1', id)).toEqual({ ok: false, reason: 'not_found' });
+
+    expect(deleted).toEqual({ ok: true });
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual(['/inspect']);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect([table.length, existsSync(dir), existsSync(zip)]).toEqual([0, false, false]);
+    expect(inputLocks().size).toBe(0);
+  });
 });
 
 describe('rerunJob and the notices on the card', () => {
@@ -1392,7 +1566,7 @@ describe('rerunJob and the notices on the card', () => {
       code: 'ECONNREFUSED',
     });
     // Twice: the second rerun finds no status.json at all.
-    http.post.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
+    dispatch.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
     await expect(service.rerunJob('u1', id)).rejects.toThrow();
     await expect(service.rerunJob('u1', id)).rejects.toThrow();
     expect(existsSync(join(dir, 'status.json'))).toBe(false);
@@ -1417,7 +1591,7 @@ describe('rerunJob and the notices on the card', () => {
     prisma.essayJob.findFirst.mockResolvedValue(finished);
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
     // What POST /process writes before it answers (essays_api.py `process`).
-    http.post.mockImplementationOnce(async () => {
+    dispatch.mockImplementationOnce(async () => {
       await writeFile(
         join(dir, 'status.json'),
         JSON.stringify({
@@ -1435,7 +1609,7 @@ describe('rerunJob and the notices on the card', () => {
       );
       return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
     });
-    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true, status: 'queued' });
 
     // The watchdog's tick, with the row idle for two hours and a worker that
     // no longer knows the job.
@@ -1529,14 +1703,14 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
     // POST /process resets the notices; the run then fails before evaluate.py
     // prints its unmeasured line (a GPU probe that raised, a crash at start).
-    http.post.mockImplementationOnce(async () => {
+    dispatch.mockImplementationOnce(async () => {
       await writeFile(
         join(dir, 'status.json'),
         JSON.stringify({ state: 'queued', notices: [], keepInput: false })
       );
       return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
     });
-    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true });
+    await expect(service.rerunJob('u1', id)).resolves.toEqual({ ok: true, status: 'queued' });
     await writeFile(
       join(dir, 'status.json'),
       JSON.stringify({ state: 'failed', notices: [], questions: [], keepInput: false })
@@ -1561,7 +1735,7 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
     const service = mod.EssaysService.getInstance();
     prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
-    http.post.mockRejectedValueOnce(
+    dispatch.mockRejectedValueOnce(
       Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
     );
     await expect(service.rerunJob('u1', id)).rejects.toThrow();
@@ -1678,9 +1852,10 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
     await unmarkedRun(id, status);
     prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
-    http.post.mockResolvedValueOnce({ data: {} });
+    dispatch.mockResolvedValueOnce({ data: {} });
     await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
       ok: true,
+      status: 'queued',
     });
     expect(JSON.parse(await readFile(markerOf(id), 'utf8'))).toMatchObject({
       version: 1,
@@ -1699,11 +1874,12 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
     );
     const before = await readFile(markerOf(marked), 'utf8');
     prisma.essayJob.updateMany.mockResolvedValue({ count: 1 });
-    http.post.mockResolvedValue({ data: {} });
+    dispatch.mockResolvedValue({ data: {} });
     for (const id of [clean, marked]) {
       prisma.essayJob.findFirst.mockResolvedValue({ ...row(id), status: 'completed' });
       await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
         ok: true,
+        status: 'queued',
       });
     }
     expect(existsSync(markerOf(clean))).toBe(false);
@@ -1736,10 +1912,11 @@ describe('rerunJob keeps the reason status.json was the only record of', () => {
     } finally {
       write.mockRestore();
     }
-    // The record that keeps the input is still there, and nothing was queued.
+    // The record that keeps the input is still there, and nothing was queued
+    // or dispatched (the folder was read first, which changes nothing).
     expect(await readFile(join(dir, 'status.json'), 'utf8')).toBe(status);
     expect(prisma.essayJob.updateMany).not.toHaveBeenCalled();
-    expect(http.post).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(existsSync(join(dir, 'output', 'results.csv'))).toBe(true);
     // Neither a marker nor a torn temp file is left behind.
     const { readdir } = await import('fs/promises');
@@ -1815,7 +1992,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
         return { count: hit.length };
       }
     );
-    http.post.mockResolvedValue({ data: {} });
+    dispatch.mockResolvedValue({ data: {} });
   });
 
   // A finished run, past its retention, and its zip.
@@ -1845,7 +2022,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       const answer = await original(...args);
       if (!rerun) {
         rerun = mod.EssaysService.getInstance().rerunJob('u1', id);
-        for (let i = 0; i < 500 && http.post.mock.calls.length === 0; i++) {
+        for (let i = 0; i < 500 && dispatch.mock.calls.length === 0; i++) {
           await later();
         }
       }
@@ -1881,10 +2058,10 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
 
     const swept = await svc.sweepExpiredInputs(SWEPT_AT);
 
-    expect(await rerun()).toEqual({ ok: true });
+    expect(await rerun()).toEqual({ ok: true, status: 'queued' });
     expect(swept).toEqual({ removed: 0, kept: 1 });
     expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(table[0].status).toBe('queued');
     expect(inputLocks().size).toBe(0);
   });
@@ -1923,7 +2100,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     });
     let dispatched!: () => void;
     const firstDispatched = new Promise<void>((r) => (dispatched = r));
-    http.post.mockImplementationOnce(async () => {
+    dispatch.mockImplementationOnce(async () => {
       await writeFile(statusFile, queued);
       dispatched();
       return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
@@ -1957,7 +2134,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     const first = await service.rerunJob('u1', id);
 
     expect([first, await second]).toEqual([
-      { ok: true },
+      { ok: true, status: 'queued' },
       { ok: false, reason: 'in_flight' },
     ]);
     // The first run's status.json is still the one the worker wrote.
@@ -1969,7 +2146,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     expect(
       JSON.parse(await readFile(join(dir, 'KEEP_INPUT.json'), 'utf8'))
     ).toMatchObject({ reason: 'unmeasured_channel', channels: ['TIRF 640'] });
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(table[0].status).toBe('queued');
     expect(existsSync(join(inputOf(id), 'a.nd2'))).toBe(true);
     expect(inputLocks().size).toBe(0);
@@ -1989,7 +2166,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     const queued = JSON.stringify({ jobId: id, state: 'queued', progress: 0, notices: [], keepInput: false });
     let dispatched!: () => void;
     const firstDispatched = new Promise<void>((r) => (dispatched = r));
-    http.post.mockImplementationOnce(async () => {
+    dispatch.mockImplementationOnce(async () => {
       await writeFile(statusFile, queued);
       dispatched();
       return { data: { jobId: id, state: 'queued', queuePosition: 0 } };
@@ -2014,11 +2191,14 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
 
     const first = await service.rerunJob('u1', id);
 
-    expect([first, await second]).toEqual([{ ok: true }, { ok: false, reason: 'in_flight' }]);
+    expect([first, await second]).toEqual([
+      { ok: true, status: 'queued' },
+      { ok: false, reason: 'in_flight' },
+    ]);
     expect(existsSync(statusFile)).toBe(true);
     expect(await readFile(statusFile, 'utf8')).toBe(queued);
     expect(markerStep).toHaveBeenCalledTimes(1);
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(inputLocks().size).toBe(0);
   });
 
@@ -2057,7 +2237,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     );
     // The new run's worker starts writing its output.
     const fresh = join(dir, 'output', 'new-run.csv');
-    http.post.mockImplementationOnce(async () => {
+    dispatch.mockImplementationOnce(async () => {
       await writeFile(fresh, 'the new run');
       return { data: {} };
     });
@@ -2077,7 +2257,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
         // Every step from a release of the lock to the rerun's re-read of
         // the row is a microtask, all run before this turn ends.
         await later();
-        for (let i = 0; finalizeHolds === false && http.post.mock.calls.length === 0; i++) {
+        for (let i = 0; finalizeHolds === false && dispatch.mock.calls.length === 0; i++) {
           if (i > 100_000) {
             throw new Error('the rerun never dispatched once finalize let go of the lock');
           }
@@ -2105,7 +2285,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     // turns: the rerun's file operations finish on the thread pool, and a
     // count of turns can run out before they do.
     const settled = () =>
-      http.post.mock.calls.length > 0 ||
+      dispatch.mock.calls.length > 0 ||
       (holder !== undefined && inputLocks().get(id) !== holder);
     for (let i = 0; !settled(); i++) {
       if (i > 100_000) {
@@ -2115,9 +2295,9 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
     }
     release();
     await finalizing;
-    await expect(rerun).resolves.toEqual({ ok: true });
+    await expect(rerun).resolves.toEqual({ ok: true, status: 'queued' });
     expect(firstRm).toBe(false);
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(await readFile(fresh, 'utf8')).toBe('the new run');
     expect(table[0].status).toBe('queued');
     expect(inputLocks().size).toBe(0);
@@ -2187,7 +2367,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
         }
       );
       const fresh = join(dir, 'output', 'new-run.csv');
-      http.post.mockImplementationOnce(async () => {
+      dispatch.mockImplementationOnce(async () => {
         await writeFile(fresh, 'the new run');
         return { data: {} };
       });
@@ -2210,7 +2390,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       expect(timedOut.count).toBe(1);
       await expect(
         mod.EssaysService.getInstance().rerunJob('u1', id)
-      ).resolves.toEqual({ ok: true });
+      ).resolves.toEqual({ ok: true, status: 'queued' });
       release();
       await finalizing;
 
@@ -2221,7 +2401,7 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
         completedAt: null,
       });
       expect(await readFile(fresh, 'utf8')).toBe('the new run');
-      expect(http.post).toHaveBeenCalledTimes(1);
+      expect(dispatch).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('stood down'),
         'EssaysService'
@@ -2508,13 +2688,14 @@ describe('the sweep, finalize and reruns never act on one job together', () => {
       expect(table[0].status).toBe('failed');
       await expect(mod.EssaysService.getInstance().rerunJob('u1', id)).resolves.toEqual({
         ok: true,
+        status: 'queued',
       });
     });
 
     expect(await reconcileJob(asRead)).toBe(true);
 
     expect(table[0]).toMatchObject({ status: 'queued', progress: 0, error: null });
-    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     // Logged by the poll that recorded it, not again by the write that missed.
     const logged = vi
       .mocked(logger.error)

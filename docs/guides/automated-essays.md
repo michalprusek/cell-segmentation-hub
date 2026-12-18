@@ -73,30 +73,122 @@ measured and a second one was lost.
   leaves its role open, and leaving it out is the only answer: the run finds
   a channel's pixels by name, so it would read one of the two in place of
   both.
-- **A channel without a role stops the run** before anything is measured or
-  written: the job ends `Failed`, the card names the channels that need a role
-  (no error text, see [Notices](#notices)), and the uploaded files are kept
-  (`KEEP_INPUT.json`) until you delete the run. The page cannot answer that
-  question yet.
+- **A channel without a role is a question for you.** The page asks it right
+  after the upload, before anything is queued (see
+  [Questions about the channels](#questions-about-the-channels)), and nothing
+  is measured until it is answered. A run that was not asked first (a **Run
+  again** of a run uploaded before the page asked, or an upload while the
+  worker could not read the folder for questions) still stops before anything
+  is measured or written: the job ends `Failed`, the uploaded files are kept
+  (`KEEP_INPUT.json`) until you delete the run, and while they are kept its
+  card offers **Answer** in place of **Run again**.
 - **Each measured channel takes the solution channel of its own wavelength.**
-  One of another wavelength is never taken: the solution column then stays
-  blank and the card says so. With one measured and one solution channel and
-  no wavelength in either name, the two are paired, unless the microscope
-  stored an excitation for one of them, in any file, more than 15 nm from one
-  it stored for the other: those are two laser lines, so the column stays
-  blank as above.
+  One of another wavelength is never taken by itself. With one measured and
+  one solution channel and no wavelength in either name, the two are paired,
+  unless the microscope stored an excitation for one of them, in any file,
+  more than 15 nm from one it stored for the other: those are two laser lines.
+  Whenever the folder has a solution channel but the rule pairs none with a
+  measured channel (none of its wavelength, more than one, or two laser
+  lines), the page asks which solution channel belongs to it, with **none**
+  suggested. A run nobody asked takes none: the solution column then stays
+  blank and the card says so.
 - **The main channel** — the one in `results.csv`, the table existing scripts
-  read — is the measured channel with the **lowest wavelength** (`TIRF 488`
-  before `TIRF 640`) whenever there are several. The card says which. Every
-  other measured channel has its own `results_<KEY>.csv`.
+  read — is yours to choose whenever there are several measured channels: the
+  page asks, with the **lowest wavelength** (`TIRF 488` before `TIRF 640`)
+  preselected as its suggestion. A run nobody asked takes the lowest
+  wavelength. The card says which channel it is and who chose it. Every other
+  measured channel has its own `results_<KEY>.csv`. Only a channel that some
+  well the run can put together has is offered, here and as a solution
+  channel: one only wells it cannot put together have (files that do not make
+  one recording, such as a channel in two files of one well) is in no well the
+  run measures, and as the main channel it would leave every other well
+  without it. When that leaves one measured channel, it is the main channel
+  without a question, and the card says so. Upload options that name such a
+  channel as the one to measure stop the run, and the card says why.
 
 A well recorded **twice** (two complete sets of files under one well name) is
-not measured until someone chooses which recording counts, and a well that
-lacks a channel the run reads in the other wells is not measured either. Both are listed
-in `failures.csv` with stage `layout` and the reason, and in `wells.csv`;
-nothing of them is overwritten or guessed. So is a well whose measured
-channels hold different numbers of frames, because every table must have the
-same rows.
+a question too: which recording counts, or both, each then measured as a
+recording of its own. So is a well that lacks a channel the run reads in the
+other wells: measure what it has, or leave it out of the run. A well without
+its trace channel, or without the main channel, can only be left out: nothing
+of it could be measured, and the window says why. While the main channel is
+still being asked, a well that lacks one of the measured channels is asked
+about only in the next round, once the main channel is chosen; likewise a well
+that lacks a solution channel, while which solution channel belongs to a
+measured channel is still being asked. A well you leave out is in none of
+the tables, `wells.csv` included; the card names it (_"Wells left out as you
+answered"_), and `run_settings.json` keeps the answer. A run nobody asked
+measures neither:
+both are listed in `failures.csv` with stage `layout` and the reason, and in
+`wells.csv`; nothing of them is overwritten or guessed. So is a well whose
+measured channels hold different numbers of frames, because every table must
+have the same rows.
+
+### Questions about the channels
+
+Right after the upload, before the job is queued, the server reads every
+file's header (metadata only, no pixels) and applies the rules above. When they leave anything open the job does not
+start: its card says **Needs answers** and a window opens with the folder's
+channels, the role each has so far and who decided it (from its name, your
+answer), or why its role is open, and below them every open question:
+
+| Question                                                      | Options                                                  | Preselected                                        |
+| ------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
+| What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace) | nothing                                            |
+| Which channel goes into `results.csv`? (several measured)     | every measured channel a well the run measures has       | the lowest wavelength, marked _suggested_          |
+| Which solution channel belongs to `<channel>`?                | every solution channel a well the run measures has, or none | none, marked _suggested_                           |
+| Well `<well>` was recorded more than once                     | each recording (with when it was acquired, its positions and files), or both | nothing                                            |
+| Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out (only the latter without the trace or the main channel) | nothing                                            |
+
+A channel one file records twice can only be skipped, so its question starts
+on that one option. When several wells ask the same question, one button
+answers all of them at once. **Submit answers** is enabled once every question
+has an answer.
+
+The questions come in rounds: what each channel is comes first, and the main
+channel, the solution channels and the wells depend on it. So the answers to
+one round can raise another, which replaces it in the same window. When
+nothing is left the run starts, with exactly those answers. Every answer is
+checked against the questions the folder asks at that moment, on the server
+and again by the worker: an answer that is not one of the offered options, or
+answers a question the folder does not ask, is refused with the reason, and
+nothing is stored.
+
+**Answer later** closes the window. The job keeps waiting, with the answers of
+the rounds already submitted, and **Answer** on its card opens it again. A
+waiting job is not with the worker: it can be deleted at any time. One that
+nobody answers is removed like any run's input, 30 days after its upload or
+its last answers (see [Retention](#retention)), and then fails with a line
+saying the folder has to be uploaded again.
+
+The answers are stored with the job, and **Run again** uses them again, so a
+re-run measures what the first run measured, as long as the folder still takes
+them (see [Downloading and re-running](#downloading-and-re-running) for what
+happens after an update of the analysis). A run that stopped for questions
+before the page asked (see above) is answered the same way, from its card;
+submitting the last round starts it again on the stored files.
+
+**When the server cannot read the folder yet.** Reading the headers needs the
+analysis service; when it is busy (two folders are read at a time),
+restarting or too slow at the upload, the job waits with nothing to ask yet.
+Its card says **Reading channels** and the page keeps checking. The server
+tries again by itself, after about 30 seconds and then at growing intervals
+of up to 30 minutes, also after a restart of the server. Once it has read
+the folder it either starts the run (nothing to ask) or stores the questions,
+and the card offers **Answer**. A job whose folder could not be read for 6
+hours fails with a line saying so; **Run again** tries once more on the
+stored files.
+
+**When the questions change.** The rules can change with an update of the
+analysis while a job waits. Answers to questions the folder no longer asks
+bring up the questions it asks now, in the same window, with a line saying
+why. A run that stopped for questions which the folder, read again, no longer
+raises says so and offers **Run again**, which reads the folder afresh
+(answers stored with it that the folder now refuses are dropped first). An
+analysis service older than the questions would take a run without the
+answers and measure the defaults you were asked about; the server notices
+(the service says how many answers it took) and marks the job failed instead,
+with a line saying so.
 
 > **Why IRM is segmented and fluorescence is only measured.** The model was
 > trained on IRM. On TIRF it still emits confident-looking polylines that do not
@@ -170,9 +262,13 @@ information the run is named `essays_YYYY-MM-DD`.
 
 ## Watching a job
 
-The job list polls every 3 s while anything is queued or running, then stops.
+The job list polls every 3 s while anything is queued or running, or waits
+for the server to read its channels, then stops.
 
-**Statuses:** `Queued` → `Processing` → `Completed` / `Failed`.
+**Statuses:** `Needs answers` (only when the folder raises
+[questions about its channels](#questions-about-the-channels); `Reading
+channels` while the server has not read them yet) → `Queued` →
+`Processing` → `Completed` / `Failed`.
 
 Progress caps at **99 %** while running and only reaches 100 on completion —
 99 % is not a stall.
@@ -210,7 +306,7 @@ where it names one).
 
 | Notice                                                                                                                                | Level       | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _"results.csv holds TIRF 488 (lowest wavelength, chosen without asking). Every other measured channel has its own table."_            | information | More than one channel was measured. The part in brackets says who chose the main channel.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| _"results.csv holds TIRF 488 (lowest wavelength, chosen without asking). Every other measured channel has its own table."_            | information | More than one channel was measured. The part in brackets says who chose the main channel: your answer, the lowest wavelength in a run nobody asked, or _"the only measured channel the measured wells have"_ when the other measured channels are only in wells the run could not put together.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | _"No solution channel for TIRF 640: the solution column is empty, so its intensities cannot be corrected for uneven illumination."_ | warning     | A measured channel has no solution channel of its own wavelength, so `solution_intensity_median` is blank in its table and its intensities stay uncorrected (`flat_field_profile` blank). |
 | _"TIRF 488: intensities corrected for uneven illumination from 488 InSol (7 field(s), corners at 64 % of the centre, profile a1b2c3d4e5f6)."_ | information | The flat-field switch was on and the channel was corrected. `signal_minus_background` and `net_mean_intensity` are divided by the illumination profile; `flat_field_profile` names it on every row. |
 | _"TIRF 488: intensities not corrected for uneven illumination, the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it."_ | warning | The switch was on but the channel's solution fields could not give a profile, and the line says why: too dim for the offset (no field bright enough, see above), not smooth (a bubble, an edge or debris in every field), saturated, recorded with another camera setting, or a fit that describes no illumination. The channel's intensities are the uncorrected ones. A channel with no solution channel at all gets the line above instead. |
@@ -218,8 +314,9 @@ where it names one).
 | _"640 InSol was recorded but not measured. The raw files stay until you delete the run."_                                             | warning     | A recorded channel the run does not read, typically a solution channel whose wavelength no measured channel has. The run's uploaded files are kept until you delete the run, so nothing of that channel is lost.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | _"TIRF 488: 0.4 % of pixels under microtubules are saturated."_                                                                       | warning     | At least 0.1 % of the pixels under the microtubules, over every frame, sit at the camera's ceiling for the channel's bit depth, so their intensities read too low. The limit is provisional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | _"Wells without microtubules (2): D05, E07."_                                                                                         | information | Wells where no position produced a microtubule. A fact, not a diagnosis.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| _"Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept."_ | warning     | A channel without a role stopped the run (see [How a channel gets its role](#how-a-channel-gets-its-role)). The run is `Failed` with no error text, and its files are kept until you delete it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| _"Channels without a role (1): New. They need one before this folder can be measured. Nothing was measured; the raw files are kept."_ | warning     | A channel without a role stopped a run that was not asked first (see [How a channel gets its role](#how-a-channel-gets-its-role)). The run is `Failed` with no error text, and its files are kept until you delete it. While they are, the card shows **Answer** and the line _"This run stopped because the folder needs answers about its channels…"_ in place of this one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | _"Not measured, recorded twice and nobody chose which recording counts: D05, D06. The raw files stay until you delete the run."_      | warning     | Whole wells the run could not measure, by reason: recorded twice and nobody chose a recording, without a part the other wells have (`without 488 InSol, which the other wells have`), files that do not fit together into one recording, a well recorded more than once whose files cannot be paired by acquisition time (the line names the files without a usable time), measured channels with different numbers of frames, a file that could not be read, or a well where the segmentation failed at every position, after every retry (a well with at least one measured position is not named). `failures.csv` names each file and the full reason. Whatever the reason, a well left unmeasured keeps the run's uploaded files, as an unmeasured channel does, so the line ends _"The raw files stay until you delete the run."_ A later **Run again** that ends cleanly (every well measured, no failed position, no channel left unmeasured) releases them: they then expire 30 days after that run, as any run's do (see [Retention](#retention)). |
+| _"Wells left out as you answered (1): darina001Ai."_ | information | Wells your answer to "Well `<well>` lacks `<channels>`" left out. They have no row in any table, `wells.csv` included, and no row in `failures.csv`: nothing failed. Their raw files are not kept for them. |
 
 `readout_channel` in every table says which channel each row was measured on,
 and `run_settings.json` in the download repeats every notice the card showed.
@@ -271,9 +368,35 @@ The file is `<run name>_results.zip`.
 **Run again** re-processes the same uploaded files without re-uploading. It
 reuses the same job row and id, so the **old result is replaced** — download it
 first if you want to keep it (the confirmation dialog says so when a result
-exists). The one option, the flat-field switch, is stored on the run and
-replayed, so a re-run reproduces the original exactly; a run uploaded before
-the switch existed is re-run with it off, as it first ran.
+exists). The options the run was uploaded with (the page's flat-field
+switch; through the API also thresholds and channel names) and the answers to
+the folder's [channel questions](#questions-about-the-channels) are stored with
+the job and used again, so a re-run reproduces the original exactly. A run
+uploaded before the flat-field switch existed is re-run with it off, as it
+first ran. A run that stopped
+for questions shows **Answer** in place of **Run again**: run again, it would
+only stop at the same question.
+
+Every **Run again** has its folder read again first, as an upload has, with
+the answers the job already has: the rules may have changed since. If the
+folder takes them and asks nothing more, the run starts with them. If it
+raises questions now, the window opens and the job waits for the answers
+instead of running on defaults; while it waits, its earlier result is no
+longer offered for download (the confirmation said it would be replaced).
+Stored answers the folder no longer takes (an update of the analysis changed
+what it asks) are dropped, all of them, since one answer can be what made
+another one invalid; the card and the window then say the questions changed
+since the last run, and you answer the current ones. Answers it still takes
+with something more to ask are kept, and only the new questions are asked.
+When the analysis service cannot read the folder at that moment, nothing
+changes, with answers stored or without: the run stays as it was, its result
+still offered for download, nothing is started on answers the service has
+not checked, and the page says to try again later. When the folder cannot
+be measured even without the stored answers (the service refuses it either
+way), the answers are kept and the run starts, and the run itself says why
+on the card, as before the questions; the server does the same for a job
+that waits with answers, whichever of its readings meets it. The read is
+skipped for an upload whose options name the channels.
 
 The button only appears when the inputs are still on disk, which is at least
 30 days after the last run (see [Retention](#retention)). That is checked
@@ -293,7 +416,11 @@ was restarted, or the model did not load).
 Every run's inputs are kept, so any run can be repeated without uploading
 again. The 30 days count from when the run finished (`completedAt`; a run that
 failed has none, so its row's last update). A value of 0 or less keeps every
-input until the job is deleted.
+input until the job is deleted. A job that waits for channel answers has not
+run: its 30 days count from its upload or its last submitted answers, and when
+they pass its input is removed and the job fails as expired. A run that
+stopped for questions before the page asked keeps its input as above, answered
+in part or not.
 
 **Delete** (the bin on a finished run's card) asks first, and the question
 says what cannot be brought back: the uploaded files, which for a run that
@@ -513,10 +640,12 @@ export uses (`backend/segmentation/models/mt_measure.py`). See
 | `Download` gives 403                                                                                         | The 10-minute token expired. Click Download again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Job failed with "Worker stopped reporting"                                                                   | The row did not change for an hour, and the worker no longer holds the job. Three causes: it answered `unknown` (it restarted and lost its in-memory queue); it did not answer at all for 10 minutes (it is asked once a minute, 5 s each time; a single missed answer only delays the check, since a stalled worker may still be running the job); or it answered `completed` or `failed`, so the run did end but the backend never read that and packaged nothing. For the third, look for `cannot read status.json for <id>` in the backend log or `cannot write …/status.json` in the essays log, and check the owner and permissions of the job folder, which both containers write. A job that is merely waiting behind another run is not failed. The inputs are still stored; use **Run again**. |
 | Completed, but "… was recorded but not measured"                                                             | A recorded channel the run does not read, typically a solution channel whose wavelength no measured channel has (`640 InSol` beside `TIRF 488` only). Nothing is lost: the uploaded files are kept until you delete the run, and `run_settings.json` lists the channel under `unused`. A failed **Run again** of that run still shows the line, because the files are still kept for that channel.                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Failed, no error text, "Channels without a role (…): …"                                                      | A channel's name states no role (`New`), two roles, or one its optical configuration or light path contradicts (`TIRF 488 AD` recorded on the IRM light path), or the folder has two IRM channels or none, or one file records a channel twice under the same name. Nothing was measured and the uploaded files are kept until you delete the run. **Run again** stops the same way: the page cannot give a channel a role yet.                                                                                                                                                                                                                                                                                                                                                                          |
-| Completed, but `failures.csv` says "well … was recorded 2 times (…) and nobody chose which recording counts" | Two complete sets of files carry the same well name. Neither is measured, so neither overwrites the other; `wells.csv` lists both recordings with their acquisition times. Upload the recording that counts on its own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Completed, but `failures.csv` says "well … lacks …, which other wells have"                                  | The well has no file for a channel the run reads in the other wells, so its table rows would not line up with theirs. It is not measured; upload its missing file with the folder.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| No solution intensity in `results_TIRF_640.csv`                                                              | Each measured channel takes only the solution channel of its own wavelength, and the folder has none for that one. The card says so ("No solution channel for …").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Failed, no error text, "Channels without a role (…): …"                                                      | A channel's name states no role (`New`), two roles, or one its optical configuration or light path contradicts (`TIRF 488 AD` recorded on the IRM light path), or the folder has two IRM channels or none, or one file records a channel twice under the same name. Nothing was measured and the uploaded files are kept until you delete the run. Click **Answer** on the card and give the channel its role (see [Questions about the channels](#questions-about-the-channels)); the last round starts the run. The line shows only when the files are no longer stored, and then the folder has to be uploaded again.                                                                                                                                                                                                                                                                                                                                                                          |
+| `Needs answers`, and the window says the folder cannot be read right now                                     | The server asks the essays worker for the folder's questions, and the worker did not answer: it is restarting, or it is older than the questions. The job keeps waiting with every answer already submitted; open it again later. An upload while the worker is older than the questions is not asked at all: it runs as before, and a channel without a role stops it. |
+| Failed: "Nobody answered the questions about this folder’s channels before its uploaded files expired …"   | The job waited for channel answers for 30 days after its upload or its last answers, and its uploaded files were removed. Upload the folder again. |
+| Completed, but `failures.csv` says "well … was recorded 2 times (…) and nobody chose which recording counts" | Two complete sets of files carry the same well name. Neither is measured, so neither overwrites the other; `wells.csv` lists both recordings with their acquisition times. A run uploaded now asks which recording counts (or both) before it starts; this line comes from a run nobody asked. Upload the recording that counts on its own, or upload the folder again to be asked. |
+| Completed, but `failures.csv` says "well … lacks …, which other wells have"                                  | The well has no file for a channel the run reads in the other wells, so its table rows would not line up with theirs. It is not measured; upload its missing file with the folder. A run uploaded now asks first whether to measure the well with what it has. |
+| No solution intensity in `results_TIRF_640.csv`                                                              | Each measured channel takes by itself only the solution channel of its own wavelength, and the folder has none for that one, or the answer to which solution channel belongs to it was none. The card says so ("No solution channel for …"). |
 | Failed: "The run finished with nothing measured in results.csv …"                                            | The worker reported success but the run measured no position: every well was refused, unreadable or failed at segmentation, so `results.csv` holds its header alone (the notices name the wells, and the uploaded files are kept). Or the output folder held no `results.csv` at all (it was emptied or removed under the run). Nothing was packaged; an archive with nothing measured would have replaced a good one. The uploaded files are still stored; use **Run again** once the notices are dealt with. A run whose positions were measured but found no microtubule is not this: it completes, and its focus tables say why.                                                                                                                                                                     |
 | "… files selected, but at most 1152 can be uploaded at once"                                                 | The folder has more `.nd2` files than one upload takes. Upload it in parts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 

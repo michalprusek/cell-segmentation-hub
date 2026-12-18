@@ -2501,10 +2501,12 @@ export default {
           'Ouvrez Essais automatisés depuis le menu sous votre photo de profil',
         step2:
           'Glissez le dossier de fichiers .nd2 sur la page, ou utilisez le bouton de sélection de dossier',
+        channels:
+          'Si le dossier soulève des questions sur ses canaux, une boîte de dialogue les pose juste après l’import ; rien ne s’exécute tant que vous n’avez pas répondu. Un dossier sans question démarre aussitôt. Si le serveur ne peut pas encore lire les canaux, la carte de la tâche l’indique, et le traitement démarre tout seul, ou la carte propose ses questions, dès qu’il le peut',
         step3:
           'Patientez : les tâches s’exécutent une par une et la liste se rafraîchit d’elle-même tant qu’une tâche est en cours',
         step4:
-          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter',
+          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter. « Relancer » relit d’abord le dossier avec les réponses que la tâche a déjà ; s’il n’y a plus rien à demander, le traitement démarre aussitôt, sinon les questions sont posées sur la carte de la tâche, avec la raison si les réponses précédentes ne conviennent plus',
       },
       results: 'Ce que vous recevez',
       resultsList: {
@@ -2529,14 +2531,14 @@ export default {
         'Il mesure quelle part de l’image est occupée par de la structure se détachant nettement du bruit : un champ densément couvert peut donc passer même flou. Il penche du côté de la conservation des données, jamais de leur rejet. Ses seuils ont été ajustés sur une seule acquisition ; une autre exposition ou une autre caméra est donc signalée out_of_calibration dans la colonne reason — c’est une remarque sur le seuil, pas sur votre image.',
       channelNote: 'L’IRM est segmentée, la fluorescence est mesurée.',
       channelNoteText:
-        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Un canal dont le rôle n’est pas ainsi établi (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM) arrête l’exécution avant toute mesure : la carte le nomme et les fichiers importés sont conservés. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Quand cela ne règle pas tout, la page pose ses questions juste après l’import, avant toute exécution : le rôle d’un canal (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM), le canal qui va dans results.csv, le canal de solution qui correspond à un canal mesuré, l’enregistrement qui compte pour un puits enregistré deux fois, et si un puits auquel il manque un canal est mesuré. Quand une exécution a son propre choix par défaut (la plus courte longueur d’onde pour results.csv, aucun canal de solution), il est présélectionné et signalé comme suggestion. Les réponses sont conservées avec la tâche et chaque relance les réutilise tant que le dossier les accepte ; « Répondre plus tard » laisse la tâche en attente. Un puits sans canal IRM ou sans le canal principal ne peut qu’être écarté, car rien n’y serait mesurable : la page ne propose que cela, et la carte de l’exécution nomme chaque puits qu’une réponse a écarté. Une exécution sans questions, par exemple celle dont les options d’import nommaient les canaux, signale un tel puits comme non mesuré, plutôt que de le segmenter à partir d’autre chose. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
       mainChannelNote:
-        'Avec plusieurs canaux de fluorescence, results.csv contient la plus courte longueur d’onde.',
+        'Avec plusieurs canaux de fluorescence, vous choisissez celui de results.csv.',
       mainChannelNoteText:
-        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient celui de plus courte longueur d’onde (TIRF 488 avant TIRF 640), et la carte de l’exécution indique lequel. Un canal sans canal de solution de sa longueur d’onde a une colonne de solution vide plutôt que la valeur d’une autre longueur d’onde, et la carte le signale aussi.',
+        'Chaque canal de fluorescence est mesuré, chacun dans sa propre table. results.csv, la table que lisent les scripts existants, contient le canal que vous choisissez après l’import ; la plus courte longueur d’onde (TIRF 488 avant TIRF 640) est présélectionnée, et la carte de l’exécution indique lequel. Un canal mesuré ne reçoit un canal de solution d’une autre longueur d’onde que par votre réponse : si le dossier a des canaux de solution mais aucun de sa longueur d’onde, la page demande lequel lui revient, « aucun » étant suggéré. Sans aucun, sa colonne de solution reste vide, et la carte le signale.',
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
-        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits, quelle qu’en soit la raison. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
+        'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits, quelle qu’en soit la raison. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche. Une tâche qui attend des réponses sur ses canaux conserve ses fichiers les mêmes 30 jours, comptés depuis l’import ou la dernière réponse ; restée sans réponse, elle expire et le dossier doit être importé de nouveau.',
       flatFieldNote: 'L’éclairage inégal est corrigé par défaut.',
       flatFieldNoteText:
         'Un champ TIRF est plus sombre sur ses bords : l’exécution mesure donc l’éclairage à partir de son propre canal de solution et divise signal_minus_background et net_mean_intensity par celui-ci ; la colonne flat_field_profile nomme le profil, et toutes les autres colonnes restent brutes. Un canal sans canal de solution utilisable reste non corrigé, et la carte de l’exécution le signale. Désactivez Corriger l’éclairage inégal sur la page de téléversement pour obtenir de simples différences ; Relancer conserve ce choix.',
@@ -3417,6 +3419,12 @@ export default {
       'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré ou un puits n’a pas été mesuré, ou qu’un canal n’a pas de rôle.',
     rerunStarted: "Le traitement a été remis en file d'attente.",
     rerunFailed: 'Impossible de relancer le traitement.',
+    rerunNotMeasurable:
+      'Ce dossier ne peut pas être mesuré, donc rien n’a été lancé ; sa carte indique pourquoi.',
+    rerunUnavailable:
+      'Le service d’analyse n’a pas pu lire le dossier pour le moment ; rien n’a été lancé et le traitement reste inchangé. Réessayez plus tard.',
+    rerunInputGone:
+      'Les fichiers téléversés ne sont plus stockés, ce dossier ne peut donc pas être relancé. Téléversez-le à nouveau pour le mesurer.',
     rerunConfirm:
       'Relancer ce dossier ? Les fichiers déjà stockés sur le serveur seront utilisés.',
     rerunConfirmReplace:
@@ -3464,6 +3472,23 @@ export default {
       'Utilisation de {{kept}} fichiers sur {{total}} (seul .nd2 est traité)',
     tooManyFiles:
       '{{count}} fichiers sélectionnés, mais {{max}} au maximum peuvent être téléversés en une fois. Téléversez le dossier en plusieurs parties.',
+    answerChannels: 'Répondre',
+    awaitingChannels:
+      'Ce dossier a besoin de réponses sur ses canaux avant de pouvoir être mesuré. Rien ne s’exécute tant que vous n’avez pas répondu.',
+    stoppedForChannels:
+      'Cette exécution s’est arrêtée parce que le dossier a besoin de réponses sur ses canaux. Répondez pour la lancer ; les fichiers importés sont toujours conservés.',
+    channelsAsked:
+      'Import terminé — répondez aux questions sur les canaux du dossier pour lancer l’exécution.',
+    notMeasurable:
+      'Import terminé, mais ce dossier ne peut pas être mesuré ; sa carte indique pourquoi.',
+    channelsPending:
+      'Import terminé — le serveur n’a pas encore pu lire les canaux du dossier. Il continue d’essayer, puis lance le traitement lui-même ou vous pose les questions sur la carte de la tâche.',
+    awaitingChannelsPending:
+      'En attente que le serveur puisse lire les canaux du dossier. Le traitement démarre ensuite tout seul, ou les questions vous sont posées ici.',
+    channelsChanged:
+      'Les questions sur ce dossier ont changé depuis son dernier traitement (l’analyse a été mise à jour). Répondez aux nouvelles questions pour le relancer ; rien ne s’exécute tant que vous n’avez pas répondu.',
+    rerunChannelsAsked:
+      'Rien n’a été lancé : le dossier pose maintenant des questions sur ses canaux. Répondez-y pour le relancer.',
     notice: {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
@@ -3484,11 +3509,14 @@ export default {
         '{{channel}} : intensités corrigées de l’éclairage inégal à partir de {{solution}} (images : {{count}}, coins à {{corner}} % du centre, profil {{profile}}).',
       flatNotApplied:
         '{{channel}} : intensités non corrigées de l’éclairage inégal, {{reason}}.',
+      wellsSkipped:
+        'Puits écartés selon votre réponse ({{count}}) : {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
       answer: 'votre choix',
       memory: 'repris d’un dossier précédent',
+      onlyMeasurable: 'le seul canal mesuré que possèdent les puits mesurés',
     },
     wellReason: {
       recordedTwice:
@@ -3514,15 +3542,103 @@ export default {
       offsetMismatch: 'les images de solution ont été acquises avec un autre réglage de la caméra',
       other: 'les images de solution n’ont pas pu être utilisées',
     },
+    channels: {
+      title: 'Canaux de {{name}}',
+      titleUnnamed: 'Canaux du dossier importé',
+      intro:
+        'Répondez à ces questions sur les canaux du dossier. L’exécution démarre dès qu’il ne reste plus rien à demander ; d’ici là, rien n’est mesuré.',
+      nextRound:
+        'Vos réponses ont réglé les questions précédentes ; celles-ci en découlent.',
+      loading: 'Lecture du dossier…',
+      colChannel: 'Canal',
+      colRole: 'Rôle',
+      roleOpen: 'à préciser',
+      role: {
+        trace: 'tracé (les microtubules y sont détectés)',
+        measure: 'mesure (intensité sous les microtubules)',
+        solution: 'solution (signal dans la solution)',
+        skip: 'ignorer (non utilisé)',
+      },
+      by: {
+        rule: 'd’après son nom',
+        user: 'votre réponse',
+        memory: 'mémorisé',
+        default: 'par défaut',
+      },
+      reason: {
+        unknown: 'son nom ne dit pas ce qu’il est',
+        two_roles: 'son nom indique plus d’un rôle',
+        conflict_config: 'son nom et sa configuration optique se contredisent',
+        conflict_light: 'son nom et son trajet lumineux se contredisent',
+        conflict_wavelength:
+          'son nom et sa longueur d’onde d’excitation se contredisent',
+        two_trace: 'plus d’un canal ressemble au canal de tracé',
+        no_trace: 'aucun canal n’a été reconnu comme canal de tracé',
+        twice_in_file:
+          'il est enregistré deux fois dans un fichier, il ne peut donc qu’être ignoré',
+        other: 'son rôle n’est pas clair',
+      },
+      q1: 'Qu’est-ce que {{name}} ?',
+      q2:
+        'Quel canal va dans results.csv ? Chaque autre canal mesuré a sa propre table.',
+      q3: 'Quel canal de solution correspond à {{channel}} ?',
+      q3None: 'aucun (la colonne de solution reste vide)',
+      q5:
+        'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
+      q5Recording: 'enregistrement {{n}}',
+      q5Both: 'les deux',
+      q5Detail: '{{time}} · positions : {{positions}} · {{files}}',
+      timeUnknown: 'heure non enregistrée',
+      q6: 'Il manque {{channels}} au puits {{well}}.',
+      q6Measure: 'mesurer ce qu’il contient',
+      q6Skip: 'ne pas mesurer le puits',
+      q6TraceMissing:
+        'Sans canal sur lequel trouver les microtubules, le puits ne peut que rester non mesuré.',
+      q6MainMissing:
+        'Sans {{channel}}, le canal principal (celui de results.csv), le puits ne peut que rester non mesuré.',
+      allWells: 'Les {{count}} puits :',
+      suggested: {
+        lowestWavelength: 'suggestion : la plus courte longueur d’onde',
+        noSolution: 'suggestion : pas de canal de solution',
+        other: 'suggestion',
+      },
+      submit: 'Envoyer les réponses',
+      later: 'Répondre plus tard',
+      started: 'Réponses enregistrées — l’exécution a démarré.',
+      invalid: 'Ces réponses ne correspondent pas à ce dossier :',
+      failed: 'Les réponses n’ont pas pu être enregistrées. Réessayez.',
+      unavailable:
+        'Le dossier ne peut pas être lu pour le moment. Réessayez plus tard ; la tâche continue d’attendre.',
+      inputGone:
+        'Les fichiers importés ne sont plus conservés, il n’est donc plus possible de répondre aux questions.',
+      changed:
+        'Cette tâche a changé entre-temps. Fermez cette fenêtre et rouvrez-la.',
+      questionsChanged:
+        'Les questions sur ce dossier ont changé depuis qu’elles ont été posées (l’analyse a été mise à jour). Répondez aux nouvelles :',
+      nothingToAsk:
+        'Le traitement s’est arrêté pour des questions sur les canaux, mais le dossier, relu, n’en pose aucune. Relancez-le : le traitement relit le dossier.',
+      answersIgnored:
+        'Le service d’analyse a pris le traitement sans vos réponses (il est antérieur aux questions sur les canaux), la tâche est donc marquée en échec. Relancez-la une fois le service mis à jour.',
+      startedNoQuestions:
+        'Le serveur a lu les canaux du dossier : il n’y a rien à répondre, et le traitement a démarré.',
+    },
     error: {
       emptyOutput:
         'Le traitement s’est terminé sans aucune mesure dans results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
+      channelsExpired:
+        'Personne n’a répondu aux questions sur les canaux de ce dossier avant l’expiration de ses fichiers importés, qui ont été supprimés. Importez de nouveau le dossier pour le mesurer.',
+      channelsUnread:
+        'Le serveur n’a pas pu lire les canaux de ce dossier pendant 6 heures, rien n’a donc été lancé. Utilisez « Relancer » pour réessayer ; les fichiers importés sont toujours conservés.',
+      answersIgnored:
+        'Le service d’analyse a pris ce traitement sans vos réponses sur les canaux (il est antérieur aux questions), son résultat n’est donc pas utilisé. Relancez-le une fois le service mis à jour.',
     },
     status: {
       queued: 'En file d’attente',
       running: 'Traitement',
       completed: 'Terminé',
       failed: 'Échec',
+      awaiting_channels: 'En attente de réponses',
+      readingChannels: 'Lecture des canaux',
     },
   },
   kymographEditor: {

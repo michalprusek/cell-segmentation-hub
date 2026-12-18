@@ -145,7 +145,10 @@ server takes minutes.
 ### `EssayJob` → `essay_jobs`
 
 One row per [Automated Essays](../guides/automated-essays.md) run.
-`status` is `queued` | `running` | `completed` | `failed`; `device` records
+`status` is `awaiting_channels` | `queued` | `running` | `completed` | `failed`
+(`awaiting_channels`: the folder raised channel questions at upload, or
+the worker has not read them yet, and nothing runs until they are answered or
+read); `device` records
 `cuda`, `cpu`, `cpu-degraded` or `cpu-busy`. `inputKey` and `outputKey` are
 storage keys; `resultZipKey` is set once the archive exists.
 
@@ -157,14 +160,31 @@ position). A run
 refused because a channel has no role is stored `failed` with `error` **null**:
 nothing broke and nothing was measured, and its notices name the channels.
 
-`flatField` (`BOOLEAN`, nullable) is the run's flat-field switch, replayed by
-Run again. Its migration (`20261218_essay_job_flat_field`) set every existing
-row to `false`, because those runs were measured uncorrected; a new upload
-stores `true` unless the switch was turned off. `NULL` can only come from a
-row written between that migration and the backend that writes the column,
-and re-runs with the worker's default (on).
+Two nullable `JSONB` columns (migration `20261217_essay_job_channel_answers`,
+no backfill) hold the channel questions:
 
-Input retention has **no column**. Every finished run's `input/` is kept for
+| column             | meaning                                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `channelAnswers`   | Every answer the user gave, `[{q, target, value}]`, accumulated over the rounds. Sent to the worker with every run of the job, **Run again** included, once the worker's `/inspect` still takes them; answers it refuses are cleared (`DbNull`) and the folder asked afresh. Null for a job never asked. A value that cannot be parsed refuses the rerun rather than running without it. |
+| `channelQuestions` | The open round while the job is `awaiting_channels` (the worker's `/inspect` result, `version` 1, plus `questionsChanged: true`, written by the backend, on a round asked again because the answers of an earlier run no longer fit); cleared (`DbNull`) whenever the job is queued or fails as expired. Null on an `awaiting_channels` job means the worker has not read its channels yet (at the upload; a **Run again** the worker cannot read now changes nothing): the backend reads them again in the background (`retryUnreadChannels`) and fails the job with `automatedEssays.error.channelsUnread` after 6 h. |
+
+A third nullable `JSONB` column, `runOptions` (migration
+`20261218_essay_job_run_options`), holds the evaluate.py options the upload
+sent, whitelisted by `pickJobOptions` (`backend/src/services/essaysOptions.ts`),
+and is sent with every run of the job, **Run again** included. The flat-field
+switch is stored resolved: a new upload writes `flatField: true` unless the
+switch was turned off. Migration `20261219_essay_job_flat_field_off` (data
+only) added `flatField: false` to every earlier row, null ones included,
+because those runs were measured uncorrected and a re-run has to reproduce
+them. A row without the key can only come from the old backend in the deploy
+window between that migration and the new backend's start; it re-runs with
+the worker's default (on).
+
+A job still `awaiting_channels` when its input's retention passes (counted
+from `updatedAt`: its upload or its last answers) has its input removed and is
+set `failed` with `error` `automatedEssays.error.channelsExpired`.
+
+Input retention has **no column**. Every finished or waiting run's `input/` is kept for
 `ESSAYS_INPUT_RETENTION_DAYS` (default 30) counted from `completedAt`, or from
 `updatedAt` for a failed run that has none, and never while the worker's
 marker file `KEEP_INPUT.json` sits in the job folder (a recorded channel was

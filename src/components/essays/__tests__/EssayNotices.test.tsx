@@ -182,6 +182,12 @@ describe('EssayNotices: the notices of a run that measures every channel', () =>
       { channel: 'TIRF 488', rule: 'lowestWavelength' },
       'results.csv holds TIRF 488 (lowest wavelength, chosen without asking). Every other measured channel has its own table.',
     ],
+    [
+      'wellsSkipped',
+      'info',
+      { n: 2, wells: 'alice066, darina001Ai' },
+      'Wells left out as you answered (2): alice066, darina001Ai.',
+    ],
   ] as const)('renders %s with its params', (code, level, params, text) => {
     render(<EssayNotices notices={[{ code, level, params }]} />);
     const li = screen.getByTestId('essay-job-notice');
@@ -194,6 +200,10 @@ describe('EssayNotices: the notices of a run that measures every channel', () =>
     ['lowestWavelength', /\(lowest wavelength, chosen without asking\)/],
     ['answer', /\(your choice\)/],
     ['memory', /\(remembered from an earlier folder\)/],
+    [
+      'onlyMeasurable',
+      /\(the only measured channel the measured wells have\)/,
+    ],
   ])('names the rule behind the main channel: %s', (rule, text) => {
     render(
       <EssayNotices
@@ -459,7 +469,11 @@ describe('EssayNotices: a count of one reads right in every language', () => {
   it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])('%s', async lang => {
     const texts = (await import(`@/translations/${lang}.ts`)).default
       .automatedEssays.notice as Record<string, string>;
-    for (const code of ['noMicrotubules', 'layoutRefused'] as const) {
+    for (const code of [
+      'noMicrotubules',
+      'layoutRefused',
+      'wellsSkipped',
+    ] as const) {
       overrides.set(`automatedEssays.notice.${code}`, texts[code]);
     }
     render(
@@ -475,14 +489,20 @@ describe('EssayNotices: a count of one reads right in every language', () => {
             level: 'warn',
             params: { n: 1, channels: 'New' },
           },
+          {
+            code: 'wellsSkipped',
+            level: 'info',
+            params: { n: 1, wells: 'E05' },
+          },
         ]}
       />
     );
-    const [wells, channels] = screen
+    const [wells, channels, skipped] = screen
       .getAllByTestId('essay-job-notice')
       .map(li => li.textContent ?? '');
     // The count stands apart from the noun, in brackets, and the list follows.
     expect(wells).toMatch(/[(（]1[)）]\s?[:：]\s?D05/);
     expect(channels).toMatch(/[(（]1[)）]\s?[:：]\s?New/);
+    expect(skipped).toMatch(/[(（]1[)）]\s?[:：]\s?E05/);
   });
 });

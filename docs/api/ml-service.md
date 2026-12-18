@@ -487,10 +487,38 @@ loopback, **with no authentication layer**.
 | ------ | ------------------ | ----------------------------------------------- |
 | GET    | `/health`          | `{ status, queued, gpu, gpuFreeMib }`           |
 | POST   | `/process`         | Accept a job; returns 202 with a queue position |
+| POST   | `/inspect`         | A folder's channel questions, headers only      |
 | GET    | `/status/{job_id}` | Job status                                      |
 
 A single worker thread drains an in-process queue, so exactly one essays job
-runs at a time and the queue does not survive a restart. Progress is handed to
+runs at a time and the queue does not survive a restart.
+
+`/inspect` takes `{inputDir, options?, answers?}` and answers what the folder
+still needs answered after `answers`: its channels with their roles, the open
+questions (`Q1` role, without `trace` once an answer made another channel the
+trace, `Q2` main channel and `Q3` solution partner, each offering only
+channels some well without a layout problem records, `Q5` a well
+recorded more than once, `Q6` a well lacking a channel: `skip` only, with
+`traceMissing` or `mainMissing` in its params, for a well without the trace or
+the main channel, and asked only once `Q2` is answered when the well lacks a
+measured channel, or once `Q3` is when it lacks a solution channel `Q3`
+offers) with the run's own
+default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
+never on the job queue, loads no model and touches no GPU, and caches the
+parsed headers next to the job's input (`--headers-cache`,
+`layout_headers.json`) between rounds. The cache is per file: an entry is
+reused while the file's size and mtime match and the cache was written by the
+same module (`version` 2 and a sha256 of the `mt_pipeline/*.py` sources), so
+a worker update reads every header again. A header that could not be read
+(an `error` entry) is never kept: it is read again next round, so a passing
+I/O error cannot freeze a folder's questions.
+At most `ESSAYS_INSPECT_SLOTS` (2) inspections run at once; another waits
+`ESSAYS_INSPECT_SLOT_WAIT_S` (30 s) for a slot and then answers 503. 422 for
+an input that is not there, the storage root itself (the headers cache goes
+beside the input), or an answer to a question the folder does not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
+nginx 720 s on the channel routes). `/process` takes the same `answers`, optional so an older backend's
+requests still pass, and echoes how many it was handed (`answers`), which
+the backend checks. Progress is handed to
 the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).
@@ -521,7 +549,8 @@ as a `[warn]` and never stops the job, and none of these lines counts as
 progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
 replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
 `TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
-`noSolution`, `focusUncalibrated` and `unmeasured` before the first well,
+`noSolution`, `focusUncalibrated`, `unmeasured` and `wellsSkipped` before the
+first well,
 `wellsNotMeasured`, `saturated` and `noMicrotubules` after the last,
 `layoutRefused` on exit 3.
 
