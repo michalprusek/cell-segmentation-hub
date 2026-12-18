@@ -61,10 +61,9 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
 
 import nd2
-import numpy as np
 
 from _mt_package import ensure_flat_field_on_path
 
@@ -206,7 +205,8 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                 wanted.setdefault(spath, []).append(("solution", c.key, sindex))
         try:
             files = _paths_by_name(source)
-            planes: "dict[tuple[str, str], np.ndarray]" = {}
+            # (kind, measured key) -> that channel's frames, an array (P, T, Y, X)
+            planes: "dict[tuple[str, str], Any]" = {}
             ceilings: "dict[tuple[str, str], Optional[float]]" = {}
             for path, items in wanted.items():
                 with nd2.ND2File(str(files[path])) as f:
