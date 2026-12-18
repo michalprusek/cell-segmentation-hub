@@ -1837,6 +1837,96 @@ describe('KymographEditor: the layout of the video editor', () => {
     expect(screen.getByTestId('merge-from')).toBeInTheDocument();
   });
 
+  // As the video editor's Slice since 2026-12-18. J1 runs (column 1, row 0),
+  // (5, 2), (9, 3); the viewer's mock maps x, y to column, row.
+  const status = () => screen.getByTestId('kymograph-status').textContent;
+  it('Split: a click selects a trajectory, two clicks cut it, and the tool goes back to Select', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    expect(armed()).toEqual(['Split']);
+
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    expect(status()).toContain('Selected:#1');
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+
+    // A level line at row 1.5, from column 0 to 8, crosses J1 at column 4.
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 0,
+      clientY: 1.5,
+    });
+    expect(screen.getByTestId('cut-from')).toBeInTheDocument();
+    // Tab keeps the line's first point, as it keeps a merge's.
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Split']);
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 8,
+      clientY: 1.5,
+    });
+
+    // J1 ends on row 1 now; the piece from row 2 on is a new trajectory.
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^metrics-row-/)).toHaveLength(3)
+    );
+    expect(armed()).toEqual(['Select']);
+    expect(status()).not.toContain('Selected:');
+    expect(screen.queryByTestId('cut-line')).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+  });
+
+  it('Split: Esc steps back from the first point of the line to the selection, then to none', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 0,
+      clientY: 1.5,
+    });
+    expect(screen.getByTestId('cut-from')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+    expect(status()).toContain('Selected:#1');
+
+    await user.keyboard('{Escape}');
+    expect(status()).not.toContain('Selected:');
+    expect(armed()).toEqual(['Split']);
+  });
+
+  it('Split: a line that misses the trajectory is refused and forgotten', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 20,
+      clientY: 0,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 30,
+      clientY: 3,
+    });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        enT('kymographEditor.refusal.no_crossing')
+      )
+    );
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+    expect(screen.getAllByTestId(/^metrics-row-/)).toHaveLength(2);
+    expect(armed()).toEqual(['Split']);
+  });
+
   it('T hides the trajectories, not the list or the measurements; Delete waits; a tool shows them again', async () => {
     vi.mocked(localStorage.setItem).mockClear();
     renderPage();

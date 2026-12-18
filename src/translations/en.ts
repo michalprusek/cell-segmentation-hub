@@ -2320,7 +2320,7 @@ export default {
       editing: 'Editing trajectories',
       editingList: {
         tools:
-          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools while the focus is on the page, the kymograph or the rail (elsewhere Tab moves the focus as usual), and do nothing in the middle of drawing or merging; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
+          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory as Slice does in the video editor (click the trajectory, then two points of a line across it; Esc steps back), J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools while the focus is on the page, the kymograph or the rail (elsewhere Tab moves the focus as usual), and do nothing in the middle of drawing, merging or cutting; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
         vertices:
           'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
         firstEdit:
@@ -2353,7 +2353,7 @@ export default {
         redo: 'Redo',
         save: 'Save',
         finish: 'Finish drawing',
-        cancel: 'Cancel drawing or merging',
+        cancel: 'Cancel drawing, merging or cutting',
         deleteTool: 'Delete tool',
         cycleTools: 'Next / previous tool',
         zoom: 'Zoom in / out, fit',
@@ -3756,7 +3756,7 @@ export default {
       },
       select: 'Select trajectories and vertices',
       draw: 'Draw a trajectory: click to add points, double-click or Enter to finish. Start on an end of the selected trajectory to extend it',
-      split: 'Split a trajectory where you click',
+      split: 'Split: click a trajectory, then two points of a line across it',
       merge: 'Merge: click a point on one trajectory, then on another',
       deleteTrajectory: 'Delete the selected trajectory',
       deleteVertex: 'Delete a vertex',
@@ -3767,7 +3767,7 @@ export default {
       prevTrack: 'Previous microtubule',
       nextTrack: 'Next microtubule',
       finishDraft: 'Finish the trajectory or extension being drawn',
-      cancel: 'Cancel drawing or merging',
+      cancel: 'Cancel drawing, merging or cutting',
       rightClickVertex: 'Right-click a vertex',
       shiftClickSegment: 'Shift+click a segment',
       deleteTool: 'Delete tool: click a trajectory to delete it',
@@ -3877,6 +3877,8 @@ export default {
         'This kymograph already has the maximum number of trajectories ({{max}}).',
       same_time_index: 'Cannot connect two points on the same frame.',
       endpoint: 'Cannot split at the end of a trajectory.',
+      no_crossing:
+        'The line does not cross the selected trajectory. Click two points on either side of it.',
       not_found: 'That trajectory no longer exists.',
       piece_dropped: 'A piece shorter than 2 points was removed.',
     },

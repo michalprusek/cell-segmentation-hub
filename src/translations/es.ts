@@ -2329,7 +2329,7 @@ export default {
       editing: 'Edición de trayectorias',
       editingList: {
         tools:
-          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas cuando el foco está en la página, el kimógrafo o la barra (en otro lugar Tab mueve el foco como siempre) y no hacen nada con un trazo o una unión a medio hacer; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
+          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria como Cortar en el editor de vídeo (clic en la trayectoria y luego en dos puntos de una línea que la cruce; Esc retrocede un paso), J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas cuando el foco está en la página, el kimógrafo o la barra (en otro lugar Tab mueve el foco como siempre) y no hacen nada con un trazo, una unión o un corte a medio hacer; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
         vertices:
           'Arrastre un vértice de la trayectoria seleccionada para moverlo y haga clic derecho en él para eliminarlo; Mayús+clic en un segmento de la trayectoria seleccionada inserta uno.',
         firstEdit:
@@ -2362,7 +2362,7 @@ export default {
         redo: 'Rehacer',
         save: 'Guardar',
         finish: 'Terminar el dibujo',
-        cancel: 'Cancelar el dibujo o la unión',
+        cancel: 'Cancelar el dibujo, la unión o el corte',
         deleteTool: 'Herramienta Eliminar',
         cycleTools: 'Herramienta siguiente / anterior',
         zoom: 'Acercar / alejar, ajustar',
@@ -3752,7 +3752,8 @@ export default {
       },
       select: 'Seleccionar trayectorias y vértices',
       draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar. Empiece en un extremo de la trayectoria seleccionada para alargarla',
-      split: 'Dividir una trayectoria donde hace clic',
+      split:
+        'Dividir: clic en una trayectoria y luego en dos puntos de una línea que la cruce',
       merge: 'Unir: haga clic en un punto de una trayectoria y luego en otra',
       deleteTrajectory: 'Eliminar la trayectoria seleccionada',
       deleteVertex: 'Eliminar un vértice',
@@ -3764,7 +3765,7 @@ export default {
       nextTrack: 'Microtúbulo siguiente',
       finishDraft:
         'Terminar la trayectoria o la prolongación que se está dibujando',
-      cancel: 'Cancelar el dibujo o la unión',
+      cancel: 'Cancelar el dibujo, la unión o el corte',
       rightClickVertex: 'Clic derecho en un vértice',
       shiftClickSegment: 'Mayús+clic en un segmento',
       deleteTool:
@@ -3876,6 +3877,8 @@ export default {
         'Este kimógrafo ya tiene el número máximo de trayectorias ({{max}}).',
       same_time_index: 'No se pueden unir dos puntos del mismo fotograma.',
       endpoint: 'No se puede dividir una trayectoria en su extremo.',
+      no_crossing:
+        'La línea no cruza la trayectoria seleccionada. Haga clic en dos puntos a ambos lados de ella.',
       not_found: 'Esa trayectoria ya no existe.',
       piece_dropped: 'Se eliminó un fragmento de menos de 2 puntos.',
     },

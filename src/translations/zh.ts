@@ -2163,7 +2163,7 @@ export default {
       editing: '编辑轨迹',
       editingList: {
         tools:
-          '工具位于时空图左侧的工具栏中，与视频编辑器相同：V 选择，P 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 在单击处拆分轨迹，J 合并两条轨迹，D 删除您单击的轨迹。焦点位于页面、时空图或工具栏时，Tab 和 Shift+Tab 依次切换工具（在其他位置，Tab 照常移动焦点），绘制或合并进行到一半时则不起作用；再次单击当前工具会回到“选择”。（2026 年 12 月之前，D 为绘制，M 为合并。）',
+          '工具位于时空图左侧的工具栏中，与视频编辑器相同：V 选择，P 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 拆分轨迹，方式与视频编辑器的切割相同（先单击轨迹，再单击穿过它的线段的两个端点；按 Esc 后退一步），J 合并两条轨迹，D 删除您单击的轨迹。焦点位于页面、时空图或工具栏时，Tab 和 Shift+Tab 依次切换工具（在其他位置，Tab 照常移动焦点），绘制、合并或切割进行到一半时则不起作用；再次单击当前工具会回到“选择”。（2026 年 12 月之前，D 为绘制，M 为合并。）',
         vertices:
           '拖动选中轨迹的顶点可移动它，右键点击顶点可删除它；按住 Shift 点击选中轨迹的某一段可插入一个顶点。',
         firstEdit:
@@ -2196,7 +2196,7 @@ export default {
         redo: '重做',
         save: '保存',
         finish: '完成绘制',
-        cancel: '取消绘制或合并',
+        cancel: '取消绘制、合并或切割',
         deleteTool: '删除工具',
         cycleTools: '下一个 / 上一个工具',
         zoom: '放大 / 缩小、适应窗口',
@@ -3507,7 +3507,7 @@ export default {
       },
       select: '选择轨迹和顶点',
       draw: '绘制轨迹：单击添加点，双击或按 Enter 完成。从所选轨迹的端点开始即可延长该轨迹',
-      split: '在单击处拆分轨迹',
+      split: '拆分：先单击轨迹，再单击穿过它的线段的两个端点',
       merge: '合并：先单击一条轨迹上的点，再单击另一条',
       deleteTrajectory: '删除选中的轨迹',
       deleteVertex: '删除顶点',
@@ -3518,7 +3518,7 @@ export default {
       prevTrack: '上一根微管',
       nextTrack: '下一根微管',
       finishDraft: '完成正在绘制的轨迹或延长',
-      cancel: '取消绘制或合并',
+      cancel: '取消绘制、合并或切割',
       rightClickVertex: '右键单击顶点',
       shiftClickSegment: 'Shift+单击线段',
       deleteTool: '删除工具：单击轨迹即可删除',
@@ -3620,6 +3620,7 @@ export default {
       too_many_trajectories: '此时空图的轨迹数已达上限（{{max}}）。',
       same_time_index: '无法连接同一帧上的两个点。',
       endpoint: '无法在轨迹的端点处拆分。',
+      no_crossing: '该线段未穿过所选轨迹。请在轨迹两侧各单击一个点。',
       not_found: '该轨迹已不存在。',
       piece_dropped: '已移除一段少于 2 个点的片段。',
     },

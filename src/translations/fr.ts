@@ -2338,7 +2338,7 @@ export default {
       editing: 'Modifier les trajectoires',
       editingList: {
         tools:
-          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils quand le focus est sur la page, le kymographe ou la barre (ailleurs, Tab déplace le focus comme d’habitude), et ne font rien au milieu d’un tracé ou d’une fusion ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
+          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire comme Découper dans l’éditeur vidéo (cliquez sur la trajectoire, puis sur deux points d’une ligne qui la traverse ; Échap revient d’une étape), J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils quand le focus est sur la page, le kymographe ou la barre (ailleurs, Tab déplace le focus comme d’habitude), et ne font rien au milieu d’un tracé, d’une fusion ou d’une coupe ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
         vertices:
           'Faites glisser un sommet de la trajectoire sélectionnée pour le déplacer et cliquez droit dessus pour le supprimer ; Maj+clic sur un segment de la trajectoire sélectionnée en insère un.',
         firstEdit:
@@ -2371,7 +2371,7 @@ export default {
         redo: 'Rétablir',
         save: 'Enregistrer',
         finish: 'Terminer le dessin',
-        cancel: 'Annuler le dessin ou la fusion',
+        cancel: 'Annuler le dessin, la fusion ou la coupe',
         deleteTool: 'Outil Supprimer',
         cycleTools: 'Outil suivant / précédent',
         zoom: 'Zoom avant / arrière, ajuster',
@@ -3770,7 +3770,8 @@ export default {
       },
       select: 'Sélectionner des trajectoires et des sommets',
       draw: 'Dessiner une trajectoire : cliquez pour ajouter des points, double-cliquez ou appuyez sur Entrée pour terminer. Commencez sur une extrémité de la trajectoire sélectionnée pour la prolonger',
-      split: 'Couper une trajectoire à l’endroit du clic',
+      split:
+        'Couper : cliquez sur une trajectoire, puis sur deux points d’une ligne qui la traverse',
       merge:
         'Fusionner : cliquez sur un point d’une trajectoire, puis sur une autre',
       deleteTrajectory: 'Supprimer la trajectoire sélectionnée',
@@ -3783,7 +3784,7 @@ export default {
       nextTrack: 'Microtubule suivant',
       finishDraft:
         'Terminer la trajectoire ou le prolongement en cours de dessin',
-      cancel: 'Annuler le dessin ou la fusion',
+      cancel: 'Annuler le dessin, la fusion ou la coupe',
       rightClickVertex: 'Clic droit sur un sommet',
       shiftClickSegment: 'Maj+clic sur un segment',
       deleteTool:
@@ -3897,6 +3898,8 @@ export default {
         'Ce kymographe a déjà le nombre maximal de trajectoires ({{max}}).',
       same_time_index: 'Impossible de relier deux points de la même image.',
       endpoint: 'Impossible de couper une trajectoire à son extrémité.',
+      no_crossing:
+        'La ligne ne traverse pas la trajectoire sélectionnée. Cliquez sur deux points de part et d’autre de celle-ci.',
       not_found: 'Cette trajectoire n’existe plus.',
       piece_dropped: 'Un morceau de moins de 2 points a été supprimé.',
     },

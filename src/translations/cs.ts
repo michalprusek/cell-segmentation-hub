@@ -2293,7 +2293,7 @@ export default {
       editing: 'Úpravy trajektorií',
       editingList: {
         tools:
-          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii v místě kliknutí, J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení či spojování nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
+          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii stejně jako Rozřezat ve video editoru (klikněte na trajektorii a pak na dva body úsečky přes ni; Esc vrací o krok zpět), J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení, spojování či řezu nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
         vertices:
           'Vrchol vybrané trajektorie přesunete tažením a smažete kliknutím pravým tlačítkem; Shift+kliknutím na úsek vybrané trajektorie vrchol vložíte.',
         firstEdit:
@@ -2326,7 +2326,7 @@ export default {
         redo: 'Znovu',
         save: 'Uložit',
         finish: 'Dokončit kreslení',
-        cancel: 'Zrušit kreslení nebo spojování',
+        cancel: 'Zrušit kreslení, spojování nebo řez',
         deleteTool: 'Nástroj Smazat',
         cycleTools: 'Další / předchozí nástroj',
         zoom: 'Přiblížit / oddálit, přizpůsobit',
@@ -3701,7 +3701,8 @@ export default {
       },
       select: 'Vybrat trajektorie a vrcholy',
       draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte. Začnete-li na konci vybrané trajektorie, prodloužíte ji',
-      split: 'Rozdělit trajektorii v místě kliknutí',
+      split:
+        'Rozdělit: klikněte na trajektorii a pak na dva body úsečky přes ni',
       merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
       deleteTrajectory: 'Smazat vybranou trajektorii',
       deleteVertex: 'Smazat vrchol',
@@ -3821,6 +3822,8 @@ export default {
         'Tento kymograf už má nejvyšší povolený počet trajektorií ({{max}}).',
       same_time_index: 'Dva body na stejném snímku nelze spojit.',
       endpoint: 'Trajektorii nelze rozdělit na jejím konci.',
+      no_crossing:
+        'Úsečka vybranou trajektorii neprotíná. Klikněte na dva body na opačných stranách trajektorie.',
       not_found: 'Tato trajektorie už neexistuje.',
       piece_dropped: 'Část kratší než 2 body byla odstraněna.',
     },

@@ -2349,7 +2349,7 @@ export default {
       editing: 'Trajektorien bearbeiten',
       editingList: {
         tools:
-          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug, wenn der Fokus auf der Seite, dem Kymographen oder der Leiste liegt (sonst verschiebt Tab wie üblich den Fokus), und tun mitten im Zeichnen oder Verbinden nichts; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
+          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie wie Schneiden im Video-Editor (Trajektorie anklicken, dann zwei Punkte einer Linie quer darüber; Esc geht einen Schritt zurück), J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug, wenn der Fokus auf der Seite, dem Kymographen oder der Leiste liegt (sonst verschiebt Tab wie üblich den Fokus), und tun mitten im Zeichnen, Verbinden oder Schneiden nichts; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
         vertices:
           'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
         firstEdit:
@@ -2382,7 +2382,7 @@ export default {
         redo: 'Wiederholen',
         save: 'Speichern',
         finish: 'Zeichnen beenden',
-        cancel: 'Zeichnen oder Verbinden abbrechen',
+        cancel: 'Zeichnen, Verbinden oder Schneiden abbrechen',
         deleteTool: 'Löschwerkzeug',
         cycleTools: 'Nächstes / vorheriges Werkzeug',
         zoom: 'Vergrößern / verkleinern, einpassen',
@@ -3785,7 +3785,8 @@ export default {
       },
       select: 'Trajektorien und Stützpunkte auswählen',
       draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie. Beginnen Sie an einem Ende der ausgewählten Trajektorie, um sie zu verlängern',
-      split: 'Trajektorie an der angeklickten Stelle teilen',
+      split:
+        'Teilen: Trajektorie anklicken, dann zwei Punkte einer Linie quer darüber',
       merge:
         'Verbinden: einen Punkt auf einer Trajektorie anklicken, dann auf einer anderen',
       deleteTrajectory: 'Ausgewählte Trajektorie löschen',
@@ -3797,7 +3798,7 @@ export default {
       prevTrack: 'Vorheriger Mikrotubulus',
       nextTrack: 'Nächster Mikrotubulus',
       finishDraft: 'Gezeichnete Trajektorie oder Verlängerung abschließen',
-      cancel: 'Zeichnen oder Verbinden abbrechen',
+      cancel: 'Zeichnen, Verbinden oder Schneiden abbrechen',
       rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
       shiftClickSegment: 'Umschalt+Klick auf ein Segment',
       deleteTool:
@@ -3913,6 +3914,8 @@ export default {
       same_time_index:
         'Zwei Punkte auf demselben Frame lassen sich nicht verbinden.',
       endpoint: 'Eine Trajektorie lässt sich nicht an ihrem Ende teilen.',
+      no_crossing:
+        'Die Linie kreuzt die ausgewählte Trajektorie nicht. Klicken Sie zwei Punkte auf beiden Seiten von ihr.',
       not_found: 'Diese Trajektorie existiert nicht mehr.',
       piece_dropped: 'Ein Stück mit weniger als 2 Punkten wurde entfernt.',
     },

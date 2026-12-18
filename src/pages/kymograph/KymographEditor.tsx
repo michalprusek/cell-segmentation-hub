@@ -190,6 +190,7 @@ export default function KymographEditor() {
     startExtension,
     cancelDraft,
     setMergeFrom,
+    setCutFrom,
     replaceAll,
   } = editor;
 
@@ -1015,9 +1016,12 @@ export default function KymographEditor() {
   const editable = !redetecting;
   // Undo and redo change lines too: not while they are hidden.
   const historyAllowed = editable && trajectoriesVisible;
-  // A line being drawn, or a merge's first point: work a tool change drops.
+  // A line being drawn, a merge's first point or a cut line's: work a tool
+  // change drops.
   const toolBusy =
-    editor.state.draft.length > 0 || editor.state.mergeFrom !== null;
+    editor.state.draft.length > 0 ||
+    editor.state.mergeFrom !== null ||
+    editor.state.cutFrom !== null;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => chooseTool('select'),
     toolDraw: () => chooseTool('draw'),
@@ -1025,8 +1029,9 @@ export default function KymographEditor() {
     toolMerge: () => chooseTool('merge'),
     toolDelete: () => chooseTool('delete'),
     // An untracked polyline has only Select: Tab moves the focus there. While
-    // a line is being drawn or a merge has its first point, Tab is taken and
-    // does nothing: changing the tool would drop that work, with no undo.
+    // a line is being drawn, or a merge or a cut line has its first point, Tab
+    // is taken and does nothing: changing the tool would drop that work, with
+    // no undo.
     cycleTool: isTransient
       ? undefined
       : toolBusy
@@ -1061,9 +1066,15 @@ export default function KymographEditor() {
     // draft to finish; otherwise Save, a track row or Accept gets it.
     finishDraft:
       editable && editor.state.draft.length > 0 ? finishDraft : undefined,
+    // With the Split tool Esc steps back as in the video editor's Slice: from
+    // the cut line's first point to the selected trajectory, then to none.
     cancel: () => {
       cancelDraft();
       setMergeFrom(null);
+      if (editor.state.tool === 'split') {
+        if (editor.state.cutFrom !== null) setCutFrom(null);
+        else select(null);
+      }
     },
     zoomIn: () => viewerControls.current?.zoomIn(),
     zoomOut: () => viewerControls.current?.zoomOut(),
@@ -1320,6 +1331,7 @@ export default function KymographEditor() {
               hoveredId={hoveredId}
               draft={editor.state.draft}
               mergeFrom={editor.state.mergeFrom}
+              cutFrom={editor.state.cutFrom}
               changedFrames={currentSet?.changedFrames ?? null}
               onSelect={select}
               onHover={setHoveredId}
@@ -1328,6 +1340,7 @@ export default function KymographEditor() {
               onFinishDraft={finishDraft}
               onStartExtension={startExtension}
               onMergeFrom={setMergeFrom}
+              onCutFrom={setCutFrom}
               onRowFocus={row => setRowFocus({ token, row })}
             />
           ) : null
