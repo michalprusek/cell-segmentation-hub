@@ -378,8 +378,8 @@ export async function requestKymographPreviews(
 /** Puts freshly rendered previews into the cached track list of their video.
  *  Tracks the message does not name keep their reference, so their cards do not
  *  re-render. The list is read again only if it is being read right now: that
- *  answer may be older than the previews, and the server sends no second
- *  message. */
+ *  answer may be older than the previews, and the server does not send these
+ *  previews again. */
 export function applyKymographPreviewUpdate(
   queryClient: QueryClient,
   data: KymographPreviewsUpdatedData

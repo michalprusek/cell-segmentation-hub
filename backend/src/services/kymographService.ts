@@ -66,7 +66,10 @@ import {
   getTrackFramePlan,
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
-import { runOnKymographMl } from './kymographs/kymographMlGate';
+import {
+  runOnKymographMl,
+  type KymographMlPriority,
+} from './kymographs/kymographMlGate';
 import {
   frameClock,
   frameClockKey,
@@ -1725,10 +1728,12 @@ function answerVersion(payload: MlKymographPayload): string | null {
  *  (`kymographs/kymographMlGate.ts`). `signal` drops the call while it is
  *  still waiting, and only then: an aborted waiter rejects with
  *  `KymographRequestAbortedError` without reaching the ML. Interactive
- *  waiters go before background ones. */
+ *  waiters go before preview ones (thumbnails), those before background
+ *  ones, which the gate also holds while a section's shown thumbnails are
+ *  pending. */
 export interface KymographCallOptions {
   signal?: AbortSignal;
-  priority?: 'interactive' | 'background';
+  priority?: KymographMlPriority;
 }
 
 export async function buildKymograph(
@@ -1957,7 +1962,7 @@ const ML_BATCH_MAX_ITEMS = 64;
  *  It has to be honoured HERE and not by the exporter, because only this layer
  *  knows an item's column count: it is the seed polyline's arc length, and
  *  `buildMlBody` is what resolves the polyline. */
-const ML_BATCH_MAX_OUTPUT_PIXELS = 3_840_000;
+export const ML_BATCH_MAX_OUTPUT_PIXELS = 3_840_000;
 
 /** Kymograph pixels one body renders: frames x columns.
  *
