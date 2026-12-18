@@ -6,7 +6,7 @@ import {
   FolderOpen,
   Home,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/contexts/useLanguage';
@@ -79,23 +79,18 @@ export function KymographEditorHeader({
     String(t(key, options));
   const { index, total } = position;
   const listed = index >= 0 && index < total;
-  // What is typed into the counter, until Enter or leaving the field opens it.
-  // Not on every keystroke, as the video editor's frame field does: here each
-  // move can stop at the unsaved-changes prompt, and typing 12 would first ask
-  // to open microtubule 1. Escape puts the shown number back.
+  // What is typed into the counter, until Enter opens it. Not on every
+  // keystroke, as the video editor's frame field does: here each move can stop
+  // at the unsaved-changes prompt, and typing 12 would first ask to open
+  // microtubule 1. Leaving the field or Escape puts the shown number back:
+  // focus also leaves when another move starts (Back, a click on Previous, the
+  // prompt taking focus), and that must not become a move to the typed number.
   const [draft, setDraft] = useState<string | null>(null);
-  const cancelled = useRef(false);
   const commit = () => {
     const typed = draft;
     setDraft(null);
-    if (cancelled.current) {
-      cancelled.current = false;
-      return;
-    }
-    if (typed === null || typed.trim() === '' || !onGoToTrack) return;
-    const n = Math.trunc(Number(typed));
-    if (!Number.isFinite(n)) return;
-    const target = Math.max(1, Math.min(total, n)) - 1;
+    if (!typed || !onGoToTrack) return;
+    const target = Math.max(1, Math.min(total, Number(typed))) - 1;
     if (target !== index) onGoToTrack(target);
   };
 
@@ -207,23 +202,29 @@ export function KymographEditorHeader({
           >
             <div className="flex items-center gap-2 text-sm tabular-nums text-slate-600 dark:text-slate-300">
               {onGoToTrack ? (
+                // Text with a numeric keyboard, not type="number": that one
+                // takes "-", "e" and "1e400", and a stray character it cannot
+                // parse stays on screen after the value is put back.
                 <Input
-                  type="number"
-                  min={1}
-                  max={total}
-                  step={1}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
                   value={draft ?? (listed ? String(index + 1) : '')}
                   placeholder="–"
-                  onChange={e => setDraft(e.target.value)}
-                  onBlur={commit}
+                  onChange={e =>
+                    setDraft(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  onFocus={e => e.currentTarget.select()}
+                  onBlur={() => setDraft(null)}
                   onKeyDown={e => {
+                    // The field keeps focus, so the next number can be typed
+                    // and Tab moves on from here.
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      e.currentTarget.blur();
+                      commit();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
-                      cancelled.current = true;
-                      e.currentTarget.blur();
+                      setDraft(null);
                     }
                   }}
                   aria-label={label(`${H}.goToTrack`, { total })}
