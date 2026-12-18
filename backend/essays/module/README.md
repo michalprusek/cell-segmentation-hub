@@ -433,7 +433,10 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     partner of another wavelength is never taken: the column stays blank and
     the run says so (`noSolution`).
   * **The main channel** — the one in `results.csv` — is the measured channel
-    with the lowest wavelength, unless `--tirf-name` names one.
+    with the lowest wavelength, unless `--tirf-name` names one. Only a channel
+    some well without a layout problem records can be the main one (or a
+    solution partner); naming one only refused wells have stops the run
+    (exit 2, §11).
   * **A channel without a role stops the run** (exit 3, §6): no default is
     ever taken for a role. Answer it with `--irm-name` / `--tirf-name` /
     `--solution-name`.
@@ -710,6 +713,7 @@ core normally is free.
 | `no .nd2 files found` | Check `--data`; the folder is searched recursively for `*.nd2`. |
 | Exit 3 with `[question] {…"q":"Q1","target":"New"…}` | A channel's role is open: its name states none or two roles, its configuration or light path contradicts the name (`"reason":"conflict_config"` / `"conflict_light"` / `"conflict_wavelength"`), or the folder has two IRM channels or none (`"two_trace"` / `"no_trace"`), or one file records the channel twice under the same name (`"twice_in_file"`, which only leaving it out answers). Nothing was written. Answer with `--irm-name` / `--tirf-name` / `--solution-name`, each naming exactly one channel. |
 | `--tirf-name 'tirf' must name exactly one channel; it names TIRF 488, TIRF 640` | A name flag is an answer for one channel; make the substring specific. |
+| `Q2: 'TIRF_640' is not a measured channel the measured wells have` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the layout refuses record, so no well the run measures has it. Name another channel, or fix the refused well (`failures.csv` says why it was refused). |
 | `exactly one channel must trace microtubules (IRM), the answers give 0` / `nothing to measure` | Exit 2: the folder has nothing to segment or nothing to measure even after the answers; no question can fix that. |
 | `[notice] {"code":"unmeasured",…}` | A recorded channel the run does not read: one `--irm-name` left out, or a solution channel whose wavelength no measured channel has. Nothing failed, and it is listed under `unused` in `run_settings.json`. |
 | `well D04 was recorded 2 times (14:46, 15:02) and nobody chose which recording counts` | Two complete sets of files carry one well id. Neither is measured, so neither overwrites the other; run the recording that counts on its own. |

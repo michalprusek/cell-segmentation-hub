@@ -103,7 +103,8 @@ measured and a second one was lost.
   one recording, such as a channel in two files of one well) is in no well the
   run measures, and as the main channel it would leave every other well
   without it. When that leaves one measured channel, it is the main channel
-  without a question, and the card says so.
+  without a question, and the card says so. Upload options that name such a
+  channel as the one to measure stop the run, and the card says why.
 
 A well recorded **twice** (two complete sets of files under one well name) is
 a question too: which recording counts, or both, each then measured as a

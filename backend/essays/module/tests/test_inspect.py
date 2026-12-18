@@ -292,6 +292,29 @@ def test_a_solution_channel_only_a_refused_well_has_is_no_partner_on_offer():
     assert {c.key: c.solution for c in layout.apply_answers(lay, []).channels}["TIRF_640"] is None
 
 
+@pytest.mark.parametrize("flag,code,main", [("640", 2, None), ("TIRF 488", 0, "TIRF_488")])
+def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_path, monkeypatch, capsys,
+                                                                       flag, code, main):
+    """``--tirf-name`` is a Q2 answer nobody was asked. Naming TIRF 640, which only
+    the refused E05 has, stops the run before the model loads, as it would beside two
+    channels on offer; it is not quietly replaced by TIRF 488. Naming the channel on
+    offer runs, and the card says the main channel was answered."""
+    loads = fakes.patch_model(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, BROKEN_E05)
+    seen = _plan_seen(monkeypatch)
+    assert _run_main(tmp_path, monkeypatch, "--tirf-name", flag) == code
+    printed = capsys.readouterr()
+    if main is None:
+        assert loads == [] and seen == []
+        assert "Q2: 'TIRF_640' is not a measured channel the measured wells have" in printed.err
+        return
+    # The reader is handed the plan once per measured well, D04 and D05.
+    assert len(seen) == 2 and seen[0] is seen[1]
+    assert (seen[0].main, [(a.q, a.value, a.by) for a in seen[0].answers if a.q == "Q2"]) == (
+        main, [("Q2", main, "user")])
+    assert [n["params"]["rule"] for n in _notice_lines(printed.out) if n["code"] == "mainChannel"] == ["answer"]
+
+
 def test_once_an_answer_made_a_channel_the_trace_no_later_round_offers_trace():
     """New answered as the trace reopens IRM (two traces); IRM is not offered "trace"
     again, since two answered traces are a folder no answer can fix."""

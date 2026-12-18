@@ -862,6 +862,13 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                                           "previousOn": None}, tuple(offered), True))
     elif offered:
         main = offered[0]
+        if a is not None and len(measure) >= 2:
+            # Only a name flag answers a Q2 nobody asked (unasked_answers refuses any
+            # other): naming a channel no measured well has stops the run, as it does
+            # beside two channels on offer, rather than being overruled in silence.
+            if a.value != main:
+                invalid.append(f"Q2: {a.value!r} is not a measured channel the measured wells have")
+            applied.append(a)
 
     # A well needs only the channels the run reads; an open role may still be read.
     used = ({k for k, r in roles.items() if r in ("trace", "measure", None)}
