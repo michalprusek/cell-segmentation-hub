@@ -2494,7 +2494,7 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal bietet die Seite nur zum Auslassen an, da sich davon nichts messen ließe. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
       mainChannelNote:
         'Bei mehreren Fluoreszenzkanälen wählen Sie, welcher in results.csv kommt.',
       mainChannelNoteText:
@@ -3526,6 +3526,10 @@ export default {
       q6: 'Well {{well}} fehlt {{channels}}.',
       q6Measure: 'messen, was vorhanden ist',
       q6Skip: 'das Well nicht messen',
+      q6TraceMissing:
+        'Ohne einen Kanal, auf dem die Mikrotubuli gefunden werden, kann das Well nur ungemessen bleiben.',
+      q6MainMissing:
+        'Ohne {{channel}}, den Hauptkanal (den in results.csv), kann das Well nur ungemessen bleiben.',
       allWells: 'Alle {{count}} Wells:',
       suggested: {
         lowestWavelength: 'Vorschlag: niedrigste Wellenlänge',

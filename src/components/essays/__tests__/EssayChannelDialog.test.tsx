@@ -220,6 +220,76 @@ describe('EssayChannelDialog', () => {
     );
   });
 
+  it('says why a well can only be left unmeasured', async () => {
+    // The run cannot measure a well without the trace channel or without the
+    // main channel; such a well is offered nothing else, and the user is told
+    // why rather than left to wonder where "measure what it has" went.
+    const q6 = (
+      target: string,
+      params: Record<string, unknown>,
+      options: string[]
+    ): ChannelQuestion => ({
+      q: 'Q6',
+      target,
+      params,
+      options,
+      suggestion: null,
+      suggestedBy: null,
+    });
+    reads({
+      ...inspection(
+        [
+          q6(
+            'alice066',
+            {
+              missing: ['TIRF_561', 'TIRF_640'],
+              traceMissing: false,
+              mainMissing: true,
+            },
+            ['skip']
+          ),
+          q6(
+            'darina001Ai',
+            { missing: ['IRM'], traceMissing: true, mainMissing: false },
+            ['skip']
+          ),
+          q6(
+            'E05',
+            { missing: ['TIRF_561'], traceMissing: false, mainMissing: false },
+            ['measure', 'skip']
+          ),
+          // A round stored before the worker sent the flag.
+          q6('E06', { missing: ['TIRF_561'] }, ['measure', 'skip']),
+        ],
+        [
+          channel('IRM', 'trace'),
+          channel('TIRF_488', 'measure'),
+          channel('TIRF_561', 'measure'),
+          channel('TIRF_640', 'measure', 'ok', 'user'),
+        ]
+      ),
+      main: 'TIRF_640',
+    });
+    open();
+    const asked = await screen.findAllByTestId('essay-channel-question');
+    expect(
+      asked.map(
+        q =>
+          within(q).queryByTestId('essay-channel-only-skip')?.textContent ??
+          null
+      )
+    ).toEqual([
+      'Without TIRF 640, the main channel (the one in results.csv), the well can only be left unmeasured.',
+      'Without a channel to find the microtubules on, the well can only be left unmeasured.',
+      null,
+      null,
+    ]);
+    expect(asked[0]).toHaveTextContent('Well alice066 lacks TIRF 561, TIRF 640.');
+    expect(
+      asked.map(q => within(q).getAllByRole('radio').length)
+    ).toEqual([1, 1, 2, 2]);
+  });
+
   it('shows the next round in place when the answers raise more questions', async () => {
     reads(inspection([Q1_NEW]));
     mockAnswer.mockResolvedValueOnce({

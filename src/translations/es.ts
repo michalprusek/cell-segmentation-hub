@@ -2477,7 +2477,7 @@ export default {
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo sin canal IRM o sin el canal principal solo se ofrece para dejarlo fuera, porque no se podría medir nada de él. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
       mainChannelNote:
         'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
       mainChannelNoteText:
@@ -3502,6 +3502,10 @@ export default {
       q6: 'Al pocillo {{well}} le falta {{channels}}.',
       q6Measure: 'medir lo que tiene',
       q6Skip: 'no medir el pocillo',
+      q6TraceMissing:
+        'Sin un canal en el que encontrar los microtúbulos, el pocillo solo puede quedar sin medir.',
+      q6MainMissing:
+        'Sin {{channel}}, el canal principal (el de results.csv), el pocillo solo puede quedar sin medir.',
       allWells: 'Los {{count}} pocillos:',
       suggested: {
         lowestWavelength: 'sugerencia: la longitud de onda más baja',

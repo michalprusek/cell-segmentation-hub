@@ -365,6 +365,23 @@ function ChannelForm({
     }
   };
 
+  // Why a well is offered nothing but leaving it unmeasured: the run cannot
+  // measure a well without the channel the microtubules are found on, or
+  // without the main channel (mt_pipeline/layout.py, Q6). A round stored
+  // before the worker said so carries neither flag, and says nothing here.
+  const onlySkipText = (q: ChannelQuestion): string | null => {
+    if (q.q !== 'Q6') return null;
+    if (q.params.traceMissing === true) {
+      return String(t(`${K}.q6TraceMissing`));
+    }
+    if (q.params.mainMissing === true && inspection.main !== null) {
+      return String(
+        t(`${K}.q6MainMissing`, { channel: nameOf(inspection.main) })
+      );
+    }
+    return null;
+  };
+
   // What tells the recordings of a well apart: when each was acquired, how
   // many positions it holds and its files (names are data, shown as sent).
   const recordingDetail = (q: ChannelQuestion, option: string): string | null => {
@@ -474,6 +491,7 @@ function ChannelForm({
       <div className="space-y-4">
         {questions.map((q, qi) => {
           const id = questionId(q);
+          const onlySkip = onlySkipText(q);
           return (
             <fieldset
               key={id}
@@ -487,6 +505,14 @@ function ChannelForm({
               {q.q === 'Q1' && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   {reasonText(q.params.reason)}
+                </p>
+              )}
+              {onlySkip !== null && (
+                <p
+                  className="text-xs text-gray-500 dark:text-gray-400"
+                  data-testid="essay-channel-only-skip"
+                >
+                  {onlySkip}
                 </p>
               )}
               <RadioGroup

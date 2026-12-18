@@ -2443,7 +2443,7 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije; Odpovědět později nechá úlohu čekat. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije; Odpovědět později nechá úlohu čekat. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamku bez kanálu IRM nebo bez hlavního kanálu stránka nabídne jen vynechat, protože z ní nejde nic změřit. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
       mainChannelNote:
         'Je-li fluorescenčních kanálů víc, zvolíte, který bude v results.csv.',
       mainChannelNoteText:
@@ -3458,6 +3458,10 @@ export default {
       q6: 'Jamce {{well}} chybí {{channels}}.',
       q6Measure: 'změřit, co má',
       q6Skip: 'jamku neměřit',
+      q6TraceMissing:
+        'Jamka nemá kanál, na kterém se hledají mikrotubuly, takže ji lze jen vynechat.',
+      q6MainMissing:
+        'Jamka nemá {{channel}}, hlavní kanál (ten v results.csv), takže ji lze jen vynechat.',
       allWells: 'Všech {{count}} jamek:',
       suggested: {
         lowestWavelength: 'návrh: nejnižší vlnová délka',
