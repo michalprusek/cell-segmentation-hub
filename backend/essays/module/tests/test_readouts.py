@@ -1042,7 +1042,8 @@ def test_a_partner_answer_only_a_skipped_well_holds_is_refused_with_why(folder):
     assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay, chosen)["questions"]] == [
         ("Q6", "D04", ["measure", "skip"]), ("Q6", "E05", ["measure", "skip"])]
     assert layout.answers_problem(lay, [*chosen, _user("Q6", "D04", "measure"), _user("Q6", "E05", "skip")]) == (
-        "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 only in well E05, which these answers leave unmeasured")
+        "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 only in well E05, which these answers leave "
+        "unmeasured; measure it to keep '640_InSol'")
     assert layout.answers_problem(lay, [*chosen, _user("Q6", "D04", "measure"), _user("Q6", "E05", "measure")]) is None
 
 

@@ -1323,9 +1323,12 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             if k in chosen:
                 gone = sorted({t.well_id for t in recordings if t.well_id in skipped and k in t.held
                                and known[k] in t.held and reader_refusal(t.held, roles, main, known) is None})
+                # The page cannot go back to an answered Q3: the way out is
+                # measuring such a well.
                 invalid.append(f"Q3 {k}: {known[k]!r} is held beside {k} only in "
                                f"well{'s' if len(gone) > 1 else ''} {', '.join(gone)}, "
-                               "which these answers leave unmeasured")
+                               "which these answers leave unmeasured; measure "
+                               f"{'one of them' if len(gone) > 1 else 'it'} to keep {known[k]!r}")
             else:
                 partners[k] = None
 
