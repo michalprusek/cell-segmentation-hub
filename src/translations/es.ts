@@ -477,7 +477,7 @@ export default {
         'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
       pick: 'Elegir archivos de referencia',
       pickHint:
-        'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. El IRM nunca se corrige.',
+        'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. Un .tif de un solo canal indica su línea en el nombre del archivo (InSol 488.tif). El IRM nunca se corrige.',
       remove: 'Quitar {{name}}',
       needReference:
         'Elige un archivo de referencia o desactiva la corrección.',
@@ -498,7 +498,8 @@ export default {
         sizeMismatch: 'la referencia tiene otro tamaño de fotograma',
         unsupportedData: 'sus fotogramas no son valores brutos de la cámara',
         noPlanes: 'no hay fotograma para estimar el offset de la cámara',
-        weakReference: 'la referencia apenas supera el offset de la cámara',
+        weakReference:
+          'la referencia es demasiado tenue para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
         badFit: 'la referencia no da un perfil de iluminación utilizable',
         otherLine: 'la referencia es de otra línea láser',
         notSmooth: 'la referencia no es lisa (una burbuja, un borde o suciedad)',
@@ -2002,7 +2003,7 @@ export default {
         kymographs:
           'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
         flatField:
-          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos y las imágenes fijas nunca se corrigen.',
+          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos y las imágenes fijas nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
       },
     },
 
@@ -3489,7 +3490,7 @@ export default {
     flatReason: {
       noSolution: 'no hay canal de solución',
       weakSolution:
-        'las imágenes de solución apenas superan el offset de la cámara',
+        'las imágenes de solución son demasiado tenues para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
       badFit:
         'las imágenes de solución no dan un perfil de iluminación utilizable',
       notSmooth: 'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',

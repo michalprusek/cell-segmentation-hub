@@ -478,7 +478,7 @@ export default {
         'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       pick: 'Choisir les fichiers de référence',
       pickHint:
-        'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. L’IRM n’est jamais corrigé.',
+        'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. Un .tif à un seul canal indique sa raie dans le nom du fichier (InSol 488.tif). L’IRM n’est jamais corrigé.',
       remove: 'Retirer {{name}}',
       needReference:
         'Choisissez un fichier de référence ou désactivez la correction.',
@@ -500,7 +500,8 @@ export default {
         unsupportedData:
           'ses images ne sont pas des valeurs brutes de la caméra',
         noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
-        weakReference: 'la référence dépasse à peine l’offset de la caméra',
+        weakReference:
+          'la référence est trop faible pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
         badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
         otherLine: 'la référence est d’une autre raie laser',
         notSmooth: 'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
@@ -2010,7 +2011,7 @@ export default {
         kymographs:
           'Dès qu’une vidéo a des microtubules suivis, la page du projet propose une vue Kymographes et l’éditeur vidéo un bouton Kymographes qui ouvre l’éditeur de kymographes.',
         flatField:
-          'Correction de champ plat (flat field) au téléversement, facultative : cochez Corriger l’éclairage inégal dans la boîte de dialogue de téléversement et ajoutez une image d’une solution fluorescente pour chaque canal fluorescent. L’éclairage mesuré sur cette image divise les intensités après soustraction du fond dans l’export des microtubules et dans les kymographes, de sorte qu’un filament dans un coin paraît aussi brillant que le même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres). L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés et les images fixes ne le sont jamais.',
+          'Correction de champ plat (flat field) au téléversement, facultative : cochez Corriger l’éclairage inégal dans la boîte de dialogue de téléversement et ajoutez une image d’une solution fluorescente pour chaque canal fluorescent. L’éclairage mesuré sur cette image divise les intensités après soustraction du fond dans l’export des microtubules et dans les kymographes, de sorte qu’un filament dans un coin paraît aussi brillant que le même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres). L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés et les images fixes ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
       },
     },
 
@@ -3505,7 +3506,7 @@ export default {
     flatReason: {
       noSolution: 'il n’y a pas de canal de solution',
       weakSolution:
-        'les images de solution dépassent à peine l’offset de la caméra',
+        'les images de solution sont trop faibles pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
       badFit:
         'les images de solution ne donnent pas de profil d’éclairage utilisable',
       notSmooth: 'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',

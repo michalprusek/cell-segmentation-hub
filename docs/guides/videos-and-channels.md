@@ -308,40 +308,81 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 
 1. Turn the switch on. A file picker appears.
 2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
-   (at most 8 files, each under 1 GB). Several fields of one solution in one
-   file are better than one: they are combined by a per-pixel median, so dust
-   or a bubble in one field drops out.
+   (at most 8 files, each under 1 GB; a larger one is stopped while it
+   uploads). Several fields of one solution in one file are better than one:
+   they are combined by a per-pixel median, so dust or a bubble in one field
+   drops out. A `.tif` with one channel should carry its laser line in its
+   name (`InSol 488.tif`), see the rules below.
 3. Upload. While the switch is on and no reference is chosen, the upload
-   buttons wait.
+   buttons wait. With the switch off, files chosen earlier are not sent.
 
 Each fluorescent channel of the movie is matched to **one** reference channel,
 in this order:
 
 1. the laser line in the names: `TIRF_488` takes the reference channel whose
-   name has `488` as its own token (`Cy5_500ms` is not a laser line);
-2. the excitation wavelength in the files' metadata, within 5 nm;
-3. one reference channel in total and one channel to correct.
+   name has `488` as its own token (`Cy5_500ms` is not a laser line). A file
+   with a single channel that names no line takes the line from the file name
+   (`InSol 488.tif`);
+2. the emission wavelength in the files' metadata, within 5 nm;
+3. one reference channel in total and one channel to correct, **only when
+   neither of them names a laser line or a wavelength**.
 
 Two candidates at the rule that decides leave the channel uncorrected
-(`ambiguous`). **IRM is never corrected**, and neither are channels added after
-upload or still images.
+(`ambiguous`). A reference of another laser line or wavelength is never used,
+however few files there are (`otherLine`): a 561 solution does not describe
+the 488 illumination. When only one side names its line (the movie says 488,
+the reference file says nothing), the two cannot be checked against each other
+and the channel stays uncorrected; renaming the reference after its line fixes
+it. **IRM is never corrected**, and neither are channels added after upload or
+still images.
 
 ### What happens at upload
 
 The reference is fitted once, after drift correction: a degree-4 polynomial
-surface F with mean 1 over the frame. The camera offset is estimated from the
-movie's own frames of that channel, never from the reference, whose darkest
-pixels are offset plus signal. The profile is stored in `flat_field.json` next
-to the original; the reference file itself is not kept. A multi-position ND2
-gets one profile for all its positions (one camera, one illumination).
+surface F with mean 1 over the frame. The camera offset D is estimated from the
+movie's own frames of that channel (their darkest 0.1 %), never from the
+reference, whose darkest pixels are offset plus signal. The profile is stored in
+`flat_field.json` next to the original; the reference file itself is not kept.
+A multi-position ND2 gets one profile for all its positions (one camera, one
+illumination).
+
+The fit is refused rather than trusted when the reference cannot carry it:
+
+- **Too dim for the offset.** An error of δ counts in D changes F most where
+  the field is dimmest. A field of the reference is used only when that change
+  stays within 2 %:
+
+  ```
+  e = δ (1 − f_min) / (f_min (s − δ)) ≤ 2 %
+  ```
+
+  with `f_min` the dimmest point of F (F has mean 1), `s` the field's signal
+  above D, and δ = 5 counts or the movie's own background at the dimmest point,
+  whichever is larger (a background lifts the darkest pixels above D). For the
+  measured fall-off (dimmest point 0.64-0.65 of the mean) a field needs about
+  140-147 counts above D. Dimmer fields are left out first; the reference is
+  refused only when none is left. On five real sessions the median field was
+  92-230 counts above D and the brightest 503-3503.
+- **Recorded with another camera setting.** D must lie below the reference's
+  own darkest pixels.
+- **Not smooth.** A bubble, an edge of the chamber or debris that is in every
+  field bends the polynomial towards it and makes F wrong far away. The fit
+  must miss the reference by at most 1.5 %, as the RMS over 32 px blocks of
+  `(reference − fit) / fit`. Real solution images read 0.46-0.75 %.
+- **Saturated.** A field with pixels at the camera's ceiling is left out (its
+  brightest part is cut off flat); a reference with nothing else is refused.
 
 The upload card then says what happened: one line naming the channels that will
 be corrected, and an amber line for each channel that will not, with the
-reason (no reference matches it, more than one does, the reference could not be
-read, has another frame size, holds no raw camera counts, is barely brighter
-than the camera offset, or gives no usable profile). A card with such a warning
-stays open until you close it. **A failed fit never fails the upload**: the
-movie is stored and that channel is simply exported uncorrected.
+reason (no reference matches it, more than one does, the only one is of
+another laser line, the reference could not be read, has another frame size,
+holds no raw camera counts, is too dim for its offset, is not smooth, is
+saturated, was recorded with another camera setting, or gives no usable
+profile). An ND2 reference recorded **more than 12 hours** before or after the
+movie is used, with an amber note: the lamp, the alignment or the objective may
+have changed in between. A card with such a warning stays open until you close
+it. **A failed fit never fails the upload**: the movie is stored and that
+channel is simply exported uncorrected.
 
 ### What is corrected, and what is not
 

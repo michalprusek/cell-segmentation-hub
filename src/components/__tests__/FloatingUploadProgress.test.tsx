@@ -477,7 +477,7 @@ describe('FloatingUploadProgress', () => {
       );
       expect(lines[1]).toHaveTextContent(
         'movie.nd2: TIRF_561 will not be corrected for uneven illumination, ' +
-          'the reference is barely brighter than the camera offset.'
+          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it.'
       );
       expect(
         screen.queryByText(/images\.flatField\./)

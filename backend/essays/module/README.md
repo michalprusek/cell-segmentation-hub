@@ -659,9 +659,16 @@ medians, degree-4 polynomial, mean 1 over the frame) and reports
 `(pixel − background) / F(pixel)`. Everything else stays raw. F cannot come
 from the TIRF frames: raw TIRF is ~90 % camera offset (median ~114 over an
 offset of ~109), so it looks flat. The offset D is the median of the 0.1 %
-percentile of the measured channel's own frames, never the solution's. A channel
-without a solution partner, or whose solution is too dim or fits no
-illumination, is left uncorrected and the run says so (`flatNotApplied`).
+percentile of the measured channel's own frames, never the solution's. A
+solution field is used only when an offset error of δ moves F by at most 2 %
+at its dimmest point, `δ(1 − f_min) / (f_min (s − δ)) ≤ 0.02` (δ = 5 counts,
+or the movie's own background at the dimmest point if larger); dimmer and
+saturated fields are left out first. A channel without a solution partner, or
+whose solution has no field left, is not smooth (fit residual over 32 px
+blocks > 1.5 %: a bubble or an edge in every field), lies below the camera
+offset, or fits no illumination, is left uncorrected and the run says so
+(`flatNotApplied`, reason `weakSolution`, `notSmooth`, `saturated`,
+`offsetMismatch` or `badFit`).
 Building the profiles reads every measured and solution file once more before
 the first position (the IRM file is not read); a whole 7-position run with it
 took 12-16 s, of which that extra read is a fraction. The code is

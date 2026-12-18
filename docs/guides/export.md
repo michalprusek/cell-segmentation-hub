@@ -252,6 +252,16 @@ corrected: the raw statistics and the backgrounds never are. It is the last
 column, after the growth columns, so a script that reads the sheet by column
 number keeps working.
 
+**The wide sheet is different.** In `metrics_wide.csv` (the
+`Microtubule Metrics (wide)` sheet of `metrics.xlsx`) the profile is one of
+each channel's own columns, `<channel>_flatFieldProfile`, the last of the
+channel's nine, because a reference covers some channels and not others. Every
+channel's block is therefore one column wider than in exports made before
+flat-field correction (2026-12-18), and every column after the first channel's
+block, the pair and growth columns included, sits further right. A script that
+reads the wide sheet by column number needs updating; one that reads it by
+header name does not.
+
 **Growth between frames (videos).** The four columns before
 `flatFieldProfile` compare a microtubule
 with the previous observation of the same `trackId` in the same video:
@@ -516,7 +526,10 @@ This matters for reproducibility:
   `signalMinusBackground` and `intensity_minus_background` by the illumination
   profile at each pixel's camera position, on both paths. The stored frames
   carry the registration and drift shifts, so the profile is read at the
-  unshifted position; the profile is the same either way.
+  unshifted position; the profile is the same either way. A profile fitted
+  for another frame size than the video's is not applied: those rows stay
+  uncorrected (blank profile column) and the server log says why, rather than
+  the export failing.
 
 Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
 2026-09-01; before that it read the nearest pixel), and reads 0 outside the

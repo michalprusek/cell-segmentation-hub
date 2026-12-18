@@ -476,7 +476,7 @@ export default {
         'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
       pick: 'Choose reference files',
       pickHint:
-        'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. IRM is never corrected.',
+        'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. A single-channel .tif names its line in the file name (InSol 488.tif). IRM is never corrected.',
       remove: 'Remove {{name}}',
       needReference: 'Choose a reference file, or switch the correction off.',
       stillImages:
@@ -496,7 +496,7 @@ export default {
         unsupportedData: 'its frames are not raw camera counts',
         noPlanes: 'no frame to estimate the camera offset from',
         weakReference:
-          'the reference is barely brighter than the camera offset',
+          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it',
         badFit: 'the reference gives no usable illumination profile',
         otherLine: 'the reference is of another laser line',
         notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
@@ -1998,7 +1998,7 @@ export default {
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
         flatField:
-          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels and still images never are.',
+          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels and still images never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 
@@ -3499,7 +3499,7 @@ export default {
     flatReason: {
       noSolution: 'there is no solution channel',
       weakSolution:
-        'the solution fields are barely brighter than the camera offset',
+        'the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it',
       badFit: 'the solution fields give no usable illumination profile',
       notSmooth: 'the solution fields are not smooth (a bubble, an edge or debris)',
       saturated: 'the solution fields are saturated (overexposed)',

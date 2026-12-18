@@ -157,6 +157,13 @@ position). A run
 refused because a channel has no role is stored `failed` with `error` **null**:
 nothing broke and nothing was measured, and its notices name the channels.
 
+`flatField` (`BOOLEAN`, nullable) is the run's flat-field switch, replayed by
+Run again. Its migration (`20261218_essay_job_flat_field`) set every existing
+row to `false`, because those runs were measured uncorrected; a new upload
+stores `true` unless the switch was turned off. `NULL` can only come from a
+row written between that migration and the backend that writes the column,
+and re-runs with the worker's default (on).
+
 Input retention has **no column**. Every finished run's `input/` is kept for
 `ESSAYS_INPUT_RETENTION_DAYS` (default 30) counted from `completedAt`, or from
 `updatedAt` for a failed run that has none, and never while the worker's

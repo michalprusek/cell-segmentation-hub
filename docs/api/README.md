@@ -263,15 +263,18 @@ Mounted twice, so the same handlers are reachable as
 > add `flatField=true` and up to 8 files in the field `flatFieldReference`
 > (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
 > images of a fluorescent solution, matched to the video's fluorescent
-> channels by name or wavelength. A wrong type or size is refused `400` before
-> anything is extracted. The flag without files, or files without the flag,
-> correct nothing. The answer then carries `flatField: { channels: [...] }`,
-> one item per fluorescent channel: `{channel, applied: true, id, label,
-> referenceFile, referenceChannel, nFields, cornerOverCentre}` or
-> `{channel, applied: false, reason}` (`noReference`, `ambiguous`,
-> `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
-> `weakReference`, `badFit`, `other`). Building the profile never fails the
-> upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
+> channels by name or wavelength. A wrong type is refused `400` before anything
+> is extracted; a file past 1 GB is stopped `400` while it streams, and its
+> partial copy removed. The flag without files corrects nothing; files without
+> the flag are neither checked nor used. The answer then carries
+> `flatField: { channels: [...] }`, one item per fluorescent channel:
+> `{channel, applied: true, id, label, referenceFile, referenceChannel,
+> nFields, cornerOverCentre, warning?}` or `{channel, applied: false, reason}`
+> (`noReference`, `ambiguous`, `otherLine`, `unreadable`, `sizeMismatch`,
+> `unsupportedData`, `noPlanes`, `weakReference`, `notSmooth`, `saturated`,
+> `offsetMismatch`, `badFit`, `other`). `warning` is
+> `{code: "timeApart", hours}` when an ND2 reference was recorded more than
+> 12 h from the video. Building the profile never fails the upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.
@@ -628,8 +631,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   (`essaysController.ts`) keeps the known keys of the right type and drops
   everything else. Of them only `flatField` (boolean; `false` = no flat-field
   correction, the worker's `--no-flat-field`) is stored, on the job row, and a
-  re-run sends it again (`rerunOptions`). A job stored before the column
-  (`NULL`) re-runs with the worker's default, correction on.
+  re-run sends it again (`rerunOptions`). Jobs from before the switch were
+  set to `false` by its migration, so they re-run uncorrected, as they first
+  ran; only a new upload defaults to on.
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text. A run refused for a channel without a role is

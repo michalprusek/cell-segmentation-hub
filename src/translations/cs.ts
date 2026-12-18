@@ -476,7 +476,7 @@ export default {
         'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
       pick: 'Vybrat referenční soubory',
       pickHint:
-        'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. IRM se nikdy neopravuje.',
+        'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
       remove: 'Odebrat {{name}}',
       needReference: 'Vyberte referenční soubor, nebo opravu vypněte.',
       stillImages:
@@ -496,7 +496,8 @@ export default {
         sizeMismatch: 'reference má jinou velikost snímku',
         unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',
         noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
-        weakReference: 'reference je jen o málo jasnější než offset kamery',
+        weakReference:
+          'reference je na spolehlivý profil příliš tmavá: malá chyba offsetu kamery by ho zkreslila',
         badFit: 'z reference nevyšel použitelný profil osvětlení',
         otherLine: 'referenční soubor je z jiné laserové linky',
         notSmooth: 'reference není hladká (bublina, okraj nebo nečistota)',
@@ -1971,7 +1972,7 @@ export default {
         kymographs:
           'Jakmile má video sledované mikrotubuly, stránka projektu nabídne zobrazení Kymografy a video editor tlačítko Kymografy, které otevře editor kymografu.',
         flatField:
-          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály a statické snímky se neopravují nikdy.',
+          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály a statické snímky se neopravují nikdy. Reference jiné laserové linky, reference příliš tmavá na spolehlivý profil, reference s bublinou nebo okrajem komůrky a přesvícená reference se nepoužijí a karta nahrávání řekne proč.',
       },
     },
 
@@ -3444,7 +3445,8 @@ export default {
     },
     flatReason: {
       noSolution: 'chybí kanál roztoku',
-      weakSolution: 'snímky roztoku jsou jen o málo jasnější než offset kamery',
+      weakSolution:
+        'snímky roztoku jsou na spolehlivý profil příliš tmavé: malá chyba offsetu kamery by ho zkreslila',
       badFit: 'ze snímků roztoku nevyšel použitelný profil osvětlení',
       notSmooth: 'snímky roztoku nejsou hladké (bublina, okraj nebo nečistota)',
       saturated: 'snímky roztoku jsou saturované (přeexponované)',

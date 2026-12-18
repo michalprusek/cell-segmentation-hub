@@ -265,7 +265,7 @@ describe('EssayNotices: a channel left without flat-field correction', () => {
   it.each([
     [
       'weakSolution',
-      'TIRF 640: intensities not corrected for uneven illumination, the solution fields are barely brighter than the camera offset.',
+      'TIRF 640: intensities not corrected for uneven illumination, the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it.',
     ],
     [
       'badFit',

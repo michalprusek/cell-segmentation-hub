@@ -482,7 +482,7 @@ export default {
         'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
       pick: 'Referenzdateien auswählen',
       pickHint:
-        'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. IRM wird nie korrigiert.',
+        'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. Eine einkanalige .tif nennt ihre Linie im Dateinamen (InSol 488.tif). IRM wird nie korrigiert.',
       remove: '{{name}} entfernen',
       needReference:
         'Wählen Sie eine Referenzdatei oder schalten Sie die Korrektur aus.',
@@ -505,7 +505,8 @@ export default {
         unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',
         noPlanes:
           'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
-        weakReference: 'die Referenz ist kaum heller als der Kamera-Offset',
+        weakReference:
+          'die Referenz ist für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
         badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
         otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
         notSmooth: 'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
@@ -2020,7 +2021,7 @@ export default {
         kymographs:
           'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
         flatField:
-          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle und Einzelbilder werden nie korrigiert.',
+          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle und Einzelbilder werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
       },
     },
 
@@ -3516,7 +3517,7 @@ export default {
     flatReason: {
       noSolution: 'es gibt keinen Lösungskanal',
       weakSolution:
-        'die Lösungsaufnahmen sind kaum heller als der Kamera-Offset',
+        'die Lösungsaufnahmen sind für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
       badFit:
         'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
       notSmooth: 'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
