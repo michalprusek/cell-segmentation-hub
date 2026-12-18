@@ -903,6 +903,32 @@ def _partner_candidates(m: str, solutions: "Sequence[str]", roles: "Mapping[str,
                    for t in recordings)]
 
 
+def _unread_partners(recordings: "Sequence[Taken]", roles: "Mapping[str, str | None]", main: "str | None",
+                     partners: "Mapping[str, str]") -> "list[str]":
+    """The measured channels whose partner no recording the reader takes with
+    ``main`` and ``partners`` holds beside them: its column would stay empty in
+    every well. None while the reader takes no recording at all: then nothing
+    is narrowed, and an empty run is refused or named elsewhere."""
+    taken = [t for t in recordings if reader_refusal(t.held, roles, main, partners) is None]
+    if not taken:
+        return []
+    return sorted(m for m, p in partners.items() if not any(m in t.held and p in t.held for t in taken))
+
+
+def _why_unread(value: str, beside: "str | None", recordings: "Sequence[Taken]",
+                roles: "Mapping[str, str | None]", main: "str | None", partners: "Mapping[str, str]") -> str:
+    """Why no recording the reader takes holds ``value`` (beside ``beside``), in
+    words: the reason of one that holds it and is read without the answers'
+    partners, or that only wells the layout refuses hold it."""
+    holding = [t for t in recordings if value in t.held and (beside is None or beside in t.held)]
+    if not holding:
+        return "only wells whose files cannot be read or do not make one recording hold it"
+    alone = {beside: value} if beside is not None else {}
+    t = next((t for t in holding if reader_refusal(t.held, roles, None, alone) is None), holding[0])
+    return (f"with these answers the reader takes no recording holding it: in well {t.well_id}, "
+            f"{_refusal_text(t.held, roles, main, partners)}")
+
+
 def readable_channels(layout: "Layout", roles: "Mapping[str, str | None]", main: "str | None" = None,
                       partners: "Mapping[str, str | None] | None" = None) -> "frozenset[str]":
     """What a run can measure under ``roles``: every channel some recording holds
@@ -1074,6 +1100,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
 
     partners: "dict[str, str | None]" = {}
     asked_partners: "set[str]" = set()
+    chosen: "set[str]" = set()              # measured channels whose partner an answer named
     # Rule 4 pairs, and Q3 offers, only a solution channel a measured well holds
     # (review of #718, S1: one only unmeasured wells hold was named the partner
     # in run_settings.json and left the column empty, with no noSolution
@@ -1082,6 +1109,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     # of another place or size in every well would leave the run empty.
     held = [s for s in solutions if s.key in measurable]
     asks: "dict[str, tuple[str, ...]]" = {}
+    pools: "dict[str, tuple[str, ...]]" = {}
     for m in measure:
         pool = (held if readable is None else
                 [s for s in held if s.key in _partner_candidates(m.key, [h.key for h in held], roles, recordings)])
@@ -1103,9 +1131,26 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         if (partner is not None and partner not in usable) or (ask and same and not same & usable):
             partner, ask = None, False
         partners[m.key] = None if ask else partner
-        asks[m.key] = tuple(s.key for s in pool) if ask else ()
-    # What Q3 offers is weighed beside the partners the rule chose for the others.
+        pools[m.key] = tuple(s.key for s in pool)
+        asks[m.key] = pools[m.key] if ask else ()
+    # The rule pairs each measured channel on its own, but the reader takes a
+    # recording with every partner at once: a partner's file must show the
+    # trace's fields beside the others'. A partner the rule chose that no
+    # recording read with all of them holds beside its channel is none, and the
+    # run says noSolution (review of #718 round 3, finding 2: the column stayed
+    # empty under a partner run_settings.json named). When the rule's partners
+    # together leave no recording at all, while each alone leaves one, which
+    # one to give up is the person's choice: Q3 asks about each (finding 3).
     ruled = {k: p for k, p in partners.items() if p}
+    if readable is not None and ruled:
+        if _readable(recordings, roles, None, ruled) is None:
+            for k in ruled:
+                partners[k], asks[k] = None, pools[k]
+        else:
+            for k in _unread_partners(recordings, roles, None, ruled):
+                partners[k] = None
+        ruled = {k: p for k, p in partners.items() if p}
+    # What Q3 offers is weighed beside the partners the rule chose for the others.
     for m in measure:
         candidates = (list(asks[m.key]) if readable is None else _partner_candidates(
             m.key, list(asks[m.key]), roles, recordings, {k: p for k, p in ruled.items() if k != m.key}))
@@ -1118,22 +1163,49 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             if a.value != "none" and a.value not in candidates:
                 invalid.append(f"Q3 {m.key}: {a.value!r} is not a solution channel the measured wells have")
             partners[m.key] = None if a.value == "none" else a.value
+            if a.value != "none":
+                chosen.add(m.key)
             applied.append(a)
             continue
         asked_partners.update(candidates)
         rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
 
+    def unread(main_: "str | None") -> None:
+        # Each Q3 option is offered beside the rule's partners; answered together,
+        # or with the main channel, a partner may be left in no recording the
+        # reader takes beside its channel. One the rule chose is then none, as
+        # above; one a person chose is refused with the reason (review of #718
+        # round 3, finding 2), never kept naming a column nobody reads.
+        known_ = {k: p for k, p in partners.items() if p}
+        for k in _unread_partners(recordings, roles, main_, known_):
+            if k in chosen:
+                invalid.append(f"Q3 {k}: {known_[k]!r} is held beside {k} by no recording the reader takes; "
+                               + _why_unread(known_[k], k, recordings, roles, main_, known_))
+            else:
+                partners[k] = None
+
+    if readable is not None:
+        unread(None)
     main = None
     q2_open = False
     a = answers.get(("Q2", None))
     known = {k: p for k, p in partners.items() if p}
     measurable = _readable(recordings, roles, None, known) or measurable
     # The main channel is chosen among the measured channels a measured well has;
-    # one alone is the main channel without a question.
+    # one alone is the main channel without a question. An answer naming another
+    # says why it is not on offer (review of #718 round 3, finding 8: a partner
+    # answered in the same round left it in no recording the reader takes).
     offered = [m.key for m in measure if m.key in measurable] or [m.key for m in measure]
+
+    def not_offered(value: str) -> str:
+        text = f"Q2: {value!r} is not a measured channel the measured wells have"
+        if roles.get(value) != "measure":
+            return text
+        return f"{text}; {_why_unread(value, None, recordings, roles, None, known)}"
+
     if len(offered) >= 2 and a is not None:
         if a.value not in offered:
-            invalid.append(f"Q2: {a.value!r} is not a measured channel the measured wells have")
+            invalid.append(not_offered(a.value))
         main = a.value
         applied.append(a)
     elif len(offered) >= 2:
@@ -1143,12 +1215,17 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     elif offered:
         main = offered[0]
         if a is not None and len(measure) >= 2:
-            # Only a name flag answers a Q2 nobody asked (answers_problem refuses any
-            # other): naming a channel no measured well has stops the run, as it does
-            # beside two channels on offer, rather than being overruled in silence.
+            # A Q2 nobody asked is answered by a name flag (answers_problem refuses
+            # any other answer), or by a person in a round where two channels were
+            # on offer, before a partner answered beside it left one: naming a
+            # channel no measured well has stops the run, rather than being
+            # overruled in silence (review of #718 round 3, N23).
             if a.value != main:
-                invalid.append(f"Q2: {a.value!r} is not a measured channel the measured wells have")
+                invalid.append(not_offered(a.value))
             applied.append(a)
+    if main is not None and readable is not None:
+        unread(main)
+        known = {k: p for k, p in partners.items() if p}
 
     # A well needs only the channels the run reads; an open role may still be read.
     used = ({k for k, r in roles.items() if r in ("trace", "measure", None)}
