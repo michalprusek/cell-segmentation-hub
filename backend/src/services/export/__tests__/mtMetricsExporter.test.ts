@@ -53,6 +53,7 @@ import {
   computeMTMetrics,
   computeMTGeometry,
   videoPixelScale,
+  MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsOptions,
   type MTMetricsRow,
 } from '../mtMetricsExporter';
@@ -79,6 +80,20 @@ describe('videoPixelScale', () => {
   it('is null when neither is known', () => {
     expect(videoPixelScale(null, null)).toBeNull();
     expect(videoPixelScale(undefined, undefined, true)).toBeNull();
+  });
+  // A TIFF whose only calibration is 72 dpi in inches reads as 352.78 µm/px
+  // (extract_tiff_stack.py's resolution-tag fallback): a print resolution,
+  // which must not replace the project's or the dialog's microscope scale.
+  it("passes over a print resolution for the export's scale", () => {
+    const dpi72 = 25_400 / 72;
+    expect(videoPixelScale(dpi72, 0.073)).toBe(0.073);
+    expect(videoPixelScale(25_400 / 2400, 0.073)).toBe(0.073);
+    expect(videoPixelScale(dpi72, null)).toBeNull();
+    // The bound itself is still a usable microscope scale.
+    expect(videoPixelScale(MT_MAX_VIDEO_UM_PER_PX, 0.073)).toBe(
+      MT_MAX_VIDEO_UM_PER_PX
+    );
+    expect(videoPixelScale(1.6, 0.073)).toBe(1.6);
   });
 });
 

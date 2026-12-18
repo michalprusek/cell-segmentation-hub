@@ -85,12 +85,48 @@ function usableScale(v: number | null | undefined): number | null {
 }
 
 /**
+ * The largest pixel size a video's own calibration may claim and still be
+ * used for MT lengths, µm/px. A microscope's pixel at the sample is far below
+ * it (the MT channels here are 0.07 µm/px; a 4x objective on a 6.5 µm camera
+ * pixel is 1.6). Above it the file is calibrated for PRINT: a TIFF whose only
+ * resolution is 72 dpi in inches reads as 352.78 µm/px (the extractor's
+ * resolution-tag fallback), and every length would come out ~4800x too long.
+ * Print resolutions up to 2400 dpi (10.6 µm/px) are rejected.
+ */
+export const MT_MAX_VIDEO_UM_PER_PX = 10;
+
+/** A video's own pixel size when it is one a microscope could have given. */
+export function plausibleVideoScale(
+  videoPixelSizeUm: number | null | undefined
+): number | null {
+  const own = usableScale(videoPixelSizeUm);
+  return own !== null && own <= MT_MAX_VIDEO_UM_PER_PX ? own : null;
+}
+
+/** Log, once per video and export, a pixel size {@link videoPixelScale}
+ *  passed over as a print resolution. */
+function warnImplausibleVideoScale(
+  videoId: string,
+  videoPixelSizeUm: number | null | undefined
+): void {
+  const own = usableScale(videoPixelSizeUm);
+  if (own !== null && plausibleVideoScale(own) === null) {
+    logger.warn(
+      `MT metrics: video pixel size ${own} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+        "(a print resolution, not a microscope's); the export's scale is used",
+      'mtMetricsExporter',
+      { videoId, pixelSizeUm: own }
+    );
+  }
+}
+
+/**
  * µm per px for ONE video. A project can hold videos at different pixel sizes
  * (two real ND2 films of one project, 2026-12-18: 0.0722 and 0.0731 µm/px), so
  * one number for the whole export is wrong for some of them. The video's own
- * `pixelSizeUm` (read from its file at upload) wins; the export's scale fills
- * in for a video without one, and replaces every video's when the user typed it
- * (`override`).
+ * `pixelSizeUm` (read from its file at upload) wins when it is plausible
+ * ({@link MT_MAX_VIDEO_UM_PER_PX}); the export's scale fills in for a video
+ * without one, and replaces every video's when the user typed it (`override`).
  */
 export function videoPixelScale(
   videoPixelSizeUm: number | null | undefined,
@@ -101,7 +137,7 @@ export function videoPixelScale(
   if (override && typed !== null) {
     return typed;
   }
-  return usableScale(videoPixelSizeUm) ?? typed;
+  return plausibleVideoScale(videoPixelSizeUm) ?? typed;
 }
 
 /**
@@ -1002,6 +1038,9 @@ export async function computeMTMetrics(
       );
     }
 
+    if (options.pixelScaleOverride !== true) {
+      warnImplausibleVideoScale(videoId, container.pixelSizeUm);
+    }
     const scale = videoPixelScale(
       container.pixelSizeUm,
       options.pixelToMicrometerScale,
@@ -1223,6 +1262,12 @@ export function computeMTGeometry(
     if (!video) {
       video = { rows: [], observations: [], frames: [] };
       perVideo.set(fr.parentVideoId, video);
+      if (pixelScaleOverride !== true) {
+        warnImplausibleVideoScale(
+          fr.parentVideoId,
+          videos.get(fr.parentVideoId)?.pixelSizeUm
+        );
+      }
     }
     video.frames.push({ id: fr.id, frameIndex: fr.frameIndex });
     const lengthScale = videoPixelScale(
