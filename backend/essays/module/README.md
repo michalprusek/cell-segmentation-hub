@@ -659,7 +659,8 @@ medians, degree-4 polynomial, mean 1 over the frame) and reports
 `(pixel − background) / F(pixel)`. Everything else stays raw. F cannot come
 from the TIRF frames: raw TIRF is ~90 % camera offset (median ~114 over an
 offset of ~109), so it looks flat. The offset D is the median of the 0.1 %
-percentile of the measured channel's own frames, never the solution's. A
+percentile of the 4×4 block means of the measured channel's own frames, never
+the solution's (over single pixels the noise put it 12 counts low). A
 solution field is used only when an offset error of δ moves F by at most 2 %
 at its dimmest point, `δ(1 − f_min) / (f_min (s − δ)) ≤ 0.02` (δ = 5 counts,
 or the movie's own background at the dimmest point if larger); dimmer and

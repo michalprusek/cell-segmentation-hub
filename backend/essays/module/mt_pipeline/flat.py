@@ -21,9 +21,10 @@ drops out) and fits a degree-4 polynomial, normalised to mean 1 over the frame.
 A corrected readout is therefore still in counts: what the microtubule would
 read at the frame's average illumination.
 
-The offset D is the median of the low percentile (0.1 %) of the MEASURED
-channel's own raw frames, never the solution's (whose darkest pixels are offset
-plus signal). A few counts of error in D move F by about a percent; see
+The offset D is the median of the low percentile (0.1 %) of the 4 x 4 block
+means of the MEASURED channel's own raw frames, never the solution's (whose
+darkest pixels are offset plus signal); over single pixels the noise would put
+it ~12 counts low. A few counts of error in D move F by about a percent; see
 ``flat_field.estimate_offset``.
 
 One profile per measured channel and frame size. A channel without a solution
@@ -65,7 +66,8 @@ if TYPE_CHECKING:
     from .plan import Plan
 
 #: Planes of a measured channel whose low percentile goes into its offset. One
-#: per position (frame 0) until this many; p0.1 of a 1024 x 1024 plane is ~20 ms.
+#: per position (frame 0) until this many; the floor of a 1024 x 1024 plane
+#: (``flat_field.plane_floor``, over its block means) took ~4 ms (2026-12-18).
 MAX_OFFSET_PLANES = 64
 
 #: ``flatNotApplied`` reasons, in the order the card knows them. The card shows

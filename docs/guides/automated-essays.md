@@ -143,8 +143,8 @@ and the card says so. The solution is held to the same checks as an MT
 upload's reference (see
 [flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination)):
 fields too dim for a 2 % profile are left out first (on five real sessions the
-median field was 92-230 counts above the offset, ~140-147 are needed, and the
-brightest were 503-3503, so the bright fields carry the profile), saturated
+median field was 92-230 counts above the offset, 201-211 were needed, and the
+brightest were 503-3505, so 32-67 of the 128 fields carried each profile), saturated
 fields too; a solution that is not smooth, or recorded with another camera
 setting, is not used. Building the profiles reads each measured and solution
 file once more before the first position is measured (the IRM file is not

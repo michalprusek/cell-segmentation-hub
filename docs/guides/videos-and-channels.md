@@ -340,7 +340,8 @@ still images.
 
 The reference is fitted once, after drift correction: a degree-4 polynomial
 surface F with mean 1 over the frame. The camera offset D is estimated from the
-movie's own frames of that channel (their darkest 0.1 %), never from the
+movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
+over single pixels the noise would put it about 12 counts low), never from the
 reference, whose darkest pixels are offset plus signal. The profile is stored in
 `flat_field.json` next to the original; the reference file itself is not kept.
 A multi-position ND2 gets one profile for all its positions (one camera, one
@@ -358,17 +359,22 @@ The fit is refused rather than trusted when the reference cannot carry it:
 
   with `f_min` the dimmest point of F (F has mean 1), `s` the field's signal
   above D, and δ = 5 counts or the movie's own background at the dimmest point,
-  whichever is larger (a background lifts the darkest pixels above D). For the
-  measured fall-off (dimmest point 0.64-0.65 of the mean) a field needs about
-  140-147 counts above D. Dimmer fields are left out first; the reference is
-  refused only when none is left. On five real sessions the median field was
-  92-230 counts above D and the brightest 503-3503.
+  whichever is larger (a background lifts the darkest blocks above D). Dimmer
+  fields are left out first; the reference is refused only when none is left.
+  On five real sessions the movie's background made δ 6.5-6.9 counts, and with
+  the measured fall-off (dimmest point 0.63 of the mean) a field needed 201-211
+  counts above D. Their median field was 92-230 counts above D and the
+  brightest 503-3505, so each session's profile came from its 32-67 brightest
+  of 128 fields, and a single file of four of those fields was bright enough in
+  60 of 160 cases: record the reference brighter than the movie.
 - **Recorded with another camera setting.** D must lie below the reference's
   own darkest pixels.
 - **Not smooth.** A bubble, an edge of the chamber or debris that is in every
   field bends the polynomial towards it and makes F wrong far away. The fit
   must miss the reference by at most 1.5 %, as the RMS over 32 px blocks of
-  `(reference − fit) / fit`. Real solution images read 0.46-0.75 %.
+  `(reference − fit) / fit`. On the five sessions a profile read 0.46-0.64 %
+  and a single four-field file at most 1.35 %; two files with a local
+  structure read 2.8 % and 3.2 % and were refused.
 - **Saturated.** A field with pixels at the camera's ceiling is left out (its
   brightest part is cut off flat); a reference with nothing else is refused.
 

@@ -87,9 +87,12 @@ DOWNSAMPLE = 4
 
 #: The offset is estimated as this low percentile of the corrected channel's
 #: frames, taken over their :data:`DOWNSAMPLE` x :data:`DOWNSAMPLE` block means
-#: (:func:`plane_floor`). Five production 488 sessions (2026-12-18): 107.9-108.6,
-#: against 108.7-110.0 from the solution fields' own per-pixel regression where
-#: that worked. Over single pixels the same percentile was 96-97: their noise
+#: (:func:`plane_floor`). Five production 488 sessions (2026-12-18): 107.9-108.6.
+#: Two other estimates agree within 2.7 counts, inside the 6.5-6.9 count
+#: uncertainty the gates then work with: the solution fields' own per-pixel
+#: regression, 106.6-109.0 (in the three sessions where it works), and the
+#: movie's regression on the illumination, offset plus any uniform light,
+#: 105.2-106.3. Over single pixels the same percentile was 96-97: their noise
 #: puts the 0.1 % tail ~3 sigma low, 12 counts on that camera.
 OFFSET_PERCENTILE = 0.1
 
@@ -122,16 +125,17 @@ MAX_OFFSET_ERROR = 0.02
 #:
 #: Set on the five production sessions' 488 InSol (2026-12-18, this code on
 #: their raw fields, 128 per session in 32 files of 4): a session's profile
-#: 0.46-0.62 %, the worst accepted single file 0.96 %, a clean single field
-#: 0.55-0.79 %. Refused: three files of one session at 2.7-4.3 %, each with one
-#: 32 px block 21-42 % off the fit (a local structure). A dark disk with a soft
-#: edge (a bubble) put into a clean field bends the fit, and the statistic
-#: grows with it: every disk tried (depth 0.1-0.7, radius 30-350 px) that moved
-#: F by 4 % or more read 1.95 % or more; the worst one under 1.5 % moved F by
-#: 3.8 % (depth 0.1, radius 120 px; 1.35-1.49 %). The largest value of a single
-#: 32 px block does not separate them: 1.5-8.1 % on accepted real files, the
-#: peak in an edge block (where a degree-4 surface meets the steepest
-#: fall-off) in 46 of 66.
+#: 0.46-0.64 %; accepted single files at most 0.94 % with three or four fields
+#: left and 1.35 % for the one left with two (its four fields together: 0.93 %);
+#: a clean single field 0.56-0.80 %. Refused: two files of one session at 2.8 %
+#: and 3.2 %, each with one 32 px block 21-35 % off the fit (a local structure).
+#: A dark disk with a soft edge (a bubble) put into a clean field bends the fit,
+#: and the statistic grows with it: every disk tried (depth 0.1-0.7, radius
+#: 30-350 px) that moved F by 4 % or more read 1.95 % or more; the worst one
+#: under 1.5 % moved F by 3.7-3.9 % (depth 0.1, radius 120 px; 1.36-1.49 %).
+#: The largest value of a single 32 px block does not separate them: 1.5-8.2 %
+#: on accepted real files, the peak in an edge block (where a degree-4 surface
+#: meets the steepest fall-off) in 41 of 60.
 MAX_FIT_RESIDUAL = 0.015
 RESIDUAL_BLOCK = 8
 
@@ -463,7 +467,7 @@ def estimate_offset(planes: Iterable[np.ndarray],
     The median of each usable plane's low percentile (see :func:`plane_floor`),
     so one odd plane cannot move it. Never pass the reference here: a solution
     image's darkest pixels are offset PLUS signal (the accepted solution fields'
-    floors were 142-223 counts in the five production sessions, against an
+    floors were 163-254 counts in the five production sessions, against an
     offset of ~108).
     """
     floors = [f for f in (plane_floor(p, percentile) for p in planes) if f is not None]

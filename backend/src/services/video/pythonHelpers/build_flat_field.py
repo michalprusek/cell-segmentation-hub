@@ -22,8 +22,8 @@ Raw TIRF frames are ~90 % camera offset (median ~114 ADU over an offset of
 the few counts above the offset. A solution image is the flat signal the shape
 can be read from. Its own darkest pixels, though, are offset PLUS signal, so the
 offset D is estimated from the movie's frames of the channel being corrected
-(the median of their 0.1 % floors, zero-filled registration borders excluded;
-see ``flat_field.plane_floor``).
+(the median of the 0.1 % floors of their 4 x 4 block means, zero-filled
+registration borders excluded; see ``flat_field.plane_floor``).
 
 The stored frame PNGs carry the raw integer counts for uint8/uint16 sources
 (``extract_nd2._to_png_dtype`` writes those as-is), which is every ND2 this
