@@ -7,6 +7,7 @@ import {
   DEFAULT_KYMO_DISPLAY,
   KYMO_SMOOTH_KEY,
   kymoTrajectoriesVisibleKey,
+  levelsToCounts,
   readKymoDisplay,
   writeKymoDisplay,
   type KymoDisplaySettings,
@@ -19,45 +20,69 @@ const WRITE_DELAY_MS = 300;
 export type RawKymographStatus = 'none' | 'decoding' | 'ready' | 'failed';
 
 /**
- * The raw kymograph (`rawPngBase64`, 16-bit, native units) decoded with the
- * video editor's PNG decoder. `'none'`: the server sent none (a backend from
- * before the field). `'failed'`: it did not decode, or not to `width` x
- * `height`, the size the overlay is laid out on; the page then shows the
- * server's image, as with `'none'`.
+ * The raw kymograph decoded with the video editor's PNG decoder, as whole
+ * counts in the source frames' units: the server sends levels over the
+ * kymograph's own `rawRange` (`rawPngBase64`, 16-bit, docs/api/README.md)
+ * and `levelsToCounts` turns them back. `'none'`: the server sent none (a
+ * backend from before the field). `'failed'`: it did not decode, not to
+ * `width` x `height` (the size the overlay is laid out on), came without
+ * its range, or is not levels over it; the page then shows the server's
+ * image, as with `'none'`.
  */
 export function useRawKymograph(
   raw: string | null | undefined,
+  rawRange: readonly [number, number] | null | undefined,
   width: number,
   height: number
 ): { status: RawKymographStatus; samples: KymoSamples | null } {
   const [decoded, setDecoded] = useState<{
     raw: string;
+    lo: number;
+    hi: number;
     samples: KymoSamples | null;
   } | null>(null);
+  const lo = rawRange?.[0];
+  const hi = rawRange?.[1];
 
   useEffect(() => {
-    if (!raw) return;
+    if (!raw || lo === undefined || hi === undefined) return;
     let cancelled = false;
     decodeGrayPngPooled(base64ToBlob(raw, 'image/png')).then(
-      samples => {
+      levels => {
         if (cancelled) return;
-        if (!samples) logger.warn('Raw kymograph did not decode');
-        setDecoded({ raw, samples });
+        const samples = levels ? levelsToCounts(levels, [lo, hi]) : null;
+        if (!levels) {
+          logger.warn('Raw kymograph did not decode');
+        } else if (!samples) {
+          logger.warn('Raw kymograph is not levels over its range');
+        }
+        setDecoded({ raw, lo, hi, samples });
       },
       error => {
         if (cancelled) return;
         logger.warn('Raw kymograph did not decode', error);
-        setDecoded({ raw, samples: null });
+        setDecoded({ raw, lo, hi, samples: null });
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [raw]);
+  }, [raw, lo, hi]);
 
   if (!raw) return { status: 'none', samples: null };
-  // Derived, not reset in an effect: the answer for another PNG never shows.
-  if (!decoded || decoded.raw !== raw) {
+  // Levels without their range cannot be read (the server sends both or
+  // neither).
+  if (lo === undefined || hi === undefined) {
+    return { status: 'failed', samples: null };
+  }
+  // Derived, not reset in an effect: the answer for another PNG, or for the
+  // same PNG over another range, never shows.
+  if (
+    !decoded ||
+    decoded.raw !== raw ||
+    decoded.lo !== lo ||
+    decoded.hi !== hi
+  ) {
     return { status: 'decoding', samples: null };
   }
   const { samples } = decoded;

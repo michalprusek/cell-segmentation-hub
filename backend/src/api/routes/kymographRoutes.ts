@@ -38,8 +38,10 @@ import {
 import {
   getContainerTracks,
   listProjectVideos,
+  toChannelDtos,
 } from '../../services/kymographs/kymographCatalog';
 import { renderKymographTrack } from '../../services/kymographs/kymographRender';
+import { kymographStoreService } from '../../services/kymographs/kymographStoreService';
 import {
   KymoSetConflictError,
   KymoSetNotFoundError,
@@ -329,16 +331,31 @@ kymographRoutes.get(
         return;
       }
       ResponseHelper.success(res, await getContainerTracks(container));
+      // The page that lists a video's microtubules opens them next: fill
+      // their kymograph store (`kymographStoreService.ts`). A full store costs
+      // the job a stat per file and no ML. Not left to the thumbnail request:
+      // the pages ask for a thumbnail only while its version is missing.
+      for (const { name } of toChannelDtos(container.channels)) {
+        kymographStoreService.request(container.id, name);
+      }
     } catch (err) {
       sendKymographError(res, err);
     }
   }
 );
 
-/** @route POST /api/kymographs/videos/:containerId/tracks/:trackId/render */
+/** @route POST /api/kymographs/videos/:containerId/tracks/:trackId/render
+ *  `?priority=background`: an image the editor asks for ahead of its being
+ *  opened (the microtubules beside the open one) waits for the ML after every
+ *  editor request. */
 kymographRoutes.post(
   '/videos/:containerId/tracks/:trackId/render',
-  [containerIdParam(), trackIdParam(), ...renderBody],
+  [
+    containerIdParam(),
+    trackIdParam(),
+    ...renderBody,
+    oneValue(query('priority').optional()).isIn(['background']),
+  ],
   handleKymoValidation,
   async (req: Request, res: Response) => {
     const signal = abortSignalFor(res);
@@ -353,7 +370,11 @@ kymographRoutes.post(
           trackId: req.params.trackId,
           request: renderRequestOf(req.body),
         },
-        { signal, priority: 'interactive' }
+        {
+          signal,
+          priority:
+            req.query.priority === 'background' ? 'background' : 'interactive',
+        }
       );
       // The client left while the ML was working on it: the render was not
       // dropped (the ML finishes it anyway), and nobody reads the answer.

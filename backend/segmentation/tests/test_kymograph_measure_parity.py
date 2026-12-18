@@ -44,6 +44,7 @@ from api.kymograph_velocity import (  # noqa: E402,F401
     net_velocity_threshold,
     resolve_binet_weights,
     segment_phases,
+    time_edge_touch,
     tracks_intensity,
 )
 from api.tracker_kymograph import KymographTrack  # noqa: E402
@@ -606,8 +607,10 @@ def _assert_parity(kymo, **fields):
     req, new = _finish(kymo, **fields)
     old = _legacy_velocity(kymo, req, kymo.shape[1], 1.0)
     assert new.velocity_error is None
-    assert [t.model_dump(exclude={"snr"}) for t in new.tracks] == [
-        t.model_dump(exclude={"snr"}) for t in old[0]
+    # ``time_edge`` is newer than the legacy copy, which leaves it at its default;
+    # ``test_auto_path_flags_the_time_edges`` checks it on its own.
+    assert [t.model_dump(exclude={"snr", "time_edge"}) for t in new.tracks] == [
+        t.model_dump(exclude={"snr", "time_edge"}) for t in old[0]
     ]
     assert (
         new.filtered_track_count,
@@ -648,6 +651,21 @@ def test_auto_path_flags_the_same_edges(monkeypatch):
     stub_kymobutler(monkeypatch)
     old, _ = _assert_parity(kymo_with_streaks(X=82))
     assert {t.edge for t in old[0]} == {"right", "none"}
+
+
+def test_auto_path_flags_the_time_edges(monkeypatch):
+    """Every detected trajectory carries the time-edge flag of its own rows.
+
+    The four streaks run over all 64 rows; crossings split some of them, so the
+    detected pieces end mid-recording, start mid-recording or span it.
+    """
+    stub_kymobutler(monkeypatch)
+    kymo = kymo_with_streaks()
+    _, new = _assert_parity(kymo)
+    assert new.tracks
+    for t in new.tracks:
+        assert t.time_edge == time_edge_touch(t.points, kymo.shape[0])
+    assert {t.time_edge for t in new.tracks} >= {"both", "first"}
 
 
 @pytest.mark.parametrize("fields", [dict(intensity_width=9), dict(intensity_bg_margin=1.0)])
@@ -730,7 +748,14 @@ def test_auto_path_is_bit_identical_except_snr_on_a_real_kymograph(
     assert back.velocity_error is None and len(back.tracks) == len(sup)
 
     def kin(t):
-        track = ("net_pxframe", "snr", "total_run_time_frames", "total_run_displacement_px", "edge")
+        track = (
+            "net_pxframe",
+            "snr",
+            "total_run_time_frames",
+            "total_run_displacement_px",
+            "edge",
+            "time_edge",
+        )
         phase = ("direction", "t0", "t1", "v_pxframe", "displacement_px")
         return (
             [getattr(t, k) for k in track],

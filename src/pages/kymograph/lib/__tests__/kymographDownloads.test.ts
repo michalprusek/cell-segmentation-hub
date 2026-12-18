@@ -16,6 +16,7 @@ const METRICS: KymoTrajectoryMetrics = {
   intensityBackground: 20,
   intensityMinusBackground: 80,
   edge: 'left',
+  timeEdge: 'first',
   bright: false,
   phases: [],
 };
@@ -47,6 +48,7 @@ describe('trajectory CSV', () => {
       'intensity_minus_background',
       'bright',
       'edge_touch',
+      'time_edge',
       'flat_field_profile',
     ]);
   });
@@ -62,11 +64,12 @@ describe('trajectory CSV', () => {
 
     expect(csv.split('\n')).toEqual([
       TRAJECTORY_CSV_HEADER.join(','),
-      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,',
+      // No profile given: an empty flat_field_profile cell, last.
+      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first,',
       // Too few points to be measured, or not measured yet: track and source,
-      // then 11 empty cells.
-      '2,manual,,,,,,,,,,,',
-      '3,edited,,,,,,,,,,,',
+      // then 12 empty cells.
+      '2,manual,,,,,,,,,,,,',
+      '3,edited,,,,,,,,,,,,',
     ]);
   });
 
@@ -81,8 +84,9 @@ describe('trajectory CSV', () => {
     );
 
     expect(csv.split('\n').slice(1)).toEqual([
-      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,insol.nd2:488:a1b2c3d4e5f6',
-      '2,manual,,,,,,,,,,,',
+      // time_edge, then the profile: the two columns coexist.
+      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first,insol.nd2:488:a1b2c3d4e5f6',
+      '2,manual,,,,,,,,,,,,',
     ]);
   });
 });

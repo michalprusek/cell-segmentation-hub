@@ -346,6 +346,8 @@ export default function KymographEditor() {
     snapshot: editor.present,
     loadedSeq: isLoaded ? editor.state.loadedSeq : null,
     loadedSettings: isLoaded && loaded ? loaded.settings : null,
+    tracks: list,
+    frameCount: tracks.data?.frames.length,
   });
 
   // An untracked polyline that is tracked by now (a save on a static-source
@@ -1086,6 +1088,8 @@ export default function KymographEditor() {
   );
   const shown = trackedNow === null;
   const pngBase64 = shown ? (render.image.data?.pngBase64 ?? null) : null;
+  // The MT's thumbnail, at the kymograph's size, until its image is there.
+  const placeholder = shown ? render.placeholder : null;
   const metrics = isLoaded ? render.metrics : null;
   const trajectories =
     isLoaded && present ? present.trajectories : NO_TRAJECTORIES;
@@ -1161,16 +1165,22 @@ export default function KymographEditor() {
       ? 'ready'
       : 'loading';
   const nColumns =
-    geometry?.nColumns ?? (shown ? (render.image.data?.nColumns ?? 0) : 0);
+    geometry?.nColumns ??
+    (shown
+      ? (render.image.data?.nColumns ?? placeholder?.nColumns ?? 0)
+      : 0);
   const nRows =
     geometry?.frames.length ??
-    (shown ? (render.image.data?.frames.length ?? 0) : 0);
+    (shown
+      ? (render.image.data?.frames.length ?? placeholder?.nRows ?? 0)
+      : 0);
 
   // ---- Display: the kymograph painted here from its raw samples ----
   // Drawn on the page only at the size the overlay is laid out on; else, and
   // from a server that sends no raw PNG, the server's image is shown.
   const raw = useRawKymograph(
     shown ? render.image.data?.rawPngBase64 : null,
+    shown ? render.image.data?.rawRange : null,
     nColumns,
     nRows
   );
@@ -1220,7 +1230,11 @@ export default function KymographEditor() {
       <KymographViewer
         nColumns={nColumns}
         nRows={nRows}
-        imageSrc={pngBase64 ? `data:image/png;base64,${pngBase64}` : null}
+        imageSrc={
+          pngBase64
+            ? `data:image/png;base64,${pngBase64}`
+            : (placeholder?.url ?? null)
+        }
         imageAlt={imageAlt}
         imageStyle={imageStyle}
         picture={

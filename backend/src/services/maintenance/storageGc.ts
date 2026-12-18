@@ -30,9 +30,9 @@ import { previewVersion } from '../previews/previewVersion';
  *     source channel is any frame's `originalPath`), and a channel removal can
  *     repoint a frame at one of them. Only explicitly dead shapes go: a frame
  *     directory whose index has no row, a v1 proxy, a stale `.partial`.
- *     Under `kymographs/`, a live container's thumbnails are never judged;
- *     only `.tmp` leftovers of an interrupted write go, and a gone
- *     container's whole directory.
+ *     Under `kymographs/`, a live container's thumbnails and kymograph store
+ *     files are never judged; only `.tmp` leftovers of an interrupted write
+ *     go, and a gone container's whole directory.
  *  3. No path that ANY row references — and no directory above one — is ever
  *     a candidate, whatever project it sits in.
  *  4. A grace period on the NEWEST mtime in the candidate's subtree. Files are
@@ -515,13 +515,15 @@ class Planner {
 
   /**
    * `kymographs/<containerId>/<channel>/<trackId>.<version>.png`: the
-   * thumbnails of a container's tracked microtubules. A container that is
-   * gone (or an image that is not a container) loses its whole directory;
-   * inside a live one only the `.<name>.<rand>.tmp` leftovers of an
-   * interrupted write go. Superseded versions and the files of re-minted
-   * trackIds are pruned by the render job (`kymographPreviewService.ts`):
-   * which version is current depends on the track index, which this
-   * collector cannot compute.
+   * thumbnails of a container's tracked microtubules, and beside them
+   * `<trackId>.<version>.<part>.kymo.json`, the kymograph store
+   * (`kymographRenderStore.ts`). A container that is gone (or an image that
+   * is not a container) loses its whole directory; inside a live one only
+   * the `.<name>.<rand>.tmp` leftovers of an interrupted write go.
+   * Superseded versions and the files of re-minted trackIds are pruned by
+   * the thumbnail job (`kymographPreviewService.ts`) and the store job
+   * (`kymographStoreService.ts`), each its own files: which version is
+   * current depends on the track index, which this collector cannot compute.
    */
   private async kymographs(kymographsKey: string): Promise<void> {
     for (const container of await list(this.abs(kymographsKey))) {

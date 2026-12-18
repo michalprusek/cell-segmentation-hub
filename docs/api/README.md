@@ -387,6 +387,15 @@ it, never on the message.
 A point is `[frameIndex, column]`: the absolute `Image.frameIndex`, never a
 kymograph row, and a sub-pixel column in `[0, nColumns - 1]`.
 
+`POST …/render?priority=background` asks for a render ahead of its being
+opened (the editor does, for the images of the microtubules beside the open
+one): on the ML it waits after every other render. Any other value is a 400.
+When the user opens such a microtubule before its answer is there, the editor
+drops that request and asks again without the parameter, once the selection
+settles: a request already on the ML is still finished, and the store lookup
+comes before the ML queue, so the second request then waits for it and
+computes again.
+
 **Render modes** (`POST …/render`, `mode`):
 
 - `image`: the picture only; `trajectories: []`, `trajectoriesOrigin: 'none'`.
@@ -404,9 +413,31 @@ The other fields: `channelColor` `#RRGGBB` (else viridis), `lineWidth` 1–51,
 `lineReduce` `mean` | `max`, `intensityWidth` 1–50 (default 5),
 `minIntensityMinusBg` ≥ 0 (detection only), `includeImage` (default true),
 `includeCsv` (default false). The answer carries `pngBase64`, `csvBase64`,
-`nColumns`, `frames` (`frames[row]` = the frameIndex of kymograph row `row`),
-the calibration, the trajectories with their metrics (null for one that could
-not be measured), the filter counts, `velocityError` and `geometryHash`.
+`rawPngBase64` and `rawRange`, `nColumns`, `frames` (`frames[row]` = the
+frameIndex of kymograph row `row`), the calibration, the trajectories with
+their metrics (null for one that could not be measured), the filter counts,
+`velocityError` and `geometryHash`.
+
+`rawPngBase64` is the sampled matrix itself, for a client that draws the
+kymograph with its own window and colours: a 16-bit single-channel grayscale
+PNG, one pixel row per kymograph row (frame) and one column per sample along
+the microtubule. Its 65 536 levels span `rawRange` = `[min, max]` of the
+samples: level `q = rint((sample - min) / (max - min) * 65535)` (round half to
+even), so a level is `min + q * (max - min) / 65535` in the frames' native
+units, to within half a level; every level is 0 when `max - min <= 1e-9`.
+(Until 2026-12-18 the levels were the samples rounded to whole counts, which
+lost the detail of a narrow range.) The kymograph editor keeps its Display
+window in counts, per video and channel, so that it means the same intensity
+on every microtubule: the histogram, Auto and the Min / Max fields read the
+levels turned back into whole counts (`levelsToCounts`,
+`src/pages/kymograph/lib/kymographDisplay.ts`), and the canvas is painted
+from the levels themselves through the window turned into levels over the
+kymograph's own `rawRange` (`paintKymograph`), so a narrow range keeps its
+shades. It refuses a PNG whose levels do not reach 0 and 65535. Both are
+filled in mode `image` when `includeImage` is not false, and null otherwise. A
+trajectory's metrics carry `edge` (`left` / `right` / `both` / `none`, the
+position axis) and `timeEdge` (`first` / `last` / `both` / `none`: it reaches
+the kymograph's first or last row, within 5 rows).
 
 **`geometryHash` and `expectedGeometryHash`.** Every render carries
 `geometryHash`, a hash of the microtubule's polyline on every row as the server

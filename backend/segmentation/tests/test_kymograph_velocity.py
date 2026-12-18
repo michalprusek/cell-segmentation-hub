@@ -31,6 +31,7 @@ if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
 from api.kymograph_velocity import (  # noqa: E402
+    TIME_EDGE_TOL_ROWS,
     _subpixel_peak,
     detect_tracks,
     edge_touch,
@@ -38,6 +39,7 @@ from api.kymograph_velocity import (  # noqa: E402
     flag_bright_outliers,
     kymograph_polarity,
     net_velocity_threshold,
+    time_edge_touch,
     track_kinematics,
     tracks_intensity,
 )
@@ -121,6 +123,59 @@ def test_edge_touch_tol_boundary_inclusive():
     # Right boundary is n_samples-1-tol == 57.
     assert edge_touch([[0, 30], [1, 57.0]], L) == "right"  # max == 57
     assert edge_touch([[0, 30], [1, 56.99]], L) == "none"
+
+
+# ── time_edge_touch ───────────────────────────────────────────────────────
+#
+# Rows are the kymograph's own rows (frames sorted by frame), so these tests
+# speak in rows; the CPU suite (segmentation_cpu_tests/test_kymograph_time_edge.py)
+# drives the endpoint with frames numbered from 100 to show that frame 100 is row 0.
+
+
+def test_time_edge_touch_first_row():
+    assert time_edge_touch([[0, 10.0], [8, 14.0], [20, 18.0]], 60) == "first"
+
+
+def test_time_edge_touch_last_row():
+    assert time_edge_touch([[30, 10.0], [45, 14.0], [59, 18.0]], 60) == "last"
+
+
+def test_time_edge_touch_both_rows():
+    assert time_edge_touch([[0, 10.0], [30, 14.0], [59, 18.0]], 60) == "both"
+
+
+def test_time_edge_touch_neither_row():
+    assert time_edge_touch([[20, 10.0], [30, 14.0], [40, 18.0]], 60) == "none"
+
+
+def test_time_edge_touch_empty_or_no_rows():
+    assert time_edge_touch([], 60) == "none"
+    assert time_edge_touch([[0, 1.0], [1, 2.0]], 0) == "none"
+
+
+def test_time_edge_touch_ignores_the_position_axis():
+    """A trajectory along the left end, mid-recording, is NOT a time edge."""
+    assert time_edge_touch([[20, 0.0], [40, 0.0]], 60) == "none"
+
+
+def test_time_edge_touch_tolerance_boundary_inclusive():
+    # Default tol = TIME_EDGE_TOL_ROWS: a row exactly at it is ON the edge.
+    tol, n = TIME_EDGE_TOL_ROWS, 60
+    assert time_edge_touch([[tol, 1.0], [30, 2.0]], n) == "first"
+    assert time_edge_touch([[tol + 1, 1.0], [30, 2.0]], n) == "none"
+    assert time_edge_touch([[20, 1.0], [n - 1 - tol, 2.0]], n) == "last"
+    assert time_edge_touch([[20, 1.0], [n - 2 - tol, 2.0]], n) == "none"
+
+
+def test_time_edge_touch_explicit_zero_tolerance():
+    assert time_edge_touch([[1, 1.0], [30, 2.0]], 60, tol=0) == "none"
+    assert time_edge_touch([[0, 1.0], [59, 2.0]], 60, tol=0) == "both"
+
+
+def test_time_edge_touch_short_kymograph_is_both():
+    """On a kymograph shorter than the two tolerance zones every row is in one."""
+    n = 2 * TIME_EDGE_TOL_ROWS
+    assert time_edge_touch([[TIME_EDGE_TOL_ROWS, 1.0], [n - 1, 2.0]], n) == "both"
 
 
 # ── net_velocity_threshold (the µm/s -> column/frame cut-off) ───────────────
@@ -490,7 +545,7 @@ def stub_binet(monkeypatch):
 
 # Exactly what ``detect_tracks`` puts on a track dict. ``KymographTrack`` is
 # ``extra="forbid"``, so a key this set does not know about 500s the route; the
-# model's REMAINING fields (edge, the intensity trio, bright) are filled in
+# model's REMAINING fields (edge, time_edge, the intensity trio, bright) are filled in
 # later by ``_finish_kymograph`` and are deliberately absent here.
 #
 # ``phases`` joined the set when segment_phases landed and this file was not
@@ -513,6 +568,25 @@ def test_detect_tracks_emits_exactly_the_wire_keys(stub_binet):
     assert tracks, "stubbed trackness map produced no trajectory"
     for tr in tracks:
         assert set(tr.keys()) == WIRE_KEYS
+
+
+def test_a_streak_over_the_whole_recording_is_flagged_at_both_time_edges(stub_binet):
+    """The detector stops short of the border rows; the tolerance must cover it.
+
+    The streak runs from the first frame to the last one (+1 col/frame from
+    column 6 over 48 rows of 64 columns never leaves the kymograph), so its run
+    is censored at both ends. KymoButler thins and then prunes every skeleton
+    end 3 times, so the trajectory it reports starts and ends a few rows inside
+    (3 to 5, measured; see ``TIME_EDGE_TOL_ROWS``). With a tolerance of 0 or 1
+    this would read "none", which is the miss the flag exists to prevent.
+    """
+    tracks = detect_tracks(_noisy_kymo(streaks=((6, 1.0),), F=48, X=64), device="cpu")
+    assert tracks, "stubbed trackness map produced no trajectory"
+    longest = max(tracks, key=lambda tr: len(tr["points"]))
+    rows = [p[0] for p in longest["points"]]
+    # The premise: the detector really does stop short of both border rows.
+    assert rows[0] > 0 and rows[-1] < 47, rows
+    assert time_edge_touch(longest["points"], 48) == "both"
 
 
 def test_detect_tracks_recovers_the_streak_velocity_and_orientation(stub_binet):
@@ -779,6 +853,28 @@ def test_every_binet_variant_is_requestable_and_complete():
     assert literal == set(kb.BINET_WEIGHTS)
     assert set(kb.BINET_WEIGHTS_SHA256) == set(kb.BINET_WEIGHTS) - {"stock"}
     assert set(kb.BIDIRECTIONAL_MIN_SIZE_FRAMES) == set(kb.BINET_WEIGHTS)
+
+
+def test_the_answer_version_is_named_by_the_real_kymobutler(monkeypatch):
+    """The CPU suite puts a stand-in ``kymobutler`` into ``sys.modules``; this
+    asks the vendored package itself. The stand-in had ``BINET_WEIGHTS_SHA256``
+    and the package did not export it, so the deployed ML answered
+    ``answer_version: null`` and Node would have kept no kymograph at all."""
+    pytest.importorskip("kymobutler")
+    import api.tracker_kymograph as tk
+    from api.kymograph_velocity import resolve_binet_weights
+    from kymobutler import config as kb
+
+    monkeypatch.setattr(tk, "_answer_version", None)
+    version = tk.kymograph_answer_version()
+    assert version is not None
+    name = resolve_binet_weights(None)
+    sha = kb.BINET_WEIGHTS_SHA256.get(name, "upstream")
+    assert version.startswith(f"{tk.KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+")
+    for lib in tk.KYMOGRAPH_LIBRARIES:
+        assert f"{lib}=" in version
+    assert "=absent" not in version
+    assert tk.kymograph_version().answer_version == version
 
 
 def test_unknown_binet_weights_raise_instead_of_falling_back(monkeypatch):

@@ -475,8 +475,8 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
 `source`, `set_status`, `net_velocity_um_s`, `net_velocity_px_frame`, `snr`,
 `total_run_length_um`, `total_run_time_s`, `intensity_signal`,
 `intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
-`pixel_size_um`, `frame_interval_ms`, `flat_field_profile`. Each channel also has a
-`<channel> segments` sheet with one row per run or pause: `video`,
+`pixel_size_um`, `frame_interval_ms`, `time_edge`, `flat_field_profile`. Each
+channel also has a `<channel> segments` sheet with one row per run or pause: `video`,
 `microtubule`, `trackId`, `track`, `source`, `set_status`, `segment`, `kind`,
 `direction`, `start_frame`, `end_frame`, `run_time_s`, `run_length_um`,
 `velocity_um_s`, `velocity_px_frame`, `intensity_signal`,
@@ -491,6 +491,14 @@ trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
   the kymograph editor) or `manual` (drawn by hand).
 - `set_status` is `auto` (no saved set), `saved` (a saved set) or
   `needs_review` (saved, but the microtubule's geometry changed since).
+- `edge_touch` (`left` / `right` / `both` / `none`) says whether a trajectory
+  reaches an end of the kymograph's position axis, `time_edge` (`first` /
+  `last` / `both` / `none`) whether it reaches the first or last frame of the
+  kymograph, within 5 frames: such a run started before the recording or went
+  on after it, so its length is a lower bound. A tracked microtubule's
+  kymograph has a row for every frame of the video, so these are the video's
+  first and last frames. `time_edge` and then `flat_field_profile` were
+  appended in December 2026 so the earlier columns kept their positions.
 - `start_frame` and `end_frame` are 0-based frame indices, while the kymograph
   editor counts frames from 1 as the video editor's frame counter does.
   Deleting a frame shifts the editor's numbers of the later frames but not

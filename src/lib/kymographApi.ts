@@ -93,6 +93,10 @@ export interface TransientKymographRequest {
 interface TransientKymographPayload {
   pngBase64: string;
   csvBase64: string | null;
+  /** The sampled matrix as a 16-bit grayscale PNG and its range: present on an
+   *  image-only answer, null (or absent from an older backend) otherwise. */
+  rawPngBase64?: string | null;
+  rawRange?: [number, number] | null;
   lengthPx: number;
   sourceChannel: string;
   /** The track the request was served for; null for an untracked polyline. */
@@ -205,16 +209,25 @@ export async function getKymographTracks(
   );
 }
 
+/** How a render waits for the server's one ML slot: 'background' after every
+ *  editor request (`kymographMlGate.ts`), for an image asked for ahead of
+ *  being opened. A render the kymograph store answers never waits. */
+export interface KymoRenderOptions {
+  priority?: 'background';
+}
+
 export async function renderKymographTrack(
   containerId: string,
   trackId: string,
   body: KymoRenderRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: KymoRenderOptions = {}
 ): Promise<KymoRenderResponse> {
   return unwrap(
     await apiClient.post(`${trackPath(containerId, trackId)}/render`, body, {
       signal,
       timeout: KYMO_RENDER_TIMEOUT_MS,
+      ...(options.priority ? { params: { priority: options.priority } } : {}),
     })
   );
 }
@@ -239,6 +252,8 @@ export async function renderTransientKymograph(
     mode: detected ? 'auto' : 'image',
     pngBase64: res.pngBase64,
     csvBase64: res.csvBase64,
+    rawPngBase64: res.rawPngBase64 ?? null,
+    rawRange: res.rawRange ?? null,
     nColumns: res.lengthPx,
     frames: res.rowFrames,
     pixelSizeUm: res.pixelSizeUm,

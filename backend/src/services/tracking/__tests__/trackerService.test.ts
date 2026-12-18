@@ -25,6 +25,7 @@ const {
   axiosPostMock,
   loggerErrorMock,
   runTemporalVoteMock,
+  requestKymographStoreMock,
 } = vi.hoisted(() => ({
   prismaImageFindMany: vi.fn(),
   prismaSegmentationUpdate: vi.fn(),
@@ -33,9 +34,14 @@ const {
   axiosPostMock: vi.fn(),
   loggerErrorMock: vi.fn(),
   runTemporalVoteMock: vi.fn(),
+  // Every pass that converges queues the store; it answers a promise.
+  requestKymographStoreMock: vi.fn(async () => undefined),
 }));
 
 vi.mock('../temporalVote', () => ({ runTemporalVote: runTemporalVoteMock }));
+vi.mock('../../kymographs/kymographStoreService', () => ({
+  kymographStoreService: { requestContainer: requestKymographStoreMock },
+}));
 
 vi.mock('../../../db/prismaClient', () => ({
   prisma: {
@@ -688,6 +694,51 @@ describe('trackerService: a frame saved during the pass', () => {
     await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(4));
     await new Promise(r => setTimeout(r, 20));
     expect(axiosPostMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('a pass that skipped nothing queues the kymograph store of the video', async () => {
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    await runTrackingForContainer('vid-store');
+    expect(requestKymographStoreMock).toHaveBeenCalledTimes(1);
+    expect(requestKymographStoreMock).toHaveBeenCalledWith('vid-store');
+  });
+
+  it('a store that cannot be queued costs the pass nothing', async () => {
+    requestKymographStoreMock.mockRejectedValue(new Error('not a container'));
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    await expect(
+      runTrackingForContainer('vid-store-fail')
+    ).resolves.toBeUndefined();
+    expect(requestKymographStoreMock).toHaveBeenCalledWith('vid-store-fail');
+  });
+
+  it('a pass that skipped a frame does not queue it; the re-run that converges does, once', async () => {
+    let pass = 0;
+    axiosPostMock.mockImplementation(async () => {
+      pass += 1;
+      return {
+        data: {
+          assignments: {
+            '0::p': `track-${pass}`,
+            '1::p': `track-${pass}`,
+            '2::p': `track-${pass}`,
+          },
+        },
+      };
+    });
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: pass === 1 && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-store-rerun');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+    // Two passes, one request: the pass that skipped seg-1 made none.
+    await vi.waitFor(() =>
+      expect(requestKymographStoreMock).toHaveBeenCalledTimes(1)
+    );
+    await new Promise(r => setTimeout(r, 20));
+    expect(requestKymographStoreMock).toHaveBeenCalledTimes(1);
+    expect(requestKymographStoreMock).toHaveBeenCalledWith('vid-store-rerun');
   });
 
   it('schedules exactly one more pass', async () => {

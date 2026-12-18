@@ -19,6 +19,7 @@ import type {
   KymoMeasuredTrajectory,
   KymoRenderRequest,
   KymoRenderResponse,
+  KymoTrackSummary,
   KymoTrajectory,
   KymoTrajectoryMetrics,
 } from '@/types/kymograph';
@@ -57,6 +58,7 @@ const metrics = (net: number): KymoTrajectoryMetrics => ({
   intensityBackground: null,
   intensityMinusBackground: null,
   edge: 'none',
+  timeEdge: 'none',
   bright: false,
   phases: [],
 });
@@ -90,6 +92,8 @@ const response = (
   mode: 'saved',
   pngBase64: null,
   csvBase64: null,
+  rawPngBase64: null,
+  rawRange: null,
   nColumns: 50,
   frames: [0, 1, 2, 3],
   pixelSizeUm: null,
@@ -1507,6 +1511,269 @@ describe('requests the user asks for', () => {
 
     await expect(result.current.redetect()).rejects.toThrow();
     await expect(result.current.fetchMatrixCsv()).resolves.toBeNull();
+    expect(render).not.toHaveBeenCalled();
+  });
+});
+
+describe('the thumbnail while the image is on its way', () => {
+  const summary = (trackId: string, ready = true): KymoTrackSummary => ({
+    trackId,
+    label: trackId,
+    ordinal: 1,
+    firstFrameIndex: 0,
+    lastFrameIndex: 3,
+    framesPresent: 4,
+    nColumns: 50,
+    sets: {},
+    previews: {
+      GFP: { url: `/previews/${trackId}/GFP.png`, ready },
+      IRM: { url: `/previews/${trackId}/IRM.png`, ready: true },
+    },
+  });
+  const LIST = ['track_A', 'track_B', 'track_C'].map(id => summary(id));
+  const listed = (
+    trackId: string,
+    over: Partial<KymographRenderInput> = {}
+  ): KymographRenderInput =>
+    input(trackId, { tracks: LIST, frameCount: 4, ...over });
+  const IMAGE = response([], { mode: 'image', pngBase64: 'cG5n' });
+
+  it('shows the thumbnail of the MT, at the size of its kymograph, until the image is there', async () => {
+    const image = held();
+    answer({ image: () => image.promise });
+    const { result } = mount(listed('track_A'));
+    await tick();
+    expect(result.current.placeholder).toStrictEqual({
+      url: '/previews/track_A/GFP.png',
+      nColumns: 50,
+      nRows: 4,
+    });
+
+    image.resolve(IMAGE);
+    await deliver();
+    expect(result.current.image.data).toBe(IMAGE);
+    expect(result.current.placeholder).toBeNull();
+  });
+
+  it('shows it during the settle delay too, and in the channel shown', async () => {
+    const { result, rerender } = mount(listed('track_A'));
+    await tick();
+    rerender(listed('track_B', { channel: 'IRM' }));
+    await tick(100);
+
+    expect(result.current.settled).toBe(false);
+    expect(result.current.placeholder?.url).toBe('/previews/track_B/IRM.png');
+  });
+
+  it('shows none once the image has failed', async () => {
+    answer({ image: () => Promise.reject(new Error('boom')) });
+    const { result } = mount(listed('track_A'));
+    await deliver();
+
+    expect(result.current.image.error?.message).toBe('boom');
+    expect(result.current.placeholder).toBeNull();
+  });
+
+  it('shows none without a thumbnail that is ready, a frame count or the list', () => {
+    const cases: KymographRenderInput[] = [
+      listed('track_A', { tracks: [summary('track_A', false)] }),
+      listed('track_A', { frameCount: 0 }),
+      listed('track_A', { frameCount: undefined }),
+      listed('track_Z'),
+      input('track_A'),
+      listed('', {
+        target: { kind: 'transient', polylineId: 'p3', frameIndex: 2 },
+      }),
+    ];
+    for (const props of cases) {
+      expect(mount(props).result.current.placeholder).toBeNull();
+    }
+  });
+});
+
+describe('the MTs beside the one open', () => {
+  const summary = (trackId: string): KymoTrackSummary => ({
+    trackId,
+    label: trackId,
+    ordinal: 1,
+    firstFrameIndex: 0,
+    lastFrameIndex: 3,
+    framesPresent: 4,
+    nColumns: 50,
+    sets: {},
+    previews: { GFP: { url: `/previews/${trackId}/GFP.png`, ready: true } },
+  });
+  const LIST = ['track_A', 'track_B', 'track_C'].map(summary);
+  const listed = (
+    trackId: string,
+    over: Partial<KymographRenderInput> = {}
+  ): KymographRenderInput =>
+    input(trackId, { tracks: LIST, frameCount: 4, ...over });
+  const asked = () => render.mock.calls.map(call => call.slice(0, 3));
+  /** [trackId, mode] of every request, in order. */
+  const modes = () => render.mock.calls.map(c => [c[1], c[2].mode]);
+  const imageAnswer = async (body: KymoRenderRequest) =>
+    response([], { mode: 'image', pngBase64: body.channelColor ?? null });
+
+  it('asks for their images once its own image is there, and nothing else of theirs', async () => {
+    const image = held();
+    render.mockImplementation((_c, trackId, body) =>
+      trackId === 'track_B' && body.mode === 'image' ? image.promise : never()
+    );
+    mount(listed('track_B'));
+    await tick(1000);
+    expect(asked()).toStrictEqual([
+      ['c1', 'track_B', IMAGE_BODY],
+      ['c1', 'track_B', SAVED_BODY],
+    ]);
+
+    image.resolve(response([], { mode: 'image', pngBase64: 'cG5n' }));
+    await deliver();
+    expect(asked().slice(2)).toStrictEqual([
+      ['c1', 'track_A', IMAGE_BODY],
+      ['c1', 'track_C', IMAGE_BODY],
+    ]);
+  });
+
+  it('stepping to one shows its image at once and asks for it no second time', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    const { result, rerender } = mount(listed('track_A'));
+    await deliver();
+    expect(modes()).toStrictEqual([
+      ['track_A', 'image'],
+      ['track_A', 'saved'],
+      ['track_B', 'image'],
+    ]);
+
+    rerender(listed('track_B'));
+    expect(result.current.settled).toBe(false);
+    expect(result.current.image.data?.pngBase64).toBe('#00FF00');
+    expect(result.current.placeholder).toBeNull();
+    // Not while the user may only be passing through it.
+    await tick(100);
+    expect(asked()).toHaveLength(3);
+
+    // track_A is in the cache: only track_C is asked for.
+    await tick(150);
+    await deliver();
+    expect(modes().slice(3).sort()).toEqual([
+      ['track_B', 'saved'],
+      ['track_C', 'image'],
+    ]);
+  });
+
+  it('asks for them again in a new colour, once the image in it is there', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    const { rerender } = mount(listed('track_A'));
+    await deliver();
+    rerender(listed('track_A', { channelColor: '#FF0000' }));
+    await deliver();
+
+    // The image of track_A, then of track_B, in each colour; none of track_B
+    // in the new colour before the one of track_A is there.
+    expect(
+      render.mock.calls
+        .filter(c => c[2].mode === 'image')
+        .map(c => [c[1], c[2].channelColor])
+    ).toEqual([
+      ['track_A', '#00FF00'],
+      ['track_B', '#00FF00'],
+      ['track_A', '#FF0000'],
+      ['track_B', '#FF0000'],
+    ]);
+  });
+
+  it('asks for them as background work, the open one as an editor request', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    mount(listed('track_B'));
+    await deliver();
+    const priorityOf = (trackId: string, mode: string) =>
+      render.mock.calls.find(c => c[1] === trackId && c[2].mode === mode)?.[4];
+    expect(priorityOf('track_B', 'image')).toBeUndefined();
+    expect(priorityOf('track_B', 'saved')).toBeUndefined();
+    expect(priorityOf('track_A', 'image')).toEqual({ priority: 'background' });
+    expect(priorityOf('track_C', 'image')).toEqual({ priority: 'background' });
+  });
+
+  it('asks for nothing beside it on a line the server does not keep', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    mount(listed('track_B', { lineWidth: 3, lineReduce: 'max' }));
+    await deliver();
+    expect(modes()).toStrictEqual([
+      ['track_B', 'image'],
+      ['track_B', 'saved'],
+    ]);
+  });
+
+  it('drops what it asked for once another opens, and asks for the image of the one opened again as an editor request', async () => {
+    render.mockImplementation((_c, trackId, body) =>
+      trackId === 'track_B' && body.mode === 'image'
+        ? imageAnswer(body)
+        : never()
+    );
+    const { result, rerender } = mount(listed('track_B'));
+    await deliver();
+    const images = (trackId: string) =>
+      render.mock.calls.filter(c => c[1] === trackId && c[2].mode === 'image');
+    const [besideA] = images('track_A');
+    const [besideC] = images('track_C');
+    expect(besideA[3]?.aborted).toBe(false);
+    expect(besideC[3]?.aborted).toBe(false);
+    expect(besideC[4]).toEqual({ priority: 'background' });
+
+    rerender(listed('track_C'));
+    await tick(1);
+    // track_A's is nobody's any more. track_C's has no answer yet, and as
+    // background work it would wait for the ML behind every request of the
+    // editor: dropped too, while the thumbnail shows.
+    expect(besideA[3]?.aborted).toBe(true);
+    expect(besideC[3]?.aborted).toBe(true);
+    expect(images('track_C')).toHaveLength(1);
+    expect(result.current.image.error).toBeNull();
+    expect(result.current.placeholder).toMatchObject({
+      url: '/previews/track_C/GFP.png',
+    });
+
+    // Once track_C settles, its image query asks again, as the editor.
+    await tick(250);
+    await deliver();
+    const asOpen = images('track_C');
+    expect(asOpen).toHaveLength(2);
+    expect(asOpen[1][2]).toStrictEqual(IMAGE_BODY);
+    expect(asOpen[1][4]).toBeUndefined();
+    expect(asOpen[1][3]?.aborted).toBe(false);
+  });
+
+  it('drops what it asked for when the editor closes', async () => {
+    render.mockImplementation((_c, trackId, body) =>
+      trackId === 'track_B' && body.mode === 'image'
+        ? imageAnswer(body)
+        : never()
+    );
+    const { unmount } = mount(listed('track_B'));
+    await deliver();
+    const neighbourSignals = render.mock.calls
+      .filter(c => c[1] !== 'track_B')
+      .map(c => c[3]);
+    expect(neighbourSignals).toHaveLength(2);
+    unmount();
+    await tick(1);
+    expect(neighbourSignals.map(signal => signal?.aborted)).toEqual([true, true]);
+  });
+
+  it('asks for nothing beside an untracked polyline or without the list', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    mount(input('track_B'));
+    await deliver();
+    expect(render.mock.calls.map(c => c[1])).toEqual(['track_B', 'track_B']);
+
+    render.mockClear();
+    mount(
+      listed('', {
+        target: { kind: 'transient', polylineId: 'p3', frameIndex: 2 },
+      })
+    );
+    await deliver();
     expect(render).not.toHaveBeenCalled();
   });
 });

@@ -23,6 +23,7 @@
  */
 
 import { previewService } from '../previews/previewService';
+import { kymographStoreService } from '../kymographs/kymographStoreService';
 import axios from 'axios';
 import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
@@ -810,6 +811,12 @@ async function _runTrackingForContainerInner(
   }
 
   if (updates.length > 0) {previewService.notifyContainerChanged(containerId);}
+  // A pass that skipped nothing has settled every trackId: compute the
+  // kymographs the editor opens next. One that skipped runs again, and that
+  // run queues them.
+  if (skippedFrames === 0) {
+    requestKymographStore(containerId);
+  }
 
   const uniqueTracks = new Set(Object.values(assignments)).size;
   logger.info(
@@ -817,6 +824,24 @@ async function _runTrackingForContainerInner(
     'TrackerService'
   );
   return { skippedFrames };
+}
+
+/**
+ * Queue the kymograph store of every channel of a tracked video
+ * (`kymographs/kymographStoreService.ts`). Never throws; a failure costs only
+ * the head start, and the first page that lists the video's thumbnails
+ * queues it again.
+ */
+function requestKymographStore(containerId: string): void {
+  void kymographStoreService
+    .requestContainer(containerId)
+    .catch(err => {
+      logger.warn(
+        `Tracker: could not queue the kymograph store of ${containerId}`,
+        'TrackerService',
+        { error: err instanceof Error ? err.message : String(err) }
+      );
+    });
 }
 
 /** Fire-and-forget version used by post-segmentation hooks. */

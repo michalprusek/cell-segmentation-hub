@@ -35,6 +35,9 @@ export const TRAJECTORY_CSV_HEADER: readonly string[] = [
   'intensity_minus_background',
   'bright',
   'edge_touch',
+  // As in the workbook, where it was appended after the calibration.
+  'time_edge',
+  // Last, as in the workbook (#717), appended after `time_edge`.
   'flat_field_profile',
 ];
 
@@ -69,6 +72,7 @@ export function trajectoriesToCsv(
         m?.intensityMinusBackground,
         m?.bright,
         m?.edge,
+        m?.timeEdge,
         m ? flatFieldProfile : null,
       ]
         .map(cell)

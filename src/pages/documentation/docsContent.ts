@@ -631,6 +631,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'videoEditor',
             'contextMenu',
             'untracked',
+            'precomputed',
           ]),
         },
         { kind: 'heading', text: s('docs.kymographs.editing') },

@@ -49,6 +49,7 @@ import sys
 import threading
 import uuid
 from collections import OrderedDict
+from importlib import metadata as importlib_metadata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Literal, NamedTuple, Optional, Tuple
@@ -92,6 +93,100 @@ import flat_field  # noqa: E402
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Raise whenever a CODE change makes ``/kymograph`` answer the SAME request
+# differently: the colour rendering of ``png_base64``, the raw encoding
+# (``_encode_raw_png``), sampling, trajectory detection or measurement (this
+# file, ``models/kymobutler``, ``models/mt_measure.py``), the edge tolerances
+# (``TIME_EDGE_TOL_ROWS``), the fields of a track. Node keeps answers on disk
+# under a version that contains ``kymograph_answer_version()``
+# (``backend/src/services/kymographs/kymographRenderStore.ts``) and never
+# expires them, so an answer that changes without the version changing is
+# served stale for ever. The function adds what changes without an edit here:
+# the default KymoButler weights (from the environment) and the installed
+# versions of ``KYMOGRAPH_LIBRARIES``. A requirement outside that list that
+# changes the answer still needs a raise here.
+KYMOGRAPH_ANSWER_REVISION = "2026-12-18.1"
+
+# The installed distributions a kymograph answer depends on: sampling (numpy,
+# scipy), KymoButler's network and post-processing (torch, scikit-image,
+# opencv) and the PNGs (Pillow). Their versions are part of the answer
+# version, so a bump of any of them in requirements.txt retires every kept
+# answer.
+KYMOGRAPH_LIBRARIES = (
+    "numpy",
+    "scipy",
+    "scikit-image",
+    "opencv-python-headless",
+    "Pillow",
+    "torch",
+)
+
+
+def _library_versions(lookup=importlib_metadata.version) -> str:
+    """``name=version`` of each of ``KYMOGRAPH_LIBRARIES``, comma-separated;
+    ``absent`` for one that is not installed, which is as much a version as
+    any other."""
+    parts = []
+    for dist in KYMOGRAPH_LIBRARIES:
+        try:
+            parts.append(f"{dist}={lookup(dist)}")
+        except importlib_metadata.PackageNotFoundError:
+            parts.append(f"{dist}=absent")
+    return ",".join(parts)
+
+
+_answer_version: Optional[str] = None
+
+
+def kymograph_answer_version() -> Optional[str]:
+    """What this ML answers a kymograph request with: the revision above, the
+    BiNet weights a request without ``kymobutler_weights`` runs (the name and,
+    for a staged variant, its pinned SHA256) and the versions of
+    ``KYMOGRAPH_LIBRARIES``.
+
+    Kept for the process once known: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read
+    once at import and a weights switch is an ml recreate. None, and asked
+    again next time, when the default does not resolve (a mistyped name, or an
+    environment without KymoButler's dependencies): Node then keeps nothing,
+    because a name that would be the same for every set of weights cannot tell
+    two of them apart. Never raises.
+    """
+    global _answer_version
+    if _answer_version is None:
+        try:
+            name = resolve_binet_weights(None)
+            import kymobutler  # noqa: E402  (path set by api.kymograph_velocity)
+
+            sha = kymobutler.BINET_WEIGHTS_SHA256.get(name, "upstream")
+        except Exception as exc:  # noqa: BLE001 - answered as "no version"
+            logger.warning(
+                "Kymograph answer version unknown: default weights do not "
+                "resolve (%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
+            return None
+        _answer_version = (
+            f"{KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+{_library_versions()}"
+        )
+    return _answer_version
+
+
+class KymographVersionResponse(BaseModel):
+    # None: this ML cannot name its default weights (see above).
+    answer_version: Optional[str]
+
+
+@router.get("/kymograph/version", response_model=KymographVersionResponse)
+def kymograph_version() -> KymographVersionResponse:
+    """The version Node puts into the name of every kymograph it keeps.
+
+    A plain ``def``: FastAPI runs it on its thread pool, never on
+    ``_KYMOGRAPH_EXECUTOR``, so it answers while a render runs; once known it
+    is a kept string.
+    """
+    return KymographVersionResponse(answer_version=kymograph_answer_version())
 
 # Storage root that the ML container may access. Matches the volume mount in
 # docker-compose (./backend/uploads → /app/uploads) and the UPLOAD_DIR env
@@ -1247,6 +1342,26 @@ class KymographRequest(BaseModel):
     # download — and ``KymographServiceResult.csvBase64`` must become
     # `string | null` in the same change, or a null reaches the download handler.
     include_csv: bool = True
+    # Also return the sampled matrix itself as ``raw_png_b64``: a 16-bit
+    # single-channel grayscale PNG, rows = this request's frames sorted by
+    # ``frame``, columns = samples along the microtubule, plus ``raw_min`` /
+    # ``raw_max``, the range of the matrix. The 65536 levels span that range:
+    # ``q = rint((kymo - raw_min) / (raw_max - raw_min) * 65535)``, so a value
+    # in the frames' units is ``raw_min + q * (raw_max - raw_min) / 65535``
+    # (``_encode_raw_png``; every q is 0 when the range is empty). A kymograph
+    # spans a few to a few thousand counts, so this keeps ~1/65535 of its span
+    # where rounding to whole counts lost up to half a count (2.5 % of a
+    # 20-count span: 6 levels of the 8-bit picture).
+    #
+    # The kymograph editor draws the kymograph itself from this, with a
+    # window, brightness/contrast, a histogram and the user's colour, as the
+    # segmentation editor draws 16-bit frames. ``png_base64`` is unchanged: the
+    # export and the thumbnails keep reading the colour-mapped PNG.
+    #
+    # Defaults False and Node sends it only when True, so an old request
+    # validates and is answered byte for byte as before. **Deploy ml before the
+    # Node that sets it** (``extra="forbid"``).
+    include_raw: bool = False
     # Trajectories to measure INSTEAD of running KymoButler. A point's row indexes
     # THIS request's frames sorted by ``frame`` (Node owns frameIndex <-> row); its
     # column is sub-pixel, in ``[0, n_samples - 1]``. The models cannot see
@@ -1335,6 +1450,13 @@ class KymographTrack(BaseModel):
     # Does the trajectory reach a kymograph end (motor continues onto MT outside
     # the imaged segment). Literal both documents and enforces the closed set.
     edge: Literal["left", "right", "both", "none"] = "none"
+    # Does the trajectory reach the first / last ROW of this kymograph (it was
+    # already there when the recording began, or still there when it ended), so
+    # its run is censored by the recording window. Rows are the frames this
+    # request sampled (by row, never by frame number). See ``time_edge_touch``.
+    # Response only (supplied tracks are ``KymographSuppliedTrack``), so an
+    # older backend, which maps the fields it knows by name, ignores it.
+    time_edge: Literal["first", "last", "both", "none"] = "none"
     # Background-subtracted intensity along the trajectory (raw pixel units).
     intensity_signal: Optional[float] = None
     intensity_background: Optional[float] = None
@@ -1413,6 +1535,15 @@ class KymographResponse(BaseModel):
     # (intensity vs. position) per frame, in frame order. None otherwise, or if
     # the (optional) profile render failed — the base kymograph is never blocked.
     profiles: Optional[List[ProfilePng]] = None
+    # Populated only when the request set ``include_raw``: the sampled matrix as
+    # a 16-bit grayscale PNG over the range ``raw_min`` .. ``raw_max``
+    # (``_encode_raw_png``). None otherwise.
+    raw_png_b64: Optional[str] = None
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
+    # ``kymograph_answer_version()`` of the ML that computed this answer, so a
+    # caller that keeps answers can tell one computed by another release.
+    answer_version: Optional[str] = None
     # The label of the illumination profile the trajectory intensities were
     # divided by (``<reference file>:<channel>:<profile id>``), or None when
     # they were not corrected. See ``KymographRequest.flat_field``.
@@ -2311,6 +2442,43 @@ def _linear_gradient(values: np.ndarray, hex_color: str) -> np.ndarray:
     return (rgb * 255.0).astype(np.uint8)
 
 
+def _encode_raw_png(kymo: np.ndarray, mn: float, mx: float) -> str:
+    """The sampled matrix as a base64 16-bit single-channel grayscale PNG.
+
+    Row r is the kymograph's row r (this request's frames sorted by ``frame``),
+    column c its sample c along the microtubule. The 65536 levels span
+    ``mn`` .. ``mx``, the range ``png_base64`` is normalised with:
+    ``q = rint((kymo - mn) / (mx - mn) * 65535)`` (half to even), clipped to
+    [0, 65535]. ``q / 65535`` is then the normalised value the picture was
+    coloured from, to within 0.5/65535, which is what lets Node draw the same
+    picture in another colour (``kymographRecolour.ts``). An empty range
+    (``mx - mn`` not above the 1e-9 the picture divides by) writes every q as
+    0, as the picture paints it. A NaN sample over a finite range is written
+    as 0. In an answer the range is ``kymo.min()`` .. ``kymo.max()``, so a NaN
+    anywhere (no sampler path produces one today) makes the range itself NaN:
+    every q is 0, the answer's ``raw_min`` / ``raw_max`` are serialised as
+    null, and Node drops the raw samples (``rawOf`` in kymographService.ts),
+    so the editor shows ``png_base64``.
+
+    Little-endian ``uint16`` makes Pillow open it as mode ``I;16``, which its
+    PNG writer stores as bit depth 16, colour type 0 (grayscale), big-endian
+    on disk as the PNG specification requires.
+    """
+    from PIL import Image as PILImage
+
+    span = mx - mn
+    if span > 1e-9:
+        norm = (np.asarray(kymo, dtype=np.float64) - mn) / span
+        values = np.clip(np.rint(np.nan_to_num(norm * 65535.0, nan=0.0)), 0, 65535)
+    else:
+        values = np.zeros(np.shape(kymo))
+    buf = io.BytesIO()
+    PILImage.fromarray(np.ascontiguousarray(values, dtype="<u2")).save(
+        buf, format="PNG"
+    )
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _render_profiles(
     kymo: np.ndarray,
     frames: List[KymographFrameInput],
@@ -2923,6 +3091,16 @@ def _finish_kymograph(
     PILImage.fromarray(rgb).save(buf, format="PNG")
     png_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
+    # The matrix itself, for a caller that draws the kymograph on its own
+    # (``KymographRequest.include_raw``), over the range the PNG above was
+    # normalised with.
+    raw_b64: Optional[str] = None
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
+    if req.include_raw:
+        raw_b64 = _encode_raw_png(kymo, mn, mx)
+        raw_min, raw_max = mn, mx
+
     # Render the "segmented kymograph" whenever the caller asked for it — even
     # with zero tracks (then it's just the kymograph, which is still the image
     # the export wants). raw_tracks may be empty; render_overlay handles that.
@@ -2974,6 +3152,10 @@ def _finish_kymograph(
         velocity_error=velocity_error,
         kymobutler_weights=kymobutler_weights,
         profiles=profiles,
+        raw_png_b64=raw_b64,
+        raw_min=raw_min,
+        raw_max=raw_max,
+        answer_version=kymograph_answer_version(),
         flat_field_profile=flat_label,
         flat_field_skipped=plan.flat_skipped,
     )

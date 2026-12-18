@@ -48,6 +48,10 @@ export const VELOCITY_HEADER: readonly string[] = [
   'edge_touch',
   'pixel_size_um',
   'frame_interval_ms',
+  // Appended, never inserted: a reader that addresses columns by position
+  // keeps working. Whether the trajectory reaches the first / last frame of
+  // its kymograph (first / last / both / none).
+  'time_edge',
   // Appended: the profile `intensity_minus_background` was divided by.
   'flat_field_profile',
 ];

@@ -306,6 +306,33 @@ unchanged (70 of the 200).
 **Deploy the ML service before any backend that sends `tracks`:** the request
 models are `extra="forbid"`, so an older ml container answers 422.
 
+`include_raw: true` adds the sampled matrix itself: `raw_png_b64`, a 16-bit
+grayscale PNG (rows = kymograph rows, columns = samples) whose levels span
+`[raw_min, raw_max]`, the matrix's own range (the one `png_base64` is
+normalised with): `q = rint((kymo - raw_min) / (raw_max - raw_min) * 65535)`,
+all 0 when the span is at most 1e-9 (`_encode_raw_png`). Node draws another
+colour from it (`kymographRecolour.ts`) within one level of `png_base64`.
+Node retries once without the field when an ml container older than it
+answers 422.
+
+Every answer carries `answer_version`: `KYMOGRAPH_ANSWER_REVISION`, the
+default BiNet weights (`<name>:<sha256 or "upstream">`) and the installed
+versions of `KYMOGRAPH_LIBRARIES` (numpy, scipy, scikit-image,
+opencv-python-headless, Pillow, torch; `name=version`, `absent` when not
+installed, joined by `,`), the three joined by `+`. The string is opaque: a
+version may hold a `+` of its own (a CUDA build of torch), and Node only
+compares it whole and hashes it into the store key, never splits it.
+`GET /api/v1/kymograph/version` answers the same
+`{ "answer_version": … }` (null when the default weights do not resolve).
+Node names it in every kymograph it keeps on disk (`kymographRenderStore.ts`)
+and never expires them, so **raise `KYMOGRAPH_ANSWER_REVISION` in
+`tracker_kymograph.py` whenever a code change makes this endpoint answer the
+same request differently**: rendering, the raw encoding, sampling, detection,
+measurement (`tracker_kymograph.py`, `models/kymobutler`,
+`models/mt_measure.py`), `TIME_EDGE_TOL_ROWS`, a field of a track; also for a
+requirement outside `KYMOGRAPH_LIBRARIES` that changes the answer. A weights
+switch or a bump of one of those libraries needs no edit.
+
 ### `POST /api/v1/kymograph/batch`
 
 `{ "items": [ <KymographRequest>, ... ] }` → `{ "results": [ { "kymograph": … }

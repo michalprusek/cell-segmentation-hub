@@ -82,10 +82,18 @@ vi.mock('../cacheService', () => ({
 import {
   buildKymograph,
   buildKymographBatch,
+  everyTrackHasTimeEdge,
+  kymographFlatFieldStamp,
   KymographTrackNotFoundError,
   loadKymographContainerContext,
   mlBodyOutputPixels,
+  withWireTimeEdges,
+  type KymographServiceResult,
 } from '../kymographService';
+import {
+  forgetKymographAnswerVersion,
+  kymographAnswerVersion,
+} from '../kymographs/kymographMlVersion';
 import {
   NOT_A_CONTAINER_ERROR,
   NO_FRAMES_ERROR,
@@ -859,6 +867,83 @@ describe('buildKymograph', () => {
 
       expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
     });
+
+    // The kymograph store names its trajectories by this stamp
+    // (kymographRenderStore.ts): it must change with whatever is sent.
+    describe('the stamp of what is sent', () => {
+      const CONTAINER = {
+        id: 'container-1',
+        projectId: 'proj-42',
+        channels: [
+          { name: 'IRM', type: 'irm' },
+          { name: 'TIRF_488', type: 'fluorescent' },
+          { name: 'added_561', type: 'fluorescent', pngBacked: true },
+        ],
+      };
+      const sidecar = (channels: Record<string, unknown>) =>
+        files.set(
+          path.join(containerDir, 'flat_field.json'),
+          JSON.stringify({
+            schema: 'spheroseg.flat_field_sidecar/1',
+            createdAt: '2026-12-18T00:00:00Z',
+            references: ['insol.nd2'],
+            channels,
+            skipped: {},
+          })
+        );
+
+      it("is 'none' where nothing is sent", async () => {
+        expect(await kymographFlatFieldStamp(CONTAINER, 'IRM')).toBe('none');
+        expect(await kymographFlatFieldStamp(CONTAINER, 'added_561')).toBe(
+          'none'
+        );
+        expect(await kymographFlatFieldStamp(CONTAINER, 'gone')).toBe('none');
+        files.delete(path.join(containerDir, 'flat_field.json'));
+        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
+          'none'
+        );
+      });
+
+      it('is a hash of what is sent, and changes with the profile and the shifts', async () => {
+        const first = await kymographFlatFieldStamp(CONTAINER, 'TIRF_488');
+        expect(first).toMatch(/^[0-9a-f]{40}$/);
+        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
+          first
+        );
+
+        sidecar({
+          TIRF_488: { ...profile, coefficients: [1, 0.06, -0.05] },
+        });
+        const otherProfile = await kymographFlatFieldStamp(
+          CONTAINER,
+          'TIRF_488'
+        );
+        expect(otherProfile).not.toBe(first);
+
+        sidecar({ TIRF_488: profile });
+        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
+          first
+        );
+        files.set(
+          path.join(containerDir, 'registration.json'),
+          JSON.stringify({
+            channels: ['IRM', 'TIRF_488'],
+            frames: {
+              '0': [
+                [0, 0],
+                [1, -3],
+              ],
+            },
+          })
+        );
+        const otherShifts = await kymographFlatFieldStamp(
+          CONTAINER,
+          'TIRF_488'
+        );
+        expect(otherShifts).not.toBe(first);
+        expect(otherShifts).not.toBe(otherProfile);
+      });
+    });
   });
 
   // ── Response mapping ──────────────────────────────────────────────────────
@@ -900,6 +985,12 @@ describe('buildKymograph', () => {
         kymobutlerWeights: null,
         // Likewise: no profile was sent, so nothing was corrected.
         flatFieldProfile: null,
+        // Not asked for: null, not absent.
+        rawPngBase64: null,
+        rawRange: null,
+        // The answer names no version (an ml container older than the
+        // field): null, and nothing of it is kept in the store.
+        answerVersion: null,
       });
     });
 
@@ -1283,10 +1374,24 @@ describe('buildKymograph', () => {
       expect(res.tracks?.[0].intensityBackground).toBe(100);
       expect(res.tracks?.[0].intensityMinusBackground).toBe(700);
       expect(res.tracks?.[0].edge).toBe('right');
+      // An ml container older than the time-edge flag sends none: null, which
+      // is not 'none' and keeps the answer out of every cache.
+      expect(res.tracks?.[0].timeEdge).toBeNull();
       // Bright flag defaults to false when the ML track omits it.
       expect(res.tracks?.[0].bright).toBe(false);
       expect(res.pixelSizeUm).toBe(0.07245);
       expect(res.frameIntervalMs).toBe(400);
+    });
+
+    it('passes the time-edge flag through from the ML response', async () => {
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: {
+          ...ML_WITH_TRACKS.data,
+          tracks: [{ ...ML_WITH_TRACKS.data.tracks[0], time_edge: 'both' }],
+        },
+      });
+      const res = await call(true);
+      expect(res.tracks?.[0].timeEdge).toBe('both');
     });
 
     it('passes the bright outlier flag through from the ML response', async () => {
@@ -1406,6 +1511,142 @@ describe('buildKymograph', () => {
     });
   });
 
+  // ── An ML older than include_raw ─────────────────────────────────────────
+  describe('an ML older than include_raw', () => {
+    const INPUT = {
+      videoContainerId: 'container-1',
+      polylineId: 'poly-1',
+      frameIndex: 0,
+      sourceChannel: 'IRM',
+      includeRaw: true,
+      useCache: true,
+    };
+    /** What FastAPI answers a field `extra='forbid'` does not know
+     *  (`validation_exception_handler` in api/main.py). */
+    const refused = (field: string) =>
+      Object.assign(new Error('Request failed with status code 422'), {
+        isAxiosError: true,
+        response: {
+          status: 422,
+          data: {
+            detail: [
+              {
+                type: 'extra_forbidden',
+                loc: ['body', field],
+                msg: 'Extra inputs are not permitted',
+              },
+            ],
+          },
+        },
+      });
+
+    beforeEach(() => {
+      mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+        makeFrame(1, [POLYLINE_STATIC]),
+      ]);
+      (axios as unknown as { isAxiosError: unknown }).isAxiosError = (
+        e: { isAxiosError?: boolean } | null
+      ) => e?.isAxiosError === true;
+    });
+
+    it('is asked once more without it, and the answer has no raw samples and is not cached', async () => {
+      mockAxios.post = vi
+        .fn()
+        .mockRejectedValueOnce(refused('include_raw'))
+        .mockResolvedValue(ML_RESPONSE);
+      const res = await buildKymograph(INPUT);
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+      expect(mockAxios.post.mock.calls[0][1].include_raw).toBe(true);
+      expect(mockAxios.post.mock.calls[1][1]).not.toHaveProperty('include_raw');
+      // Everything else of the body is the same.
+      const { include_raw: _first, ...firstRest } = mockAxios.post.mock.calls[0][1];
+      expect(mockAxios.post.mock.calls[1][1]).toEqual(firstRest);
+      expect(res.pngBase64).toBe('iVBOR');
+      expect(res.rawPngBase64).toBeNull();
+      expect(cacheMocks.set).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'ML refused include_raw: kymograph asked again without it',
+        'KymographService',
+        expect.objectContaining({ videoContainerId: 'container-1' })
+      );
+    });
+
+    it('a 422 for another field is not asked again', async () => {
+      mockAxios.post = vi.fn().mockRejectedValue(refused('line_width'));
+      await expect(buildKymograph(INPUT)).rejects.toThrow('422');
+      expect(mockAxios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('a request that did not send it is not asked again', async () => {
+      mockAxios.post = vi.fn().mockRejectedValue(refused('include_raw'));
+      await expect(
+        buildKymograph({ ...INPUT, includeRaw: false })
+      ).rejects.toThrow('422');
+      expect(mockAxios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refusal of the retry is the error', async () => {
+      mockAxios.post = vi.fn().mockRejectedValue(refused('include_raw'));
+      await expect(buildKymograph(INPUT)).rejects.toThrow('422');
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // ── The ML's answer version ───────────────────────────────────────────────
+  describe('the answer version', () => {
+    const INPUT = {
+      videoContainerId: 'container-1',
+      polylineId: 'poly-1',
+      frameIndex: 0,
+      sourceChannel: 'IRM',
+    };
+
+    beforeEach(() => {
+      forgetKymographAnswerVersion();
+      mockPrisma.image.findUnique.mockResolvedValue(makeContainer());
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+      ]);
+    });
+
+    it('is mapped, and noted as the ML current one without asking it', async () => {
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: { ...ML_RESPONSE.data, answer_version: '2026-12-18.1+finetuned:33bf' },
+      });
+      const res = await buildKymograph(INPUT);
+      expect(res.answerVersion).toBe('2026-12-18.1+finetuned:33bf');
+      expect(await kymographAnswerVersion()).toBe('2026-12-18.1+finetuned:33bf');
+    });
+
+    it('an answer of an ML older than the field names none', async () => {
+      const res = await buildKymograph(INPUT);
+      expect(res.answerVersion).toBeNull();
+    });
+  });
+
+  describe('timeEdge at the exits', () => {
+    const base = { tracks: [{ timeEdge: 'first' }, { timeEdge: null }] } as unknown as KymographServiceResult;
+
+    it('everyTrackHasTimeEdge is false when one track lacks it, true for none or all', () => {
+      expect(everyTrackHasTimeEdge(base)).toBe(false);
+      expect(everyTrackHasTimeEdge({ ...base, tracks: undefined })).toBe(true);
+      expect(
+        everyTrackHasTimeEdge({ ...base, tracks: [base.tracks![0]] })
+      ).toBe(true);
+    });
+
+    it("withWireTimeEdges sends an unknown flag as 'none' and leaves a known one", () => {
+      expect(withWireTimeEdges(base).tracks?.map(t => t.timeEdge)).toEqual([
+        'first',
+        'none',
+      ]);
+      const known = { ...base, tracks: [base.tracks![0]] };
+      expect(withWireTimeEdges(known)).toBe(known);
+    });
+  });
+
   // ── Response cache ─────────────────────────────────────────────────────────
   describe('response cache', () => {
     // The cache is opt-IN; the kymograph route is the caller that opts in.
@@ -1438,6 +1679,69 @@ describe('buildKymograph', () => {
       expect(mockAxios.post).toHaveBeenCalledTimes(1);
       expect(warm).toEqual(cold);
       expect(lookupKey(1)).toBe(lookupKey(0));
+    });
+
+    it('a request for the raw samples never reads an entry without them', async () => {
+      await buildKymograph(INPUT);
+      await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+      expect(lookupKey(1)).not.toBe(lookupKey(0));
+      expect(mockAxios.post.mock.calls[1][1].include_raw).toBe(true);
+    });
+
+    it('an answer that lacks the raw samples it was asked for is not cached', async () => {
+      // The default ML answer here carries no raw fields. Cached, it would sit
+      // under the raw key for 30 minutes and every editor open in that time
+      // would get a picture it cannot window.
+      await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(cacheMocks.set).not.toHaveBeenCalled();
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: {
+          png_base64: 'iVBOR',
+          csv_base64: 'ZnJhbW',
+          frame_count: 2,
+          length_px: 55,
+          raw_png_b64: 'UkFX',
+          raw_min: 1,
+          raw_max: 9,
+        },
+      });
+      const second = await buildKymograph({ ...INPUT, includeRaw: true });
+      expect(mockAxios.post).toHaveBeenCalledTimes(1);
+      expect(second.rawPngBase64).toBe('UkFX');
+      expect(cacheMocks.set).toHaveBeenCalledTimes(1);
+    });
+
+    it('an answer whose track lacks time_edge (an ML older than the flag) is served but not cached', async () => {
+      const track = {
+        points: [
+          [0, 10],
+          [1, 11],
+        ],
+        net_pxframe: 0.5,
+        snr: 4.2,
+        total_run_time_frames: 4,
+        total_run_displacement_px: 2,
+        edge: 'right',
+        intensity_signal: 800,
+        intensity_background: 100,
+        intensity_minus_bg: 700,
+      };
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: { ...ML_RESPONSE.data, tracks: [track] },
+      });
+      const first = await buildKymograph({ ...INPUT, detectVelocity: true });
+      expect(first.tracks?.[0].timeEdge).toBeNull();
+      expect(cacheMocks.set).not.toHaveBeenCalled();
+      await buildKymograph({ ...INPUT, detectVelocity: true });
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+
+      // The same answer with the flag is cached.
+      mockAxios.post = vi.fn().mockResolvedValue({
+        data: { ...ML_RESPONSE.data, tracks: [{ ...track, time_edge: 'none' }] },
+      });
+      await buildKymograph({ ...INPUT, detectVelocity: true });
+      expect(cacheMocks.set).toHaveBeenCalledTimes(1);
     });
 
     it('a warm hit does not read any frame polygons', async () => {
@@ -3129,6 +3433,55 @@ describe('buildKymographBatch', () => {
     expect(mockAxios.post.mock.calls[0][1].items[0].include_csv).toBe(false);
     expect(out[0].result?.csvBase64).toBeNull();
   });
+
+  it('forwards include_raw:true and maps the raw matrix and its range back', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({
+      data: {
+        results: [
+          item({ raw_png_b64: 'UkFX', raw_min: 101.25, raw_max: 4000.5 }),
+        ],
+      },
+    });
+    const out = await buildKymographBatch([
+      inputFor('poly-a', { includeRaw: true }),
+    ]);
+    expect(mockAxios.post.mock.calls[0][1].items[0].include_raw).toBe(true);
+    expect(out[0].result?.rawPngBase64).toBe('UkFX');
+    expect(out[0].result?.rawRange).toEqual([101.25, 4000.5]);
+  });
+
+  it('omits include_raw when the caller did not ask, and answers null', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({ data: { results: [item()] } });
+    const out = await buildKymographBatch([
+      inputFor('poly-a', { includeRaw: false }),
+    ]);
+    expect(mockAxios.post.mock.calls[0][1].items[0]).not.toHaveProperty(
+      'include_raw'
+    );
+    expect(out[0].result?.rawPngBase64).toBeNull();
+    expect(out[0].result?.rawRange).toBeNull();
+  });
+
+  it.each([
+    ['no range', { raw_png_b64: 'UkFX' }],
+    ['a null end', { raw_png_b64: 'UkFX', raw_min: null, raw_max: 9 }],
+    ['a non-number end', { raw_png_b64: 'UkFX', raw_min: '1', raw_max: 9 }],
+    ['a range without the PNG', { raw_min: 1, raw_max: 9 }],
+  ])(
+    'a raw answer with %s is no raw answer at all',
+    async (_label, fields) => {
+      // The editor cannot window a matrix without its range, nor a range
+      // without the matrix: both or neither.
+      mockAxios.post = vi
+        .fn()
+        .mockResolvedValue({ data: { results: [item(fields)] } });
+      const out = await buildKymographBatch([
+        inputFor('poly-a', { includeRaw: true }),
+      ]);
+      expect(out[0].result?.rawPngBase64).toBeNull();
+      expect(out[0].result?.rawRange).toBeNull();
+    }
+  );
 
   it('omits include_csv entirely when the caller did not opt out', async () => {
     // So a caller that never heard of the field posts byte-for-byte the body

@@ -131,6 +131,7 @@ const metrics = (net: number): KymoTrajectoryMetrics => ({
   intensityBackground: 100,
   intensityMinusBackground: 100,
   edge: 'none',
+  timeEdge: 'none',
   bright: false,
   phases: [],
 });
@@ -147,6 +148,8 @@ const base = (): KymoRenderResponse => ({
   mode: 'saved',
   pngBase64: null,
   csvBase64: null,
+  rawPngBase64: null,
+  rawRange: null,
   nColumns: 50,
   frames: [0, 1, 2, 3],
   pixelSizeUm: 0.1,
