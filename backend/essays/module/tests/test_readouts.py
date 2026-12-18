@@ -754,6 +754,107 @@ def test_irm_name_leaves_out_a_second_irm_only_a_refused_well_has(tmp_path, monk
             if c["key"].startswith("IRM")} == {"IRM_A": ("trace", "user"), "IRM_B": ("skip", "user")}
 
 
+def test_solution_name_may_name_a_solution_channel_only_a_refused_well_has(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718, round 2 (R1). 488 InSol is only in E05, which the layout
+    refuses (IRM in two files). ``--solution-name InSol`` repeats the role its name
+    gives it: it is read in no well either way, so the run measures D04 and D05 as
+    it does without the flag. The S4 guard refused it (exit 2), as if the flag had
+    made it a channel to segment or measure."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488"], base=1000)),
+             folder.add("WellD05_a.nd2", FakeND2(["IRM", "TIRF 488"], base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+             folder.add("WellE05_b.nd2", FakeND2(["IRM"], base=1000))]
+    rc, out = _run_measured(tmp_path, monkeypatch, files, "--solution-name", "InSol")
+    assert rc == 0, capsys.readouterr()
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    s = json.loads((out / "run_settings.json").read_text())
+    roles = {c["key"]: (c["role"], c["by"], c["solution"]) for c in s["plan"]["channels"]}
+    assert roles["488_InSol"] == ("solution", "user", None)
+    assert roles["TIRF_488"] == ("measure", "rule", None)
+
+
+#: Another place on the plate: stage XY 50 um away from fakes.FIELDS.
+SHIFTED = [(x + 50.0, y) for x, y in fakes.FIELDS]
+
+
+def test_a_partner_only_a_refused_recording_holds_is_no_partner(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718, round 2 (R2). 488 InSol is only in D04, in a file of
+    another place. Rule 4 kept it as TIRF 488's partner because D05, which does
+    not hold it, is read: D04 was refused (filesDoNotFit), D05 measured with an
+    empty solution column, run_settings.json named the partner and no noSolution
+    was said. A partner must be held by a recording that is read with it; here
+    none is, so both wells are measured without solution and the card says so."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(["IRM", "TIRF 488"], base=1000)),
+             folder.add("WellD04_b.nd2", FakeND2(["488 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellD05_a.nd2", FakeND2(["IRM", "TIRF 488"], base=1000))]
+    rc, out = _run_measured(tmp_path, monkeypatch, files)
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    s = json.loads((out / "run_settings.json").read_text())
+    assert {c["key"]: c["solution"] for c in s["plan"]["channels"] if c["role"] == "measure"} == {"TIRF_488": None}
+    assert {"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 488"}} in _notices(printed)
+
+
+def _two_488_solutions(folder, second):
+    """D04 and D05 hold IRM, TIRF 488 and 488 InSol; ``second`` places 488 Solution."""
+    files = []
+    for w in ("D04", "D05"):
+        files.append(folder.add(f"Well{w}_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)))
+        if second == "another-place":
+            files.append(folder.add(f"Well{w}_b.nd2", FakeND2(["488 Solution"], base=1000, stage=SHIFTED)))
+    if second == "a-well-without-irm":
+        files.append(folder.add("WellE05_a.nd2", FakeND2(["TIRF 488", "488 Solution"], base=1000)))
+    return files
+
+
+@pytest.mark.parametrize("second", ["another-place", "a-well-without-irm"])
+def test_a_partner_main_asked_about_is_still_asked_about(tmp_path, monkeypatch, folder, capsys, second):
+    """Review of PR #718, round 2 (R3). Two solution channels of 488 nm: main asks
+    which one is TIRF 488's partner, and a run nobody answers takes none. When
+    one of them cannot be read with TIRF 488 (another place in every well, or
+    only in a well without IRM), the PR left one candidate and rule 4 paired it
+    by itself: the solution column of a headless run filled where main left it
+    empty, and a stored "none" became an answer to a question no longer asked,
+    dropped on Run again without a word. The question stays; it offers only the
+    partner a well is read with."""
+    files = _two_488_solutions(folder, second)
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    r = layout.inspect_layout(lay)
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]
+            if q["q"] == "Q3"] == [("Q3", "TIRF_488", ["488_InSol", "none"])]
+    stored = [layout.Answer("Q3", "TIRF_488", "none", "user")]
+    assert layout.answers_problem(lay, stored + [layout.Answer("Q6", "E05", "skip", "user")]
+                                  if second == "a-well-without-irm" else stored) is None
+    rc, out = _run_measured(tmp_path, monkeypatch, files)
+    assert rc == 0, capsys.readouterr()
+    rows = _csv(out / "results.csv")
+    assert {r["well_id"] for r in rows} == {"D04", "D05"}
+    assert {(r["solution_channel"], r["solution_intensity_median"]) for r in rows} == {("", "")}
+
+
+def test_a_recording_refused_beside_a_partner_of_its_round_says_why(folder):
+    """Review of PR #718, round 2 (P1). D04 was recorded twice; recording 2 holds
+    488 InSol at another place. Q3 and Q5 are asked in one round, so each offers
+    its options alone: 488 InSol, and recording 2. Sent together, recording 2
+    cannot be read, and the refusal named only the options ("'2' is not one of
+    1, both"), not why the window had offered "2"."""
+    files = []
+    for n, start in (("", 0.0), ("2", 900.0)):
+        files += [folder.add(f"WellD04_a{n}.nd2", FakeND2(["IRM", "TIRF 488"], base=1000, start_s=start)),
+                  folder.add(f"WellD04_b{n}.nd2", FakeND2(["488 InSol"], base=1000, start_s=start,
+                                                          stage=SHIFTED if n else fakes.FIELDS)),
+                  folder.add(f"WellD04_c{n}.nd2", FakeND2(["488 Solution"], base=1000, start_s=start))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    r = layout.inspect_layout(lay)
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [
+        ("Q3", "TIRF_488", ["488_InSol", "488_Solution", "none"]), ("Q5", "D04", ["1", "2", "both"])]
+    r = layout.inspect_layout(lay, [layout.Answer("Q3", "TIRF_488", "488_InSol", "user"),
+                                    layout.Answer("Q5", "D04", "2", "user")])
+    assert r["error"].startswith("Q5 D04: '2' is not one of 1, both; with these answers the reader cannot "
+                                 "take recording 2 of D04: position 0 of WellD04_b2.nd2 is at stage")
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

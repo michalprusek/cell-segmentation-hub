@@ -539,6 +539,16 @@ TWO_MEASURED_FRAMES_DIFFER = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "New"]) for w i
     fakes.fh(f"Well{w}_b.nd2", ["Other"], frames=3) for w in ("D04", "D05")]
 
 
+def test_the_joint_refusal_names_a_recording_the_answers_took_away():
+    """Review of #718 round 2. The refusal named the first recording's reason: here
+    A01's, which no answer could read (it has no IRM), not the frames that New and
+    Other, measured together, leave unequal in D04 and D05."""
+    lay = layout.resolve([fakes.fh("WellA01_a.nd2", ["New"])] + TWO_MEASURED_FRAMES_DIFFER)
+    with pytest.raises(PlanError) as e:
+        layout.apply_answers(lay, [_user("Q1", "New", "measure"), _user("Q1", "Other", "measure")])
+    assert "in well D04, its measured channels hold different numbers of frames" in str(e.value)
+
+
 def test_answers_fine_alone_that_empty_the_run_together_are_refused(tmp_path, monkeypatch, capsys):
     """Review of #718, S2. Each Q1 option is weighed alone; both channels measured,
     every well holds measured channels of different frame counts and the run came
