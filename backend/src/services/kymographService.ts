@@ -41,6 +41,7 @@ import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
+import { channelFrameShifts } from './video/frameShifts';
 import {
   channelShifts,
   readFlatFieldEntries,
@@ -244,8 +245,12 @@ const CACHE_NAMESPACE = 'kymograph';
  *  trajectories' `intensityMinusBackground` is corrected, and every result
  *  names the profile in `flatFieldProfile` (null when uncorrected). A schema
  *  6 entry has no such field; the profile itself cannot change under a key,
- *  as the sidecar is written once at upload. */
-const CACHE_SCHEMA_VERSION = 7;
+ *  as the sidecar is written once at upload.
+ *
+ *  8 (2026-12-18): every frame of a registered or drift-corrected container
+ *  sends its `frame_shifts`, and the ML no longer samples their zero border.
+ *  A schema 7 entry of such a container read it as dark pixels. */
+const CACHE_SCHEMA_VERSION = 8;
 
 /** 30 minutes.
  *
@@ -1053,6 +1058,12 @@ interface MlKymographBody {
     frame: number;
     polyline_rc: number[][];
     image_path: string;
+    /** The registration and drift steps the stored PNG went through
+     *  (`video/frameShifts.ts`); the ML never samples the zero border they
+     *  left. Omitted for an unshifted frame, so a container without shifts
+     *  posts the body it posted before. The ML item is `extra="forbid"`:
+     *  **deploy ml before this service.** */
+    frame_shifts?: number[][];
   }>;
   tracked: boolean;
   intensity_width: number;
@@ -1167,19 +1178,28 @@ async function buildMlBody(
   const lineReduce = resolveLineReduce(input.lineReduce, lineWidth);
   const minIntensityMinusBg = resolveMinIntensity(input.minIntensityMinusBg);
 
+  const shiftsOf = await channelFrameShifts(
+    containerDirPath(container.projectId, videoContainerId),
+    container.channels,
+    sourceChannel
+  );
   const framePayload = (
     frame: number,
     points: Array<{ x: number; y: number }>
-  ): MlKymographBody['frames'][number] => ({
-    frame,
-    polyline_rc: points.map(pt => [pt.y, pt.x]),
-    image_path: framePngPath(
-      container.projectId,
-      videoContainerId,
+  ): MlKymographBody['frames'][number] => {
+    const shifts = shiftsOf(frame);
+    return {
       frame,
-      sourceChannel
-    ),
-  });
+      polyline_rc: points.map(pt => [pt.y, pt.x]),
+      image_path: framePngPath(
+        container.projectId,
+        videoContainerId,
+        frame,
+        sourceChannel
+      ),
+      ...(shifts ? { frame_shifts: shifts } : {}),
+    };
+  };
 
   // A request names a track, or a polyline in one frame. Only the seed frame
   // is read to tell which: an untracked polyline is a static line and never
@@ -1778,7 +1798,7 @@ export async function buildKymograph(
     axios.post(`${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`, body, {
       timeout: ML_KYMOGRAPH_TIMEOUT_MS,
     });
-  let droppedRowTimes = false;
+  let uncacheable = false;
   const res = await runOnKymographMl(
     options?.priority ?? 'interactive',
     options?.signal,
@@ -1796,14 +1816,17 @@ export async function buildKymograph(
           throw error;
         }
         logRefusedFields(retry.dropped, { videoContainerId, trackId: built.trackId });
-        droppedRowTimes = retry.dropped.includes('row_times_ms');
+        uncacheable =
+          retry.dropped.includes('row_times_ms') ||
+          retry.dropped.includes('frame_shifts');
         return post(retry.body);
       }
     }
   );
-  // Answered without the recorded clock's cut-off: not what a current ML
-  // answers to the same key, so it is not kept for one.
-  if (droppedRowTimes) {
+  // Answered without the recorded clock's cut-off, or with the zero border
+  // of shifted frames sampled: not what a current ML answers to the same
+  // key, so it is not kept for one.
+  if (uncacheable) {
     cacheKey = null;
   }
   const result = mapMlPayload(
@@ -1830,15 +1853,26 @@ export async function buildKymograph(
  *  names it. */
 const RETRIABLE_ML_FIELDS = ['include_raw', 'row_times_ms'] as const;
 
+/** The per-frame field of the same kind: an ML older than it 422s
+ *  `['body', 'frames', i, 'frame_shifts']`, and every frame loses it. */
+const RETRIABLE_FRAME_FIELD = 'frame_shifts';
+
 /** `body` without the optional fields the ML's 422 names, or null when it
  *  names none the body carries. */
 function withoutRefusedFields(
   body: MlKymographBody,
   error: unknown
 ): { body: MlKymographBody; dropped: string[] } | null {
-  const dropped = RETRIABLE_ML_FIELDS.filter(
+  const dropped: string[] = RETRIABLE_ML_FIELDS.filter(
     f => body[f] !== undefined && refusesField(error, f)
   );
+  const dropShifts =
+    Array.isArray(body.frames) &&
+    body.frames.some(f => f[RETRIABLE_FRAME_FIELD] !== undefined) &&
+    refusesField(error, RETRIABLE_FRAME_FIELD);
+  if (dropShifts) {
+    dropped.push(RETRIABLE_FRAME_FIELD);
+  }
   if (dropped.length === 0) {
     return null;
   }
@@ -1846,7 +1880,15 @@ function withoutRefusedFields(
   const out = Object.fromEntries(
     Object.entries(body).filter(([key]) => !refused.has(key))
   ) as MlKymographBody;
-  return { body: out, dropped: [...dropped] };
+  if (dropShifts) {
+    out.frames = body.frames.map(
+      f =>
+        Object.fromEntries(
+          Object.entries(f).filter(([key]) => key !== RETRIABLE_FRAME_FIELD)
+        ) as MlKymographBody['frames'][number]
+    );
+  }
+  return { body: out, dropped };
 }
 
 function logRefusedFields(
@@ -1856,14 +1898,15 @@ function logRefusedFields(
   logger.warn(
     `ML refused ${dropped.join(' and ')}: kymograph asked again without it`,
     'KymographService',
-    dropped.includes('row_times_ms')
-      ? {
-          ...context,
-          // The recorded clock withholds frame_interval_ms too, so this answer
-          // has no 0.01 µm/s cut-off of detected trajectories.
-          cutOff: 'off',
-        }
-      : context
+    {
+      ...context,
+      // The recorded clock withholds frame_interval_ms too, so this answer
+      // has no 0.01 µm/s cut-off of detected trajectories.
+      ...(dropped.includes('row_times_ms') ? { cutOff: 'off' } : {}),
+      // An ML older than the border masking samples the zero border of
+      // shifted frames as it always did; deploy the current ml.
+      ...(dropped.includes('frame_shifts') ? { zeroBorder: 'sampled' } : {}),
+    }
   );
 }
 

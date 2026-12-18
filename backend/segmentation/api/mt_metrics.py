@@ -272,10 +272,12 @@ class MTMetricsRow(BaseModel):
     length_px: float
     area_px: int
     pixel_count: int
-    sum_intensity: float
-    mean_intensity: float
-    median_intensity: float
-    std_intensity: float
+    # None only for a band the zero fill of a shifted frame emptied
+    # (``_emit_channel_rows``); every other row carries numbers.
+    sum_intensity: Optional[float]
+    mean_intensity: Optional[float]
+    median_intensity: Optional[float]
+    std_intensity: Optional[float]
     # Per-MT LOCAL background: median/mean of the pixels in THIS microtubule's
     # own vicinity ring (out to thickness*margin_multiplier around its band,
     # excluding every MT's signal band). null when that ring is empty or the
@@ -538,6 +540,28 @@ def _shift_frame(arr: np.ndarray, dy: int, dx: int) -> np.ndarray:
     return out
 
 
+def _shifted_box(h: int, w: int, dy: int, dx: int) -> Tuple[int, int, int, int]:
+    """Half-open ``(y0, y1, x0, x1)`` of the pixels ``_shift_frame(·, dy, dx)``
+    filled from the source; the rest of the frame is its zero fill."""
+    return max(0, dy), h + min(0, dy), max(0, dx), w + min(0, dx)
+
+
+def _within(mask: np.ndarray, box: Optional[Tuple[int, int, int, int]]) -> np.ndarray:
+    """``mask`` without the pixels outside ``box``: the zero fill of a shifted
+    frame was never acquired, and reading it as 0 would pull a band's mean and
+    a ring's median down. The mask itself when it lies inside ``box`` (every
+    microtubule away from the border), so those rows are unchanged to the bit."""
+    if box is None:
+        return mask
+    bb = mt_measure.mask_bbox(mask)
+    y0, y1, x0, x1 = box
+    if bb is None or (bb[0] >= y0 and bb[1] <= y1 and bb[2] >= x0 and bb[3] <= x1):
+        return mask
+    out = np.zeros_like(mask)
+    out[y0:y1, x0:x1] = mask[y0:y1, x0:x1]
+    return out
+
+
 _CHANNEL_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -641,6 +665,7 @@ def _sample_polyline_profile(
     frame_arr: np.ndarray,
     points_xy: np.ndarray,
     thickness: int,
+    valid_box: Optional[Tuple[int, int, int, int]] = None,
 ) -> Optional[np.ndarray]:
     """Mean intensity along one microtubule, band-reduced, arc-length uniform.
 
@@ -651,6 +676,10 @@ def _sample_polyline_profile(
     frame, unmitred corners), and a competing implementation here would drift
     from it silently. ``line_width`` is the metrics' own ``thickness_px``, so a
     profile covers exactly the band the intensities are measured over.
+
+    ``valid_box`` (``_shifted_box``): the acquired part of a frame shifted with
+    a zero fill. The sampler then leaves the fill out, as the band and ring
+    leave it out (``_within``), instead of reading it as a dark tail.
 
     Returns ``None`` for a degenerate polyline instead of raising: the export
     receives whatever the editor stored, and one bad filament must not cost the
@@ -671,8 +700,13 @@ def _sample_polyline_profile(
     if n_samples < 2:
         return None
     resampled = _arc_length_resample_polyline(pts_rc, n_samples)
+    margins = None
+    if valid_box is not None:
+        y0, y1, x0, x1 = valid_box
+        h, w = frame_arr.shape[:2]
+        margins = (y0, h - y1, x0, w - x1)
     return np.asarray(
-        _sample_line_profiles(frame_arr, resampled, max(1, int(thickness))).mean,
+        _sample_line_profiles(frame_arr, resampled, max(1, int(thickness)), margins).mean,
         dtype=np.float64,
     )
 
@@ -733,8 +767,14 @@ def _emit_channel_rows(
     thickness: int = 5,
     flat: Optional["flat_field.FlatFieldProfile"] = None,
     flat_shift: Tuple[float, float] = (0.0, 0.0),
+    valid_box: Optional[Tuple[int, int, int, int]] = None,
 ) -> None:
     """Append one row per polyline for ``channel_name`` on frame ``fr``.
+
+    ``valid_box``: the acquired part of ``frame_arr`` when it was shifted with
+    a zero fill (``_shifted_box``). Band and ring pixels outside it are not
+    measured, so ``pixelCount`` / ``areaPx`` of a microtubule at that border
+    count only the pixels read.
 
     Shared by the volume-backed and PNG-backed channel paths so both compute
     background + per-band statistics identically. ``frame_arr`` is the channel's
@@ -755,11 +795,17 @@ def _emit_channel_rows(
     was shifted by. Every other column stays raw.
     """
     for pl_idx, pl in enumerate(fr.polylines):
-        sig = mt_measure.region_stats(frame_arr, band_masks[pl_idx])
+        band = _within(band_masks[pl_idx], valid_box)
+        sig = mt_measure.region_stats(frame_arr, band)
+        # A band wholly in the zero fill measured nothing: its intensities are
+        # empty, not 0.0 (which would read as a black microtubule). Only the
+        # box empties a band here; a band empty for another reason keeps the
+        # row it always had.
+        unmeasured = sig.n == 0 and band is not band_masks[pl_idx]
         # Per-MT LOCAL background: pixels in this microtubule's vicinity ring.
         # ImageJ measures the exported ``_bg`` composite ROI as an area, so its
         # median follows the same histogram tie-rule as the signal.
-        bg = mt_measure.region_stats(frame_arr, vicinity_masks[pl_idx])
+        bg = mt_measure.region_stats(frame_arr, _within(vicinity_masks[pl_idx], valid_box))
 
         # An empty ring is reported as *absent*, not as zero: a zero background
         # would silently inflate signal_minus_background by the full signal.
@@ -773,9 +819,9 @@ def _emit_channel_rows(
             # Per pixel, not (mean - bg) / mean(F): a filament running from the
             # centre towards a corner sees a different F along its length.
             signal_minus_bg = flat_field.corrected_band_mean(
-                frame_arr, band_masks[pl_idx], median_bg, flat,
+                frame_arr, band, median_bg, flat,
                 dy=flat_shift[0], dx=flat_shift[1],
-                bbox=mt_measure.mask_bbox(band_masks[pl_idx]),
+                bbox=mt_measure.mask_bbox(band),
             )
 
         # Competition needs the PROFILE along the filament, which the band
@@ -784,7 +830,9 @@ def _emit_channel_rows(
         # cast to float64 — is read once.
         if profiles_out is not None and backgrounds_out is not None:
             profiles_out.setdefault(channel_name, []).append(
-                _sample_polyline_profile(frame_arr, np.asarray(pl.points), thickness)
+                _sample_polyline_profile(
+                    frame_arr, np.asarray(pl.points), thickness, valid_box
+                )
             )
             backgrounds_out.setdefault(channel_name, []).append(median_bg)
 
@@ -798,10 +846,10 @@ def _emit_channel_rows(
             length_px=polyline_lengths[pl_idx],
             area_px=sig.n,
             pixel_count=sig.n,
-            sum_intensity=sig.sum,
-            mean_intensity=sig.mean,
-            median_intensity=sig.median,
-            std_intensity=sig.std,
+            sum_intensity=None if unmeasured else sig.sum,
+            mean_intensity=None if unmeasured else sig.mean,
+            median_intensity=None if unmeasured else sig.median,
+            std_intensity=None if unmeasured else sig.std,
             median_background=median_bg,
             mean_background=mean_bg,
             signal_minus_background=signal_minus_bg,
@@ -1082,11 +1130,13 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             # polylines live in, so intensity is sampled where the microtubule
             # actually is in this channel. Channel 0 / no-offset is a no-op.
             shift = (0, 0)
+            valid_box = None
             if frame_offsets is not None and ci < len(frame_offsets):
                 off_dy, off_dx = frame_offsets[ci]
                 shift = (int(off_dy), int(off_dx))
                 if off_dy or off_dx:
                     raw = _shift_frame(raw, int(off_dy), int(off_dx))
+                    valid_box = _shifted_box(raw.shape[0], raw.shape[1], *shift)
             # Cast to float64 once per channel so all reductions are in
             # consistent precision without upcasting every pixel slice.
             frame_arr = raw.astype(np.float64)
@@ -1100,6 +1150,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 # it is read back at the pixels this frame was shifted from.
                 flat=flats.get(channel_name),
                 flat_shift=(float(shift[0]), float(shift[1])),
+                valid_box=valid_box,
             )
 
         # PNG-backed (added) channels: sampled from the per-frame PNG, already
