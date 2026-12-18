@@ -587,7 +587,8 @@ does not read, `wellsSkipped` (`n`, `wells`: the wells an answer left
 out, which have no row in any table, `wells.csv` included), and
 `answerNoLongerApplies` (info), one per answer the app had stored and dropped
 before this run because the folder no longer asks it (`--dropped-answers`,
-never followed): `question`, `target` and `answer` in channel names, and
+never followed; one whose question `--answers` answers again is not named):
+`question`, `target` and `answer` in channel names, and
 `reason`, one of `roleByRule`, `oneMainChannel` (with `main`),
 `partnerByRule` (with `solution`), `noPartner`, `notMeasured`,
 `wellComplete`, `wellRefused` and `notAsked`; after the last well

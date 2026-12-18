@@ -807,6 +807,29 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
     expect(posted('/process')[0]).toMatchObject({ droppedAnswers: [old] });
   });
 
+  it('answered, the run it starts is handed the kept answers the folder refused', async () => {
+    // Follow-up of the #718 round-3 review, finding 2: read without them, the
+    // questions were answered and the run started on the new answers alone;
+    // the refused ones left the row unnamed.
+    const old = { q: 'Q1', target: 'Old', value: 'measure' };
+    files.set('status.json', STOPPED);
+    table = [jobRow({ status: 'failed', channelAnswers: [old] })];
+    const answer = { q: 'Q1', target: 'New', value: 'measure' };
+    inspectReplies = [
+      httpError(422, 'answers: unknown target Old'), // with the kept answer
+      inspection([Q1_NEW]), // without it
+      inspection([]), // with the new answer
+    ];
+    await expect(svc().answerChannels(USER, JOB, [answer])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ answers: [answer], droppedAnswers: [old] }),
+    ]);
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: [answer] });
+  });
+
   it('the card offers them while the input is there', async () => {
     files.set('status.json', STOPPED);
     table = [jobRow({ status: 'failed' })];
@@ -911,6 +934,79 @@ describe('rerunJob reads the folder with the stored answers', () => {
     // a well once skipped was measured with nothing but a log line).
     expect(posted('/process')[0]).toMatchObject({ droppedAnswers: ANSWERS });
     expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: null });
+  });
+
+  // Follow-up of the #718 round-3 review, finding 2: asked again, the answers
+  // the rerun dropped left the row with nothing kept of them, and the run the
+  // new answers started never named them. They stay beside the set (never
+  // sent to the page) and are handed to that run, however many rounds it takes.
+  it('answers a rerun dropped and then asked again reach the run the answers start', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([Q2])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: true,
+      inspection: { ...kept(inspection([Q2])), questionsChanged: true },
+    });
+    const q2 = { q: 'Q2', target: null, value: 'TIRF_488' };
+    inspectReplies = [inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [q2])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toHaveLength(1);
+    expect(posted('/process')[0]).toMatchObject({ answers: [q2], droppedAnswers: ANSWERS });
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: [q2], channelQuestions: null });
+  });
+
+  it('answers a rerun dropped are carried through every round it asks', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([Q2])];
+    await svc().rerunJob(USER, JOB);
+    const q2 = { q: 'Q2', target: null, value: 'TIRF_488' };
+    inspectReplies = [inspection([Q6_E05])];
+    await expect(svc().answerChannels(USER, JOB, [q2])).resolves.toMatchObject({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    // The second round's set replaced the first: the list went with it.
+    expect(table[0].channelQuestions).toMatchObject({ droppedAnswers: ANSWERS });
+    const q6 = { q: 'Q6', target: 'E05', value: 'skip' };
+    inspectReplies = [inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [q6])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ answers: [q2, q6], droppedAnswers: ANSWERS }),
+    ]);
+  });
+
+  // Finding 6: the claim took the dropped answers off the row before the
+  // worker took the run; it was unreachable, and Run again read the folder
+  // with nothing left of them. They stay on the failed row until a run the
+  // worker takes is handed them.
+  it('a dispatch the worker refuses keeps the dropped answers for Run again', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([])];
+    const reachable = http.post.getMockImplementation()!;
+    http.post.mockImplementation(async (url: string, body: { answers?: unknown[] }) => {
+      if (url === '/process') throw new Error('connect ECONNREFUSED 10.0.0.9:8000');
+      return reachable(url, body);
+    });
+    await expect(svc().rerunJob(USER, JOB)).rejects.toThrow('Essays worker is unavailable');
+    expect(table[0]).toMatchObject({ status: 'failed', channelAnswers: null });
+    expect(table[0].channelQuestions).toEqual({ version: 1, droppedAnswers: ANSWERS });
+
+    http.post.mockImplementation(reachable);
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/inspect').at(-1)).toEqual({ inputDir: INPUT });
+    expect(posted('/process').at(-1)).toMatchObject({ droppedAnswers: ANSWERS });
+    expect(posted('/process').at(-1)).not.toHaveProperty('answers');
   });
 
   it('a 422 for the stored answers drops them as an error does', async () => {

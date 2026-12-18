@@ -655,7 +655,13 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   read without them; the round it asks then is stored with
   `questionsChanged: true`, and when it asks nothing the run is queued with
   them apart (`droppedAnswers` to the worker): it follows none, and its card
-  names each with why (notice `answerNoLongerApplies`). Answers it takes with a further question left
+  names each with why (notice `answerNoLongerApplies`). When it asks a round
+  instead, the dropped answers are kept with the job (not in any response)
+  and handed to the run the answers start, after however many rounds, as
+  are a stopped run's stored answers the folder refuses once its questions
+  are answered; an answer whose question was asked again and answered is
+  not named. A dispatch the worker does not take keeps them for the next
+  Run again. Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
   the answers too (a 422 or an `error`, in either reading), they are kept and
   the run is queued, reporting the reason itself; the background retry and

@@ -434,9 +434,41 @@ const json = (value: unknown): Prisma.InputJsonValue =>
   value as Prisma.InputJsonValue;
 
 /** An inspection as the row keeps it (channelQuestions): in the worker's
- *  form, version included, so parseInspection reads it back. */
-const storedInspection = (inspection: ChannelInspection): Prisma.InputJsonValue =>
-  json({ version: 1, ...inspection });
+ *  form, version included, so parseInspection reads it back. `dropped`: the
+ *  answers the job had that the folder no longer took, kept beside the set
+ *  (droppedAnswers, read by storedDropped, never sent to the page) until a run
+ *  the worker took is handed them. */
+const storedInspection = (
+  inspection: ChannelInspection,
+  dropped: ChannelAnswer[] = []
+): Prisma.InputJsonValue =>
+  json({
+    version: 1,
+    ...inspection,
+    ...(dropped.length > 0 ? { droppedAnswers: dropped } : {}),
+  });
+
+/** Dropped answers of a dispatch the worker did not take, as a row that is not
+ *  waiting keeps them in channelQuestions (no question set beside them): the
+ *  next Run again hands them on (settleChannels). */
+const pendingDropped = (dropped: ChannelAnswer[]): Prisma.InputJsonValue =>
+  json({ version: 1, droppedAnswers: dropped });
+
+/**
+ * Dropped answers from several readings as one list: one per question, the
+ * later reading's where two name the same, at most MAX_CHANNEL_ANSWERS (the
+ * worker's own cap on droppedAnswers), so a list carried through many rounds
+ * never makes /process refuse the run.
+ */
+const mergeDropped = (...lists: ChannelAnswer[][]): ChannelAnswer[] => {
+  const byQuestion = new Map<string, ChannelAnswer>();
+  for (const a of lists.flat()) {
+    const id = questionId(a.q, a.target);
+    byQuestion.delete(id);
+    byQuestion.set(id, a);
+  }
+  return [...byQuestion.values()].slice(-MAX_CHANNEL_ANSWERS);
+};
 
 /** The worker's keep marker (KEEP_FILE in backend/essays/essays_api.py).
  *  While it exists the sweep never deletes the run's input. */
@@ -1225,7 +1257,10 @@ export class EssaysService {
    * them apart (`droppedAnswers`): it follows none, and its card names each
    * with why the folder no longer asks it (notice answerNoLongerApplies), so
    * a well once skipped and now measured is not changed in silence (review
-   * of #718 round 3).
+   * of #718 round 3). Asked again, they are kept beside the set
+   * (storedInspection) and handed to the run the answers start
+   * (answerChannels); with any a dispatch the worker refused kept on the row
+   * (storedDropped), as one list (follow-up review, findings 2 and 6).
    *
    * `claim` is how a dispatch claims the row (requeue): by default its status
    * and updatedAt as read, the answers stored with it. A rerun passes its own
@@ -1282,6 +1317,10 @@ export class EssaysService {
     };
     const kept = used.length > 0 ? json(used) : Prisma.DbNull;
     const dropped = used.length < answers.length;
+    // Every answer the job had that no run was handed yet: the row's own (a
+    // dispatch the worker refused, or a rerun from a set asked again) and
+    // those this reading dropped.
+    const handed = mergeDropped(this.storedDropped(job), dropped ? answers : []);
     if (outcome.kind === 'result' && !outcome.inspection.ready) {
       // Asked again of a job that had answers: the page says why.
       const inspection: ChannelInspection =
@@ -1313,7 +1352,7 @@ export class EssaysService {
                   }
                 : {
                     status: AWAITING_CHANNELS,
-                    channelQuestions: storedInspection(inspection),
+                    channelQuestions: storedInspection(inspection, handed),
                     channelAnswers: kept,
                   },
           });
@@ -1368,7 +1407,7 @@ export class EssaysService {
       used,
       data,
       claim !== undefined ? claim.asRead : job.updatedAt,
-      dropped ? answers : []
+      handed
     );
     if (dispatched === 'input_gone') {
       return { kind: 'input_gone' };
@@ -1752,6 +1791,33 @@ export class EssaysService {
     return { ok: true, status: 'queued' };
   }
 
+  /**
+   * The answers the job had that the folder no longer took, kept on the row
+   * until a run the worker took is handed them (storedInspection,
+   * pendingDropped): carried through the rounds a waiting job asks, and kept
+   * by a dispatch the worker refused, so the card of the run that follows
+   * names each (follow-up review of #718 round 3, findings 2 and 6). Only a
+   * note for that card: one that cannot be read is none, logged, and never
+   * stops the job.
+   */
+  private storedDropped(job: EssayJob): ChannelAnswer[] {
+    const raw: unknown = job.channelQuestions;
+    if (!isRecord(raw) || raw.droppedAnswers === undefined) {
+      return [];
+    }
+    const dropped = parseChannelAnswers(raw.droppedAnswers);
+    if (dropped === null) {
+      logger.warn(
+        `essays job ${job.id}: its dropped channel answers are not a list of answers, ` +
+          'so its next run does not name them: ' +
+          untrustedText(raw.droppedAnswers).slice(0, 200),
+        CTX
+      );
+      return [];
+    }
+    return dropped;
+  }
+
   /** The job's stored channel answers: none for a job that asked nothing,
    *  null (logged) for a column that is not a list of answers. */
   private storedAnswers(job: EssayJob): ChannelAnswer[] | null {
@@ -1901,7 +1967,16 @@ export class EssaysService {
       const msg = err.message || String(e);
       await prisma.essayJob.update({
         where: { id: job.id },
-        data: { status: 'failed', error: `worker unreachable: ${msg}` },
+        data: {
+          status: 'failed',
+          error: `worker unreachable: ${msg}`,
+          // The claim took the dropped answers off the row with the set; no
+          // run was handed them, so the row keeps them for the next Run again
+          // to hand on (storedDropped; follow-up review of #718 round 3,
+          // finding 6). A timeout above leaves them with the worker, which
+          // enqueues before it replies.
+          ...(dropped.length > 0 ? { channelQuestions: pendingDropped(dropped) } : {}),
+        },
       });
       throw new Error('Essays worker is unavailable; please try again later.');
     }
@@ -1932,7 +2007,10 @@ export class EssaysService {
    * failed run that stopped for questions (status.json: a run from before the
    * page asked them, or one dispatched because the worker could not inspect),
    * the worker's, read now (liveQuestions). Nothing else has questions.
-   * `left` is how long the caller may still wait for the worker.
+   * `left` is how long the caller may still wait for the worker. `dropped`:
+   * the answers the job had that the folder no longer takes, which no run
+   * was handed yet (storedDropped, and those the reading now dropped): the
+   * run the answers start is handed them, and its card names each.
    */
   private async openQuestions(
     job: EssayJob,
@@ -1943,6 +2021,7 @@ export class EssaysService {
         inspection: ChannelInspection;
         answers: ChannelAnswer[];
         stored: boolean;
+        dropped: ChannelAnswer[];
       }
     | { ok: false; reason: ChannelRefusal }
   > {
@@ -1958,7 +2037,13 @@ export class EssaysService {
       if (answers === null) {
         return { ok: false, reason: 'answers_unreadable' };
       }
-      return { ok: true, inspection: stored, answers, stored: true };
+      return {
+        ok: true,
+        inspection: stored,
+        answers,
+        stored: true,
+        dropped: this.storedDropped(job),
+      };
     }
     const ws =
       job.status === 'failed'
@@ -1979,7 +2064,11 @@ export class EssaysService {
     if (live.ok === false) {
       return live;
     }
-    return { ...live, stored: false };
+    return {
+      ...live,
+      stored: false,
+      dropped: mergeDropped(this.storedDropped(job), live.dropped),
+    };
   }
 
   /**
@@ -1994,14 +2083,21 @@ export class EssaysService {
    * the folder read once more, and if that asks nothing too, there is
    * nothing to answer ('nothing_to_ask', logged): the page must not offer an
    * empty round, whose submission would start the same stopping run again.
-   * Answers it refused are not taken off the row (Run again names them).
+   * Answers it refused are not taken off the row (Run again names them);
+   * `dropped` lists them, for the run the answers to this reading start
+   * (follow-up review of #718 round 3, finding 2).
    */
   private async liveQuestions(
     job: EssayJob,
     kept: ChannelAnswer[],
     left: () => number
   ): Promise<
-    | { ok: true; inspection: ChannelInspection; answers: ChannelAnswer[] }
+    | {
+        ok: true;
+        inspection: ChannelInspection;
+        answers: ChannelAnswer[];
+        dropped: ChannelAnswer[];
+      }
     | { ok: false; reason: ChannelRefusal }
   > {
     const jobDir = this.jobDir(job.userId, job.id);
@@ -2060,7 +2156,12 @@ export class EssaysService {
       );
       return { ok: false, reason: 'unavailable' };
     }
-    return { ok: true, inspection: outcome.inspection, answers };
+    return {
+      ok: true,
+      inspection: outcome.inspection,
+      answers,
+      dropped: answers.length < kept.length ? kept : [],
+    };
   }
 
   /**
@@ -2244,7 +2345,15 @@ export class EssaysService {
       next.kind === 'refused' ? next.detail : next.inspection.error;
     if (refusal !== null) {
       return open.stored
-        ? this.refreshQuestions(job, open.inspection, open.answers, given, refusal, left)
+        ? this.refreshQuestions(
+            job,
+            open.inspection,
+            open.answers,
+            given,
+            refusal,
+            left,
+            open.dropped
+          )
         : { ok: false, reason: 'invalid', problems: [refusal] };
     }
     if (next.kind !== 'result') {
@@ -2262,7 +2371,9 @@ export class EssaysService {
           data: {
             status: AWAITING_CHANNELS,
             channelAnswers: json(answers),
-            channelQuestions: storedInspection(next.inspection),
+            // The answers dropped before this round stay with the set until a
+            // run is handed them (follow-up review of #718 round 3, finding 2).
+            channelQuestions: storedInspection(next.inspection, open.dropped),
           },
         })
       );
@@ -2275,12 +2386,16 @@ export class EssaysService {
       );
       return { ok: true, status: AWAITING_CHANNELS, inspection: next.inspection };
     }
+    // Handed the answers the folder no longer took on the way here (asked
+    // again after a rerun, or a stopped run's kept ones): the run follows
+    // none and its card names each that no round asked again.
     const claim = await this.requeue(
       job,
       [job.status],
       answers,
       { channelAnswers: json(answers) },
-      job.updatedAt
+      job.updatedAt,
+      open.dropped
     );
     if (
       claim === 'not_found' ||
@@ -2308,7 +2423,9 @@ export class EssaysService {
    * can fix the folder any more. Each write a compare-and-set on the row as
    * read. A run started so is handed the answers it does not follow, the
    * `given` ones and any of the `kept` the folder no longer took, and names
-   * each on its card (requeue's `dropped`).
+   * each on its card (requeue's `dropped`), with those `carried` with the set
+   * (dropped before it); a set stored anew keeps the kept ones it dropped and
+   * the carried ones beside it, for the run its answers start.
    */
   private async refreshQuestions(
     job: EssayJob,
@@ -2316,7 +2433,8 @@ export class EssaysService {
     kept: ChannelAnswer[],
     given: ChannelAnswer[],
     refusal: string,
-    left: () => number
+    left: () => number,
+    carried: ChannelAnswer[] = []
   ): Promise<
     | { ok: true; status: 'queued' }
     // not_found: deleted while it was read (requeue's claim found no row).
@@ -2354,7 +2472,7 @@ export class EssaysService {
         answers,
         { channelAnswers: answers.length > 0 ? json(answers) : Prisma.DbNull },
         job.updatedAt,
-        [...(answers.length < kept.length ? kept : []), ...given]
+        mergeDropped(carried, fresh.dropped, given)
       );
       if (claim === 'ok') {
         return { ok: true, status: 'queued' };
@@ -2373,7 +2491,10 @@ export class EssaysService {
           inspection.error !== null
             ? { status: 'failed', error: inspection.error, channelQuestions: Prisma.DbNull }
             : {
-                channelQuestions: storedInspection(inspection),
+                channelQuestions: storedInspection(
+                  inspection,
+                  mergeDropped(carried, fresh.dropped)
+                ),
                 channelAnswers: answers.length > 0 ? json(answers) : Prisma.DbNull,
               },
       })

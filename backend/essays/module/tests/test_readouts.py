@@ -1284,6 +1284,24 @@ def test_answers_a_run_again_dropped_are_named_on_the_card_with_why(tmp_path, mo
     assert [n["code"] for n in s["notices"]].count("answerNoLongerApplies") == 5
 
 
+def test_a_dropped_answer_whose_question_was_answered_again_is_not_named(tmp_path, monkeypatch, folder, capsys):
+    """Follow-up of PR #718, round-3 review, finding 2. Answers dropped on the
+    asking path now reach the run too (essaysService carries them through the
+    rounds), and the folder asked again may ask their question again. Answered
+    afresh, the run follows the new answer: the card does not say the old one
+    no longer applies with a reason that is not so ("one main channel"), it
+    names only those whose question nobody answered again."""
+    files = [folder.add(f"Well{w}_a.nd2", FakeND2([*THREE, "488 InSol", "640 InSol"], base=1000))
+             for w in ("D04", "D05")]
+    stale = [_user("Q2", None, "TIRF_488"), _user("Q6", "D05", "skip")]
+    rc, out = _run_measured(tmp_path, monkeypatch, files, *_answers_flag([_user("Q2", None, "TIRF_640")]),
+                            "--dropped-answers", json.dumps([a.to_json() for a in stale]))
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    assert [n["params"] for n in _notices(printed) if n["code"] == "answerNoLongerApplies"] == [
+        {"question": "Q6", "target": "D05", "answer": "skip", "reason": "wellComplete"}]
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""
