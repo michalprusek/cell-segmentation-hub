@@ -149,7 +149,7 @@ answer), or why its role is open, and below them every open question:
 | ------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
 | What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace; no role with which no well could be measured while another role leaves one; answers fine alone that leave no well together are refused when sent, saying why) | nothing                                            |
 | Which channel goes into `results.csv`? (several measured)     | every measured channel a well the run measures has (one a solution channel answered beside it leaves in no such well is refused, saying why) | the lowest wavelength, marked _suggested_          |
-| Which solution channel belongs to `<channel>`?                | every solution channel with which a well holding both is still measured, or none; asked when two solution channels have its wavelength and one of them can be read, when none has its wavelength, or when those the rule pairs leave no well together; one the main channel answered beside it leaves in no measured well beside its channel is refused, saying why | none, marked _suggested_                           |
+| Which solution channel belongs to `<channel>`?                | every solution channel with which a well holding both is still measured, or none; asked when two solution channels have its wavelength and one of them can be read, when none has its wavelength, or when those the rule pairs leave no well together; never with no solution channel to offer (then none); one the main channel answered beside it leaves in no measured well beside its channel is refused, saying why | none, marked _suggested_                           |
 | Well `<well>` was recorded more than once                     | each recording the run can measure (with when it was acquired, its positions and files), or both | nothing                                            |
 | Well `<well>` lacks `<channels>`                              | measure what it has, or leave the well out (only the latter without the trace or the main channel) | nothing                                            |
 
@@ -199,7 +199,8 @@ analysis while a job waits. Answers to questions the folder no longer asks
 bring up the questions it asks now, in the same window, with a line saying
 why. A run that stopped for questions which the folder, read again, no longer
 raises says so and offers **Run again**, which reads the folder afresh
-(answers stored with it that the folder now refuses are dropped first). An
+(answers stored with it that the folder now refuses are dropped first, and
+the card of the new run names each). An
 analysis service older than the questions would take a run without the
 answers and measure the defaults you were asked about; the server notices
 (the service says how many answers it took) and marks the job failed instead,

@@ -536,7 +536,7 @@ both channels is still read with (asked where rule 4 cannot pair, as before
 the reader was weighed, but never when no solution channel of the measured
 channel's own wavelength can be read beside it: then it has none; the rule's
 partners are weighed together, and asked about when together they leave no
-recording), `Q5` a well
+recording; with no partner to offer, no `Q3` and no partner), `Q5` a well
 recorded more than once (each recording the reader takes, or `both`), `Q6` a
 well lacking a channel a recording the reader takes holds, once the main channel
 is known: `skip` only, with
