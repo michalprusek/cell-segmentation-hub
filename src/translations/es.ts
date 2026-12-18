@@ -2277,7 +2277,7 @@ export default {
       editing: 'Edición de trayectorias',
       editingList: {
         tools:
-          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
+          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria donde hace clic, J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas cuando el foco está en la página, el kimógrafo o la barra (en otro lugar Tab mueve el foco como siempre) y no hacen nada con un trazo o una unión a medio hacer; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
         vertices:
           'Arrastre un vértice de la trayectoria seleccionada para moverlo y haga clic derecho en él para eliminarlo; Mayús+clic en un segmento de la trayectoria seleccionada inserta uno.',
         firstEdit:

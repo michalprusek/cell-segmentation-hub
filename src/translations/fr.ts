@@ -2286,7 +2286,7 @@ export default {
       editing: 'Modifier les trajectoires',
       editingList: {
         tools:
-          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
+          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils quand le focus est sur la page, le kymographe ou la barre (ailleurs, Tab déplace le focus comme d’habitude), et ne font rien au milieu d’un tracé ou d’une fusion ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
         vertices:
           'Faites glisser un sommet de la trajectoire sélectionnée pour le déplacer et cliquez droit dessus pour le supprimer ; Maj+clic sur un segment de la trajectoire sélectionnée en insère un.',
         firstEdit:

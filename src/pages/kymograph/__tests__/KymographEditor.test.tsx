@@ -1061,6 +1061,13 @@ describe('KymographEditor: leaving', () => {
     await choose('Source channel', 'IRM');
     await screen.findByText(UNSAVED_TITLE);
     expect(probe()).toBe(URL_A);
+    // The dialog has the focus and keeps it once the list's own close
+    // (Radix moves the focus in a timeout) has run: a keyboard user answers
+    // it from there.
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => expect(dialog).toContainElement(focused()));
+    await pause(20);
+    expect(dialog).toContainElement(focused());
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     await waitFor(() =>
       expect(probe()).toBe('/kymographs/p1/c1?track=track_A&channel=IRM')

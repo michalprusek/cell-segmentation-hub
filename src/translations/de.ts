@@ -2294,7 +2294,7 @@ export default {
       editing: 'Trajektorien bearbeiten',
       editingList: {
         tools:
-          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
+          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug, wenn der Fokus auf der Seite, dem Kymographen oder der Leiste liegt (sonst verschiebt Tab wie üblich den Fokus), und tun mitten im Zeichnen oder Verbinden nichts; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
         vertices:
           'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
         firstEdit:

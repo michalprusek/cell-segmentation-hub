@@ -73,7 +73,7 @@ describe('KymographTrajectoriesSection', () => {
     expect(onVisibleChange).toHaveBeenLastCalledWith(true);
     // Hidden, the section says so and how to get them back.
     expect(screen.getByRole('status')).toHaveTextContent(
-      'The trajectories are hidden. Press T or the eye to show them; choosing a tool shows them too.'
+      'The trajectories are hidden. Press T or the eye to show them; choosing a tool shows them too. Delete, Undo and Redo wait until then.'
     );
     noBraces();
   });

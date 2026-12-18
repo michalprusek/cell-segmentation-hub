@@ -63,11 +63,15 @@ const SAVE_STATE: Record<KymoSaveState, { key: string; tone: string }> = {
 const DIVIDER = 'mx-1 h-6 w-px shrink-0 bg-gray-200 dark:bg-gray-700';
 
 /**
- * A Select chosen from with the mouse gives the focus back to the page, not
- * to its trigger. Radix returns it to the trigger, where a letter picks the
+ * A Select chosen from with the mouse leaves the focus where it is, not on
+ * its trigger. Radix returns it to the trigger, where a letter picks the
  * option starting with it even while the list is closed: after choosing a
  * channel with the mouse, T (the trajectories) switched the channel again.
  * Opened from the keyboard, the focus goes back to the trigger as usual.
+ *
+ * Only the return is cancelled, nothing is blurred: the chosen option goes
+ * with the list, so the focus is on the page, unless the choice opened a
+ * dialog (unsaved changes), which has it then and must keep it.
  */
 function usePointerChoice() {
   const byPointer = useRef(false);
@@ -82,10 +86,7 @@ function usePointerChoice() {
     },
     content: {
       onCloseAutoFocus: (event: Event) => {
-        if (!byPointer.current) return;
-        event.preventDefault();
-        const focused = document.activeElement;
-        if (focused instanceof HTMLElement) focused.blur();
+        if (byPointer.current) event.preventDefault();
       },
     },
   };

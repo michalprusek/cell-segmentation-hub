@@ -2272,7 +2272,7 @@ export default {
       editing: 'Editing trajectories',
       editingList: {
         tools:
-          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
+          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools while the focus is on the page, the kymograph or the rail (elsewhere Tab moves the focus as usual), and do nothing in the middle of drawing or merging; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
         vertices:
           'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
         firstEdit:
