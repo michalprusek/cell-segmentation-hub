@@ -366,7 +366,9 @@ The fit is refused rather than trusted when the reference cannot carry it:
   counts above D. Their median field was 92-230 counts above D and the
   brightest 503-3505, so each session's profile came from its 32-67 brightest
   of 128 fields, and a single file of four of those fields was bright enough in
-  60 of 160 cases: record the reference brighter than the movie.
+  60 of 160 cases. Record the reference so that its fields reach about 200
+  counts or more above the camera offset (a longer exposure or more laser
+  power, short of saturation).
 - **Recorded with another camera setting.** D must lie below the reference's
   own darkest pixels.
 - **Not smooth.** A bubble, an edge of the chamber or debris that is in every
