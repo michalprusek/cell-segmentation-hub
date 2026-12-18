@@ -652,6 +652,36 @@ def test_every_problem_well_reaches_failures_csv_with_its_stage(tmp_path, monkey
         assert {r["well_id"] for r in csv.DictReader(fh)} == {"D04"}
 
 
+def test_a_channel_only_a_refused_well_has_leaves_the_other_wells_measured(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #715: E05, recorded twice, is the only well with TIRF 640. When
+    the page offered TIRF 640 as the main channel, D04 and D05 "lacked" it and the
+    run came out empty. Now nothing is asked, and a run through the real reader
+    measures D04 and D05 on TIRF 488 and names E05 alone as not measured."""
+    import evaluate
+    classic = ["IRM", "TIRF 488", "488 InSol"]
+    files = [folder.add("WellD04_Seq0000.nd2", FakeND2(classic, base=1000)),
+             folder.add("WellD05_Seq0000.nd2", FakeND2(classic, base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 488", "TIRF 640", "488 InSol"], base=1000)),
+             folder.add("WellE05_b.nd2", FakeND2(["IRM"], base=1000))]
+    fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [{"mt_id": 1}])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    assert _run_main(tmp_path, monkeypatch, "--no-json") == 0
+    out = tmp_path / "out"
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    assert [(r["well_id"], r["stage"]) for r in _csv(out / "failures.csv")] == [("E05", "layout")]
+    assert [(w["well_id"], w["missing"], bool(w["problem"])) for w in _csv(out / "wells.csv")] == [
+        ("D04", "", False), ("D05", "", False), ("E05", "", True)]
+    s = json.loads((out / "run_settings.json").read_text())
+    assert (s["plan"]["main"], s["plan"]["answers"]) == ("TIRF_488", [])
+    printed = capsys.readouterr().out
+    assert _done_failures(printed) == len(_csv(out / "failures.csv"))
+    (main,) = [n for n in _notices(printed) if n["code"] == "mainChannel"]
+    assert main["params"]["rule"] == "onlyMeasurable"
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

@@ -2449,10 +2449,12 @@ export default {
           'Abra Ensayos automatizados desde el menú bajo su foto de perfil',
         step2:
           'Arrastre la carpeta con los archivos .nd2 a la página, o use el botón de seleccionar carpeta',
+        channels:
+          'Si la carpeta plantea preguntas sobre sus canales, un diálogo las hace justo después de subirla; no se ejecuta nada hasta que responda. Una carpeta sin preguntas empieza enseguida. Si el servidor aún no puede leer los canales, la tarjeta del trabajo lo indica, y la ejecución empieza por sí sola, o la tarjeta ofrece sus preguntas, en cuanto pueda',
         step3:
           'Espere: los trabajos se ejecutan de uno en uno y la lista se actualiza sola mientras haya algo en marcha',
         step4:
-          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos',
+          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos. «Ejecutar de nuevo» lee primero la carpeta con las respuestas que ya tiene el trabajo; si no hay nada más que preguntar, la ejecución empieza enseguida, y si no, pregunta en la tarjeta del trabajo y explica por qué cuando las respuestas anteriores ya no encajan',
       },
       results: 'Qué recibe',
       resultsList: {
@@ -2477,14 +2479,14 @@ export default {
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Un canal cuyo papel no queda claro así (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM) detiene la ejecución antes de medir nada: la tarjeta lo nombra y los archivos subidos se conservan. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa mientras la carpeta las siga aceptando; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM o sin el canal principal solo puede dejarse fuera, porque no se podría medir nada de él: la página solo ofrece eso, y la tarjeta de la ejecución nombra cada pocillo que una respuesta dejó fuera. Una ejecución sin preguntas, como una cuyas opciones de subida nombraron los canales, informa de ese pocillo como no medido, en lugar de segmentarlo a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
       mainChannelNote:
-        'Con varios canales de fluorescencia, results.csv contiene la longitud de onda más baja.',
+        'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
       mainChannelNoteText:
-        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el de longitud de onda más baja (TIRF 488 antes que TIRF 640), y la tarjeta de la ejecución indica cuál es. Un canal sin canal de solución de su longitud de onda deja vacía la columna de solución en lugar de tomar el valor de otra longitud de onda, y la tarjeta también lo indica.',
+        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el canal que elija tras la subida; la longitud de onda más baja (TIRF 488 antes que TIRF 640) aparece preseleccionada, y la tarjeta de la ejecución indica cuál es. Un canal medido solo recibe un canal de solución de otra longitud de onda por su respuesta: si la carpeta tiene canales de solución pero ninguno de su longitud de onda, la página pregunta cuál le corresponde, con «ninguno» como sugerencia. Sin ninguno, su columna de solución queda vacía y la tarjeta lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
-        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo.',
+        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo. Un trabajo que espera respuestas sobre sus canales conserva sus archivos los mismos 30 días, contados desde la subida o la última respuesta; si queda sin responder, caduca y hay que volver a subir la carpeta.',
     },
 
     // Segmenter
@@ -3364,6 +3366,12 @@ export default {
       'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado o un pocillo sin medir, o un canal sin rol.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
+    rerunNotMeasurable:
+      'Esta carpeta no se puede medir, así que no se ha ejecutado nada; su tarjeta explica el motivo.',
+    rerunUnavailable:
+      'El servicio de análisis no ha podido leer la carpeta en este momento, así que no se ha iniciado nada y la ejecución sigue igual. Inténtelo más tarde.',
+    rerunInputGone:
+      'Los archivos subidos ya no están almacenados, así que esta carpeta no se puede volver a ejecutar. Súbala de nuevo para medirla.',
     rerunConfirm:
       '¿Ejecutar esta carpeta de nuevo? Se usarán los archivos ya almacenados en el servidor.',
     rerunConfirmReplace:
@@ -3406,6 +3414,23 @@ export default {
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
     tooManyFiles:
       '{{count}} archivos seleccionados, pero se pueden subir como máximo {{max}} a la vez. Sube la carpeta por partes.',
+    answerChannels: 'Responder',
+    awaitingChannels:
+      'Esta carpeta necesita respuestas sobre sus canales antes de poder medirse. No se ejecuta nada hasta que responda.',
+    stoppedForChannels:
+      'Esta ejecución se detuvo porque la carpeta necesita respuestas sobre sus canales. Respóndalas para ejecutarla; los archivos subidos siguen guardados.',
+    channelsAsked:
+      'Subida completa: responda a las preguntas sobre los canales de la carpeta para iniciar la ejecución.',
+    notMeasurable:
+      'Subida completa, pero esta carpeta no se puede medir; su tarjeta indica por qué.',
+    channelsPending:
+      'Subida completa — el servidor aún no ha podido leer los canales de la carpeta. Lo sigue intentando y después inicia la ejecución por sí mismo o le pregunta en la tarjeta del trabajo.',
+    awaitingChannelsPending:
+      'Esperando a que el servidor pueda leer los canales de la carpeta. Después la ejecución empieza por sí sola o se le pregunta aquí.',
+    channelsChanged:
+      'Las preguntas sobre esta carpeta han cambiado desde su última ejecución (el análisis se ha actualizado). Responda a las nuevas preguntas para ejecutarla de nuevo; no se ejecuta nada hasta que responda.',
+    rerunChannelsAsked:
+      'No se ha iniciado nada: la carpeta ahora hace preguntas sobre sus canales. Respóndalas para ejecutarla de nuevo.',
     notice: {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
@@ -3422,11 +3447,14 @@ export default {
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
       wellsNotMeasured:
         'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      wellsSkipped:
+        'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
       answer: 'tu elección',
       memory: 'recordado de una carpeta anterior',
+      onlyMeasurable: 'el único canal medido que tienen los pocillos medidos',
     },
     wellReason: {
       recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
@@ -3440,15 +3468,102 @@ export default {
       segmentationFailed: 'la segmentación falló en todas las posiciones',
       other: 'por otro motivo',
     },
+    channels: {
+      title: 'Canales de {{name}}',
+      titleUnnamed: 'Canales de la carpeta subida',
+      intro:
+        'Responda a estas preguntas sobre los canales de la carpeta. La ejecución empieza cuando no queda nada por preguntar; hasta entonces no se mide nada.',
+      nextRound:
+        'Sus respuestas resolvieron las preguntas anteriores; estas se derivan de ellas.',
+      loading: 'Leyendo la carpeta…',
+      colChannel: 'Canal',
+      colRole: 'Rol',
+      roleOpen: 'por responder',
+      role: {
+        trace: 'trazado (en él se buscan los microtúbulos)',
+        measure: 'medida (intensidad bajo los microtúbulos)',
+        solution: 'solución (señal en la solución)',
+        skip: 'omitir (no se usa)',
+      },
+      by: {
+        rule: 'por su nombre',
+        user: 'su respuesta',
+        memory: 'recordado',
+        default: 'predeterminado',
+      },
+      reason: {
+        unknown: 'su nombre no dice qué es',
+        two_roles: 'su nombre indica más de un rol',
+        conflict_config: 'su nombre y su configuración óptica no concuerdan',
+        conflict_light: 'su nombre y su trayectoria de luz no concuerdan',
+        conflict_wavelength:
+          'su nombre y su longitud de onda de excitación no concuerdan',
+        two_trace: 'más de un canal parece el canal de trazado',
+        no_trace: 'ningún canal se reconoció como canal de trazado',
+        twice_in_file:
+          'está grabado dos veces en un archivo, así que solo puede omitirse',
+        other: 'su rol no está claro',
+      },
+      q1: '¿Qué es {{name}}?',
+      q2:
+        '¿Qué canal va a results.csv? Cada uno de los demás canales medidos tiene su propia tabla.',
+      q3: '¿Qué canal de solución corresponde a {{channel}}?',
+      q3None: 'ninguno (la columna de solución queda vacía)',
+      q5: 'El pocillo {{well}} se grabó más de una vez. ¿Qué grabación cuenta?',
+      q5Recording: 'grabación {{n}}',
+      q5Both: 'ambas',
+      q5Detail: '{{time}} · posiciones: {{positions}} · {{files}}',
+      timeUnknown: 'hora no registrada',
+      q6: 'Al pocillo {{well}} le falta {{channels}}.',
+      q6Measure: 'medir lo que tiene',
+      q6Skip: 'no medir el pocillo',
+      q6TraceMissing:
+        'Sin un canal en el que encontrar los microtúbulos, el pocillo solo puede quedar sin medir.',
+      q6MainMissing:
+        'Sin {{channel}}, el canal principal (el de results.csv), el pocillo solo puede quedar sin medir.',
+      allWells: 'Los {{count}} pocillos:',
+      suggested: {
+        lowestWavelength: 'sugerencia: la longitud de onda más baja',
+        noSolution: 'sugerencia: sin canal de solución',
+        other: 'sugerencia',
+      },
+      submit: 'Enviar respuestas',
+      later: 'Responder más tarde',
+      started: 'Respuestas guardadas: la ejecución ha comenzado.',
+      invalid: 'Estas respuestas no encajan con esta carpeta:',
+      failed: 'No se pudieron guardar las respuestas. Inténtelo de nuevo.',
+      unavailable:
+        'Ahora no se puede leer la carpeta. Inténtelo más tarde; el trabajo sigue esperando.',
+      inputGone:
+        'Los archivos subidos ya no están guardados, así que no se pueden responder las preguntas.',
+      changed:
+        'Este trabajo ha cambiado entretanto. Cierre esta ventana y vuelva a abrirla.',
+      questionsChanged:
+        'Las preguntas sobre esta carpeta han cambiado desde que se hicieron (el análisis se ha actualizado). Responda a las nuevas:',
+      nothingToAsk:
+        'La ejecución se detuvo por preguntas sobre los canales, pero la carpeta, leída de nuevo, no plantea ninguna. Ejecútela de nuevo: la ejecución vuelve a leer la carpeta.',
+      answersIgnored:
+        'El servicio de análisis aceptó la ejecución sin sus respuestas (es anterior a las preguntas sobre los canales), así que el trabajo se marca como fallido. Ejecútelo de nuevo cuando el servicio se haya actualizado.',
+      startedNoQuestions:
+        'El servidor ha leído los canales de la carpeta: no hay nada que responder y la ejecución ha empezado.',
+    },
     error: {
       emptyOutput:
         'La ejecución terminó sin nada medido en results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
+      channelsExpired:
+        'Nadie respondió a las preguntas sobre los canales de esta carpeta antes de que caducaran sus archivos subidos, que se han eliminado. Vuelva a subir la carpeta para medirla.',
+      channelsUnread:
+        'El servidor no pudo leer los canales de esta carpeta durante 6 horas, así que no se ejecutó nada. Use «Ejecutar de nuevo» para intentarlo otra vez; los archivos subidos siguen guardados.',
+      answersIgnored:
+        'El servicio de análisis aceptó esta ejecución sin sus respuestas sobre los canales (es anterior a las preguntas), así que su resultado no se usa. Ejecútela de nuevo cuando el servicio se haya actualizado.',
     },
     status: {
       queued: 'En cola',
       running: 'Procesando',
       completed: 'Completado',
       failed: 'Fallido',
+      awaiting_channels: 'Esperando respuestas',
+      readingChannels: 'Leyendo canales',
     },
   },
   kymographEditor: {

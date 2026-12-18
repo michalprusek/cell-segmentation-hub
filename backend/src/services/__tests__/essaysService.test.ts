@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
+import { Prisma } from '@prisma/client';
 
 // vi.hoisted so the mock factories below can reference the prisma mock.
 const { prismaMock, http } = vi.hoisted(() => ({
@@ -68,6 +69,16 @@ import { logger } from '../../utils/logger';
 
 const USER = 'user-1';
 const JOB = 'job-1';
+
+// The constructor starts the 5 s reconcile timer, which also reads the
+// channels of waiting jobs (retryUnreadChannels: findMany, then /inspect).
+// The one instance of this file is built under fake intervals, so the timer
+// never fires and adds nothing to the call lists asserted below.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  EssaysService.getInstance();
+  vi.useRealTimers();
+});
 
 const fsError = (code: string) =>
   Object.assign(new Error(`${code}: test`), { code });
@@ -413,6 +424,20 @@ describe('isRetentionExpired (the TTL that stops kept inputs growing)', () => {
 describe('rerunJob', () => {
   const svc = () => EssaysService.getInstance();
   const completedRow = { ...row, id: JOB, status: 'completed', error: null };
+  // A job nobody answered channel questions for is asked first; this folder
+  // asks nothing, so the rerun goes on to the dispatch these tests are about
+  // (essaysChannels.test.ts tests the asking).
+  const READY = {
+    version: 1,
+    files: 1,
+    unreadable: 0,
+    channels: [],
+    main: null,
+    questions: [],
+    ready: true,
+    error: null,
+  };
+  const urls = () => http.post.mock.calls.map(([u]) => u);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -423,6 +448,9 @@ describe('rerunJob', () => {
     fsMkdir.mockReset();
     fsReadFile.mockReset();
     http.post.mockReset();
+    http.post.mockImplementation(async (url: string) =>
+      url === '/inspect' ? { data: READY } : undefined
+    );
     prismaMock.essayJob.findFirst.mockReset();
     prismaMock.essayJob.updateMany.mockReset();
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
@@ -452,13 +480,15 @@ describe('rerunJob', () => {
       order.push('cas');
       return { count: 1 };
     });
-    http.post.mockImplementation(async () => {
-      order.push('post');
+    http.post.mockImplementation(async (url: string) => {
+      order.push(url === '/inspect' ? 'inspect' : 'post');
+      return url === '/inspect' ? { data: READY } : undefined;
     });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
     fsAccess.mockResolvedValue(undefined);
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
     expect(order).toEqual([
+      'inspect',
       'rm:status.json',
       'cas',
       'rm:output',
@@ -482,7 +512,7 @@ describe('rerunJob', () => {
       ticked = true;
       return { count: 1 };
     });
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
     expect(ticked).toBe(true);
   });
 
@@ -494,7 +524,39 @@ describe('rerunJob', () => {
     async (_how, reread, reason) => {
       // The first read is taken outside the job's lock; the re-read under it
       // decides. A second click whose first read saw the finished run must not
-      // touch the run the first click has just dispatched.
+      // touch the run the first click has just dispatched. The second read is
+      // the check before the folder is read (still finished); the third, the
+      // claim's re-read, is the one this is about.
+      prismaMock.essayJob.findFirst
+        .mockResolvedValueOnce(completedRow)
+        .mockResolvedValueOnce(completedRow)
+        .mockResolvedValueOnce(reread);
+      fsAccess.mockResolvedValue(undefined);
+      await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+        ok: false,
+        reason,
+      });
+      expect(prismaMock.essayJob.findFirst).toHaveBeenLastCalledWith({
+        where: { id: JOB, userId: USER },
+        select: { status: true, updatedAt: true },
+      });
+      expect(fsRm).not.toHaveBeenCalled();
+      expect(fsReadFile).not.toHaveBeenCalled();
+      expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
+      // The folder was read; nothing was dispatched.
+      expect(urls()).toEqual(['/inspect']);
+    }
+  );
+
+  it.each([
+    ['gone', null, 'not_found'],
+    ['queued by another click', { status: 'queued' }, 'in_flight'],
+  ])(
+    'a row %s before the folder is read is not read at all',
+    async (_how, reread, reason) => {
+      // The check before the reading is taken under the job's lock, so a
+      // delete or the sweep removing the files finishes first: the worker
+      // never reads a folder on its way out.
       prismaMock.essayJob.findFirst
         .mockResolvedValueOnce(completedRow)
         .mockResolvedValueOnce(reread);
@@ -507,10 +569,9 @@ describe('rerunJob', () => {
         where: { id: JOB, userId: USER },
         select: { status: true },
       });
+      expect(urls()).toEqual([]);
       expect(fsRm).not.toHaveBeenCalled();
-      expect(fsReadFile).not.toHaveBeenCalled();
       expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
-      expect(http.post).not.toHaveBeenCalled();
     }
   );
 
@@ -525,7 +586,7 @@ describe('rerunJob', () => {
       ok: false,
       reason: 'in_flight',
     });
-    expect(http.post).not.toHaveBeenCalled();
+    expect(urls()).toEqual(['/inspect']);
     // Only the finished run's status.json, removed before the write, is gone;
     // output/ is not touched by a rerun that lost its claim.
     expect(fsRm.mock.calls.map(([p]) => path.basename(p as string))).toEqual([
@@ -545,6 +606,7 @@ describe('rerunJob', () => {
         error: null,
         resultZipKey: null,
         completedAt: null,
+        channelQuestions: Prisma.DbNull,
       },
     });
   });
@@ -568,15 +630,18 @@ describe('rerunJob', () => {
       // The rerun removed status.json, and no worker ever wrote a new one.
       // The input is still kept for TIRF 640, so the card must still say why.
       jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
-      // Not Once: the rerun reads the row twice, the second time under the
-      // job's lock, and a re-read answered with nothing is a not_found.
+      // Not Once: the rerun reads the row three times, the last two under
+      // the job's lock, and a re-read answered with nothing is a not_found.
       prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
-      http.post.mockRejectedValueOnce(dispatchError);
+      // The folder is read first (it asks nothing); the dispatch then fails.
+      http.post
+        .mockResolvedValueOnce({ data: READY })
+        .mockRejectedValueOnce(dispatchError);
       await svc()
         .rerunJob(USER, JOB)
         .catch(() => undefined);
       // The rerun got as far as the dispatch it is about.
-      expect(http.post).toHaveBeenCalledTimes(1);
+      expect(urls()).toEqual(['/inspect', '/process']);
       // The row as the rerun itself, or later the watchdog, left it.
       prismaMock.essayJob.findFirst.mockResolvedValueOnce({
         ...completedRow,
@@ -595,7 +660,7 @@ describe('rerunJob', () => {
   it('names nothing once a clean rerun has removed the marker', async () => {
     const files = jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
     prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
     // What the worker leaves after exit 0 with every channel measured.
     files.set('status.json', JSON.stringify({ state: 'completed', notices: [] }));
     files.delete('KEEP_INPUT.json');
@@ -648,7 +713,7 @@ describe('rerunJob', () => {
     });
     fsAccess.mockResolvedValue(undefined);
 
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
 
     const data = prismaMock.essayJob.updateMany.mock.calls[0][0].data;
     expect(data).toMatchObject({
@@ -676,7 +741,7 @@ describe('rerunJob', () => {
     });
     fsAccess.mockResolvedValue(undefined);
 
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
     expect(prismaMock.essayJob.updateMany.mock.calls[0][0].data.status).toBe(
       'queued'
     );
@@ -1018,6 +1083,8 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [unmeasured],
       keepInput: true,
       readouts: [TIRF_488, TIRF_640_READOUT],
+      hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
     expect(running).toStrictEqual({
       id: 'b',
@@ -1036,14 +1103,18 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [],
       keepInput: false,
       readouts: [],
+      hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
     expect(Object.keys(dto).sort()).toEqual([
       'canRerun',
+      'channelQuestionsChanged',
       'completedAt',
       'createdAt',
       'device',
       'error',
       'fileCount',
+      'hasChannelQuestions',
       'id',
       'keepInput',
       'mtCount',
@@ -1135,6 +1206,9 @@ describe('job DTO (only the listed fields reach the wire)', () => {
       notices: [unmeasured],
       keepInput: true,
       readouts: [TIRF_488],
+      // A completed run asks nothing.
+      hasChannelQuestions: false,
+      channelQuestionsChanged: false,
     });
   });
 
@@ -1605,8 +1679,10 @@ describe('jobDir path safety', () => {
     });
     fsAccess.mockResolvedValue(undefined);
     prismaMock.essayJob.updateMany.mockResolvedValue({ count: 1 });
+    // The folder is read first; a reply it cannot read dispatches as before.
+    http.post.mockResolvedValue(undefined);
     await expect(
       EssaysService.getInstance().rerunJob(USER, JOB)
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toEqual({ ok: true, status: 'queued' });
   });
 });

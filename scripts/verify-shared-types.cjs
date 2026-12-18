@@ -105,6 +105,20 @@ const SHARED_CONSTS = [
     backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
   },
   {
+    // The job states. The card has a badge text and a branch for each; a
+    // state added on one side only would reach the page with neither.
+    name: 'ESSAY_JOB_STATUSES',
+    frontend: path.join(ROOT, 'src', 'types', 'essays.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
+  },
+  {
+    // The channel questions the page answers and the backend accepts answers
+    // to; the Python copy is the worker's InspectQuestion (essays_api.py).
+    name: 'CHANNEL_QUESTION_KINDS',
+    frontend: path.join(ROOT, 'src', 'types', 'essays.ts'),
+    backend: path.join(ROOT, 'backend', 'src', 'types', 'essays.ts'),
+  },
+  {
     // The upload refuses more files than this, and the page checks the same
     // number before it starts sending, so the user is told before the upload
     // rather than after it.

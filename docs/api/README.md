@@ -598,18 +598,125 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 | GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                     |
 | POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                       |
 | GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                          |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                                        |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs with the stored options and channel answers, replacing the result            |
+| GET    | `/api/essays/jobs/:jobId/channels`       | The folder's channels and the channel questions the job waits on                                        |
+| POST   | `/api/essays/jobs/:jobId/channels`       | Answer them: the next round, or the run starts                                                          |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished or waiting job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
 
 - **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
   and `src/types/essays.ts`) is answered `400`
   `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
   The page checks the count before it sends anything.
+- **The upload answers** `{success: true, jobId, status, message}`, plus
+  `channelsPending: true` when the worker could not read the folder yet.
+  `status` is `queued`, `awaiting_channels` (the folder raises channel
+  questions; the job is not queued until they are answered) or `failed` (the
+  worker's reading of the folder found it unmeasurable, the reason in the
+  job's `error`). Before queueing, the backend asks the essays worker's
+  `POST /inspect` (headers only, an 11-minute ceiling). A worker without
+  `/inspect` (404) or an answer of the wrong shape leaves the upload queued as
+  before the questions, and the backend logs it. A worker that is busy (503),
+  too slow (504), failing (500) or not answering leaves the job
+  `awaiting_channels` with no questions stored (`channelsPending: true`,
+  `hasChannelQuestions: false`): the backend reads it again in the background
+  (after 30 s, doubling up to 30 min, also after a restart) and then starts
+  the run or stores the questions; after 6 h without a reading the job fails
+  with `automatedEssays.error.channelsUnread`. An upload with an explicit
+  channel option (`irmName`, `tirfName`, `solutionName`) is not inspected.
+  The options the upload sent (the `options` form field, a JSON string
+  whitelisted by `pickJobOptions`) are stored with the job (`runOptions`) and
+  sent with every run of it, **Run again** included.
+- **`POST …/rerun`** answers `{success: true, status}`. A job whose options name the
+  channels is queued (`queued`) without a reading. Any other is inspected
+  first, as an upload is, with the channel answers stored with it: `queued`
+  when the worker takes them and asks nothing more (the run gets them),
+  `awaiting_channels` when the folder raises questions now (nothing runs
+  until they are answered). Stored answers the worker refuses (a 422, or a
+  reading whose `error` is set) are dropped, all of them, and the folder is
+  read without them; the round it asks then is stored with
+  `questionsChanged: true`. Answers it takes with a further question left
+  are kept, the round marked the same way. When the folder fails without
+  the answers too (a 422 or an `error`, in either reading), they are kept and
+  the run is queued, reporting the reason itself; the background retry and
+  `GET …/channels` do the same for a waiting job with answers (one table for
+  every path). A folder that fails read with no answers is queued too, the
+  run reporting it, where an upload fails at once. A worker without
+  `/inspect` (404) queues the run with the stored answers as before. A
+  worker that cannot read the folder now (503, 504, 500, no answer): a 503,
+  with answers stored or without, and nothing changed: the job stays
+  finished, its result and download kept, and nothing waits in the
+  background. The readings share the 690 s budget of the channel routes;
+  a second reading with under 20 s left is not started (503). 404 for an
+  unknown job, 400 for one that is queued or running, 400
+  `ESSAYS_INPUT_GONE` when its input is no longer stored, 500
+  `ESSAYS_ANSWERS_IGNORED` (see below).
+- **`GET …/channels`** answers `{success: true, inspection}`, plus
+  `started: true` when the job waited with no questions stored and reading
+  its folder now found none, so the backend started its run:
+  `ChannelInspection` (`backend/src/types/essays.ts`) holds `files`,
+  `unreadable`, `channels` (`{key, name, config, wavelength, role, reason, by,
+  solution}`, `role` null while asked), `main`, `questions`
+  (`{q, target, params, options, suggestion, suggestedBy}`, `q` one of
+  `Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well recorded
+  more than once, `Q6` a well lacking a channel; `skip` only, flagged
+  `traceMissing` or `mainMissing` in `params`, for a well without the trace
+  or the main channel), `ready` and `error`, plus `questionsChanged: true` on
+  a round asked again because the answers of the job's earlier run no longer
+  fit (set by the backend, see `…/rerun`; the dialog says why above it). A
+  waiting job's questions are the stored round; a `failed` run that stopped
+  for questions before the page asked (its `status.json` records them) is
+  inspected live, with the answers it already has (answers the worker
+  refuses are set aside and it is read with none; when it then asks nothing,
+  they are removed from the job, so `…/rerun` reads the folder afresh
+  without them). Owner only; 404 for
+  another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 409
+  `ESSAYS_NOTHING_TO_ASK` for a stopped run whose folder, read again (its
+  headers cache dropped), asks nothing (run it again instead), 400
+  `ESSAYS_INPUT_GONE` when its input is no longer stored, 503 when the worker
+  cannot read the folder (nothing is stored then), 500 when the stored
+  answers cannot be parsed. The readings one request may need share one
+  budget of 690 s, under nginx's 720 s for these routes: each is cut at what
+  is left, and one with less than 20 s left is not started (503).
+- **`POST …/channels`** takes `{answers: [{q, target, value}]}`: exactly one
+  answer per open question, each `value` one of its `options` (at most 5000
+  answers, text values at most 200 characters). Anything else is answered
+  400 `{code: "ESSAYS_ANSWERS_INVALID", details: {problems: [...]}}`, one line
+  per problem, and nothing is stored. The backend adds them to the job's
+  earlier answers and asks the worker again: another round is answered
+  `{success: true, status: "awaiting_channels", inspection}`, with the
+  accumulated answers stored; no question left queues the run with all of
+  them, `{success: true, status: "queued"}`. A worker that refuses the
+  answers is a 400 `ESSAYS_ANSWERS_INVALID` with its reason. When the stored
+  round is no longer what the folder asks (a worker update changed the
+  questions), the backend reads them again, stores the new round, and the
+  400 carries it as `details.inspection`; the client asks those instead. A
+  job that changed in the meantime is 409 `ESSAYS_STATE_CONFLICT`; the
+  refusals of `GET` apply too.
+- **`ESSAYS_ANSWERS_IGNORED`** (500, on `POST …/channels` and `…/rerun`):
+  the worker's `/process` echoes how many answers it took, and a worker older
+  than the questions took none. The job is marked `failed` with
+  `automatedEssays.error.answersIgnored` rather than measuring the defaults
+  the user was asked about. A 500, not a 502 or 503: the page's client
+  retries those, and a retry would hand the same answers to the same
+  worker.
 - **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
-  field by field by `toJobDto`. Its 16 keys: `id`, `name`, `status`,
+  field by field by `toJobDto`. Its 18 keys: `id`, `name`, `status`,
   `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
   `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
-  `readouts`. `userId`, `inputKey` and `outputKey` are never sent.
+  `readouts`, `hasChannelQuestions`, `channelQuestionsChanged`. `userId`,
+  `inputKey`, `outputKey`,
+  `channelAnswers` and `channelQuestions` are never sent. `status` is
+  `queued`, `running`, `completed`, `failed` or `awaiting_channels`.
+- `hasChannelQuestions` is `true` for a job that waits for channel answers
+  with a round stored, and for a `failed` run that stopped for channel
+  questions while its input is still stored (the page then offers **Answer**
+  in place of **Run again**). It is `false` for an `awaiting_channels` job
+  the worker has not read yet (the page shows **Reading channels** and polls).
+  A waiting job has no notices, `canRerun: false`, and can be deleted.
+  `channelQuestionsChanged` is `true` for a waiting job whose stored round
+  carries `questionsChanged` (asked again because the answers of its earlier
+  run no longer fit): the card says so beside **Answer**. It clears once a
+  round is answered.
 - `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
   from the worker's `status.json`, followed by an `unmeasured` notice
   (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
@@ -643,7 +750,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text. A run refused for a channel without a role is
-  `failed` with `error: null`: nothing failed, and its notices say why.
+  `failed` with `error: null`: nothing failed, and its notices say why. A job
+  nobody answered within the input retention is `failed` with
+  `automatedEssays.error.channelsExpired`.
 
 See [Automated Essays](../guides/automated-essays.md).
 
