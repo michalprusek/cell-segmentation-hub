@@ -1110,6 +1110,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     held = [s for s in solutions if s.key in measurable]
     asks: "dict[str, tuple[str, ...]]" = {}
     pools: "dict[str, tuple[str, ...]]" = {}
+    lines: "dict[str, frozenset[str]]" = {}  # the solution channels of each one's wavelength
     for m in measure:
         pool = (held if readable is None else
                 [s for s in held if s.key in _partner_candidates(m.key, [h.key for h in held], roles, recordings)])
@@ -1124,7 +1125,9 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         # solution channel of m's wavelength the folder has can be read beside
         # m, m has no partner and nobody is asked, as on main; the run says
         # noSolution. Q3 still asks where main asked it: two of m's wavelength,
-        # one of them readable, or no channel of m's wavelength at all.
+        # one of them readable, or no channel of m's wavelength at all. The same
+        # holds for what Q3 really offers, beside the other channels' partners
+        # (below).
         partner, ask = _rule_partner(m, measure, solutions, excitations)
         usable = {s.key for s in pool}
         same = {s.key for s in solutions if s.wavelength is not None and s.wavelength == m.wavelength}
@@ -1133,6 +1136,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         partners[m.key] = None if ask else partner
         pools[m.key] = tuple(s.key for s in pool)
         asks[m.key] = pools[m.key] if ask else ()
+        lines[m.key] = frozenset(same)
     # The rule pairs each measured channel on its own, but the reader takes a
     # recording with every partner at once: a partner's file must show the
     # trace's fields beside the others'. A partner the rule chose that no
@@ -1140,15 +1144,22 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     # run says noSolution (review of #718 round 3, finding 2: the column stayed
     # empty under a partner run_settings.json named). When the rule's partners
     # together leave no recording at all, while each alone leaves one, which
-    # one to give up is the person's choice: Q3 asks about each (finding 3).
+    # one to give up is the person's choice: Q3 asks about each that refuses a
+    # recording read without partners (finding 3). The reader refuses a
+    # recording for each partner's file on its own (misaligned), so one that
+    # refuses none takes no part in emptying the run and is kept (follow-up
+    # review, finding 3: 561 InSol, read in every well, was asked about, and a
+    # run nobody watched took it away).
     ruled = {k: p for k, p in partners.items() if p}
     if readable is not None and ruled:
         if _readable(recordings, roles, None, ruled) is None:
-            for k in ruled:
-                partners[k], asks[k] = None, pools[k]
-        else:
-            for k in _unread_partners(recordings, roles, None, ruled):
-                partners[k] = None
+            bare = [t for t in recordings if reader_refusal(t.held, roles) is None]
+            for k, p in ruled.items():
+                if any(reader_refusal(t.held, roles, None, {k: p}) is not None for t in bare):
+                    partners[k], asks[k] = None, pools[k]
+            ruled = {k: p for k, p in partners.items() if p}
+        for k in _unread_partners(recordings, roles, None, ruled):
+            partners[k] = None
         ruled = {k: p for k, p in partners.items() if p}
     # What Q3 offers is weighed beside the partners the rule chose for the others.
     for m in measure:
@@ -1157,6 +1168,13 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         if not asks[m.key] or m.key not in measurable or not candidates:
             # The rule decided: an answer may neither empty its partner nor swap in another
             # wavelength. Or nothing a run measures is left to ask about: no partner.
+            continue
+        if lines[m.key] and not lines[m.key] & set(candidates):
+            # Beside the others' partners none of m's own laser line is left, only
+            # another line's, which says nothing about m (decision 3, weighed on
+            # what Q3 would offer, not on what is usable alone: follow-up review,
+            # finding 1). No partner, nobody asked; the run says noSolution, and
+            # an answer stored for this question is no longer taken.
             continue
         a = answers.get(("Q3", m.key))
         if a is not None:

@@ -1081,6 +1081,68 @@ def test_without_a_solution_of_its_line_q3_asks_as_main_did(folder):
         ("Q3", "TIRF_488", ["640_InSol", "none"])]
 
 
+def test_no_question_offers_only_another_line_beside_the_other_partners(tmp_path, monkeypatch, folder, capsys):
+    """Follow-up of PR #718, round-3 review, finding 1 (P1). TIRF 488 has two
+    488 nm solution channels, both only in D04, whose 640 InSol shows another
+    place: beside 640 InSol, the partner rule 4 gives TIRF 640, D04 is not
+    read. The same-line rule was weighed on the channels usable alone, so Q3
+    still asked about TIRF 488 and offered 640 InSol alone. Now it is weighed
+    on the options Q3 would really offer: none of 488 nm is left, so nobody is
+    asked, TIRF 488 has no partner, and the card says so (the owner's decision 3)."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(THREE, base=1000)),
+             folder.add("WellD04_b.nd2", FakeND2(["488 InSol"], base=1000)),
+             folder.add("WellD04_c.nd2", FakeND2(["488 Solution"], base=1000)),
+             folder.add("WellD04_d.nd2", FakeND2(["640 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellD05_a.nd2", FakeND2(THREE, base=1000)),
+             folder.add("WellD05_b.nd2", FakeND2(["640 InSol"], base=1000))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay)["questions"]] == [
+        ("Q2", None, ["TIRF_488", "TIRF_640"])]
+    rc, out = _run_measured(tmp_path, monkeypatch, files)
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    s = json.loads((out / "run_settings.json").read_text())
+    assert {c["key"]: c["solution"] for c in s["plan"]["channels"] if c["role"] == "measure"} == {
+        "TIRF_488": None, "TIRF_640": "640_InSol"}
+    assert not [a for a in s["plan"]["answers"] if a["q"] == "Q3"]
+    assert [n["params"]["channel"] for n in _notices(printed) if n["code"] == "noSolution"] == ["TIRF 488"]
+    # Nobody was offered the 488 nm channels: the card does not say a person declined them.
+    assert sorted((n["level"], n["params"]["by"], n["params"]["channel"]) for n in _notices(printed)
+                  if n["code"] == "unmeasured") == [("warn", "rule", "488 InSol"), ("warn", "rule", "488 Solution")]
+
+
+FOUR = ["IRM", "TIRF 488", "TIRF 561", "TIRF 640"]
+
+
+def test_only_the_partners_that_empty_the_run_are_asked_about(tmp_path, monkeypatch, folder, capsys):
+    """Follow-up of PR #718, round-3 review, finding 3 (P3). 488 InSol shows
+    another place in D05 and 640 InSol in D04, so the partners rule 4 gives
+    TIRF 488 and TIRF 640 leave no well read together; 561 InSol is read in
+    both. Q3 asked about all three, and a run nobody watched emptied 561 InSol
+    too. Now only the partners that refuse a well are asked about: TIRF 561
+    keeps 561 InSol, unasked."""
+    files = []
+    for w in ("D04", "D05"):
+        files.append(folder.add(f"Well{w}_a.nd2", FakeND2(FOUR, base=1000)))
+        for x, name in (("b", "488 InSol"), ("c", "561 InSol"), ("d", "640 InSol")):
+            moved = (w, name) in {("D04", "640 InSol"), ("D05", "488 InSol")}
+            files.append(folder.add(f"Well{w}_{x}.nd2", FakeND2([name], base=1000,
+                                                              stage=SHIFTED if moved else fakes.FIELDS)))
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    every = ["488_InSol", "561_InSol", "640_InSol", "none"]
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay)["questions"]] == [
+        ("Q2", None, ["TIRF_488", "TIRF_561", "TIRF_640"]), ("Q3", "TIRF_488", every), ("Q3", "TIRF_640", every)]
+    rc, out = _run_measured(tmp_path, monkeypatch, files)
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    s = json.loads((out / "run_settings.json").read_text())
+    assert {c["key"]: c["solution"] for c in s["plan"]["channels"] if c["role"] == "measure"} == {
+        "TIRF_488": None, "TIRF_561": "561_InSol", "TIRF_640": None}
+    assert sorted(n["params"]["channel"] for n in _notices(printed) if n["code"] == "noSolution") == [
+        "TIRF 488", "TIRF 640"]
+
+
 def test_answers_a_run_again_dropped_are_named_on_the_card_with_why(tmp_path, monkeypatch, folder, capsys):
     """Review of PR #718, round 3, finding 5. Run again reads the folder with the
     job's stored answers; when it refuses them and asks nothing without them,
