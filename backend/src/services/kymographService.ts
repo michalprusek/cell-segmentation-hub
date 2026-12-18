@@ -66,7 +66,10 @@ import {
   getTrackFramePlan,
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
-import { runOnKymographMl } from './kymographs/kymographMlGate';
+import {
+  runOnKymographMl,
+  type KymographMlPriority,
+} from './kymographs/kymographMlGate';
 import {
   frameClock,
   frameClockKey,
@@ -1728,7 +1731,7 @@ function answerVersion(payload: MlKymographPayload): string | null {
  *  waiters go before background ones. */
 export interface KymographCallOptions {
   signal?: AbortSignal;
-  priority?: 'interactive' | 'background';
+  priority?: KymographMlPriority;
 }
 
 export async function buildKymograph(

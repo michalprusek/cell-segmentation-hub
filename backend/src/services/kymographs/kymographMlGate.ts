@@ -1,8 +1,11 @@
 /**
  * One permit in front of the ML service's kymograph endpoint, per backend
  * process. Waiting interactive requests (the editor) all go before waiting
- * background ones (exports, preview renders); each kind is served in arrival
- * order.
+ * preview ones (the project page's thumbnails), and those before waiting
+ * background ones (exports, the kymograph store's prefill); each kind is
+ * served in arrival order. The thumbnails are what a user is looking at:
+ * behind the prefill, every chunk of them waited for a chunk of KymoButler
+ * detections (about 2.3 s each in production, 2026-12-18).
  *
  * The permit costs no throughput: the ML runs kymographs one at a time anyway,
  * on `_KYMOGRAPH_EXECUTOR`, a `max_workers=1` pool in
@@ -35,7 +38,8 @@ export class KymographRequestAbortedError extends Error {
   }
 }
 
-type Priority = 'interactive' | 'background';
+export type KymographMlPriority = 'interactive' | 'preview' | 'background';
+type Priority = KymographMlPriority;
 
 interface Waiter {
   grant: () => void;
@@ -44,6 +48,7 @@ interface Waiter {
 let active = 0;
 const waiting: Record<Priority, Waiter[]> = {
   interactive: [],
+  preview: [],
   background: [],
 };
 
@@ -81,7 +86,10 @@ function acquire(
 
 /** Hands the permit straight to the next waiter, or frees it. */
 function release(): void {
-  const next = waiting.interactive.shift() ?? waiting.background.shift();
+  const next =
+    waiting.interactive.shift() ??
+    waiting.preview.shift() ??
+    waiting.background.shift();
   if (next) {
     next.grant();
   } else {
@@ -109,11 +117,13 @@ export function runOnKymographMl<T>(
 export function kymographMlGateStatus(): {
   active: number;
   waitingInteractive: number;
+  waitingPreview: number;
   waitingBackground: number;
 } {
   return {
     active,
     waitingInteractive: waiting.interactive.length,
+    waitingPreview: waiting.preview.length,
     waitingBackground: waiting.background.length,
   };
 }

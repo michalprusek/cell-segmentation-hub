@@ -36,6 +36,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 1,
       waitingInteractive: 0,
+      waitingPreview: 0,
       waitingBackground: 1,
     });
 
@@ -46,6 +47,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 0,
       waitingInteractive: 0,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
   });
@@ -68,6 +70,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 1,
       waitingInteractive: 1,
+      waitingPreview: 0,
       waitingBackground: 2,
     });
 
@@ -83,6 +86,40 @@ describe('runOnKymographMl', () => {
     held.bg2.resolve();
 
     await Promise.all([A, bg1, bg2, int1]);
+    expect(gate.kymographMlGateStatus().active).toBe(0);
+  });
+
+  it('starts waiting preview tasks after interactive ones and before background ones', async () => {
+    const started: string[] = [];
+    const a = deferred();
+    const held = { bg1: deferred(), pv1: deferred(), pv2: deferred(), int1: deferred() };
+    const task = (name: keyof typeof held) => () => {
+      started.push(name);
+      return held[name].promise;
+    };
+
+    const A = gate.runOnKymographMl('background', undefined, () => a.promise);
+    const bg1 = gate.runOnKymographMl('background', undefined, task('bg1'));
+    const pv1 = gate.runOnKymographMl('preview', undefined, task('pv1'));
+    const int1 = gate.runOnKymographMl('interactive', undefined, task('int1'));
+    const pv2 = gate.runOnKymographMl('preview', undefined, task('pv2'));
+    await flush();
+    expect(gate.kymographMlGateStatus()).toEqual({
+      active: 1,
+      waitingInteractive: 1,
+      waitingPreview: 2,
+      waitingBackground: 1,
+    });
+
+    a.resolve();
+    for (const name of ['int1', 'pv1', 'pv2', 'bg1'] as const) {
+      await flush();
+      expect(started.at(-1)).toBe(name);
+      held[name].resolve();
+    }
+
+    await Promise.all([A, bg1, pv1, pv2, int1]);
+    expect(started).toEqual(['int1', 'pv1', 'pv2', 'bg1']);
     expect(gate.kymographMlGateStatus().active).toBe(0);
   });
 
@@ -122,6 +159,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 1,
       waitingInteractive: 1,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
 
@@ -149,6 +187,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 1,
       waitingInteractive: 0,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
 
@@ -159,6 +198,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 0,
       waitingInteractive: 0,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
   });
@@ -190,6 +230,7 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus()).toEqual({
       active: 1,
       waitingInteractive: 1,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
 

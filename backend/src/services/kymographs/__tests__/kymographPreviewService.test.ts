@@ -127,24 +127,25 @@ describe('render job', () => {
     expect(await sharp(file('t1', version('t1'))).metadata()).toMatchObject({ width: 100, height: 50 });
   });
 
-  it('sends background batches of track inputs that share one loaded context', async () => {
+  it('sends preview-priority batches of track inputs that share one loaded context', async () => {
     await svc.requestRender(C, 'GFP');
     await idle(svc);
     expect(mockBatch).toHaveBeenCalledTimes(1);
     expect(mockBatch.mock.calls[0][0]).toEqual(
       ['t1', 't2', 't3'].map(trackId => ({ videoContainerId: C, trackId, sourceChannel: 'GFP', channelColor: '#00ff00', detectVelocity: false, includeCsv: false, containerContext: { marker: `ctx:${C}` } }))
     );
-    expect(mockBatch.mock.calls[0][1]).toEqual({ priority: 'background' });
+    expect(mockBatch.mock.calls[0][1]).toEqual({ priority: 'preview' });
   });
 
-  it('148 tracks of one channel make exactly 3 batch calls of 60, 60 and 28, all background, one context', async () => {
+  it('148 tracks of one channel make exactly 3 batch calls, the 30 shown cards first, then 60 and 58, one context', async () => {
     indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
     mockBatch.mockImplementation(answerAll(PNG40) as never);
     await svc.requestRender(C, 'GFP');
     await idle(svc);
-    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([60, 60, 28]);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([30, 60, 58]);
+    expect(batchTrackIds(0)).toEqual(Array.from({ length: 30 }, (_, i) => `t${i}`));
     for (const c of mockBatch.mock.calls) {
-      expect(c[1]).toEqual({ priority: 'background' });
+      expect(c[1]).toEqual({ priority: 'preview' });
     }
     expect(mockContext).toHaveBeenCalledTimes(1);
     const ctx = await mockContext.mock.results[0].value;
@@ -153,8 +154,86 @@ describe('render job', () => {
         expect(input.containerContext).toBe(ctx);
       }
     }
-    expect(h.emitToProject).toHaveBeenCalledTimes(1);
-    expect(h.emitToProject.mock.calls[0][2].previews).toHaveLength(148);
+    expect(h.emitToProject.mock.calls.map(c => c[2].previews.length)).toEqual([30, 60, 58]);
+  });
+
+  it('announces each chunk before it sends the next', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    const announcedAtCall: number[][] = [];
+    mockBatch.mockImplementation((async (inputs: unknown[]) => {
+      announcedAtCall.push(h.emitToProject.mock.calls.map(c => c[2].previews.length));
+      return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
+    }) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(announcedAtCall).toEqual([[], [30], [30, 60]]);
+    expect(h.emitToProject.mock.calls[0][2].previews.map((p: { trackId: string }) => p.trackId)).toEqual(Array.from({ length: 30 }, (_, i) => `t${i}`));
+  });
+
+  it('a job of at most 60 missing tracks stays one batch, shown cards or not', async () => {
+    indexes[C] = idx(C, Array.from({ length: 60 }, (_, i) => `t${i}`));
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([60]);
+  });
+
+  it('once the shown cards exist, the job starts with a full chunk', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    for (let i = 0; i < 30; i++) {
+      await put(file(`t${i}`, version(`t${i}`)));
+    }
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([60, 58]);
+  });
+
+  it('a shown card that is still missing goes first even when the others exist', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    for (let i = 0; i < 30; i++) {
+      if (i !== 7) await put(file(`t${i}`, version(`t${i}`)));
+    }
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([1, 60, 58]);
+    expect(batchTrackIds(0)).toEqual(['t7']);
+  });
+
+  it('yields to a waiting key after a chunk, and finishes its own on the next turn', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    const stale = file('t0', 'deadbeefdeadbeef');
+    await put(stale);
+    const gate = deferred();
+    mockBatch.mockImplementationOnce((async (inputs: unknown[]) => {
+      await gate.promise;
+      return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
+    }) as never);
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    expect(await svc.requestRender(C2, 'GFP')).toEqual({ queued: true, missing: 1 });
+    // C:GFP is queued again by its own turn, not by a request: one entry, no duplicate.
+    gate.resolve();
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => `${c[0][0].videoContainerId === C ? 'C' : 'C2'}:${c[0].length}`)).toEqual(['C:30', 'C2:1', 'C:60', 'C:58']);
+    const turns = vi.mocked(logger.info).mock.calls.filter(c => c[0] === 'Kymograph previews rendered').map(c => c[2] as Record<string, unknown>);
+    expect(turns.map(x => [x.containerId === C ? 'C' : 'C2', x.rendered, x.yielded, x.pruned])).toEqual([['C', 30, true, 0], ['C2', 1, false, 0], ['C', 118, false, 1]]);
+    for (let i = 0; i < 148; i++) {
+      expect(await exists(file(`t${i}`, version(`t${i}`)))).toBe(true);
+    }
+    expect(await exists(stale)).toBe(false);
+  });
+
+  it('a job alone in the queue does not yield', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    const turns = vi.mocked(logger.info).mock.calls.filter(c => c[0] === 'Kymograph previews rendered');
+    expect(turns).toHaveLength(1);
+    expect(turns[0][2]).toEqual(expect.objectContaining({ rendered: 148, yielded: false, mlChunks: 3 }));
   });
 
   it('renders only what is missing', async () => {
@@ -182,7 +261,7 @@ describe('render job', () => {
     expect(mockBatch).not.toHaveBeenCalled();
   });
 
-  it('announces the job once, to the project room, under the shared event name', async () => {
+  it('announces a one-chunk job once, to the project room, under the shared event name', async () => {
     await svc.requestRender(C, 'GFP');
     await idle(svc);
     expect(h.emitToProject).toHaveBeenCalledTimes(1);

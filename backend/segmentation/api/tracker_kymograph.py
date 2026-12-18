@@ -2345,6 +2345,7 @@ def _plan_rows(
     item: int = 0,
     line_width: int = 1,
     line_reduce: str = "mean",
+    checked: Optional[Dict[str, os.stat_result]] = None,
 ) -> Tuple[List[Optional[np.ndarray]], List[_RowJob], int]:
     """Resolve every row of ONE kymograph to a finished row or a decode job.
 
@@ -2355,6 +2356,14 @@ def _plan_rows(
     request order, so a bad frame produces the same error, naming the same
     frame, as it did when the whole loop was serial. Only cache misses become
     jobs, so a fully warm kymograph never reaches the decode pool.
+
+    ``checked`` is the batch's record of the image paths that already passed
+    the guard, with their stat: the items of a batch share their frames, so 60
+    thumbnails of a 121-frame film name 121 files 7 260 times. The guard
+    resolves every component of the path, which on the CERIT-SC network
+    volume cost 0.5-0.7 s of a 1.3 s batch of 60 (measured 2026-12-18; the 121
+    distinct paths take 10 ms). Only a path that passed is recorded, so a bad
+    one fails every item that names it, with the same error as before.
     """
     rows: List[Optional[np.ndarray]] = [None] * len(frames)
     jobs: List[_RowJob] = []
@@ -2362,14 +2371,18 @@ def _plan_rows(
 
     for i, frame in enumerate(frames):
         path = Path(frame.image_path)
-        _assert_safe_path(path, "image_path")
-        try:
-            st = os.stat(path)
-        except OSError:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Frame image missing: {frame.image_path}",
-            )
+        st = checked.get(frame.image_path) if checked is not None else None
+        if st is None:
+            _assert_safe_path(path, "image_path")
+            try:
+                st = os.stat(path)
+            except OSError:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Frame image missing: {frame.image_path}",
+                )
+            if checked is not None:
+                checked[frame.image_path] = st
         pts = np.asarray(frame.polyline_rc, dtype=np.float32)
         if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 2:
             logger.warning(
@@ -2805,9 +2818,14 @@ def _check_supplied_tracks(
                 )
 
 
-def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
+def _plan_kymograph(
+    req: KymographRequest,
+    item: int = 0,
+    checked: Optional[Dict[str, os.stat_result]] = None,
+) -> _KymographPlan:
     """Validate one kymograph request and resolve its rows to cache hits or
-    pending decode jobs. Raises HTTPException on anything malformed."""
+    pending decode jobs. Raises HTTPException on anything malformed.
+    ``checked``: see ``_plan_rows``."""
     if not req.frames:
         raise HTTPException(status_code=400, detail="No frames provided")
 
@@ -2834,7 +2852,7 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
     px_per_column = seed_arc / (n_samples - 1) if n_samples > 1 else 1.0
 
     rows, jobs, hits = _plan_rows(
-        frames, n_samples, item, req.line_width, req.line_reduce
+        frames, n_samples, item, req.line_width, req.line_reduce, checked
     )
     # After ``_plan_rows``: it has already put every image path through the
     # storage-root guard, and the profile check opens the first one.
@@ -2972,9 +2990,10 @@ def _kymograph_batch_sync(
     """
     plans: List[Optional[_KymographPlan]] = []
     errors: List[Optional[str]] = []
+    checked: Dict[str, os.stat_result] = {}
     for i, item in enumerate(req.items):
         try:
-            plans.append(_plan_kymograph(item, i))
+            plans.append(_plan_kymograph(item, i, checked))
             errors.append(None)
         except HTTPException as exc:
             plans.append(None)
