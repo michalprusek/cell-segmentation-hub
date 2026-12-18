@@ -100,7 +100,7 @@ describe('kymograph display storage', () => {
   };
 
   it('keys: per user for the settings and the visibility, per browser for Smooth and the width', () => {
-    expect(kymoDisplayKey('u1')).toBe('spheroseg.kymograph.display.u1');
+    expect(kymoDisplayKey('u1')).toBe('spheroseg.kymograph.display.v2.u1');
     expect(kymoTrajectoriesVisibleKey('u1')).toBe(
       'spheroseg.kymograph.trajectoriesVisible.u1'
     );
@@ -114,7 +114,7 @@ describe('kymograph display storage', () => {
   it('keeps settings per user, video and channel', () => {
     writeKymoDisplay('u1', 'c1', 'GFP', settings);
     expect(setItem).toHaveBeenCalledWith(
-      'spheroseg.kymograph.display.u1',
+      'spheroseg.kymograph.display.v2.u1',
       expect.any(String)
     );
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual(settings);
@@ -158,6 +158,18 @@ describe('kymograph display storage', () => {
     ],
   ])('reads %s as nothing stored', (_what, raw) => {
     store.set(kymoDisplayKey('u1'), raw);
+    expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
+  });
+
+  it('never reads what a bundle from before the levels wrote under the first key', () => {
+    // Such a bundle took the levels over rawRange for counts: its window is
+    // in levels and would paint the wrong intensities here.
+    store.set(
+      'spheroseg.kymograph.display.u1',
+      JSON.stringify({
+        c1: { at: 1, channels: { GFP: { ...settings, window: [20000, 65535] } } },
+      })
+    );
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
   });
 

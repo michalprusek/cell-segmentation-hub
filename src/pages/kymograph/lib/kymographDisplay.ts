@@ -31,9 +31,14 @@ export const DEFAULT_KYMO_DISPLAY: KymoDisplaySettings = {
   contrast: 100,
 };
 
-/** Per user: the settings of every video and channel the user has adjusted. */
+/** Per user: the settings of every video and channel the user has adjusted.
+ *  `v2`: windows in counts turned back from the levels over `rawRange`
+ *  (2026-12-18). A bundle from before that read the levels themselves as
+ *  counts, so a window it stored against a newer server is in levels; such a
+ *  tab stays open across a deploy, and what it writes under the first key is
+ *  never read here. */
 export const kymoDisplayKey = (userId: string) =>
-  `spheroseg.kymograph.display.${userId}`;
+  `spheroseg.kymograph.display.v2.${userId}`;
 
 /** Per browser, as the video editor's Smooth image is. Off by default: the
  *  kymograph has always been shown with hard-edged pixels, which is where a
