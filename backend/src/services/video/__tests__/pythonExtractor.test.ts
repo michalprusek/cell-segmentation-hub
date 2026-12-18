@@ -818,5 +818,44 @@ describe('pythonExtractor', () => {
       // Unnamed point → positionName null (caller falls back to ordinal).
       expect(p1.positionName).toBeNull();
     });
+
+    it("keeps each position's own recorded frame times", async () => {
+      // The positions of one time loop are imaged one after another, so each
+      // has its own clock (offset, and here a pause only in position 1).
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      const position = (index: number, frameTimesMs: unknown): object => ({
+        index,
+        name: null,
+        stageXUm: 0,
+        stageYUm: 0,
+        framesSubdir: `pos_000${index}`,
+        originalFile: 'original.tif',
+        frameCount: 3,
+        durationMs: null,
+        frameIntervalMs: 5000,
+        frameTimesMs,
+        pixelSizeUm: 0.072,
+        width: 64,
+        height: 64,
+        channels: [{ name: 'IRM', displayName: 'IRM', wavelengthNm: 525 }],
+      });
+      resolveWith(fake, [
+        JSON.stringify({
+          positions: [
+            position(0, [0, 5000, 10000]),
+            position(1, [800, 5800, 30800]),
+            position(2, [0, 5000]), // one short: no clock for this one
+          ],
+        }),
+      ]);
+      const outcome = await extractNd2('/well.nd2', '/dest');
+      if (outcome.kind !== 'multi') throw new Error('expected multi');
+      expect(outcome.positions.map(p => p.result.frameTimesMs)).toEqual([
+        [0, 5000, 10000],
+        [800, 5800, 30800],
+        null,
+      ]);
+    });
   });
 });

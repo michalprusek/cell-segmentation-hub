@@ -16,7 +16,12 @@
  * gives exactly one valid time per frame of the container
  * (`validFrameTimesMs(times, frameCount)`), so a TIFF whose stack was read with
  * another frame count, or a multi-position ND2 (one clock per position; the
- * helper reports none), stays on the nominal clock. Containers that already
+ * helper reports none), stays on the nominal clock. A position split from a
+ * multi-position ND2 cannot be backfilled at all: the source ND2 is not kept
+ * after the split, and the position's own `original.tif` is written without
+ * OME `DeltaT` (`extract_nd2._save_position_tiff`). Only a re-upload gives it
+ * the recorded clock; a multi-position upload made now stores one per
+ * position. Containers that already
  * have times are not touched.
  *
  * After a write, every growth rate, kymograph velocity and duration of that

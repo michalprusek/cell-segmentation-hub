@@ -448,9 +448,11 @@ of the same video:
     inflated.
   - **\`nominal\`** — frame steps × the video's single frame interval. Used
     only when the file stored no per-frame times: a TIFF without OME
-    \`DeltaT\`, a multi-position ND2, a video uploaded before per-frame times
-    were kept (re-upload it, or ask an administrator to backfill it, to get
-    the recorded clock), and **MP4 and other encoded video**, whose interval
+    \`DeltaT\`, a video uploaded before per-frame times were kept (re-upload
+    it, or ask an administrator to backfill it, to get the recorded clock),
+    a position of a multi-position ND2 split before then (its source file is
+    not kept, so only a re-upload helps; one uploaded now has a clock per
+    position), and **MP4 and other encoded video**, whose interval
     is the **playback** frame rate (duration ÷ (frames − 1)), because the
     file records nothing about the acquisition. A time-lapse exported at
     30 fps therefore shows a µm/min inflated by its speed-up; use

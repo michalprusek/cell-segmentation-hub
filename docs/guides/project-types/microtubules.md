@@ -494,8 +494,12 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   real ND2 films one step was 25 s against a 5 s median and another 45 s
   against 4 s, and on this clock such a pause counts at its real length.
   `nominal`: frame steps × the video's frame interval, for a file without
-  per-frame times (a TIFF without OME `DeltaT`, a multi-position ND2, a video
-  uploaded before per-frame times were stored and not backfilled, an MP4). For an MP4 the
+  per-frame times (a TIFF without OME `DeltaT`, a video uploaded before
+  per-frame times were stored and not backfilled, an MP4). A multi-position
+  ND2 uploaded now gets the recorded clock for each position; one split before
+  per-frame times were stored stays nominal, because its source ND2 is not
+  kept and the per-position TIFF has no `DeltaT`, so it cannot be backfilled
+  (re-upload the ND2 for the recorded clock). For an MP4 the
   interval is the playback rate, so a time-lapse saved at 30 fps inflates
   µm/min by its speed-up; use `growthRatePxPerFrame` with your own acquisition
   interval there. One video is never on both clocks.
