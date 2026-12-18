@@ -307,10 +307,12 @@ export class VideoController {
         return;
       }
       // Flat-field references: refused up front, before any extraction, so a
-      // wrong pick costs the user a second, not the whole upload.
+      // wrong pick costs the user a second, not the whole upload. Only when
+      // the option is on: with it off, references that came anyway are not
+      // read, checked or used, only deleted (cleanupReferences).
       const wantsFlatField =
         req.body?.flatField === 'true' || req.body?.flatField === true;
-      for (const ref of references) {
+      for (const ref of wantsFlatField ? references : []) {
         const name = flatFieldReferenceName(ref.originalname);
         const ext = path.extname(ref.originalname).toLowerCase();
         if (!FLAT_FIELD_REFERENCE_EXTENSIONS.has(ext)) {
@@ -322,6 +324,8 @@ export class VideoController {
           );
           return;
         }
+        // multer already stops a larger one while it streams
+        // (referenceLimitedStorage); this is the same rule, kept here too.
         if (ref.size > FLAT_FIELD_REFERENCE_MAX_BYTES) {
           await cleanupTmp();
           ResponseHelper.error(
