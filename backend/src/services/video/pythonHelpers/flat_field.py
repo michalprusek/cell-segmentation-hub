@@ -491,8 +491,19 @@ def block_noise(block: Optional[np.ndarray]) -> Optional[float]:
     robust sigma (1.4826 x their median absolute deviation) divided by
     sqrt(2): a smooth illumination barely changes from one 4 px block to the
     next, and the few blocks a microtubule or a speck crosses are outvoted.
-    Measured on the blocks themselves, so noise correlated between
-    neighbouring pixels counts as it does in the percentile.
+    Measured on the blocks themselves, so noise correlated between the pixels
+    of one block counts as it does in the percentile. Noise correlated ACROSS
+    blocks does not: a column (or row) fixed pattern of an sCMOS, or banding,
+    is the same in the blocks along its column and cancels in the differences
+    between them, while the percentile still holds it. With it the low side of
+    the offset estimate is under-stated by 11-22 % (a review's simulation of
+    1024 x 1024 px, 8 planes, D = 100: pixel noise 5 with a column pattern of
+    3 put D - D_hat at 6.22 against 3.09 sigma_b = 4.86; noise 16 with a
+    pattern of 8 at 16.31 against 14.58; white noise alone agreed, 3.84
+    against 3.85). On the
+    deployment's camera the noise bound (~3.9 counts, derived; ~5 if 22 %
+    short) stays under the movie's background, 6.5-6.9 counts, which decides
+    there (:data:`DEFAULT_OFFSET_UNCERTAINTY`).
     """
     if block is None:
         return None
