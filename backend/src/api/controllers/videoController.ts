@@ -26,6 +26,12 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { ResponseHelper } from '../../utils/response';
 import { uploadVideoFromFile } from '../../services/videoUploadService';
+import type { FlatFieldReferenceFile } from '../../services/videoUploadService';
+import {
+  FLAT_FIELD_REFERENCE_EXTENSIONS,
+  FLAT_FIELD_REFERENCE_MAX_BYTES,
+  MAX_FLAT_FIELD_REFERENCES,
+} from '../../constants/flatField';
 import { storeColourStillTiff } from '../../services/colourStillTiff';
 import { ApiError } from '../../middleware/error';
 import type { VideoUploadProgressEvent } from '../../services/videoUploadService';
@@ -229,6 +235,24 @@ async function loadAuthorisedContainer(
   return image;
 }
 
+/**
+ * The name a reference is known by in messages and in the provenance label
+ * every corrected row carries (`<file>:<channel>:<id>`). The user's own file
+ * name, reduced to a plain basename: no directories, no control characters,
+ * no `:` (the label's separator), bounded length.
+ */
+export function flatFieldReferenceName(originalName: string): string {
+  const base = path.posix.basename(originalName.replace(/\\/g, '/'));
+  const clean = Array.from(base, ch => {
+    const code = ch.charCodeAt(0);
+    return code < 0x20 || code === 0x7f || ch === ':' ? '_' : ch;
+  })
+    .join('')
+    .trim()
+    .slice(-120);
+  return clean || 'reference';
+}
+
 export class VideoController {
   /**
    * POST /projects/:id/videos
@@ -246,11 +270,29 @@ export class VideoController {
     // potentially 100 GB tmp file behind. Round-2 review flagged this as
     // a disk-pressure DoS surface — every bail-out path now goes through
     // a single cleanup point.
-    const file = req.file as Express.Multer.File | undefined;
+    //
+    // `uploadSingleVideo` is a `fields` middleware (the video plus optional
+    // flat-field references), so multer files the video under `req.files`.
+    // `req.file` is still read first: it is what a single-file chain sets.
+    const files = req.files as
+      | Record<string, Express.Multer.File[] | undefined>
+      | undefined;
+    const file =
+      (req.file as Express.Multer.File | undefined) ?? files?.video?.[0];
+    const references = files?.flatFieldReference ?? [];
     const cleanupTmp = async (): Promise<void> => {
       if (file?.path) {
         await fs.rm(file.path, { force: true }).catch(() => undefined);
       }
+    };
+    // The references are only ever READ (the profile fitted from them lands in
+    // `flat_field.json`); their temp files go on every path, success included.
+    const cleanupReferences = async (): Promise<void> => {
+      await Promise.all(
+        references.map(r =>
+          fs.rm(r.path, { force: true }).catch(() => undefined)
+        )
+      );
     };
 
     try {
@@ -264,6 +306,45 @@ export class VideoController {
         ResponseHelper.error(res, 'No file uploaded', 400);
         return;
       }
+      // Flat-field references: refused up front, before any extraction, so a
+      // wrong pick costs the user a second, not the whole upload.
+      const wantsFlatField =
+        req.body?.flatField === 'true' || req.body?.flatField === true;
+      for (const ref of references) {
+        const name = flatFieldReferenceName(ref.originalname);
+        const ext = path.extname(ref.originalname).toLowerCase();
+        if (!FLAT_FIELD_REFERENCE_EXTENSIONS.has(ext)) {
+          await cleanupTmp();
+          ResponseHelper.error(
+            res,
+            `Flat-field reference ${name}: must be an .nd2 or .tif file`,
+            400
+          );
+          return;
+        }
+        if (ref.size > FLAT_FIELD_REFERENCE_MAX_BYTES) {
+          await cleanupTmp();
+          ResponseHelper.error(
+            res,
+            `Flat-field reference ${name} is over 1 GB; a solution ` +
+              'reference is a few frames',
+            400
+          );
+          return;
+        }
+      }
+      // References without the flag (or the flag without references) correct
+      // nothing: the option is what the user asked for, the files are what it
+      // needs, and neither alone is a request. multer has already refused more
+      // than MAX_FLAT_FIELD_REFERENCES files.
+      const flatFieldReferences: FlatFieldReferenceFile[] = wantsFlatField
+        ? references
+            .slice(0, MAX_FLAT_FIELD_REFERENCES)
+            .map(r => ({
+              path: r.path,
+              name: flatFieldReferenceName(r.originalname),
+            }))
+        : [];
       if (!isVideoFilename(file.originalname)) {
         await cleanupTmp();
         ResponseHelper.error(
@@ -337,6 +418,7 @@ export class VideoController {
         tempFilePath: file.path,
         registerChannels: wantsRegister,
         onProgress: emitProgress,
+        ...(flatFieldReferences.length ? { flatFieldReferences } : {}),
       });
 
       ResponseHelper.success(res, {
@@ -347,6 +429,9 @@ export class VideoController {
         // into several containers; each position is its own video.
         positionCount: result.positionCount,
         containerIds: result.containerIds,
+        // Per correctable channel: applied (with the profile's label) or why
+        // not. Absent when no reference came with the upload.
+        ...(result.flatField ? { flatField: result.flatField } : {}),
       });
     } catch (err) {
       // The service's own catch already cleaned the tmp file on
@@ -367,6 +452,8 @@ export class VideoController {
         message,
         err instanceof ApiError ? err.statusCode : 500
       );
+    } finally {
+      await cleanupReferences();
     }
   }
 

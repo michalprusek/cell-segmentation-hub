@@ -494,3 +494,56 @@ export async function correctDriftInContainer(
   });
   return result;
 }
+
+/** What `build_flat_field.py` decided for one correctable channel. */
+export interface FlatFieldChannelOutcome {
+  channel: string;
+  applied: boolean;
+  /** Set when applied: the profile's content id and its provenance label
+   *  (`<reference file>:<reference channel>:<id>`), the same label the
+   *  corrected rows carry. */
+  id?: string;
+  label?: string;
+  referenceFile?: string;
+  referenceChannel?: string;
+  nFields?: number;
+  /** F at the four corners over F at the centre, top-left first. */
+  cornerOverCentre?: number[];
+  /** Set when not applied: a stable code (`noReference`, `ambiguous`,
+   *  `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
+   *  `weakReference`, `badFit`, `other`) and the helper's own sentence. */
+  reason?: string;
+  message?: string;
+}
+
+export interface FlatFieldBuildResult {
+  channels: FlatFieldChannelOutcome[];
+  references: { name: string; channels?: string[]; error?: string }[];
+}
+
+/**
+ * Fit the illumination (flat-field) profiles of one upload's container(s) from
+ * the user's fluorescent-solution reference files and write `flat_field.json`
+ * into every container dir. Reads frames, never writes one.
+ *
+ * `channels` are the ones that MAY be corrected (fluorescent, not IRM, backed
+ * by the original volume): that rule is `isIrmChannel`'s, decided by the
+ * caller, so the helper never has to know it.
+ */
+export async function buildFlatFieldInContainers(spec: {
+  containers: string[];
+  channels: { name: string; displayName?: string; wavelengthNm?: number }[];
+  references: { path: string; name: string }[];
+}): Promise<FlatFieldBuildResult> {
+  const result = await runHelper<FlatFieldBuildResult>('build_flat_field.py', [
+    JSON.stringify(spec),
+  ]);
+  logger.info('Flat-field profiles built', 'VideoExtractor', {
+    containers: spec.containers.length,
+    applied: result.channels.filter(c => c.applied).map(c => c.label),
+    skipped: result.channels
+      .filter(c => !c.applied)
+      .map(c => `${c.channel}: ${c.reason}`),
+  });
+  return result;
+}

@@ -41,11 +41,19 @@ import { assertSafeStorageSegment } from '../utils/storagePath';
 import { extractVideoSafe } from './video/videoExtractor';
 import {
   EXIT_DRIFT_REWRITE_FAILED,
+  buildFlatFieldInContainers,
   correctDriftInContainer,
 } from './video/pythonExtractor';
-import type { HelperExitError } from './video/pythonExtractor';
+import type {
+  FlatFieldChannelOutcome,
+  HelperExitError,
+} from './video/pythonExtractor';
 import { isMicrotubuleProject } from '../types/validation';
-import { isSafeChannelName, resolveSegmentationSource } from './video/types';
+import {
+  isIrmChannel,
+  isSafeChannelName,
+  resolveSegmentationSource,
+} from './video/types';
 import type {
   ChannelMeta,
   ExtractedPosition,
@@ -82,6 +90,77 @@ export interface VideoUploadResult {
   positionCount: number;
   /** All container IDs created by this upload, in position order. */
   containerIds: string[];
+  /** Set when the upload came with flat-field references: what happened to
+   *  each channel that could be corrected. Absent otherwise. */
+  flatField?: { channels: FlatFieldChannelOutcome[] };
+}
+
+/** A fluorescent-solution reference sent with the upload: multer's temp file
+ *  and the name the user knows it by. The caller owns (and deletes) the file. */
+export interface FlatFieldReferenceFile {
+  path: string;
+  name: string;
+}
+
+/**
+ * Fit the upload's illumination (flat-field) profiles from the user's solution
+ * references and write `flat_field.json` into every container of the upload.
+ *
+ * Only fluorescent channels backed by the original volume are offered to the
+ * helper: an IRM channel is not illuminated by the TIRF laser and is never
+ * corrected (`isIrmChannel` is the one definition of that). The positions of a
+ * multi-position upload share one camera and one illumination, so they share
+ * the profile, and the offset is estimated from all of them.
+ *
+ * NEVER fatal. The profile changes no pixel and only ever divides an exported
+ * readout; an upload that extracted fine is kept whatever happens here, and
+ * the outcome says which channels were left uncorrected and why.
+ */
+async function buildFlatFieldForUpload(
+  containerDirs: string[],
+  channels: ChannelMeta[],
+  references: FlatFieldReferenceFile[]
+): Promise<{ channels: FlatFieldChannelOutcome[] }> {
+  const correctable = channels.filter(
+    c =>
+      c.type === 'fluorescent' &&
+      !c.pngBacked &&
+      !isIrmChannel(c.name, c.wavelengthNm) &&
+      !isIrmChannel(c.displayName, c.wavelengthNm)
+  );
+  if (correctable.length === 0) {
+    return { channels: [] };
+  }
+  try {
+    const result = await buildFlatFieldInContainers({
+      containers: containerDirs,
+      channels: correctable.map(c => ({
+        name: c.name,
+        ...(c.displayName ? { displayName: c.displayName } : {}),
+        ...(c.wavelengthNm ? { wavelengthNm: c.wavelengthNm } : {}),
+      })),
+      references,
+    });
+    return { channels: result.channels };
+  } catch (err) {
+    logger.warn(
+      'Flat-field profile not built; the upload is kept and its intensities ' +
+        'will be exported uncorrected',
+      'VideoUploadService',
+      {
+        containers: containerDirs.length,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    );
+    return {
+      channels: correctable.map(c => ({
+        channel: c.name,
+        applied: false,
+        reason: 'other',
+        message: 'the illumination profile could not be built',
+      })),
+    };
+  }
 }
 
 /** Storage-key prefix (relative to UPLOAD_DIR) under which a container
@@ -504,6 +583,11 @@ export async function uploadVideoFromFile(options: {
    *  a user toggle, because the drift it removes is ~0.08 px/frame and
    *  invisible frame-to-frame, so there is nothing a user could judge. */
   registerChannels?: boolean;
+  /** Fluorescent-solution reference files for flat-field correction (the
+   *  upload dialog's option). Microtubule projects only, gated here like
+   *  `registerChannels`. The files are the caller's: read, never moved or
+   *  deleted here. */
+  flatFieldReferences?: FlatFieldReferenceFile[];
 }): Promise<VideoUploadResult> {
   const {
     projectId,
@@ -512,6 +596,7 @@ export async function uploadVideoFromFile(options: {
     tempFilePath,
     onProgress,
     registerChannels: requestedRegisterChannels,
+    flatFieldReferences,
   } = options;
 
   // The microtubule gate lives here rather than in the HTTP handler, so every
@@ -526,6 +611,8 @@ export async function uploadVideoFromFile(options: {
   const isMtProject = isMicrotubuleProject(project?.type);
   const registerChannels = Boolean(requestedRegisterChannels) && isMtProject;
   const correctDrift = isMtProject;
+  const flatFieldRefs =
+    isMtProject && flatFieldReferences?.length ? flatFieldReferences : null;
 
   // 1. Create container DB row up front so the worker has a stable ID.
   const fileStat = await fs.stat(tempFilePath);
@@ -649,6 +736,16 @@ export async function uploadVideoFromFile(options: {
           )
         );
       }
+      // After drift correction: the offset is read from the frames as stored.
+      let flatField: VideoUploadResult['flatField'];
+      if (flatFieldRefs) {
+        reportProgress('persisting', 0.95, 'Building illumination profile', 'images.upload.op.flatField');
+        flatField = await buildFlatFieldForUpload(
+          [baseDir],
+          outcome.result.channels,
+          flatFieldRefs
+        );
+      }
       reportProgress('persisting', 0.95, 'Generating thumbnail', 'images.upload.op.generatingThumbnail');
       await finalizeContainer({
         containerId,
@@ -673,6 +770,7 @@ export async function uploadVideoFromFile(options: {
         channels: outcome.result.channels,
         positionCount: 1,
         containerIds: [containerId],
+        ...(flatField ? { flatField } : {}),
       };
     }
 
@@ -823,6 +921,18 @@ export async function uploadVideoFromFile(options: {
     // is the same join computed when the source was first persisted.
     await fs.rm(originalPath, { force: true }).catch(() => undefined);
 
+    // One profile for every position (one camera, one illumination), after
+    // each position's drift correction.
+    let flatField: VideoUploadResult['flatField'];
+    if (flatFieldRefs) {
+      reportProgress('persisting', 0.99, 'Building illumination profile', 'images.upload.op.flatField');
+      flatField = await buildFlatFieldForUpload(
+        createdContainerIds.map(id => videoContainerDir(projectId, id)),
+        positions[0].result.channels,
+        flatFieldRefs
+      );
+    }
+
     reportProgress('completed', 1.0, 'Video ready', 'images.upload.op.videoReady');
     logger.info('Multi-position video upload complete', 'VideoUploadService', {
       containerId,
@@ -839,6 +949,7 @@ export async function uploadVideoFromFile(options: {
       channels: positions[0].result.channels,
       positionCount: positions.length,
       containerIds: createdContainerIds,
+      ...(flatField ? { flatField } : {}),
     };
   } catch (err) {
     const message = (err as Error).message;

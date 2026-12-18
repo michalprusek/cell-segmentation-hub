@@ -24,6 +24,7 @@ const ALL_SUPPORTED_EXTENSIONS = [
 ] as readonly string[];
 import { getUploadLimitsForEnvironment } from '../config/uploadLimits';
 import { VIDEO_UPLOAD_TMP_DIR } from '../config/videoUploadTmpDir';
+import { MAX_FLAT_FIELD_REFERENCES } from '../constants/flatField';
 import { ResponseHelper } from '../utils/response';
 import { logger } from '../utils/logger';
 import { ESSAYS_MAX_FILES } from '../types/essays';
@@ -183,12 +184,33 @@ try {
   );
 }
 
+// Its own instance, not `videoUpload`: that one allows exactly one file and is
+// shared with "Add channel", which must stay single-file.
+const videoWithReferencesUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, VIDEO_UPLOAD_TMP_DIR),
+    filename: (_req, file, cb) => cb(null, tempUploadName(file.originalname)),
+  }),
+  limits: {
+    fileSize: VIDEO_UPLOAD_MAX_BYTES,
+    files: 1 + MAX_FLAT_FIELD_REFERENCES,
+    fields: uploadLimits.MAX_FIELDS,
+    fieldSize: uploadLimits.MAX_FIELD_SIZE_KB * 1024,
+  },
+  fileFilter: sharedFileFilter,
+});
+
 /**
- * Middleware for a single video upload (form field name: "video"). The
- * MIME check is shared with image uploads; only the field name and the
- * per-file size budget differ.
+ * Middleware for a single video upload (form field name: "video"), plus the
+ * optional flat-field references (``flatFieldReference``, up to
+ * {@link MAX_FLAT_FIELD_REFERENCES}). The MIME check is shared with image
+ * uploads. multer puts the files on ``req.files``, keyed by field; the handler
+ * reads the video from there.
  */
-export const uploadSingleVideo = videoUpload.single('video');
+export const uploadSingleVideo = videoWithReferencesUpload.fields([
+  { name: 'video', maxCount: 1 },
+  { name: 'flatFieldReference', maxCount: MAX_FLAT_FIELD_REFERENCES },
+]);
 
 /**
  * Middleware for the "Add channel" source upload (form field name: "file").
