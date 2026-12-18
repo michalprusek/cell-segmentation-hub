@@ -17,6 +17,7 @@ import json
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from fastapi import HTTPException
@@ -70,6 +71,30 @@ def _rc(curves):
     return [np.asarray(c, dtype=float) for c in curves]
 
 
+#: The research fixture was made with OpenCV 5; the ML image ships 4.11 (opencv >= 4.12 needs
+#: numpy 2, and numpy is pinned 1.26.4). OpenCV is read only by the output's RDP thinning.
+_CV2_MAJOR = int(cv2.__version__.split(".")[0])
+
+
+def _thinned_from(kept, dense):
+    """``kept`` is ``dense`` thinned as ``cv2.approxPolyDP`` thins it: a subsequence of its points,
+    read as float32, first and last included (``_simplify_polyline``; a curve it leaves alone is
+    ``dense`` itself)."""
+    if kept.shape == dense.shape and np.array_equal(kept, dense):
+        return True
+    d = dense.astype(np.float32).astype(np.float64)
+    if len(kept) < 2 or not (np.array_equal(kept[0], d[0]) and np.array_equal(kept[-1], d[-1])):
+        return False
+    j = 0
+    for point in kept:
+        while j < len(d) and not np.array_equal(d[j], point):
+            j += 1
+        if j == len(d):
+            return False
+        j += 1
+    return True
+
+
 def test_vote_reproduces_the_research_path(fx):
     ref, prob = fx
     previous, current, following = _curves(ref)
@@ -78,10 +103,34 @@ def test_vote_reproduces_the_research_path(fx):
     assert np.array_equal(d_next, ref["shift_next"])
     out = _model(prob).predict_voted(None, neighbours)
     assert out["decoder"] == "lh"
-    assert same_curves(out["voted"], _rc(ref["voted_rc"]), atol=1e-9)
-    # lam 0 is the stored per-frame output, which is what lets the route detect an edit
-    assert same_curves(out["per_frame"], current, atol=1e-9)
-    assert verdict(out["per_frame"], out["voted"], current) == (True, None, True)
+    research = {"voted": _rc(ref["voted_rc"]), "per_frame": current}
+
+    # The decode is the research's on any stack: every vertex the research kept is a point of
+    # this decode's curve before the RDP thinning, in order, both ends included. (The unthinned
+    # curves are byte-identical under numpy 1.26.4 + opencv 4.11 and numpy 2.2 + opencv 5.1,
+    # 2026-12-19: nothing but the thinning reads OpenCV.)
+    unthinned = _model(prob)
+    unthinned.params["polyline_eps_px"] = 0.0
+    dense = unthinned.predict_voted(None, neighbours)
+    for name, want in research.items():
+        assert len(dense[name]) == len(want) == len(out[name]), name
+        assert all(_thinned_from(w, d) for w, d in zip(want, dense[name])), name
+        assert all(_thinned_from(o, d) for o, d in zip(out[name], dense[name])), name
+    moved = [c.copy() for c in research["voted"]]
+    moved[0][len(moved[0]) // 2] += 0.01  # one kept vertex, a hundredth of a px off
+    assert not _thinned_from(moved[0], dense["voted"][0])
+    assert not _thinned_from(research["voted"][0][::-1], dense["voted"][0])  # order counts
+
+    if _CV2_MAJOR >= 5:
+        # The research's own thinning: the output to the byte.
+        assert same_curves(out["voted"], research["voted"], atol=1e-9)
+        # lam 0 is the stored per-frame output, which is what lets the route detect an edit
+        assert same_curves(out["per_frame"], current, atol=1e-9)
+        assert verdict(out["per_frame"], out["voted"], current) == (True, None, True)
+    # On 4.11 approxPolyDP keeps other points of the same curves for 2 of the 39 voted and 1 of
+    # the 40 per-frame ones, each still within its 0.3 px tolerance and at most 0.26 px from the
+    # research's polyline (2026-12-19). Production stores 4.11's curves and votes against them,
+    # so the route's edit check compares like with like there.
 
 
 def test_lam_zero_is_instance_lh_whatever_the_neighbours(fx):
