@@ -474,6 +474,32 @@ def test_the_file_24_job_corrects_new_and_561_from_themselves_and_never_the_irm(
     assert "TIRF_488_AD" not in sidecar(c)["channels"]
 
 
+def test_one_job_s_movie_and_reference_pair_each_channel_with_itself(tmp_path, fake_nd2):
+    """Review of #717, round 3, finding 3, through both readers: the movie and
+    the reference hold TIRF 488 and New, both at 488, and IRM. Each 488
+    channel takes the reference channel of its own configuration."""
+    f = true_f()
+    job = dict(names=["TIRF 488", "IRM", "New", "TIRF 640"],
+               configs=["TIRF 488", "IRM", "TIRF 488 AD", "TIRF 640"],
+               paths=[LASER_PATH, IRM_PATH, LASER_PATH, LASER_PATH],
+               excitation=[488.0, None, 488.0, 640.0])
+    channels = [{"name": "TIRF_488", "displayName": "TIRF 488"},
+                {"name": "New", "displayName": "New"},
+                {"name": "TIRF_640", "displayName": "TIRF 640"}]
+    c = make_container(tmp_path, "c", {ch["name"]: f for ch in channels})
+    ref, video = tmp_path / "ref.bin", tmp_path / "original.nd2"
+    ref.write_bytes(b"ND2")
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = _job_nd2(**job, positions=1)
+    fake_nd2[str(ref)] = _job_nd2(**job)
+    report = build([c], channels, [{"path": str(ref), "name": "InSol job.nd2"}],
+                   video=video)
+    assert {o["channel"]: (o["applied"], o.get("referenceChannel"))
+            for o in report["channels"]} == {
+        "TIRF_488": (True, "TIRF 488"), "New": (True, "New"),
+        "TIRF_640": (True, "TIRF 640")}
+
+
 def test_a_reference_of_one_file_named_for_a_line_meets_another_named_for_it(
         tmp_path, fake_nd2):
     """Review of #717, round 3: ``InSol 488 day1.nd2`` (one channel ``InSol``,
