@@ -60,6 +60,8 @@ function autoSamples(): KymoSamples {
 const PRESS_1: [number, number] = [10, 245];
 const PRESS_2: [number, number] = [20, 235];
 const RESET: [number, number] = [0, 255];
+/** What the kymograph opens with: its data range, 0..255. */
+const DATA: [number, number] = [0, 255];
 
 const KEY = kymoDisplayKey('u1');
 
@@ -72,9 +74,9 @@ function display(channel = 'GFP', samples: KymoSamples | null = autoSamples()) {
 }
 
 describe('useKymographDisplay', () => {
-  it("shows Auto's first press until the user chooses, and stores nothing", () => {
+  it('opens at the data range until the user chooses, and stores nothing', () => {
     const { result } = display();
-    expect(result.current.window).toEqual(PRESS_1);
+    expect(result.current.window).toEqual(DATA);
     expect(result.current.brightness).toBe(100);
     expect(result.current.contrast).toBe(100);
     expect(result.current.smoothImage).toBe(false);
@@ -105,7 +107,7 @@ describe('useKymographDisplay', () => {
       vi.advanceTimersByTime(1);
     });
     expect(setItem).toHaveBeenCalledTimes(1);
-    // The window was never chosen: it stays Auto's.
+    // The window was never chosen: it stays the data range.
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual({
       window: null,
       brightness: 160,
@@ -116,12 +118,56 @@ describe('useKymographDisplay', () => {
   it('Min and Max store the window shown, changed at one end', () => {
     const { result, unmount } = display();
     act(() => result.current.setWindowMin(12));
-    expect(result.current.window).toEqual([12, PRESS_1[1]]);
+    expect(result.current.window).toEqual([12, DATA[1]]);
     act(() => result.current.setWindowMax(200));
     expect(result.current.window).toEqual([12, 200]);
     // Leaving the page writes what is pending.
     unmount();
     expect(readKymoDisplay('u1', 'c1', 'GFP')?.window).toEqual([12, 200]);
+  });
+
+  it('Min never passes Max, nor Max Min, as in the video editor', () => {
+    const { result, unmount } = display();
+    act(() => result.current.setWindowMax(200));
+    act(() => result.current.setWindowMin(250));
+    expect(result.current.window).toEqual([200, 200]);
+    act(() => result.current.setWindowMin(150.6));
+    expect(result.current.window).toEqual([151, 200]);
+    act(() => result.current.setWindowMax(100));
+    expect(result.current.window).toEqual([151, 151]);
+    // The ends of the axis: 0 and the data max.
+    act(() => result.current.setWindowMin(-5));
+    act(() => result.current.setWindowMax(70000));
+    expect(result.current.window).toEqual([0, 255]);
+    unmount();
+    expect(readKymoDisplay('u1', 'c1', 'GFP')?.window).toEqual([0, 255]);
+  });
+
+  it('a Max stored above the data max stays where it is', () => {
+    // Kept from a brighter microtubule of the same video and channel.
+    writeKymoDisplay('u1', 'c1', 'GFP', {
+      window: [30, 900],
+      brightness: 100,
+      contrast: 100,
+    });
+    const { result } = display();
+    act(() => result.current.setWindowMin(40));
+    expect(result.current.window).toEqual([40, 900]);
+    act(() => result.current.setWindowMax(950));
+    expect(result.current.window).toEqual([40, 900]);
+  });
+
+  it('a kymograph of one value opens with a window one wide', () => {
+    const flat: KymoSamples = {
+      width: 2,
+      height: 1,
+      bitDepth: 16,
+      data: Uint16Array.from([0, 0]),
+      min: 0,
+      max: 0,
+    };
+    const { result } = display('GFP', flat);
+    expect(result.current.window).toEqual([0, 1]);
   });
 
   it('reads what was stored for the video and channel', () => {
@@ -147,7 +193,7 @@ describe('useKymographDisplay', () => {
     expect(result.current.contrast).toBe(150);
   });
 
-  it("Reset forgets the stored settings: Auto's window and 100 / 100 again", () => {
+  it('Reset forgets the stored settings: the data range and 100 / 100 again', () => {
     writeKymoDisplay('u1', 'c1', 'GFP', {
       window: [30, 90],
       brightness: 80,
@@ -155,21 +201,31 @@ describe('useKymographDisplay', () => {
     });
     const { result, unmount } = display();
     act(() => result.current.reset());
-    expect(result.current.window).toEqual(PRESS_1);
+    expect(result.current.window).toEqual(DATA);
     expect(result.current.brightness).toBe(100);
     expect(result.current.contrast).toBe(100);
     unmount();
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
   });
 
-  it('Auto goes on from the window shown before any choice, as ImageJ presses do', () => {
+  it("Auto's presses saturate more each time, then reset, as ImageJ's do", () => {
     const { result } = display();
-    // The window shown is press 1; the user's first press is press 2. Were
-    // it a first press again, it would change nothing on screen.
+    act(() => result.current.auto?.());
+    expect(result.current.window).toEqual(PRESS_1);
     act(() => result.current.auto?.());
     expect(result.current.window).toEqual(PRESS_2);
     act(() => result.current.auto?.());
     expect(result.current.window).toEqual(RESET);
+    act(() => result.current.auto?.());
+    expect(result.current.window).toEqual(PRESS_1);
+  });
+
+  it('Auto starts over after Reset', () => {
+    const { result } = display();
+    act(() => result.current.auto?.());
+    act(() => result.current.auto?.());
+    expect(result.current.window).toEqual(PRESS_2);
+    act(() => result.current.reset());
     act(() => result.current.auto?.());
     expect(result.current.window).toEqual(PRESS_1);
   });
@@ -260,6 +316,27 @@ describe('useRawKymograph', () => {
     await waitFor(() => expect(bad.result.current.status).toBe('failed'));
     const none = renderHook(() => useRawKymograph(null, 3, 2));
     expect(none.result.current).toEqual({ status: 'none', samples: null });
+  });
+
+  it('decodes rows in every PNG filter, split over several IDAT chunks', async () => {
+    // What a real encoder writes: a filter per row (None, Sub, Up, Average,
+    // Paeth) and the compressed data in pieces. Values that carry across
+    // the byte boundary, so a filter applied to the wrong byte shows.
+    const values = [
+      100, 65535, 256, //   None
+      65535, 1, 32768, //   Sub
+      40000, 40001, 2, //   Up
+      513, 65280, 7, //     Average
+      12345, 54321, 0, //   Paeth
+    ];
+    const raw = png16(3, 5, values, { filters: [0, 1, 2, 3, 4], idatChunks: 3 });
+    const bytes = Buffer.from(raw, 'base64').toString('latin1');
+    expect(bytes.split('IDAT').length - 1).toBe(3);
+
+    const { result } = renderHook(() => useRawKymograph(raw, 3, 5));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(Array.from(result.current.samples?.data ?? [])).toEqual(values);
+    expect(result.current.samples).toMatchObject({ min: 0, max: 65535 });
   });
 
   it('never shows the answer for the PNG before', async () => {

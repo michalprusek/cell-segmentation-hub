@@ -2,6 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enT } from '@/pages/kymograph/testing/kymoTestUtils';
 import {
+  KYMO_TAB_SCOPE_ATTR,
   KYMOGRAPH_SHORTCUTS,
   kymographShortcutCategories,
   kymographShortcutKeys,
@@ -168,6 +169,9 @@ describe('useKymographShortcuts', () => {
       undo: vi.fn(),
       deleteTrajectory: vi.fn(),
       nextTrack: vi.fn(),
+      toggleTrajectories: vi.fn(),
+      cycleTool: vi.fn(),
+      cycleToolBack: vi.fn(),
     } satisfies Partial<Record<KymoShortcutAction, () => void>>;
     const view = renderHook(
       ({ on }: { on: boolean }) => useKymographShortcuts(on, handlers),
@@ -276,7 +280,6 @@ describe('useKymographShortcuts', () => {
   it.each([
     ['a slider', '<span role="slider" tabindex="0"></span>'],
     ['the resize handle', '<div role="separator" tabindex="0"></div>'],
-    ['a closed Select', '<button role="combobox">GFP</button>'],
   ])('leaves the keys %s moves itself with to it', (_what, html) => {
     const { handlers } = setup();
     const host = document.createElement('div');
@@ -297,6 +300,76 @@ describe('useKymographShortcuts', () => {
     // And Page Down elsewhere is the next microtubule.
     press('PageDown');
     expect(handlers.nextTrack).toHaveBeenCalledTimes(1);
+  });
+
+  // A closed Radix Select picks the option starting with a typed letter. As a
+  // shortcut too, T on the channel list switched the channel AND toggled the
+  // trajectories.
+  it('leaves the keys a closed Select moves itself with, letters too, to it', () => {
+    const { handlers } = setup();
+    const host = document.createElement('div');
+    host.innerHTML = '<button role="combobox">GFP</button>';
+    document.body.appendChild(host);
+    nodes.push(host);
+    const select = host.firstElementChild as HTMLElement;
+    for (const k of ['t', 'v', 's', ' ', 'PageDown', 'Home', 'ArrowLeft']) {
+      const event = press(k, {}, select);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(handlers.toggleTrajectories).not.toHaveBeenCalled();
+    expect(handlers.toolSelect).not.toHaveBeenCalled();
+    expect(handlers.toolSplit).not.toHaveBeenCalled();
+    expect(handlers.nextTrack).not.toHaveBeenCalled();
+    // A Ctrl / Cmd combination is no typing: Ctrl+S saves from there.
+    press('s', { ctrlKey: true }, select);
+    expect(handlers.save).toHaveBeenCalledTimes(1);
+    // The same letters elsewhere are shortcuts.
+    press('t');
+    press('v');
+    expect(handlers.toggleTrajectories).toHaveBeenCalledTimes(1);
+    expect(handlers.toolSelect).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Tab', () => {
+    it('walks the tools from the page itself, the kymograph and the rail', () => {
+      const { handlers } = setup();
+      // Nothing focused: the event goes to the body.
+      expect(press('Tab', {}, document.body).defaultPrevented).toBe(true);
+      expect(handlers.cycleTool).toHaveBeenCalledTimes(1);
+
+      const scope = document.createElement('div');
+      scope.setAttribute(KYMO_TAB_SCOPE_ATTR, '');
+      scope.innerHTML = '<button>Draw</button>';
+      document.body.appendChild(scope);
+      nodes.push(scope);
+      const railButton = scope.firstElementChild as HTMLElement;
+      const back = press('Tab', { shiftKey: true }, railButton);
+      expect(back.defaultPrevented).toBe(true);
+      expect(handlers.cycleToolBack).toHaveBeenCalledTimes(1);
+      press('Tab', {}, scope);
+      expect(handlers.cycleTool).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['a button', '<button>Re-detect</button>'],
+      ['a slider', '<span role="slider" tabindex="0"></span>'],
+      ['a switch', '<button role="switch">Smooth image</button>'],
+      ['the resize handle', '<div role="separator" tabindex="0"></div>'],
+      ['a row of the list', '<li tabindex="0">MT 3</li>'],
+    ])('moves the focus from %s of the sidebar', (_what, html) => {
+      const { handlers } = setup();
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      document.body.appendChild(host);
+      nodes.push(host);
+      const control = host.firstElementChild as HTMLElement;
+      expect(press('Tab', {}, control).defaultPrevented).toBe(false);
+      expect(
+        press('Tab', { shiftKey: true }, control).defaultPrevented
+      ).toBe(false);
+      expect(handlers.cycleTool).not.toHaveBeenCalled();
+      expect(handlers.cycleToolBack).not.toHaveBeenCalled();
+    });
   });
 
   it('does nothing while disabled', () => {

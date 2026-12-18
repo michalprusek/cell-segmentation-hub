@@ -23,22 +23,70 @@ const chunk = (type: string, data: number[]) => [
   0,
 ];
 
-/** A 16-bit grayscale PNG of `values` (row-major), rows unfiltered, as
- *  base64. */
-export function png16(width: number, height: number, values: number[]): string {
+/** Bytes per pixel of a 16-bit grayscale PNG: what Sub, Average and Paeth
+ *  look back by. */
+const BPP = 2;
+
+const paeth = (a: number, b: number, c: number) => {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+};
+
+/** One row in PNG filter `type` (0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth),
+ *  from its own and the row above's unfiltered bytes (PNG spec, ch. 9). */
+function filterRow(type: number, row: number[], above: number[] | null) {
+  return row.map((x, i) => {
+    const a = i >= BPP ? row[i - BPP] : 0;
+    const b = above ? above[i] : 0;
+    const c = above && i >= BPP ? above[i - BPP] : 0;
+    const predictor = [0, a, b, Math.floor((a + b) / 2), paeth(a, b, c)][type];
+    if (predictor === undefined) throw new Error(`filter type ${type}`);
+    return (x - predictor) & 0xff;
+  });
+}
+
+export interface Png16Options {
+  /** The filter of each row; rows not listed are unfiltered. A real encoder
+   *  (libpng, so OpenCV) picks one per row. */
+  filters?: number[];
+  /** Split the compressed data over this many IDAT chunks, as encoders do
+   *  for any image past their buffer size. */
+  idatChunks?: number;
+}
+
+/** A 16-bit grayscale PNG of `values` (row-major) as base64. */
+export function png16(
+  width: number,
+  height: number,
+  values: number[],
+  { filters = [], idatChunks = 1 }: Png16Options = {}
+): string {
   const raw: number[] = [];
+  let above: number[] | null = null;
   for (let y = 0; y < height; y++) {
-    raw.push(0);
+    const row: number[] = [];
     for (let x = 0; x < width; x++) {
       const v = values[y * width + x];
-      raw.push((v >> 8) & 0xff, v & 0xff);
+      row.push((v >> 8) & 0xff, v & 0xff);
     }
+    const type = filters[y] ?? 0;
+    raw.push(type, ...filterRow(type, row, above));
+    above = row;
   }
-  const idat = Array.from(zlib.deflateSync(Buffer.from(raw)));
+  const compressed = Array.from(zlib.deflateSync(Buffer.from(raw)));
+  const size = Math.ceil(compressed.length / idatChunks);
+  const idats: number[] = [];
+  for (let at = 0; at < compressed.length; at += size) {
+    idats.push(...chunk('IDAT', compressed.slice(at, at + size)));
+  }
   const bytes = [
     137, 80, 78, 71, 13, 10, 26, 10,
     ...chunk('IHDR', [...u32(width), ...u32(height), 16, 0, 0, 0, 0]),
-    ...chunk('IDAT', idat),
+    ...idats,
     ...chunk('IEND', []),
   ];
   return Buffer.from(bytes).toString('base64');

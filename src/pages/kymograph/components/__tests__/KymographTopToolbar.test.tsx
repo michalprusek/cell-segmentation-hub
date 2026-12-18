@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { KymoChannelDto } from '@/types/kymograph';
 import type { NumericField } from '../../hooks/useNumericField';
-import { enT } from '../../testing/kymoTestUtils';
+import { enT, withSelectGaps } from '../../testing/kymoTestUtils';
 import {
   KymographTopToolbar,
   type KymoSaveState,
@@ -114,6 +115,43 @@ describe('KymographTopToolbar', () => {
     expect(button('Redo')).toBeDisabled();
     expect(button('Undo')).toHaveAttribute('title', 'Undo (Ctrl+Z)');
     expect(button('Redo')).toHaveAttribute('title', 'Redo (Ctrl+Y)');
+  });
+
+  it('undo and redo say why they wait, in place of their keys', () => {
+    const why = 'Show the trajectories to undo or redo';
+    render(
+      <KymographTopToolbar
+        {...props({ canUndo: false, canRedo: false, historyHint: why })}
+      />
+    );
+    expect(button('Undo')).toBeDisabled();
+    expect(button('Undo')).toHaveAttribute('title', why);
+    expect(button('Redo')).toHaveAttribute('title', why);
+  });
+
+  // Radix gives the focus back to the trigger, where a letter picks the
+  // option starting with it: after a channel chosen with the mouse, T (the
+  // trajectories) switched the channel again.
+  it('a channel chosen with the mouse leaves no focus on the list; opened from the keyboard, the focus comes back to it', async () => {
+    const user = userEvent.setup();
+    const p = props();
+    render(<KymographTopToolbar {...p} />);
+    const list = screen.getByRole('combobox', { name: 'Source channel' });
+    await withSelectGaps(async () => {
+      await user.click(list);
+      await user.click(await screen.findByRole('option', { name: 'IRM' }));
+      expect(p.onChannelChange).toHaveBeenCalledWith('IRM');
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+      // Radix moves the focus in a timeout after the list closes.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(document.activeElement).not.toBe(list);
+
+      list.focus();
+      await user.keyboard('{ArrowDown}');
+      await screen.findByRole('listbox');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(document.activeElement).toBe(list));
+    });
   });
 
   it('one channel is text, two are a choice showing the current one', () => {

@@ -36,7 +36,7 @@ import type {
   KymoTracksResponse,
   KymoTrajectory,
 } from '@/types/kymograph';
-import { autoWindowStep } from '@/pages/segmentation/components/sidebar/autoWindow';
+import { createMockCanvasContext } from '@/test-utils/canvasTestUtils';
 import KymographEditor from '../KymographEditor';
 import {
   A1,
@@ -1749,6 +1749,60 @@ describe('KymographEditor: the layout of the video editor', () => {
     expect(armed()).toEqual(['Delete trajectory']);
   });
 
+  it('Tab moves the focus from the sidebar, and walks the tools from the page itself', async () => {
+    renderPage();
+    await loaded();
+    const link = screen.getByRole('button', { name: 'Hide trajectories' });
+    link.focus();
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Select']);
+    expect(focused()).not.toBe(link);
+
+    // Nothing focused: Tab is the tools' again.
+    focused().blur();
+    expect(focused()).toBe(document.body);
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Draw trajectory']);
+  });
+
+  it('Tab keeps the line being drawn: it neither changes the tool nor moves the focus', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('p');
+    const background = screen.getByTestId('overlay-background');
+    fireEvent.click(background, { clientX: 10, clientY: 0 });
+    fireEvent.click(background, { clientX: 12, clientY: 2 });
+    await waitFor(() =>
+      expect(screen.getByTestId('draft')).toBeInTheDocument()
+    );
+    await user.keyboard('{Tab}');
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(armed()).toEqual(['Draw trajectory']);
+    expect(screen.getByTestId('draft')).toBeInTheDocument();
+    expect(focused()).toBe(document.body);
+
+    // Esc drops the line; Tab walks the tools again.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('draft')).toBeNull());
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Split']);
+  });
+
+  it("Tab keeps a merge's first point", async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('j');
+    // J1 runs through row 2 at column 5; the viewer's mock maps x, y to them.
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 5,
+      clientY: 2,
+    });
+    expect(screen.getByTestId('merge-from')).toBeInTheDocument();
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Merge']);
+    expect(screen.getByTestId('merge-from')).toBeInTheDocument();
+  });
+
   it('T hides the trajectories, not the list or the measurements; Delete waits; a tool shows them again', async () => {
     vi.mocked(localStorage.setItem).mockClear();
     renderPage();
@@ -1781,6 +1835,71 @@ describe('KymographEditor: the layout of the video editor', () => {
     expect(line(J1.id)).toBeInTheDocument();
     expect(armed()).toEqual(['Draw trajectory']);
     expect(localStorage.setItem).toHaveBeenCalledWith(VISIBLE_KEY, '1');
+  });
+
+  it('hiding drops the line being drawn and arms Select, as Esc does', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('p');
+    const background = screen.getByTestId('overlay-background');
+    fireEvent.click(background, { clientX: 10, clientY: 0 });
+    fireEvent.click(background, { clientX: 12, clientY: 2 });
+    await waitFor(() =>
+      expect(screen.getByTestId('draft')).toBeInTheDocument()
+    );
+
+    await user.keyboard('t');
+    expect(line(J1.id)).toBeNull();
+    expect(armed()).toEqual(['Select']);
+    // Shown again without arming a tool: the line is gone, nothing changed.
+    await user.click(screen.getByRole('button', { name: 'Show trajectories' }));
+    expect(line(J1.id)).toBeInTheDocument();
+    expect(screen.queryByTestId('draft')).toBeNull();
+    expect(armed()).toEqual(['Select']);
+    expect(saveState()).toBe('Saved');
+  });
+
+  it('Undo and Redo wait while the trajectories are hidden, and say why', async () => {
+    renderPage();
+    await loaded();
+    await deleteRow(J2.id);
+    const undoButton = () => screen.getByRole('button', { name: 'Undo' });
+    const redoButton = () => screen.getByRole('button', { name: 'Redo' });
+    expect(undoButton()).toBeEnabled();
+
+    await user.keyboard('t');
+    const why = 'Show the trajectories to undo or redo';
+    expect(undoButton()).toBeDisabled();
+    expect(undoButton()).toHaveAttribute('title', why);
+    expect(redoButton()).toHaveAttribute('title', why);
+    // What cannot be seen is not brought back either.
+    await user.keyboard('{Control>}z{/Control}');
+    await pause(50);
+    expect(row(J2.id)).toBeNull();
+
+    await user.keyboard('t');
+    expect(undoButton()).toBeEnabled();
+    expect(undoButton()).toHaveAttribute('title', 'Undo (Ctrl+Z)');
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(row(J2.id)).toBeInTheDocument());
+  });
+
+  it('after a channel chosen with the mouse, T is the trajectories again, not the channel list', async () => {
+    renderPage();
+    await loaded();
+    await choose('Source channel', 'IRM');
+    await waitFor(() =>
+      expect(probe()).toBe('/kymographs/p1/c1?track=track_A&channel=IRM')
+    );
+    await loaded();
+    // The focus is not left on the list, where T would be its type-ahead.
+    expect(focused()).not.toBe(
+      screen.getByRole('combobox', { name: 'Source channel' })
+    );
+    expect(line(J1.id)).toBeInTheDocument();
+    await user.keyboard('t');
+    expect(line(J1.id)).toBeNull();
+    expect(probe()).toBe('/kymographs/p1/c1?track=track_A&channel=IRM');
   });
 
   it("the rail's eye and the sidebar's link hide and show them too", async () => {
@@ -1847,7 +1966,38 @@ describe('KymographEditor: the layout of the video editor', () => {
     // 50 columns x 4 rows, the size of the fixtures' kymograph.
     const VALUES = Array.from({ length: 200 }, (_, i) => 1000 + i * 10);
 
-    it('paints the kymograph itself, through Auto, and Min / Max repaint it', async () => {
+    // Every canvas gets one 2D context, so what is painted can be read back
+    // (the global mock makes a new context per call); as in
+    // KymographCanvas.test. The kymograph is the page's only canvas.
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    let putImageData = vi.fn();
+    beforeEach(() => {
+      putImageData = vi.fn();
+      const ctx = Object.assign(createMockCanvasContext(), {
+        putImageData,
+        createImageData: (width: number, height: number) => ({
+          data: new Uint8ClampedArray(width * height * 4),
+          width,
+          height,
+        }),
+      });
+      HTMLCanvasElement.prototype.getContext = vi.fn((type: string) =>
+        type === '2d' ? ctx : null
+      ) as unknown as HTMLCanvasElement['getContext'];
+    });
+    afterEach(() => {
+      HTMLCanvasElement.prototype.getContext = originalGetContext;
+    });
+    /** The brightest of R, G, B of sample `i` in the last paint. */
+    const paintedLevel = (i: number) => {
+      const calls = putImageData.mock.calls;
+      const [image] = calls[calls.length - 1] as [ImageData];
+      const rgba = Array.from(image.data.slice(i * 4, i * 4 + 4));
+      expect(rgba[3]).toBe(255);
+      return Math.max(rgba[0], rgba[1], rgba[2]);
+    };
+
+    it('paints the kymograph itself, from its data range, and Min / Max repaint it', async () => {
       vi.mocked(renderKymographTrack).mockImplementation(
         async (_c, trackId, req) =>
           req.mode === 'image'
@@ -1870,27 +2020,18 @@ describe('KymographEditor: the layout of the video editor', () => {
       ]);
       expect(line(J1.id)).toBeInTheDocument();
 
-      // The first window is what Auto's first press gives, as in the video
-      // editor.
-      const { window: auto } = autoWindowStep(
-        {
-          data: Uint16Array.from(VALUES),
-          bitDepth: 16,
-          min: 1000,
-          max: 2990,
-        },
-        0
-      );
+      // The first window is the data range, as the video editor opens a
+      // video; Auto's first press is a choice of the user.
       const values = () =>
         within(displayCard())
           .getAllByRole('spinbutton')
           .map(b => (b as HTMLInputElement).value);
-      expect(values()).toEqual([
-        String(auto[0]),
-        String(auto[1]),
-        '100',
-        '100',
-      ]);
+      expect(values()).toEqual(['1000', '2990', '100', '100']);
+      // Sample 50 is 1500, a quarter up the window: lit, below the last
+      // sample, the window's top (the channel's colour at full).
+      const top = paintedLevel(199);
+      expect(paintedLevel(50)).toBeGreaterThan(0);
+      expect(paintedLevel(50)).toBeLessThan(top);
       expect(
         within(displayCard()).getByRole('button', { name: 'Auto' })
       ).toBeEnabled();
@@ -1898,10 +2039,22 @@ describe('KymographEditor: the layout of the video editor', () => {
         screen.queryByText(enT('kymographEditor.display.windowUnavailable'))
       ).toBeNull();
 
-      const [min, , , contrast] =
+      const [min, max, , contrast] =
         within(displayCard()).getAllByRole('spinbutton');
+      const paints = putImageData.mock.calls.length;
       fireEvent.change(min, { target: { value: '1500' } });
       expect(values()[0]).toBe('1500');
+      // Repainted through the new window: 1500 is its black now.
+      expect(putImageData.mock.calls.length).toBeGreaterThan(paints);
+      expect(paintedLevel(50)).toBe(0);
+      expect(paintedLevel(199)).toBe(top);
+
+      // Min typed above Max stops at Max (the field itself stops only at the
+      // axis' top, 2990).
+      fireEvent.change(max, { target: { value: '2500' } });
+      fireEvent.change(min, { target: { value: '2800' } });
+      expect(values().slice(0, 2)).toEqual(['2500', '2500']);
+
       fireEvent.change(contrast, { target: { value: '80' } });
       expect(screen.getByTestId('kymograph-canvas').style.filter).toBe(
         'brightness(1) contrast(0.8)'
