@@ -461,6 +461,8 @@ export default {
           '参考图像太暗，无法得到可靠的分布：相机偏置的微小误差就会使其失真',
         badFit: '参考图像无法得到可用的照明分布',
         otherLine: '参考文件属于另一条激光线',
+        irmChannel: '其文件记录它使用的是 IRM 光路',
+        lineConflict: '通道名称与文件中存储的激光谱线不一致',
         notSmooth: '参考图像不平滑（气泡、边缘或杂质）',
         saturated: '参考图像已饱和（过曝）',
         offsetMismatch: '参考图像是在不同的相机设置下采集的',

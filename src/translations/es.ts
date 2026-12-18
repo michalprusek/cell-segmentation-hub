@@ -502,6 +502,9 @@ export default {
           'la referencia es demasiado tenue para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
         badFit: 'la referencia no da un perfil de iluminación utilizable',
         otherLine: 'la referencia es de otra línea láser',
+        irmChannel: 'su archivo lo registra en la trayectoria de luz IRM',
+        lineConflict:
+          'el nombre de un canal y la línea láser que guarda su archivo no coinciden',
         notSmooth: 'la referencia no es lisa (una burbuja, un borde o suciedad)',
         saturated: 'la referencia está saturada (sobreexpuesta)',
         offsetMismatch: 'la referencia se adquirió con otro ajuste de la cámara',

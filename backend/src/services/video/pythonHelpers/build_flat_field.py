@@ -38,26 +38,55 @@ refused the same way, since nothing then says its frames are the counts.
 WHICH REFERENCE BELONGS TO WHICH CHANNEL
 ----------------------------------------
 The caller (``videoUploadService``) decides which channels may be corrected at
-all: fluorescent, not IRM (``isIrmChannel`` lives on the TypeScript side, and
-teaching this script the same rule would put one contract in two languages),
-and backed by the original volume. Each such channel is then matched to ONE
-reference channel, in this order:
+all: fluorescent by name, not IRM (``isIrmChannel`` lives on the TypeScript
+side), and backed by the original volume. A name cannot always say it: a real
+file records its IRM channel as ``TIRF 488 AD`` (configuration ``IRM``) and its
+TIRF 488 channel as ``New`` (``backend/essays/module/tests/fixtures/
+real_channels.json``, file_21 and file_24). So the light path the uploaded ND2
+records decides too: a channel on the IRM light path is never corrected
+(``irmChannel``), whatever it is called. Only what a file records counts; a
+light path that is not recorded (a TIFF, an unreadable header) refuses
+nothing.
+
+A reference channel is no candidate at all when it is label-free: its ND2
+records it on the IRM light path, its name is label-free (IRM, BF, DIC, TL,
+brightfield, transmitted, read as ``isIrmChannel`` reads them) or its emission
+is 0. It is not a solution image, and real IRM channels store a laser
+excitation (400, 500 or 561 nm, essays ``test_layout.py``) and can carry a line
+in their name (``IRM 561``), which would pair them with that line. The light
+path and the optical configuration are read as the Assays layout reads them
+(:func:`nd2_light_path`, :func:`nd2_channel_paths`: copies of
+``mt_pipeline.layout.light_path`` and ``_channel_headers``, because the backend
+image carries no Assays code; ``tests/test_build_flat_field_light_path.py``
+holds the copies to the same answers as the originals).
+
+A channel's laser line is the excitation its ND2 file stores
+(``excitationLambdaNm``: the movie's from the uploaded movie, a reference's from
+its own file); else the line its name carries, parsed by the extractor's own
+``_wavelength_from_name``; else, for a reference file of one channel whose
+channel name carries none, the line its file name carries (``InSol 488.tif``).
+The stored excitation comes first because the microscope wrote it, and a name
+is free text. When a name and the stored excitation both give a line and the
+two are not one line (:data:`LINE_TOLERANCE_NM`), nothing is guessed:
+the channel, or a reference channel whose named or stored line is the
+channel's, is refused as ``lineConflict``. In the 92 real channels that carry
+both, they agree to 0 nm.
+
+Each channel is then matched to ONE reference channel, in this order:
 
 1. the laser line: ``TIRF_488`` takes the reference channel whose line is 488
-   (``488 InSol``). A channel's line is the one its name carries, parsed by the
-   extractor's own ``_wavelength_from_name``; else the excitation its ND2 file
-   stores (``excitationLambdaNm``: the movie's from the uploaded movie, a
-   reference's from its own file), as the Assays layout reads it, unless,
-   for a reference file of one channel, its file name carries one
-   (``InSol 488.tif``): a name beats what is stored. Lines within
-   :data:`LINE_TOLERANCE_NM` are one line, and of several reference channels
-   of the line the one whose name gives it is taken, when only one does;
+   (``488 InSol``); lines within :data:`LINE_TOLERANCE_NM` are one line. Of
+   several reference channels of the line, the one recorded as the same
+   channel, the same channel name in the same ND2 optical configuration, is
+   taken when exactly one is; a placeholder name (``Channel_1``) or an
+   unrecorded configuration never counts as the same;
 2. the emission wavelength in the metadata (ND2 ``emissionLambdaNm``), within
    :data:`WAVELENGTH_TOLERANCE_NM`, and only when NEITHER side knows its laser
    line: one file can record one emission for several lines (a multi-band
    filter), so an emission never stands in for a line one side knows;
-3. one reference channel in total and one channel to correct, and only when
-   NEITHER of them knows a laser line or carries an emission wavelength.
+3. one reference channel in total and one channel to correct (a channel on
+   the IRM light path not counted), and only when NEITHER of them knows a
+   laser line or carries an emission wavelength.
 
 Two candidates at the first rule that decides is ``ambiguous`` and the channel
 is left uncorrected: guessing which solution image is the right one would
@@ -65,16 +94,10 @@ correct with the wrong profile and say nothing. A reference of another laser
 line (or another emission) than the channel is ``otherLine``, never a fallback
 match: a 488 nm solution image says nothing about a 561 nm laser's
 illumination. A line known on one side only is ``noReference``: the two cannot
-be checked against each other. The line rule is checked once more in
-:func:`build`, right before the fit (:func:`line_rule_broken`), so no path
-around the matcher corrects with another line, or with an unknown one,
-either.
-
-A reference channel of a label-free name (IRM, BF, DIC, TL, brightfield,
-transmitted, read as ``isIrmChannel`` reads them) or of emission 0 is no
-candidate at all: it is not a solution image, and real IRM channels store a
-laser excitation (400, 500 or 561 nm, essays ``test_layout.py``) and can carry
-a line in their name (``IRM 561``), which would pair them with that line.
+be checked against each other. Every rule above is checked once more in
+:func:`build`, right before the fit (:func:`pairing_broken`), so no path
+around the matcher corrects an IRM channel, with a label-free reference, with
+a line in conflict, with another line or with an unknown one.
 
 Usage:
 
@@ -128,6 +151,13 @@ LINE_TOLERANCE_NM = 5.0
 #: upper case, ``_`` as a separator.
 LABEL_FREE = re.compile(r"\b(IRM|BF|DIC|TL|BRIGHTFIELD|TRANSMITTED)\b")
 
+#: The extractor's name for an ND2 channel that records none
+#: (``extract_nd2._build_channel_meta``): a position, not a name.
+PLACEHOLDER_NAME = re.compile(r"Channel_\d+")
+
+#: A plane's header in an ND2 description, as ``mt_pipeline.layout`` splits it.
+_PLANE = re.compile(r"Plane #\d+:")
+
 #: Sidecar file name, next to the container's ``original.*`` and
 #: ``registration.json``.
 SIDECAR = "flat_field.json"
@@ -157,6 +187,8 @@ REASONS = (
     "noReference",      # no reference channel matches this channel
     "ambiguous",        # more than one does
     "otherLine",        # the reference names another laser line / emission
+    "irmChannel",       # the movie records this channel on the IRM light path
+    "lineConflict",     # a name and the stored excitation give different lines
     "unreadable",       # the matching reference could not be read
     "sizeMismatch",     # the reference frames are not the movie's size
     "unsupportedData",  # not raw integer counts, see the module doc
@@ -189,6 +221,10 @@ class RefChannel:
     #: The excitation the file stores for this channel (ND2
     #: ``excitationLambdaNm``), when it stores one.
     excitation_nm: Optional[float] = None
+    #: ``"irm"``, ``"laser"`` or None (not recorded): :func:`nd2_light_path`.
+    light: Optional[str] = None
+    #: The ND2 optical configuration, the part after its last colon; "" if none.
+    config: str = ""
 
     @property
     def label(self) -> str:
@@ -196,8 +232,9 @@ class RefChannel:
 
     @property
     def label_free(self) -> bool:
-        """An IRM or transmitted-light channel: emission 0 or a label-free name."""
-        if self.wavelength_nm == 0:
+        """An IRM or transmitted-light channel: recorded on the IRM light path,
+        emission 0 or a label-free name."""
+        if self.light == "irm" or self.wavelength_nm == 0:
             return True
         return any(LABEL_FREE.search(n.upper().replace("_", " "))
                    for n in (self.label, self.name) if n)
@@ -212,9 +249,13 @@ class RefChannel:
 
     @property
     def line(self) -> Optional[float]:
-        """The laser line: the one a name gives, else the stored one; or None."""
-        named = self.named_line
-        return named if named is not None else self.excitation_nm
+        """The laser line: the stored one, else the one a name gives; or None."""
+        return self.excitation_nm if self.excitation_nm is not None else self.named_line
+
+    @property
+    def line_conflict(self) -> bool:
+        """A name and the stored excitation both give a line, and not one line."""
+        return lines_conflict(self.named_line, self.excitation_nm)
 
     @property
     def emission(self) -> Optional[float]:
@@ -301,6 +342,73 @@ def same_line(a: Optional[float], b: Optional[float]) -> bool:
     return a is not None and b is not None and abs(a - b) <= LINE_TOLERANCE_NM
 
 
+def lines_conflict(named: Optional[float], stored: Optional[float]) -> bool:
+    """A name's line and the stored excitation both known, and not one line."""
+    return named is not None and stored is not None and not same_line(named, stored)
+
+
+def nd2_light_path(plane_text: str, light_path_name: Optional[str]) -> Optional[str]:
+    """``"irm"``, ``"laser"`` or None, from a plane's description and the camera's light path.
+
+    A copy of ``mt_pipeline.layout.light_path`` (Assays), which the backend
+    image does not carry; ``tests/test_build_flat_field_light_path.py`` fails
+    when the two give different answers."""
+    text, path = plane_text or "", light_path_name or ""
+    half = bool(re.search(r"Half Mirror|Neutral Density", text))
+    led = "pE-300, Shutter(pE-300): Active" in text
+    laser = bool(re.search(r"Shutter\((AOTF|LU-N|AOTF\(1\))\): (Active|Open)", text))
+    if (half and not laser) or (path.endswith("- EPI") and led):
+        return "irm"
+    return "laser" if laser or path.endswith("- TIRF") else None
+
+
+def config_suffix(config: Optional[str]) -> str:
+    """An optical configuration's name after its last colon (``mt_pipeline.layout``)."""
+    return (config or "").rsplit(":", 1)[-1].strip()
+
+
+def _optional(read):
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - optional metadata
+        return None
+
+
+def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
+    """``(light path, optical configuration)`` of each channel of an open ND2.
+
+    Read as ``mt_pipeline.layout._channel_headers`` reads them: the plane
+    description split on ``Plane #<n>:`` (a file of one channel may carry no
+    such header), each plane's sample setting
+    ``SampleSetting[PlaneNew[i].SampleIndex]`` holding the optical
+    configurations and the camera's light path. The configuration is the first
+    one named, cut to :func:`config_suffix`. Whatever is not recorded is
+    ``(None, "")``: unknown, never a guess."""
+    text = _optional(lambda: (f.text_info or {}).get("description", "")) or ""
+    parts = (_optional(lambda: _PLANE.split(text)[1:] or [text])
+             if isinstance(text, str) else None) or [""]
+    planes = _optional(lambda: f.unstructured_metadata().get("ImageMetadataSeqLV|0", {})
+                       .get("SLxPictureMetadata", {}).get("PicturePlanes", {}))
+    planes = planes if isinstance(planes, dict) else {}
+    settings = _optional(lambda: list((planes.get("SampleSetting") or {}).values())) or []
+    plane_new = _optional(lambda: list((planes.get("PlaneNew") or {}).values())) or []
+    out: list[tuple[Optional[str], str]] = []
+    for i in range(count):
+        setting = _optional(lambda: settings[plane_new[i].get("SampleIndex", 0)])
+        if not isinstance(setting, dict):
+            setting = {}
+        configs = _optional(lambda: [
+            v.get("OpticalConfigName") for v in (setting.get("OpticalConfigs") or {}).values()
+            if isinstance(v, dict)]) or []
+        light_path_name = _optional(
+            lambda: (setting.get("CameraSetting") or {}).get("LightPathName"))
+        config = next((c for c in configs if isinstance(c, str) and c), "")
+        light = _optional(lambda: nd2_light_path(parts[i] if i < len(parts) else "",
+                                                 light_path_name))
+        out.append((light, config_suffix(config)))
+    return out
+
+
 # ---------------------------------------------------------------------------
 #  Reading a reference
 # ---------------------------------------------------------------------------
@@ -321,6 +429,7 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
         c_count = int(sizes.get("C", 1) or 1)
         meta = _build_channel_meta(f, c_count)
         excitations = nd2_excitations(f, c_count)
+        paths = nd2_channel_paths(f, c_count)
         # Every position has the same number of timepoints; the first view says
         # how many (and validates the layout before anything else is read).
         views = {0: Nd2Frames(f, position=0 if pos_axis else None)}
@@ -337,7 +446,8 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
                                display_name=m["displayName"],
                                wavelength_nm=m.get("wavelengthNm"),
                                dtype=_dtype_name(cyx), acquired_at=acquired_at,
-                               excitation_nm=excitations[c])
+                               excitation_nm=excitations[c], light=paths[c][0],
+                               config=paths[c][1])
                     for c, m in enumerate(meta)
                 ]
             for c, ch in enumerate(out):
@@ -382,7 +492,12 @@ def read_reference(path: Path, file_label: str) -> list[RefChannel]:
         chans = _read_tiff(path, file_label)
     else:
         raise ValueError(f"{file_label}: a reference must be an .nd2 or .tif file")
-    if len(chans) == 1 and chans[0].line is None:
+    # The file's name speaks for a channel whose own name gives no line, even
+    # when the file stores an excitation: the two are then checked against each
+    # other (``line_conflict``), and two files named for one line are two
+    # candidates of it (review of #717, round 3: ``InSol 488 day1.nd2``, which
+    # stores 488, and ``InSol 488 day2.tif`` are ``ambiguous``).
+    if len(chans) == 1 and _token(chans[0].label) is None and _token(chans[0].name) is None:
         chans[0].file_line = _token(Path(file_label).stem)
     return chans
 
@@ -412,13 +527,15 @@ def nd2_acquired_at(f) -> Optional[str]:
     return None
 
 
-def video_excitations(path: Optional[Path]) -> dict[str, float]:
-    """The excitation the uploaded movie stores, by channel name (ND2 only).
+def video_channels(path: Optional[Path]) -> dict[str, dict]:
+    """What the uploaded movie records of each channel (ND2 only), by name.
 
-    Named as the extractor named the container's channels
+    ``{"excitationNm", "light", "config"}``, each None (or "") when not
+    recorded. Named as the extractor named the container's channels
     (``extract_nd2._build_channel_meta``). A name two channels share says
     nothing and is left out; so is every channel when the file cannot be read
-    (the channel then has no stored line, never a guessed one)."""
+    (the channel then has no stored line and no light path, never a guessed
+    one)."""
     if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
         return {}
     try:
@@ -430,13 +547,12 @@ def video_excitations(path: Optional[Path]) -> dict[str, float]:
             count = int(dict(f.sizes).get("C", 1) or 1)
             names = [m["name"] for m in _build_channel_meta(f, count)]
             excitations = nd2_excitations(f, count)
+            paths = nd2_channel_paths(f, count)
     except Exception:  # noqa: BLE001 - a missing hint, never a failure
         return {}
-    out: dict[str, float] = {}
-    for name, ex in zip(names, excitations):
-        if ex is not None and names.count(name) == 1:
-            out[name] = ex
-    return out
+    return {name: {"excitationNm": ex, "light": light, "config": config}
+            for name, ex, (light, config) in zip(names, excitations, paths)
+            if names.count(name) == 1}
 
 
 def video_acquired_at(path: Optional[Path]) -> Optional[str]:
@@ -475,16 +591,34 @@ def _describe(line: Optional[float], emission: Optional[float]) -> str:
     return ", ".join(parts) or "no laser line or emission recorded"
 
 
+def channel_lines(channel: dict) -> tuple[Optional[float], Optional[float]]:
+    """``(the line its name gives, the excitation its movie stores)`` of a channel to correct."""
+    named = _token(channel.get("displayName") or channel["name"]) or _token(channel["name"])
+    return (float(named) if named is not None else None,
+            _positive(channel.get("excitationNm")))
+
+
 def channel_line(channel: dict) -> tuple[str, Optional[float], Optional[float]]:
     """``(name, laser line, emission)`` of a channel to correct, as matched.
 
-    The line its name carries, else the excitation the uploaded movie stores
-    for it (``excitationNm``, filled in by :func:`build` from
-    :func:`video_excitations`)."""
+    The excitation the uploaded movie stores for it (``excitationNm``, filled in
+    by :func:`build` from :func:`video_channels`), else the line its name
+    carries."""
     name = channel.get("displayName") or channel["name"]
-    named = _token(name) or _token(channel["name"])
-    line = float(named) if named is not None else _positive(channel.get("excitationNm"))
+    named, stored = channel_lines(channel)
+    line = stored if stored is not None else named
     return name, line, _positive(channel.get("wavelengthNm"))
+
+
+def _lines(named: Optional[float], stored: Optional[float]) -> str:
+    return f"its name gives {named:g} and its file stores an excitation of {stored:g} nm"
+
+
+def _same_setting(channel: dict, ref: RefChannel) -> bool:
+    """The same channel recorded the same way: one real name, one ND2 configuration."""
+    config = channel.get("config") or ""
+    return (bool(config) and config == ref.config and channel["name"] == ref.name
+            and not PLACEHOLDER_NAME.fullmatch(ref.name))
 
 
 def line_rule_broken(line: Optional[float], ref: RefChannel) -> Optional[str]:
@@ -494,9 +628,7 @@ def line_rule_broken(line: Optional[float], ref: RefChannel) -> Optional[str]:
     the same, or neither known. A 488 nm solution image says nothing about a
     640 nm laser's illumination, even when both files record the same emission
     (a multi-band filter, one optical configuration for several lines), and a
-    line known on one side only cannot be checked. :func:`match_reference`
-    never offers such a reference, and :func:`build` checks it again right
-    before the profile is fitted, so no path around the matcher can either.
+    line known on one side only cannot be checked.
     """
     if line is None and ref.line is None:
         return None
@@ -505,19 +637,66 @@ def line_rule_broken(line: Optional[float], ref: RefChannel) -> Optional[str]:
     return "noReference"
 
 
+def pairing_broken(channel: dict, ref: RefChannel) -> Optional[tuple[str, str]]:
+    """``(reason, message)`` when ``channel`` may not take ``ref``, else None.
+
+    Every rule :func:`match_reference` applies that forbids a pair, checked on
+    the pair it chose: no channel on the IRM light path, no label-free
+    reference, no line in conflict, and :func:`line_rule_broken`. :func:`build`
+    runs it right before the profile is fitted, so no path around the matcher
+    breaks one of them."""
+    name, line, _emission = channel_line(channel)
+    named, stored = channel_lines(channel)
+    there = f"{ref.file}:{ref.label}"
+    if channel.get("light") == "irm":
+        return "irmChannel", f"{name} is recorded on the IRM light path"
+    if ref.label_free:
+        return "noReference", f"{there} is an IRM or transmitted-light channel"
+    if lines_conflict(named, stored):
+        return "lineConflict", f"{name}: {_lines(named, stored)}"
+    if ref.line_conflict:
+        return "lineConflict", f"{there}: {_lines(ref.named_line, ref.excitation_nm)}"
+    broken = line_rule_broken(line, ref)
+    if broken is not None:
+        return broken, (
+            f"{name} ({_describe(line, None)}) cannot take the reference {there} "
+            f"({_describe(ref.line, None)}): a laser line must be known on both "
+            "sides and be the same")
+    return None
+
+
 def match_reference(channel: dict, candidates: list[RefChannel],
                     n_channels: int) -> tuple[Optional[RefChannel], str, str]:
     """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
     name, line, emission = channel_line(channel)
+    named, stored = channel_lines(channel)
+    if channel.get("light") == "irm":
+        # Review of #717, round 3: file_21/24 name their IRM channel TIRF 488 AD.
+        return None, "irmChannel", (
+            f"{name} is recorded on the IRM light path (configuration "
+            f"{channel.get('config') or 'not recorded'}); an IRM image is not corrected")
+    if lines_conflict(named, stored):
+        return None, "lineConflict", (
+            f"{name}: {_lines(named, stored)}; which one is its laser is not guessed")
     candidates = [c for c in candidates if not c.label_free]
     if line is not None:
+        # A reference whose name and stored excitation disagree is no
+        # candidate of either line, and it is not dropped in silence either:
+        # it may be the very solution image meant for this channel.
+        conflicted = [c for c in candidates if c.line_conflict and (
+            same_line(c.named_line, line) or same_line(c.excitation_nm, line))]
+        if conflicted:
+            return None, "lineConflict", "; ".join(
+                f"{c.file}:{c.label}: {_lines(c.named_line, c.excitation_nm)}"
+                for c in conflicted) + f"; neither is taken as the {line:g} line"
         hits = [c for c in candidates if same_line(c.line, line)]
         if len(hits) > 1:
-            # A line a name gives beats one only stored: a reference file can
-            # hold a channel that is not the solution (an IRM recorded with a
-            # laser) whose stored excitation is the same line.
-            named = [c for c in hits if c.named_line is not None]
-            hits = named if len(named) == 1 else hits
+            # Of several of the line, the same channel recorded the same way: a
+            # reference file can hold two channels of one line (the solution
+            # under TIRF 488 and under TIRF 488 AD), and only the light path
+            # the movie's channel took says which one.
+            same = [c for c in hits if _same_setting(channel, c)]
+            hits = same if len(same) == 1 else hits
         if len(hits) == 1:
             return hits[0], "", ""
         if len(hits) > 1:
@@ -687,7 +866,7 @@ def build(containers: list[Path], channels: list[dict],
         dtype_error = ""
     except ValueError as exc:
         source_dtype, dtype_error = None, str(exc)
-    stored_lines = video_excitations(video)
+    recorded = video_channels(video)
     candidates: list[RefChannel] = []
     ref_report = []
     for ref in references:
@@ -703,19 +882,20 @@ def build(containers: list[Path], channels: list[dict],
         candidates.extend(chans)
         ref_report.append({"name": label, "channels": [c.label for c in chans]})
 
+    # What the movie records of a channel fills in what the spec leaves out.
+    channels = [{**ch, **{k: v for k, v in recorded.get(ch["name"], {}).items()
+                          if v not in (None, "") and ch.get(k) in (None, "")}}
+                for ch in channels]
+    # A channel on the IRM light path is never corrected, so it does not make
+    # a lone reference the one-to-one match of the other channel.
+    n_channels = sum(1 for ch in channels if ch.get("light") != "irm")
     outcomes: list[Outcome] = []
     for ch in channels:
         name = ch["name"]
-        if ch.get("excitationNm") is None and name in stored_lines:
-            ch = {**ch, "excitationNm": stored_lines[name]}
-        ref, reason, message = match_reference(ch, candidates, len(channels))
-        shown, line, _emission = channel_line(ch)
-        broken = line_rule_broken(line, ref) if ref is not None else None
-        if ref is not None and broken is not None:
-            ref, reason, message = None, broken, (
-                f"{shown} ({_describe(line, None)}) cannot take the reference "
-                f"{ref.file}:{ref.label} ({_describe(ref.line, None)}): a laser line "
-                "must be known on both sides and be the same")
+        ref, reason, message = match_reference(ch, candidates, n_channels)
+        broken = pairing_broken(ch, ref) if ref is not None else None
+        if broken is not None:
+            ref, (reason, message) = None, broken
         if ref is None:
             if reason == "noReference" and not candidates and any("error" in r for r in ref_report):
                 reason, message = "unreadable", "; ".join(

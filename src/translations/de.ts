@@ -509,6 +509,9 @@ export default {
           'die Referenz ist für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
         badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
         otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
+        irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
+        lineConflict:
+          'ein Kanalname und die in der Datei gespeicherte Laserlinie widersprechen sich',
         notSmooth: 'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
         saturated: 'die Referenz ist gesättigt (überbelichtet)',
         offsetMismatch: 'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',

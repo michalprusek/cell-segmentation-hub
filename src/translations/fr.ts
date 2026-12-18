@@ -504,6 +504,9 @@ export default {
           'la référence est trop faible pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
         badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
         otherLine: 'la référence est d’une autre raie laser',
+        irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
+        lineConflict:
+          'le nom d’un canal et la raie laser enregistrée dans son fichier se contredisent',
         notSmooth: 'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
         saturated: 'la référence est saturée (surexposée)',
         offsetMismatch: 'la référence a été acquise avec un autre réglage de la caméra',

@@ -24,6 +24,8 @@ export const FLAT_FIELD_REASONS = [
   'noReference',
   'ambiguous',
   'otherLine',
+  'irmChannel',
+  'lineConflict',
   'unreadable',
   'sizeMismatch',
   'unsupportedData',

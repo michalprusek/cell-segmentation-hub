@@ -76,12 +76,28 @@ def write_tiff_reference(path: Path, f: np.ndarray, frames: int = 4,
     return path
 
 
+#: What a real ND2 records of the two light paths (essays ``test_layout.py``):
+#: the IRM plane through the half mirror under the LED on the EPI path, the
+#: laser plane with the AOTF shutter open on the TIRF path.
+IRM_PATH = ("pE-300, Shutter(pE-300): Active Turret: Half Mirror", "Prime BSI - EPI")
+LASER_PATH = ("Shutter(AOTF): Active", "Prime BSI - TIRF")
+
+
 class FakeND2:
-    """Just enough of ``nd2.ND2File`` for ``Nd2Frames``: P x C x Y x X."""
+    """Just enough of ``nd2.ND2File`` for ``Nd2Frames``: P x C x Y x X.
+
+    ``paths`` gives each channel ``(plane text, LightPathName)`` and
+    ``configs`` its optical configuration, recorded as a real file records
+    them (``mt_pipeline.layout._channel_headers``): the description split by
+    ``Plane #<n>:`` and one sample setting per plane, stored in REVERSE order
+    and found through ``PlaneNew[i].SampleIndex``. Without them the file
+    records no light path and no configuration."""
 
     def __init__(self, planes: np.ndarray, names: list[str], emission: list[float],
                  jd: Optional[float] = None,
-                 excitation: Optional[list[Optional[float]]] = None):
+                 excitation: Optional[list[Optional[float]]] = None,
+                 paths: Optional[list[tuple[str, str]]] = None,
+                 configs: Optional[list[str]] = None):
         self._planes = planes  # (P, C, H, W)
         self._jd = jd  # absolute Julian Day of the first frame, when recorded
         p, c, h, w = planes.shape
@@ -91,6 +107,28 @@ class FakeND2:
             types.SimpleNamespace(channel=types.SimpleNamespace(
                 name=n, emissionLambdaNm=e, excitationLambdaNm=x))
             for n, e, x in zip(names, emission, lines)])
+        self._names, self._paths, self._configs = names, paths, configs
+
+    @property
+    def text_info(self) -> dict:
+        if self._paths is None:
+            return {}
+        return {"description": "Metadata:\r\n" + "".join(
+            f"Plane #{i + 1}:\r\n Name: {n}\r\n {text}\r\n"
+            for i, (n, (text, _path)) in enumerate(zip(self._names, self._paths)))}
+
+    def unstructured_metadata(self) -> dict:
+        if self._paths is None and self._configs is None:
+            return {}
+        n = len(self._names)
+        paths = self._paths or [("", "")] * n
+        configs = self._configs or [""] * n
+        settings = [{"OpticalConfigs": {"a0": {"OpticalConfigName": f"Prime BSI - TIRF:{cfg}"}},
+                     "CameraSetting": {"LightPathName": lp}}
+                    for cfg, (_text, lp) in zip(configs, paths)]
+        return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": {
+            "SampleSetting": {f"a{j}": settings[n - 1 - j] for j in range(n)},
+            "PlaneNew": {f"a{i}": {"SampleIndex": n - 1 - i} for i in range(n)}}}}}
 
     @property
     def dtype(self):
@@ -236,10 +274,11 @@ def test_nd2_reference_matches_each_channel_by_its_laser_line(tmp_path, fake_nd2
     assert side["TIRF_488"]["coefficients"] != side["TIRF_561"]["coefficients"]
 
 
-def _ref(name: str, wl=None, file="r.nd2", excitation=None) -> bff.RefChannel:
+def _ref(name: str, wl=None, file="r.nd2", excitation=None, light=None,
+         config="") -> bff.RefChannel:
     return bff.RefChannel(file=file, index=0, name=name.replace(" ", "_"),
                           display_name=name, wavelength_nm=wl, dtype="uint16",
-                          excitation_nm=excitation)
+                          excitation_nm=excitation, light=light, config=config)
 
 
 @pytest.mark.parametrize("channel,refs,expect", [
@@ -269,25 +308,238 @@ def test_two_references_for_one_line_are_ambiguous_not_guessed():
     assert "a.nd2" in message and "b.nd2" in message
 
 
-def test_a_line_a_name_gives_beats_one_only_stored():
-    """A reference ND2 can hold a channel that is not the solution and stores
-    the same excitation: the channel whose name gives the line is the
-    reference. Two that only store it, or two that both name it, stay
-    ambiguous."""
+def test_two_reference_channels_of_one_line_are_ambiguous_whatever_names_them():
+    """Review of #717, round 3: a channel whose name gives the line no longer
+    beats one that only stores it. The one that names it can be the IRM
+    channel (file_21 names its IRM channel ``TIRF 488 AD``)."""
     refs = [_ref("Channel 2", excitation=488.0), _ref("488 InSol", excitation=488.0)]
     ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
-    assert reason == "" and ref is not None and ref.label == "488 InSol"
+    assert ref is None and reason == "ambiguous"
+    refs = [_ref("TIRF 488 AD"), _ref("New", excitation=488.0)]
+    ref, reason, _ = bff.match_reference({"name": "New", "excitationNm": 488.0}, refs, 1)
+    assert ref is None and reason == "ambiguous"
     refs = [_ref("InSol A", excitation=488.0), _ref("InSol B", excitation=488.0)]
     ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
     assert ref is None and reason == "ambiguous"
-    refs = [_ref("Channel 2", excitation=488.0), _ref("488 InSol", file="a.nd2"),
-            _ref("488 InSol", file="b.nd2")]
-    ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
+
+
+def _ch(display: str, excitation=None, light=None, config="") -> dict:
+    return {"name": display.replace(" ", "_"), "displayName": display,
+            "excitationNm": excitation, "light": light, "config": config}
+
+
+def test_a_channel_on_the_irm_light_path_is_never_corrected():
+    """file_21/24: the IRM channel is named ``TIRF 488 AD``, so the caller's
+    name rule lets it through; its light path does not."""
+    refs = [_ref("488 InSol", excitation=488.0)]
+    ref, reason, message = bff.match_reference(
+        _ch("TIRF 488 AD", light="irm", config="IRM"), refs, 1)
+    assert ref is None and reason == "irmChannel" and "IRM light path" in message
+    ref, reason, _ = bff.match_reference(_ch("TIRF 488 AD", light="laser"), refs, 1)
+    assert ref is not None and reason == ""
+    # Not recorded is not IRM: only what the file records refuses.
+    ref, reason, _ = bff.match_reference(_ch("TIRF 488 AD"), refs, 1)
+    assert ref is not None and reason == ""
+
+
+def test_a_reference_channel_on_the_irm_light_path_is_no_candidate():
+    irm = _ref("TIRF 488 AD", light="irm", config="IRM")
+    new = _ref("New", excitation=488.0, light="laser", config="TIRF 488 AD")
+    for channel in (_ch("New", 488.0, "laser", "TIRF 488 AD"), _ch("TIRF 488"),
+                    _ch("GFP", 488.0)):
+        ref, reason, _ = bff.match_reference(channel, [irm, new], 1)
+        assert reason == "" and ref is new, channel
+    ref, reason, _ = bff.match_reference(_ch("TIRF 488"), [irm], 1)
+    assert ref is None and reason == "noReference"
+
+
+@pytest.mark.parametrize("named,stored,conflict", [
+    (488, 488.0, False), (488, 491.0, False), (488, 561.0, True),
+    (488, None, False), (None, 561.0, False)])
+def test_a_name_and_a_stored_excitation_that_disagree_are_refused(named, stored, conflict):
+    """The stored excitation is the line; a name that says another is a
+    contradiction, refused with its own reason, never settled by a rule."""
+    # Within one line, the line is what the file stores, not what a name says.
+    assert _ref("488 InSol", excitation=491.0).line == 491.0
+    assert _ref("488 InSol").line == 488.0
+    display = f"TIRF {named}" if named else "GFP"
+    ref, reason, message = bff.match_reference(
+        _ch(display, stored), [_ref(f"{named or 561} InSol")], 1)
+    if conflict:
+        assert ref is None and reason == "lineConflict"
+        assert "488" in message and "561" in message
+    else:
+        assert reason == "" and ref is not None
+
+
+def test_a_reference_whose_name_and_stored_line_disagree_is_refused_for_both():
+    """Review of #717, round 3 (2B): ``InSol 488`` storing 561 is not used for
+    488 nor for 561, even beside a clean reference of the line; and it is no
+    business of a 640 channel."""
+    bad = _ref("488 InSol", excitation=561.0)
+    for channel in ("TIRF_488", "TIRF_561"):
+        for refs in ([bad], [bad, _ref("Solution", excitation=561.0),
+                             _ref("InSol 488 B", excitation=488.0)]):
+            ref, reason, message = bff.match_reference({"name": channel}, refs, 1)
+            assert ref is None and reason == "lineConflict", (channel, refs)
+            assert "488 InSol" in message
+    ref, reason, _ = bff.match_reference({"name": "TIRF_640"}, [bad, _ref("640 InSol")], 1)
+    assert reason == "" and ref is not None and ref.label == "640 InSol"
+
+
+def test_of_several_of_the_line_the_same_channel_in_the_same_configuration_is_taken():
+    """Review of #717, round 3 (finding 3): the movie and the reference were
+    recorded by one job, TIRF 488 and New both at 488. Each takes itself;
+    with no configuration recorded, or a placeholder name, it stays
+    ambiguous."""
+    refs = [_ref("TIRF 488", excitation=488.0, light="laser", config="TIRF 488"),
+            _ref("IRM", light="irm", config="IRM"),
+            _ref("New", excitation=488.0, light="laser", config="TIRF 488 AD"),
+            _ref("TIRF 640", excitation=640.0, light="laser", config="TIRF 640")]
+    for display, ex, config in (("TIRF 488", 488.0, "TIRF 488"),
+                                ("New", 488.0, "TIRF 488 AD"),
+                                ("TIRF 640", 640.0, "TIRF 640")):
+        ref, reason, _ = bff.match_reference(_ch(display, ex, "laser", config), refs, 3)
+        assert reason == "" and ref is not None and ref.label == display
+    # The same name in another configuration is not the same channel.
+    ref, reason, _ = bff.match_reference(_ch("New", 488.0, "laser", "TIRF 488 Q"), refs, 3)
     assert ref is None and reason == "ambiguous"
-    # A one-channel file's name beats the excitation it stores.
-    ref = _ref("C1", excitation=561.0)
-    ref.file_line = 488
-    assert ref.line == 488.0
+    unrecorded = [_ref("TIRF 488", excitation=488.0), _ref("New", excitation=488.0)]
+    ref, reason, _ = bff.match_reference(_ch("New", 488.0, "laser", "TIRF 488 AD"),
+                                         unrecorded, 1)
+    assert ref is None and reason == "ambiguous"
+    # ``Channel_1`` is where a channel sits, not what it is: no tie-break.
+    placeholders = [_ref("Channel 1", excitation=488.0, config="TIRF 488"),
+                    _ref("InSol", excitation=488.0, config="TIRF 488")]
+    ref, reason, _ = bff.match_reference(
+        {"name": "Channel_1", "excitationNm": 488.0, "config": "TIRF 488"}, placeholders, 1)
+    assert ref is None and reason == "ambiguous"
+    ref, reason, _ = bff.match_reference(
+        {"name": "InSol", "excitationNm": 488.0, "config": "TIRF 488"}, placeholders, 1)
+    assert reason == "" and ref is not None and ref.label == "InSol"
+
+
+def _job_nd2(names, configs, paths, excitation, f=None, seed=11, positions=3):
+    """A file of the job that recorded file_21/24 (``real_channels.json``)."""
+    f = true_f() if f is None else f
+    rng = np.random.default_rng(seed)
+    planes = np.stack([np.stack([reference_plane(rng, f) for _ in names])
+                       for _ in range(positions)])
+    return FakeND2(planes, names, [525.0] * len(names), excitation=excitation,
+                   paths=paths, configs=configs)
+
+
+FILE_24 = dict(names=["TIRF 488 AD", "New", "TIRF 561"],
+               configs=["IRM", "TIRF 488 AD", "TIRF 561 AD"],
+               paths=[IRM_PATH, LASER_PATH, LASER_PATH],
+               excitation=[None, 488.0, 561.0])
+
+
+@pytest.mark.parametrize("ref_records_paths", [True, False])
+def test_the_file_24_job_corrects_new_and_561_from_themselves_and_never_the_irm(
+        tmp_path, fake_nd2, ref_records_paths):
+    """Review of #717, round 3, on the real headers of file_21/24: a movie of
+    TIRF 488 AD (configuration IRM, the IRM light path), New (TIRF 488 AD,
+    excitation 488) and TIRF 561, and a reference recorded by the same job.
+    The movie's TIRF 488 AD is skipped as IRM; New takes the reference's New,
+    never its IRM image; TIRF 561 takes TIRF 561. A reference whose file
+    records no light path leaves New with two 488 candidates: ambiguous,
+    still never the IRM image."""
+    f = true_f()
+    channels = [{"name": "TIRF_488_AD", "displayName": "TIRF 488 AD"},
+                {"name": "New", "displayName": "New"},
+                {"name": "TIRF_561", "displayName": "TIRF 561"}]
+    c = make_container(tmp_path, "c", {ch["name"]: f for ch in channels})
+    ref, video = tmp_path / "ref.bin", tmp_path / "original.nd2"
+    ref.write_bytes(b"ND2")
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = _job_nd2(**FILE_24, positions=1)
+    fake_nd2[str(ref)] = (_job_nd2(**FILE_24) if ref_records_paths else
+                          _job_nd2(**{**FILE_24, "paths": None, "configs": None}))
+    assert bff.video_channels(video)["TIRF_488_AD"] == {
+        "excitationNm": None, "light": "irm", "config": "IRM"}
+    report = build([c], channels, [{"path": str(ref), "name": "InSol job.nd2"}],
+                   video=video)
+    by = {o["channel"]: o for o in report["channels"]}
+    assert by["TIRF_488_AD"]["applied"] is False
+    assert by["TIRF_488_AD"]["reason"] == "irmChannel"
+    if ref_records_paths:
+        assert by["New"]["applied"] is True and by["New"]["referenceChannel"] == "New"
+    else:
+        assert by["New"]["applied"] is False and by["New"]["reason"] == "ambiguous"
+    assert by["TIRF_561"]["applied"] is True
+    assert by["TIRF_561"]["referenceChannel"] == "TIRF 561"
+    assert all(o.get("referenceChannel") != "TIRF 488 AD" or not o["applied"]
+               for o in report["channels"])
+    assert "TIRF_488_AD" not in sidecar(c)["channels"]
+
+
+def test_a_reference_of_one_file_named_for_a_line_meets_another_named_for_it(
+        tmp_path, fake_nd2):
+    """Review of #717, round 3: ``InSol 488 day1.nd2`` (one channel ``InSol``,
+    excitation 488 stored) and ``InSol 488 day2.tif`` are two references of
+    488, read through the real readers: ambiguous, not the ND2 in silence.
+    And ``InSol 488.nd2`` that stores 561 is refused, not used for either."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    nd2_ref = tmp_path / "ref.bin"
+    nd2_ref.write_bytes(b"ND2")
+    fake_nd2[str(nd2_ref)] = _job_nd2(["InSol"], None, None, [488.0])
+    tif_ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [day1] = bff.read_reference(nd2_ref, "InSol 488 day1.nd2")
+    assert (day1.file_line, day1.excitation_nm, day1.line) == (488, 488.0, 488.0)
+    [out] = build([c], [{"name": "TIRF_488"}],
+                  [{"path": str(nd2_ref), "name": "InSol 488 day1.nd2"},
+                   {"path": str(tif_ref), "name": "InSol 488 day2.tif"}])["channels"]
+    assert out["applied"] is False and out["reason"] == "ambiguous"
+    assert "day1" in out["message"] and "day2" in out["message"]
+    [alone] = build([c], [{"name": "TIRF_488"}],
+                    [{"path": str(nd2_ref), "name": "InSol 488 day1.nd2"}])["channels"]
+    assert alone["applied"] is True
+
+    fake_nd2[str(nd2_ref)] = _job_nd2(["InSol"], None, None, [561.0])
+    for channel in ("TIRF_488", "TIRF_561"):
+        [out] = build([c], [{"name": channel}],
+                      [{"path": str(nd2_ref), "name": "InSol 488.nd2"}])["channels"]
+        assert out["applied"] is False and out["reason"] == "lineConflict", channel
+
+
+@pytest.mark.parametrize("ref_name,expect", [
+    ("InSol 488.tif", (True, None)), ("InSol.tif", (False, "noReference")),
+    ("InSol 561.tif", (False, "otherLine"))])
+def test_the_alice066_upload_keeps_its_outcomes(tmp_path, fake_nd2, ref_name, expect):
+    """The production upload of 2026-12-18 (S3): an ND2 movie of IRM and
+    TIRF_488, the caller passing TIRF_488 only. The light path it records
+    changes none of the three outcomes."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    video = tmp_path / "original.nd2"
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = _job_nd2(["IRM", "TIRF 488"], ["IRM", "TIRF 488"],
+                                    [IRM_PATH, LASER_PATH], [400.0, 488.0], positions=1)
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = build([c], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
+                  [{"path": str(ref), "name": ref_name}], video=video)["channels"]
+    assert (out["applied"], out.get("reason")) == expect
+
+
+def test_a_channel_on_the_irm_light_path_does_not_count_for_the_one_to_one_match(
+        tmp_path, fake_nd2):
+    """Rule 3 pairs one reference with ONE channel to correct; a channel the
+    movie records on the IRM light path is not one, whatever it is called."""
+    f = true_f()
+    channels = [{"name": "Reflect"}, {"name": "Green"}]
+    c = make_container(tmp_path, "c", {"Reflect": f, "Green": f})
+    video = tmp_path / "original.nd2"
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = _job_nd2(["Reflect", "Green"], ["IRM", "GFP"],
+                                    [IRM_PATH, LASER_PATH], [None, None], positions=1)
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    by = {o["channel"]: o for o in build(
+        [c], channels, [{"path": str(ref), "name": "Solution.tif"}],
+        video=video)["channels"]}
+    assert by["Reflect"]["reason"] == "irmChannel"
+    assert by["Green"]["applied"] is True
 
 
 @pytest.mark.parametrize("irm", [
@@ -404,7 +656,8 @@ def test_the_lines_the_files_store_pair_a_reference_and_a_movie_named_without_on
     fake_nd2[str(ref)] = FakeND2(planes, ["InSol"], [525.0], excitation=[488.0])
     fake_nd2[str(video)] = FakeND2(np.zeros((1, 2, H, W), np.uint16), ["GFP", "Cy5"],
                                    [525.0, 525.0], excitation=[488.0, 640.0])
-    assert bff.video_excitations(video) == {"GFP": 488.0, "Cy5": 640.0}
+    assert {k: v["excitationNm"] for k, v in bff.video_channels(video).items()} == {
+        "GFP": 488.0, "Cy5": 640.0}
     report = build([c], [{"name": "GFP", "wavelengthNm": 525},
                          {"name": "Cy5", "wavelengthNm": 525}],
                    [{"path": str(ref), "name": "solution.nd2"}], video=video)
@@ -438,6 +691,32 @@ def test_build_refuses_a_line_it_cannot_match_whatever_the_matcher_says(
     [out] = build([c], [{"name": channel}],
                   [{"path": str(ref), "name": ref_name}])["channels"]
     assert out["applied"] is False and out["reason"] == reason
+    assert sidecar(c)["channels"] == {}
+
+
+@pytest.mark.parametrize("channel,ref,reason", [
+    (_ch("TIRF 488", light="irm"), _ref("488 InSol"), "irmChannel"),
+    (_ch("TIRF 488"), _ref("488 InSol", light="irm"), "noReference"),
+    (_ch("TIRF 488"), _ref("IRM 488"), "noReference"),
+    (_ch("TIRF 488", 561.0), _ref("488 InSol"), "lineConflict"),
+    (_ch("TIRF 488"), _ref("488 InSol", excitation=561.0), "lineConflict"),
+    (_ch("TIRF 488"), _ref("561 InSol"), "otherLine"),
+    (_ch("TIRF 488", 488.0, "laser"), _ref("InSol", excitation=488.0, light="laser"), None),
+])
+def test_the_last_check_before_the_fit_refuses_every_pair_the_matcher_would(
+        channel, ref, reason):
+    broken = bff.pairing_broken(channel, ref)
+    assert (broken[0] if broken else None) == reason
+
+
+def test_build_runs_the_last_check_on_what_the_matcher_returns(tmp_path, monkeypatch):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    monkeypatch.setattr(bff, "match_reference", lambda ch, cands, n: (cands[0], "", ""))
+    [out] = build([c], [{"name": "TIRF_488", "light": "irm"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is False and out["reason"] == "irmChannel"
     assert sidecar(c)["channels"] == {}
 
 

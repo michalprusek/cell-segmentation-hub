@@ -499,6 +499,9 @@ export default {
           'the reference is too dim for a reliable profile: a small error in the camera offset would distort it',
         badFit: 'the reference gives no usable illumination profile',
         otherLine: 'the reference is of another laser line',
+        irmChannel: 'its file records it on the IRM light path',
+        lineConflict:
+          'a channel name and the laser line its file stores disagree',
         notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
         saturated: 'the reference is saturated (overexposed)',
         offsetMismatch: 'the reference was recorded with another camera setting',

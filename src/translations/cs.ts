@@ -500,6 +500,9 @@ export default {
           'reference je na spolehlivý profil příliš tmavá: malá chyba offsetu kamery by ho zkreslila',
         badFit: 'z reference nevyšel použitelný profil osvětlení',
         otherLine: 'referenční soubor je z jiné laserové linky',
+        irmChannel: 'soubor ho zaznamenal na světelné cestě IRM',
+        lineConflict:
+          'název kanálu a laserová linka uložená v souboru si odporují',
         notSmooth: 'reference není hladká (bublina, okraj nebo nečistota)',
         saturated: 'reference je saturovaná (přeexponovaná)',
         offsetMismatch: 'reference byla pořízena s jiným nastavením kamery',
