@@ -1,0 +1,34 @@
+import type { ReactNode } from 'react';
+
+export interface SidebarCardProps {
+  title: ReactNode;
+  /** Buttons at the right of the title row. */
+  actions?: ReactNode;
+  children: ReactNode;
+  /** The body's classes; the video editor's card padding by default. */
+  bodyClassName?: string;
+}
+
+/**
+ * A section of the kymograph editor's right sidebar, drawn as the video
+ * editor's sidebar cards are (`DisplayControls`): a title row with its
+ * actions, a rule, the body.
+ */
+export function SidebarCard({
+  title,
+  actions,
+  children,
+  bodyClassName = 'space-y-3 p-4',
+}: SidebarCardProps) {
+  return (
+    <section className="w-full shrink-0 border-b border-l border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+      <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
+        <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+          {title}
+        </h3>
+        {actions && <div className="flex items-center gap-1">{actions}</div>}
+      </div>
+      <div className={bodyClassName}>{children}</div>
+    </section>
+  );
+}

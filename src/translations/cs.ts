@@ -2245,7 +2245,7 @@ export default {
       editing: 'Úpravy trajektorií',
       editingList: {
         tools:
-          'Nástroje: V vybírá, D kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii v místě kliknutí, M spojí dvě trajektorie.',
+          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii v místě kliknutí, J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení či spojování nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
         vertices:
           'Vrchol vybrané trajektorie přesunete tažením a smažete kliknutím pravým tlačítkem; Shift+kliknutím na úsek vybrané trajektorie vrchol vložíte.',
         firstEdit:
@@ -2258,10 +2258,15 @@ export default {
           'Znovu detekovat po potvrzení nahradí všechny trajektorie, a to jako jeden krok, který lze vrátit. Min. intenzita v editoru platí jen pro Znovu detekovat.',
         metrics:
           'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří.',
+        display:
+          'Zobrazení nahoře v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
+        hide:
+          'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
       },
       shortcutGroups: {
         tools: 'Nástroje',
         actions: 'Úpravy',
+        view: 'Zobrazení',
         navigation: 'Navigace',
       },
       shortcutsList: {
@@ -2275,6 +2280,11 @@ export default {
         save: 'Uložit',
         finish: 'Dokončit kreslení',
         cancel: 'Zrušit kreslení nebo spojování',
+        deleteTool: 'Nástroj Smazat',
+        cycleTools: 'Další / předchozí nástroj',
+        zoom: 'Přiblížit / oddálit, přizpůsobit',
+        toggleTrajectories: 'Zobrazit nebo skrýt trajektorie',
+        help: 'Klávesové zkratky',
         prevNext: 'Předchozí / další mikrotubul',
       },
       saving: 'Ukládání a sdílení',
@@ -2368,7 +2378,7 @@ export default {
         sperm:
           'Sperm Metrics — délka hlavičky, krčku, bičíku a celková, jeden řádek na buňku. Každý snímek se přepočítá vlastní velikostí pixelu (sloupec Pixel Size): z JPEGu nebo TIFFu Olympus cellSens se přečte při nahrání a hodnota zadaná při exportu platí pro snímky bez ní',
         microtubules:
-          'Microtubule Metrics + Channel Totals — délka a intenzita po kanálech, jeden řádek na snímek, vlákno a kanál',
+          'Microtubule Metrics + Channel Totals — délka, intenzita po kanálech a u videí rychlost růstu od předchozího pozorování téže mikrotubuly (px/snímek a µm/min), jeden řádek na snímek, vlákno a kanál',
         microcapsule:
           'Microcapsule Metrics + Summary — jeden řádek na celou kapsli; kapsle useknuté okrajem se vynechávají',
         neurite:
@@ -3510,7 +3520,7 @@ export default {
       extendFromEnd: 'Kliknutím trajektorii od tohoto konce prodloužíte',
     },
     metrics: {
-      title: 'Trajektorie',
+      title: 'Metriky',
       colSource: 'Zdroj',
       pending: 'Aktualizuji…',
       unmeasured: 'Nezměřeno: na současných snímcích leží méně než 2 body.',
@@ -3576,6 +3586,7 @@ export default {
       categories: {
         tools: 'Nástroje',
         edit: 'Úpravy',
+        view: 'Zobrazení',
         navigation: 'Navigace',
       },
       select: 'Vybrat trajektorie a vrcholy',
@@ -3594,8 +3605,41 @@ export default {
       cancel: 'Zrušit kreslení nebo slučování',
       rightClickVertex: 'Pravé kliknutí na vrchol',
       shiftClickSegment: 'Shift+kliknutí na úsek',
+      deleteTool: 'Nástroj Smazat: kliknutím na trajektorii ji smažete',
+      cycleTools: 'Další nástroj',
+      cycleToolsBack: 'Předchozí nástroj',
+      zoomIn: 'Přiblížit',
+      zoomOut: 'Oddálit',
+      fit: 'Přizpůsobit',
+      toggleTrajectories: 'Zobrazit nebo skrýt trajektorie',
+      help: 'Zobrazit klávesové zkratky',
       footerNote:
         'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole ani nevybíráte z otevřeného seznamu.',
+    },
+    rail: {
+      select: 'Výběr',
+      draw: 'Kreslit trajektorii',
+      split: 'Rozdělit',
+      merge: 'Spojit',
+      delete: 'Smazat trajektorii',
+    },
+    sidebar: {
+      trajectories: 'Trajektorie',
+    },
+    trajectories: {
+      hide: 'Skrýt trajektorie',
+      show: 'Zobrazit trajektorie',
+      hiddenNote:
+        'Trajektorie jsou skryté. Zobrazíte je klávesou {{key}} nebo ikonou oka; zobrazí se i při výběru nástroje. Do té doby nefungují Delete, Zpět ani Znovu.',
+      historyHidden: 'Zpět a Znovu fungují, až trajektorie zobrazíte',
+    },
+    display: {
+      autoHint:
+        'Nastaví Min a Max podle tohoto kymografu, jako Auto v ImageJ. Další stisk saturuje víc.',
+      windowUnavailable:
+        'Min a Max potřebují surové intenzity kymografu, které tento server zatím neposílá. Jas a Kontrast fungují dál.',
+      windowFailed:
+        'Surové intenzity tohoto kymografu se nepodařilo načíst, Min a Max proto nejsou k dispozici. Jas a Kontrast fungují dál.',
     },
     header: {
       backToProject: 'Zpět na projekt',

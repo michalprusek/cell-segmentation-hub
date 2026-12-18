@@ -2272,7 +2272,7 @@ export default {
       editing: 'Editing trajectories',
       editingList: {
         tools:
-          'Tools: V selects, D draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, M merges two trajectories.',
+          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory where you click, J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools while the focus is on the page, the kymograph or the rail (elsewhere Tab moves the focus as usual), and do nothing in the middle of drawing or merging; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
         vertices:
           'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
         firstEdit:
@@ -2285,10 +2285,15 @@ export default {
           'Re-detect replaces every trajectory after a confirmation, as one step you can undo. Min. intensity in the editor applies only when you Re-detect.',
         metrics:
           'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again.',
+        display:
+          'Display, at the top of the sidebar, works as in the video editor: Smooth image, a histogram with Auto, Min and Max, Brightness, Contrast and Reset. The kymograph is drawn in your browser from its raw intensities, in the channel’s colour. This browser remembers Min, Max, Brightness and Contrast per user, video and channel, apart from the video editor’s, and Smooth image for every kymograph; until you change them, Min and Max span the kymograph’s intensities from the dimmest to the brightest, as in the video editor. If the server sends no raw intensities, Min and Max are not offered and Brightness, Contrast and Smooth image act on the server’s image.',
+        hide:
+          'The eye on the rail and in the Trajectories section (key T) hides the trajectories so that you see the kymograph under them; the bands of changed frames stay. Choosing a tool shows them again; Delete, Undo and Redo wait while they are hidden, since they would change lines you cannot see. This browser remembers the choice.',
       },
       shortcutGroups: {
         tools: 'Tools',
         actions: 'Editing',
+        view: 'View',
         navigation: 'Navigation',
       },
       shortcutsList: {
@@ -2302,6 +2307,11 @@ export default {
         save: 'Save',
         finish: 'Finish drawing',
         cancel: 'Cancel drawing or merging',
+        deleteTool: 'Delete tool',
+        cycleTools: 'Next / previous tool',
+        zoom: 'Zoom in / out, fit',
+        toggleTrajectories: 'Show or hide the trajectories',
+        help: 'Keyboard shortcuts',
         prevNext: 'Previous / next microtubule',
       },
       saving: 'Saving and sharing',
@@ -2396,7 +2406,7 @@ export default {
         sperm:
           'Sperm Metrics — head, midpiece, tail and total length, one row per cell. Each image is converted by its own pixel size (shown in the Pixel Size column): the one in an Olympus cellSens JPEG or TIFF is read at upload, and the value entered at export covers images without one',
         microtubules:
-          'Microtubule Metrics + Channel Totals — length and per-channel intensity, one row per frame, filament and channel',
+          'Microtubule Metrics + Channel Totals — length, per-channel intensity and, in videos, the growth rate since the previous observation of the same microtubule (px/frame and µm/min), one row per frame, filament and channel',
         microcapsule:
           'Microcapsule Metrics + Summary — one row per complete capsule; border-cut capsules are excluded',
         neurite:
@@ -3564,7 +3574,7 @@ export default {
       extendFromEnd: 'Click to extend the trajectory from this end',
     },
     metrics: {
-      title: 'Trajectories',
+      title: 'Metrics',
       colSource: 'Source',
       pending: 'Updating…',
       unmeasured: 'Not measured: fewer than 2 points lie on current frames.',
@@ -3629,6 +3639,7 @@ export default {
       categories: {
         tools: 'Tools',
         edit: 'Editing',
+        view: 'View',
         navigation: 'Navigation',
       },
       select: 'Select trajectories and vertices',
@@ -3647,8 +3658,41 @@ export default {
       cancel: 'Cancel drawing or merging',
       rightClickVertex: 'Right-click a vertex',
       shiftClickSegment: 'Shift+click a segment',
+      deleteTool: 'Delete tool: click a trajectory to delete it',
+      cycleTools: 'Next tool',
+      cycleToolsBack: 'Previous tool',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      fit: 'Fit to view',
+      toggleTrajectories: 'Show or hide the trajectories',
+      help: 'Show the keyboard shortcuts',
       footerNote:
         'These shortcuts work in the kymograph editor when you are not typing in a field or choosing from an open list.',
+    },
+    rail: {
+      select: 'Select',
+      draw: 'Draw trajectory',
+      split: 'Split',
+      merge: 'Merge',
+      delete: 'Delete trajectory',
+    },
+    sidebar: {
+      trajectories: 'Trajectories',
+    },
+    trajectories: {
+      hide: 'Hide trajectories',
+      show: 'Show trajectories',
+      hiddenNote:
+        'The trajectories are hidden. Press {{key}} or the eye to show them; choosing a tool shows them too. Delete, Undo and Redo wait until then.',
+      historyHidden: 'Show the trajectories to undo or redo',
+    },
+    display: {
+      autoHint:
+        "Fit Min and Max to this kymograph, like ImageJ's Auto. Press again to saturate more.",
+      windowUnavailable:
+        'Min and Max need the raw intensities of the kymograph, which this server does not send yet. Brightness and Contrast still apply.',
+      windowFailed:
+        'The raw intensities of this kymograph could not be read, so Min and Max are not available. Brightness and Contrast still apply.',
     },
     header: {
       backToProject: 'Back to project',

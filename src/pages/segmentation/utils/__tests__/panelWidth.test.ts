@@ -76,6 +76,20 @@ describe('readStoredPanelWidth', () => {
     expect(readStoredPanelWidth(undefined)).toBe(DEFAULT_PANEL_WIDTH);
   });
 
+  it("reads another panel's key and falls back to that panel's default", () => {
+    // The kymograph editor's sidebar keeps its own width.
+    const asked: string[] = [];
+    const storage = {
+      getItem: (key: string) => {
+        asked.push(key);
+        return key === 'other.width' ? '360' : null;
+      },
+    };
+    expect(readStoredPanelWidth(storage, 'other.width', 448)).toBe(360);
+    expect(readStoredPanelWidth(storage, 'unset.width', 448)).toBe(448);
+    expect(asked).toEqual(['other.width', 'unset.width']);
+  });
+
   it('uses a namespaced storage key', () => {
     // A bare key like "sidebarWidth" would collide with anything else on the
     // origin.

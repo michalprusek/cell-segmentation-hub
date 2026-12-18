@@ -1,15 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
+  type Ref,
 } from 'react';
-import { ArrowDown, Loader2, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ArrowDown, Loader2 } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
 
 /** What the overlay needs to draw on the kymograph and to read the pointer. */
@@ -23,11 +25,29 @@ export interface KymographViewerApi {
   toKymo(clientX: number, clientY: number): { column: number; row: number };
 }
 
+/** Zoom and fit from outside the viewer: the editor's tool rail and its
+ *  + / - / 0 keys, as in the video editor. */
+export interface KymographViewerControls {
+  zoomIn(): void;
+  zoomOut(): void;
+  fit(): void;
+}
+
 export interface KymographViewerProps {
   nColumns: number;
   nRows: number;
+  /** A plain image (the server's PNG): the fallback when the kymograph is
+   *  not drawn on the page's own canvas (`picture`). */
   imageSrc: string | null;
   imageAlt: string;
+  /** The `<img>`'s display style: the Display panel's brightness / contrast
+   *  filter and its Smooth image setting. */
+  imageStyle?: CSSProperties;
+  /** What is drawn under the overlay instead of `imageSrc`: the kymograph
+   *  rendered on the page from its raw intensities. It fills the content box
+   *  (nColumns x nRows), as the image does. */
+  picture?: ReactNode;
+  controlsRef?: Ref<KymographViewerControls>;
   status: 'loading' | 'error' | 'ready';
   errorMessage?: string;
   /** A left drag that reaches the viewport pans (the Select tool). The
@@ -80,6 +100,9 @@ export function KymographViewer({
   nRows,
   imageSrc,
   imageAlt,
+  imageStyle,
+  picture,
+  controlsRef,
   status,
   errorMessage,
   panOnLeftDrag,
@@ -148,10 +171,23 @@ export function KymographViewer({
     });
   }, []);
 
-  const zoomCentred = (factor: number) => {
-    const vp = viewportRef.current;
-    if (vp) zoomAt(factor, vp.clientWidth / 2, vp.clientHeight / 2);
-  };
+  const zoomCentred = useCallback(
+    (factor: number) => {
+      const vp = viewportRef.current;
+      if (vp) zoomAt(factor, vp.clientWidth / 2, vp.clientHeight / 2);
+    },
+    [zoomAt]
+  );
+
+  useImperativeHandle(
+    controlsRef,
+    () => ({
+      zoomIn: () => zoomCentred(BUTTON_STEP),
+      zoomOut: () => zoomCentred(1 / BUTTON_STEP),
+      fit,
+    }),
+    [zoomCentred, fit]
+  );
 
   // A native listener: React's wheel listener is passive, and only a
   // non-passive one can keep the page from scrolling.
@@ -249,33 +285,6 @@ export function KymographViewer({
           <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
         </div>
         <div className="relative min-w-0 flex-1">
-          {hasSize && (
-            <div className="absolute right-2 top-2 z-10 flex gap-1">
-              {(
-                [
-                  ['zoomIn', ZoomIn, () => zoomCentred(BUTTON_STEP)],
-                  ['zoomOut', ZoomOut, () => zoomCentred(1 / BUTTON_STEP)],
-                  ['fit', Maximize, fit],
-                ] as const
-              ).map(([key, Icon, onClick]) => {
-                const label = String(t(`editor.kymograph.${key}`));
-                return (
-                  <Button
-                    key={key}
-                    type="button"
-                    size="icon"
-                    variant="secondary"
-                    className="h-7 w-7"
-                    onClick={onClick}
-                    title={label}
-                    aria-label={label}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </Button>
-                );
-              })}
-            </div>
-          )}
           <div
             ref={viewportRef}
             data-testid="kymograph-viewport"
@@ -294,15 +303,16 @@ export function KymographViewer({
                   transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
                 }}
               >
-                {imageSrc && (
-                  <img
-                    src={imageSrc}
-                    alt={imageAlt}
-                    className="block h-full w-full"
-                    style={{ imageRendering: 'pixelated' }}
-                    draggable={false}
-                  />
-                )}
+                {picture ??
+                  (imageSrc && (
+                    <img
+                      src={imageSrc}
+                      alt={imageAlt}
+                      className="block h-full w-full"
+                      style={{ imageRendering: 'pixelated', ...imageStyle }}
+                      draggable={false}
+                    />
+                  ))}
                 <svg
                   data-testid="kymograph-overlay"
                   className="absolute inset-0 h-full w-full overflow-visible"
