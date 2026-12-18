@@ -267,8 +267,9 @@ def _near(P, lo, shape, tol):
     for integers dy, dx. So the cell is within ``tol`` exactly when some point cell lies at an
     offset whose own ``sqrt(dy^2 + dx^2)`` is within ``tol``: the same comparison of the same
     number. Those offsets (37 at the default tolerance) are marked around every point cell. The
-    point cells lie :func:`best_shift`'s margin, ``int(R) + 8`` px, inside ``shape``, more than
-    ``tol``, so no offset leaves the grid.
+    point cells lie :func:`best_shift`'s margin, ``int(R) + 8`` px, inside ``shape``, and
+    :func:`best_shift` calls this only for a finite ``tol`` below that margin, so no offset leaves
+    the grid.
     """
     near = np.zeros(shape, bool)
     q = np.unique(np.rint(P - lo).astype(int), axis=0)
@@ -298,6 +299,8 @@ def _grid_search(near_b, near_a, a, b, cy, cx, half, step):
     hit_a = near_b[ra[:, None, :], ca[None, :, :]].sum(axis=2)   # (ny, nx)
     hit_b = near_a[rb[:, None, :], cb[None, :, :]].sum(axis=2)
     score = (hit_a / len(a) + hit_b / len(b)) / 2 - 1e-6 * np.hypot(ys[:, None], xs[None, :])
+    if score.size == 0:   # R <= -0.5: the loop scores nothing and keeps its starting point
+        return np.zeros(2)
     k = int(np.argmax(score))
     if not score.flat[k] > -1.0:   # the reference's starting value
         return np.zeros(2)
@@ -307,9 +310,10 @@ def _grid_search(near_b, near_a, a, b, cy, cx, half, step):
 def best_shift(A, B, tol=SHIFT_TOL, R=SHIFT_RANGE):
     """Translation t that best lays point set A onto point set B, by exhaustive search.
 
-    Maximises the symmetric overlap at ``tol`` (every third point of A + t
-    within ``tol`` of B, and of B - t within ``tol`` of A): a 2 px grid over
-    +-R, then a 0.5 px grid around its winner. Equal overlaps go to the
+    Maximises the symmetric overlap at ``tol`` (the share of every third point
+    of A + t, rounded to a pixel, within ``tol`` of a pixel of B, and the same
+    for B - t against A): a 2 px grid over +-R, then a 0.5 px grid around its
+    winner. Equal overlaps go to the
     smallest shift, so an empty field stays at zero, and exact ties to the
     first shift in row-major order. Same column order as the inputs.
 
@@ -328,10 +332,13 @@ def best_shift(A, B, tol=SHIFT_TOL, R=SHIFT_RANGE):
     M = int(R) + 8; lo = np.floor(np.minimum(A.min(0), B.min(0))) - M; hi = np.ceil(np.maximum(A.max(0), B.max(0))) + M
     shape = tuple((hi - lo).astype(int) + 1)
     # The research loop computed this with two distance transforms and 3 802 scores, one at a
-    # time: 0.67-0.74 s per shift in the production ML pod on a dense frame (126 curves,
-    # 2026-12-18). `_near` and `_grid_search` give the same answer, bit for bit (pinned against
-    # that loop by the CPU tests), in 66-68 ms where the loop took 465-508 ms on kajman's CPU.
-    near_b, near_a = _near(B, lo, shape, tol), _near(A, lo, shape, tol)
+    # time: 0.64-0.74 s per shift in the production ML pod on a dense frame (126 curves,
+    # 2026-12-18). `_near` and `_grid_search` give the same answer, bit for bit, for finite
+    # coordinates and any `tol` and `R` the loop accepts (pinned against that loop by the CPU tests), in 86-92 ms there.
+    if np.isfinite(tol) and tol < M:
+        near_b, near_a = _near(B, lo, shape, tol), _near(A, lo, shape, tol)
+    else:   # the offsets would leave the grid, or tol is no number: the loop's own masks
+        near_b, near_a = _dt(B, lo, shape) <= tol, _dt(A, lo, shape) <= tol
     a, b = A[::3] - lo, B[::3] - lo
     t = _grid_search(near_b, near_a, a, b, 0.0, 0.0, R, 2.0)
     return _grid_search(near_b, near_a, a, b, t[0], t[1], 2.0, 0.5)

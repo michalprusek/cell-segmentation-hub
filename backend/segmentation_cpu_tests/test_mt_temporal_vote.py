@@ -170,18 +170,24 @@ def _best_shift_reference(A, B, tol=SHIFT_TOL, R=SHIFT_RANGE):
     return search(t[0], t[1], 2.0, 0.5)
 
 
+def _same(a, b):
+    """Bit for bit: dtype, shape and bytes (``np.array_equal`` takes -0.0 for 0.0)."""
+    a, b = np.asarray(a), np.asarray(b)
+    return a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
 def test_best_shift_is_the_research_loop_bit_for_bit_on_the_fixture_clip(fx):
     ref, _ = fx
     P = [_points([c for c in x if len(c) > 1]) for x in _curves(ref)]
     for A, B in ((P[0], P[1]), (P[1], P[2]), (P[1], P[0]), (P[2], P[1]), (P[0], P[2])):
-        assert np.array_equal(best_shift(A, B), _best_shift_reference(A, B))
+        assert _same(best_shift(A, B), _best_shift_reference(A, B))
 
 
 @pytest.mark.parametrize("seed", range(12))
 def test_best_shift_is_the_research_loop_bit_for_bit_on_random_fields(seed):
     """Random filaments, shifted by a random amount and jittered, some coordinates on exact
     half pixels (where rint rounds to even): the vectorised search and the loop agree to the
-    bit, ties included."""
+    bit."""
     rng = np.random.default_rng(seed)
     curves = [np.cumsum(rng.normal(scale=1.0, size=(int(rng.integers(5, 120)), 2)), axis=0)
               + rng.uniform(80, 900, size=2) for _ in range(int(rng.integers(1, 40)))]
@@ -192,16 +198,52 @@ def test_best_shift_is_the_research_loop_bit_for_bit_on_random_fields(seed):
     B = A + shift + rng.normal(scale=0.7, size=A.shape) * (seed % 2)
     if seed % 5 == 0:
         B = B[: len(B) // 2]   # half the filaments gone
-    assert np.array_equal(best_shift(A, B), _best_shift_reference(A, B))
-    assert np.array_equal(best_shift(B, A), _best_shift_reference(B, A))
+    assert _same(best_shift(A, B), _best_shift_reference(A, B))
+    assert _same(best_shift(B, A), _best_shift_reference(B, A))
+
+
+def _field(rng, n_max=40):
+    curves = [np.cumsum(rng.normal(scale=1.0, size=(int(rng.integers(5, 120)), 2)), axis=0)
+              + rng.uniform(80, 900, size=2) for _ in range(int(rng.integers(3, n_max)))]
+    return _points(curves)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_best_shift_is_the_research_loop_bit_for_bit_at_the_edge_of_the_search(seed):
+    """True shifts of 58-66 px, both signs: the coarse grid's last row or column wins, and the
+    fine search runs past the coarse range (the edge the random fields above never reach)."""
+    rng = np.random.default_rng(100 + seed)
+    A = _field(rng)
+    if seed % 2:
+        A = np.round(A * 2) / 2
+    shift = rng.uniform(58, 66, size=2) * rng.choice([-1.0, 1.0], size=2)
+    if seed % 4 == 3:
+        shift[rng.integers(2)] = rng.uniform(-10, 10)   # one axis at the edge, one inside
+    B = A + shift + rng.normal(scale=0.5, size=A.shape) * (seed % 3 == 0)
+    assert _same(best_shift(A, B), _best_shift_reference(A, B))
+    assert _same(best_shift(B, A), _best_shift_reference(B, A))
+
+
+@pytest.mark.parametrize("tol,R", [
+    (0.0, 60.0), (1.0, 20.0), (2.0, 3.7), (float(np.sqrt(10.0)), 60.0), (5.0, 0.0), (-1.0, 10.0),
+    # beyond the fast path: the offsets would leave the grid, tol is no number, or the grid is empty
+    (9.0, 0.0), (70.0, 60.0), (float("nan"), 60.0), (float("inf"), 5.0), (SHIFT_TOL, -0.5), (SHIFT_TOL, -1.0),
+])
+def test_best_shift_is_the_research_loop_bit_for_bit_for_other_tolerances_and_ranges(tol, R):
+    # Exact lattice distances (1, 2, sqrt 10) are where a `<` for the loop's `<=` would show.
+    rng = np.random.default_rng(7)
+    A = np.round(_field(rng, n_max=8) * 2) / 2
+    B = A + np.array([3.5, -2.0]) + rng.normal(scale=0.4, size=A.shape)
+    assert _same(best_shift(A, B, tol=tol, R=R), _best_shift_reference(A, B, tol=tol, R=R))
+    assert _same(best_shift(B, A, tol=tol, R=R), _best_shift_reference(B, A, tol=tol, R=R))
 
 
 def test_best_shift_prefers_the_smaller_shift_among_equal_overlaps_as_in_the_loop():
     # A lone point lies within the tolerance of its partner for a whole block of shifts: the
     # overlap ties there, and the -1e-6 * |t| term decides as in the loop.
     A = np.array([[400.0, 400.0]]); B = np.array([[400.0, 400.0], [430.0, 400.0]])
-    assert np.array_equal(best_shift(A, B), _best_shift_reference(A, B))
-    assert np.array_equal(best_shift(B, A), _best_shift_reference(B, A))
+    assert _same(best_shift(A, B), _best_shift_reference(A, B))
+    assert _same(best_shift(B, A), _best_shift_reference(B, A))
 
 
 def test_best_shift_exact_ties_go_to_the_first_shift_in_row_major_order_as_in_the_loop():
@@ -212,8 +254,8 @@ def test_best_shift_exact_ties_go_to_the_first_shift_in_row_major_order_as_in_th
     A = np.array([[400.0, 400.0]])
     B = np.array([[400.0, 390.0], [400.0, 390.0], [400.0, 390.0], [400.0, 410.0]])
     assert np.array_equal(_best_shift_reference(A, B), [0.0, -7.0])
-    assert np.array_equal(best_shift(A, B), _best_shift_reference(A, B))
-    assert np.array_equal(best_shift(B, A), _best_shift_reference(B, A))
+    assert _same(best_shift(A, B), _best_shift_reference(A, B))
+    assert _same(best_shift(B, A), _best_shift_reference(B, A))
 
 
 class _VoteLoader:
