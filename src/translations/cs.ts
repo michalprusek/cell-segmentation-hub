@@ -3417,7 +3417,8 @@ export default {
     wellReason: {
       recordedTwice: 'nahráno dvakrát a nikdo nevybral, který záznam platí',
       missingPart: 'chybí {{channels}}, které ostatní jamky mají',
-      filesDoNotFit: 'soubory nejdou složit do jednoho záznamu',
+      filesDoNotFit:
+        'soubory nejdou složit do jednoho záznamu nebo mají jiné pozice či jinou velikost snímku',
       untimed:
         'nahráno vícekrát a soubory nejdou spárovat podle času pořízení (použitelný čas chybí v {{files}})',
       framesDiffer: 'měřené kanály mají různý počet snímků',

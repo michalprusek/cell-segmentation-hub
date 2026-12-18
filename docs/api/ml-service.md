@@ -531,8 +531,9 @@ solution partner,
 each offering only channels a recording the reader takes holds
 (`layout.readable_channels`: the layout accepts the well, it has the trace
 channel, its measured channels hold the same number of frames, its measured
-and partner files show the trace file's fields), `Q3` only partners with which
-a recording is still read, `Q5` a well
+and partner files show the trace file's fields), `Q3` only partners a recording holding
+both channels is still read with (asked whenever rule 4 cannot pair, as before
+the reader was weighed), `Q5` a well
 recorded more than once (each recording the reader takes, or `both`), `Q6` a
 well lacking a channel a recording the reader takes holds, once the main channel
 is known: `skip` only, with

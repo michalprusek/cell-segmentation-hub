@@ -3469,7 +3469,8 @@ export default {
     wellReason: {
       recordedTwice: 'recorded twice and nobody chose which recording counts',
       missingPart: 'without {{channels}}, which the other wells have',
-      filesDoNotFit: 'the files do not fit together into one recording',
+      filesDoNotFit:
+        'the files do not fit together into one recording, or show other positions or another frame size',
       untimed:
         'recorded more than once, and the files cannot be paired by acquisition time (no usable time in {{files}})',
       framesDiffer: 'the measured channels hold different numbers of frames',

@@ -435,10 +435,16 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     excitation stored for either, in any of its recordings, is more than
     15 nm from one stored for the other). A
     partner of another wavelength is never taken: the column stays blank and
-    the run says so (`noSolution`). Nor is one only wells the run cannot
-    measure hold, or one with which no recording is read any more (its file
-    shows other fields than the trace's in every well that holds it, or in
-    every well another partner leaves).
+    the run says so (`noSolution`). A partner must be held, beside its
+    measured channel, by a recording that is still read with it (its file
+    shows the trace's fields, beside the other channels' partners): one only
+    wells the run cannot measure hold, or one that does not fit in any
+    recording holding both, is never taken. Whether rule 4 pairs or Q3 asks is
+    decided over every solution channel, as before the reader was weighed:
+    with two of the wavelength Q3 asks even when only one can be read, and
+    offers that one (a run nobody answers takes none); the one of the
+    wavelength that cannot be read leaves Q3 asking among the others, or no
+    partner.
   * **The main channel** — the one in `results.csv` — is the measured channel
     with the lowest wavelength, unless `--tirf-name` names one. Only a channel
     some recording the reader takes holds can be the main one, a solution

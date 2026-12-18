@@ -3484,7 +3484,7 @@ export default {
         'zweimal aufgenommen, und niemand hat gewählt, welche Aufnahme zählt',
       missingPart: 'ohne {{channels}}, das die anderen Wells haben',
       filesDoNotFit:
-        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen',
+        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen oder zeigen andere Positionen oder eine andere Bildgröße',
       untimed:
         'mehrfach aufgenommen, und die Dateien lassen sich nicht nach Aufnahmezeit zuordnen (keine verwendbare Zeit in {{files}})',
       framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',

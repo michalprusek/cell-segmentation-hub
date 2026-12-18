@@ -273,7 +273,7 @@ describe('EssayNotices: wells a run could not measure', () => {
     ],
     [
       { n: 1, reason: 'filesDoNotFit', wells: 'F07' },
-      'Not measured, the files do not fit together into one recording: F07. The raw files stay until you delete the run.',
+      'Not measured, the files do not fit together into one recording, or show other positions or another frame size: F07. The raw files stay until you delete the run.',
     ],
     [
       {

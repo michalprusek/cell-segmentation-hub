@@ -3241,7 +3241,7 @@ export default {
     wellReason: {
       recordedTwice: '录制了两次，且无人选择以哪次录制为准',
       missingPart: '缺少其他孔位都有的 {{channels}}',
-      filesDoNotFit: '这些文件无法组成一次录制',
+      filesDoNotFit: '这些文件无法组成一次录制，或位置、图像尺寸不同',
       untimed:
         '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
       framesDiffer: '所测通道的帧数不同',
