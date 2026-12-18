@@ -2477,7 +2477,7 @@ export default {
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa mientras la carpeta las siga aceptando; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo sin canal IRM o sin el canal principal solo se ofrece para dejarlo fuera, porque no se podría medir nada de él. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa mientras la carpeta las siga aceptando; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM o sin el canal principal solo puede dejarse fuera, porque no se podría medir nada de él: la página solo ofrece eso, y la tarjeta de la ejecución nombra cada pocillo que una respuesta dejó fuera. Una ejecución sin preguntas, como una cuyas opciones de subida nombraron los canales, informa de ese pocillo como no medido, en lugar de segmentarlo a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
       mainChannelNote:
         'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
       mainChannelNoteText:
@@ -3441,11 +3441,14 @@ export default {
         'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
       wellsNotMeasured:
         'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      wellsSkipped:
+        'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
       answer: 'tu elección',
       memory: 'recordado de una carpeta anterior',
+      onlyMeasurable: 'el único canal medido que tienen los pocillos medidos',
     },
     wellReason: {
       recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',

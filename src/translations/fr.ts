@@ -2485,7 +2485,7 @@ export default {
         'Il mesure quelle part de l’image est occupée par de la structure se détachant nettement du bruit : un champ densément couvert peut donc passer même flou. Il penche du côté de la conservation des données, jamais de leur rejet. Ses seuils ont été ajustés sur une seule acquisition ; une autre exposition ou une autre caméra est donc signalée out_of_calibration dans la colonne reason — c’est une remarque sur le seuil, pas sur votre image.',
       channelNote: 'L’IRM est segmentée, la fluorescence est mesurée.',
       channelNoteText:
-        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Quand cela ne règle pas tout, la page pose ses questions juste après l’import, avant toute exécution : le rôle d’un canal (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM), le canal qui va dans results.csv, le canal de solution qui correspond à un canal mesuré, l’enregistrement qui compte pour un puits enregistré deux fois, et si un puits auquel il manque un canal est mesuré. Quand une exécution a son propre choix par défaut (la plus courte longueur d’onde pour results.csv, aucun canal de solution), il est présélectionné et signalé comme suggestion. Les réponses sont conservées avec la tâche et chaque relance les réutilise tant que le dossier les accepte ; « Répondre plus tard » laisse la tâche en attente. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Pour un puits sans canal IRM ou sans le canal principal, la page propose seulement de l’écarter, car rien n’y serait mesurable. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Quand cela ne règle pas tout, la page pose ses questions juste après l’import, avant toute exécution : le rôle d’un canal (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM), le canal qui va dans results.csv, le canal de solution qui correspond à un canal mesuré, l’enregistrement qui compte pour un puits enregistré deux fois, et si un puits auquel il manque un canal est mesuré. Quand une exécution a son propre choix par défaut (la plus courte longueur d’onde pour results.csv, aucun canal de solution), il est présélectionné et signalé comme suggestion. Les réponses sont conservées avec la tâche et chaque relance les réutilise tant que le dossier les accepte ; « Répondre plus tard » laisse la tâche en attente. Un puits sans canal IRM ou sans le canal principal ne peut qu’être écarté, car rien n’y serait mesurable : la page ne propose que cela, et la carte de l’exécution nomme chaque puits qu’une réponse a écarté. Une exécution sans questions, par exemple celle dont les options d’import nommaient les canaux, signale un tel puits comme non mesuré, plutôt que de le segmenter à partir d’autre chose. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
       mainChannelNote:
         'Avec plusieurs canaux de fluorescence, vous choisissez celui de results.csv.',
       mainChannelNoteText:
@@ -3455,11 +3455,14 @@ export default {
         'results.csv contient {{channel}} ({{rule}}). Chaque autre canal mesuré a son propre tableau.',
       wellsNotMeasured:
         'Non mesuré, {{reason}} : {{wells}}. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
+      wellsSkipped:
+        'Puits écartés selon votre réponse ({{count}}) : {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
       answer: 'votre choix',
       memory: 'repris d’un dossier précédent',
+      onlyMeasurable: 'le seul canal mesuré que possèdent les puits mesurés',
     },
     wellReason: {
       recordedTwice:

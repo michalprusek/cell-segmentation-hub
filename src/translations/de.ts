@@ -2494,7 +2494,7 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet, solange der Ordner sie noch annimmt; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal bietet die Seite nur zum Auslassen an, da sich davon nichts messen ließe. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet, solange der Ordner sie noch annimmt; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal kann nur ausgelassen werden, da sich davon nichts messen ließe: Die Seite bietet nur das an, und die Karte des Laufs nennt jedes Well, das eine Antwort ausgelassen hat. Ein Lauf ohne Rückfrage, etwa einer, dessen Upload-Optionen die Kanäle benannt haben, meldet ein solches Well als nicht gemessen, statt es aus etwas anderem zu segmentieren. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
       mainChannelNote:
         'Bei mehreren Fluoreszenzkanälen wählen Sie, welcher in results.csv kommt.',
       mainChannelNoteText:
@@ -3463,11 +3463,15 @@ export default {
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
       wellsNotMeasured:
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      wellsSkipped:
+        'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
       answer: 'Ihre Wahl',
       memory: 'aus einem früheren Ordner übernommen',
+      onlyMeasurable:
+        'der einzige gemessene Kanal, den die gemessenen Wells haben',
     },
     wellReason: {
       recordedTwice:

@@ -537,8 +537,12 @@ with `µ` survives any locale:
 
 `[readouts]` comes once, before the first well, main channel first. The
 notices before the first well are `mainChannel` (only with two or more
-measured channels), `noSolution` and `focusUncalibrated` per channel, and
-`unmeasured` per recorded channel the run does not read; after the last well
+measured channels; `rule` is `answer`, `memory`, `lowestWavelength` for a
+default, or `onlyMeasurable` when the other measured channels are only in
+wells the layout refuses, so no question was asked), `noSolution` and
+`focusUncalibrated` per channel, `unmeasured` per recorded channel the run
+does not read, and `wellsSkipped` (`n`, `wells`: the wells an answer left
+out, which have no row in any table, `wells.csv` included); after the last well
 come `saturated` (at least 0.1 % of the band pixels of a channel, over every
 frame, at the camera's ceiling), `noMicrotubules` (the wells where no
 position produced one) and `wellsNotMeasured`, one per reason a whole well

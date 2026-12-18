@@ -21,6 +21,7 @@ export const NOTICE_CODES = [
   'incompleteWell',
   'flatNotApplied',
   'wellsNotMeasured',
+  'wellsSkipped',
 ] as const;
 
 export type NoticeCode = (typeof NOTICE_CODES)[number];

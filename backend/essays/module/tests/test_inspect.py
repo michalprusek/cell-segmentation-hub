@@ -250,6 +250,63 @@ def test_measure_for_a_well_without_its_irm_is_refused_with_why():
     assert "well darina001Ai has no channel to find microtubules on" in r["error"]
 
 
+#: D04 and D05 hold IRM, TIRF 488 and its solution channel. E05 adds TIRF 640, but
+#: holds IRM in two files, so the layout refuses it: TIRF 640 is in no well a run measures.
+BROKEN_E05 = fakes.classic(["D04", "D05"]) + [
+    fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488", "TIRF 640", "488 InSol"]), fakes.fh("WellE05_b.nd2", ["IRM"])]
+
+
+def test_a_channel_only_a_refused_well_has_is_never_offered():
+    lay = layout.resolve(BROKEN_E05)
+    assert [(w.well_id, w.missing, w.problem is None) for w in lay.wells] == [
+        ("D04", (), True), ("D05", (), True), ("E05", (), False)]
+    r = layout.inspect_layout(lay)
+    # No Q2: TIRF 640 as the main channel would leave D04 and D05 "without the main
+    # channel" and the run empty. No Q3 for TIRF 640 either.
+    assert (r["questions"], r["ready"], r["error"], r["main"]) == ([], True, None, "TIRF_488")
+    plan = layout.apply_answers(lay, [])
+    assert (plan.main, plan.missing, plan.answers) == ("TIRF_488", {}, ())
+    assert {c.key: (c.role, c.solution, c.by) for c in plan.channels} == {
+        "IRM": ("trace", None, "rule"), "TIRF_488": ("measure", "488_InSol", "rule"),
+        "TIRF_640": ("measure", None, "rule"), "488_InSol": ("solution", None, "rule")}
+    built = nd2_io.build_wells(lay, plan, Path("/data"))
+    assert [(w.well_id, w.problem is None) for w in built] == [("D04", True), ("D05", True), ("E05", False)]
+    # A run without a person decides the same.
+    assert layout.headless_plan(lay, on_question="default").main == "TIRF_488"
+    # An answer stored before (a Run again) that made TIRF 640 the main channel is refused.
+    assert "does not ask: Q2" in layout.inspect_layout(lay, [_user("Q2", None, "TIRF_640")])["error"]
+
+
+def test_a_solution_channel_only_a_refused_well_has_is_no_partner_on_offer():
+    refused_e05 = [fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 640", "488 InSol", "561 InSol"]),
+                   fakes.fh("WellE05_b.nd2", ["IRM"])]
+    with_488 = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 640", "488 InSol"]) for w in ("D04", "D05")]
+    r = layout.inspect_layout(layout.resolve(with_488 + refused_e05))
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [
+        ("Q3", "TIRF_640", ["488_InSol", "none"])]
+    # No solution channel a measured well has: nothing to ask, the column stays empty.
+    bare = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 640"]) for w in ("D04", "D05")]
+    lay = layout.resolve(bare + refused_e05)
+    r = layout.inspect_layout(lay)
+    assert (r["questions"], r["ready"]) == ([], True)
+    assert {c.key: c.solution for c in layout.apply_answers(lay, []).channels}["TIRF_640"] is None
+
+
+def test_once_an_answer_made_a_channel_the_trace_no_later_round_offers_trace():
+    """New answered as the trace reopens IRM (two traces); IRM is not offered "trace"
+    again, since two answered traces are a folder no answer can fix."""
+    lay = layout.resolve([AD_NEW_FILE])
+    first = [_user("Q1", "New", "trace"), _user("Q1", "TIRF_488_AD", "skip")]
+    r = layout.inspect_layout(lay, first)
+    assert [(q["q"], q["target"], q["options"], q["params"]["reason"]) for q in r["questions"]] == [
+        ("Q1", "IRM", ["measure", "solution", "skip"], "two_trace")]
+    r = layout.inspect_layout(lay, [*first, _user("Q1", "IRM", "trace")])
+    assert r["error"] == "Q1 IRM: 'trace' is not one of measure, solution, skip"
+    # With no trace answered, every role is still offered.
+    assert {tuple(q["options"]) for q in layout.inspect_layout(lay)["questions"]} == {
+        ("trace", "measure", "solution", "skip")}
+
+
 def _every_answer(lay, given=()):
     """Every set of answers the rounds offer, each option of each question taken."""
     r = layout.inspect_layout(lay, list(given))
@@ -270,19 +327,28 @@ def _every_answer(lay, given=()):
     + [fakes.fh("WellE05_ChannelTIRF_640_Seq0001.nd2", ["TIRF 640"])],
     # E05 lacks the only solution channel, which an open Q3 offers TIRF 640.
     [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"]), fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 640"])],
-], ids=["alice-darina", "one-measured-channel", "e05-without-tirf-488", "e05-without-an-unclear-partner"])
+    BROKEN_E05,
+], ids=["alice-darina", "one-measured-channel", "e05-without-tirf-488", "e05-without-an-unclear-partner",
+        "tirf-640-only-in-a-refused-well"])
 def test_every_answer_offered_is_followed_and_no_well_is_refused(headers):
     """Whatever a person picks among the options offered, each well is measured
     or left out as answered, and the reader takes every well left to measure
-    (nd2_io._recording_problem refuses one without the trace or the main channel)."""
+    (nd2_io._recording_problem refuses one without the trace or the main channel).
+    Only a well the layout itself refuses is listed with a problem, and no well
+    goes missing: those built are every well but the ones left out and those."""
     lay = layout.resolve(headers)
+    problems = {w.well_id for w in lay.wells if w.problem}
     sets = list(_every_answer(lay))
     assert sets
     for answers in sets:
         plan = layout.apply_answers(lay, answers)
         assert plan.missing == {a.target: a.value for a in answers if a.q == "Q6"}, answers
-        refused = [(w.well_id, w.problem) for w in nd2_io.build_wells(lay, plan, Path("/data")) if w.problem]
-        assert refused == [], (answers, refused)
+        skipped = {a.target for a in answers if a.q == "Q6" and a.value == "skip"}
+        built = nd2_io.build_wells(lay, plan, Path("/data"))
+        refused = {w.well_id for w in built if w.problem}
+        assert refused == problems, (answers, [(w.well_id, w.problem) for w in built if w.problem])
+        assert {w.well_id for w in built if not w.problem} == (
+            {w.well_id for w in lay.wells} - skipped - problems), answers
 
 
 @pytest.mark.parametrize("answers,needle", [
@@ -398,6 +464,60 @@ def test_an_answered_main_channel_is_the_one_in_results_csv(tmp_path, monkeypatc
     assert '{"code":"mainChannel","level":"info","params":{"channel":"TIRF 640","rule":"answer"}}' in out
     readouts = json.loads(next(x for x in out.splitlines() if x.startswith("[readouts] "))[len("[readouts] "):])
     assert readouts["readouts"][0] == {"key": "TIRF_640", "channel": "TIRF 640", "main": True}
+
+
+def _notice_lines(out: str) -> "list[dict]":
+    return [json.loads(x[len("[notice] "):]) for x in out.splitlines() if x.startswith("[notice] ")]
+
+
+def test_a_well_left_out_by_an_answer_is_named_on_the_card(tmp_path, monkeypatch, capsys):
+    """Left out by a Q6 "skip", a well has no row in wells.csv nor in failures.csv:
+    the notice is what tells the person the run did as they answered."""
+    fakes.patch_model(monkeypatch)
+    _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, ALICE_DARINA)
+    answers = [{"q": "Q2", "target": None, "value": "TIRF_488"},
+               {"q": "Q6", "target": "darina001Ai", "value": "skip"},
+               {"q": "Q6", "target": "alice066", "value": "measure"}]
+    assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps(answers)) == 0
+    notices = _notice_lines(capsys.readouterr().out)
+    assert [n for n in notices if n["code"] == "wellsSkipped"] == [
+        {"code": "wellsSkipped", "level": "info", "params": {"n": 1, "wells": "darina001Ai"}}]
+    assert "darina001Ai" not in (tmp_path / "out" / "wells.csv").read_text()
+    settings = json.loads((tmp_path / "out" / "run_settings.json").read_text())
+    assert [n for n in settings["notices"] if n["code"] == "wellsSkipped"] == [
+        {"code": "wellsSkipped", "level": "info", "params": {"n": 1, "wells": "darina001Ai"}}]
+
+
+def test_the_notice_names_every_well_left_out_and_none_otherwise(tmp_path, monkeypatch, capsys):
+    fakes.patch_model(monkeypatch)
+    _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, ALICE_DARINA)
+    answers = [{"q": "Q2", "target": None, "value": "TIRF_488"},
+               {"q": "Q6", "target": "darina001Ai", "value": "skip"},
+               {"q": "Q6", "target": "alice066", "value": "skip"}]
+    assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps(answers)) == 0
+    assert [n["params"] for n in _notice_lines(capsys.readouterr().out) if n["code"] == "wellsSkipped"] == [
+        {"n": 2, "wells": "alice066, darina001Ai"}]
+    fakes.patch_layout(monkeypatch, mt_pipeline, TWO_TIRF)
+    assert _run_main(tmp_path, monkeypatch, "--answers",
+                     json.dumps([{"q": "Q2", "target": None, "value": "TIRF_640"}])) == 0
+    assert not [n for n in _notice_lines(capsys.readouterr().out) if n["code"] == "wellsSkipped"]
+
+
+def test_the_only_measured_channel_measured_wells_have_is_main_and_says_why(tmp_path, monkeypatch, capsys):
+    fakes.patch_model(monkeypatch)
+    seen = _plan_seen(monkeypatch)
+    fakes.patch_layout(monkeypatch, mt_pipeline, BROKEN_E05)
+    assert _run_main(tmp_path, monkeypatch) == 0
+    assert seen.pop().main == "TIRF_488"
+    notices = _notice_lines(capsys.readouterr().out)
+    assert [n for n in notices if n["code"] == "mainChannel"] == [
+        {"code": "mainChannel", "level": "info", "params": {"channel": "TIRF 488", "rule": "onlyMeasurable"}}]
+    # TIRF 640 is still a measured channel, of no well a run measures: its table is
+    # empty and its solution column with it, and E05 is named as not measured.
+    assert {n["code"] for n in notices} >= {"noSolution", "wellsNotMeasured"}
+    assert [n["params"]["wells"] for n in notices if n["code"] == "wellsNotMeasured"] == ["E05"]
 
 
 @pytest.mark.parametrize("answers,needle", [

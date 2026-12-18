@@ -547,7 +547,8 @@ as a `[warn]` and never stops the job, and none of these lines counts as
 progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
 replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
 `TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
-`noSolution`, `focusUncalibrated` and `unmeasured` before the first well,
+`noSolution`, `focusUncalibrated`, `unmeasured` and `wellsSkipped` before the
+first well,
 `wellsNotMeasured`, `saturated` and `noMicrotubules` after the last,
 `layoutRefused` on exit 3.
 

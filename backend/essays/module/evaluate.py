@@ -609,8 +609,11 @@ def main() -> int:
 
     if len(readouts) > 1:
         q2 = next((a for a in plan.answers if a.q == "Q2"), None)
+        # No Q2 beside two measured channels: only one of them is in a well the run
+        # measures (layout._measurable), so it is the main channel unasked.
         say(Notice("mainChannel", "info", {"channel": readouts[0].name,
-                                           "rule": _MAIN_RULE.get(q2.by if q2 else "", "lowestWavelength")}))
+                                           "rule": _MAIN_RULE.get(q2.by, "lowestWavelength") if q2
+                                           else "onlyMeasurable"}))
     for c in readouts:
         if c.solution is None:
             say(Notice("noSolution", "warn", {"channel": c.name}))
@@ -618,6 +621,11 @@ def main() -> int:
     # warning, because nobody chose to lose it.
     for item in unused_channels(plan):
         say(Notice("unmeasured", "info" if item["by"] == "user" else "warn", item))
+    # A well an answer left out (Q6 "skip") has no row anywhere, not even in
+    # wells.csv, which lists the wells the run was given: the card names it.
+    skipped = sorted(w for w, value in plan.missing.items() if value == "skip")
+    if skipped:
+        say(Notice("wellsSkipped", "info", {"n": len(skipped), "wells": ", ".join(skipped)}))
     # The fluorescence threshold was fitted on one line: other channels are
     # scored and never flagged, and the card says so.
     for c in readouts:

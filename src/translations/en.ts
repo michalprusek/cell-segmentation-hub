@@ -2470,7 +2470,7 @@ export default {
         'It measures how much of a frame is occupied by structure standing clear of the noise, so a densely covered field can still pass while defocused; it errs towards keeping data, not towards throwing it away. Its thresholds were fitted on one acquisition, so a different exposure or camera is reported as out_of_calibration in the reason column — that is a note about the threshold, not about your frame.',
       channelNote: 'IRM is segmented, fluorescence is measured.',
       channelNoteText:
-        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them as long as the folder still takes them; Answer later keeps the job waiting. A well with no IRM channel is reported as a failure rather than segmented from something else. The page offers only to leave out a well without its IRM channel or without the main channel, since nothing of it could be measured. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
+        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them as long as the folder still takes them; Answer later keeps the job waiting. A well without its IRM channel or without the main channel can only be left out, since nothing of it could be measured: the page offers only that, and the card of the run names every well an answer left out. A run nobody asked, such as one whose upload options named the channels, reports such a well as not measured rather than segmenting it from something else. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
       mainChannelNote:
         'With several fluorescence channels, you choose the one in results.csv.',
       mainChannelNoteText:
@@ -3452,11 +3452,13 @@ export default {
         'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
       wellsNotMeasured:
         'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
+      wellsSkipped: 'Wells left out as you answered ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',
       answer: 'your choice',
       memory: 'remembered from an earlier folder',
+      onlyMeasurable: 'the only measured channel the measured wells have',
     },
     wellReason: {
       recordedTwice: 'recorded twice and nobody chose which recording counts',
