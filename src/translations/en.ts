@@ -2430,7 +2430,7 @@ export default {
         sperm:
           'Sperm Metrics — head, midpiece, tail and total length, one row per cell. Each image is converted by its own pixel size (shown in the Pixel Size column): the one in an Olympus cellSens JPEG or TIFF is read at upload, and the value entered at export covers images without one',
         microtubules:
-          'Microtubule Metrics + Channel Totals — length and per-channel intensity, one row per frame, filament and channel',
+          'Microtubule Metrics + Channel Totals — length, per-channel intensity and, in videos, the growth rate since the previous observation of the same microtubule (px/frame and µm/min), one row per frame, filament and channel',
         microcapsule:
           'Microcapsule Metrics + Summary — one row per complete capsule; border-cut capsules are excluded',
         neurite:

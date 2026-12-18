@@ -235,7 +235,8 @@ with the field names as headers:
 `lengthPx`, `lengthUm`, `areaPx`, `areaUm2`, `pixelCount`, `sumIntensity`,
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
-`flatFieldProfile`.
+`lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
+`growthRateUmPerMin`, `flatFieldProfile`.
 
 `label` is the per-frame badge (`MT1`, `MT2`, …); `mtType` is the class name from
 your project palette; `trackId` is the cross-frame identity. Intensity columns
@@ -247,9 +248,26 @@ microscope did not refresh every frame).
 divided by, when the video was uploaded with a fluorescent-solution reference
 (see [Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination));
 it is blank on every uncorrected row. Only `signalMinusBackground` is
-corrected: the raw statistics and the backgrounds never are. The two
-provenance columns are the last ones, so a script that reads the sheet by
-column number keeps working.
+corrected: the raw statistics and the backgrounds never are. It is the last
+column, after the growth columns, so a script that reads the sheet by column
+number keeps working.
+
+**Growth between frames (videos).** The four columns before
+`flatFieldProfile` compare a microtubule
+with the previous observation of the same `trackId` in the same video:
+`lengthChangePx` (positive = growth, negative = shrinkage),
+`framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame` and
+`growthRateUmPerMin` (needs the export's µm/px scale and the video's frame
+interval; blank otherwise). They are **blank, not 0**, on a track's first
+observation, without a `trackId`, and where the geometry was copied rather than
+detected (a still-image or sparse segmentation channel, a microtubule
+propagated in the editor). Per-frame values are noisy because the detector
+re-traces the filament every frame; average over several frames. For an MP4
+the frame interval is the playback rate, so a time-lapse saved at 30 fps
+inflates µm/min by its speed-up; use `growthRatePxPerFrame` with your own
+acquisition interval there. Full definitions are in the archive's
+`metrics_guide.md` (written when the export
+includes documentation).
 
 Every channel of the container is measured, not only the segmentation source —
 a two-channel container gives `frames × microtubules × 2` rows.
