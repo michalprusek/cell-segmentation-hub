@@ -456,7 +456,7 @@ class Layout:
     file_kinds: "tuple[FileKind, ...]"          # sorted by id
     wells: "tuple[WellLayout, ...]"             # sorted by well id
     partners: "Mapping[str, str | None]"        # measure key -> solution key, by rule 4
-    main: "str | None"                          # the only measure channel, else None
+    main: "str | None"                          # the main channel no question decides, else None
     questions: "tuple[Question, ...]"           # sorted by (q, target)
     signature: str
 
@@ -677,14 +677,27 @@ def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
     by_well: "dict[str, list[FileHeader]]" = {}
     for h in files:
         by_well.setdefault(h.well_id or PurePosixPath(h.path).stem, []).append(h)
-    found = {}
+    wells = []
     for well_id in sorted(by_well):
         recordings, problem, untimed = _recordings(well_id, by_well[well_id], keys)
-        present = {keys[_identity(c)] for h in by_well[well_id] if h.error is None for c in h.channels}
-        found[well_id] = (recordings, problem, untimed, present)
-    everywhere = set().union(*(present for _r, problem, _u, present in found.values() if problem is None))
-    return tuple(WellLayout(well_id, recordings, tuple(sorted(everywhere - present)), problem, untimed)
-                 for well_id, (recordings, problem, untimed, present) in found.items())
+        wells.append(WellLayout(well_id, recordings, (), problem, untimed))
+    everywhere = _measurable(files, keys, wells)
+    return tuple(dataclasses.replace(w, missing=tuple(sorted(everywhere - {
+        keys[_identity(c)] for h in by_well[w.well_id] if h.error is None for c in h.channels})))
+        for w in wells)
+
+
+def _measurable(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
+                wells: "Sequence[WellLayout]") -> "frozenset[str]":
+    """Every channel some well without a problem has: the channels a run can measure.
+
+    A well's ``missing`` is counted against these, and only these are offered as
+    the main channel (Q2) or as a solution partner (Q3): a channel that only wells
+    the layout refuses have is in no well a run measures, so as the main channel it
+    would leave every other well "without the main channel" and the run empty.
+    """
+    ok = {p for w in wells if w.problem is None for r in w.recordings for p in r.files}
+    return frozenset(keys[_identity(c)] for h in files if h.error is None and h.path in ok for c in h.channels)
 
 
 @dataclass
@@ -745,13 +758,28 @@ def _different_lines(a: "frozenset[float]", b: "frozenset[float]") -> bool:
     return any(abs(x - y) > EXCITATION_TOLERANCE_NM for x in a for y in b)
 
 
+def _not_an_option(q: Question, value: str) -> str:
+    """Why ``value`` is no answer to ``q``: none of its options, and, for a well
+    that can only be left unmeasured, why it cannot be measured."""
+    text = f"{q.q} {q.target or ''}".strip() + f": {value!r} is not one of {', '.join(q.options)}"
+    if q.q == "Q6" and q.params.get("traceMissing"):
+        return (f"{text}; well {q.target} has no channel to find microtubules on, "
+                "so it can only be left unmeasured")
+    if q.q == "Q6" and q.params.get("mainMissing"):
+        return (f"{text}; well {q.target} lacks the main channel, the one results.csv holds, "
+                "so it can only be left unmeasured")
+    return text
+
+
 def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             answers: "Mapping[tuple[str, str | None], Answer]",
-            excitations: "Mapping[str, frozenset[float]]") -> _Decision:
+            excitations: "Mapping[str, frozenset[float]]",
+            measurable: "frozenset[str]") -> _Decision:
     """Rules 3-4, the main channel and every question, after the answers given.
 
     ``base`` holds rules 1-2 only, ``excitations`` every stored excitation of
-    each channel (``_stored_excitations``). A Q1 answer sets a role; any other
+    each channel (``_stored_excitations``), ``measurable`` the channels some well
+    without a problem has (``_measurable``). A Q1 answer sets a role; any other
     answer counts only where its question is asked, and must then be one of its options.
     """
     by_key = {c.key: c for c in base}
@@ -781,44 +809,66 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             if ("Q1", k) not in answers and r is not None:
                 roles[k], reasons[k] = None, "no_trace"
 
+    # Once an answer made a channel the trace, a later round does not offer "trace"
+    # again: a second answered trace is a folder no answer can fix (_build_plan).
+    traced = any(roles[k] == "trace" and ("Q1", k) in answers for k in roles)
+    options = tuple(o for o in Q1_OPTIONS if o != "trace") if traced else Q1_OPTIONS
     q1 = [Question("Q1", k, {"name": by_key[k].name, "config": by_key[k].config, "light": by_key[k].light,
                              "excitationNm": by_key[k].excitation_nm, "reason": reasons[k]},
-                   ("skip",) if reasons[k] == TWICE_IN_FILE else Q1_OPTIONS, True)
+                   ("skip",) if reasons[k] == TWICE_IN_FILE else options, True)
           for k in sorted(roles) if roles[k] is None]
     measure = [by_key[k] for k in sorted(roles) if roles[k] == "measure"]
     solutions = [by_key[k] for k in sorted(roles) if roles[k] == "solution"]
+    # A channel only wells the layout refuses have is never offered as the main
+    # channel or as a partner, nor asked a partner for: no well a run measures has
+    # it. With no well left to measure at all, every channel stays on offer.
+    if not any(w.problem is None for w in wells):
+        measurable = frozenset(by_key)
     rest: "list[Question]" = []
 
     partners: "dict[str, str | None]" = {}
     asked_partners: "set[str]" = set()
     for m in measure:
         partners[m.key], ask = _rule_partner(m, measure, solutions, excitations)
-        if not ask:
-            # The rule decided: an answer may neither empty its partner nor swap in another wavelength.
+        candidates = [s.key for s in solutions if s.key in measurable]
+        if not ask or m.key not in measurable or not candidates:
+            # The rule decided: an answer may neither empty its partner nor swap in another
+            # wavelength. Or nothing a run measures is left to ask about: no partner.
             continue
         a = answers.get(("Q3", m.key))
         if a is not None:
-            if a.value != "none" and a.value not in {s.key for s in solutions}:
-                invalid.append(f"Q3 {m.key}: {a.value!r} is not a solution channel")
+            if a.value != "none" and a.value not in candidates:
+                invalid.append(f"Q3 {m.key}: {a.value!r} is not a solution channel the measured wells have")
             partners[m.key] = None if a.value == "none" else a.value
             applied.append(a)
             continue
-        candidates = [s.key for s in solutions]
         asked_partners.update(candidates)
         rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
 
     main = None
+    q2_open = False
     a = answers.get(("Q2", None))
-    if len(measure) >= 2 and a is not None:
-        if a.value not in {m.key for m in measure}:
-            invalid.append(f"Q2: {a.value!r} is not a measured channel")
+    # The main channel is chosen among the measured channels a measured well has;
+    # one alone is the main channel without a question.
+    offered = [m.key for m in measure if m.key in measurable] or [m.key for m in measure]
+    if len(offered) >= 2 and a is not None:
+        if a.value not in offered:
+            invalid.append(f"Q2: {a.value!r} is not a measured channel the measured wells have")
         main = a.value
         applied.append(a)
-    elif len(measure) >= 2:
-        rest.append(Question("Q2", None, {"candidates": [m.key for m in measure], "previous": None,
-                                          "previousOn": None}, tuple(m.key for m in measure), True))
-    elif measure:
-        main = measure[0].key
+    elif len(offered) >= 2:
+        q2_open = True
+        rest.append(Question("Q2", None, {"candidates": offered, "previous": None,
+                                          "previousOn": None}, tuple(offered), True))
+    elif offered:
+        main = offered[0]
+        if a is not None and len(measure) >= 2:
+            # Only a name flag answers a Q2 nobody asked (unasked_answers refuses any
+            # other): naming a channel no measured well has stops the run, as it does
+            # beside two channels on offer, rather than being overruled in silence.
+            if a.value != main:
+                invalid.append(f"Q2: {a.value!r} is not a measured channel the measured wells have")
+            applied.append(a)
 
     # A well needs only the channels the run reads; an open role may still be read.
     used = ({k for k, r in roles.items() if r in ("trace", "measure", None)}
@@ -843,15 +893,29 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     applied.append(a)
         need = [k for k in w.missing if k in used]
         if need:
+            # The reader refuses a well without the trace or the main channel
+            # (nd2_io._recording_problem), so such a well can only be left
+            # unmeasured. Without its trace that holds whatever else is answered.
+            # A well short of a measured channel waits until Q2 says whether that
+            # one is the main channel, and one short of a solution channel an
+            # open Q3 offers until Q3 says whether it is read at all (answered
+            # "none", the well lacks nothing and a "skip" given beside it went
+            # unheard): its Q6 is asked, and an answer to it taken, in the round
+            # after.
             trace_missing = any(roles[k] == "trace" for k in need)
-            options = ("skip",) if trace_missing else ("measure", "skip")
+            if not trace_missing and ((q2_open and any(roles[k] == "measure" for k in need))
+                                      or any(k in asked_partners for k in need)):
+                continue
+            main_missing = main is not None and main in need
+            options = ("skip",) if trace_missing or main_missing else ("measure", "skip")
+            question = Question("Q6", w.well_id, {"missing": need, "traceMissing": trace_missing,
+                                                  "mainMissing": main_missing}, options, True)
             a = answers.get(("Q6", w.well_id))
             if a is None:
-                rest.append(Question("Q6", w.well_id, {"missing": need, "traceMissing": trace_missing},
-                                     options, True))
+                rest.append(question)
             else:
                 if a.value not in options:
-                    invalid.append(f"Q6 {w.well_id}: {a.value!r} is not one of {', '.join(options)}")
+                    invalid.append(_not_an_option(question, a.value))
                 missing[w.well_id] = a.value
                 applied.append(a)
 
@@ -870,7 +934,7 @@ def resolve(headers: "Sequence[FileHeader]") -> Layout:
     # Handed the headers as given: it orders the occurrences itself.
     base, keys = _rule_channels(headers)
     wells = _wells(files, keys)
-    d = _decide(base, wells, {}, _stored_excitations(files, keys))
+    d = _decide(base, wells, {}, _stored_excitations(files, keys), _measurable(files, keys, wells))
     channels = tuple(dataclasses.replace(c, role=d.roles[c.key], reason=d.reasons[c.key]) for c in base)
     lay = Layout(files, channels, _file_kinds(files, keys), wells, d.partners, d.main,
                  tuple(d.q1 + d.rest), "")
@@ -935,7 +999,8 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")
-    d = _decide(base, layout.wells, given, _stored_excitations(layout.files, keys))
+    d = _decide(base, layout.wells, given, _stored_excitations(layout.files, keys),
+                _measurable(layout.files, keys, layout.wells))
     if d.q1:
         raise OpenQuestions(d.q1)
     traces = sorted(k for k, r in d.roles.items() if r == "trace")
@@ -992,11 +1057,151 @@ def headless_plan(layout: Layout, *, on_question: Literal["default", "stop"],
         except OpenQuestions as exc:
             if any(q.q not in ("Q2", "Q3") for q in exc.questions):
                 raise
-            for q in exc.questions:
-                if q.q == "Q2":
-                    measure = [by_key[k] for k in q.params["candidates"]]
-                    main = sorted(measure, key=lambda c: (c.wavelength is None, c.wavelength or 0, c.key))[0]
-                    given.append(Answer("Q2", None, main.key, "default"))
-                else:
-                    given.append(Answer("Q3", q.target, "none", "default"))
+            given += [_default_answer(q, by_key) for q in exc.questions]
     return _build_plan(layout, given, {}, allow_open)
+
+
+def _default_answer(q: Question, by_key: "Mapping[str, LayoutChannel]") -> "Answer | None":
+    """The answer ``headless_plan`` gives ``q`` by itself, or None for a question
+    only a person may answer.
+
+    The main channel (Q2) is the measured channel with the lowest wavelength, and
+    a measured channel whose solution partner is unclear (Q3) gets none. A role
+    (Q1) is never defaulted, nor is a well recorded twice or missing a part (Q5,
+    Q6). The one copy of these defaults: the screen offers the same ones as a
+    suggestion (``inspect_layout``).
+    """
+    if q.q == "Q2":
+        measure = [by_key[k] for k in q.params["candidates"]]
+        main = sorted(measure, key=lambda c: (c.wavelength is None, c.wavelength or 0, c.key))[0]
+        return Answer("Q2", None, main.key, "default")
+    if q.q == "Q3":
+        return Answer("Q3", q.target, "none", "default")
+    return None
+
+
+# --------------------------------------------------------------------------
+# Asking a person: the questions of a folder, round by round
+# --------------------------------------------------------------------------
+
+#: The version of ``inspect_layout``'s result.
+INSPECT_VERSION = 1
+#: Why a question's suggestion is what it is, as the card words it.
+_SUGGESTED_BY = {"Q2": "lowestWavelength", "Q3": "noSolution"}
+
+
+def _where(a: Answer) -> str:
+    return f"{a.q} {a.target or ''}".strip()
+
+
+def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]" = (),
+            ) -> "tuple[tuple[Question, ...], list[Answer], list[Answer], str | None]":
+    """``answers`` given in the rounds that asked them.
+
+    The planner asks in rounds: Q1 alone first, because until every role is
+    known the other questions may still change, and a role answer can open
+    another Q1 (a second trace beside one named IRM). Each round's answers are
+    taken in, then the next round is asked, until no answer is left that the
+    current round asks. ``base`` answers (the name flags) count from the start,
+    asked or not.
+
+    Returns (the questions still open, the answers taken in, the answers no
+    round asked, an error). The error is the planner's: a folder no answer can
+    fix (``LayoutError``), or an answer it cannot follow (``PlanError``: two
+    answers to one question, a value that is not one of the question's
+    options); the answers not taken in then say nothing. Answers no round asks
+    matter on their own: ``_decide`` would apply a role answer to a channel the
+    rules had settled, and ignore any other answer to a question nobody asked,
+    so an answer to the wrong question would quietly change or decide nothing.
+    """
+    pending = list(answers)
+    taken: "list[Answer]" = []
+    questions: "tuple[Question, ...]" = ()
+    while True:
+        try:
+            apply_answers(layout, [*base, *taken])
+            questions = ()
+        except OpenQuestions as exc:
+            questions = exc.questions
+        except (LayoutError, PlanError) as exc:
+            return (), taken, pending, str(exc)
+        asked = {(q.q, q.target): q for q in questions}
+        q5 = [q for q in questions if q.q == "Q5"]
+        now, later = [], []
+        for a in pending:
+            q = asked.get((a.q, a.target))
+            if q is None and not (a.q == "Q5" and a.target == "*" and q5):
+                later.append(a)
+            elif q is not None and a.value not in q.options:
+                return questions, taken, pending, _not_an_option(q, a.value)
+            else:
+                now.append(a)
+        if not now:
+            break
+        taken += now
+        pending = later
+    return questions, taken, pending, None
+
+
+def unasked_answers(layout: Layout, answers: "Sequence[Answer]",
+                    base: "Sequence[Answer]" = ()) -> "list[Answer]":
+    """The answers among ``answers`` that no round of this folder asks (``_replay``).
+
+    None when the planner itself refuses the answers or the folder: the plan
+    built from them raises that error, which says more.
+    """
+    _questions, _taken, pending, error = _replay(layout, answers, base)
+    return [] if error else pending
+
+
+def inspect_layout(layout: Layout, answers: "Sequence[Answer]" = (),
+                   base: "Sequence[Answer]" = ()) -> dict:
+    """What a person must still answer before this folder can be measured.
+
+    The planner in "ask" mode: nothing is defaulted and nothing is left open, so
+    every question ``apply_answers`` raises is returned. Only the current round
+    (``_replay``): ``answers`` are those given to the earlier rounds, ``base``
+    the name flags. Each question carries the answer ``headless_plan`` would
+    give it by itself as ``suggestion`` (None where it gives none: Q1, Q5, Q6)
+    and ``suggestedBy`` says why. The rules decide nothing differently here: the
+    roles, partners and questions are those of the run.
+
+    JSON-shaped, camelCase. ``ready``: nothing is left to ask, and a run given
+    ``answers`` measures what ``channels`` says. ``error``: a folder no answer
+    can fix, or answers that cannot be followed; then ``questions`` is empty.
+    ``channels`` describe every channel after the answers taken in: its role
+    (None while its Q1 is open), why (``reason``, a Q1 reason or "ok"), who
+    decided (``by``) and, for a measured channel, its solution partner.
+    """
+    questions, taken, pending, error = _replay(layout, answers, base)
+    if error is None and pending:
+        error = "answers to questions this folder does not ask: " + ", ".join(_where(a) for a in pending)
+    base_channels, keys = _rule_channels(layout.files)
+    try:
+        given = _index_answers([*base, *taken])
+    except PlanError:
+        given = {}
+    d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys),
+                _measurable(layout.files, keys, layout.wells))
+    by_key = {c.key: c for c in layout.channels}
+    asked = []
+    for q in (() if error else questions):
+        default = _default_answer(q, by_key)
+        asked.append({**q.to_json(), "suggestion": default.value if default else None,
+                      "suggestedBy": _SUGGESTED_BY.get(q.q) if default else None})
+    return {
+        "version": INSPECT_VERSION,
+        "signature": layout.signature,
+        "files": len(layout.files),
+        "unreadable": sum(1 for h in layout.files if h.error is not None),
+        "channels": [{"key": c.key, "name": c.name, "config": c.config, "wavelength": c.wavelength,
+                      "excitationNm": c.excitation_nm, "light": c.light, "fileKinds": list(c.file_kinds),
+                      "role": d.roles[c.key], "reason": d.reasons[c.key], "by": d.by[c.key],
+                      "solution": d.partners.get(c.key) if d.roles[c.key] == "measure" else None}
+                     for c in base_channels],
+        "main": d.main,
+        "questions": asked,
+        "answers": [a.to_json() for a in taken],
+        "ready": not asked and error is None,
+        "error": error,
+    }

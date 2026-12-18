@@ -659,9 +659,21 @@ def test_missing_part_is_q6():
     lay = layout.resolve(hs)
     assert [(q.q, q.target) for q in lay.questions] == [("Q6", "E05"), ("Q6", "E06")]
     q = {q.target: q for q in lay.questions}
-    assert (q["E05"].params, q["E05"].options) == ({"missing": ["488_InSol"], "traceMissing": False}, ("measure", "skip"))
-    assert (q["E06"].params, q["E06"].options) == ({"missing": ["IRM"], "traceMissing": True}, ("skip",))
+    assert (q["E05"].params, q["E05"].options) == (
+        {"missing": ["488_InSol"], "traceMissing": False, "mainMissing": False}, ("measure", "skip"))
+    assert (q["E06"].params, q["E06"].options) == (
+        {"missing": ["IRM"], "traceMissing": True, "mainMissing": False}, ("skip",))
     assert {w.well_id: w.missing for w in lay.wells} == {"D04": (), "E05": ("488_InSol",), "E06": ("IRM",)}
+
+
+def test_a_well_without_the_only_measured_channel_can_only_be_left_out():
+    # TIRF 488 is the main channel by rule (the only measured one), and the reader
+    # refuses a well without it: "measure what it has" would measure nothing.
+    lay = layout.resolve([fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"]),
+                          fakes.fh("WellE05_a.nd2", ["IRM", "488 InSol"])])
+    (q,) = lay.questions
+    assert (q.q, q.target, q.options) == ("Q6", "E05", ("skip",))
+    assert q.params == {"missing": ["TIRF_488"], "traceMissing": False, "mainMissing": True}
 
 
 def test_a_broken_well_makes_no_good_well_incomplete():

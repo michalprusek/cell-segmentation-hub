@@ -75,6 +75,25 @@ router.post(
   essaysController.rerunJob
 );
 
+// The channel questions a job waits on (or a stopped run stopped for).
+router.get(
+  '/essays/jobs/:jobId/channels',
+  authenticate,
+  [param('jobId').isUUID()],
+  validateRequest,
+  essaysController.getChannels
+);
+
+// Answer them; once nothing is left to ask, the run starts. The body is
+// checked against the questions in the service (answerChannels).
+router.post(
+  '/essays/jobs/:jobId/channels',
+  authenticate,
+  [param('jobId').isUUID()],
+  validateRequest,
+  essaysController.answerChannels
+);
+
 // Delete a job and its artifacts.
 router.delete(
   '/essays/jobs/:jobId',

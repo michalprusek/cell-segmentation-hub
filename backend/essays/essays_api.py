@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple, Sequence
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MODULE_DIR = Path(os.environ.get("ESSAYS_MODULE_DIR", "/app/essays_module"))
 # Every path this worker is allowed to read or write lives under one root: the
@@ -179,11 +179,84 @@ _jobs_lock = threading.Lock()
 _work: "queue.Queue[dict]" = queue.Queue()
 
 
+class AnswerIn(BaseModel):
+    """One answer a person gave to one of the folder's questions (mt_pipeline/answers.py).
+
+    Only the questions the page can ask: Q4 (calibration) does not exist yet.
+    ``target`` is the channel key (Q1, Q3), the well id (Q5, Q6), or None (Q2).
+    Whether it answers a question the folder asks is the module's to decide.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: Literal["Q1", "Q2", "Q3", "Q5", "Q6"]
+    target: str | None = Field(default=None, max_length=200)
+    value: str = Field(max_length=200)
+
+
+# A folder can ask one question per well (Q5, Q6), and an upload holds at most
+# 1152 files (ESSAYS_MAX_FILES): this bounds a request, it is not a real limit.
+MAX_ANSWERS = 5000
+
+
 class ProcessRequest(BaseModel):
     jobId: str
     inputDir: str
     outDir: str
     options: dict | None = None
+    # The answers to the folder's questions, given on the page. Optional: a
+    # backend from before the questions sends none, and the run then decides
+    # as it always did (headless defaults, exit 3 for a channel without a role).
+    answers: list[AnswerIn] | None = Field(default=None, max_length=MAX_ANSWERS)
+
+
+class InspectRequest(BaseModel):
+    inputDir: str
+    options: dict | None = None
+    answers: list[AnswerIn] | None = Field(default=None, max_length=MAX_ANSWERS)
+
+
+class InspectChannel(BaseModel):
+    """One channel of the folder, after the answers given so far."""
+
+    key: str
+    name: str
+    config: str
+    wavelength: int | None
+    excitationNm: float | None
+    light: str | None
+    fileKinds: list[str]
+    role: Literal["trace", "measure", "solution", "skip"] | None
+    reason: str
+    by: str
+    solution: str | None
+
+
+class InspectQuestion(BaseModel):
+    """One open question; ``suggestion`` is what a run would answer by itself."""
+
+    q: Literal["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]
+    target: str | None
+    params: dict
+    options: list[str]
+    blocking: bool
+    suggestion: str | None
+    suggestedBy: str | None
+
+
+class InspectResult(BaseModel):
+    """What ``evaluate.py --inspect`` prints (mt_pipeline.layout.inspect_layout)."""
+
+    version: Literal[1]
+    signature: str
+    files: int
+    unreadable: int
+    channels: list[InspectChannel]
+    main: str | None
+    questions: list[InspectQuestion]
+    answers: list[dict]
+    ready: bool
+    error: str | None
 
 
 def _confined(raw: str, label: str) -> str:
@@ -349,17 +422,31 @@ def _await_gpu(job_id: str, out_dir: str) -> tuple[Device, "CpuReason | None"]:
         free = probe.free_mib
 
 
+def _answer_flags(answers: "Sequence[AnswerIn] | None") -> list[str]:
+    """``--answers`` with the answers as JSON, or nothing when none were given."""
+    if not answers:
+        return []
+    return ["--answers", json.dumps([a.model_dump() for a in answers], ensure_ascii=True,
+                                    separators=(",", ":"))]
+
+
+def _name_flags(opts: dict) -> list[str]:
+    cmd: list[str] = []
+    for key, flag in _VALUE_FLAGS.items():
+        if opts.get(key) is not None:
+            cmd += [flag, str(opts[key])]
+    return cmd
+
+
 def _build_cmd(req: ProcessRequest, device: Device) -> list[str]:
     cmd = ["python", "evaluate.py", "--data", req.inputDir, "--out", req.outDir,
            "--weights", WEIGHTS, "--device", device]
     opts = req.options or {}
-    for key, flag in _VALUE_FLAGS.items():
-        if opts.get(key) is not None:
-            cmd += [flag, str(opts[key])]
+    cmd += _name_flags(opts)
     for key, flag in _BOOL_FLAGS.items():
         if opts.get(key):
             cmd.append(flag)
-    return cmd
+    return cmd + _answer_flags(req.answers)
 
 
 def _exit_error(code: int, tail: "collections.deque[str]") -> str:
@@ -745,7 +832,101 @@ def process(req: ProcessRequest) -> dict:
     _set_status(req.jobId, req.outDir, state="queued", progress=0, error=None,
                 failures=0, notices=[], questions=[], readouts=[], planMismatch=[], keepInput=False)
     _work.put(req)
-    return {"jobId": req.jobId, "state": "queued", "queuePosition": _work.qsize()}
+    # How many answers the run was handed: the backend checks it, because a
+    # worker from before the questions ignores the field and would measure with
+    # the defaults the person was asked about.
+    return {"jobId": req.jobId, "state": "queued", "queuePosition": _work.qsize(),
+            "answers": len(req.answers or [])}
+
+
+# --------------------------------------------------------------------------
+# /inspect: the folder's questions, before any run
+# --------------------------------------------------------------------------
+
+# Headers only, for the page's questions. Seconds for a usual folder; the ceiling
+# is for the largest upload (1152 files) on a slow volume, and a later round
+# reads the headers cache instead of the files.
+INSPECT_TIMEOUT_S = float(os.environ.get("ESSAYS_INSPECT_TIMEOUT_S", "600"))
+# At most this many inspections read headers at once. Each is a process of its
+# own (numpy and the ND2 reader; torch is imported only by a run), started from
+# FastAPI's thread pool, which would otherwise start one per waiting request (40
+# threads by default). One that finds every slot taken waits INSPECT_SLOT_WAIT_S
+# and then answers 503, which the backend reads as a worker that cannot read the
+# folder now, never as a refusal. Wait + timeout stay under the backend's
+# 11-minute ceiling (INSPECT_TIMEOUT_MS in essaysService.ts).
+INSPECT_SLOTS = max(1, int(os.environ.get("ESSAYS_INSPECT_SLOTS", "2")))
+INSPECT_SLOT_WAIT_S = float(os.environ.get("ESSAYS_INSPECT_SLOT_WAIT_S", "30"))
+_inspect_slots = threading.BoundedSemaphore(INSPECT_SLOTS)
+# Beside status.json in the job folder: the headers the first inspection read,
+# reused by the next rounds while the input's files are unchanged.
+HEADERS_CACHE = "layout_headers.json"
+_INSPECT_LINE = re.compile(r"^\[inspect\] (\{.*\})\s*$")
+# The only options that change what a folder asks: the three name flags.
+_INSPECT_NAME_KEYS = ("irmName", "tirfName", "solutionName")
+
+
+def _inspect_cmd(req: InspectRequest) -> list[str]:
+    cmd = ["python", "evaluate.py", "--data", req.inputDir, "--inspect",
+           "--headers-cache", str(Path(req.inputDir).parent / HEADERS_CACHE)]
+    opts = req.options or {}
+    cmd += _name_flags({k: opts.get(k) for k in _INSPECT_NAME_KEYS})
+    return cmd + _answer_flags(req.answers)
+
+
+@app.post("/inspect")
+def inspect(req: InspectRequest) -> InspectResult:
+    """What the folder still needs answered before it can be measured.
+
+    The page asks these questions after the upload and before the run, instead
+    of a run that defaults them or stops at exit 3. ``answers`` are those given
+    to the earlier rounds: the planner asks a channel's role first (Q1) and the
+    rest once every role is known, so the page calls this again after each round
+    (mt_pipeline.layout.inspect_layout).
+
+    A plain ``def``: FastAPI runs it in its thread pool, so it never waits in the
+    job queue (``_work``) and a run in progress never delays it. It starts
+    ``evaluate.py --inspect``, which reads ND2 headers only, loads no model and
+    touches no GPU (the cap in sitecustomize.py is not asked for). Errors: 422
+    for an input that is not there, the storage root itself, or a malformed
+    name flag or answer, 504 when the headers take longer than
+    INSPECT_TIMEOUT_S, 503 when INSPECT_SLOTS inspections already run, 500 for
+    anything else. Never 404: the backend reads
+    a 404 as a worker without this endpoint.
+    """
+    input_dir = _confined(req.inputDir, "inputDir")
+    # _confined accepts the root itself, but the headers cache is written beside
+    # the input (in the job folder), which for the root is outside it.
+    if input_dir == ESSAYS_ROOT:
+        raise HTTPException(status_code=422,
+                            detail="inputDir must be a job's input folder, not the essays storage root")
+    if not Path(input_dir).is_dir():
+        raise HTTPException(status_code=422, detail=f"input directory not found: {req.inputDir}")
+    req = req.model_copy(update={"inputDir": input_dir})
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.pop("ESSAYS_APPLY_GPU_CAP", None)
+    if not _inspect_slots.acquire(timeout=INSPECT_SLOT_WAIT_S):
+        raise HTTPException(status_code=503,
+                            detail=f"{INSPECT_SLOTS} folder inspection(s) already running; try again shortly")
+    try:
+        done = subprocess.run(_inspect_cmd(req), cwd=str(MODULE_DIR), env=env, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=INSPECT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504,
+                            detail=f"reading the headers took longer than {INSPECT_TIMEOUT_S:.0f} s") from None
+    finally:
+        _inspect_slots.release()
+    found = [m.group(1) for m in map(_INSPECT_LINE.match, done.stdout.splitlines()) if m]
+    if done.returncode != 0 or len(found) != 1:
+        tail = collections.deque((done.stdout + done.stderr).splitlines(), maxlen=_OUTPUT_TAIL_LINES)
+        detail = _exit_error(done.returncode, tail)
+        print(f"[essays] inspect of {input_dir}: {detail}", file=sys.stderr, flush=True)
+        raise HTTPException(status_code=422 if done.returncode == 2 else 500, detail=detail)
+    try:
+        return InspectResult.model_validate_json(found[0])
+    except ValidationError as exc:
+        raise HTTPException(status_code=500,
+                            detail=f"the module's [inspect] line has another shape: {exc}") from None
 
 
 @app.get("/status/{job_id}")

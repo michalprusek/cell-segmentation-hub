@@ -2463,10 +2463,12 @@ export default {
           'Öffnen Sie Automatisierte Assays über das Menü unter Ihrem Profilbild',
         step2:
           'Ziehen Sie den Ordner mit den .nd2-Dateien auf die Seite oder nutzen Sie die Schaltfläche zur Ordnerauswahl',
+        channels:
+          'Wirft der Ordner Fragen zu seinen Kanälen auf, stellt ein Dialog sie direkt nach dem Hochladen; bis Sie antworten, läuft nichts. Ein Ordner ohne Fragen startet sofort. Kann der Server die Kanäle noch nicht lesen, sagt die Karte des Auftrags das, und der Lauf startet von selbst, oder die Karte bietet seine Fragen an, sobald er es kann',
         step3:
           'Warten Sie — Aufträge laufen nacheinander, und die Liste aktualisiert sich selbst, solange etwas läuft',
         step4:
-          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen',
+          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen. „Erneut ausführen“ liest den Ordner zuerst mit den Antworten, die der Auftrag schon hat; gibt es nichts weiter zu fragen, startet der Lauf sofort, sonst wird auf der Karte des Auftrags gefragt, und wenn die früheren Antworten nicht mehr passen, steht dort, warum',
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
@@ -2492,14 +2494,14 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Ein Kanal, dessen Rolle sich so nicht klären lässt (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), hält den Lauf an, bevor etwas gemessen wird: Die Karte nennt ihn, und die hochgeladenen Dateien bleiben erhalten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet, solange der Ordner sie noch annimmt; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal kann nur ausgelassen werden, da sich davon nichts messen ließe: Die Seite bietet nur das an, und die Karte des Laufs nennt jedes Well, das eine Antwort ausgelassen hat. Ein Lauf ohne Rückfrage, etwa einer, dessen Upload-Optionen die Kanäle benannt haben, meldet ein solches Well als nicht gemessen, statt es aus etwas anderem zu segmentieren. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
       mainChannelNote:
-        'Bei mehreren Fluoreszenzkanälen enthält results.csv die niedrigste Wellenlänge.',
+        'Bei mehreren Fluoreszenzkanälen wählen Sie, welcher in results.csv kommt.',
       mainChannelNoteText:
-        'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal mit der niedrigsten Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Ein Kanal ohne Lösungskanal seiner Wellenlänge bekommt eine leere Lösungsspalte statt des Werts einer anderen Wellenlänge, und die Karte sagt auch das.',
+        'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal, den Sie nach dem Hochladen wählen; vorausgewählt ist die niedrigste Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Einen Lösungskanal einer anderen Wellenlänge bekommt ein gemessener Kanal nur durch Ihre Antwort: Hat der Ordner Lösungskanäle, aber keinen seiner Wellenlänge, fragt die Seite, welcher zu ihm gehört, mit „keiner“ als Vorschlag. Ohne einen bleibt seine Lösungsspalte leer, und die Karte sagt es.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
-        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen. Ein Auftrag, der auf Antworten zu seinen Kanälen wartet, behält seine Dateien ebenfalls 30 Tage, gezählt ab dem Hochladen oder der letzten Antwort; bleibt er unbeantwortet, läuft er ab, und der Ordner muss erneut hochgeladen werden.',
     },
 
     // Segmenter
@@ -3377,6 +3379,12 @@ export default {
       'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal oder ein Well nicht gemessen wurde oder ein Kanal keine Rolle hat.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
+    rerunNotMeasurable:
+      'Dieser Ordner kann nicht gemessen werden, daher wurde nichts gestartet; seine Karte nennt den Grund.',
+    rerunUnavailable:
+      'Der Analysedienst konnte den Ordner gerade nicht lesen; es wurde nichts gestartet und der Lauf bleibt unverändert. Versuchen Sie es später erneut.',
+    rerunInputGone:
+      'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher kann dieser Ordner nicht erneut ausgeführt werden. Laden Sie ihn erneut hoch, um ihn zu messen.',
     rerunConfirm:
       'Diesen Ordner erneut ausführen? Es werden die bereits auf dem Server gespeicherten Dateien verwendet.',
     rerunConfirmReplace:
@@ -3420,6 +3428,23 @@ export default {
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',
     tooManyFiles:
       '{{count}} Dateien ausgewählt, aber höchstens {{max}} können auf einmal hochgeladen werden. Laden Sie den Ordner in Teilen hoch.',
+    answerChannels: 'Beantworten',
+    awaitingChannels:
+      'Dieser Ordner braucht Antworten zu seinen Kanälen, bevor er gemessen werden kann. Bis Sie antworten, läuft nichts.',
+    stoppedForChannels:
+      'Dieser Lauf wurde angehalten, weil der Ordner Antworten zu seinen Kanälen braucht. Beantworten Sie die Fragen, um ihn zu starten; die hochgeladenen Dateien sind noch gespeichert.',
+    channelsAsked:
+      'Hochladen abgeschlossen — beantworten Sie die Fragen zu den Kanälen des Ordners, um den Lauf zu starten.',
+    notMeasurable:
+      'Hochladen abgeschlossen, aber dieser Ordner lässt sich nicht messen; seine Karte nennt den Grund.',
+    channelsPending:
+      'Hochladen abgeschlossen — der Server konnte die Kanäle des Ordners noch nicht lesen. Er versucht es weiter und startet den Lauf dann selbst oder fragt Sie auf der Karte des Auftrags.',
+    awaitingChannelsPending:
+      'Wartet, bis der Server die Kanäle des Ordners lesen kann. Der Lauf startet dann von selbst, oder Sie werden hier gefragt.',
+    channelsChanged:
+      'Die Fragen zu diesem Ordner haben sich seit seinem letzten Lauf geändert (die Analyse wurde aktualisiert). Beantworten Sie die neuen Fragen, um ihn erneut auszuführen; bis dahin läuft nichts.',
+    rerunChannelsAsked:
+      'Es wurde nichts gestartet: Der Ordner stellt jetzt Fragen zu seinen Kanälen. Beantworten Sie sie, um ihn erneut auszuführen.',
     notice: {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
@@ -3436,11 +3461,15 @@ export default {
         'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
       wellsNotMeasured:
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      wellsSkipped:
+        'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
       answer: 'Ihre Wahl',
       memory: 'aus einem früheren Ordner übernommen',
+      onlyMeasurable:
+        'der einzige gemessene Kanal, den die gemessenen Wells haben',
     },
     wellReason: {
       recordedTwice:
@@ -3457,15 +3486,102 @@ export default {
         'die Segmentierung ist an jeder Position fehlgeschlagen',
       other: 'aus einem anderen Grund',
     },
+    channels: {
+      title: 'Kanäle von {{name}}',
+      titleUnnamed: 'Kanäle des hochgeladenen Ordners',
+      intro:
+        'Beantworten Sie diese Fragen zu den Kanälen des Ordners. Der Lauf startet, sobald nichts mehr offen ist; bis dahin wird nichts gemessen.',
+      nextRound:
+        'Ihre Antworten haben die vorigen Fragen geklärt; diese folgen daraus.',
+      loading: 'Ordner wird gelesen…',
+      colChannel: 'Kanal',
+      colRole: 'Rolle',
+      roleOpen: 'noch offen',
+      role: {
+        trace: 'Verfolgung (darauf werden die Mikrotubuli gefunden)',
+        measure: 'Messung (Intensität unter den Mikrotubuli)',
+        solution: 'Lösung (Signal in der Lösung)',
+        skip: 'auslassen (nicht verwendet)',
+      },
+      by: {
+        rule: 'aus dem Namen',
+        user: 'Ihre Antwort',
+        memory: 'gemerkt',
+        default: 'Standard',
+      },
+      reason: {
+        unknown: 'der Name sagt nicht, was er ist',
+        two_roles: 'der Name nennt mehr als eine Rolle',
+        conflict_config: 'Name und optische Konfiguration widersprechen sich',
+        conflict_light: 'Name und Lichtweg widersprechen sich',
+        conflict_wavelength: 'Name und Anregungswellenlänge widersprechen sich',
+        two_trace: 'mehr als ein Kanal sieht wie der Verfolgungskanal aus',
+        no_trace: 'kein Kanal wurde als Verfolgungskanal erkannt',
+        twice_in_file:
+          'er ist in einer Datei zweimal aufgenommen und kann nur ausgelassen werden',
+        other: 'seine Rolle ist nicht klar',
+      },
+      q1: 'Was ist {{name}}?',
+      q2:
+        'Welcher Kanal kommt in results.csv? Jeder weitere gemessene Kanal bekommt eine eigene Tabelle.',
+      q3: 'Welcher Lösungskanal gehört zu {{channel}}?',
+      q3None: 'keiner (die Lösungsspalte bleibt leer)',
+      q5: 'Well {{well}} wurde mehrmals aufgenommen. Welche Aufnahme zählt?',
+      q5Recording: 'Aufnahme {{n}}',
+      q5Both: 'beide',
+      q5Detail: '{{time}} · Positionen: {{positions}} · {{files}}',
+      timeUnknown: 'Zeit nicht aufgezeichnet',
+      q6: 'Well {{well}} fehlt {{channels}}.',
+      q6Measure: 'messen, was vorhanden ist',
+      q6Skip: 'das Well nicht messen',
+      q6TraceMissing:
+        'Ohne einen Kanal, auf dem die Mikrotubuli gefunden werden, kann das Well nur ungemessen bleiben.',
+      q6MainMissing:
+        'Ohne {{channel}}, den Hauptkanal (den in results.csv), kann das Well nur ungemessen bleiben.',
+      allWells: 'Alle {{count}} Wells:',
+      suggested: {
+        lowestWavelength: 'Vorschlag: niedrigste Wellenlänge',
+        noSolution: 'Vorschlag: kein Lösungskanal',
+        other: 'Vorschlag',
+      },
+      submit: 'Antworten senden',
+      later: 'Später beantworten',
+      started: 'Antworten gespeichert — der Lauf wurde gestartet.',
+      invalid: 'Diese Antworten passen nicht zu diesem Ordner:',
+      failed:
+        'Die Antworten konnten nicht gespeichert werden. Versuchen Sie es erneut.',
+      unavailable:
+        'Der Ordner kann gerade nicht gelesen werden. Versuchen Sie es später; der Auftrag wartet weiter.',
+      inputGone:
+        'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher lassen sich die Fragen nicht beantworten.',
+      changed:
+        'Dieser Auftrag hat sich inzwischen geändert. Schließen Sie dieses Fenster und öffnen Sie es erneut.',
+      questionsChanged:
+        'Die Fragen zu diesem Ordner haben sich geändert, seit sie gestellt wurden (die Analyse wurde aktualisiert). Bitte beantworten Sie die neuen:',
+      nothingToAsk:
+        'Der Lauf hat wegen Fragen zu den Kanälen angehalten, aber der erneut gelesene Ordner stellt keine. Führen Sie ihn erneut aus: Der Lauf liest den Ordner neu.',
+      answersIgnored:
+        'Der Analysedienst hat den Lauf ohne Ihre Antworten übernommen (er ist älter als die Kanalfragen), daher ist der Auftrag als fehlgeschlagen markiert. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
+      startedNoQuestions:
+        'Der Server hat die Kanäle des Ordners gelesen: Es gibt nichts zu beantworten, und der Lauf hat begonnen.',
+    },
     error: {
       emptyOutput:
         'Der Lauf endete, ohne dass in results.csv etwas gemessen wurde, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
+      channelsExpired:
+        'Die Fragen zu den Kanälen dieses Ordners wurden nicht beantwortet, bevor seine hochgeladenen Dateien abliefen; sie wurden gelöscht. Laden Sie den Ordner erneut hoch, um ihn zu messen.',
+      channelsUnread:
+        'Der Server konnte die Kanäle dieses Ordners 6 Stunden lang nicht lesen, daher wurde nichts ausgeführt. Versuchen Sie es mit „Erneut ausführen“ noch einmal; die hochgeladenen Dateien sind noch gespeichert.',
+      answersIgnored:
+        'Der Analysedienst hat diesen Lauf ohne Ihre Antworten zu den Kanälen übernommen (er ist älter als die Fragen), daher wird sein Ergebnis nicht verwendet. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
     },
     status: {
       queued: 'In Warteschlange',
       running: 'Verarbeitung',
       completed: 'Abgeschlossen',
       failed: 'Fehlgeschlagen',
+      awaiting_channels: 'Wartet auf Antworten',
+      readingChannels: 'Liest Kanäle',
     },
   },
   kymographEditor: {

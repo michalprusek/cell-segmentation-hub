@@ -571,6 +571,86 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     an unclear solution partner defaults to none (`noSolution`), never to
     another wavelength; a well recorded twice or missing a part fails (stage
     `layout`).
+  - **The page asks before the run (2026-12-17).** `layout.inspect_layout`
+    (worker `POST /inspect`: a plain `def`, off the job queue, at most
+    `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
+    --inspect --answers --headers-cache`) returns the open round:
+    Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles; a Q6 of a
+    well short of a measured channel waits for Q2's answer (the round after),
+    one short of a solution channel an open Q3 offers for Q3's (answered
+    "none", the well lacked nothing and a "skip" beside it was dropped),
+    and a well without the trace or the main channel is offered `skip` only
+    (`traceMissing` / `mainMissing`), as `nd2_io._recording_problem` refuses
+    it (a "measure" there ran into that refusal on 2026-12-18). Q2/Q3 carry a
+    `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
+    `EssaysService.submitJob` creates the row `awaiting_channels` with no
+    set (`readingChannels` marks it first), and `settleChannels` inspects and
+    moves it by CAS: the set stored, `failed` (the inspection's error), or
+    `requeue`d when nothing is open. Only a worker without the endpoint
+    (`/inspect` 404) or a reply of another shape (`missing`) dispatches as
+    before and logs "as before the questions". A busy (503), slow (504),
+    failing (500) or silent worker is `unavailable`: the row stays
+    `awaiting_channels` with `channelQuestions` null (`channelsPending` to the
+    page, `hasChannelQuestions: false`), and `retryUnreadChannels` (on the
+    reconcile timer, every 30 s, rows read from the DB so a restart loses
+    none) reads it again with a per-job backoff of 30 s doubling to 30 min,
+    failing it with `automatedEssays.error.channelsUnread` after 6 h of row
+    age. The upload's options are stored (`runOptions`, `pickJobOptions` in
+    `essaysOptions.ts`) and sent with every run. `answerChannels` checks
+    strictly (`checkChannelAnswers`: exactly one answer per open question, a
+    value from its options), adds the answers to `channelAnswers`, inspects
+    again, and either stores the next round (CAS on `updatedAt`) or
+    `requeue`s with every answer. A stored round the worker now refuses is
+    re-read (`refreshQuestions`) and replaced, the 400 carrying the new one
+    as `details.inspection`. `/process` takes `answers` as an optional field
+    (the ML deploys first) and echoes their count; a mismatch marks the job
+    `failed` with `automatedEssays.error.answersIgnored` (the worker's run
+    goes on, has no cancel, and is never packaged). **Run again inspects
+    with `channelAnswers` before it replays them** (every job whose options
+    name no channel), and an unparsable stored set refuses the rerun. Taken
+    with nothing left to ask: dispatched with them. Refused (422, or
+    `error` set): `settleChannels` drops ALL of them and reads again with
+    none, but only when that bare reading is clean (a folder failing without
+    them too keeps them); one answer can be what made another invalid (a
+    main channel that leaves a well only `skip`), so no subset is kept. Any
+    round stored after reading with answers the job had carries
+    `questionsChanged: true` inside `channelQuestions` (no column, no
+    migration), surfaced as the DTO's `channelQuestionsChanged` and the
+    dialog's first-round notice; answering a round clears it. An unavailable
+    worker refuses the rerun (503) with nothing changed, answers or not: the
+    row stays finished and its zip offered (round 7 removed the wait in
+    `awaiting_channels`, which hid a completed run's download and failed it
+    after 6 h although nothing ran). `settleChannels` is one table for every
+    path, by what the readings say: answers refused and the folder failing
+    without them too (422 or `error`, either reading) are kept and
+    dispatched; only a waiting job read with no answers fails at once on an
+    `error`. Its readings share `CHANNELS_REQUEST_BUDGET_MS`.
+    Before that reading the rerun re-reads the row's status and
+    checks `input/` under `withInputLock`: a delete or the retention sweep
+    removing the files finishes first, and the rerun answers `not_found` or
+    `input_gone` with nothing sent to the worker (a check outside the lock
+    let it post `/inspect` for a folder a delete was removing). A round of
+    questions is stored only if `input/` is still there, checked under the
+    lock with the compare-and-set, since the sweep removes a finished run's
+    input without changing its row. A legacy exit-3 run (`status.json` questions, input present) is
+    `hasChannelQuestions`, is inspected live (kept answers set aside if
+    refused; nothing to ask drops `layout_headers.json`, reads again, and
+    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,
+    removing set-aside answers from the row so Run again inspects without
+    them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    allowed; the retention sweep expires it to `failed` with
+    `automatedEssays.error.channelsExpired`), and the watchdog never touches
+    it. The dialog opens only from the upload or rerun mutation's
+    `onSuccess` (failure pattern 25), never from the polled list; the page
+    keys its messages on the backend's `code`, never on a bare 400/409. The
+    requests wait on the inspection: the upload under nginx's 3600 s
+    essays-upload location, the channel and rerun routes under their own
+    `^/api/essays/jobs/[^/]+/(channels|rerun)$` location (720 s; the generic
+    `/api` block's 600 s is shorter than 600 s of headers plus 30 s for a
+    slot). The readings one channel request may need (the open round, a
+    refused set read again, the next round) share one 690 s budget
+    (`CHANNELS_REQUEST_BUDGET_MS`): each is cut at what is left, and none
+    starts with under 20 s left (503).
   - **Read once, geometry once.** `iter_positions` reads each file with ONE
     `asarray` and takes every channel from it (the old reader loaded the whole
     file once per role); `evaluate._position_geometry` builds the bands and
