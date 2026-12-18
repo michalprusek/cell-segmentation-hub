@@ -879,7 +879,8 @@ async def segment_image(
         )
 
 #: Largest frame the temporal vote accepts, px. About 9x the largest frame it was measured on
-#: (4.2 Mpx); beyond it each of the alignment's two float64 distance maps passes 0.3 GB.
+#: (4.2 Mpx). The alignment's two frame-sized masks take 1 byte per px (until 2026-12-18 they
+#: were float64 distance maps, 0.3 GB each at this size).
 VOTE_MAX_PIXELS = 36_000_000
 
 
@@ -927,7 +928,7 @@ async def microtubule_temporal_vote(
     `current` ("not_per_frame": an edited frame, another channel's file, another model).
     `changed` says whether the vote moved anything; `polylines` are the voted curves in
     `/segment`'s shape. A frame over `VOTE_MAX_PIXELS` is refused before any work
-    ("too_large"): the alignment allocates frame-sized distance maps, and the vote was measured
+    ("too_large"): the alignment allocates frame-sized masks, and the vote was measured
     on frames of at most 4.2 Mpx.
     """
     start_time = time.time()
