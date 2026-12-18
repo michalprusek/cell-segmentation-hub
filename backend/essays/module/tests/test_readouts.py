@@ -1108,6 +1108,51 @@ def test_a_partner_answer_the_main_channel_leaves_unread_is_refused_with_why(fol
                        "it lacks the main channel")
 
 
+def test_partner_answers_no_main_channel_can_read_together_are_refused_before_q2(folder):
+    """Follow-up of PR #718, round-3 review, finding 8 (``unread(None)``). Each Q3
+    option is offered on its own; answered together, 640 InSol's file in D04
+    shows another place, D04 is not read, and 488 InSol, only in D04, is held
+    beside TIRF 488 by no recording the reader takes. No main channel can mend
+    that (a main channel only narrows what is read), so the answers are refused
+    as they are taken, before Q2 is answered, rather than asking Q2 first."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(THREE, base=1000)),
+             folder.add("WellD04_b.nd2", FakeND2(["488 InSol"], base=1000)),
+             folder.add("WellD04_c.nd2", FakeND2(["640 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellD05_a.nd2", FakeND2(THREE, base=1000)),
+             folder.add("WellD05_b.nd2", FakeND2(["640 InSol", "488 Solution", "640 Solution"], base=1000))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    every = ["488_InSol", "488_Solution", "640_InSol", "640_Solution", "none"]
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay)["questions"]] == [
+        ("Q2", None, ["TIRF_488", "TIRF_640"]), ("Q3", "TIRF_488", every), ("Q3", "TIRF_640", every)]
+    problem = layout.answers_problem(lay, [_user("Q3", "TIRF_488", "488_InSol"), _user("Q3", "TIRF_640", "640_InSol")])
+    assert problem is not None and problem.startswith(
+        "Q3 TIRF_488: '488_InSol' is held beside TIRF_488 by no recording the reader takes; "
+        "with these answers the reader takes no recording holding it: in well D04, ")
+
+
+def test_q3_is_weighed_beside_the_rule_partners_read_together_only(folder):
+    """Follow-up of PR #718, round-3 review, finding 8 (the joint step's unread
+    branch). Rule 4 pairs TIRF 488 with 488 InSol and TIRF 640 with 640 InSol;
+    together D04 is not read (its 640 InSol at another place), and 488 InSol
+    is beside TIRF 488 nowhere else that is read: it is no partner. TIRF 561's
+    Q3 is weighed beside the partners left, so 561 Solution, only in E05,
+    whose 488 InSol shows another place, is on offer: beside 488 InSol it
+    would not be."""
+    four = ["IRM", "TIRF 488", "TIRF 561", "TIRF 640"]
+    files = [folder.add("WellD04_a.nd2", FakeND2([*four, "488 InSol"], base=1000)),
+             folder.add("WellD04_b.nd2", FakeND2(["640 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellD05_a.nd2", FakeND2([*four, "640 InSol", "561 InSol"], base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 488", "TIRF 561", "561 Solution"], base=1000)),
+             folder.add("WellE05_b.nd2", FakeND2(["488 InSol"], base=1000, stage=SHIFTED))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay)["questions"]] == [
+        ("Q2", None, ["TIRF_488", "TIRF_561", "TIRF_640"]),
+        ("Q3", "TIRF_561", ["561_InSol", "561_Solution", "640_InSol", "none"])]
+    plan = layout.headless_plan(lay, on_question="default")
+    assert {c.key: c.solution for c in plan.channels if c.role == "measure"} == {
+        "TIRF_488": None, "TIRF_561": None, "TIRF_640": "640_InSol"}
+
+
 def _other_line_only(folder, case):
     """D04 and D05 hold IRM, TIRF 488 and 640 InSol; ``case`` places the 488 nm ones."""
     files = [folder.add(f"Well{w}_a.nd2", FakeND2(["IRM", "TIRF 488", "640 InSol"], base=1000)) for w in ("D04", "D05")]
