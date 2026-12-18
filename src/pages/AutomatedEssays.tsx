@@ -154,11 +154,7 @@ const AutomatedEssays: React.FC = () => {
       // The folder is read first, with the answers the job has; a folder that
       // asks now waits for its answers instead of running on defaults or on
       // answers it no longer takes.
-      if (res.status === 'awaiting_channels' && res.channelsPending) {
-        // The worker could not read it now: nothing to ask yet, the card
-        // says the job waits, and the server starts or asks by itself.
-        toast.info(t('automatedEssays.rerunChannelsPending'));
-      } else if (res.status === 'awaiting_channels') {
+      if (res.status === 'awaiting_channels') {
         toast.info(t('automatedEssays.rerunChannelsAsked'));
         setAsking({ id: job.id, name: job.name });
       } else if (res.status === 'failed') {

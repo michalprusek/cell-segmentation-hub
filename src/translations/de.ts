@@ -3445,8 +3445,6 @@ export default {
       'Die Fragen zu diesem Ordner haben sich seit seinem letzten Lauf geändert (die Analyse wurde aktualisiert). Beantworten Sie die neuen Fragen, um ihn erneut auszuführen; bis dahin läuft nichts.',
     rerunChannelsAsked:
       'Es wurde nichts gestartet: Der Ordner stellt jetzt Fragen zu seinen Kanälen. Beantworten Sie sie, um ihn erneut auszuführen.',
-    rerunChannelsPending:
-      'Der Server konnte die Kanäle des Ordners gerade nicht lesen, daher wurde nichts gestartet. Er versucht es weiter und führt den Ordner dann selbst aus oder fragt Sie auf der Karte des Auftrags.',
     notice: {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',

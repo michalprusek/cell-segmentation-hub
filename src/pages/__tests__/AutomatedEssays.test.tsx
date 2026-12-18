@@ -629,24 +629,6 @@ describe('AutomatedEssays run again', () => {
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
-  it('a folder the server cannot read now: the job waits, nothing opens', async () => {
-    // The job has answers, and nothing runs on answers the worker has not
-    // checked: it waits for the worker, which the server keeps asking.
-    mockRerunEssayJob.mockResolvedValue({
-      status: 'awaiting_channels',
-      channelsPending: true,
-    });
-    await runAgain();
-    await waitFor(() =>
-      expect(mockToastInfo).toHaveBeenCalledWith(
-        'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.'
-      )
-    );
-    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
-    expect(mockGetEssayChannels).not.toHaveBeenCalled();
-    expect(mockToastSuccess).not.toHaveBeenCalled();
-  });
-
   it('a folder that cannot be measured is not reported as started', async () => {
     mockRerunEssayJob.mockResolvedValue({ status: 'failed' });
     await runAgain();

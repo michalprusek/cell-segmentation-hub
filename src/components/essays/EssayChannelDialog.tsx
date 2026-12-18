@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Info, Loader2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -105,13 +105,6 @@ export default function EssayChannelDialog({
   const runAgain = (id: string) =>
     rerun.mutate(id, {
       onSuccess: res => {
-        if (res.status === 'awaiting_channels' && res.channelsPending) {
-          // The worker could not read the folder now; the job waits for it
-          // and its card says so. Nothing to ask here yet.
-          toast.info(t('automatedEssays.rerunChannelsPending'));
-          onStarted();
-          return;
-        }
         if (res.status === 'awaiting_channels') {
           void query.refetch();
           return;
@@ -276,7 +269,11 @@ function ChannelForm({
   const [choices, setChoices] = useState<Record<string, string>>(() =>
     initialChoices(questions)
   );
-  const [problem, setProblem] = useState<Problem | null>(notice);
+  // Why this round is asked (the questions changed), above its questions
+  // until the next answers are sent: information, not an error. `problem`
+  // is what went wrong with this round's own answers, by the buttons.
+  const [shown, setShown] = useState<Problem | null>(notice);
+  const [problem, setProblem] = useState<Problem | null>(null);
 
   const nameOf = (key: unknown): string =>
     channels.find(c => c.key === key)?.name ?? String(key ?? '');
@@ -307,6 +304,7 @@ function ChannelForm({
   });
   const send = () => {
     setProblem(null);
+    setShown(null);
     submit.mutate(answers, {
       onSuccess: res => {
         if (res.status === 'awaiting_channels') {
@@ -476,6 +474,25 @@ function ChannelForm({
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span className="break-words">{inspection.error}</span>
         </p>
+      )}
+
+      {shown !== null && (
+        <div
+          className="text-sm text-gray-600 dark:text-gray-300 space-y-1"
+          data-testid="essay-channel-notice"
+        >
+          <p className="flex items-start gap-1">
+            <Info className="h-4 w-4 shrink-0 mt-0.5" />
+            {shown.text}
+          </p>
+          {shown.problems.length > 0 && (
+            <ul className="list-disc pl-6 break-words">
+              {shown.problems.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       {bulk.map(({ kind, asked, common }) => (

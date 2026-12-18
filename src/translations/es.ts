@@ -3423,8 +3423,6 @@ export default {
       'Las preguntas sobre esta carpeta han cambiado desde su última ejecución (el análisis se ha actualizado). Responda a las nuevas preguntas para ejecutarla de nuevo; no se ejecuta nada hasta que responda.',
     rerunChannelsAsked:
       'No se ha iniciado nada: la carpeta ahora hace preguntas sobre sus canales. Respóndalas para ejecutarla de nuevo.',
-    rerunChannelsPending:
-      'El servidor no ha podido leer ahora los canales de la carpeta, así que no se ha iniciado nada. Lo sigue intentando y después ejecuta la carpeta por sí mismo o le pregunta en la tarjeta del trabajo.',
     notice: {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',

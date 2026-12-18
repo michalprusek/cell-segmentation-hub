@@ -3434,8 +3434,6 @@ export default {
       'The questions about this folder have changed since its last run (the analysis was updated). Answer the new questions to run it again; nothing runs until you do.',
     rerunChannelsAsked:
       'Nothing was started: the folder now asks questions about its channels. Answer them to run it again.',
-    rerunChannelsPending:
-      'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.',
     notice: {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',

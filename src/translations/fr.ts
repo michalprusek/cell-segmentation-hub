@@ -3437,8 +3437,6 @@ export default {
       'Les questions sur ce dossier ont changé depuis son dernier traitement (l’analyse a été mise à jour). Répondez aux nouvelles questions pour le relancer ; rien ne s’exécute tant que vous n’avez pas répondu.',
     rerunChannelsAsked:
       'Rien n’a été lancé : le dossier pose maintenant des questions sur ses canaux. Répondez-y pour le relancer.',
-    rerunChannelsPending:
-      'Le serveur n’a pas pu lire les canaux du dossier pour le moment, donc rien n’a été lancé. Il continue d’essayer, puis traite le dossier lui-même ou vous pose les questions sur la carte de la tâche.',
     notice: {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',

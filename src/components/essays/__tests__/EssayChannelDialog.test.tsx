@@ -523,21 +523,20 @@ describe('EssayChannelDialog after a server change', () => {
   });
 
   it('says when Run again finds the server unable to read the folder now', async () => {
-    // The job waits for the worker and its card says so; nothing to ask.
+    // Refused with the job as it was: its result stays, nothing waits.
     mockGet.mockRejectedValue(refused(409, 'ESSAYS_NOTHING_TO_ASK'));
-    mockRerun.mockResolvedValue({
-      status: 'awaiting_channels',
-      channelsPending: true,
-    });
+    mockRerun.mockRejectedValue(refused(503, 'SERVICE_UNAVAILABLE'));
     open();
     fireEvent.click(await screen.findByTestId('essay-channel-rerun'));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
-    expect(mockToastInfo).toHaveBeenCalledWith(
-      'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.'
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        'The analysis service could not read the folder right now, so nothing was started and the run is unchanged. Try again later.'
+      )
     );
-    // Not read again here: the worker cannot say yet.
+    expect(onStarted).not.toHaveBeenCalled();
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(mockToastInfo).not.toHaveBeenCalled();
   });
 
   it('says why it asks again when the answers of the last run no longer fit', async () => {
@@ -545,14 +544,19 @@ describe('EssayChannelDialog after a server change', () => {
     // took them, and the server stored the questions it asks now, marked.
     reads({ ...inspection([Q2]), questionsChanged: true });
     open();
-    const problem = await screen.findByTestId('essay-channel-problem');
-    expect(problem).toHaveTextContent(
+    const notice = await screen.findByTestId('essay-channel-notice');
+    expect(notice).toHaveTextContent(
       'The questions about this folder have changed since they were asked (the analysis was updated). Please answer the new ones:'
     );
-    expect(screen.getByTestId('essay-channel-question')).toHaveAttribute(
-      'data-q',
-      'Q2'
-    );
+    const question = screen.getByTestId('essay-channel-question');
+    expect(question).toHaveAttribute('data-q', 'Q2');
+    // Above the questions it introduces, and information, not an error
+    // (production 2026-12-18: red, under the questions, by the buttons).
+    expect(
+      notice.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(notice.className).not.toMatch(/red/);
+    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
     // An ordinary set says nothing of the kind.
     cleanup();
     reads(inspection([Q2]));
@@ -561,7 +565,7 @@ describe('EssayChannelDialog after a server change', () => {
       'data-q',
       'Q2'
     );
-    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('essay-channel-notice')).not.toBeInTheDocument();
   });
 
   it('does not call a rerun whose folder cannot be measured started', async () => {
@@ -592,15 +596,17 @@ describe('EssayChannelDialog after a server change', () => {
     open();
     fireEvent.click(await screen.findByRole('radio', MEASURE));
     fireEvent.click(submit());
-    const problem = await screen.findByTestId('essay-channel-problem');
-    expect(problem).toHaveTextContent(
+    const notice = await screen.findByTestId('essay-channel-notice');
+    expect(notice).toHaveTextContent(
       'The questions about this folder have changed since they were asked'
     );
-    expect(problem).toHaveTextContent('Q1 is not asked for New');
-    expect(screen.getByTestId('essay-channel-question')).toHaveAttribute(
-      'data-q',
-      'Q2'
-    );
+    expect(notice).toHaveTextContent('Q1 is not asked for New');
+    const question = screen.getByTestId('essay-channel-question');
+    expect(question).toHaveAttribute('data-q', 'Q2');
+    expect(
+      notice.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
     // It follows from no answers, so the dialog does not say it does.
     expect(
       screen.queryByText(

@@ -3382,8 +3382,6 @@ export default {
       'Otázky k této složce se od jejího posledního běhu změnily (analýza byla aktualizována). Odpovězte na nové otázky a složka poběží znovu; dokud neodpovíte, nic se nespustí.',
     rerunChannelsAsked:
       'Nic se nespustilo: složka se teď ptá na své kanály. Odpovězte a poběží znovu.',
-    rerunChannelsPending:
-      'Server teď nedokázal přečíst kanály složky, takže se nic nespustilo. Zkouší to dál a pak složku spustí sám, nebo se vás zeptá na kartě úlohy.',
     notice: {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
