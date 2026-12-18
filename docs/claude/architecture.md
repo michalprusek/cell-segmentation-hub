@@ -631,7 +631,8 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     its answers start; a stopped run's refused kept answers are handed on the
     same way (`liveQuestions` returns them as `dropped`). The claim clears
     it with the set; a `/process` that fails (not a timeout) writes it back
-    on the failed row (`pendingDropped`), and the next Run again's
+    on the failed row (`pendingDropped`), as does `refreshQuestions` when the
+    folder read again fails (review of #722, nit 5), and the next Run again's
     `settleChannels` merges it in (`storedDropped`, `mergeDropped`: one per
     question, the later reading's, capped at `MAX_CHANNEL_ANSWERS`, the
     worker's own cap). Follow-up review of #718 round 3, findings 2 and 6. Any

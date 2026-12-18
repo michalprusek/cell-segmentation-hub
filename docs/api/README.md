@@ -660,8 +660,11 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   and handed to the run the answers start, after however many rounds, as
   are a stopped run's stored answers the folder refuses once its questions
   are answered; an answer whose question was asked again and answered is
-  not named. A dispatch the worker does not take keeps them for the next
-  Run again. Answers it takes with a further question left
+  not named. A dispatch the worker refuses or cannot be reached for keeps
+  them for the next Run again, and so does a folder that fails once read
+  again; a dispatch that times out leaves them with the worker, which
+  enqueues before it replies (a run lost so is failed by the watchdog, and
+  the list with it). Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
   the answers too (a 422 or an `error`, in either reading), they are kept and
   the run is queued, reporting the reason itself; the background retry and

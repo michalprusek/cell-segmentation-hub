@@ -617,6 +617,62 @@ describe('answerChannels', () => {
     expect(table[0].status).toBe('queued');
   });
 
+  // Review of #722, item 3: refreshQuestions carries the answers dropped before
+  // the stored set (kept beside it, never sent to the page), but no test held
+  // that: a set replaced could lose them and every test stayed green.
+  const DROPPED_Q2 = { q: 'Q2', target: null, value: 'TIRF_640' };
+  const droppedBefore = (...dropped: unknown[]) =>
+    jobRow({ channelQuestions: { ...inspection([Q1_NEW]), droppedAnswers: dropped } });
+
+  it('a stored set replaced with nothing left to ask hands the run the answers dropped before it', async () => {
+    // One per question, the later one's: the answer just refused replaces the
+    // Q1 answer dropped before it (mergeDropped).
+    table = [droppedBefore(DROPPED_Q2, { q: 'Q1', target: 'New', value: 'skip' })];
+    inspectReplies = [httpError(422, 'answers: unknown target New'), inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toHaveLength(1);
+    expect((posted('/process')[0] as { droppedAnswers?: unknown }).droppedAnswers).toEqual([
+      DROPPED_Q2,
+      ANSWER_Q1,
+    ]);
+  });
+
+  it('a stored set replaced by a new round keeps the answers dropped before it beside the new one', async () => {
+    table = [droppedBefore(DROPPED_Q2)];
+    inspectReplies = [httpError(422, 'answers: unknown target New'), inspection([Q2])];
+    await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toMatchObject({
+      ok: false,
+      reason: 'invalid',
+      inspection: kept(inspection([Q2])),
+    });
+    expect(parseInspection(table[0].channelQuestions)?.questions.map((q) => q.q)).toEqual(['Q2']);
+    expect((table[0].channelQuestions as { droppedAnswers?: unknown }).droppedAnswers).toEqual([
+      DROPPED_Q2,
+    ]);
+    expect(posted('/process')).toEqual([]);
+  });
+
+  // Review of #722, nit 5: a folder that fails once asked again wrote
+  // channelQuestions null, and the dropped answers went with it.
+  it('a stored set replaced by a folder that now fails keeps the answers dropped before it for Run again', async () => {
+    table = [droppedBefore(DROPPED_Q2)];
+    inspectReplies = [
+      httpError(422, 'answers: unknown target New'),
+      inspection([], { ready: false, error: 'nothing to measure' }),
+    ];
+    await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toMatchObject({
+      ok: false,
+      reason: 'invalid',
+      problems: ['nothing to measure'],
+    });
+    expect(table[0]).toMatchObject({ status: 'failed', error: 'nothing to measure' });
+    expect(table[0].channelQuestions).toEqual({ version: 1, droppedAnswers: [DROPPED_Q2] });
+    expect(posted('/process')).toEqual([]);
+  });
+
   it('one request never waits for the worker past the route\'s budget', async () => {
     // A stopped run: its set is read live, then the answers checked. When the
     // first reading took nearly all of the 690 s, no second one starts, so

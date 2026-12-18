@@ -2479,6 +2479,10 @@ export class EssaysService {
       }
       return { ok: false, reason: claim };
     }
+    // Dropped answers no run was handed yet stay on the row either way: beside
+    // the new set, or, when the folder now fails, alone for the next Run again
+    // (pendingDropped; review of #722, nit 5).
+    const handed = mergeDropped(carried, fresh.dropped);
     const moved = await this.withInputLock(job.id, () =>
       prisma.essayJob.updateMany({
         where: {
@@ -2489,12 +2493,13 @@ export class EssaysService {
         },
         data:
           inspection.error !== null
-            ? { status: 'failed', error: inspection.error, channelQuestions: Prisma.DbNull }
+            ? {
+                status: 'failed',
+                error: inspection.error,
+                channelQuestions: handed.length > 0 ? pendingDropped(handed) : Prisma.DbNull,
+              }
             : {
-                channelQuestions: storedInspection(
-                  inspection,
-                  mergeDropped(carried, fresh.dropped)
-                ),
+                channelQuestions: storedInspection(inspection, handed),
                 channelAnswers: answers.length > 0 ? json(answers) : Prisma.DbNull,
               },
       })
