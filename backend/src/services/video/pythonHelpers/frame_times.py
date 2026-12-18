@@ -10,6 +10,7 @@ difference of two of them (``backend/src/services/video/frameClock.ts``).
 from __future__ import annotations
 
 import math
+import sys
 from typing import Sequence
 
 import numpy as np
@@ -28,10 +29,23 @@ def validated_frame_times_ms(times_ms: Sequence[float]) -> list[float] | None:
         return None
     out = [float(v) for v in times_ms]
     if not all(math.isfinite(v) for v in out):
+        _dropped(len(out), "a time that is not a finite number")
         return None
-    if any(b <= a for a, b in zip(out, out[1:])):
+    bad = next((i for i, (a, b) in enumerate(zip(out, out[1:])) if b <= a), None)
+    if bad is not None:
+        _dropped(len(out), f"frame {bad + 1} is not later than frame {bad}")
         return None
     return out
+
+
+def _dropped(count: int, why: str) -> None:
+    """Say on stderr that a file's times were dropped: the extractor exits 0,
+    and the backend logs a successful helper's stderr, so the video going
+    nominal is visible in the log, not only in the export's timeBasis."""
+    sys.stderr.write(
+        f"per-frame times dropped ({count} frames: {why}); "
+        "the video keeps the nominal interval only\n"
+    )
 
 
 def interval_from_times_ms(times_ms: Sequence[float] | None) -> float | None:

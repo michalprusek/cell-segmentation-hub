@@ -88,6 +88,25 @@ def test_unusable_times_are_refused_whole(times):
     assert validated_frame_times_ms(times) is None
 
 
+@pytest.mark.parametrize(
+    "times,why",
+    [
+        ([0.0, 10.0, 10.0], "frame 2 is not later than frame 1"),
+        ([0.0, float("nan"), 20.0], "not a finite number"),
+    ],
+)
+def test_dropped_times_are_said_on_stderr(times, why, capsys):
+    # The extractor still exits 0, so this line is the only trace in the log.
+    validated_frame_times_ms(times)
+    err = capsys.readouterr().err
+    assert "per-frame times dropped (3 frames" in err and why in err
+
+
+def test_too_few_frames_for_a_clock_is_not_a_drop(capsys):
+    assert validated_frame_times_ms([5.0]) is None
+    assert capsys.readouterr().err == ""
+
+
 def test_interval_is_the_median_step():
     ms = [t * 1000 for t in GAPPED_S]
     # Steps 4.69, 4.0, 44.696, 4.023, 4.014 s: the median ignores the pause.
