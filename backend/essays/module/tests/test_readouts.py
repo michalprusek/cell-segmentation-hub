@@ -1125,6 +1125,23 @@ def test_a_partner_answer_refused_beside_the_main_channel_is_refused_once(folder
                        "answers the reader takes no recording holding it: in well E05, it lacks the main channel")
 
 
+def test_a_rule_partner_a_skipped_well_took_away_is_left_out_by_the_rule(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #722, nit 6. 640 InSol was the partner of TIRF 640 by rule 4
+    and only E05 held it; E05 skipped, it is none. The card said the person left
+    640 InSol out, since they answered every Q3 (TIRF 488's, which listed it);
+    nobody declined it for TIRF 640, so the card warns."""
+    files = [folder.add("WellD04_a.nd2", FakeND2([*THREE, "488 InSol", "488 Solution"], base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2([*THREE, "640 InSol"], base=1000))]
+    answers = [_user("Q2", None, "TIRF_488"), _user("Q3", "TIRF_488", "488_InSol"), _user("Q6", "D04", "measure"),
+               _user("Q6", "E05", "skip")]
+    rc, _out = _run_measured(tmp_path, monkeypatch, files, *_answers_flag(answers))
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    unmeasured = {n["params"]["channel"]: (n["level"], n["params"]["by"]) for n in _notices(printed)
+                  if n["code"] == "unmeasured"}
+    assert unmeasured == {"488 Solution": ("info", "user"), "640 InSol": ("warn", "rule")}
+
+
 def test_rule_partners_that_empty_the_run_together_are_asked_about(tmp_path, monkeypatch, folder, capsys):
     """Review of PR #718, round 3, finding 3 (ruled-partners-crossed, on main
     too). Each solution channel is read in one well, at another place in the

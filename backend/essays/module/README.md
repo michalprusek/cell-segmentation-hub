@@ -488,7 +488,9 @@ after the answers, no checkpoint; `3` a channel needs a role: one
   A recorded channel the run does not read (left out by `--irm-name`, or a
   solution channel no measured channel pairs with; one only wells the run
   cannot measure hold was offered by no question, so the rules left it out:
-  `by` is `rule`, a warning) is never dropped silently:
+  `by` is `rule`, a warning; so is one of the laser line of a measured
+  channel whose partner nobody answered, rule 4's to pair, even when another
+  channel's Q3 listed it) is never dropped silently:
   the run prints it as an `unmeasured` notice (§8) and lists it in
   `run_settings.json`, and the app keeps the uploaded files until the run is
   deleted.
