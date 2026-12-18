@@ -7,7 +7,7 @@
  * real ND2 headers); the job row is a table that the Prisma stubs read and
  * write by their where clauses, so a compare-and-set that would miss does.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import path from 'path';
 import { Prisma } from '@prisma/client';
 
@@ -82,13 +82,22 @@ vi.mock('../export/exportFileOperations', () => ({
 
 import {
   EssaysService,
+  ANSWERS_IGNORED_ERROR,
   AWAITING_CHANNELS,
+  CHANNELS_UNREAD_ERROR,
   MAX_CHANNEL_ANSWERS,
   checkChannelAnswers,
   parseChannelAnswers,
   parseInspection,
 } from '../essaysService';
 import { logger } from '../../utils/logger';
+
+// The service's reconcile timer would run the background channel scan
+// (retryUnreadChannels) in the middle of a test; the tests call it themselves.
+vi.useFakeTimers({ toFake: ['setInterval'] });
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const USER = 'user-1';
 const JOB = 'job-1';
@@ -172,14 +181,22 @@ const matches = (r: Row, where: Where) =>
     if (v && typeof v === 'object' && 'in' in (v as object)) {
       return ((v as { in: unknown[] }).in).includes(r[k]);
     }
+    if (v && typeof v === 'object' && 'equals' in (v as object)) {
+      const want = (v as { equals: unknown }).equals;
+      return want === Prisma.DbNull ? r[k] == null : r[k] === want;
+    }
     if (v instanceof Date) {
       return r[k] instanceof Date && (r[k] as Date).getTime() === v.getTime();
     }
     return r[k] === v;
   });
 let tick = 0;
+// A JSON column written as Prisma.DbNull reads back as null, as from the database.
 const write = (r: Row, data: Record<string, unknown>) => {
-  Object.assign(r, data, { updatedAt: new Date(AT.getTime() + ++tick * 1000) });
+  const read = Object.fromEntries(
+    Object.entries(data).map(([k, v]) => [k, v === Prisma.DbNull ? null : v])
+  );
+  Object.assign(r, read, { updatedAt: new Date(AT.getTime() + ++tick * 1000) });
 };
 
 const svc = () => EssaysService.getInstance();
@@ -216,6 +233,18 @@ beforeEach(() => {
       const r = table.find((x) => matches(x, where));
       if (r) write(r, data);
       return r;
+    }
+  );
+  // Only the background scan's query reads the table: the reconcile's sees
+  // nothing, as before these tests used findMany.
+  prismaMock.essayJob.findMany.mockImplementation(
+    async ({ where, orderBy }: { where: Where; orderBy?: { updatedAt?: string } }) => {
+      if (where.status !== AWAITING_CHANNELS) return [];
+      const hit = table.filter((r) => matches(r, where)).map((r) => ({ ...r }));
+      if (orderBy?.updatedAt === 'asc') {
+        hit.sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
+      }
+      return hit;
     }
   );
   prismaMock.essayJob.create.mockImplementation(async ({ data }: { data: Row }) => {
@@ -364,7 +393,6 @@ describe('submitJob asks the folder first', () => {
 
   it.each([
     ['a worker from before /inspect (404)', httpError(404)],
-    ['a worker that does not answer', Object.assign(new Error('timeout'), { code: 'ECONNABORTED' })],
     ['a reply of another shape', { version: 1 }],
   ])('%s: dispatched as before, and logged', async (_what, reply) => {
     inspectReplies = [reply];
@@ -391,6 +419,47 @@ describe('submitJob asks the folder first', () => {
     await svc().submitJob(USER, upload, { irmName: 'IRM' });
     expect(posted('/inspect')).toEqual([]);
     expect(posted('/process')).toHaveLength(1);
+  });
+
+  it.each([
+    ['all its slots taken (503)', httpError(503, 'busy')],
+    ['too slow (504)', httpError(504)],
+    ['no answer in time', Object.assign(new Error('timeout'), { code: 'ECONNABORTED' })],
+  ])('a worker that cannot say now (%s): the job waits with no set, nothing runs', async (_what, reply) => {
+    // Review of #715: these used to dispatch on defaults, so a folder that
+    // asks ran without asking, or stopped at exit 3 for questions nobody saw.
+    inspectReplies = [reply];
+    const res = await svc().submitJob(USER, upload, {});
+    expect(res).toEqual({ jobId: expect.any(String), status: AWAITING_CHANNELS, channelsPending: true });
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelQuestions: null });
+    // The card has nothing to ask yet.
+    expect((await svc().getJob(USER, res.jobId))?.hasChannelQuestions).toBe(false);
+  });
+
+  it('the upload\'s options are kept and handed to the run its answers start', async () => {
+    inspectReplies = [inspection([Q1_NEW])];
+    const { jobId } = await svc().submitJob(USER, upload, { threshold: 0.4, noOverlays: true });
+    expect(table[0].runOptions).toEqual({ threshold: 0.4, noOverlays: true });
+
+    inspectReplies = [inspection([])];
+    await expect(
+      svc().answerChannels(USER, jobId, [{ q: 'Q1', target: 'New', value: 'measure' }])
+    ).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ options: { threshold: 0.4, noOverlays: true } }),
+    ]);
+  });
+
+  it('a row deleted while its channels were read: the reply says so', async () => {
+    http.post.mockImplementationOnce(async () => {
+      table = [];
+      return { data: inspection([Q1_NEW]) };
+    });
+    await expect(svc().submitJob(USER, upload, {})).resolves.toEqual({
+      jobId: expect.any(String),
+      status: 'deleted',
+    });
   });
 });
 
@@ -450,18 +519,86 @@ describe('answerChannels', () => {
     expect(table[0]).toMatchObject({
       status: 'queued',
       channelAnswers: [ANSWER_Q1, ANSWER_Q2],
-      channelQuestions: Prisma.DbNull,
+      channelQuestions: null,
     });
   });
 
   it('answers the worker refuses are not stored', async () => {
     table = [jobRow({ channelQuestions: inspection([Q1_NEW]) })];
-    inspectReplies = [inspection([], { ready: false, error: 'no channel left to trace' })];
+    // The folder read again without them asks the same: these answers are
+    // what does not fit, not the stored set.
+    inspectReplies = [
+      inspection([], { ready: false, error: 'no channel left to trace' }),
+      inspection([Q1_NEW]),
+    ];
     await expect(
       svc().answerChannels(USER, JOB, [{ q: 'Q1', target: 'New', value: 'skip' }])
     ).resolves.toEqual({ ok: false, reason: 'invalid', problems: ['no channel left to trace'] });
-    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
+    expect(posted('/inspect')[1]).toEqual({ inputDir: INPUT });
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null, updatedAt: AT });
     expect(posted('/process')).toEqual([]);
+  });
+
+  it('a stored set the worker no longer asks is replaced, and the page asks the new one', async () => {
+    // Review of #715: after a deploy that changed the questions, every answer
+    // to the stored set was refused and nothing changed, for ever.
+    const KEPT = { q: 'Q1', target: 'Old', value: 'measure' };
+    table = [jobRow({ channelQuestions: inspection([Q1_NEW]), channelAnswers: [KEPT] })];
+    inspectReplies = [
+      inspection([], { ready: false, error: 'Q1 Old: no channel Old' }), // kept + given
+      httpError(422, 'answers: unknown target Old'), // kept alone
+      inspection([Q2]), // none
+    ];
+    await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+      problems: ['Q1 Old: no channel Old'],
+      inspection: kept(inspection([Q2])),
+    });
+    expect(posted('/inspect').map((b) => (b as { answers?: unknown }).answers)).toEqual([
+      [KEPT, ANSWER_Q1],
+      [KEPT],
+      undefined,
+    ]);
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
+    expect(parseInspection(table[0].channelQuestions)?.questions.map((q) => q.q)).toEqual(['Q2']);
+    expect(posted('/process')).toEqual([]);
+  });
+
+  it('a stored set the worker no longer asks, and nothing is left to ask: the run starts', async () => {
+    table = [jobRow({ channelQuestions: inspection([Q1_NEW]) })];
+    inspectReplies = [httpError(422, 'answers: unknown target New'), inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([expect.not.objectContaining({ answers: expect.anything() })]);
+    expect(table[0].status).toBe('queued');
+  });
+
+  it('one request never waits for the worker past the route\'s budget', async () => {
+    // A stopped run: its set is read live, then the answers checked. When the
+    // first reading took nearly all of the 690 s, no second one starts, so
+    // nginx (720 s) never answers for this backend.
+    files.set('status.json', JSON.stringify({ state: 'failed', questions: [{ q: 'Q1', target: 'New' }] }));
+    table = [jobRow({ status: 'failed' })];
+    const t0 = Date.now();
+    let skew = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t0 + skew);
+    try {
+      http.post.mockImplementationOnce(async () => {
+        skew = 680 * 1000;
+        return { data: inspection([Q1_NEW]) };
+      });
+      await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toEqual({
+        ok: false,
+        reason: 'unavailable',
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(table[0]).toMatchObject({ status: 'failed', channelAnswers: null });
   });
 
   it('nothing is stored or run when the worker cannot check the answers', async () => {
@@ -502,16 +639,19 @@ describe('answerChannels', () => {
     });
   });
 
-  it('a worker from before the answers is logged: it runs on its defaults', async () => {
+  it('a worker that took the run without the answers fails the job at once', async () => {
+    // It measures with the defaults the person was asked about, and has no
+    // cancel: the row says so, and no reconcile packages that result.
     table = [jobRow({ channelQuestions: inspection([Q1_NEW]) })];
     inspectReplies = [inspection([])];
     http.post.mockImplementation(async (url: string) =>
       url === '/inspect' ? { data: inspectReplies.shift() } : { status: 202, data: { jobId: JOB } }
     );
     await expect(svc().answerChannels(USER, JOB, [ANSWER_Q1])).resolves.toEqual({
-      ok: true,
-      status: 'queued',
+      ok: false,
+      reason: 'answers_ignored',
     });
+    expect(table[0]).toMatchObject({ status: 'failed', error: ANSWERS_IGNORED_ERROR });
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('took undefined of 1 channel answer(s)'),
       undefined,
@@ -562,6 +702,42 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
     expect(JSON.parse(files.get('KEEP_INPUT.json')!)).toMatchObject({ version: 1 });
   });
 
+  it('a folder that asks nothing now is read again without its headers cache', async () => {
+    // Review of #715: a cached unreadable file hid the channel the run stopped
+    // for; an empty round's submission started the same stopping run again.
+    files.set('status.json', STOPPED);
+    files.set('layout_headers.json', '{"version": 1}');
+    table = [jobRow({ status: 'failed' })];
+    inspectReplies = [inspection([]), inspection([Q1_NEW])];
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: true,
+      inspection: kept(inspection([Q1_NEW])),
+    });
+    expect(files.has('layout_headers.json')).toBe(false);
+    expect(posted('/inspect')).toHaveLength(2);
+  });
+
+  it('and when it still asks nothing, there is nothing to answer', async () => {
+    files.set('status.json', STOPPED);
+    table = [jobRow({ status: 'failed' })];
+    inspectReplies = [inspection([]), inspection([])];
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'nothing_to_ask',
+    });
+    inspectReplies = [inspection([]), inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [])).resolves.toEqual({
+      ok: false,
+      reason: 'nothing_to_ask',
+    });
+    expect(posted('/process')).toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('asks none'),
+      undefined,
+      expect.anything()
+    );
+  });
+
   it('the card offers them while the input is there', async () => {
     files.set('status.json', STOPPED);
     table = [jobRow({ status: 'failed' })];
@@ -578,7 +754,9 @@ describe('rerunJob replays the stored answers', () => {
       { q: 'Q2', target: null, value: 'TIRF_640' },
     ];
     table = [jobRow({ status: 'completed', channelAnswers: answers })];
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    // Answered once: not asked again.
+    expect(posted('/inspect')).toEqual([]);
     expect(posted('/process')).toEqual([
       expect.objectContaining({ jobId: JOB, options: {}, answers }),
     ]);
@@ -586,10 +764,42 @@ describe('rerunJob replays the stored answers', () => {
     expect(table[0].channelAnswers).toEqual(answers);
   });
 
-  it('a job that asked nothing is run without answers', async () => {
+  it('a job that asked nothing is asked first, then run without answers', async () => {
     table = [jobRow({ status: 'completed' })];
-    await svc().rerunJob(USER, JOB);
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT }]);
     expect(posted('/process')[0]).not.toHaveProperty('answers');
+  });
+
+  it('a folder that asks now waits for its answers instead of running on defaults', async () => {
+    table = [jobRow({ status: 'completed', resultZipKey: 'job-1.zip' })];
+    inspectReplies = [inspection([Q1_NEW])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    expect(posted('/process')).toEqual([]);
+    expect(table[0].status).toBe(AWAITING_CHANNELS);
+    expect(parseInspection(table[0].channelQuestions)).toEqual(kept(inspection([Q1_NEW])));
+  });
+
+  it('a worker that cannot say now refuses the rerun and changes nothing', async () => {
+    table = [jobRow({ status: 'completed', resultZipKey: 'job-1.zip' })];
+    inspectReplies = [httpError(503, 'busy')];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'unavailable',
+    });
+    expect(table[0]).toMatchObject({ status: 'completed', resultZipKey: 'job-1.zip', updatedAt: AT });
+    expect(posted('/process')).toEqual([]);
+  });
+
+  it('a job whose options name its channels is not asked, and runs with them', async () => {
+    table = [jobRow({ status: 'completed', runOptions: { irmName: 'IRM', evil: 'x' } })];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/inspect')).toEqual([]);
+    expect(posted('/process')).toEqual([expect.objectContaining({ options: { irmName: 'IRM' } })]);
   });
 
   it('stored answers that cannot be read are not replaced by defaults', async () => {
@@ -633,5 +843,101 @@ describe('the card of a job that waits', () => {
     inspectReplies = [inspection([Q1_NEW])];
     await expect(svc().getChannelQuestions(USER, JOB)).resolves.toMatchObject({ ok: true });
     expect(posted('/inspect')).toEqual([{ inputDir: INPUT }]);
+  });
+});
+
+describe('a job whose channels the worker could not read yet', () => {
+  type Retrying = {
+    retryUnreadChannels(): Promise<void>;
+    lastChannelScan: number;
+    channelRetry: Map<string, { rowAt: number; wait: number; nextAt: number }>;
+  };
+  // The scan runs from the reconcile timer at most every 30 s; a test calls
+  // it directly, as the timer would once the 30 s have passed.
+  const scan = async (): Promise<void> => {
+    const s = svc() as unknown as Retrying;
+    s.lastChannelScan = 0;
+    await s.retryUnreadChannels();
+  };
+  beforeEach(() => {
+    (svc() as unknown as Retrying).channelRetry.clear();
+  });
+
+  it('is found in the database and started when it asks nothing (a restart loses none)', async () => {
+    table = [jobRow()];
+    inspectReplies = [inspection([])];
+    await scan();
+    expect(prismaMock.essayJob.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { status: AWAITING_CHANNELS, channelQuestions: { equals: Prisma.DbNull } },
+      })
+    );
+    expect(posted('/process')).toEqual([expect.objectContaining({ jobId: JOB })]);
+    expect(table[0].status).toBe('queued');
+  });
+
+  it('stores the questions of a folder that asks', async () => {
+    table = [jobRow()];
+    inspectReplies = [inspection([Q1_NEW])];
+    await scan();
+    expect(posted('/process')).toEqual([]);
+    expect(parseInspection(table[0].channelQuestions)).toEqual(kept(inspection([Q1_NEW])));
+    expect((await svc().getJob(USER, JOB))?.hasChannelQuestions).toBe(true);
+  });
+
+  it('waits longer each time the worker still cannot say, then fails after 6 h', async () => {
+    const now = Date.now();
+    table = [
+      jobRow({ id: 'young', updatedAt: new Date(now - 60 * 1000) }),
+      jobRow({ id: 'old', updatedAt: new Date(now - 7 * 60 * 60 * 1000) }),
+    ];
+    // Oldest first.
+    inspectReplies = [httpError(503, 'busy'), httpError(503, 'busy')];
+    await scan();
+    expect(table.find((r) => r.id === 'old')).toMatchObject({
+      status: 'failed',
+      error: CHANNELS_UNREAD_ERROR,
+    });
+    expect(table.find((r) => r.id === 'young')).toMatchObject({ status: AWAITING_CHANNELS });
+    const retry = (svc() as unknown as Retrying).channelRetry;
+    expect(retry.get('young')?.wait).toBe(30 * 1000);
+
+    // Not due yet: not read.
+    await scan();
+    expect(posted('/inspect')).toHaveLength(2);
+    // Due: read, and the next wait doubles.
+    retry.get('young')!.nextAt = 0;
+    inspectReplies = [httpError(503, 'busy')];
+    await scan();
+    expect(retry.get('young')?.wait).toBe(60 * 1000);
+  });
+
+  it('the page reads it on opening, and a folder that asks nothing starts', async () => {
+    table = [jobRow()];
+    inspectReplies = [inspection([])];
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: true,
+      inspection: kept(inspection([])),
+      started: true,
+    });
+    expect(posted('/process')).toHaveLength(1);
+  });
+
+  it('the page reads it on opening; a worker that still cannot say changes nothing', async () => {
+    table = [jobRow()];
+    inspectReplies = [httpError(503, 'busy')];
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'unavailable',
+    });
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelQuestions: null, updatedAt: AT });
+  });
+
+  it('answers sent before its questions were read fit nothing', async () => {
+    table = [jobRow()];
+    await expect(
+      svc().answerChannels(USER, JOB, [{ q: 'Q1', target: 'New', value: 'measure' }])
+    ).resolves.toEqual({ ok: false, reason: 'no_questions' });
+    expect(http.post).not.toHaveBeenCalled();
   });
 });
