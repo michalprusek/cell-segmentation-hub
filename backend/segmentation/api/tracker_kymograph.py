@@ -41,7 +41,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
-import functools
 import hashlib
 import io
 import logging
@@ -93,30 +92,43 @@ router = APIRouter()
 KYMOGRAPH_ANSWER_REVISION = "2026-12-18.1"
 
 
-@functools.lru_cache(maxsize=1)
-def kymograph_answer_version() -> str:
+_answer_version: Optional[str] = None
+
+
+def kymograph_answer_version() -> Optional[str]:
     """What this ML answers a kymograph request with: the revision above and
     the BiNet weights a request without ``kymobutler_weights`` runs (the name
     and, for a staged variant, its pinned SHA256).
 
-    Cached for the process: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read once at
-    import and a weights switch is an ml recreate. Never raises: a default
-    that does not resolve (a mistyped name, or a test environment without
-    KymoButler's dependencies) is named as such, and detection then reports
-    ``velocity_error``, which Node never stores.
+    Kept for the process once known: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read
+    once at import and a weights switch is an ml recreate. None, and asked
+    again next time, when the default does not resolve (a mistyped name, or an
+    environment without KymoButler's dependencies): Node then keeps nothing,
+    because a name that would be the same for every set of weights cannot tell
+    two of them apart. Never raises.
     """
-    try:
-        name = resolve_binet_weights(None)
-        import kymobutler  # noqa: E402  (path set by api.kymograph_velocity)
+    global _answer_version
+    if _answer_version is None:
+        try:
+            name = resolve_binet_weights(None)
+            import kymobutler  # noqa: E402  (path set by api.kymograph_velocity)
 
-        weights = f"{name}:{kymobutler.BINET_WEIGHTS_SHA256.get(name, 'upstream')}"
-    except Exception as exc:  # noqa: BLE001 - reported in the version itself
-        weights = f"unresolved:{type(exc).__name__}"
-    return f"{KYMOGRAPH_ANSWER_REVISION}+{weights}"
+            sha = kymobutler.BINET_WEIGHTS_SHA256.get(name, "upstream")
+        except Exception as exc:  # noqa: BLE001 - answered as "no version"
+            logger.warning(
+                "Kymograph answer version unknown: default weights do not "
+                "resolve (%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
+            return None
+        _answer_version = f"{KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}"
+    return _answer_version
 
 
 class KymographVersionResponse(BaseModel):
-    answer_version: str
+    # None: this ML cannot name its default weights (see above).
+    answer_version: Optional[str]
 
 
 @router.get("/kymograph/version", response_model=KymographVersionResponse)
@@ -124,8 +136,8 @@ def kymograph_version() -> KymographVersionResponse:
     """The version Node puts into the name of every kymograph it keeps.
 
     A plain ``def``: FastAPI runs it on its thread pool, never on
-    ``_KYMOGRAPH_EXECUTOR``, so it answers while a render runs; after the
-    first call it is a cached string.
+    ``_KYMOGRAPH_EXECUTOR``, so it answers while a render runs; once known it
+    is a kept string.
     """
     return KymographVersionResponse(answer_version=kymograph_answer_version())
 

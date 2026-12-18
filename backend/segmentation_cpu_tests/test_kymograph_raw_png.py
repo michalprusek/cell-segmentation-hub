@@ -16,6 +16,7 @@ import base64
 import io
 import struct
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -181,37 +182,47 @@ def test_an_empty_range_is_written_as_zero_as_the_picture_paints_it():
     np.testing.assert_array_equal(_decode(tk._encode_raw_png(kymo, 812.0, 812.0)), 0)
 
 
-def test_every_answer_names_the_version_of_the_ml_that_computed_it(frames):
-    res = _render(_payload(frames))
-    version = tk.kymograph_answer_version()
-    assert res.answer_version == version
-    assert version.startswith(f"{tk.KYMOGRAPH_ANSWER_REVISION}+")
-    # The route Node asks before it looks for a kept answer says the same.
-    assert tk.kymograph_version().answer_version == version
-
-
-def test_the_version_names_the_default_weights(monkeypatch):
+def test_every_answer_names_the_version_of_the_ml_that_computed_it(
+    frames, monkeypatch
+):
+    monkeypatch.setattr(tk, "_answer_version", None)
     monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "stock")
-    tk.kymograph_answer_version.cache_clear()
-    try:
-        import kymobutler  # noqa: F401
-    except Exception:  # noqa: BLE001 - KymoButler's deps are not in every env
-        pytest.skip("KymoButler is not importable here")
-    try:
-        assert tk.kymograph_answer_version().endswith("+stock:upstream")
-    finally:
-        tk.kymograph_answer_version.cache_clear()
+    kb = types.ModuleType("kymobutler")
+    kb.BINET_WEIGHTS_SHA256 = {"finetuned": "33bf"}
+    monkeypatch.setitem(sys.modules, "kymobutler", kb)
+    res = _render(_payload(frames))
+    assert res.answer_version == f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream"
+    # The route Node asks before it looks for a kept answer says the same.
+    assert tk.kymograph_version().answer_version == res.answer_version
 
 
-def test_a_default_that_does_not_resolve_is_named_not_raised(monkeypatch):
+def test_the_version_names_a_staged_variant_by_its_sha(monkeypatch):
+    monkeypatch.setattr(tk, "_answer_version", None)
+    monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "finetuned")
+    kb = types.ModuleType("kymobutler")
+    kb.BINET_WEIGHTS_SHA256 = {"finetuned": "33bf"}
+    monkeypatch.setitem(sys.modules, "kymobutler", kb)
+    assert tk.kymograph_answer_version() == (
+        f"{tk.KYMOGRAPH_ANSWER_REVISION}+finetuned:33bf"
+    )
+
+
+def test_a_default_that_does_not_resolve_is_no_version_and_is_asked_again(
+    monkeypatch,
+):
+    monkeypatch.setattr(tk, "_answer_version", None)
+
     def unknown(_w):
         raise ValueError("unknown KymoButler BiNet weights 'finetuend'")
 
     monkeypatch.setattr(tk, "resolve_binet_weights", unknown)
-    tk.kymograph_answer_version.cache_clear()
-    try:
-        assert tk.kymograph_answer_version() == (
-            f"{tk.KYMOGRAPH_ANSWER_REVISION}+unresolved:ValueError"
-        )
-    finally:
-        tk.kymograph_answer_version.cache_clear()
+    assert tk.kymograph_answer_version() is None
+    assert tk.kymograph_version().answer_version is None
+    # Not kept: once the default resolves, the version is named.
+    monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "stock")
+    kb = types.ModuleType("kymobutler")
+    kb.BINET_WEIGHTS_SHA256 = {}
+    monkeypatch.setitem(sys.modules, "kymobutler", kb)
+    assert tk.kymograph_answer_version() == (
+        f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream"
+    )
