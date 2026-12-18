@@ -68,7 +68,9 @@ taking its wells from ``plan.missing`` measured it too). Properties:
    never fires on answers the page offered.
 8. **A partner is read beside its channel** (round 3): in a run the page can
    start that measures anything, every partner the plan names is held beside
-   its channel by some recording the reader takes.
+   its channel by some recording the reader takes in a well the answers do
+   not leave out (the follow-up review, finding 4: a partner only a well
+   answered "skip" held stayed named).
 
 Properties 4-6 are checked in the first round after the roles (Q2, Q3, Q5
 are all asked there, the partners of rule 4 known), Q1 in every round that
@@ -238,7 +240,8 @@ def _followed(facts: Facts, plan, given, code) -> list:
     if any(well in skipped for well, _recording in code):
         bad.append(("skipped-measured", _where(given), sorted(rec for rec in code if rec[0] in skipped)))
     roles, partners, main = _run(plan)
-    read = [facts.held[rec] for rec in sorted(facts.taken(roles, partners, main))]
+    kept = {rec for rec in facts.held if rec[0] not in skipped}
+    read = [facts.held[rec] for rec in sorted(facts.taken(roles, partners, main, kept))]
     for m, p in sorted(partners.items()):
         if read and not any(m in held and p in held for held in read):
             bad.append(("partner-unread", _where(given), m, p))
@@ -690,6 +693,17 @@ PICKED = [
                   F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("488 InSol",), stage="shifted"),
                   F("WellD05_c.nd2", ("640 InSol",)), F("WellD06_a.nd2", THREE)],
                  id="rule-partners-crossed-and-a-well-without-solutions"),
+    # Finding 4 (P5): 640 InSol only in E05, which Q6 may skip once TIRF 488 is the main
+    # channel; then rule 4's partner is none. With two 640 nm solution channels a
+    # person chooses it, and skipping E05 beside that answer is refused.
+    pytest.param([F("WellD04_a.nd2", (*THREE, "488 InSol")), F("WellE05_a.nd2", (*THREE, "640 InSol"))],
+                 id="rule-partner-only-in-a-well-to-skip"),
+    pytest.param([F("WellD04_a.nd2", (*THREE, "488 InSol", "640 Solution")),
+                  F("WellE05_a.nd2", (*THREE, "640 InSol"))], id="chosen-partner-only-in-a-well-to-skip"),
+    # D05 lacks only 640 InSol: skipped beside E05, it lacks nothing once 640 InSol is no
+    # partner, and the reader measured it against its answer (a wider sweep, seed 508).
+    pytest.param([F("WellD04_a.nd2", (*THREE, "488 InSol")), F("WellD05_a.nd2", (*THREE, "488 InSol")),
+                  F("WellE05_a.nd2", (*THREE, "640 InSol"))], id="skipped-well-lacking-only-a-partner-gone"),
     # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
     # read under the roles, and the partners and the main channel are the names' alone.
     pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),

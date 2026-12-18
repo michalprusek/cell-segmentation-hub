@@ -1308,6 +1308,26 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     invalid.append(_not_an_option(question, a.value))
                 missing[w.well_id] = a.value
                 applied.append(a)
+    # A well answered "skip" is not measured: a partner only such wells hold
+    # beside its channel leaves the column empty in every well the run measures
+    # (follow-up review of #718 round 3, finding 4, on main before #718 too).
+    # The rule's is none and the run says noSolution; one a person chose is
+    # refused with why, as above. Only the plan changes: what each well lacks,
+    # and so which Q6 is asked, stays as the round that asked it weighed it, or
+    # a well asked in the same round would lose its question to this answer.
+    # A Q5 pick cannot do the same: the recordings of a well hold the same kinds
+    # of file, and one the reader refuses beside the partner is not offered alone.
+    skipped = {w for w, value in missing.items() if value == "skip"}
+    if skipped:
+        for k in _unread_partners([t for t in recordings if t.well_id not in skipped], roles, main, known):
+            if k in chosen:
+                gone = sorted({t.well_id for t in recordings if t.well_id in skipped and k in t.held
+                               and known[k] in t.held and reader_refusal(t.held, roles, main, known) is None})
+                invalid.append(f"Q3 {k}: {known[k]!r} is held beside {k} only in "
+                               f"well{'s' if len(gone) > 1 else ''} {', '.join(gone)}, "
+                               "which these answers leave unmeasured")
+            else:
+                partners[k] = None
 
     def order(q):
         return q.q, q.target or ""
