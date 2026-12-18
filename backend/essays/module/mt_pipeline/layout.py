@@ -893,12 +893,13 @@ def _partner_candidates(m: str, solutions: "Sequence[str]", roles: "Mapping[str,
                         recordings: "Sequence[Taken]",
                         others: "Mapping[str, str | None] | None" = None) -> "list[str]":
     """The solution channels measured channel ``m`` may pair with (rule 4, Q3):
-    those a recording holds that is still read with it beside the ``others``
+    those a recording holding both is still read with, beside the ``others``
     partners (a partner's file must show the trace file's fields too). A
-    recording without it does not count: read, it leaves the column empty
+    recording without either does not count: read, it leaves the column empty
     (review of #718 round 2, R2)."""
     return [s for s in solutions
-            if any(s in t.held and reader_refusal(t.held, roles, None, {**(others or {}), m: s}) is None
+            if any(s in t.held and m in t.held
+                   and reader_refusal(t.held, roles, None, {**(others or {}), m: s}) is None
                    for t in recordings)]
 
 
@@ -1292,7 +1293,7 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
         if q == "Q1" and held and target not in held and a.value in ("trace", "measure"):
             raise PlanError(f"Q1 {target}: {known[target].name} is only in wells whose files cannot be read "
                             "or do not make one recording, so no well the run measures has it; "
-                            "it can only be left out")
+                            "it can be neither the channel to trace nor a measured channel")
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")

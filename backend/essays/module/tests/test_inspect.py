@@ -321,7 +321,7 @@ def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_pat
                                                                        flag, code, main):
     """``--tirf-name`` is a Q2 answer nobody was asked. Naming TIRF 640, which only
     the refused E05 has, stops the run before the model loads: like any channel only
-    refused wells hold, it can only be left out (review of #718, S4); it is not
+    refused wells hold, it can be neither traced nor measured (review of #718, S4); it is not
     quietly replaced by TIRF 488. Naming the channel on offer runs, and the card
     says the main channel was answered."""
     loads = fakes.patch_model(monkeypatch)
