@@ -5,7 +5,7 @@ import type { KymographPreviewsUpdatedData } from '@/types/kymograph';
 
 /**
  * Kymograph previews of this project, as the server finishes rendering them
- * (one message per video and channel). See `applyKymographPreviewUpdate` for
+ * (one message per rendered chunk of a video and channel). See `applyKymographPreviewUpdate` for
  * what to do with a message.
  *
  * The hook joins the project room itself, because the kymograph editor has

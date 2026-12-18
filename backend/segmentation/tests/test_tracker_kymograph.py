@@ -1980,8 +1980,9 @@ def test_batch_checks_each_frame_path_once(client, monkeypatch, tmp_path):
     On the CERIT-SC network volume the guard's resolve() of 7 260 rows was half
     of a 60-thumbnail batch.
 
-    Mutation check: drop the ``checked`` record in ``_plan_rows`` and this
-    counts every path three times."""
+    Mutation checks: drop the ``checked`` record in ``_plan_rows`` and this
+    counts every path three times; keep it at module scope and the second
+    request counts nothing."""
     td_path = tmp_path.resolve()
     monkeypatch.setattr(tracker_kymograph, "_UPLOAD_ROOT", td_path)
     pngs = [td_path / f"f{i}.png" for i in range(3)]
@@ -1995,6 +1996,16 @@ def test_batch_checks_each_frame_path_once(client, monkeypatch, tmp_path):
         real_guard(p, label)
 
     monkeypatch.setattr(tracker_kymograph, "_assert_safe_path", counting_guard)
+    names = {str(p) for p in pngs}
+    stated = []
+    real_stat = tracker_kymograph.os.stat
+
+    def counting_stat(p, *args, **kwargs):
+        if str(p) in names:
+            stated.append(str(p))
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(tracker_kymograph.os, "stat", counting_stat)
 
     resp = client.post(
         "/api/v1/kymograph/batch",
@@ -2003,7 +2014,19 @@ def test_batch_checks_each_frame_path_once(client, monkeypatch, tmp_path):
 
     assert resp.status_code == 200, resp.text
     assert all(r["kymograph"] is not None for r in resp.json()["results"])
-    assert sorted(guarded) == sorted(str(p) for p in pngs)
+    assert sorted(guarded) == sorted(names)
+    assert sorted(stated) == sorted(names)
+
+    # The record lives for one request: the next batch checks every path
+    # again, so a frame rewritten in between (drift correction) is stat'ed
+    # afresh, and one moved outside the root is refused.
+    resp = client.post(
+        "/api/v1/kymograph/batch",
+        json=_batch_payload(pngs, _three_polylines()),
+    )
+    assert resp.status_code == 200, resp.text
+    assert sorted(guarded) == sorted(list(names) * 2)
+    assert sorted(stated) == sorted(list(names) * 2)
 
 
 def test_batch_refuses_a_path_outside_the_root_in_every_item_that_names_it(

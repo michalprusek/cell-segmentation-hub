@@ -1728,7 +1728,9 @@ function answerVersion(payload: MlKymographPayload): string | null {
  *  (`kymographs/kymographMlGate.ts`). `signal` drops the call while it is
  *  still waiting, and only then: an aborted waiter rejects with
  *  `KymographRequestAbortedError` without reaching the ML. Interactive
- *  waiters go before background ones. */
+ *  waiters go before preview ones (thumbnails), those before background
+ *  ones, which the gate also holds while a section's shown thumbnails are
+ *  pending. */
 export interface KymographCallOptions {
   signal?: AbortSignal;
   priority?: KymographMlPriority;

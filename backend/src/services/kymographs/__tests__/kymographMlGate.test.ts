@@ -253,6 +253,124 @@ describe('runOnKymographMl', () => {
     expect(gate.kymographMlGateStatus().active).toBe(0);
   });
 
+  it('keeps the permit from background work between the chunks of a shown preview', async () => {
+    // The thumbnail job sends its chunks one after another, and between two of
+    // them it writes PNGs: at that moment nothing waits as 'preview', so the
+    // store's next chunk, already waiting, would take the permit every time.
+    const started: string[] = [];
+    const held = { p1: deferred(), p2: deferred(), b1: deferred() };
+    const task = (name: keyof typeof held) => () => {
+      started.push(name);
+      return held[name].promise;
+    };
+    const releaseHold = gate.holdBackgroundForShownPreviews();
+
+    const P1 = gate.runOnKymographMl('preview', undefined, task('p1'));
+    const B1 = gate.runOnKymographMl('background', undefined, task('b1'));
+    await flush();
+    expect(started).toEqual(['p1']);
+
+    held.p1.resolve();
+    await P1;
+    await flush();
+    // The preview caller is between its requests; the background waits.
+    expect(started).toEqual(['p1']);
+    expect(gate.kymographMlGateStatus()).toEqual({
+      active: 0,
+      waitingInteractive: 0,
+      waitingPreview: 0,
+      waitingBackground: 1,
+    });
+
+    const P2 = gate.runOnKymographMl('preview', undefined, task('p2'));
+    await flush();
+    expect(started).toEqual(['p1', 'p2']);
+
+    releaseHold();
+    await flush();
+    // Released while p2 runs: the background goes next, not before.
+    expect(started).toEqual(['p1', 'p2']);
+    held.p2.resolve();
+    await P2;
+    await flush();
+    expect(started).toEqual(['p1', 'p2', 'b1']);
+    held.b1.resolve();
+    await B1;
+    expect(gate.kymographMlGateStatus().active).toBe(0);
+  });
+
+  it('starts held background work as soon as the last hold is released', async () => {
+    const taskB = vi.fn(async () => 'b');
+    const releaseA = gate.holdBackgroundForShownPreviews();
+    const releaseB = gate.holdBackgroundForShownPreviews();
+    const B = gate.runOnKymographMl('background', undefined, taskB);
+    await flush();
+    // Held on a free gate too.
+    expect(taskB).not.toHaveBeenCalled();
+    expect(gate.kymographMlGateStatus()).toEqual({
+      active: 0,
+      waitingInteractive: 0,
+      waitingPreview: 0,
+      waitingBackground: 1,
+    });
+
+    releaseA();
+    releaseA(); // a second call is a no-op, not a release of B's hold
+    await flush();
+    expect(taskB).not.toHaveBeenCalled();
+
+    releaseB();
+    await expect(B).resolves.toBe('b');
+    expect(gate.kymographMlGateStatus().active).toBe(0);
+  });
+
+  it('never holds interactive work', async () => {
+    const releaseHold = gate.holdBackgroundForShownPreviews();
+    await expect(
+      gate.runOnKymographMl('interactive', undefined, async () => 'i')
+    ).resolves.toBe('i');
+    releaseHold();
+  });
+
+  it('lets background work go once a hold outlives its cap', async () => {
+    vi.useFakeTimers();
+    try {
+      const taskB = vi.fn(async () => 'b');
+      gate.holdBackgroundForShownPreviews(1000); // never released
+      const B = gate.runOnKymographMl('background', undefined, taskB);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(taskB).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(B).resolves.toBe('b');
+      // An expired hold holds nothing later either.
+      await expect(
+        gate.runOnKymographMl('background', undefined, async () => 'c')
+      ).resolves.toBe('c');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a held background waiter whose client left', async () => {
+    const releaseHold = gate.holdBackgroundForShownPreviews();
+    const ctl = new AbortController();
+    const taskB = vi.fn(async () => 'b');
+    const B = gate.runOnKymographMl('background', ctl.signal, taskB);
+    await flush();
+    ctl.abort();
+    await expect(B).rejects.toBeInstanceOf(gate.KymographRequestAbortedError);
+    releaseHold();
+    await flush();
+    expect(taskB).not.toHaveBeenCalled();
+    expect(gate.kymographMlGateStatus()).toEqual({
+      active: 0,
+      waitingInteractive: 0,
+      waitingPreview: 0,
+      waitingBackground: 0,
+    });
+  });
+
   it('releases the permit when a task throws synchronously', async () => {
     const taskB = vi.fn(async () => 'b');
     const A = gate.runOnKymographMl('background', undefined, () => {

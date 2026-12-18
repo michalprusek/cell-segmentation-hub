@@ -4,18 +4,25 @@
  *
  * ONE job runs at a time in the whole process, first come first served, and a
  * (container, channel) that is already queued or running is not queued again.
- * A job that has more to render after a chunk while another key waits ends
+ * Each chunk is announced as soon as it is written, and the first one holds
+ * the cards a section shows (`KYMO_PREVIEW_SHOWN_ITEMS`). A job that has more
+ * to render after a chunk while a key waits that has not had a turn yet ends
  * its turn there and goes to the back of the queue; its next turn recomputes
- * what is missing. So the sections of a project page each get thumbnails
- * after one chunk per waiting key, not after every microtubule of the videos
- * queued before them. Each chunk is announced as soon as it is written, and
- * the first one is the cards a section shows (`KYMO_PREVIEW_SHOWN_ITEMS`).
+ * what is missing. So every section of a project page gets its shown cards
+ * after one chunk per section queued before it, not after every microtubule
+ * of those videos, and a job takes one extra turn (one more read of the
+ * index and the container's polygons) per key that arrives while it runs,
+ * not one per chunk.
+ *
  * The ML service renders kymographs on a one-worker executor
  * (`_KYMOGRAPH_EXECUTOR` in `tracker_kymograph.py`), and every batch a job
  * sends goes through the kymograph ML gate as 'preview'
  * (`kymographMlGate.ts`): after the editor's requests, before exports and the
  * kymograph store's prefill. So an editor request waits at most for the one
- * chunk already in flight, never for a whole job.
+ * chunk already in flight, never for a whole job. From the request until a
+ * job's shown chunk has been rendered, the job also holds background ML work
+ * (`holdBackgroundForShownPreviews`), so the prefill's chunks do not take
+ * turns with it; the rest of the job does not hold anything.
  *
  * One exception to the de-duplication: a request that arrives while its key
  * runs and needs a file that job never planned (an MT edited, a trackId
@@ -68,6 +75,7 @@ import {
   resolvePreviewColour,
 } from './kymographPreviewPaths';
 import { isKymographStoreFileName } from './kymographRenderStore';
+import { holdBackgroundForShownPreviews } from './kymographMlGate';
 
 /** ≤ 256 px on the long side. The spec leaves the size to the builder; the
  *  kymograph is fitted inside (`fit: 'inside'`) and never enlarged. */
@@ -101,12 +109,15 @@ export const KYMO_PREVIEW_BATCH_ITEMS = 60;
  * The cards a section of the project page shows before "Show more"
  * (`KYMO_CARDS_PER_PAGE` in `src/components/project/kymographs/
  * kymographProjectView.ts`): the first tracks of the index, in its order,
- * which is the order of both the cards and `missing`. A job with more than
- * one chunk to render sends these first, as a chunk of their own, so the
- * section fills after that request instead of after the whole job (282
- * microtubules took 23 s in production on 2026-12-18). A job of at most
- * `KYMO_PREVIEW_BATCH_ITEMS` stays one request: when the rows are not cached
- * yet, every chunk decodes all the channel's frames once more.
+ * which is the order of both the cards and `missing`. A job sends these in
+ * its first request, so the section fills after that request instead of after
+ * the whole job (282 microtubules took 23 s in production on 2026-12-18).
+ * That first request is the remainder of N / `KYMO_PREVIEW_BATCH_ITEMS`,
+ * grown to hold the shown cards, so a job still makes ceil(N / 60) requests:
+ * when the rows are not cached yet, every request decodes all the channel's
+ * frames once more (the ML's "kymograph batch" log line counts a decode per
+ * frame for every request), which costs more than the up to 30 extra items in
+ * the first one.
  */
 export const KYMO_PREVIEW_SHOWN_ITEMS = 30;
 
@@ -134,6 +145,11 @@ interface RenderJob {
   key: string;
   containerId: string;
   channel: string;
+  /** True until the job's turn starts: its shown cards may still be missing,
+   *  so a running job hands the slot over to it after a chunk. */
+  fresh: boolean;
+  /** Releases the job's hold on background ML work, while it has one. */
+  releaseHold: (() => void) | null;
 }
 
 const LOG_CONTEXT = 'KymographPreviews';
@@ -152,6 +168,13 @@ async function listDir(dir: string): Promise<Dirent[]> {
     }
     throw error;
   }
+}
+
+/** Ends a job's hold on background ML work, if it still has one. */
+function releaseHold(job: RenderJob): void {
+  const release = job.releaseHold;
+  job.releaseHold = null;
+  release?.();
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -211,7 +234,13 @@ export class KymographPreviewService {
         this.runningNeeds.add(p.filePath);
       }
     } else if (!this.queue.some(job => job.key === key)) {
-      this.queue.push({ key, containerId, channel });
+      this.queue.push({
+        key,
+        containerId,
+        channel,
+        fresh: true,
+        releaseHold: holdBackgroundForShownPreviews(),
+      });
       void this.pump();
     }
     return { queued: true, missing: missing.length };
@@ -368,6 +397,12 @@ export class KymographPreviewService {
       this.running = null;
       this.runningPlan = null;
       this.runningNeeds.clear();
+      releaseHold(job);
+      if (unplanned) {
+        // Its new versions' shown cards are missing: a fresh job again.
+        job.fresh = true;
+        job.releaseHold = holdBackgroundForShownPreviews();
+      }
       if (unplanned || yielded) {
         this.queue.push(job);
       }
@@ -375,10 +410,12 @@ export class KymographPreviewService {
     }
   }
 
-  /** One turn of a job. Answers true when it stopped after a chunk because
-   *  another key waits, with more of its own still to render: the caller
-   *  queues it again. */
-  private async runJob({ containerId, channel }: RenderJob): Promise<boolean> {
+  /** One turn of a job. Answers true when it stopped after a chunk because a
+   *  key that has not had a turn waits, with more of its own still to render:
+   *  the caller queues it again. */
+  private async runJob(job: RenderJob): Promise<boolean> {
+    const { containerId, channel } = job;
+    job.fresh = false;
     const started = this.now();
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
@@ -401,14 +438,19 @@ export class KymographPreviewService {
       const shownIds = new Set(
         index.tracks.slice(0, KYMO_PREVIEW_SHOWN_ITEMS).map(tr => tr.trackId)
       );
-      // `missing` is in index order, so the shown ones are its prefix.
-      const shownMissing = missing.findIndex(p => !shownIds.has(p.trackId));
-      const firstChunk =
-        missing.length > KYMO_PREVIEW_BATCH_ITEMS && shownMissing !== 0
-          ? shownMissing < 0
-            ? missing.length
-            : shownMissing
-          : KYMO_PREVIEW_BATCH_ITEMS;
+      // `missing` is in index order, so the shown ones are its prefix and the
+      // first chunk holds them all.
+      const shownMissing = missing.filter(p => shownIds.has(p.trackId)).length;
+      if (shownMissing === 0) {
+        releaseHold(job);
+      }
+      // See KYMO_PREVIEW_SHOWN_ITEMS: ceil(N / 60) requests, the first one
+      // the remainder grown to hold the shown cards.
+      const per = KYMO_PREVIEW_BATCH_ITEMS;
+      const firstChunk = Math.max(
+        shownMissing,
+        missing.length - per * (Math.ceil(missing.length / per) - 1)
+      );
       for (let start = 0; start < missing.length; ) {
         const chunk = missing.slice(
           start,
@@ -437,6 +479,8 @@ export class KymographPreviewService {
             error: error instanceof Error ? error : new Error(String(error)),
           }));
         }
+        // The shown chunk has been through the ML: background work may go.
+        releaseHold(job);
 
         for (let i = 0; i < chunk.length; i++) {
           const target = chunk[i];
@@ -467,7 +511,7 @@ export class KymographPreviewService {
         if (chunkRendered.length > 0) {
           this.announce(row.projectId, containerId, channel, chunkRendered);
         }
-        if (start < missing.length && this.queue.length > 0) {
+        if (start < missing.length && this.queue.some(j => j.fresh)) {
           yielded = true;
           break;
         }
