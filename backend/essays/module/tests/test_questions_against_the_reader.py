@@ -603,7 +603,7 @@ PICKED = [
     # Q3 weighs a candidate beside the partners the rule chose: 488 Solution fits only
     # in D04, where 640 InSol, TIRF 640's partner by rule, is at another place. The
     # hole generated seeds 910 and 2525 found in a wider run (kept here, round 3: the
-    # seeds draw other folders since the generator moves files along y too).
+    # review found that the seeds no longer catch it).
     pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF 488", "TIRF 640")), F("WellD04_b.nd2", ("488 InSol", "488 Solution")),
                   F("WellD04_c.nd2", ("640 InSol",), stage="shifted"),
                   F("WellD05_a.nd2", ("IRM", "TIRF 488", "TIRF 640")), F("WellD05_b.nd2", ("488 InSol",)),
@@ -636,6 +636,16 @@ PICKED = [
     pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF 640")), F("WellD04_b.nd2", ("640 InSol",)),
                   F("WellD05_a.nd2", THREE), F("WellD05_b.nd2", ("488 InSol",)),
                   F("WellD05_c.nd2", ("640 InSol",), stage="shifted")], id="main-channel-beside-the-rule-partners"),
+    # Round 3, finding 4 (the owner's decision): TIRF 488's own solution channels are
+    # only at another place, or only in a refused well, and 640 InSol fits: no
+    # question offers 640 InSol alone; TIRF 488 has no partner.
+    pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488", "640 InSol")) for w in ("D04", "D05")]
+                 + [F(f"Well{w}_{x}.nd2", (name,), stage="shifted") for w in ("D04", "D05")
+                    for x, name in (("b", "488 InSol"), ("c", "488 Solution"))],
+                 id="its-line-only-at-another-place"),
+    pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488", "640 InSol")) for w in ("D04", "D05")]
+                 + [F("WellE05_a.nd2", ("IRM", "TIRF 488", "488 InSol")), F("WellE05_b.nd2", ("IRM",))],
+                 id="its-line-only-in-a-refused-well"),
     # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
     # read under the roles, and the partners and the main channel are the names' alone.
     pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),
