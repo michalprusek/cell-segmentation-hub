@@ -565,7 +565,8 @@ most 5000 like `answers`): answers the job had that the folder no longer
 took, dropped before a **Run again** read it afresh, or before a round of
 questions the run's answers come from. The run never follows them; it names
 each on the card (`answerNoLongerApplies`, `--dropped-answers`), except one
-whose question the run's own answers answer again. Progress is handed to
+whose question a person's answer the run follows answers again (a default
+the run took does not count). Progress is handed to
 the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).

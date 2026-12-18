@@ -597,9 +597,12 @@ does not read, `wellsSkipped` (`n`, `wells`: the wells an answer left
 out, which have no row in any table, `wells.csv` included), and
 `answerNoLongerApplies` (info), one per answer the app had stored and dropped
 before this run because the folder no longer asks it (`--dropped-answers`,
-never followed; one whose question `--answers` answers again is not named):
+never followed; one whose question a person's answer in `--answers`
+answers again is not named, a default the run took does not count):
 `question`, `target` and `answer` in channel names, and
-`reason`, one of `roleByRule`, `oneMainChannel` (with `main`),
+`reason`, one of `roleByRule`, `oneMainChannel` (with `main`; a run that
+took its own default for Q2 gives `notAsked` instead, as that one was not
+the only measured channel),
 `partnerByRule` (with `solution`), `noPartner`, `notMeasured`,
 `wellComplete`, `wellRefused` and `notAsked`; after the last well
 come `saturated` (at least 0.1 % of the band pixels of a channel, over every
