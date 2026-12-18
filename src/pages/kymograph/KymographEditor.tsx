@@ -95,6 +95,7 @@ import {
 } from './hooks/useKymographRender';
 import {
   kymographShortcutCategories,
+  KYMO_TAB_SCOPE_ATTR,
   useKymographShortcuts,
 } from './hooks/useKymographShortcuts';
 import {
@@ -1012,15 +1013,30 @@ export default function KymographEditor() {
     listConfirmOpen;
   // A re-detection on its way replaces what would be edited.
   const editable = !redetecting;
+  // Undo and redo change lines too: not while they are hidden.
+  const historyAllowed = editable && trajectoriesVisible;
+  // A line being drawn, or a merge's first point: work a tool change drops.
+  const toolBusy =
+    editor.state.draft.length > 0 || editor.state.mergeFrom !== null;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => chooseTool('select'),
     toolDraw: () => chooseTool('draw'),
     toolSplit: () => chooseTool('split'),
     toolMerge: () => chooseTool('merge'),
     toolDelete: () => chooseTool('delete'),
-    // An untracked polyline has only Select: Tab moves the focus there.
-    cycleTool: isTransient ? undefined : () => cycleTool(1),
-    cycleToolBack: isTransient ? undefined : () => cycleTool(-1),
+    // An untracked polyline has only Select: Tab moves the focus there. While
+    // a line is being drawn or a merge has its first point, Tab is taken and
+    // does nothing: changing the tool would drop that work, with no undo.
+    cycleTool: isTransient
+      ? undefined
+      : toolBusy
+        ? () => undefined
+        : () => cycleTool(1),
+    cycleToolBack: isTransient
+      ? undefined
+      : toolBusy
+        ? () => undefined
+        : () => cycleTool(-1),
     // Not while hidden: it would delete a line the user cannot see.
     deleteTrajectory:
       editable && trajectoriesVisible
@@ -1029,8 +1045,10 @@ export default function KymographEditor() {
             if (id !== null) apply({ type: 'deleteTrajectory', id });
           }
         : undefined,
-    undo: editable ? undo : undefined,
-    redo: editable ? redo : undefined,
+    // Not while hidden either: they would remove or restore lines the user
+    // cannot see, as Delete would.
+    undo: historyAllowed ? undo : undefined,
+    redo: historyAllowed ? redo : undefined,
     save: () => void mutations.requestSave(),
     prevTrack: prev
       ? () => request({ kind: 'track', trackId: prev.trackId })
@@ -1208,6 +1226,13 @@ export default function KymographEditor() {
               label={imageAlt}
               style={imageStyle}
             />
+          ) : raw.status === 'decoding' ? (
+            // The raw PNG of this kymograph is being decoded: the server's
+            // image, in its own window, would flash before the canvas.
+            <div
+              className="h-full w-full bg-black"
+              data-testid="kymograph-decoding"
+            />
           ) : undefined
         }
         controlsRef={viewerControls}
@@ -1368,8 +1393,13 @@ export default function KymographEditor() {
         />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <KymographTopToolbar
-            canUndo={isLoaded && editable && editor.canUndo}
-            canRedo={isLoaded && editable && editor.canRedo}
+            canUndo={isLoaded && historyAllowed && editor.canUndo}
+            canRedo={isLoaded && historyAllowed && editor.canRedo}
+            historyHint={
+              trajectoriesVisible
+                ? null
+                : String(t('kymographEditor.trajectories.historyHidden'))
+            }
             onUndo={undo}
             onRedo={redo}
             channels={channels}
@@ -1390,7 +1420,13 @@ export default function KymographEditor() {
             canSave={!readOnly && isDirty}
             onSave={() => void mutations.requestSave()}
           />
-          <div className="flex min-h-0 flex-1 flex-col p-3">{centre}</div>
+          {/* Tab walks the tools here, as on the rail (useKymographShortcuts). */}
+          <div
+            className="flex min-h-0 flex-1 flex-col p-3"
+            {...{ [KYMO_TAB_SCOPE_ATTR]: '' }}
+          >
+            {centre}
+          </div>
         </main>
         {!noTracks && !tracks.isPending && (
           <>

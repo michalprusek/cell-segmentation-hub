@@ -272,7 +272,10 @@ Editing:
   kept up to its point and the later one from its point on, so no frame ever
   holds two points. <kbd>D</kbd> deletes the trajectory you click.
   <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> walk the tools in the
-  rail's order, and a second click on the armed tool goes back to Select.
+  rail's order while the focus is on the page, the kymograph or the rail
+  (elsewhere they move the focus, and while a line is being drawn or a merge
+  has its first point they do nothing), and a second click on the armed tool
+  goes back to Select.
   Until December 2026 <kbd>D</kbd> drew and <kbd>M</kbd> merged.
 - **Extending a trajectory:** select it, switch to <kbd>P</kbd> and click its
   first or last point (with the Draw tool its two ends are drawn bigger, in
@@ -285,19 +288,21 @@ Editing:
   trajectories** in the sidebar hide them to show the kymograph under them;
   the choice is remembered for you in this browser. The bands of changed
   frames, the row under the pointer and the metrics stay. Hiding drops a line
-  being drawn or a merge half-way, as <kbd>Esc</kbd> does, and
-  <kbd>Delete</kbd> deletes nothing while they are hidden; choosing a tool
-  shows them again.
+  being drawn or a merge half-way, as <kbd>Esc</kbd> does. While they are
+  hidden, <kbd>Delete</kbd>, **Undo** and **Redo** wait, since they would
+  change lines you cannot see; choosing a tool shows them again.
 - **Display** works as in the video editor: **Min** and **Max** with the
   histogram, **Auto** (ImageJ's rule, fitted to this kymograph; press again to
   saturate more), **Brightness**, **Contrast** and **Smooth image**. The
-  kymograph opens with Auto's window. Min, Max, Brightness and Contrast are
-  kept for you per video and channel in this browser, apart from the video
-  editor's, and Smooth image (off at first) for the whole browser; **Reset**
-  goes back to Auto and 100 %. Min and Max need the kymograph's raw intensities from the
-  server; a server that does not send them yet shows the server's image, where
-  only Brightness, Contrast and Smooth image apply, and the card says so. The
-  **PNG** download is still the server's image, not the display settings.
+  kymograph opens at its data range, from the dimmest to the brightest sample,
+  as the video editor opens a video; Min never passes Max. Min, Max,
+  Brightness and Contrast are kept for you per video and channel in this
+  browser, apart from the video editor's, and Smooth image (off at first) for
+  the whole browser; **Reset** goes back to the data range and 100 %. Min and
+  Max need the kymograph's raw intensities from the server; a server that does
+  not send them yet shows the server's image, where only Brightness, Contrast
+  and Smooth image apply, and the card says so. The **PNG** download is still
+  the server's image, not the display settings.
 - Drag a vertex of the selected trajectory to move it, right-click it to
   delete it, and <kbd>Shift</kbd>+click a segment of the selected trajectory
   to insert one. All keys and gestures:

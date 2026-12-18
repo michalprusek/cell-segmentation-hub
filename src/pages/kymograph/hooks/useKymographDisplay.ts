@@ -93,15 +93,24 @@ export interface KymographDisplay {
   setContrast(v: number): void;
   /** One press of ImageJ's Auto; null without samples. */
   auto: (() => void) | null;
-  /** Back to Auto's window and 100 / 100; forgets the stored settings. */
+  /** Back to the data range and 100 / 100; forgets the stored settings. */
   reset(): void;
+}
+
+/** The window a kymograph opens with: its data range, as the video editor
+ *  fits a new video (`fittedWindow`): whole numbers, Max at least 1. */
+function dataWindow(samples: KymoSamples): [number, number] {
+  const hi = Math.max(1, Math.round(samples.max));
+  return [Math.max(0, Math.min(Math.round(samples.min), hi)), hi];
 }
 
 /**
  * The Display card's state for the kymograph shown: per user, per video, per
  * channel, in this browser (`kymographDisplay.ts`). Nothing is stored until
- * the user changes something; until then the window is Auto's first press on
- * the kymograph, as ImageJ's Auto would set it.
+ * the user changes something; until then the window is the kymograph's data
+ * range, as the video editor opens a video (`fittedWindow` in
+ * ImageDisplayContext, ImageJ's "open a 16-bit image"), and Auto's first
+ * press is its first step there too.
  *
  * The settings of the video and channel shown are DERIVED from what is stored
  * and from the last edit made to that same video and channel, never reset in
@@ -133,12 +142,8 @@ export function useKymographDisplay(
       ? edit.settings
       : (stored ?? DEFAULT_KYMO_DISPLAY);
 
-  const initial = useMemo(
-    () => (samples ? autoWindowStep(samples, 0) : null),
-    [samples]
-  );
   const shown: [number, number] | null = samples
-    ? (settings.window ?? initial?.window ?? [samples.min, samples.max])
+    ? (settings.window ?? dataWindow(samples))
     : null;
 
   // ---- Writing, debounced and flushed when the scope changes ----
@@ -169,25 +174,19 @@ export function useKymographDisplay(
     timer.current = setTimeout(flush, WRITE_DELAY_MS);
   };
 
-  // Auto's progressive threshold. The window shown before any choice IS a
-  // first press, so the user's first press goes on from there; otherwise it
-  // would give the same window and look like nothing happened.
+  // Auto's progressive threshold: each press on the same kymograph saturates
+  // more, a press on another one (or after Reset) starts over.
   const autoRef = useRef({ key: '', threshold: 0 });
-  const handleAuto =
-    samples && initial
-      ? () => {
-          const key = `${scope}::${sampleId(samples)}`;
-          const previous =
-            autoRef.current.key === key
-              ? autoRef.current.threshold
-              : settings.window === null
-                ? initial.threshold
-                : 0;
-          const step = autoWindowStep(samples, previous);
-          autoRef.current = { key, threshold: step.threshold };
-          update({ ...settings, window: step.window });
-        }
-      : null;
+  const handleAuto = samples
+    ? () => {
+        const key = `${scope}::${sampleId(samples)}`;
+        const previous =
+          autoRef.current.key === key ? autoRef.current.threshold : 0;
+        const step = autoWindowStep(samples, previous);
+        autoRef.current = { key, threshold: step.threshold };
+        update({ ...settings, window: step.window });
+      }
+    : null;
 
   const [smoothImage, setSmooth] = useState(() => {
     try {
@@ -211,11 +210,23 @@ export function useKymographDisplay(
     contrast: settings.contrast,
     smoothImage,
     setSmoothImage,
+    // As the video editor (`setWindowMin`/`setWindowMax` in
+    // ImageDisplayContext): Min never passes Max, nor Max Min, and Max stays
+    // on the card's axis (the data max, or a stored Max above it). A crossed
+    // pair would paint the swapped window while the fields said otherwise,
+    // and be stored so.
     setWindowMin: v => {
-      if (shown) update({ ...settings, window: [v, shown[1]] });
+      if (shown) {
+        const min = Math.max(0, Math.min(Math.round(v), shown[1]));
+        update({ ...settings, window: [min, shown[1]] });
+      }
     },
     setWindowMax: v => {
-      if (shown) update({ ...settings, window: [shown[0], v] });
+      if (shown && samples) {
+        const top = Math.max(1, samples.max, shown[1]);
+        const max = Math.min(top, Math.max(Math.round(v), shown[0]));
+        update({ ...settings, window: [shown[0], max] });
+      }
     },
     setBrightness: v => update({ ...settings, brightness: v }),
     setContrast: v => update({ ...settings, contrast: v }),

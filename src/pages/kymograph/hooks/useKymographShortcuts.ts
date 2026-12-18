@@ -362,6 +362,40 @@ function isControlKey(event: KeyboardEvent): boolean {
 }
 
 /**
+ * A printable key (a letter, a digit, Space) pressed on a focused Select
+ * belongs to it: Radix picks the option starting with that letter even while
+ * the list is closed. As a shortcut too, T on the channel list toggled the
+ * trajectories AND switched the channel. Ctrl / Cmd combinations still reach
+ * the editor (Ctrl+S saves from there).
+ */
+function isTypeToSelect(event: KeyboardEvent): boolean {
+  return (
+    event.key.length === 1 &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    event.target instanceof Element &&
+    event.target.closest('[role="combobox"]') !== null
+  );
+}
+
+/**
+ * Where Tab walks the tools instead of moving the focus: nothing focused (the
+ * page itself), the kymograph, or the tool rail. Everywhere else (a button, a
+ * slider, a switch, the sidebar's edge, a row of the list) Tab moves the focus
+ * as anywhere else, so the page stays usable from the keyboard.
+ */
+export const KYMO_TAB_SCOPE_ATTR = 'data-kymo-tab-scope';
+
+function isToolTabTarget(target: EventTarget | null): boolean {
+  // Not an element, or the page's own body: nothing has the focus.
+  if (!(target instanceof Element)) return true;
+  if (target === document.body || target === document.documentElement) {
+    return true;
+  }
+  return target.closest(`[${KYMO_TAB_SCOPE_ATTR}]`) !== null;
+}
+
+/**
  * The editor's keyboard shortcuts, on `window`. A handled key is
  * `preventDefault`ed: Ctrl+S must not open the browser's save dialog. A key
  * with no handler is left alone.
@@ -382,8 +416,14 @@ export function useKymographShortcuts(
       // Another control has handled it already.
       if (event.defaultPrevented) return;
       if (isTyping(event.target) || isInOpenPopup(event.target)) return;
-      if (isControlKey(event)) return;
+      if (isControlKey(event) || isTypeToSelect(event)) return;
       const action = matchKymographShortcut(event);
+      if (
+        (action === 'cycleTool' || action === 'cycleToolBack') &&
+        !isToolTabTarget(event.target)
+      ) {
+        return;
+      }
       const handler = action ? latest.current[action] : undefined;
       if (!handler) return;
       event.preventDefault();

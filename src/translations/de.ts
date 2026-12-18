@@ -2308,9 +2308,9 @@ export default {
         metrics:
           'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind.',
         display:
-          'Anzeige oben in der Seitenleiste funktioniert wie im Video-Editor: Bild glätten, ein Histogramm mit Auto, Min und Max, Helligkeit, Kontrast und Zurücksetzen. Der Kymograph wird in Ihrem Browser aus seinen Rohintensitäten gezeichnet, in der Farbe des Kanals. Dieser Browser merkt sich Min, Max, Helligkeit und Kontrast pro Benutzer, Video und Kanal, getrennt von denen des Video-Editors, und Bild glätten für alle Kymographen; bis Sie sie ändern, sind Min und Max das, was Auto auf dem Kymographen ergibt. Sendet der Server keine Rohintensitäten, gibt es Min und Max nicht, und Helligkeit, Kontrast und Bild glätten wirken auf das Bild des Servers.',
+          'Anzeige oben in der Seitenleiste funktioniert wie im Video-Editor: Bild glätten, ein Histogramm mit Auto, Min und Max, Helligkeit, Kontrast und Zurücksetzen. Der Kymograph wird in Ihrem Browser aus seinen Rohintensitäten gezeichnet, in der Farbe des Kanals. Dieser Browser merkt sich Min, Max, Helligkeit und Kontrast pro Benutzer, Video und Kanal, getrennt von denen des Video-Editors, und Bild glätten für alle Kymographen; bis Sie sie ändern, umfassen Min und Max alle Intensitäten des Kymographen, von der dunkelsten bis zur hellsten, wie im Video-Editor. Sendet der Server keine Rohintensitäten, gibt es Min und Max nicht, und Helligkeit, Kontrast und Bild glätten wirken auf das Bild des Servers.',
         hide:
-          'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf bewirkt bei ausgeblendeten Trajektorien nichts. Dieser Browser merkt sich die Wahl.',
+          'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf, Rückgängig und Wiederholen warten, solange sie ausgeblendet sind, da sie Linien ändern würden, die Sie nicht sehen. Dieser Browser merkt sich die Wahl.',
       },
       shortcutGroups: {
         tools: 'Werkzeuge',
@@ -3600,7 +3600,8 @@ export default {
       hide: 'Trajektorien ausblenden',
       show: 'Trajektorien einblenden',
       hiddenNote:
-        'Die Trajektorien sind ausgeblendet. Mit {{key}} oder dem Auge blenden Sie sie wieder ein; die Wahl eines Werkzeugs blendet sie ebenfalls ein.',
+        'Die Trajektorien sind ausgeblendet. Mit {{key}} oder dem Auge blenden Sie sie wieder ein; die Wahl eines Werkzeugs blendet sie ebenfalls ein. Bis dahin warten Entf, Rückgängig und Wiederholen.',
+      historyHidden: 'Blenden Sie die Trajektorien ein, um rückgängig zu machen oder zu wiederholen',
     },
     display: {
       autoHint:

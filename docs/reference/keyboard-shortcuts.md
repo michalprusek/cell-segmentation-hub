@@ -117,8 +117,11 @@ arrow keys changed the microtubule.
 | <kbd>PgUp</kbd>                                                              | Previous microtubule                                                                    |
 | <kbd>PgDn</kbd>                                                              | Next microtubule                                                                        |
 
-While the trajectories are hidden, <kbd>Delete</kbd> deletes nothing; choosing a
-tool shows them again. The arrow keys, <kbd>Home</kbd>, <kbd>End</kbd>,
+While the trajectories are hidden, <kbd>Delete</kbd>, undo and redo do nothing;
+choosing a tool shows them again. <kbd>Tab</kbd> walks the tools while the
+focus is on the page, the kymograph or the rail; elsewhere it moves the focus,
+and while a line is being drawn or a merge has its first point it does nothing.
+A letter typed on a focused list (the channel) belongs to the list. The arrow keys, <kbd>Home</kbd>, <kbd>End</kbd>,
 <kbd>PgUp</kbd> and <kbd>PgDn</kbd> belong to a slider, the channel list or the
 sidebar's edge while one of them has the focus.
 

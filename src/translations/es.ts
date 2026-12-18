@@ -2291,9 +2291,9 @@ export default {
         metrics:
           'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir.',
         display:
-          'Visualización, arriba en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda Mín, Máx, Brillo y Contraste por usuario, vídeo y canal, aparte de los del editor de vídeo, y Suavizar imagen para todos los kimógrafos; hasta que los cambie, Mín y Máx son lo que da Auto en el kimógrafo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
+          'Visualización, arriba en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda Mín, Máx, Brillo y Contraste por usuario, vídeo y canal, aparte de los del editor de vídeo, y Suavizar imagen para todos los kimógrafos; hasta que los cambie, Mín y Máx abarcan todas las intensidades del kimógrafo, de la más oscura a la más brillante, como en el editor de vídeo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
         hide:
-          'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr no hace nada mientras están ocultas. Este navegador recuerda la elección.',
+          'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr, Deshacer y Rehacer esperan mientras están ocultas, porque cambiarían líneas que no ve. Este navegador recuerda la elección.',
       },
       shortcutGroups: {
         tools: 'Herramientas',
@@ -3571,7 +3571,8 @@ export default {
       hide: 'Ocultar trayectorias',
       show: 'Mostrar trayectorias',
       hiddenNote:
-        'Las trayectorias están ocultas. Pulse {{key}} o el ojo para mostrarlas; elegir una herramienta también las muestra.',
+        'Las trayectorias están ocultas. Pulse {{key}} o el ojo para mostrarlas; elegir una herramienta también las muestra. Hasta entonces, Supr, Deshacer y Rehacer esperan.',
+      historyHidden: 'Muestre las trayectorias para deshacer o rehacer',
     },
     display: {
       autoHint:

@@ -16,8 +16,8 @@ import { hexToRgb } from '@/lib/hexColor';
 import { buildLut, tintThroughLut } from '@/lib/windowLevel';
 
 export interface KymoDisplaySettings {
-  /** [min, max] in the samples' units; null: not chosen, Auto's first press
-   *  on the kymograph shown decides it. */
+  /** [min, max] in the samples' units; null: not chosen, the kymograph
+   *  shown opens at its data range. */
   window: [number, number] | null;
   /** Percent, 0..200, as in the video editor. */
   brightness: number;

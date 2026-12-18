@@ -23,6 +23,7 @@ import {
   type RailAccent,
 } from '@/pages/segmentation/components/rail/railStyles';
 import {
+  KYMO_TAB_SCOPE_ATTR,
   kymographShortcutKeys,
   type KymoShortcutAction,
 } from '../hooks/useKymographShortcuts';
@@ -120,7 +121,12 @@ export function KymographToolRail({
     );
 
   return (
-    <div className={RAIL_COLUMN} data-testid="kymograph-tool-rail">
+    // Tab walks the tools from here too (useKymographShortcuts).
+    <div
+      className={RAIL_COLUMN}
+      data-testid="kymograph-tool-rail"
+      {...{ [KYMO_TAB_SCOPE_ATTR]: '' }}
+    >
       <div
         role="group"
         aria-label={String(t('kymographEditor.header.tools'))}

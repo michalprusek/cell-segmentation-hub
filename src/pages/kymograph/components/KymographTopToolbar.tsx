@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Download, Loader2, Redo, Save, Undo } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +22,9 @@ export type KymoSaveState = 'saved' | 'dirty' | 'saving' | 'readOnly';
 export interface KymographTopToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
+  /** Why undo and redo wait (the trajectories are hidden), said on both
+   *  buttons in place of their keys; null when they don't. */
+  historyHint?: string | null;
   onUndo(): void;
   onRedo(): void;
   channels: readonly KymoChannelDto[];
@@ -60,6 +63,35 @@ const SAVE_STATE: Record<KymoSaveState, { key: string; tone: string }> = {
 const DIVIDER = 'mx-1 h-6 w-px shrink-0 bg-gray-200 dark:bg-gray-700';
 
 /**
+ * A Select chosen from with the mouse gives the focus back to the page, not
+ * to its trigger. Radix returns it to the trigger, where a letter picks the
+ * option starting with it even while the list is closed: after choosing a
+ * channel with the mouse, T (the trajectories) switched the channel again.
+ * Opened from the keyboard, the focus goes back to the trigger as usual.
+ */
+function usePointerChoice() {
+  const byPointer = useRef(false);
+  return {
+    trigger: {
+      onPointerDown: () => {
+        byPointer.current = true;
+      },
+      onKeyDown: () => {
+        byPointer.current = false;
+      },
+    },
+    content: {
+      onCloseAutoFocus: (event: Event) => {
+        if (!byPointer.current) return;
+        event.preventDefault();
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) focused.blur();
+      },
+    },
+  };
+}
+
+/**
  * The bar above the kymograph, laid out like the video editor's
  * `TopToolbar`: history on the left, what the kymograph is made from (the
  * channel and the line it samples) and the downloads next, the save state and
@@ -69,6 +101,7 @@ const DIVIDER = 'mx-1 h-6 w-px shrink-0 bg-gray-200 dark:bg-gray-700';
 export function KymographTopToolbar({
   canUndo,
   canRedo,
+  historyHint = null,
   onUndo,
   onRedo,
   channels,
@@ -87,6 +120,8 @@ export function KymographTopToolbar({
 }: KymographTopToolbarProps) {
   const { t } = useLanguage();
   const ids = useId();
+  const channelChoice = usePointerChoice();
+  const reduceChoice = usePointerChoice();
   const label = (key: string) => String(t(key));
   const channelName = (c: KymoChannelDto) => c.displayName || c.name;
   const current = channels.find(c => c.name === channel);
@@ -124,7 +159,7 @@ export function KymographTopToolbar({
           disabled={!canUndo}
           onClick={onUndo}
           aria-label={label(`${H}.undo`)}
-          title={`${label(`${H}.undo`)} (Ctrl+Z)`}
+          title={historyHint ?? `${label(`${H}.undo`)} (Ctrl+Z)`}
           className="flex items-center gap-2"
         >
           <Undo size={16} />
@@ -137,7 +172,7 @@ export function KymographTopToolbar({
           disabled={!canRedo}
           onClick={onRedo}
           aria-label={label(`${H}.redo`)}
-          title={`${label(`${H}.redo`)} (Ctrl+Y)`}
+          title={historyHint ?? `${label(`${H}.redo`)} (Ctrl+Y)`}
           className="flex items-center gap-2"
         >
           <Redo size={16} />
@@ -158,10 +193,11 @@ export function KymographTopToolbar({
               <SelectTrigger
                 className="h-8 w-40"
                 aria-label={label('editor.kymograph.sourceChannel')}
+                {...channelChoice.trigger}
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...channelChoice.content}>
                 {channels.map(c => (
                   <SelectItem key={c.name} value={c.name}>
                     <span
@@ -205,10 +241,11 @@ export function KymographTopToolbar({
                 className="h-8 w-24"
                 aria-label={label('editor.kymograph.lineReduceLabel')}
                 title={label('editor.kymograph.lineReduceHint')}
+                {...reduceChoice.trigger}
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...reduceChoice.content}>
                 <SelectItem value="mean">
                   {t('editor.kymograph.lineReduceMean')}
                 </SelectItem>
