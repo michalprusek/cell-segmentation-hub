@@ -269,6 +269,12 @@ def build_args() -> argparse.Namespace:
     ap.add_argument("--answers", default=None,
                     help='Answers to the folder\'s questions: a JSON list of {"q", "target", '
                          '"value"} objects, as --inspect asked them.')
+    # Answers the job had stored that the folder no longer asks: the backend
+    # dropped them before this run (essaysService.settleChannels). Not followed:
+    # the card names each, and why its question is no longer asked.
+    ap.add_argument("--dropped-answers", default=None,
+                    help="Stored answers the folder no longer asks, as JSON like --answers. Not "
+                         "followed: each is named on the card (notice answerNoLongerApplies).")
     ap.add_argument("--inspect", action="store_true",
                     help="Read the headers only and print what the folder still needs answered, "
                          "as one [inspect] JSON line. Nothing is measured or written and the "
@@ -407,8 +413,8 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
     return answers
 
 
-def _json_answers(text: str | None) -> list:
-    """``--answers`` as answers, given by the user unless an item says who.
+def _json_answers(text: str | None, flag: str = "--answers") -> list:
+    """``--answers`` (or ``flag``) as answers, given by the user unless an item says who.
 
     A list of ``{"q", "target", "value"}`` objects (mt_pipeline/answers.py);
     anything else is a _FlagError, so a malformed list stops the run instead of
@@ -422,17 +428,17 @@ def _json_answers(text: str | None) -> list:
     try:
         items = json.loads(text)
     except ValueError as exc:
-        raise _FlagError(f"--answers is not JSON: {exc}") from None
+        raise _FlagError(f"{flag} is not JSON: {exc}") from None
     if not isinstance(items, list):
-        raise _FlagError("--answers must be a JSON list of answers")
+        raise _FlagError(f"{flag} must be a JSON list of answers")
     out = []
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("value"), str):
-            raise _FlagError(f"--answers: {item!r} is not an answer with a string value")
+            raise _FlagError(f"{flag}: {item!r} is not an answer with a string value")
         try:
             out.append(Answer.from_json({"by": "user", "target": None, **item}))
         except (KeyError, ValueError) as exc:
-            raise _FlagError(f"--answers: {item!r} is not an answer: {exc}") from None
+            raise _FlagError(f"{flag}: {item!r} is not an answer: {exc}") from None
     return out
 
 
@@ -557,8 +563,8 @@ def main() -> int:
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
-    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, answers_problem,
-                                    partner_offers, readable_channels)
+    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, answer_no_longer_applies,
+                                    answers_problem, partner_offers, readable_channels)
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
@@ -577,6 +583,7 @@ def main() -> int:
         flags = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
                               solution_name=args.solution_name)
         given = _json_answers(args.answers)
+        dropped = _json_answers(args.dropped_answers, "--dropped-answers")
         # An answer to a question no round asks would change a role the rules
         # settled, or decide nothing; either way not what the person chose. One
         # that is none of its round's options would be taken by the plan alone.
@@ -635,6 +642,11 @@ def main() -> int:
     skipped = sorted(w for w, value in plan.missing.items() if value == "skip")
     if skipped:
         say(Notice("wellsSkipped", "info", {"n": len(skipped), "wells": ", ".join(skipped)}))
+    # A stored answer the backend dropped is named with why, so a well once
+    # skipped and now measured, or a partner once chosen and now another, does
+    # not change in silence on Run again (review of #718 round 3).
+    for a in dropped:
+        say(Notice("answerNoLongerApplies", "info", answer_no_longer_applies(layout, plan, a)))
     # The fluorescence threshold was fitted on one line: other channels are
     # scored and never flagged, and the card says so.
     for c in readouts:

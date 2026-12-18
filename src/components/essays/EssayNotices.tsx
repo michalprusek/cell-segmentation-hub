@@ -20,7 +20,28 @@ import { NOTICE_CODES, type Notice } from '@/types/essays';
  * (`files`). A well left unmeasured keeps the run's raw files whatever the
  * reason, so its line says so, as the lines of an unmeasured channel and of a
  * channel without a role do.
+ *
+ * A stored answer a rerun no longer used (`answerNoLongerApplies`) is named by
+ * its reason's text, which says which question it answered and why the folder
+ * no longer asks it; the answer itself is worded as the question offered it
+ * (a role, "none", a recording, a well left out), a channel by its name. A
+ * reason without a text reads as `notAsked`, the question and the answer.
  */
+/** The key of an answer's words as its question offered it; null for a
+ *  channel, which is named as recorded. */
+function optionKey(question: string, value: string): string | null {
+  const channels = 'automatedEssays.channels';
+  if (question === 'Q1') return `${channels}.role.${value}`;
+  if (question === 'Q3' && value === 'none') return `${channels}.q3None`;
+  if (question === 'Q5') {
+    return value === 'both' ? `${channels}.q5Both` : `${channels}.q5Recording`;
+  }
+  if (question === 'Q6') {
+    return value === 'skip' ? `${channels}.q6Skip` : `${channels}.q6Measure`;
+  }
+  return null;
+}
+
 export default function EssayNotices({
   notices,
 }: {
@@ -46,6 +67,18 @@ export default function EssayNotices({
       o.reason =
         reason === reasonKey
           ? String(t('automatedEssays.wellReason.other'))
+          : reason;
+    }
+    if (n.code === 'answerNoLongerApplies') {
+      const value = String(n.params.answer ?? '');
+      const key = optionKey(String(n.params.question ?? ''), value);
+      const worded = key ? String(t(key, { n: value })) : value;
+      const params = { ...o, answer: worded === key ? value : worded };
+      const reasonKey = `automatedEssays.answerReason.${n.params.reason}`;
+      const reason = String(t(reasonKey, params));
+      o.reason =
+        reason === reasonKey
+          ? String(t('automatedEssays.answerReason.notAsked', params))
           : reason;
     }
     return o;

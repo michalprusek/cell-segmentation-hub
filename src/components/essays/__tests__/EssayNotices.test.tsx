@@ -429,3 +429,98 @@ describe('EssayNotices: a count of one reads right in every language', () => {
     expect(skipped).toMatch(/[(（]1[)）]\s?[:：]\s?E05/);
   });
 });
+
+describe('EssayNotices: an earlier answer a rerun did not use', () => {
+  // Review of #718 round 3: Run again dropped stored answers the folder no
+  // longer asks with nothing but a log line, and a well once skipped was
+  // measured. The run names each on the card, worded as the question offered it.
+  const dropped = (
+    question: string,
+    target: string,
+    answer: string,
+    reason: string,
+    extra: Record<string, string> = {}
+  ): Notice => ({
+    code: 'answerNoLongerApplies',
+    level: 'info',
+    params: { question, target, answer, reason, ...extra },
+  });
+  const lead =
+    'An earlier answer was not used, because the folder no longer asks it: ';
+
+  it.each([
+    [
+      dropped('Q6', 'D05', 'skip', 'wellComplete'),
+      'well D05, answered “leave the well unmeasured”; it no longer lacks a channel the run reads, so it is not left out.',
+    ],
+    [
+      dropped('Q1', 'IRM', 'trace', 'roleByRule'),
+      'the role of IRM, answered “trace (the microtubules are found on it)”; the rules now settle it.',
+    ],
+    [
+      dropped('Q2', '', 'TIRF 640', 'oneMainChannel', { main: 'TIRF 488' }),
+      'the main channel, answered “TIRF 640”; TIRF 488 is now the only measured channel a measured well has.',
+    ],
+    [
+      dropped('Q3', 'TIRF 488', 'none', 'noPartner'),
+      'the solution channel of TIRF 488, answered “none (the solution column stays empty)”; the rules now give it none.',
+    ],
+    [
+      dropped('Q3', 'TIRF 488', '640 InSol', 'partnerByRule', {
+        solution: '488 InSol',
+      }),
+      'the solution channel of TIRF 488, answered “640 InSol”; the rules now pair it with 488 InSol.',
+    ],
+    [
+      dropped('Q5', 'D05', '2', 'wellRefused'),
+      'well D05, answered “recording 2”; the well cannot be measured (see the line on wells not measured).',
+    ],
+    [
+      dropped('Q5', 'D05', 'both', 'aReasonOfALaterWorker'),
+      'Q5 D05, answered “both”.',
+    ],
+  ])('names the answer and why: %#', (notice, text) => {
+    render(<EssayNotices notices={[notice]} />);
+    const li = screen.getByTestId('essay-job-notice');
+    expect(li).toHaveTextContent(lead + text);
+    expect(li).toHaveAttribute('data-level', 'info');
+  });
+
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'zh'])(
+    '%s: every reason fills its params',
+    async lang => {
+      const texts = (await import(`@/translations/${lang}.ts`)).default
+        .automatedEssays as {
+        notice: Record<string, string>;
+        answerReason: Record<string, string>;
+      };
+      overrides.set(
+        'automatedEssays.notice.answerNoLongerApplies',
+        texts.notice.answerNoLongerApplies
+      );
+      const reasons = Object.keys(texts.answerReason);
+      for (const r of reasons) {
+        overrides.set(
+          `automatedEssays.answerReason.${r}`,
+          texts.answerReason[r]
+        );
+      }
+      render(
+        <EssayNotices
+          notices={reasons.map(r =>
+            dropped('Q3', 'TIRF 488', '640 InSol', r, {
+              main: 'TIRF 488',
+              solution: '488 InSol',
+            })
+          )}
+        />
+      );
+      const lines = screen.getAllByTestId('essay-job-notice');
+      expect(lines).toHaveLength(reasons.length);
+      for (const li of lines) {
+        expect(li.textContent).toContain('640 InSol');
+        expect(li.textContent).not.toMatch(/\{\{|automatedEssays\./);
+      }
+    }
+  );
+});

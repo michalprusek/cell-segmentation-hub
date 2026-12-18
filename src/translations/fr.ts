@@ -3463,6 +3463,8 @@ export default {
         'Non mesuré, {{reason}} : {{wells}}. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
       wellsSkipped:
         'Puits écartés selon votre réponse ({{count}}) : {{wells}}.',
+      answerNoLongerApplies:
+        'Une réponse antérieure n’a pas été utilisée, car le dossier ne la demande plus : {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
@@ -3483,6 +3485,23 @@ export default {
         'un fichier n’a pas pu être lu, ou les fichiers ne montrent pas les mêmes champs',
       segmentationFailed: 'la segmentation a échoué à chaque position',
       other: 'pour une autre raison',
+    },
+    answerReason: {
+      roleByRule:
+        'le rôle de {{target}}, réponse « {{answer}} » ; les règles le fixent désormais',
+      oneMainChannel:
+        'le canal principal, réponse « {{answer}} » ; {{main}} est désormais le seul canal mesuré que les puits mesurés contiennent',
+      partnerByRule:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; les règles l’associent désormais à {{solution}}',
+      noPartner:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; selon les règles, il n’en a désormais aucun',
+      notMeasured:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; {{target}} n’est plus mesuré',
+      wellComplete:
+        'puits {{target}}, réponse « {{answer}} » ; il ne manque plus aucun canal que l’analyse lit, il n’est donc pas écarté',
+      wellRefused:
+        'puits {{target}}, réponse « {{answer}} » ; le puits ne peut pas être mesuré (voir la ligne sur les puits non mesurés)',
+      notAsked: '{{question}} {{target}}, réponse « {{answer}} »',
     },
     channels: {
       title: 'Canaux de {{name}}',

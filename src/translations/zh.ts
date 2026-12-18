@@ -3231,6 +3231,7 @@ export default {
       wellsNotMeasured:
         '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
       wellsSkipped: '按您的回答未测量的孔（{{count}}）：{{wells}}。',
+      answerNoLongerApplies: '先前的一个回答未被使用，因为该文件夹已不再提出这个问题：{{reason}}。',
     },
     noticeRule: {
       lowestWavelength: '最低波长，未经询问自动选择',
@@ -3248,6 +3249,16 @@ export default {
       unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
       segmentationFailed: '所有位置的分割均失败',
       other: '其他原因',
+    },
+    answerReason: {
+      roleByRule: '{{target}} 的角色，回答“{{answer}}”；现在由规则确定',
+      oneMainChannel: '主通道，回答“{{answer}}”；现在被测孔中唯一的测量通道是 {{main}}',
+      partnerByRule: '{{target}} 的溶液通道，回答“{{answer}}”；规则现在将其与 {{solution}} 配对',
+      noPartner: '{{target}} 的溶液通道，回答“{{answer}}”；按规则现在没有溶液通道',
+      notMeasured: '{{target}} 的溶液通道，回答“{{answer}}”；{{target}} 已不再测量',
+      wellComplete: '孔 {{target}}，回答“{{answer}}”；它不再缺少本次运行读取的通道，因此不会被跳过',
+      wellRefused: '孔 {{target}}，回答“{{answer}}”；该孔无法测量（见未测量孔的说明）',
+      notAsked: '{{question}} {{target}}，回答“{{answer}}”',
     },
     channels: {
       title: '{{name}} 的通道',

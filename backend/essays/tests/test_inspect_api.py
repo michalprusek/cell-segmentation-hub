@@ -248,6 +248,17 @@ def test_a_request_from_a_backend_before_the_questions_is_unchanged():
     assert req.answers is None and "--answers" not in essays_api._build_cmd(req, "cpu")
     assert "--answers" not in essays_api._build_cmd(
         essays_api.ProcessRequest(jobId="j", inputDir="/in", outDir="/out", answers=[]), "cpu")
+    assert req.droppedAnswers is None and "--dropped-answers" not in essays_api._build_cmd(req, "cpu")
+
+
+def test_build_cmd_passes_the_dropped_answers_apart_from_the_answers():
+    """Review of #718 round 3: answers a Run again dropped reach the run only to be
+    named on the card, never as answers it follows."""
+    req = essays_api.ProcessRequest(jobId="j", inputDir="/in", outDir="/out",
+                                    droppedAnswers=[{"q": "Q6", "target": "D05", "value": "skip"}])
+    cmd = essays_api._build_cmd(req, "cpu")
+    assert "--answers" not in cmd
+    assert json.loads(cmd[cmd.index("--dropped-answers") + 1]) == [{"q": "Q6", "target": "D05", "value": "skip"}]
 
 
 def test_process_says_how_many_answers_it_was_handed(_root, monkeypatch):

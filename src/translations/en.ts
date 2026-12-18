@@ -3459,6 +3459,8 @@ export default {
       wellsNotMeasured:
         'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
       wellsSkipped: 'Wells left out as you answered ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'An earlier answer was not used, because the folder no longer asks it: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',
@@ -3478,6 +3480,23 @@ export default {
         'a file could not be read, or the files do not show the same fields',
       segmentationFailed: 'segmentation failed at every position',
       other: 'for another reason',
+    },
+    answerReason: {
+      roleByRule:
+        'the role of {{target}}, answered “{{answer}}”; the rules now settle it',
+      oneMainChannel:
+        'the main channel, answered “{{answer}}”; {{main}} is now the only measured channel a measured well has',
+      partnerByRule:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now pair it with {{solution}}',
+      noPartner:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now give it none',
+      notMeasured:
+        'the solution channel of {{target}}, answered “{{answer}}”; {{target}} is no longer measured',
+      wellComplete:
+        'well {{target}}, answered “{{answer}}”; it no longer lacks a channel the run reads, so it is not left out',
+      wellRefused:
+        'well {{target}}, answered “{{answer}}”; the well cannot be measured (see the line on wells not measured)',
+      notAsked: '{{question}} {{target}}, answered “{{answer}}”',
     },
     channels: {
       title: 'Channels of {{name}}',

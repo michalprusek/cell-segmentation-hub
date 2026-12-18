@@ -3407,6 +3407,8 @@ export default {
         'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
       wellsSkipped:
         'Jamky vynechané podle vaší odpovědi ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Dřívější odpověď se nepoužila, protože se na ni složka už neptá: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
@@ -3425,6 +3427,23 @@ export default {
       unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
       segmentationFailed: 'segmentace selhala na všech pozicích',
       other: 'z jiného důvodu',
+    },
+    answerReason: {
+      roleByRule:
+        'role kanálu {{target}}, odpověď „{{answer}}“; roli teď určují pravidla',
+      oneMainChannel:
+        'hlavní kanál, odpověď „{{answer}}“; jediný měřený kanál, který měřené jamky mají, je teď {{main}}',
+      partnerByRule:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; pravidla k němu teď přiřazují {{solution}}',
+      noPartner:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; podle pravidel teď žádný nemá',
+      notMeasured:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; {{target}} se už neměří',
+      wellComplete:
+        'jamka {{target}}, odpověď „{{answer}}“; už jí nechybí žádný kanál, který běh čte, takže se nevynechává',
+      wellRefused:
+        'jamka {{target}}, odpověď „{{answer}}“; jamku nelze změřit (viz řádek o neměřených jamkách)',
+      notAsked: '{{question}} {{target}}, odpověď „{{answer}}“',
     },
     channels: {
       title: 'Kanály složky {{name}}',

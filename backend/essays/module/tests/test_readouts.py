@@ -1075,6 +1075,33 @@ def test_without_a_solution_of_its_line_q3_asks_as_main_did(folder):
         ("Q3", "TIRF_488", ["640_InSol", "none"])]
 
 
+def test_answers_a_run_again_dropped_are_named_on_the_card_with_why(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718, round 3, finding 5. Run again reads the folder with the
+    job's stored answers; when it refuses them and asks nothing without them,
+    the backend drops them and starts the run, which only a log line said. Now
+    the run is handed them apart (--dropped-answers), follows none, and the card
+    names each with why its question is no longer asked."""
+    files = _other_line_only(folder, "its-line-only-in-a-refused-well")
+    stored = [_user("Q1", "IRM", "trace"), _user("Q2", None, "TIRF_488"), _user("Q3", "TIRF_488", "640_InSol"),
+              _user("Q6", "D05", "skip"), _user("Q6", "E05", "skip")]
+    rc, out = _run_measured(tmp_path, monkeypatch, files, "--dropped-answers",
+                            json.dumps([a.to_json() for a in stored]))
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    said = [n["params"] for n in _notices(printed) if n["code"] == "answerNoLongerApplies"]
+    assert said == [
+        {"question": "Q1", "target": "IRM", "answer": "trace", "reason": "roleByRule"},
+        {"question": "Q2", "target": "", "answer": "TIRF 488", "reason": "oneMainChannel", "main": "TIRF 488"},
+        {"question": "Q3", "target": "TIRF 488", "answer": "640 InSol", "reason": "noPartner"},
+        {"question": "Q6", "target": "D05", "answer": "skip", "reason": "wellComplete"},
+        {"question": "Q6", "target": "E05", "answer": "skip", "reason": "wellRefused"}]
+    assert all(n["level"] == "info" for n in _notices(printed) if n["code"] == "answerNoLongerApplies")
+    s = json.loads((out / "run_settings.json").read_text())
+    assert not s["plan"]["answers"]
+    assert [n["code"] for n in s["notices"]].count("answerNoLongerApplies") == 5
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

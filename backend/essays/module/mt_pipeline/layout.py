@@ -1629,6 +1629,42 @@ def _unfollowed(layout: Layout, base: "Sequence[Answer]", taken: "Sequence[Answe
             + ("that answer" if len(lost) == 1 else "those answers") + "; answer the questions again")
 
 
+def answer_no_longer_applies(layout: Layout, plan: "Plan", a: Answer) -> "dict[str, str]":
+    """What the card says of ``a``, an answer the job had stored for a question
+    the folder no longer asks: the backend dropped it before this run and read
+    the folder afresh (essaysService.settleChannels). Which answer, in channel
+    names, and why its question is not asked (notices.ANSWER_REASONS), from the
+    plan the run follows: the rules settle the channel's role (Q1); one measured
+    channel is in a well the run measures, the main one (Q2); the rules pair
+    the channel, leave it none, or it is measured no more (Q3); the well lacks
+    nothing the run reads (Q6), or the layout refuses it (Q5, Q6). Anything
+    else: the folder does not ask it (``notAsked``)."""
+    names = {c.key: c.name for c in layout.channels}
+    planned = {c.key: c for c in plan.channels}
+    wells = {w.well_id: w for w in layout.wells}
+    target = names.get(a.target or "", a.target or "")
+    value = names.get(a.value, a.value) if a.q in ("Q2", "Q3") else a.value
+    reason, extra = "notAsked", {}
+    if a.q == "Q1" and a.target in planned:
+        reason = "roleByRule"
+    elif a.q == "Q2" and plan.main in names:
+        reason, extra = "oneMainChannel", {"main": names[plan.main]}
+    elif a.q == "Q3" and a.target in planned:
+        c = planned[a.target]
+        if c.role != "measure":
+            reason = "notMeasured"
+        elif c.solution:
+            reason, extra = "partnerByRule", {"solution": names.get(c.solution, c.solution)}
+        else:
+            reason = "noPartner"
+    elif a.q in ("Q5", "Q6") and a.target in wells:
+        if wells[a.target].problem is not None:
+            reason = "wellRefused"
+        elif a.q == "Q6" and a.target not in plan.missing:
+            reason = "wellComplete"
+    return {"question": a.q, "target": target, "answer": value, "reason": reason, **extra}
+
+
 def answers_problem(layout: Layout, answers: "Sequence[Answer]",
                     base: "Sequence[Answer]" = (), headless: bool = False) -> "str | None":
     """Why a run cannot follow ``answers`` as the rounds ask them, or None: what

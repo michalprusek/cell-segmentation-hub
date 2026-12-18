@@ -3471,6 +3471,8 @@ export default {
         'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
       wellsSkipped:
         'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Eine frühere Antwort wurde nicht verwendet, weil der Ordner sie nicht mehr erfragt: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
@@ -3493,6 +3495,23 @@ export default {
       segmentationFailed:
         'die Segmentierung ist an jeder Position fehlgeschlagen',
       other: 'aus einem anderen Grund',
+    },
+    answerReason: {
+      roleByRule:
+        'die Rolle von {{target}}, Antwort „{{answer}}“; die Regeln legen sie jetzt fest',
+      oneMainChannel:
+        'der Hauptkanal, Antwort „{{answer}}“; {{main}} ist jetzt der einzige gemessene Kanal, den die gemessenen Wells haben',
+      partnerByRule:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; die Regeln ordnen ihm jetzt {{solution}} zu',
+      noPartner:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; nach den Regeln hat er jetzt keinen',
+      notMeasured:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; {{target}} wird nicht mehr gemessen',
+      wellComplete:
+        'Well {{target}}, Antwort „{{answer}}“; ihm fehlt kein Kanal mehr, den der Lauf liest, daher wird es nicht ausgelassen',
+      wellRefused:
+        'Well {{target}}, Antwort „{{answer}}“; das Well kann nicht gemessen werden (siehe die Zeile zu nicht gemessenen Wells)',
+      notAsked: '{{question}} {{target}}, Antwort „{{answer}}“',
     },
     channels: {
       title: 'Kanäle von {{name}}',

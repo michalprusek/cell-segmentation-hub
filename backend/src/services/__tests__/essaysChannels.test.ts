@@ -573,6 +573,8 @@ describe('answerChannels', () => {
       status: 'queued',
     });
     expect(posted('/process')).toEqual([expect.not.objectContaining({ answers: expect.anything() })]);
+    // Not followed, but named on the run's card with why (review of #718 round 3).
+    expect(posted('/process')[0]).toMatchObject({ droppedAnswers: [ANSWER_Q1] });
     expect(table[0].status).toBe('queued');
   });
 
@@ -812,6 +814,7 @@ describe('rerunJob reads the folder with the stored answers', () => {
     expect(posted('/process')).toEqual([
       expect.objectContaining({ jobId: JOB, options: {}, answers: ANSWERS }),
     ]);
+    expect(posted('/process')[0]).not.toHaveProperty('droppedAnswers');
     // Kept for the next rerun.
     expect(table[0].channelAnswers).toEqual(ANSWERS);
   });
@@ -860,6 +863,10 @@ describe('rerunJob reads the folder with the stored answers', () => {
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
     expect(posted('/process')).toHaveLength(1);
     expect(posted('/process')[0]).not.toHaveProperty('answers');
+    // Handed to the run apart: it follows none of them and its card names
+    // each with why (notice answerNoLongerApplies; review of #718 round 3:
+    // a well once skipped was measured with nothing but a log line).
+    expect(posted('/process')[0]).toMatchObject({ droppedAnswers: ANSWERS });
     expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: null });
   });
 

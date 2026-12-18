@@ -3449,6 +3449,8 @@ export default {
         'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
       wellsSkipped:
         'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Una respuesta anterior no se usó porque la carpeta ya no la pregunta: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
@@ -3468,6 +3470,23 @@ export default {
         'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
       segmentationFailed: 'la segmentación falló en todas las posiciones',
       other: 'por otro motivo',
+    },
+    answerReason: {
+      roleByRule:
+        'el rol de {{target}}, respuesta «{{answer}}»; ahora lo fijan las reglas',
+      oneMainChannel:
+        'el canal principal, respuesta «{{answer}}»; {{main}} es ahora el único canal medido que tienen los pocillos medidos',
+      partnerByRule:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; las reglas ahora lo emparejan con {{solution}}',
+      noPartner:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; según las reglas ahora no tiene ninguno',
+      notMeasured:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; {{target}} ya no se mide',
+      wellComplete:
+        'pocillo {{target}}, respuesta «{{answer}}»; ya no le falta ningún canal que lea la ejecución, así que no se deja fuera',
+      wellRefused:
+        'pocillo {{target}}, respuesta «{{answer}}»; el pocillo no se puede medir (ver la línea sobre pocillos no medidos)',
+      notAsked: '{{question}} {{target}}, respuesta «{{answer}}»',
     },
     channels: {
       title: 'Canales de {{name}}',
