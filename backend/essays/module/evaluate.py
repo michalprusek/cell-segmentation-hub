@@ -580,7 +580,7 @@ def main() -> int:
         # An answer to a question no round asks would change a role the rules
         # settled, or decide nothing; either way not what the person chose. One
         # that is none of its round's options would be taken by the plan alone.
-        problem = answers_problem(layout, given, flags)
+        problem = answers_problem(layout, given, flags, headless=True)
         if problem:
             raise PlanError(problem)
         plan = headless_plan(layout, on_question="default", answers=[*flags, *given])

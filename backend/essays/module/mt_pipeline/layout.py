@@ -1183,15 +1183,16 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             # The reader refuses a well without the trace or the main channel
             # (nd2_io._recording_problem), so such a well can only be left
             # unmeasured. Without its trace that holds whatever else is answered.
-            # A well short of a measured channel waits until Q2 says whether that
-            # one is the main channel, and one short of a solution channel an
-            # open Q3 offers until Q3 says whether it is read at all (answered
-            # "none", the well lacks nothing and a "skip" given beside it went
-            # unheard): its Q6 is asked, and an answer to it taken, in the round
-            # after.
+            # Any other lack waits until Q2 and every Q3 are answered: what a
+            # well lacks is read off the recordings the reader takes with the
+            # main channel and the partners, so either answer can take it away.
+            # A main channel that leaves the only well holding a partner
+            # unread leaves another well lacking nothing (review of #718 round
+            # 3, finding 1: a "skip" taken beside Q2 was dropped once Q2 was
+            # answered, and the well measured), and a Q3 answered "none" does
+            # the same. Its Q6 is asked, and an answer to it taken, in the round after.
             trace_missing = any(roles[k] == "trace" for k in need)
-            if not trace_missing and ((q2_open and any(roles[k] == "measure" for k in need))
-                                      or any(k in asked_partners for k in need)):
+            if not trace_missing and (q2_open or asked_partners):
                 continue
             main_missing = main is not None and main in need
             options = ("skip",) if trace_missing or main_missing else ("measure", "skip")
@@ -1448,6 +1449,7 @@ def _where(a: Answer) -> str:
 
 
 def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]" = (),
+            headless: bool = False,
             ) -> "tuple[tuple[Question, ...], list[Answer], list[Answer], str | None]":
     """``answers`` given in the rounds that asked them.
 
@@ -1466,13 +1468,24 @@ def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]
     matter on their own: ``_decide`` would apply a role answer to a channel the
     rules had settled, and ignore any other answer to a question nobody asked,
     so an answer to the wrong question would quietly change or decide nothing.
+
+    ``headless``: as ``headless_plan`` reads them, a main channel (Q2) and
+    partners (Q3) nobody answered take their defaults before a later round is
+    asked, so an answer to that round (a well to skip) is judged against the
+    questions the run will really ask.
+
+    An answer taken in is one the plan follows: one whose question a later
+    round's answers took away again is refused, never dropped (review of #718
+    round 3, finding 1, a well the person skipped was measured).
     """
     pending = list(answers)
     taken: "list[Answer]" = []
+    defaults: "list[Answer]" = []
+    by_key = {c.key: c for c in layout.channels}
     questions: "tuple[Question, ...]" = ()
     while True:
         try:
-            apply_answers(layout, [*base, *taken])
+            apply_answers(layout, [*base, *defaults, *taken])
             questions = ()
         except OpenQuestions as exc:
             questions = exc.questions
@@ -1490,19 +1503,51 @@ def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]
             else:
                 now.append(a)
         if not now:
-            break
+            auto = [_default_answer(q, by_key) for q in questions if q.q in ("Q2", "Q3")] if headless else []
+            if not (pending and auto):
+                break
+            defaults += [a for a in auto if a is not None]
+            continue
         taken += now
         pending = later
-    return questions, taken, pending, None
+    return questions, taken, pending, _unfollowed(layout, [*base, *defaults], taken)
+
+
+def _unfollowed(layout: Layout, base: "Sequence[Answer]", taken: "Sequence[Answer]") -> "str | None":
+    """Why the plan would not follow an answer ``_replay`` took in, or None.
+
+    Each answer is taken in the round that asks its question, but a later
+    round's answers decide the plan: should one of them leave an earlier
+    question unasked, its answer would quietly decide nothing. ``_decide``
+    asks a question only once what it depends on is answered, so this names
+    a gap in that order rather than a case a person should meet.
+    """
+    if not taken:
+        return None
+    base_channels, keys = _rule_channels(layout.files)
+    try:
+        given = _index_answers([*base, *taken])
+    except PlanError as exc:
+        return str(exc)
+    d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys),
+                _accepted_recordings(layout.files, keys, layout.wells))
+    followed = {(a.q, a.target) for a in d.applied}
+    lost = [a for a in taken if (a.q, a.target) not in followed]
+    if not lost:
+        return None
+    return ("the later answers leave " + ", ".join(f"{_where(a)} (answered {a.value!r})" for a in lost)
+            + " unasked, so the run would not follow "
+            + ("that answer" if len(lost) == 1 else "those answers") + "; answer the questions again")
 
 
 def answers_problem(layout: Layout, answers: "Sequence[Answer]",
-                    base: "Sequence[Answer]" = ()) -> "str | None":
+                    base: "Sequence[Answer]" = (), headless: bool = False) -> "str | None":
     """Why a run cannot follow ``answers`` as the rounds ask them, or None: what
     ``inspect_layout`` would give as its ``error``. A role answer that is none of
     the options its round offered (a set stored before the rules changed) is
-    refused here, where the plan alone would take any role (review of #718, N3)."""
-    _questions, _taken, pending, error = _replay(layout, answers, base)
+    refused here, where the plan alone would take any role (review of #718, N3).
+    ``headless``: the rounds as ``headless_plan`` answers them (``_replay``)."""
+    _questions, _taken, pending, error = _replay(layout, answers, base, headless)
     if error is None and pending:
         error = "answers to questions this folder does not ask: " + ", ".join(_where(a) for a in pending)
     return error

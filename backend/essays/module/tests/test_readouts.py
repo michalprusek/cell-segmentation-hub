@@ -855,6 +855,78 @@ def test_a_recording_refused_beside_a_partner_of_its_round_says_why(folder):
                                  "take recording 2 of D04: position 0 of WellD04_b2.nd2 is at stage")
 
 
+# --------------------------------------------------------------------------
+# Review of PR #718, round 3
+# --------------------------------------------------------------------------
+
+def _user(q, target, value):
+    return layout.Answer(q, target, value, "user")
+
+
+def _answers_flag(answers) -> "tuple[str, str]":
+    return "--answers", json.dumps([a.to_json() for a in answers])
+
+
+def _partner_left_with_its_well(folder):
+    """pair-19 of the review. 640 InSol is read only in E05, which has no TIRF
+    488 (D04's file of it holds 2 positions, not 4): D05 lacks it while the main
+    channel is open, and lacks nothing once TIRF 488 is the main channel."""
+    three = ["IRM", "TIRF 488", "TIRF 640"]
+    return [folder.add("WellD04_a.nd2", FakeND2(three, base=1000)),
+            folder.add("WellD04_b.nd2", FakeND2(["640 InSol"], base=1000, positions=2)),
+            folder.add("WellD05_a.nd2", FakeND2(three, base=1000)),
+            folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 640"], base=1000)),
+            folder.add("WellE05_b.nd2", FakeND2(["640 InSol"], base=1000))]
+
+
+def test_a_well_to_skip_is_asked_once_the_main_channel_is_known(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718, round 3, finding 1. Q2 and Q6 D05 were asked in one
+    round. Answered TIRF 488 and "skip", the second round no longer asked Q6
+    D05 (E05, the only well holding 640 InSol, lacks the main channel), and the
+    plan dropped the answer: D05 was measured, wellsSkipped named E05 alone,
+    run_settings.json did not hold the skip. Q6 now waits for Q2, and a stored
+    set holding that answer is refused with the question it names."""
+    files = _partner_left_with_its_well(folder)
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [(q["q"], q["target"]) for q in layout.inspect_layout(lay)["questions"]] == [("Q2", None)]
+    q2 = [_user("Q2", None, "TIRF_488")]
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay, q2)["questions"]] == [
+        ("Q6", "E05", ["skip"])]
+    stale = [*q2, _user("Q6", "D05", "skip"), _user("Q6", "E05", "skip")]
+    assert "Q6 D05" in layout.answers_problem(lay, stale)
+    rc, out = _run_measured(tmp_path, monkeypatch, files, *_answers_flag(stale))
+    assert rc == 2 and "Q6 D05" in capsys.readouterr().err
+    assert not (out / "results.csv").exists()
+
+
+def test_an_answer_a_later_round_leaves_unasked_is_refused_not_dropped(folder):
+    """Review of PR #718, round 3, finding 1: the net under the order of the
+    rounds. An answer taken in must be one the plan follows; should a later
+    answer take its question away, the set is refused and names it."""
+    lay = layout.resolve(layout.read_headers(_partner_left_with_its_well(folder), Path("/data")))
+    q2 = _user("Q2", None, "TIRF_488")
+    problem = layout._unfollowed(lay, [], [q2, _user("Q6", "D05", "skip")])
+    assert problem is not None and "Q6 D05 (answered 'skip')" in problem
+    assert layout._unfollowed(lay, [], [q2, _user("Q6", "E05", "skip")]) is None
+
+
+def test_a_headless_run_skips_a_well_its_answers_name(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #718, round 3, finding 1, the other side. A run nobody
+    watches takes the default main channel; a well its --answers skip, short of
+    a channel whichever main channel is chosen, is still skipped: the answer is
+    judged against the round after the default, not refused because the round
+    of Q2 did not ask it yet."""
+    three = ["IRM", "TIRF 488", "TIRF 640"]
+    files = [folder.add("WellD04_a.nd2", FakeND2(three, base=1000)),
+             folder.add("WellD04_b.nd2", FakeND2(["488 InSol"], base=1000)),
+             folder.add("WellD05_a.nd2", FakeND2(three, base=1000))]
+    rc, out = _run_measured(tmp_path, monkeypatch, files, *_answers_flag([_user("Q6", "D05", "skip")]))
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04"}
+    assert {"code": "wellsSkipped", "level": "info", "params": {"n": 1, "wells": "D05"}} in _notices(printed)
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

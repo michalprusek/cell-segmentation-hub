@@ -771,5 +771,6 @@ def test_layout_json_round_trip():
     assert set(d["fileKinds"][0]) == {"id", "channels", "files"}
     assert set(d["wells"][0]) == {"wellId", "recordings", "missing", "problem", "untimed"}
     assert set(d["wells"][0]["recordings"][0]) == {"recording", "files", "acquiredAt", "positions"}
-    assert {q["q"] for q in d["questions"]} == {"Q2", "Q6"}
+    # E06 lacks the solution channels: its Q6 waits for Q2 (review of #718 round 3, finding 1).
+    assert {q["q"] for q in d["questions"]} == {"Q2"}
     assert set(d["questions"][0]) == {"q", "target", "params", "options", "blocking"}
