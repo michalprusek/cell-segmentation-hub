@@ -8,7 +8,7 @@ vi.unmock('sharp');
 vi.unmock('fs/promises');
 vi.unmock('fs');
 
-const h = vi.hoisted(() => ({ uploadDir: '', emitToProject: vi.fn(), holds: [] as Array<ReturnType<typeof vi.fn>> }));
+const h = vi.hoisted(() => ({ uploadDir: '', emitToProject: vi.fn(), holds: [] as Array<ReturnType<typeof vi.fn>>, live: 0, liveLog: [] as number[] }));
 vi.mock('../../../utils/config', () => ({ config: { get UPLOAD_DIR() { return h.uploadDir; } } }));
 vi.mock('../../websocketService', () => ({ WebSocketService: { getInstance: () => ({ emitToProject: h.emitToProject }) } }));
 vi.mock('../../../utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -17,7 +17,7 @@ vi.mock('../../../db/prismaClient', () => ({ prisma: {} }));
 vi.mock('../kymographContext', async importOriginal => ({ ...(await importOriginal<typeof import('../kymographContext')>()), loadKymographContainerRow: vi.fn(), loadKymographContainerContext: vi.fn() }));
 vi.mock('../trackIndex', async importOriginal => ({ ...(await importOriginal<typeof import('../trackIndex')>()), getTrackIndex: vi.fn() }));
 vi.mock('../../kymographService', async importOriginal => ({ ...(await importOriginal<typeof import('../../kymographService')>()), buildKymographBatch: vi.fn() }));
-vi.mock('../kymographMlGate', async importOriginal => ({ ...(await importOriginal<typeof import('../kymographMlGate')>()), holdBackgroundForShownPreviews: vi.fn(() => { const release = vi.fn(); h.holds.push(release); return release; }) }));
+vi.mock('../kymographMlGate', async importOriginal => ({ ...(await importOriginal<typeof import('../kymographMlGate')>()), holdBackgroundForShownPreviews: vi.fn(() => { h.liveLog.push(++h.live); let done = false; const release = vi.fn(() => { if (!done) { done = true; h.liveLog.push(--h.live); } }); h.holds.push(release); return release; }) }));
 vi.mock('../trajectorySetStore', async importOriginal => ({ ...(await importOriginal<typeof import('../trajectorySetStore')>()), loadReconciledSets: vi.fn() }));
 
 import sharp from 'sharp';
@@ -73,6 +73,8 @@ beforeAll(async () => { PNG600 = await png(600, 300); PNG100 = await png(100, 50
 beforeEach(async () => {
   vi.clearAllMocks();
   h.holds.length = 0;
+  h.live = 0;
+  h.liveLog.length = 0;
   h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-previews-'));
   rows = { [C]: rowOf(C), [C2]: rowOf(C2) };
   indexes = { [C]: idx(C, ['t1', 't2', 't3']), [C2]: idx(C2, ['t1']) };
@@ -88,6 +90,14 @@ afterEach(async () => {
   await fs.rm(h.uploadDir, { recursive: true, force: true });
 });
 
+/** Holds taken and not released yet. */
+const liveHolds = () => h.holds.filter(r => r.mock.calls.length === 0).length;
+/** Every hold taken was released, exactly once. */
+const allHoldsReleasedOnce = () => {
+  for (const release of h.holds) {
+    expect(release).toHaveBeenCalledTimes(1);
+  }
+};
 /** The trackIds of the batch call `n`, in the order they were sent. */
 const batchTrackIds = (n = 0) => mockBatch.mock.calls[n][0].map(i => i.trackId);
 /** The second argument of every `logger.warn` call with this message. */
@@ -267,34 +277,131 @@ describe('render job', () => {
     expect(mockContext).toHaveBeenCalledTimes(3);
   });
 
-  it('holds background ML work from the request until the shown cards have been rendered', async () => {
+  it('holds background ML work from the request until the shown chunk has come back from the ML', async () => {
     indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
-    const releasedAtCall: number[] = [];
+    const first = deferred();
+    const liveAtCall: number[] = [];
     mockBatch.mockImplementation((async (inputs: unknown[]) => {
-      releasedAtCall.push(h.holds[0].mock.calls.length);
+      liveAtCall.push(liveHolds());
+      if (liveAtCall.length === 1) await first.promise;
       return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
     }) as never);
     await svc.requestRender(C, 'GFP');
-    expect(h.holds).toHaveLength(1);
+    expect(liveHolds()).toBe(1);
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    // Still held while the shown chunk is at the ML.
+    await new Promise(r => setImmediate(r));
+    expect(liveHolds()).toBe(1);
+    first.resolve();
     await idle(svc);
-    // Held through the shown chunk, released before the rest; one hold, released once.
-    expect(releasedAtCall).toEqual([0, 1, 1]);
-    expect(h.holds[0]).toHaveBeenCalledTimes(1);
+    // Held through the shown chunk, released before the rest.
+    expect(liveAtCall).toEqual([1, 0, 0]);
+    // One from the request, one taken again when the turn started.
+    expect(h.holds).toHaveLength(2);
+    allHoldsReleasedOnce();
   });
 
-  it('releases the hold before its first request when no shown card is missing', async () => {
+  it('releases the hold when the shown chunk fails, before the next chunk', async () => {
     indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
-    for (let i = 0; i < 30; i++) {
-      await put(file(`t${i}`, version(`t${i}`)));
-    }
-    const releasedAtCall: number[] = [];
+    const liveAtCall: number[] = [];
     mockBatch.mockImplementation((async (inputs: unknown[]) => {
-      releasedAtCall.push(h.holds[0].mock.calls.length);
+      liveAtCall.push(liveHolds());
+      if (liveAtCall.length === 1) throw new Error('ML down');
       return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
     }) as never);
     await svc.requestRender(C, 'GFP');
     await idle(svc);
-    expect(releasedAtCall).toEqual([1, 1]);
+    expect(liveAtCall).toEqual([1, 0, 0]);
+    allHoldsReleasedOnce();
+  });
+
+  it('cuts the first chunk to what one ML request holds, so the shown cards never wait for a second one', async () => {
+    indexes[C] = idx(C, Array.from({ length: 110 }, (_, i) => `t${i}`));
+    // 3 frames x 30 000 columns: 42 items fit the ML's 3.84 Mpx, not the remainder of 50.
+    indexes[C] = { ...indexes[C], tracks: indexes[C].tracks.map(tr => ({ ...tr, nColumns: 30_000 })) };
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([42, 60, 8]);
+  });
+
+  it('the same 110 small kymographs go as the remainder first, two requests', async () => {
+    indexes[C] = idx(C, Array.from({ length: 110 }, (_, i) => `t${i}`));
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => c[0].length)).toEqual([50, 60]);
+  });
+
+  it('a request for a key already queued takes no second hold', async () => {
+    const gate = deferred();
+    mockBatch.mockImplementationOnce((async (inputs: unknown[]) => {
+      await gate.promise;
+      return inputs.map(() => ({ result: { pngBase64: PNG600 } }));
+    }) as never);
+    await svc.requestRender(C, 'GFP');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    await svc.requestRender(C2, 'GFP');
+    const taken = h.holds.length;
+    await svc.requestRender(C2, 'GFP');
+    expect(h.holds).toHaveLength(taken);
+    gate.resolve();
+    await idle(svc);
+    allHoldsReleasedOnce();
+  });
+
+  it('a running job hands the slot to a rerun made fresh again by a new version', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    indexes[C2] = idx(C2, Array.from({ length: 148 }, (_, i) => `u${i}`));
+    const g1 = deferred();
+    const g2 = deferred();
+    mockBatch
+      .mockImplementationOnce((async (inputs: unknown[]) => {
+        await g1.promise;
+        return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
+      }) as never)
+      .mockImplementationOnce((async (inputs: unknown[]) => {
+        await g2.promise;
+        return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
+      }) as never);
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    await svc.requestRender(C2, 'GFP');
+    g1.resolve();
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
+    // u5, a shown card of C2, is edited while C2's shown chunk is at the ML.
+    indexes[C2] = { ...indexes[C2], tracks: indexes[C2].tracks.map(tr => (tr.trackId === 'u5' ? { ...tr, presentHashes: { '0': 'e-a', '1': 'e-b', '2': 'e-c' } } : tr)) };
+    await svc.requestRender(C2, 'GFP');
+    g2.resolve();
+    await idle(svc);
+    expect(mockBatch.mock.calls.map(c => `${c[0][0].videoContainerId === C ? 'C' : 'C2'}:${c[0].length}`)).toEqual(['C:30', 'C2:30', 'C2:60', 'C2:58', 'C:58', 'C2:1', 'C:60']);
+    allHoldsReleasedOnce();
+    expect(liveHolds()).toBe(0);
+  });
+
+  it('takes no hold and does not take the slot from a running job when no shown card is missing', async () => {
+    indexes[C] = idx(C, Array.from({ length: 148 }, (_, i) => `t${i}`));
+    indexes[C2] = idx(C2, Array.from({ length: 148 }, (_, i) => `u${i}`));
+    for (let i = 0; i < 30; i++) {
+      await put(file(`u${i}`, version(`u${i}`, 'GFP', C2), 'GFP', C2));
+    }
+    const gate = deferred();
+    mockBatch.mockImplementationOnce((async (inputs: unknown[]) => {
+      await gate.promise;
+      return inputs.map(() => ({ result: { pngBase64: PNG40 } }));
+    }) as never);
+    mockBatch.mockImplementation(answerAll(PNG40) as never);
+    await svc.requestRender(C, 'GFP');
+    await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
+    const taken = h.holds.length;
+    await svc.requestRender(C2, 'GFP');
+    expect(h.holds).toHaveLength(taken);
+    gate.resolve();
+    await idle(svc);
+    // C2 waits for C's whole job: its shown cards exist.
+    expect(mockBatch.mock.calls.map(c => `${c[0][0].videoContainerId === C ? 'C' : 'C2'}:${c[0].length}`)).toEqual(['C:30', 'C:60', 'C:58', 'C2:58', 'C2:60']);
+    allHoldsReleasedOnce();
   });
 
   it('releases the hold of a job that fails, and of one that finds nothing left to render', async () => {
@@ -303,8 +410,8 @@ describe('render job', () => {
     });
     await svc.requestRender(C, 'GFP');
     await idle(svc);
-    expect(h.holds).toHaveLength(1);
-    expect(h.holds[0]).toHaveBeenCalledTimes(1);
+    expect(h.holds).toHaveLength(2);
+    allHoldsReleasedOnce();
 
     // Rendered by someone else between the request and the job's turn.
     const gate = deferred();
@@ -319,8 +426,8 @@ describe('render job', () => {
     gate.resolve();
     await idle(svc);
     expect(mockBatch).not.toHaveBeenCalled();
-    expect(h.holds).toHaveLength(2);
-    expect(h.holds[1]).toHaveBeenCalledTimes(1);
+    expect(h.holds).toHaveLength(4);
+    allHoldsReleasedOnce();
   });
 
   it('a job alone in the queue does not yield', async () => {
@@ -415,10 +522,8 @@ describe('render job', () => {
     expect(await exists(file('t1', before))).toBe(false); // the second job pruned it
     expect(batchTrackIds(1)).toEqual(['t1']);
     // The extra run is a new version's shown card: it holds background work again.
-    expect(h.holds).toHaveLength(2);
-    for (const release of h.holds) {
-      expect(release).toHaveBeenCalledTimes(1);
-    }
+    expect(h.holds).toHaveLength(4);
+    allHoldsReleasedOnce();
     // The list the FE refetched names the new URL; the last event must not take it back.
     expect(h.emitToProject.mock.calls.at(-1)![2].previews).toEqual([{ trackId: 't1', previewUrl: kymographPreviewUrl(C, 't1', 'GFP', after) }]);
   });
@@ -441,6 +546,10 @@ describe('render job', () => {
     expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: true, missing: 3 });
     gate.resolve();
     await idle(svc);
+    // The rerun's hold was taken before the failed job's went: background work
+    // was held all the way from the request to the rerun's shown chunk.
+    expect(h.liveLog.slice(0, -1)).not.toContain(0);
+    expect(h.liveLog.at(-1)).toBe(0);
     expect(warnsOf('Kymograph preview job failed')).toEqual([expect.objectContaining({ containerId: C, channel: 'GFP', error: 'index gone' })]);
     // The failed job logs no record; this one is the extra job's.
     expect(vi.mocked(logger.info).mock.calls.filter(c => c[0] === 'Kymograph previews rendered')).toHaveLength(1);

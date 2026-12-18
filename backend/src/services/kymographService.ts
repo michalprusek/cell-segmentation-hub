@@ -1962,7 +1962,7 @@ const ML_BATCH_MAX_ITEMS = 64;
  *  It has to be honoured HERE and not by the exporter, because only this layer
  *  knows an item's column count: it is the seed polyline's arc length, and
  *  `buildMlBody` is what resolves the polyline. */
-const ML_BATCH_MAX_OUTPUT_PIXELS = 3_840_000;
+export const ML_BATCH_MAX_OUTPUT_PIXELS = 3_840_000;
 
 /** Kymograph pixels one body renders: frames x columns.
  *

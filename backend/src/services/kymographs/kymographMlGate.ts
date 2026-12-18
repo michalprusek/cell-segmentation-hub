@@ -15,7 +15,11 @@
  * cards a section shows is pending (`holdBackgroundForShownPreviews`):
  * background waiters then do not start even on a free permit, until every
  * hold is released or has outlived its cap. Interactive and preview requests
- * are never held. The cap bounds what a leaked hold can cost.
+ * are never held. Two bounds: a hold lasts at most `SHOWN_PREVIEW_HOLD_MAX_MS`
+ * (what a leaked one can cost), and a background request is never held for
+ * longer than `BACKGROUND_MAX_HELD_MS` in all, however many sections keep
+ * arriving with holds of their own. Held are exports (whose other ML requests
+ * wait on the same export job), the editor's neighbour prefetch and the store.
  *
  * The permit costs no throughput: the ML runs kymographs one at a time anyway,
  * on `_KYMOGRAPH_EXECUTOR`, a `max_workers=1` pool in
@@ -53,6 +57,8 @@ type Priority = KymographMlPriority;
 
 interface Waiter {
   grant: () => void;
+  /** When it joined its queue (ms, `Date.now`). */
+  since: number;
 }
 
 let active = 0;
@@ -67,6 +73,10 @@ const waiting: Record<Priority, Waiter[]> = {
  *  took about 5 s in production, 2026-12-18), plus the queue in front of it. */
 export const SHOWN_PREVIEW_HOLD_MAX_MS = 15_000;
 
+/** Longest any background request waits because of holds: past this it goes
+ *  next whatever holds are taken meanwhile. */
+export const BACKGROUND_MAX_HELD_MS = 20_000;
+
 /** Hold id -> the time (ms) at which it stops holding. */
 const holds = new Map<number, number>();
 let nextHoldId = 1;
@@ -79,19 +89,29 @@ function backgroundHeld(): boolean {
       holds.delete(id);
     }
   }
-  return holds.size > 0;
+  const oldest = waiting.background[0];
+  return (
+    holds.size > 0 &&
+    !(oldest && now - oldest.since >= BACKGROUND_MAX_HELD_MS)
+  );
 }
 
-/** Wakes the queue when the earliest hold runs out, if anything is held. */
+/** Wakes the queue when the earliest hold runs out or the oldest background
+ *  request has been held for as long as it may be, if anything is held. */
 function armHoldTimer(): void {
   if (holdTimer !== null) {
     clearTimeout(holdTimer);
     holdTimer = null;
   }
-  if (holds.size === 0 || waiting.background.length === 0) {
+  const oldest = waiting.background[0];
+  if (holds.size === 0 || !oldest) {
     return;
   }
-  const delay = Math.max(0, Math.min(...holds.values()) - Date.now());
+  const wakeAt = Math.min(
+    ...holds.values(),
+    oldest.since + BACKGROUND_MAX_HELD_MS
+  );
+  const delay = Math.max(0, wakeAt - Date.now());
   holdTimer = setTimeout(() => {
     holdTimer = null;
     dispatch();
@@ -118,15 +138,19 @@ function dispatch(): void {
 
 /**
  * Keeps background work from starting until the returned function is called
- * or `maxMs` has passed, whichever comes first. The thumbnail service takes
- * one per section whose shown cards it has yet to render. Calling the
- * returned function again does nothing.
+ * or `maxMs` (at most `SHOWN_PREVIEW_HOLD_MAX_MS`) has passed, whichever comes
+ * first. The thumbnail service takes one per section whose shown cards it has
+ * yet to render. Calling the returned function again does nothing.
  */
 export function holdBackgroundForShownPreviews(
   maxMs: number = SHOWN_PREVIEW_HOLD_MAX_MS
 ): () => void {
+  const cap =
+    Number.isFinite(maxMs) && maxMs >= 0
+      ? Math.min(maxMs, SHOWN_PREVIEW_HOLD_MAX_MS)
+      : SHOWN_PREVIEW_HOLD_MAX_MS;
   const id = nextHoldId++;
-  holds.set(id, Date.now() + maxMs);
+  holds.set(id, Date.now() + cap);
   return () => {
     if (holds.delete(id)) {
       dispatch();
@@ -153,6 +177,7 @@ function acquire(
       reject(new KymographRequestAbortedError());
     };
     const waiter: Waiter = {
+      since: Date.now(),
       grant: () => {
         // From here on the request is the ML's: its signal no longer matters.
         signal?.removeEventListener('abort', onAbort);

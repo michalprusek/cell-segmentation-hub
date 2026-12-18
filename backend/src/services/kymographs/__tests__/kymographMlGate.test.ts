@@ -371,6 +371,103 @@ describe('runOnKymographMl', () => {
     });
   });
 
+  it('re-arms for the next hold when the first one runs out', async () => {
+    vi.useFakeTimers();
+    try {
+      const taskB = vi.fn(async () => 'b');
+      gate.holdBackgroundForShownPreviews(1000);
+      gate.holdBackgroundForShownPreviews(2000);
+      const B = gate.runOnKymographMl('background', undefined, taskB);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(taskB).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(B).resolves.toBe('b');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a hold that runs out while the permit is busy lets background go at the release', async () => {
+    vi.useFakeTimers();
+    try {
+      const started: string[] = [];
+      const p = deferred();
+      gate.holdBackgroundForShownPreviews(1000);
+      const P = gate.runOnKymographMl('preview', undefined, () => {
+        started.push('p');
+        return p.promise;
+      });
+      const B = gate.runOnKymographMl('background', undefined, async () => {
+        started.push('b');
+      });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(started).toEqual(['p']);
+      p.resolve();
+      await P;
+      await B;
+      expect(started).toEqual(['p', 'b']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps held background requests in arrival order across an expiry', async () => {
+    vi.useFakeTimers();
+    try {
+      const started: string[] = [];
+      gate.holdBackgroundForShownPreviews(1000);
+      const B1 = gate.runOnKymographMl('background', undefined, async () => {
+        started.push('b1');
+      });
+      // Past the expiry without running the timer: B2 arrives on a free,
+      // no-longer-held permit, and B1 still goes first.
+      vi.setSystemTime(Date.now() + 1500);
+      const B2 = gate.runOnKymographMl('background', undefined, async () => {
+        started.push('b2');
+      });
+      await B1;
+      await B2;
+      expect(started).toEqual(['b1', 'b2']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a background request go once it has waited the longest it may be held, however many holds follow', async () => {
+    vi.useFakeTimers();
+    try {
+      const taskB = vi.fn(async () => 'b');
+      gate.holdBackgroundForShownPreviews();
+      const B = gate.runOnKymographMl('background', undefined, taskB);
+      // New sections keep arriving, each with a hold of its own.
+      for (let t = 1000; t < gate.BACKGROUND_MAX_HELD_MS; t += 1000) {
+        gate.holdBackgroundForShownPreviews();
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(taskB).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(B).resolves.toBe('b');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('treats a hold cap that is not a finite number as the longest one', async () => {
+    vi.useFakeTimers();
+    try {
+      const taskB = vi.fn(async () => 'b');
+      gate.holdBackgroundForShownPreviews(Number.NaN);
+      gate.holdBackgroundForShownPreviews(Number.POSITIVE_INFINITY);
+      const B = gate.runOnKymographMl('background', undefined, taskB);
+      await vi.advanceTimersByTimeAsync(gate.SHOWN_PREVIEW_HOLD_MAX_MS - 1);
+      expect(taskB).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(B).resolves.toBe('b');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('releases the permit when a task throws synchronously', async () => {
     const taskB = vi.fn(async () => 'b');
     const A = gate.runOnKymographMl('background', undefined, () => {
