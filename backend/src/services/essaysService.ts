@@ -1066,9 +1066,10 @@ export class EssaysService {
     const name =
       folderName?.trim() ||
       `essays_${new Date().toISOString().slice(0, 10)}`;
-    // flatField resolved (the request's choice, else the worker's default, on)
-    // and stored, so every run of the job repeats it even if that default
-    // changes: the run its channel answers start, and a rerun.
+    // flatField resolved (the request's choice, else on) and stored, so every
+    // run of the job repeats it: the run its channel answers start, and a
+    // rerun. The worker corrects only for `true` (essays_api.py), so a job
+    // without the key (from before the switch) reruns uncorrected, as it ran.
     const runOptions: EssayJobOptions = {
       ...options,
       flatField: options.flatField ?? true,
@@ -1591,9 +1592,8 @@ export class EssaysService {
    * answered would stop at the same questions, or quietly measure the
    * defaults the person was asked about. A row whose stored answers cannot be
    * read is refused rather than run without them. A job from before the
-   * flat-field switch holds `flatField: false` there (it ran without the
-   * correction; migration 20261219_essay_job_flat_field_off), so its rerun
-   * runs without it too.
+   * flat-field switch has no `flatField` there, and the worker runs the
+   * correction only for `true`, so its rerun runs without it, as it ran.
    *
    * A job whose options name no channels is asked first, as an upload is
    * (settleChannels), with the answers it has: the worker's rules may have

@@ -734,11 +734,11 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   that the run recorded a reason, and `notices` may name none.
   It is always `false` while the run is queued or running, whatever is on
   disk, by the same rule as `notices`.
-- `flatField` in `options` (boolean; `false` = no flat-field correction, the
-  worker's `--no-flat-field`) is stored resolved in `runOptions`: an upload
-  that leaves it out stores `true`. Jobs from before the switch were given
-  `false` by migration `20261219_essay_job_flat_field_off`, so they re-run
-  uncorrected, as they first ran.
+- `flatField` in `options` (boolean; `false` = no flat-field correction) is
+  stored resolved in `runOptions`: an upload that leaves it out stores `true`.
+  The essays worker corrects only when a run's options say `true` (any other
+  value passes its `--no-flat-field`), so jobs from before the switch, which
+  have no key, re-run uncorrected, as they first ran.
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text. A run refused for a channel without a role is

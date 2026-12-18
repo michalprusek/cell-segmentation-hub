@@ -330,18 +330,20 @@ def test_build_cmd_treats_bool_flags_as_presence_only():
 
 
 @pytest.mark.parametrize("value,switched_off", [
-    (False, True), (True, False), (None, False), ("false", False), (0, False)])
-def test_flat_field_is_on_unless_explicitly_false(value, switched_off):
-    """Only a JSON `false` turns the correction off; an absent option (a job row
-    from before the switch existed) and anything that is not a boolean keep the
-    module's default, which is on."""
+    (True, False), (False, True), (None, True), ("true", True), (1, True)])
+def test_flat_field_runs_only_when_the_request_says_true(value, switched_off):
+    """Review of PR #717, finding 3. The backend sends the switch resolved with
+    every new job; a request without it comes from a job row older than the
+    correction, or from a backend that does not know the option (deploy window,
+    rollback). Those ran uncorrected, so they run uncorrected: only a JSON
+    `true` turns the correction on."""
     cmd = essays_api._build_cmd(_req(flatField=value), "cpu")
 
     assert ("--no-flat-field" in cmd) is switched_off
 
 
-def test_build_cmd_without_options_keeps_the_flat_field_on():
-    assert "--no-flat-field" not in essays_api._build_cmd(_req(), "cpu")
+def test_build_cmd_without_options_runs_without_the_flat_field():
+    assert "--no-flat-field" in essays_api._build_cmd(_req(), "cpu")
 
 
 # --- _confined: the worker has no auth, so the paths must confine themselves --

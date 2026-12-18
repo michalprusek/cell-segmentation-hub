@@ -221,9 +221,9 @@ export interface EssayJobOptions {
   noJson?: boolean;
   /**
    * Divide the background-subtracted readouts by the illumination profile the
-   * run builds from its own solution channel. The worker's default is on;
-   * only `false` switches it off; the server stores the resolved value with
-   * the job and a rerun repeats it. See EssayJobOptions in
+   * run builds from its own solution channel. The server stores the resolved
+   * value with the job (true unless the request says false) and a rerun
+   * repeats it. See EssayJobOptions in
    * backend/src/services/essaysOptions.ts.
    */
   flatField?: boolean;

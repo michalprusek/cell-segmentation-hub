@@ -173,12 +173,10 @@ A third nullable `JSONB` column, `runOptions` (migration
 sent, whitelisted by `pickJobOptions` (`backend/src/services/essaysOptions.ts`),
 and is sent with every run of the job, **Run again** included. The flat-field
 switch is stored resolved: a new upload writes `flatField: true` unless the
-switch was turned off. Migration `20261219_essay_job_flat_field_off` (data
-only) added `flatField: false` to every earlier row, null ones included,
-because those runs were measured uncorrected and a re-run has to reproduce
-them. A row without the key can only come from the old backend in the deploy
-window between that migration and the new backend's start; it re-runs with
-the worker's default (on).
+switch was turned off. The essays worker corrects only for `flatField: true`,
+so a row without the key (every run from before the switch, null ones
+included, measured uncorrected) re-runs uncorrected, as it first ran; no
+migration rewrites them.
 
 A job still `awaiting_channels` when its input's retention passes (counted
 from `updatedAt`: its upload or its last answers) has its input removed and is

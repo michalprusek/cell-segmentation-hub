@@ -417,9 +417,9 @@ model EssayJob {
   // The evaluate.py options the upload sent (EssayJobOptions; the page sends
   // flatField, an API caller may send more), handed to every run of the job, a
   // rerun too. Null: none. Read through pickJobOptions, never cast. flatField is
-  // stored resolved (the request's choice, else on); every job from before the
-  // flat-field switch holds `false` (migration 20261219_essay_job_flat_field_off:
-  // they ran without it), so its rerun runs as it ran.
+  // stored resolved (the request's choice, else on). The essays worker runs the
+  // correction only for `flatField: true`, so a job from before the switch
+  // (no key; it ran without it) reruns as it ran.
   runOptions       Json?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 

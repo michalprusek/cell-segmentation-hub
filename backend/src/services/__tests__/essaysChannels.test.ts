@@ -440,7 +440,7 @@ describe('submitJob asks the folder first', () => {
   it('the upload\'s options are kept and handed to the run its answers start', async () => {
     inspectReplies = [inspection([Q1_NEW])];
     const { jobId } = await svc().submitJob(USER, upload, { threshold: 0.4, noOverlays: true });
-    // flatField stored resolved: the request did not send it, the worker's default is on.
+    // flatField stored resolved: the request did not send it, so on.
     expect(table[0].runOptions).toEqual({ threshold: 0.4, noOverlays: true, flatField: true });
 
     inspectReplies = [inspection([])];
@@ -1224,6 +1224,16 @@ describe('rerunJob reads the folder with the stored answers', () => {
     ]);
     // Kept for the next rerun.
     expect(table[0].runOptions).toEqual({ flatField: false });
+  });
+
+  it('a job from before the flat-field switch is sent without it and not rewritten', async () => {
+    // The worker corrects only for flatField: true (essays_api.py), so this
+    // rerun runs uncorrected, as the job first ran; no migration touched it.
+    table = [jobRow({ status: 'completed', runOptions: null })];
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([expect.objectContaining({ jobId: JOB, options: {} })]);
+    expect(table[0].runOptions).toBeNull();
   });
 
   it('a rerun that asks again keeps the switch for the run its new answers start', async () => {

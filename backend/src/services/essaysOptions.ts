@@ -31,11 +31,11 @@ export interface EssayJobOptions {
   /**
    * Divide the background-subtracted readouts by the illumination
    * (flat-field) profile the run builds from its own solution channel
-   * (backend/essays/module/mt_pipeline/flat.py). The worker's default is ON;
-   * only `false` switches it off (`--no-flat-field`). submitJob stores the
-   * resolved value in runOptions, so every run of the job (the one its channel
-   * answers start, a rerun) repeats the choice; a job from before the switch
-   * holds `false` (migration 20261219_essay_job_flat_field_off).
+   * (backend/essays/module/mt_pipeline/flat.py). submitJob stores the resolved
+   * value in runOptions (the request's choice, else true), so every run of the
+   * job (the one its channel answers start, a rerun) repeats the choice. The
+   * worker corrects only for `true` (essays_api.py): a job from before the
+   * switch has no key and reruns uncorrected, as it ran.
    */
   flatField?: boolean;
 }
