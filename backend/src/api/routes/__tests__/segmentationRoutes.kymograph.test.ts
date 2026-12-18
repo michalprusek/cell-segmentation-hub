@@ -112,6 +112,7 @@ function result(trackId: string | null): KymographServiceResult {
           [0, 3.5],
           [2, 7.25],
         ],
+        timeEdge: 'last',
       },
     ],
   } as unknown as KymographServiceResult;
@@ -226,6 +227,16 @@ describe('POST /api/segmentation/kymograph', () => {
       expect(res.body.data.trackId).toBe(trackId);
     }
   );
+
+  it('sends a time edge the ML did not report (an ml older than the flag) as none', async () => {
+    const answered = result('track_a');
+    answered.tracks = answered.tracks?.map(t => ({ ...t, timeEdge: null }));
+    build.mockResolvedValue(answered);
+    const res = await request(app).post(URL).send(BODY).expect(200);
+    expect(res.body.data.tracks).toEqual([
+      expect.objectContaining({ id: 'a1', timeEdge: 'none' }),
+    ]);
+  });
 
   it('leaves the optional settings out when the body has none', async () => {
     build.mockResolvedValue(result(null));

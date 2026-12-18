@@ -758,6 +758,9 @@ describe('buildKymograph', () => {
         // Not asked for: null, not absent.
         rawPngBase64: null,
         rawRange: null,
+        // The answer names no version (an ml container older than the
+        // field): null, and nothing of it is kept in the store.
+        answerVersion: null,
       });
     });
 
