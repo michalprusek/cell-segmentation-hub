@@ -778,7 +778,8 @@ describe('rerunJob reads the folder with the stored answers', () => {
   ];
   // What the worker answers for answers its rules no longer take (production
   // 2026-12-18, job 16383dc0: answered before a well without the main channel
-  // became skip-only): a 200 whose error names the answer, never a 422.
+  // became skip-only): a 200 whose error names the answer (inspect_layout).
+  // A 422 is handled the same way.
   const REFUSED = "Q6 alice066: 'measure' is not one of ('skip',)";
   const refused = () => inspection([], { ready: false, error: REFUSED });
   const Q6_E05 = {
@@ -849,6 +850,28 @@ describe('rerunJob reads the folder with the stored answers', () => {
       svc().answerChannels(USER, JOB, [{ q: 'Q2', target: null, value: 'TIRF_488' }])
     ).resolves.toMatchObject({ ok: true, status: AWAITING_CHANNELS });
     expect((await svc().getJob(USER, JOB))?.channelQuestionsChanged).toBe(false);
+  });
+
+  it('answers the folder refuses, and nothing to ask without them: run without them', async () => {
+    // The rules changed so that the folder asks nothing now: the run starts
+    // on them, and the refused answers leave the row with it.
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toHaveLength(1);
+    expect(posted('/process')[0]).not.toHaveProperty('answers');
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: null });
+  });
+
+  it('a 422 for the stored answers drops them as an error does', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [httpError(422, 'answers: unknown target New'), inspection([Q2])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
+    });
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
+    expect(posted('/process')).toEqual([]);
   });
 
   it('answers the folder takes that leave a question open: kept, the job waits for it', async () => {

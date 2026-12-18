@@ -2136,8 +2136,12 @@ export class EssaysService {
     if (answers === null) {
       return { ok: false, reason: 'answers_unreadable' };
     }
+    // Up to two readings with stored answers (settleChannels), sharing the
+    // route's budget under nginx's 720 s, as answering's do.
+    const startedAt = Date.now();
+    const left = (): number => CHANNELS_REQUEST_BUDGET_MS - (Date.now() - startedAt);
     const settled = await this.readingChannels(job.id, () =>
-      this.settleChannels(job, answers)
+      this.settleChannels(job, answers, undefined, left)
     );
     if (settled === null || settled.kind === 'pending') {
       return { ok: false, reason: 'unavailable' };
