@@ -927,6 +927,48 @@ def test_a_headless_run_skips_a_well_its_answers_name(tmp_path, monkeypatch, fol
     assert {"code": "wellsSkipped", "level": "info", "params": {"n": 1, "wells": "D05"}} in _notices(printed)
 
 
+def _other_line_only(folder, case):
+    """D04 and D05 hold IRM, TIRF 488 and 640 InSol; ``case`` places the 488 nm ones."""
+    files = [folder.add(f"Well{w}_a.nd2", FakeND2(["IRM", "TIRF 488", "640 InSol"], base=1000)) for w in ("D04", "D05")]
+    if case == "its-line-only-in-a-refused-well":
+        files += [folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+                  folder.add("WellE05_b.nd2", FakeND2(["IRM"], base=1000))]
+    if case == "two-of-its-line-at-another-place":
+        files += [folder.add(f"Well{w}_{x}.nd2", FakeND2([name], base=1000, stage=SHIFTED))
+                  for w in ("D04", "D05") for x, name in (("b", "488 InSol"), ("c", "488 Solution"))]
+    return files
+
+
+@pytest.mark.parametrize("case", ["its-line-only-in-a-refused-well", "two-of-its-line-at-another-place"])
+def test_no_question_offers_only_a_solution_of_another_line(tmp_path, monkeypatch, folder, capsys, case):
+    """Review of PR #718, round 3, finding 4, decided by the owner: a solution
+    channel of another laser line says nothing about TIRF 488. When none of the
+    488 nm solution channels can be read beside it (only a refused well holds
+    one, or every file of them shows another place), round 2 asked Q3 offering
+    640 InSol alone; main asked nothing. Now nobody is asked again, TIRF 488 has
+    no partner, and the card says so."""
+    files = _other_line_only(folder, case)
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [q["q"] for q in layout.inspect_layout(lay)["questions"]] == []
+    rc, out = _run_measured(tmp_path, monkeypatch, files)
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    rows = _csv(out / "results.csv")
+    assert {r["well_id"] for r in rows} == {"D04", "D05"}
+    assert {(r["solution_channel"], r["solution_intensity_median"]) for r in rows} == {("", "")}
+    assert {"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 488"}} in _notices(printed)
+
+
+def test_without_a_solution_of_its_line_q3_asks_as_main_did(folder):
+    """Review of PR #718, round 3, the other side of finding 4. With no solution
+    channel of 488 nm at all, rule 4 cannot pair TIRF 488 and Q3 asks, as main
+    did, among the solution channels a well is read with."""
+    files = _other_line_only(folder, "none-of-its-line")
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay)["questions"]] == [
+        ("Q3", "TIRF_488", ["640_InSol", "none"])]
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

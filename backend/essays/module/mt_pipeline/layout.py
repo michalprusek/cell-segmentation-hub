@@ -1090,11 +1090,18 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         # take beside m narrows what Q3 offers, it does not turn the question
         # into a rule that pairs the one left (review of #718 round 2, R3: a
         # headless run filled the column main left empty, and a stored "none"
-        # was dropped on Run again without a word). Only a partner in the pool
-        # is paired; one outside it leaves the others to ask about, or none.
+        # was dropped on Run again without a word). Nor into a question about
+        # the others: a solution channel of another laser line says nothing
+        # about m (review of #718 round 3, decided by the owner). When no
+        # solution channel of m's wavelength the folder has can be read beside
+        # m, m has no partner and nobody is asked, as on main; the run says
+        # noSolution. Q3 still asks where main asked it: two of m's wavelength,
+        # one of them readable, or no channel of m's wavelength at all.
         partner, ask = _rule_partner(m, measure, solutions, excitations)
-        if not ask and partner is not None and all(s.key != partner for s in pool):
-            partner, ask = _rule_partner(m, measure, pool, excitations)
+        usable = {s.key for s in pool}
+        same = {s.key for s in solutions if s.wavelength is not None and s.wavelength == m.wavelength}
+        if (partner is not None and partner not in usable) or (ask and same and not same & usable):
+            partner, ask = None, False
         partners[m.key] = None if ask else partner
         asks[m.key] = tuple(s.key for s in pool) if ask else ()
     # What Q3 offers is weighed beside the partners the rule chose for the others.

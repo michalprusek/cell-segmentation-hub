@@ -36,9 +36,11 @@ Properties:
    channels could take.
 5. **The partner is the reference's** (round 2): rule 4 pairs the one solution
    channel of the measured channel's wavelength when a recording holding both
-   is read with it; otherwise Q3 asks, offering exactly the solution channels
-   with which such a recording is read beside the other channels' partners, or
-   no partner is left to offer.
+   is read with it, and gives none when no such recording is (round 3);
+   otherwise Q3 asks, offering exactly the solution channels with which such a
+   recording is read beside the other channels' partners, or no partner is
+   left to offer. Q3 never offers only other laser lines while the folder has
+   solution channels of the measured channel's own (round 3).
 
 Properties 4 and 5 are checked in the first round after the roles (Q2, Q3, Q5
 are all asked there, the partners of rule 4 known), Q1 in every round that
@@ -198,9 +200,12 @@ def _rule4(facts: Facts, m: str, roles, others: "dict[str, str]") -> tuple:
     A solution channel is usable when a recording holding it and ``m`` is read
     with it (alone, for the rule; beside the ``others`` partners, for what Q3
     offers). The rule pairs the one solution channel of ``m``'s wavelength, or
-    the lone pair when neither name carries one, when it is usable; with
-    several, or none of the wavelength, Q3 asks among the usable ones; with
-    nothing usable to offer, no partner.
+    the lone pair when neither name carries one, when it is usable, and gives
+    none when it is not. With several of the wavelength Q3 asks among the
+    usable ones, unless none of those of the wavelength is usable: a solution
+    channel of another laser line says nothing about ``m`` (round 3, the
+    owner's decision). With none of the wavelength at all Q3 asks, as main
+    did. With nothing usable to offer, no partner.
     """
     solutions = sorted(n for n, r in roles.items() if r == "solution")
     measured = [n for n, r in roles.items() if r == "measure"]
@@ -215,9 +220,11 @@ def _rule4(facts: Facts, m: str, roles, others: "dict[str, str]") -> tuple:
     rule = (same[0] if len(same) == 1 else
             solutions[0] if (len(measured) == 1 and len(solutions) == 1 and _wavelength(m) is None
                              and _wavelength(solutions[0]) is None) else None)
-    if rule is not None and usable(rule, {}):
-        return ("pair", rule)
-    candidates = [s for s in solutions if s != rule and usable(s, {}) and usable(s, others)]
+    if rule is not None:
+        return ("pair", rule if usable(rule, {}) else None)
+    if same and not any(usable(s, {}) for s in same):
+        return ("pair", None)
+    candidates = [s for s in solutions if usable(s, {}) and usable(s, others)]
     return ("ask", candidates) if candidates else ("pair", None)
 
 

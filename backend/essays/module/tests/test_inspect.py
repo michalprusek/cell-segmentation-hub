@@ -517,16 +517,18 @@ PARTNER_ONLY_WITHOUT_IRM = [fakes.fh(f"Well{w}_a.nd2", ["IRM", "TIRF 640", "488 
 def test_the_rule_pairs_no_partner_only_unmeasured_wells_hold(tmp_path, monkeypatch, capsys):
     """Review of #718, S1. Rule 4 paired TIRF 640 with 640 InSol, which only E05
     holds: run_settings.json named it the partner, the column stayed empty and no
-    noSolution was said. Now the rule pairs among what a measured well holds, so
-    Q3 asks; answered "none", the card says there is no solution channel."""
+    noSolution was said. Now a partner must be in a well the run measures. Round 2
+    then asked Q3 about 488 InSol, the only solution channel left; round 3 (the
+    owner's decision) restores main's answer: a solution channel of another laser
+    line says nothing about TIRF 640, so it has no partner and nobody is asked,
+    and the card says there is no solution channel."""
     lay = layout.resolve(PARTNER_ONLY_WITHOUT_IRM)
     r = layout.inspect_layout(lay)
-    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [
-        ("Q3", "TIRF_640", ["488_InSol", "none"]), ("Q6", "E05", ["skip"])]
+    assert [(q["q"], q["target"], q["options"]) for q in r["questions"]] == [("Q6", "E05", ["skip"])]
     fakes.patch_model(monkeypatch)
     _plan_seen(monkeypatch)
     fakes.patch_layout(monkeypatch, mt_pipeline, PARTNER_ONLY_WITHOUT_IRM)
-    answers = [_user("Q3", "TIRF_640", "none"), _user("Q6", "E05", "skip")]
+    answers = [_user("Q6", "E05", "skip")]
     assert _run_main(tmp_path, monkeypatch, "--answers", json.dumps([a.to_json() for a in answers])) == 0
     assert {"code": "noSolution", "level": "warn", "params": {"channel": "TIRF 640"}} in _notice_lines(
         capsys.readouterr().out)
