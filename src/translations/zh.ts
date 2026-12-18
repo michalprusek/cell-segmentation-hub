@@ -3285,6 +3285,7 @@ export default {
       flatNotApplied:
         '{{channel}}：强度未进行不均匀照明校正，{{reason}}。',
       wellsSkipped: '按您的回答未测量的孔（{{count}}）：{{wells}}。',
+      answerNoLongerApplies: '先前的一个回答未被使用，因为该文件夹已不再提出这个问题：{{reason}}。',
     },
     noticeRule: {
       lowestWavelength: '最低波长，未经询问自动选择',
@@ -3295,7 +3296,7 @@ export default {
     wellReason: {
       recordedTwice: '录制了两次，且无人选择以哪次录制为准',
       missingPart: '缺少其他孔位都有的 {{channels}}',
-      filesDoNotFit: '这些文件无法组成一次录制',
+      filesDoNotFit: '这些文件无法组成一次录制，或位置、图像尺寸不同',
       untimed:
         '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
       framesDiffer: '所测通道的帧数不同',
@@ -3313,6 +3314,16 @@ export default {
       offsetMismatch: '溶液图像是在不同的相机设置下采集的',
       otherLine: '为其选择的溶液通道未标明相同的激光谱线',
       other: '溶液图像无法使用',
+    },
+    answerReason: {
+      roleByRule: '{{target}} 的角色，回答“{{answer}}”；现在由规则确定',
+      oneMainChannel: '主通道，回答“{{answer}}”；现在被测孔中唯一的测量通道是 {{main}}',
+      partnerByRule: '{{target}} 的溶液通道，回答“{{answer}}”；规则现在将其与 {{solution}} 配对',
+      noPartner: '{{target}} 的溶液通道，回答“{{answer}}”；按规则现在没有溶液通道',
+      notMeasured: '{{target}} 的溶液通道，回答“{{answer}}”；{{target}} 已不再测量',
+      wellComplete: '孔 {{target}}，回答“{{answer}}”；它不再缺少本次运行读取的通道，因此不会被跳过',
+      wellRefused: '孔 {{target}}，回答“{{answer}}”；该孔无法测量（见未测量孔的说明）',
+      notAsked: '{{question}} {{target}}，回答“{{answer}}”',
     },
     channels: {
       title: '{{name}} 的通道',
@@ -3344,6 +3355,8 @@ export default {
         two_trace: '不止一个通道看起来像追踪通道',
         no_trace: '没有通道被识别为追踪通道',
         twice_in_file: '它在同一文件中被记录了两次，因此只能跳过',
+        only_refused_wells:
+          '只有文件无法读取或无法组成同一次记录的孔包含它，没有被测量的孔有它，因此只能跳过',
         other: '其角色不明确',
       },
       q1: '{{name}} 是什么？',

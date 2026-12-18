@@ -449,6 +449,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     position count, same frame size, stage XY within 5 µm. A stage loop in one
     file and none in the other is refused too (of 73 real files, all 3
     multi-position ones carry one and none of the 70 single-position ones does).
+    One comparison, `layout.fields_differ`: `build_wells` refuses such a well
+    from the headers (`layout.misaligned`, `filesDoNotFit`, stage `layout`) and
+    the questions never offer what only it holds; `iter_positions` checks the
+    pixels by it again, for a file changed after its header was read.
   - **Frame times go through `loop_indices`**, never `p * n_t + t`: a
     time-outer file read the NEXT position's clock (2.376 s for 16.939 s on a
     real recording) while every position-outer fake stayed green.
@@ -576,9 +580,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
     --inspect --answers --headers-cache`) returns the open round:
     Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles; a Q6 of a
-    well short of a measured channel waits for Q2's answer (the round after),
-    one short of a solution channel an open Q3 offers for Q3's (answered
-    "none", the well lacked nothing and a "skip" beside it was dropped),
+    well short of anything but the trace waits while Q2 or any Q3 is open
+    (the round after: either answer can change what the well lacks; #718
+    round 3, a "skip" taken beside Q2 was dropped and the well measured), an
+    answer `_replay` took in that the plan does not apply is refused by
+    `_unfollowed`, never dropped,
     and a well without the trace or the main channel is offered `skip` only
     (`traceMissing` / `mainMissing`), as `nd2_io._recording_problem` refuses
     it (a "measure" there ran into that refusal on 2026-12-18). Q2/Q3 carry a
@@ -612,7 +618,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `error` set): `settleChannels` drops ALL of them and reads again with
     none, but only when that bare reading is clean (a folder failing without
     them too keeps them); one answer can be what made another invalid (a
-    main channel that leaves a well only `skip`), so no subset is kept. Any
+    main channel that leaves a well only `skip`), so no subset is kept. The
+    dropped set goes to `/process` as `droppedAnswers` when the run starts
+    without a question (`requeue`, also from `refreshQuestions`): never
+    followed, each named on the card (`--dropped-answers`, notice
+    `answerNoLongerApplies`, `layout.answer_no_longer_applies`). Any
     round stored after reading with answers the job had carries
     `questionsChanged: true` inside `channelQuestions` (no column, no
     migration), surfaced as the DTO's `channelQuestionsChanged` and the
@@ -635,9 +645,10 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     input without changing its row. A legacy exit-3 run (`status.json` questions, input present) is
     `hasChannelQuestions`, is inspected live (kept answers set aside if
     refused; nothing to ask drops `layout_headers.json`, reads again, and
-    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,
-    removing set-aside answers from the row so Run again inspects without
-    them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round; the
+    refused answers stay on the row, so Run again reads with them once more,
+    drops them and hands them to the run as `droppedAnswers`, #718 round 3),
+    and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
     allowed; the retention sweep expires it to `failed` with
     `automatedEssays.error.channelsExpired`), and the watchdog never touches
     it. The dialog opens only from the upload or rerun mutation's

@@ -3525,6 +3525,8 @@ export default {
         '{{channel}} : intensités non corrigées de l’éclairage inégal, {{reason}}.',
       wellsSkipped:
         'Puits écartés selon votre réponse ({{count}}) : {{wells}}.',
+      answerNoLongerApplies:
+        'Une réponse antérieure n’a pas été utilisée, car le dossier ne la demande plus : {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longueur d’onde la plus basse, choisie sans demander',
@@ -3536,7 +3538,8 @@ export default {
       recordedTwice:
         'enregistré deux fois et personne n’a choisi quel enregistrement compte',
       missingPart: 'sans {{channels}}, que les autres puits ont',
-      filesDoNotFit: 'les fichiers ne forment pas un seul enregistrement',
+      filesDoNotFit:
+        'les fichiers ne forment pas un seul enregistrement ou montrent d’autres positions ou une autre taille d’image',
       untimed:
         'enregistré plus d’une fois, et les fichiers ne peuvent pas être appariés par heure d’acquisition (aucune heure utilisable dans {{files}})',
       framesDiffer: 'les canaux mesurés n’ont pas le même nombre d’images',
@@ -3557,6 +3560,23 @@ export default {
       otherLine:
         'le canal de solution choisi pour lui n’indique pas la même raie laser',
       other: 'les images de solution n’ont pas pu être utilisées',
+    },
+    answerReason: {
+      roleByRule:
+        'le rôle de {{target}}, réponse « {{answer}} » ; les règles le fixent désormais',
+      oneMainChannel:
+        'le canal principal, réponse « {{answer}} » ; {{main}} est désormais le seul canal mesuré que les puits mesurés contiennent',
+      partnerByRule:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; les règles l’associent désormais à {{solution}}',
+      noPartner:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; selon les règles, il n’en a désormais aucun',
+      notMeasured:
+        'le canal de solution de {{target}}, réponse « {{answer}} » ; {{target}} n’est plus mesuré',
+      wellComplete:
+        'puits {{target}}, réponse « {{answer}} » ; il ne manque plus aucun canal que l’analyse lit, il n’est donc pas écarté',
+      wellRefused:
+        'puits {{target}}, réponse « {{answer}} » ; le puits ne peut pas être mesuré (voir la ligne sur les puits non mesurés)',
+      notAsked: '{{question}} {{target}}, réponse « {{answer}} »',
     },
     channels: {
       title: 'Canaux de {{name}}',
@@ -3592,6 +3612,8 @@ export default {
         no_trace: 'aucun canal n’a été reconnu comme canal de tracé',
         twice_in_file:
           'il est enregistré deux fois dans un fichier, il ne peut donc qu’être ignoré',
+        only_refused_wells:
+          'seuls des puits dont les fichiers sont illisibles ou ne forment pas un seul enregistrement le contiennent ; aucun puits mesuré ne l’a, il ne peut donc qu’être ignoré',
         other: 'son rôle n’est pas clair',
       },
       q1: 'Qu’est-ce que {{name}} ?',

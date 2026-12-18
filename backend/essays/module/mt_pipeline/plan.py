@@ -11,7 +11,7 @@ and refuses with ``PlanError`` any plan it cannot honour, so a plan it does not
 understand never becomes a run that quietly measures something else.
 """
 from dataclasses import dataclass
-from typing import Literal, Mapping
+from typing import Collection, Literal, Mapping
 
 from .answers import ANSWER_BY, Q1_OPTIONS, Answer, Choice, WellKind
 
@@ -195,17 +195,28 @@ def readout_order(plan: Plan) -> "list[PlanChannel]":
     return sorted((c for c in plan.channels if c.role == "measure"), key=lambda c: (c.key != plan.main, c.key))
 
 
-def unused_channels(plan: Plan) -> "list[dict]":
+def unused_channels(plan: Plan, offered: "Collection[str] | None" = None) -> "list[dict]":
     """Recorded channels the run does not measure: left out by an answer, or a
     solution channel no measured channel pairs with. ``by`` says who decided.
 
-    Every partner question (Q3) offers every solution channel, so one that no
-    measured channel took was declined by whoever answered them. When a person
-    answered all of them it was a choice; otherwise the rules or a default left
-    it out, and nobody chose to lose it.
+    A partner question (Q3) offers every solution channel in ``offered``, the
+    channels a well the run measures holds (``layout.readable_channels``; every
+    channel when not given), so one of those that no measured channel took was
+    declined by whoever answered them. When a person answered all of them it was
+    a choice; otherwise the rules or a default left it out, and nobody chose to
+    lose it. One no question offered was left out by the rules (``rule``),
+    whoever gave it its role.
     """
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
     q3 = [a.by for a in plan.answers if a.q == "Q3"]
     declined = "user" if q3 and all(by == "user" for by in q3) else None
-    return [{"channel": c.name, "by": c.by if c.role == "skip" else declined or c.by} for c in plan.channels
+
+    def by(c: PlanChannel) -> str:
+        if c.role == "skip":
+            return c.by
+        if offered is not None and c.key not in offered:
+            return "rule"
+        return declined or c.by
+
+    return [{"channel": c.name, "by": by(c)} for c in plan.channels
             if c.role == "skip" or (c.role == "solution" and c.key not in partners)]

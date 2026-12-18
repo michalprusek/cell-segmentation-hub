@@ -3518,6 +3518,8 @@ export default {
       flatNotApplied:
         '{{channel}}: intensities not corrected for uneven illumination, {{reason}}.',
       wellsSkipped: 'Wells left out as you answered ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'An earlier answer was not used, because the folder no longer asks it: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'lowest wavelength, chosen without asking',
@@ -3528,7 +3530,8 @@ export default {
     wellReason: {
       recordedTwice: 'recorded twice and nobody chose which recording counts',
       missingPart: 'without {{channels}}, which the other wells have',
-      filesDoNotFit: 'the files do not fit together into one recording',
+      filesDoNotFit:
+        'the files do not fit together into one recording, or show other positions or another frame size',
       untimed:
         'recorded more than once, and the files cannot be paired by acquisition time (no usable time in {{files}})',
       framesDiffer: 'the measured channels hold different numbers of frames',
@@ -3548,6 +3551,23 @@ export default {
       otherLine:
         'the solution channel chosen for it does not name the same laser line',
       other: 'the solution fields could not be used',
+    },
+    answerReason: {
+      roleByRule:
+        'the role of {{target}}, answered “{{answer}}”; the rules now settle it',
+      oneMainChannel:
+        'the main channel, answered “{{answer}}”; {{main}} is now the only measured channel a measured well has',
+      partnerByRule:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now pair it with {{solution}}',
+      noPartner:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now give it none',
+      notMeasured:
+        'the solution channel of {{target}}, answered “{{answer}}”; {{target}} is no longer measured',
+      wellComplete:
+        'well {{target}}, answered “{{answer}}”; it no longer lacks a channel the run reads, so it is not left out',
+      wellRefused:
+        'well {{target}}, answered “{{answer}}”; the well cannot be measured (see the line on wells not measured)',
+      notAsked: '{{question}} {{target}}, answered “{{answer}}”',
     },
     channels: {
       title: 'Channels of {{name}}',
@@ -3582,6 +3602,8 @@ export default {
         no_trace: 'no channel was recognised as the trace channel',
         twice_in_file:
           'it is recorded twice in one file, so it can only be skipped',
+        only_refused_wells:
+          'only wells whose files cannot be read or do not make one recording have it, so no well the run measures has it and it can only be skipped',
         other: 'its role is not clear',
       },
       q1: 'What is {{name}}?',

@@ -15,7 +15,7 @@ from typing import Literal, Mapping
 NOTICE_CODES: tuple[str, ...] = ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated",
                                  "saturated", "noMicrotubules", "sharpnessVaries", "layoutRefused",
                                  "mainChannel", "incompleteWell", "flatNotApplied", "wellsNotMeasured",
-                                 "wellsSkipped", "flatField")
+                                 "wellsSkipped", "flatField", "answerNoLongerApplies")
 NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 
 # Why a whole well was not measured (notice wellsNotMeasured, param ``reason``), in the order
@@ -23,6 +23,12 @@ NOTICE_LEVELS: tuple[str, ...] = ("warn", "info")
 # unmeasured keeps the run's input whatever the reason (essays_api._keep_action).
 WELL_REASONS: tuple[str, ...] = ("recordedTwice", "missingPart", "filesDoNotFit", "untimed", "framesDiffer",
                                  "unreadable", "segmentationFailed", "other")
+
+# Why an answer a job had stored is not used by its run (notice answerNoLongerApplies, param
+# ``reason``): the folder no longer asks its question, so the backend dropped it and read the
+# folder afresh (essaysService.settleChannels). layout.answer_no_longer_applies decides which.
+ANSWER_REASONS: tuple[str, ...] = ("roleByRule", "oneMainChannel", "partnerByRule", "noPartner", "notMeasured",
+                                   "wellComplete", "wellRefused", "notAsked")
 
 # The share of band pixels at the camera's ceiling (2**bits - 1), in percent, from which a run
 # says a channel is saturated. Chosen, not measured: provisional until real runs show what is

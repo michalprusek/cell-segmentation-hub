@@ -3534,6 +3534,8 @@ export default {
         '{{channel}}: Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
       wellsSkipped:
         'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Eine frühere Antwort wurde nicht verwendet, weil der Ordner sie nicht mehr erfragt: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
@@ -3547,7 +3549,7 @@ export default {
         'zweimal aufgenommen, und niemand hat gewählt, welche Aufnahme zählt',
       missingPart: 'ohne {{channels}}, das die anderen Wells haben',
       filesDoNotFit:
-        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen',
+        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen oder zeigen andere Positionen oder eine andere Bildgröße',
       untimed:
         'mehrfach aufgenommen, und die Dateien lassen sich nicht nach Aufnahmezeit zuordnen (keine verwendbare Zeit in {{files}})',
       framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
@@ -3569,6 +3571,23 @@ export default {
       otherLine:
         'der dafür gewählte Lösungskanal nennt nicht dieselbe Laserlinie',
       other: 'die Lösungsaufnahmen waren nicht verwendbar',
+    },
+    answerReason: {
+      roleByRule:
+        'die Rolle von {{target}}, Antwort „{{answer}}“; die Regeln legen sie jetzt fest',
+      oneMainChannel:
+        'der Hauptkanal, Antwort „{{answer}}“; {{main}} ist jetzt der einzige gemessene Kanal, den die gemessenen Wells haben',
+      partnerByRule:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; die Regeln ordnen ihm jetzt {{solution}} zu',
+      noPartner:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; nach den Regeln hat er jetzt keinen',
+      notMeasured:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; {{target}} wird nicht mehr gemessen',
+      wellComplete:
+        'Well {{target}}, Antwort „{{answer}}“; ihm fehlt kein Kanal mehr, den der Lauf liest, daher wird es nicht ausgelassen',
+      wellRefused:
+        'Well {{target}}, Antwort „{{answer}}“; das Well kann nicht gemessen werden (siehe die Zeile zu nicht gemessenen Wells)',
+      notAsked: '{{question}} {{target}}, Antwort „{{answer}}“',
     },
     channels: {
       title: 'Kanäle von {{name}}',
@@ -3603,6 +3622,8 @@ export default {
         no_trace: 'kein Kanal wurde als Verfolgungskanal erkannt',
         twice_in_file:
           'er ist in einer Datei zweimal aufgenommen und kann nur ausgelassen werden',
+        only_refused_wells:
+          'nur Wells, deren Dateien nicht lesbar sind oder keine gemeinsame Aufnahme ergeben, enthalten ihn; kein gemessenes Well hat ihn, er kann nur ausgelassen werden',
         other: 'seine Rolle ist nicht klar',
       },
       q1: 'Was ist {{name}}?',

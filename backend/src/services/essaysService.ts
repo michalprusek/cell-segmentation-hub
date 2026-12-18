@@ -1221,7 +1221,11 @@ export class EssaysService {
    * Only when that reading is clean, though: a folder that fails without
    * the answers too is the problem, not they, and they stay. A set stored
    * after reading with answers the job had is marked (questionsChanged), so
-   * the page says why it asks again.
+   * the page says why it asks again. A run dispatched without them is handed
+   * them apart (`droppedAnswers`): it follows none, and its card names each
+   * with why the folder no longer asks it (notice answerNoLongerApplies), so
+   * a well once skipped and now measured is not changed in silence (review
+   * of #718 round 3).
    *
    * `claim` is how a dispatch claims the row (requeue): by default its status
    * and updatedAt as read, the answers stored with it. A rerun passes its own
@@ -1363,7 +1367,8 @@ export class EssaysService {
       claim?.states ?? [job.status],
       used,
       data,
-      claim !== undefined ? claim.asRead : job.updatedAt
+      claim !== undefined ? claim.asRead : job.updatedAt,
+      dropped ? answers : []
     );
     if (dispatched === 'input_gone') {
       return { kind: 'input_gone' };
@@ -1786,7 +1791,10 @@ export class EssaysService {
     states: string[],
     answers: ChannelAnswer[],
     data: Prisma.EssayJobUpdateManyMutationInput,
-    asRead?: Date
+    asRead?: Date,
+    // Answers the job had that the folder no longer asks: the run follows
+    // none of them and names each on its card (settleChannels).
+    dropped: ChannelAnswer[] = []
   ): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone' | 'answers_ignored'> {
     // Built from the ROW, not from the request: `job` was matched on both
     // `id` and `userId`, so its columns are the pair whose ownership has just
@@ -1873,6 +1881,7 @@ export class EssaysService {
         outDir: outputDir,
         options: pickJobOptions(job.runOptions),
         ...(answers.length > 0 ? { answers } : {}),
+        ...(dropped.length > 0 ? { droppedAnswers: dropped } : {}),
       });
       taken = (res?.data as { answers?: unknown } | undefined)?.answers;
     } catch (e) {
@@ -1985,6 +1994,7 @@ export class EssaysService {
    * the folder read once more, and if that asks nothing too, there is
    * nothing to answer ('nothing_to_ask', logged): the page must not offer an
    * empty round, whose submission would start the same stopping run again.
+   * Answers it refused are not taken off the row (Run again names them).
    */
   private async liveQuestions(
     job: EssayJob,
@@ -2033,30 +2043,12 @@ export class EssaysService {
           undefined,
           CTX
         );
-        if (kept.length > 0 && answers.length === 0) {
-          // The page offers Run again from here. Its reading would drop
-          // these answers too (settleChannels), at the cost of reading the
-          // folder once more with them; dropped from the row as read now,
-          // so the rerun reads the folder afresh, as the page says it does.
-          const dropped = await this.withInputLock(job.id, () =>
-            prisma.essayJob.updateMany({
-              where: {
-                id: job.id,
-                userId: job.userId,
-                status: job.status,
-                updatedAt: job.updatedAt,
-              },
-              data: { channelAnswers: Prisma.DbNull },
-            })
-          );
-          if (dropped.count > 0) {
-            logger.warn(
-              `essays job ${job.id}: its ${kept.length} refused channel answer(s) are dropped, ` +
-                `so Run again reads the folder afresh`,
-              CTX
-            );
-          }
-        }
+        // The page offers Run again from here. Answers the folder refused
+        // stay on the row: that rerun reads the folder with them once more,
+        // drops them (settleChannels) and hands them to the run, whose card
+        // names each with why the folder no longer asks it. Dropped here,
+        // they were gone without a word (review of #718 round 3, finding 5);
+        // the reading is the price of saying so.
         return { ok: false, reason: 'nothing_to_ask' };
       }
     }
@@ -2252,7 +2244,7 @@ export class EssaysService {
       next.kind === 'refused' ? next.detail : next.inspection.error;
     if (refusal !== null) {
       return open.stored
-        ? this.refreshQuestions(job, open.inspection, open.answers, refusal, left)
+        ? this.refreshQuestions(job, open.inspection, open.answers, given, refusal, left)
         : { ok: false, reason: 'invalid', problems: [refusal] };
     }
     if (next.kind !== 'result') {
@@ -2314,12 +2306,15 @@ export class EssaysService {
    * was read with and sent back with the refusal for the page to ask, or the
    * run starts when nothing is left to ask, or the job fails when no answer
    * can fix the folder any more. Each write a compare-and-set on the row as
-   * read.
+   * read. A run started so is handed the answers it does not follow, the
+   * `given` ones and any of the `kept` the folder no longer took, and names
+   * each on its card (requeue's `dropped`).
    */
   private async refreshQuestions(
     job: EssayJob,
     asked: ChannelInspection,
     kept: ChannelAnswer[],
+    given: ChannelAnswer[],
     refusal: string,
     left: () => number
   ): Promise<
@@ -2358,7 +2353,8 @@ export class EssaysService {
         [job.status],
         answers,
         { channelAnswers: answers.length > 0 ? json(answers) : Prisma.DbNull },
-        job.updatedAt
+        job.updatedAt,
+        [...(answers.length < kept.length ? kept : []), ...given]
       );
       if (claim === 'ok') {
         return { ok: true, status: 'queued' };

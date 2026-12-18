@@ -653,7 +653,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   until they are answered). Stored answers the worker refuses (a 422, or a
   reading whose `error` is set) are dropped, all of them, and the folder is
   read without them; the round it asks then is stored with
-  `questionsChanged: true`. Answers it takes with a further question left
+  `questionsChanged: true`, and when it asks nothing the run is queued with
+  them apart (`droppedAnswers` to the worker): it follows none, and its card
+  names each with why (notice `answerNoLongerApplies`). Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
   the answers too (a 422 or an `error`, in either reading), they are kept and
   the run is queued, reporting the reason itself; the background retry and
@@ -686,8 +688,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   for questions before the page asked (its `status.json` records them) is
   inspected live, with the answers it already has (answers the worker
   refuses are set aside and it is read with none; when it then asks nothing,
-  they are removed from the job, so `…/rerun` reads the folder afresh
-  without them). Owner only; 404 for
+  they stay with the job, and `…/rerun` drops them, reads the folder afresh
+  and hands them to the run, whose card names each as an answer no longer
+  used). Owner only; 404 for
   another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 409
   `ESSAYS_NOTHING_TO_ASK` for a stopped run whose folder, read again (its
   headers cache dropped), asks nothing (run it again instead), 400
