@@ -1307,10 +1307,12 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     text = f"Q5 {w.well_id}: {a.value!r} is not one of {', '.join(options)}"
                     # Offered alone, but refused beside another answer of its round, a
                     # partner (Q3) whose file shows other fields (review of #718 round 2, P1).
-                    refused = [t for t in recordings if t.well_id == w.well_id and str(t.recording) == a.value]
-                    if refused:
+                    # (Not named `refused`: that set of channels is read again below; review
+                    # of #722 round 3, R1.)
+                    picked = [t for t in recordings if t.well_id == w.well_id and str(t.recording) == a.value]
+                    if picked:
                         text += (f"; with these answers the reader cannot take recording {a.value} of "
-                                 f"{w.well_id}: {_refusal_text(refused[0].held, roles, main, known)}")
+                                 f"{w.well_id}: {_refusal_text(picked[0].held, roles, main, known)}")
                     invalid.append(text)
                 duplicates[w.well_id] = a.value
                 if not any(x is a for x in applied):
