@@ -31,7 +31,9 @@ deployment has seen. A source of another type is stored offset or rescaled, so
 its PNG floors are not the camera's: such a channel is refused
 (``unsupportedData``), never corrected with a wrong offset. The type is read
 from the uploaded movie's header (:func:`video_dtype`), because a rescaled
-16-bit PNG looks like a raw one.
+16-bit PNG looks like a raw one; a movie whose header gives no type (an
+``.avi``/``.mp4`` decoded by ffmpeg, an unreadable header, no movie at all) is
+refused the same way, since nothing then says its frames are the counts.
 
 WHICH REFERENCE BELONGS TO WHICH CHANNEL
 ----------------------------------------
@@ -41,27 +43,32 @@ teaching this script the same rule would put one contract in two languages),
 and backed by the original volume. Each such channel is then matched to ONE
 reference channel, in this order:
 
-1. the laser line in the names: ``TIRF_488`` takes the reference channel whose
-   name carries 488 (``488 InSol``), parsed by the extractor's own
-   ``_wavelength_from_name``;
+1. the laser line: ``TIRF_488`` takes the reference channel whose line is 488
+   (``488 InSol``). A channel's line is the one its name carries, parsed by the
+   extractor's own ``_wavelength_from_name``; else the excitation its ND2 file
+   stores (``excitationLambdaNm``: the movie's from the uploaded movie, a
+   reference's from its own file), as the Assays layout reads it, unless,
+   for a reference file of one channel, its file name carries one
+   (``InSol 488.tif``): a name beats what is stored. Lines within
+   :data:`LINE_TOLERANCE_NM` are one line, and of several reference channels
+   of the line the one whose name gives it is taken, when only one does;
 2. the emission wavelength in the metadata (ND2 ``emissionLambdaNm``), within
-   :data:`WAVELENGTH_TOLERANCE_NM`, among the references that do not name
-   another laser line (one file can record one emission for several lines);
+   :data:`WAVELENGTH_TOLERANCE_NM`, and only when NEITHER side knows its laser
+   line: one file can record one emission for several lines (a multi-band
+   filter), so an emission never stands in for a line one side knows;
 3. one reference channel in total and one channel to correct, and only when
-   NEITHER of them names a laser line or carries an emission wavelength.
+   NEITHER of them knows a laser line or carries an emission wavelength.
 
 Two candidates at the first rule that decides is ``ambiguous`` and the channel
 is left uncorrected: guessing which solution image is the right one would
-correct with the wrong profile and say nothing. A reference that names another
-laser line (or another emission) than the channel is ``otherLine``, never a
-fallback match: a 488 nm solution image says nothing about a 561 nm laser's
-illumination. Like is compared with like: a line in one name with a line in the
-other, an emission in one file's metadata with an emission in the other's. A
-line against a line is checked once more in :func:`build`, right before the
-fit (:func:`other_line`), so no path around the matcher corrects with another
-line either. A
-reference channel that names no line takes the line its file name carries
-(``InSol 488.tif``) when the file holds that one channel.
+correct with the wrong profile and say nothing. A reference of another laser
+line (or another emission) than the channel is ``otherLine``, never a fallback
+match: a 488 nm solution image says nothing about a 561 nm laser's
+illumination. A line known on one side only is ``noReference``: the two cannot
+be checked against each other. The line rule is checked once more in
+:func:`build`, right before the fit (:func:`line_rule_broken`), so no path
+around the matcher corrects with another line, or with an unknown one,
+either.
 
 Usage:
 
@@ -104,6 +111,10 @@ import flat_field
 from large_images import raise_pil_pixel_limit
 
 raise_pil_pixel_limit()
+
+#: Two laser lines closer than this are one: a name says 488 and the ND2 stores
+#: the laser's 488.0. Real lines are farther apart (561 / 568, 640 / 647).
+LINE_TOLERANCE_NM = 5.0
 
 #: Sidecar file name, next to the container's ``original.*`` and
 #: ``registration.json``.
@@ -163,15 +174,27 @@ class RefChannel:
     file_line: Optional[int] = None
     #: ISO-8601 UTC acquisition time, when the file records one (ND2).
     acquired_at: Optional[str] = None
+    #: The excitation the file stores for this channel (ND2
+    #: ``excitationLambdaNm``), when it stores one.
+    excitation_nm: Optional[float] = None
 
     @property
     def label(self) -> str:
         return self.display_name or self.name
 
     @property
-    def line(self) -> Optional[int]:
-        """The laser line this channel names, or None."""
-        return _token(self.label) or _token(self.name) or self.file_line
+    def named_line(self) -> Optional[float]:
+        """The laser line a name gives: the channel's, else the file's."""
+        named = _token(self.label) or _token(self.name)
+        if named is not None:
+            return float(named)
+        return float(self.file_line) if self.file_line is not None else None
+
+    @property
+    def line(self) -> Optional[float]:
+        """The laser line: the one a name gives, else the stored one; or None."""
+        named = self.named_line
+        return named if named is not None else self.excitation_nm
 
     @property
     def emission(self) -> Optional[float]:
@@ -238,6 +261,26 @@ def _dtype_name(a: np.ndarray) -> str:
     return np.dtype(a.dtype).name
 
 
+def _positive(value) -> Optional[float]:
+    return float(value) if isinstance(value, (int, float)) and value > 0 else None
+
+
+def nd2_excitations(f, count: int) -> list[Optional[float]]:
+    """The excitation each channel of an open ND2 stores, None where it stores none."""
+    out: list[Optional[float]] = []
+    for c in range(count):
+        try:
+            out.append(_positive(f.metadata.channels[c].channel.excitationLambdaNm))
+        except Exception:  # noqa: BLE001 - optional metadata
+            out.append(None)
+    return out
+
+
+def same_line(a: Optional[float], b: Optional[float]) -> bool:
+    """Both known and one laser line."""
+    return a is not None and b is not None and abs(a - b) <= LINE_TOLERANCE_NM
+
+
 # ---------------------------------------------------------------------------
 #  Reading a reference
 # ---------------------------------------------------------------------------
@@ -257,6 +300,7 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
         p_count = int(sizes.get(pos_axis, 1)) if pos_axis else 1
         c_count = int(sizes.get("C", 1) or 1)
         meta = _build_channel_meta(f, c_count)
+        excitations = nd2_excitations(f, c_count)
         # Every position has the same number of timepoints; the first view says
         # how many (and validates the layout before anything else is read).
         views = {0: Nd2Frames(f, position=0 if pos_axis else None)}
@@ -272,7 +316,8 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
                     RefChannel(file=file_label, index=c, name=m["name"],
                                display_name=m["displayName"],
                                wavelength_nm=m.get("wavelengthNm"),
-                               dtype=_dtype_name(cyx), acquired_at=acquired_at)
+                               dtype=_dtype_name(cyx), acquired_at=acquired_at,
+                               excitation_nm=excitations[c])
                     for c, m in enumerate(meta)
                 ]
             for c, ch in enumerate(out):
@@ -347,6 +392,33 @@ def nd2_acquired_at(f) -> Optional[str]:
     return None
 
 
+def video_excitations(path: Optional[Path]) -> dict[str, float]:
+    """The excitation the uploaded movie stores, by channel name (ND2 only).
+
+    Named as the extractor named the container's channels
+    (``extract_nd2._build_channel_meta``). A name two channels share says
+    nothing and is left out; so is every channel when the file cannot be read
+    (the channel then has no stored line, never a guessed one)."""
+    if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
+        return {}
+    try:
+        import nd2
+
+        from extract_nd2 import _build_channel_meta
+
+        with nd2.ND2File(str(path)) as f:
+            count = int(dict(f.sizes).get("C", 1) or 1)
+            names = [m["name"] for m in _build_channel_meta(f, count)]
+            excitations = nd2_excitations(f, count)
+    except Exception:  # noqa: BLE001 - a missing hint, never a failure
+        return {}
+    out: dict[str, float] = {}
+    for name, ex in zip(names, excitations):
+        if ex is not None and names.count(name) == 1:
+            out[name] = ex
+    return out
+
+
 def video_acquired_at(path: Optional[Path]) -> Optional[str]:
     """The uploaded movie's acquisition time (ND2 only), or None."""
     if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
@@ -374,35 +446,43 @@ def hours_apart(a: Optional[str], b: Optional[str]) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 
-def _describe(line: Optional[int], emission: Optional[float]) -> str:
+def _describe(line: Optional[float], emission: Optional[float]) -> str:
     parts = []
     if line is not None:
-        parts.append(f"{line} line")
+        parts.append(f"{line:g} line")
     if emission is not None:
         parts.append(f"emission {emission:g} nm")
     return ", ".join(parts) or "no laser line or emission recorded"
 
 
-def channel_line(channel: dict) -> tuple[str, Optional[int], Optional[float]]:
-    """``(name, laser line, emission)`` of a channel to correct, as matched."""
+def channel_line(channel: dict) -> tuple[str, Optional[float], Optional[float]]:
+    """``(name, laser line, emission)`` of a channel to correct, as matched.
+
+    The line its name carries, else the excitation the uploaded movie stores
+    for it (``excitationNm``, filled in by :func:`build` from
+    :func:`video_excitations`)."""
     name = channel.get("displayName") or channel["name"]
-    line = _token(name) or _token(channel["name"])
-    wl = channel.get("wavelengthNm")
-    emission = float(wl) if isinstance(wl, (int, float)) and wl > 0 else None
-    return name, line, emission
+    named = _token(name) or _token(channel["name"])
+    line = float(named) if named is not None else _positive(channel.get("excitationNm"))
+    return name, line, _positive(channel.get("wavelengthNm"))
 
 
-def other_line(line: Optional[int], ref: RefChannel) -> bool:
-    """Both name a laser line, and not the same one (review B1).
+def line_rule_broken(line: Optional[float], ref: RefChannel) -> Optional[str]:
+    """The reason a channel of ``line`` may not take ``ref``, or None (review B1).
 
-    The one rule no match may break, whatever else agrees: a 488 nm solution
-    image says nothing about a 640 nm laser's illumination, even when both
-    files record the same emission (a multi-band filter, one optical
-    configuration for several lines). :func:`match_reference` never offers
-    such a reference, and :func:`build` checks it again right before the
-    profile is fitted, so no path around the matcher can either.
+    The one rule no match may break, whatever else agrees: both lines known and
+    the same, or neither known. A 488 nm solution image says nothing about a
+    640 nm laser's illumination, even when both files record the same emission
+    (a multi-band filter, one optical configuration for several lines), and a
+    line known on one side only cannot be checked. :func:`match_reference`
+    never offers such a reference, and :func:`build` checks it again right
+    before the profile is fitted, so no path around the matcher can either.
     """
-    return line is not None and ref.line is not None and ref.line != line
+    if line is None and ref.line is None:
+        return None
+    if line is not None and ref.line is not None:
+        return None if same_line(line, ref.line) else "otherLine"
+    return "noReference"
 
 
 def match_reference(channel: dict, candidates: list[RefChannel],
@@ -410,20 +490,26 @@ def match_reference(channel: dict, candidates: list[RefChannel],
     """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
     name, line, emission = channel_line(channel)
     if line is not None:
-        hits = [c for c in candidates if c.line == line]
+        hits = [c for c in candidates if same_line(c.line, line)]
+        if len(hits) > 1:
+            # A line a name gives beats one only stored: a reference file can
+            # hold a channel that is not the solution (an IRM recorded with a
+            # laser) whose stored excitation is the same line.
+            named = [c for c in hits if c.named_line is not None]
+            hits = named if len(named) == 1 else hits
         if len(hits) == 1:
             return hits[0], "", ""
         if len(hits) > 1:
             return None, "ambiguous", (
-                f"{len(hits)} reference channels name {line} nm: "
+                f"{len(hits)} reference channels are of the {line:g} line: "
                 + ", ".join(f"{h.file}:{h.label}" for h in hits))
-    if emission is not None:
-        # The emission decides only between references whose line does not
-        # contradict the channel's (review of #717, finding 2: TIRF_640 and a
-        # 488 InSol recorded with the same emission were paired here).
-        hits = [c for c in candidates if c.emission is not None
-                and abs(c.emission - emission) <= WAVELENGTH_TOLERANCE_NM
-                and not other_line(line, c)]
+    elif emission is not None:
+        # The emission decides only when neither side knows its laser line
+        # (review of #717, findings 2 and round 2's 1: one file can record one
+        # emission for several lines, so TIRF_488 and TIRF_640 at 525 nm both
+        # took one unnamed InSol at 525 nm).
+        hits = [c for c in candidates if c.line is None and c.emission is not None
+                and abs(c.emission - emission) <= WAVELENGTH_TOLERANCE_NM]
         if len(hits) == 1:
             return hits[0], "", ""
         if len(hits) > 1:
@@ -433,7 +519,7 @@ def match_reference(channel: dict, candidates: list[RefChannel],
 
     def contradicts(c: RefChannel) -> bool:
         # Like with like: a line against a line, an emission against an emission.
-        return ((line is not None and c.line is not None and c.line != line)
+        return ((line is not None and c.line is not None and not same_line(c.line, line))
                 or (emission is not None and c.emission is not None
                     and abs(c.emission - emission) > WAVELENGTH_TOLERANCE_NM))
 
@@ -452,8 +538,13 @@ def match_reference(channel: dict, candidates: list[RefChannel],
             f"{only.file}:{only.label} ({_describe(only.line, only.emission)}) cannot be "
             "checked against each other; name the reference after its laser line "
             "(e.g. 488 InSol)")
+    unnamed = line is not None and any(c.line is None for c in candidates)
     return None, "noReference", (
-        f"no reference channel matches {name} by laser line or emission wavelength")
+        f"no reference channel matches {name} ({_describe(line, emission)}) by laser "
+        "line or emission wavelength"
+        + ("; a reference that names no laser line is matched by its emission only "
+           "to a channel whose line is not known either; name it after its laser line "
+           "(e.g. 488 InSol)" if unnamed else ""))
 
 
 def _frame_pngs(container: Path, channel: str) -> list[Path]:
@@ -467,35 +558,43 @@ def _frame_pngs(container: Path, channel: str) -> list[Path]:
 RAW_DTYPES = ("uint8", "uint16")
 
 
-def video_dtype(path: Optional[Path]) -> Optional[str]:
-    """The uploaded movie's pixel type from its header (ND2 or TIFF), or None.
+def video_dtype(path: Optional[Path]) -> str:
+    """The uploaded movie's pixel type from its header (ND2 or TIFF).
 
     The frame PNGs cannot say it: ``extract_nd2._to_png_dtype`` stores uint8
     and uint16 as they are, int16 shifted by 32768 and anything else (float,
     int32) rescaled per frame to the full 16-bit range, and a rescaled PNG is
-    a 16-bit PNG like a raw one (review of PR #717, finding 5).
+    a 16-bit PNG like a raw one (review of PR #717, finding 5). Raises
+    ``ValueError`` (``unsupportedData``) when the header gives no type: no
+    movie, a format ffmpeg decodes (``.avi``, ``.mp4``: its frames are encoded,
+    not counts) or a header that cannot be read. Nothing then says the frames
+    are the camera's counts (round 2, finding 3).
     """
     if path is None or not path.is_file():
-        return None
+        raise ValueError("the uploaded movie could not be read for its pixel type; "
+                         "only a movie of raw uint8/uint16 counts can be corrected")
     suffix = path.suffix.lower()
+    if suffix not in (".nd2", ".tif", ".tiff"):
+        raise ValueError(f"a {suffix or 'suffix-less'} movie does not record raw camera "
+                         "counts; only an .nd2 or .tif movie can be corrected")
     try:
         if suffix == ".nd2":
             import nd2
 
             with nd2.ND2File(str(path)) as f:
                 return np.dtype(f.dtype).name
-        if suffix in (".tif", ".tiff"):
-            import tifffile
+        import tifffile
 
-            with tifffile.TiffFile(str(path)) as t:
-                return np.dtype(t.series[0].dtype).name
-    except Exception:  # noqa: BLE001 - unreadable header: the PNG check still applies
-        return None
-    return None
+        with tifffile.TiffFile(str(path)) as t:
+            return np.dtype(t.series[0].dtype).name
+    except Exception as exc:  # noqa: BLE001 - reported as the channel's reason
+        raise ValueError(f"the movie's pixel type cannot be read from its header "
+                         f"({type(exc).__name__}); only raw uint8/uint16 counts can be "
+                         "corrected") from exc
 
 
 def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
-                 source_dtype: Optional[str] = None,
+                 source_dtype: str,
                  ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray], Optional[float]]:
     """Camera offset of ``channel`` from its stored frames.
 
@@ -513,12 +612,12 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
     if reference_dtype not in RAW_DTYPES:
         raise ValueError(f"the reference holds {reference_dtype} data; only raw "
                          "uint8/uint16 counts can be corrected")
-    if source_dtype is not None and source_dtype not in RAW_DTYPES:
+    if source_dtype not in RAW_DTYPES:
         raise ValueError(
             f"the movie holds {source_dtype} data, which its stored frames carry shifted "
             "or rescaled, not as the camera's counts; only raw uint8/uint16 data can be "
             "corrected")
-    if source_dtype is not None and (source_dtype == "uint8") != (reference_dtype == "uint8"):
+    if (source_dtype == "uint8") != (reference_dtype == "uint8"):
         raise ValueError(f"the movie holds {source_dtype} counts and the reference "
                          f"{reference_dtype}; they are not one camera setting")
     paths = [p for c in containers for p in _frame_pngs(c, channel)]
@@ -562,7 +661,12 @@ def build(containers: list[Path], channels: list[dict],
           references: list[dict], video: Optional[Path] = None) -> dict:
     """Read the references, match, fit, write the sidecars. Returns the report."""
     video_time = video_acquired_at(video)
-    source_dtype = video_dtype(video)
+    try:
+        source_dtype: Optional[str] = video_dtype(video)
+        dtype_error = ""
+    except ValueError as exc:
+        source_dtype, dtype_error = None, str(exc)
+    stored_lines = video_excitations(video)
     candidates: list[RefChannel] = []
     ref_report = []
     for ref in references:
@@ -581,12 +685,16 @@ def build(containers: list[Path], channels: list[dict],
     outcomes: list[Outcome] = []
     for ch in channels:
         name = ch["name"]
+        if ch.get("excitationNm") is None and name in stored_lines:
+            ch = {**ch, "excitationNm": stored_lines[name]}
         ref, reason, message = match_reference(ch, candidates, len(channels))
-        _shown, line, _emission = channel_line(ch)
-        if ref is not None and other_line(line, ref):
-            ref, reason, message = None, "otherLine", (
-                f"{_shown} ({line} line) is not the laser line of the reference "
-                f"{ref.file}:{ref.label} ({ref.line} line)")
+        shown, line, _emission = channel_line(ch)
+        broken = line_rule_broken(line, ref) if ref is not None else None
+        if ref is not None and broken is not None:
+            ref, reason, message = None, broken, (
+                f"{shown} ({_describe(line, None)}) cannot take the reference "
+                f"{ref.file}:{ref.label} ({_describe(ref.line, None)}): a laser line "
+                "must be known on both sides and be the same")
         if ref is None:
             if reason == "noReference" and not candidates and any("error" in r for r in ref_report):
                 reason, message = "unreadable", "; ".join(
@@ -594,6 +702,8 @@ def build(containers: list[Path], channels: list[dict],
             outcomes.append(Outcome(name, False, reason, message))
             continue
         try:
+            if source_dtype is None:
+                raise ValueError(dtype_error)
             offset, n_planes, shape, movie, noise = movie_offset(
                 containers, name, ref.dtype, source_dtype)
             if ref.stack.frame_shape is not None and ref.stack.frame_shape != shape:
