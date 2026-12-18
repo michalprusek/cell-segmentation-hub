@@ -125,6 +125,12 @@ export function KymographViewer({
   /** The scale of the last Fit, when it was below MIN_SCALE: zooming out stops
    *  there instead. */
   const fitFloorRef = useRef(MIN_SCALE);
+  /** True while the view is the one Fit made: a viewport that changes size
+   *  (the window, a panel beside it) is then fitted again. A zoom or a pan
+   *  clears it, and the view then keeps its zoom. */
+  const fittedRef = useRef(false);
+  /** The viewport size the view was last laid out for. */
+  const laidOutRef = useRef<{ w: number; h: number } | null>(null);
   const hasSize = nColumns > 0 && nRows > 0;
 
   const scale = view?.scale ?? 1;
@@ -137,6 +143,8 @@ export function KymographViewer({
     const raw = Math.min(vp.clientWidth / nColumns, vp.clientHeight / nRows);
     const fitted = Number.isFinite(raw) && raw > 0 ? raw : 1;
     fitFloorRef.current = fitted;
+    fittedRef.current = true;
+    laidOutRef.current = { w: vp.clientWidth, h: vp.clientHeight };
     const s = clampScale(fitted, fitted);
     setView({
       scale: s,
@@ -156,6 +164,37 @@ export function KymographViewer({
     fit();
   }, [hasSize, nColumns, nRows, fit]);
 
+  // A viewport that changes size: fitted again while the view is Fit's; else the
+  // zoom stays and so does the point at the viewport's centre, and zooming out
+  // stops at the new fit. A hidden viewport (0 px) is not a size to lay out for.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || !hasSize || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const w = vp.clientWidth;
+      const h = vp.clientHeight;
+      const last = laidOutRef.current;
+      if (!last || w <= 0 || h <= 0 || (w === last.w && h === last.h)) return;
+      if (fittedRef.current) {
+        fit();
+        return;
+      }
+      laidOutRef.current = { w, h };
+      const raw = Math.min(w / nColumns, h / nRows);
+      if (Number.isFinite(raw) && raw > 0) fitFloorRef.current = raw;
+      setView(
+        prev =>
+          prev && {
+            ...prev,
+            tx: prev.tx + (w - last.w) / 2,
+            ty: prev.ty + (h - last.h) / 2,
+          }
+      );
+    });
+    observer.observe(vp);
+    return () => observer.disconnect();
+  }, [hasSize, nColumns, nRows, fit]);
+
   // The viewport's padding box, where the content is positioned: the border
   // is inside getBoundingClientRect but outside the content's origin.
   const origin = useCallback(() => {
@@ -167,6 +206,7 @@ export function KymographViewer({
 
   /** Zoom by `factor` keeping the viewport point (cx, cy) where it is. */
   const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
+    fittedRef.current = false;
     setView(prev => {
       const cur = prev ?? { scale: 1, tx: 0, ty: 0 };
       const next = clampScale(cur.scale * factor, fitFloorRef.current);
@@ -241,6 +281,7 @@ export function KymographViewer({
     const onMove = (e: MouseEvent) => {
       const start = panRef.current;
       if (!start) return;
+      fittedRef.current = false;
       setView(
         prev =>
           prev && {
