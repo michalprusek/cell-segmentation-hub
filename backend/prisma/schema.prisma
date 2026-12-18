@@ -403,8 +403,10 @@ model EssayJob {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   completedAt  DateTime?
-  // The run's flat-field switch (options.flatField), replayed by Rerun. NULL =
-  // not sent (every row before 2026-12-18): the worker's default, which is on.
+  // The run's flat-field switch (options.flatField), replayed by Rerun. Every
+  // row before 2026-12-18 is false (the migration backfills it: those runs had
+  // no correction); new rows store the resolved value. NULL = not sent, replayed
+  // as not sent (the worker's default, on); only the old backend writes it.
   flatField    Boolean?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 

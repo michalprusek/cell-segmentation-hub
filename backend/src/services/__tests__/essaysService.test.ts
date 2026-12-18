@@ -688,9 +688,10 @@ describe('rerunJob', () => {
 // ─── the flat-field switch: stored on submit, replayed on rerun ─────────────
 //
 // The page sends `flatField` (on by default); the worker reads only an explicit
-// false. A rerun must repeat the run's own choice, so it lives on the row. A
-// row from before the switch (NULL) is replayed without it: the worker's
-// default, which is what that run had.
+// false. A rerun must repeat the run's own choice, so it lives on the row, as
+// the resolved value. Rows from before the switch are backfilled `false` by the
+// migration (those runs had no correction), so their rerun stays uncorrected; a
+// NULL (only the old backend writes one) is replayed as not sent.
 
 describe('flatField (stored on the row, replayed by a rerun)', () => {
   const svc = () => EssaysService.getInstance();
@@ -712,7 +713,7 @@ describe('flatField (stored on the row, replayed by a rerun)', () => {
   it.each([
     [{ flatField: false }, false],
     [{ flatField: true }, true],
-    [{}, null],
+    [{}, true],
   ])('submitJob with %j stores %s and posts the options as sent', async (options, stored) => {
     await svc().submitJob(USER, [file], options);
     expect(prismaMock.essayJob.create.mock.calls[0][0].data.flatField).toBe(

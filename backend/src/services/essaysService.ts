@@ -371,8 +371,11 @@ const NO_KEPT_CHANNELS: KeepMarker = { reason: null, channels: [] };
 
 /**
  * The options a rerun posts: the ones the original run stored on its row.
- * `flatField` NULL means the original request did not send it, so neither
- * does the rerun (the worker's default).
+ * Runs from before the switch existed are stored `false` (the migration
+ * backfills them: they ran without the correction), so their rerun repeats
+ * that. `flatField` NULL means the request did not send it and the row was
+ * written by a backend that did not resolve it, so neither does the rerun
+ * (the worker's default).
  */
 export function rerunOptions(job: {
   flatField?: boolean | null;
@@ -767,9 +770,9 @@ export class EssaysService {
         fileCount: files.length,
         inputKey: path.posix.join('essays', userId, jobId, 'input'),
         outputKey: path.posix.join('essays', userId, jobId, 'output'),
-        // Null when the request did not say: the worker's default (on), and
-        // what rerunJob replays as "not sent".
-        flatField: options.flatField ?? null,
+        // The resolved value, so a rerun repeats it even if the worker's
+        // default (on) changes: the request's choice, else that default.
+        flatField: options.flatField ?? true,
       },
     });
 
@@ -825,9 +828,9 @@ export class EssaysService {
    * the new run's; the UI says so before asking.
    *
    * The one option the page sends, `flatField`, is stored on the row and
-   * replayed here; a row without it (NULL: submitted before the switch
-   * existed, or by a caller that did not send it) is replayed without it,
-   * which is the worker's default, as the original run was. Every other
+   * replayed here. A run from before the switch existed is stored `false` by
+   * the migration that added it (it ran without the correction), so its rerun
+   * runs without it too, as it originally ran. Every other
    * option is never sent by the page, so it runs on the worker's default both
    * times. A new option in the page must be persisted on the row and passed
    * here the same way, or a re-run will quietly differ from the run it
