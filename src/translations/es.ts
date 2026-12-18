@@ -2273,6 +2273,8 @@ export default {
           'Haga clic derecho en una polilínea y elija Mostrar kimógrafo.',
         untracked:
           'Una polilínea sin seguimiento se abre en solo lectura: puede ver su kimógrafo y su detección, pero sus trayectorias no se pueden guardar. Si cuando se abre el editor ya tiene seguimiento, el editor abre ese microtúbulo seguido.',
+        precomputed:
+          'Los kimógrafos se calculan en segundo plano en cuanto un vídeo tiene seguimiento, así que un microtúbulo suele abrirse con su kimógrafo al instante. Si aún no está listo, el editor muestra la miniatura del microtúbulo, ampliada, con Calculando kimógrafo… hasta que llega el kimógrafo completo. Con Ancho de línea 1, el valor por defecto, los microtúbulos justo antes y después del abierto se cargan por adelantado, de modo que anterior / siguiente los muestra al instante.',
       },
       editing: 'Edición de trayectorias',
       editingList: {
@@ -2289,7 +2291,7 @@ export default {
         redetect:
           'Volver a detectar reemplaza todas las trayectorias tras una confirmación, en un solo paso que puede deshacer. Intensidad mínima en el editor solo se aplica al usar Volver a detectar.',
         metrics:
-          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir.',
+          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir. La columna Borde muestra ← → ↔ cuando una trayectoria alcanza el extremo izquierdo o derecho del kimograma y ↑ ↓ ↕ cuando alcanza el primer o el último fotograma (con un margen de 5 fotogramas): su carrera queda entonces cortada por el campo de visión o por la grabación.',
         display:
           'Visualización, arriba en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda Mín, Máx, Brillo y Contraste por usuario, vídeo y canal, aparte de los del editor de vídeo, y Suavizar imagen para todos los kimógrafos; hasta que los cambie, Mín y Máx abarcan todas las intensidades del kimógrafo, de la más oscura a la más brillante, como en el editor de vídeo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
         hide:
@@ -3270,6 +3272,12 @@ export default {
         right: 'Alcanza el extremo derecho (continúa fuera del microtúbulo)',
         both: 'Alcanza ambos extremos',
         none: 'Se mantiene dentro del microtúbulo',
+      },
+      timeEdge: {
+        first: 'Alcanza el primer fotograma (pudo empezar antes de la grabación)',
+        last: 'Alcanza el último fotograma (puede continuar después de la grabación)',
+        both: 'Alcanza el primer y el último fotograma',
+        none: 'Empieza y termina dentro de la grabación',
       },
       noBlobs: 'No se detectaron partículas en movimiento',
       velocityFailed: 'Error en la detección de velocidad.',

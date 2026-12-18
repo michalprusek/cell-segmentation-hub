@@ -9,7 +9,10 @@ import {
   ValidationError,
 } from 'express-validator';
 import { ResponseHelper } from '../../utils/response';
-import { buildKymograph } from '../../services/kymographService';
+import {
+  buildKymograph,
+  withWireTimeEdges,
+} from '../../services/kymographService';
 import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
 import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
 import { abortSignalFor } from '../../utils/requestAbort';
@@ -607,6 +610,11 @@ router.post(
             req.body.minIntensityMinusBg != null
               ? Number(req.body.minIntensityMinusBg)
               : undefined,
+          // The image-only call is the editor's picture of an untracked
+          // polyline (`renderTransientKymograph`, `useKymographRender`), which
+          // it paints from the raw samples with its own window and colour, as
+          // it does a tracked microtubule's. The trajectory call draws nothing.
+          includeRaw: req.body.detectVelocity !== true,
           // The same transient kymograph is asked for again each time the
           // user opens it, so a cached response pays for itself here.
           useCache: true,
@@ -627,7 +635,7 @@ router.post(
       // only make it WORSE — see commit 5108335, where a request-derived ETag
       // suppressed the correct one and turned every 304 into a lie. The
       // repeat-request win lives in buildKymograph's Redis cache instead.
-      ResponseHelper.success(res, result);
+      ResponseHelper.success(res, withWireTimeEdges(result));
     } catch (err) {
       if (err instanceof KymographRequestAbortedError) {
         // Its client left before its turn on the ML; not a failure.

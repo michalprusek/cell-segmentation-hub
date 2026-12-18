@@ -241,6 +241,14 @@ Three ways lead there:
   opens the selected microtubule when it is tracked, otherwise the first one;
 - from a polyline's right-click menu: **Show kymograph**.
 
+Kymographs are computed in the background once a video is tracked, so a
+microtubule usually opens with its kymograph at once. When it is not ready
+yet, the editor shows the microtubule's thumbnail, enlarged, with **Computing
+kymograph…** until the full kymograph arrives. At line width 1 (the default)
+the microtubules just before and after the one open are loaded ahead, so
+previous / next shows them at once. A kymograph at another line width, or of
+a microtubule changed since, is computed when you open it.
+
 A polyline without a track opens **read-only**: you can view its kymograph and
 its detection, but its trajectories cannot be saved. If it has a track by the
 time the editor opens, the editor opens that track instead. On a video
@@ -325,6 +333,12 @@ Editing:
   to detection only: a trajectory you keep is measured. Notes under the table
   say how many detected trajectories they hid, and when the video has no pixel
   size or frame interval (velocities are then in px/frame).
+- The **Edge** column shows ← → ↔ when a trajectory reaches the left or right
+  end of the kymograph and ↑ ↓ ↕ when it reaches its first or last frame
+  (within 5 frames, because detection stops a few frames short of a streak's
+  real ends); the tooltip names both. Such a run is cut short by the field of
+  view or by the recording, so its length is a lower bound. The same flags are
+  the `edge_touch` and `time_edge` columns of the CSV and of the export.
 - **Velocity CSV** downloads the table's numbers. While the table says
   **Updating…** (an edit or a new setting is being measured), the button is
   greyed out: the numbers at hand belong to the trajectories as they were

@@ -143,6 +143,19 @@ describe('kymographApi', () => {
       );
     });
 
+    it('asks for a render ahead as background work', async () => {
+      api.post.mockResolvedValue(ok({}));
+      const body: KymoRenderRequest = { channel: 'GFP', mode: 'image' };
+      await renderKymographTrack('c1', T, body, undefined, {
+        priority: 'background',
+      });
+      expect(api.post).toHaveBeenCalledWith(
+        `/kymographs/videos/c1/tracks/${T}/render`,
+        body,
+        { signal: undefined, timeout: 600_000, params: { priority: 'background' } }
+      );
+    });
+
     it('asks for the missing previews of a channel', async () => {
       api.post.mockResolvedValue(ok({ queued: true, missing: 4 }));
 
@@ -365,6 +378,7 @@ describe('kymographApi', () => {
       intensityBackground: 5,
       intensityMinusBackground: 7,
       edge: 'none',
+      timeEdge: 'last',
       bright: false,
       phases: [],
     };
@@ -410,6 +424,9 @@ describe('kymographApi', () => {
       mode: 'auto',
       pngBase64: 'P',
       csvBase64: 'C',
+      // A detecting call carries no raw samples, and an older backend none.
+      rawPngBase64: null,
+      rawRange: null,
       nColumns: 200,
       frames: [0, 1, 3],
       pixelSizeUm: null,
@@ -461,6 +478,26 @@ describe('kymographApi', () => {
       expect(Object.keys(result.trajectories[0].metrics!).sort()).toEqual(
         ['netVelocityPxPerFrame', ...Object.keys(M)].sort()
       );
+    });
+
+    it('carries the raw samples of an image-only answer', async () => {
+      api.post.mockResolvedValue(
+        ok({
+          ...payload,
+          tracks: undefined,
+          rawPngBase64: 'UkFX',
+          rawRange: [101.25, 4000.5],
+        })
+      );
+
+      const result = await renderTransientKymograph({
+        ...body,
+        detectVelocity: false,
+      });
+
+      expect(result.mode).toBe('image');
+      expect(result.rawPngBase64).toBe('UkFX');
+      expect(result.rawRange).toEqual([101.25, 4000.5]);
     });
 
     it('carries the calibration and each of the three hidden counts', async () => {

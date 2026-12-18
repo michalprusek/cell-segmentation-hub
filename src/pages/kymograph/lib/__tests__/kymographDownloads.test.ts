@@ -16,6 +16,7 @@ const METRICS: KymoTrajectoryMetrics = {
   intensityBackground: 20,
   intensityMinusBackground: 80,
   edge: 'left',
+  timeEdge: 'first',
   bright: false,
   phases: [],
 };
@@ -47,6 +48,7 @@ describe('trajectory CSV', () => {
       'intensity_minus_background',
       'bright',
       'edge_touch',
+      'time_edge',
     ]);
   });
 
@@ -61,11 +63,11 @@ describe('trajectory CSV', () => {
 
     expect(csv.split('\n')).toEqual([
       TRAJECTORY_CSV_HEADER.join(','),
-      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left',
+      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first',
       // Too few points to be measured, or not measured yet: track and source,
-      // then 10 empty cells.
-      '2,manual,,,,,,,,,,',
-      '3,edited,,,,,,,,,,',
+      // then 11 empty cells.
+      '2,manual,,,,,,,,,,,',
+      '3,edited,,,,,,,,,,,',
     ]);
   });
 });

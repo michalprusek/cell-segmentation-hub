@@ -5,6 +5,7 @@ import { trajectoryColor } from '@/lib/kymographGeometry';
 import type {
   KymoEdgeFlag,
   KymoRenderResponse,
+  KymoTimeEdgeFlag,
   KymoTrajectory,
   KymoTrajectoryMetrics,
 } from '@/types/kymograph';
@@ -39,7 +40,16 @@ export interface KymographMetricsTableProps {
 /** Which end(s) of the kymograph a trajectory reaches; its direction of
  *  travel is the colour. */
 const edgeGlyph = (edge: KymoEdgeFlag): string =>
-  edge === 'both' ? '↔' : edge === 'left' ? '←' : edge === 'right' ? '→' : '—';
+  edge === 'both' ? '↔' : edge === 'left' ? '←' : edge === 'right' ? '→' : '';
+
+/** Which end(s) of the recording it reaches: time runs down the kymograph, so
+ *  the first frame is up. */
+const timeEdgeGlyph = (edge: KymoTimeEdgeFlag | undefined): string =>
+  edge === 'both' ? '↕' : edge === 'first' ? '↑' : edge === 'last' ? '↓' : '';
+
+/** Both axes in one cell, position first; a dash when it reaches no end. */
+const edgeCell = (m: KymoTrajectoryMetrics): string =>
+  `${edgeGlyph(m.edge)}${timeEdgeGlyph(m.timeEdge)}` || '—';
 
 // Em dash where a number does not exist, e.g. run length without a pixel size.
 const fmtUm = (v: number | null): string => (v != null ? v.toFixed(2) : '—');
@@ -116,9 +126,17 @@ export function KymographMetricsTable({
       </td>
       <td
         className="px-2 py-1 text-center"
-        title={String(t(`editor.kymograph.edge.${m.edge}`))}
+        title={
+          // Without a timeEdge (an older backend) the tooltip says nothing of
+          // the time axis: that it reaches neither end is not known.
+          m.timeEdge
+            ? `${String(t(`editor.kymograph.edge.${m.edge}`))}\n${String(
+                t(`editor.kymograph.timeEdge.${m.timeEdge}`)
+              )}`
+            : String(t(`editor.kymograph.edge.${m.edge}`))
+        }
       >
-        {edgeGlyph(m.edge)}
+        {edgeCell(m)}
       </td>
       <td className="px-2 py-1 text-right tabular-nums">{m.snr.toFixed(1)}</td>
     </>

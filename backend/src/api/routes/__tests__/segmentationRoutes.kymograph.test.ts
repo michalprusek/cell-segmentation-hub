@@ -112,6 +112,7 @@ function result(trackId: string | null): KymographServiceResult {
           [0, 3.5],
           [2, 7.25],
         ],
+        timeEdge: 'last',
       },
     ],
   } as unknown as KymographServiceResult;
@@ -212,6 +213,8 @@ describe('POST /api/segmentation/kymograph', () => {
           lineWidth: 3,
           lineReduce: 'max',
           minIntensityMinusBg: 2.5,
+          // A detecting call does not draw from the raw samples.
+          includeRaw: false,
           useCache: true,
         },
         { signal: expect.any(AbortSignal), priority: 'interactive' }
@@ -224,6 +227,16 @@ describe('POST /api/segmentation/kymograph', () => {
       expect(res.body.data.trackId).toBe(trackId);
     }
   );
+
+  it('sends a time edge the ML did not report (an ml older than the flag) as none', async () => {
+    const answered = result('track_a');
+    answered.tracks = answered.tracks?.map(t => ({ ...t, timeEdge: null }));
+    build.mockResolvedValue(answered);
+    const res = await request(app).post(URL).send(BODY).expect(200);
+    expect(res.body.data.tracks).toEqual([
+      expect.objectContaining({ id: 'a1', timeEdge: 'none' }),
+    ]);
+  });
 
   it('leaves the optional settings out when the body has none', async () => {
     build.mockResolvedValue(result(null));
@@ -238,6 +251,8 @@ describe('POST /api/segmentation/kymograph', () => {
       .expect(200);
     const input = build.mock.calls[0][0];
     expect(input.detectVelocity).toBe(false);
+    // The image-only call is the editor's picture: it asks for the raw samples.
+    expect(input.includeRaw).toBe(true);
     expect(input.useCache).toBe(true);
     for (const key of [
       'channelColor',

@@ -66,7 +66,11 @@ import {
   makeAppQueryClient,
   withSelectGaps,
 } from '../testing/kymoTestUtils';
-import { png16, withNodeBlob } from '../testing/png16Fixture';
+import {
+  levelsOver,
+  png16,
+  withNodeBlob,
+} from '../testing/png16Fixture';
 
 const nav = vi.hoisted(() => ({ hold: false, held: vi.fn() }));
 
@@ -1708,8 +1712,9 @@ describe('KymographEditor: the rest of the page', () => {
     expect(calls).toHaveLength(1);
     const lines = (await textOf(calls[0][0])).split('\n');
     expect(lines.slice(1)).toEqual([
-      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none',
-      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none',
+      // ... edge_touch, time_edge
+      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none,none',
+      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none,none',
     ]);
   });
 
@@ -2010,7 +2015,9 @@ describe('KymographEditor: the layout of the video editor', () => {
           req.mode === 'image'
             ? imageResponse({
                 trackId,
-                rawPngBase64: png16(50, 4, VALUES),
+                // The levels the server sends over the range; the editor
+                // paints them as the counts 1000..2990 again.
+                rawPngBase64: png16(50, 4, levelsOver(VALUES, [1000, 2990])),
                 rawRange: [1000, 2990],
               })
             : savedResponse(trackId === 'track_B' ? SET_B : SET)
