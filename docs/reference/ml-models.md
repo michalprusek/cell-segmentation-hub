@@ -543,6 +543,22 @@ edited, re-segmented in the editor, or lacks two neighbours segmented in the sam
 per-frame curves. Numbers,
 conditions and cost: `backend/segmentation/models/microtubule/MODEL_CARD.md` §0.
 
+### A shifted frame's empty border is hidden from it
+
+Channel registration and stage-drift correction store each frame shifted by a
+whole number of pixels, with a **zero-filled border** the camera never imaged.
+Its straight dark edge looks like an IRM microtubule, and the model traced it:
+on two real dynamic-MT films, 24 of 77 and 27 of 282 tracks ran along the
+frame border. The backend therefore sends `frame_shifts` (the registration and
+drift steps of that frame, in the order applied, from `registration.json` and
+`drift.json`) with every video frame to `/segment` and to the temporal vote.
+The model then sees the border filled by reflecting the acquired image (no
+edge to trace), its maps are zero over the border, and every centerline is cut
+to the acquired region; a microtubule that crosses the edge keeps its inside
+part. Without `frame_shifts` (a still image, an unshifted frame, an added
+PNG channel) the output is bit-identical to before. Frames segmented before
+this change keep their border tracks until they are segmented again.
+
 More in [Microtubule projects](../guides/project-types/microtubules.md).
 
 ---

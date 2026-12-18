@@ -124,6 +124,19 @@ Two features exist only for this project type:
 Both are documented in
 [Videos, frames and channels](../videos-and-channels.md#channel-registration-align-at-upload).
 
+**The empty border of a shifted frame.** Registration and stage-drift
+correction move each frame by a few whole pixels and fill the strip that moved
+in with zeros: the camera never imaged it. Its straight dark edge looks like a
+microtubule in IRM, and until 2026-12-18 the model traced it, so a drift-corrected
+video showed polylines running along the frame border (on two real films, about
+a third and a tenth of all tracks). The model no longer sees that strip, and
+every microtubule is cut to the imaged region: one that crosses into the strip
+keeps the part outside it. **Segment such a video again** to remove the border
+tracks it already has; nothing else needs to be redone, and frames of an
+unshifted video segment exactly as before. The intensity columns of the
+metrics export never count the strip, and a kymograph band that overhangs it
+reads it as zero, as it does past the image border.
+
 ---
 
 ## What you get
