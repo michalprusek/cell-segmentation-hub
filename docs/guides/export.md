@@ -259,13 +259,14 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   against 4 s, and on this clock such a pause counts at its real length.
   `nominal`: frame steps × the video's frame interval, for a file without
   per-frame times (a TIFF without OME `DeltaT`, a multi-position ND2, a video
-  uploaded before 2026-12-19 unless it was backfilled, an MP4). For an MP4 the
+  uploaded before per-frame times were stored and not backfilled, an MP4). For an MP4 the
   interval is the playback rate, so a time-lapse saved at 30 fps inflates
   µm/min by its speed-up; use `growthRatePxPerFrame` with your own acquisition
   interval there. One video is never on both clocks.
 - **Scale.** Each video is converted with its own pixel size from its file; the
-  export dialog's value fills in for a video without one, and replaces every
-  video's when you type it yourself. `lengthUm` follows the same rule.
+  export dialog's prefilled value (or the project's) fills in for a video
+  without one. A value you type in the dialog, or send with an API export,
+  replaces every video's. `lengthUm` follows the same rule.
 
 Per-frame values are noisy because the detector re-traces the filament every
 frame; average over several frames. Full definitions are in the archive's

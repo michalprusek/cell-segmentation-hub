@@ -66,8 +66,10 @@ export interface MTMetricsOptions {
    *  carry no pixel size of their own, unless `pixelScaleOverride` is set
    *  (see {@link videoPixelScale}). ``null`` and no video size => no µm cols. */
   pixelToMicrometerScale: number | null;
-  /** True when the user TYPED the scale in the export dialog: it then applies
-   *  to every video, replacing each video's own pixel size. */
+  /** True when the scale is an explicit choice (typed in the export dialog,
+   *  or sent by an API caller), not the dialog's prefill or the project's
+   *  value: it then applies to every video, replacing each video's own pixel
+   *  size. Derived by exportService from `ExportOptions.pixelScalePrefilled`. */
   pixelScaleOverride?: boolean;
 }
 

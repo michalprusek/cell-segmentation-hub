@@ -346,7 +346,7 @@ function common(
     rowFrames: result.rowFrames,
     pixelSizeUm: result.pixelSizeUm,
     frameIntervalMs: result.frameIntervalMs,
-    timeBasis: result.timeBasis,
+    timeBasis: result.timeBasis ?? null,
   };
 }
 

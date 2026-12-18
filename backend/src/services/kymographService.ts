@@ -1142,7 +1142,13 @@ async function buildMlBody(
     ...(pixelSizeUm != null && pixelSizeUm > 0
       ? { pixel_size_um: pixelSizeUm }
       : {}),
-    ...(frameIntervalMs != null && frameIntervalMs > 0
+    // The interval feeds only the ML's µm/s cut-off. A video on the RECORDED
+    // clock sends its row times instead (below) and never the interval, so
+    // the cut-off is never computed on the nominal clock for such a video;
+    // when its row times cannot be sent, no cut-off is applied at all.
+    ...(frameIntervalMs != null &&
+    frameIntervalMs > 0 &&
+    frameClock(container).basis !== 'recorded'
       ? { frame_interval_ms: frameIntervalMs }
       : {}),
     ...(channelColor ? { channel_color: channelColor } : {}),
@@ -1191,9 +1197,9 @@ function rowTimesField(
   for (const frame of frames.map(f => f.frame).sort((a, b) => a - b)) {
     const t = clock.frameTimeMs(frame);
     // A frame without a time, or one sent twice: the ML would refuse the
-    // list (strictly increasing), so it applies its cut-off on the nominal
-    // interval instead. Only the cut-off: Node's own conversion below reads
-    // the clock directly.
+    // list (strictly increasing), so nothing is sent and the ML applies no
+    // cut-off (the interval is withheld too, see the body). Only the cut-off:
+    // Node's own conversion reads the clock directly.
     if (t === null || (times.length > 0 && t <= times[times.length - 1])) {
       return {};
     }

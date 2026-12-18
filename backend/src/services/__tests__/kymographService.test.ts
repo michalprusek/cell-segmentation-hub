@@ -1300,6 +1300,10 @@ describe('buildKymograph', () => {
         expect(mockAxios.post.mock.calls[0][1].row_times_ms).toEqual([
           0, 25_000, 30_000, 35_000,
         ]);
+        // Never the nominal interval for a recorded video's cut-off.
+        expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty(
+          'frame_interval_ms'
+        );
         expect(res.timeBasis).toBe('recorded');
         const tr = res.tracks![0];
         // 3 columns x 0.1 µm over 35 s, not over 3 x 5 s.
@@ -1327,6 +1331,7 @@ describe('buildKymograph', () => {
           expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty(
             'row_times_ms'
           );
+          expect(mockAxios.post.mock.calls[0][1].frame_interval_ms).toBe(5000);
           expect(res.timeBasis).toBe('nominal');
           const tr = res.tracks![0];
           expect(tr.netVelocityUmPerSec).toBeCloseTo((1 * 0.1) / 5, 9);
@@ -2236,6 +2241,8 @@ describe('buildKymograph', () => {
               channels: true,
               pixelSizeUm: true,
               frameIntervalMs: true,
+              frameTimesMs: true,
+              frameCount: true,
               updatedAt: true,
             },
           },

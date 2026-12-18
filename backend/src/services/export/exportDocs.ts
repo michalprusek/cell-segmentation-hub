@@ -265,10 +265,10 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
       ? options.pixelToMicrometerScale
       : null;
   const rule =
-    scale !== null && options?.pixelScaleOverride === true
-      ? `- **This export overrides it:** ${scale} µm/px was typed in the export dialog and converts **every** video, whatever its file says.`
+    scale !== null && options?.pixelScalePrefilled !== true
+      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video, whatever its file says.`
       : scale !== null
-        ? `- A video without a stored pixel size uses ${scale} µm/px (the export dialog's value).`
+        ? `- A video without a stored pixel size uses ${scale} µm/px (the export dialog's prefilled value).`
         : "- A video without a stored pixel size uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
   return `
 ## Scale (µm per pixel)

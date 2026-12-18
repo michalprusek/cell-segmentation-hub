@@ -119,7 +119,7 @@ export const MT_GROWTH_COLUMNS = [
   'framesSincePrevious',
   'growthRatePxPerFrame',
   'growthRateUmPerMin',
-  // Appended after the first four (2026-12-19), never inserted.
+  // Appended after the first four (2026-12-18), never inserted.
   'secondsSincePrevious',
   'frameTimeS',
   'timeBasis',

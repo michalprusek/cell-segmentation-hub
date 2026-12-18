@@ -221,16 +221,20 @@ describe('generateMetricsGuide — microtubules', () => {
     // must not state one scale for all of them unless the user typed it.
     const prefilled = generateMetricsGuide('microtubules', {
       pixelToMicrometerScale: 0.0731,
+      pixelScalePrefilled: true,
     } as ExportOptions);
     expect(prefilled).toContain('own** pixel size');
     expect(prefilled).toContain('without a stored pixel size uses 0.0731');
     expect(prefilled).not.toContain('overrides it');
 
-    const typed = generateMetricsGuide('microtubules', {
-      pixelToMicrometerScale: 0.0731,
-      pixelScaleOverride: true,
-    } as ExportOptions);
-    expect(typed).toContain('This export overrides it:** 0.0731');
+    // Typed in the dialog, or sent by an API caller (no flag): explicit.
+    for (const pixelScalePrefilled of [false, undefined]) {
+      const typed = generateMetricsGuide('microtubules', {
+        pixelToMicrometerScale: 0.0731,
+        pixelScalePrefilled,
+      } as ExportOptions);
+      expect(typed).toContain('This export overrides it:** 0.0731');
+    }
   });
 
   it('answers "which channel is the intensity from" and documents the wide view', () => {

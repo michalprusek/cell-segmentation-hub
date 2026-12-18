@@ -100,12 +100,13 @@ export interface ExportOptions {
   selectedImageIds?: string[];
   pixelToMicrometerScale?: number;
   /**
-   * True when the user TYPED `pixelToMicrometerScale` in the export dialog
-   * (rather than it being prefilled). Microtubule metrics then use it for every
-   * video; otherwise each video's own pixel size wins and the scale only fills
-   * in for videos without one (`videoPixelScale`). Absent = false.
+   * True when `pixelToMicrometerScale` is the export dialog's PREFILL (from the
+   * images' or the project's calibration), not a value the user typed. For
+   * microtubule metrics a prefilled scale only fills in for videos without a
+   * pixel size of their own; any other scale (typed, or sent by an API caller,
+   * where the flag is absent) replaces every video's (`videoPixelScale`).
    */
-  pixelScaleOverride?: boolean;
+  pixelScalePrefilled?: boolean;
   /**
    * Microtubule-only export options. For ``microtubules`` projects the MT
    * metrics exporter owns the standard ``metrics.{csv,xlsx,json}`` files:
@@ -773,6 +774,11 @@ export class ExportService {
             ...options,
             pixelToMicrometerScale:
               options.pixelToMicrometerScale ?? project.pixelSizeUm ?? undefined,
+            // The project's value is a fallback, never an explicit choice.
+            pixelScalePrefilled:
+              options.pixelToMicrometerScale == null
+                ? true
+                : options.pixelScalePrefilled === true,
           },
           jobId,
           mlRequestGate
@@ -2274,6 +2280,9 @@ export class ExportService {
       ? options.metricsFormats
       : (['csv'] as const);
     const scale = options.pixelToMicrometerScale ?? null;
+    // Typed in the dialog or sent by an API caller: it replaces each video's
+    // own pixel size. A prefill (or the project's value) only fills in.
+    const explicitScale = scale !== null && options.pixelScalePrefilled !== true;
     const frameInputs = images.map(i => ({
       id: i.id,
       name: i.name,
@@ -2333,7 +2342,7 @@ export class ExportService {
           marginMultiplier,
           channels,
           pixelToMicrometerScale: scale,
-          pixelScaleOverride: options.pixelScaleOverride === true,
+          pixelScaleOverride: explicitScale,
         },
         mlGate
       );
@@ -2382,7 +2391,7 @@ export class ExportService {
         scale,
         mtTypeNameById,
         await this.containerGrowthTiming(images),
-        options.pixelScaleOverride === true
+        explicitScale
       );
     }
 
