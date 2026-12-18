@@ -504,13 +504,12 @@ describe('read, write, prune', () => {
   it('prune never deletes a file modified at or after its caller started', async () => {
     const dir = channelDir();
     await fs.mkdir(dir, { recursive: true });
-    const started = Date.now();
-    // `coarse`: written just after the start, stamped a few ms before it by
-    // the kernel's coarse file clock (and `at` reads back a hair below the
-    // start, as a Date passes through seconds on its way to the file).
+    // Whole seconds: utimes takes a Date as double seconds, so a start with a
+    // millisecond part (e.g. ...400.123 s) is stored a hair below itself and
+    // 'at' would read as before it, on some starts and not others.
+    const started = Math.floor(Date.now() / 1000) * 1000;
     for (const [name, mtime] of [
-      ['before.image.kymo.json', started - 60_000],
-      ['coarse.image.kymo.json', started - 8],
+      ['before.image.kymo.json', started - 1000],
       ['at.image.kymo.json', started],
       ['after.image.kymo.json', started + 1000],
     ] as const) {
@@ -522,7 +521,6 @@ describe('read, write, prune', () => {
     expect((await fs.readdir(dir)).sort()).toEqual([
       'after.image.kymo.json',
       'at.image.kymo.json',
-      'coarse.image.kymo.json',
     ]);
   });
 

@@ -199,8 +199,8 @@ const storeFiles = async (ch = 'GFP') =>
     .sort();
 /** Date every store file a minute back, as the files a job prunes are in
  *  production (written by an earlier job or open): the prune spares a file
- *  modified within its clock slack of the job's start, and a test's jobs run
- *  milliseconds apart. */
+ *  modified at or after the job's start, and a test's two jobs can run within
+ *  the same millisecond. */
 const ageStoreFiles = async (ch = 'GFP') => {
   const then = new Date(Date.now() - 60_000);
   for (const name of await storeFiles(ch)) {
