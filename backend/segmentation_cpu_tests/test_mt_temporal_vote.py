@@ -147,8 +147,9 @@ class _VoteLoader:
     def __init__(self, per_frame, voted):
         self.per_frame, self.voted, self.calls = per_frame, voted, 0
 
-    def predict_microtubule_voted(self, image, neighbours_rc):
+    def predict_microtubule_voted(self, image, neighbours_rc, frame_shifts=None):
         self.calls += 1
+        self.frame_shifts = frame_shifts
         return {
             "per_frame": self.per_frame,
             "voted": self.voted,
@@ -175,7 +176,8 @@ def _part(name, text):
 def _call(loader, current="[[[1, 1], [5, 5]]]", previous="[]", following="[]"):
     upload = UploadFile(filename="frame.png", file=io.BytesIO(_png()))
     return asyncio.run(routes.microtubule_temporal_vote(
-        upload, _part("previous", previous), _part("current", current), _part("following", following), loader))
+        upload, _part("previous", previous), _part("current", current), _part("following", following), loader,
+        frame_shifts=None))
 
 
 def test_route_writes_nothing_for_an_edited_frame():

@@ -620,6 +620,7 @@ def _segment(loader, model: str, pixel_size_um, max_pixels=None):
         max_pixels=max_pixels,
         extra_channels=None,
         pixel_size_um=pixel_size_um,
+        frame_shifts=None,
         loader=loader,
     )
 

@@ -2071,7 +2071,8 @@ class ModelLoader:
     def predict_microtubule(self, image: Image.Image,
                             threshold: Optional[float] = None,
                             timeout: Optional[float] = None,
-                            include_prob: bool = False) -> Dict[str, Any]:
+                            include_prob: bool = False,
+                            frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
         """Run the microtubule model (V16 DEB_S4 ep040: ResEnc-M + instancer L+H) on one frame.
 
         Differs from the standard predict() path:
@@ -2094,6 +2095,9 @@ class ModelLoader:
         ``include_prob`` adds the native-scale probability map under ``prob``, for a
         caller in this process; the /segment route serialises its result and must not
         ask for it.
+
+        ``frame_shifts``: the shifts a stored video frame went through
+        (``MicrotubuleModel.predict``); ``None`` is the whole frame.
         """
         import time as _time
 
@@ -2113,7 +2117,9 @@ class ModelLoader:
         try:
             image_np = _mt_image_array(image)
 
-            result = mt_model.predict(image_np, seed_threshold=threshold)
+            result = mt_model.predict(
+                image_np, seed_threshold=threshold, frame_shifts=frame_shifts
+            )
             threshold_used = (
                 threshold if threshold is not None
                 else mt_model.params.get("prob_thr", mt_model.DEFAULT_SEED_THRESHOLD)
@@ -2155,7 +2161,8 @@ class ModelLoader:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc) -> Dict[str, Any]:
+    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc,
+                                  frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
         """Frame t of a microtubule video, decoded with the vote of frames t-1 and t+1.
 
         ``neighbours_rc`` comes from ``api.mt_geometry_cost.align_neighbours``; see
@@ -2176,7 +2183,9 @@ class ModelLoader:
         self.current_model = 'microtubule'
         start_time = _time.time()
         try:
-            result = mt_model.predict_voted(_mt_image_array(image), neighbours_rc)
+            result = mt_model.predict_voted(
+                _mt_image_array(image), neighbours_rc, frame_shifts=frame_shifts
+            )
             voted = result["voted"]
             logger.info(
                 "Microtubule vote: %s centerlines per frame, %s voted in %.2fs",

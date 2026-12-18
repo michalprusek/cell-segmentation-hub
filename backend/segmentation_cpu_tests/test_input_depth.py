@@ -425,6 +425,7 @@ def _segment(loader, data, **form):
         # `File(None)` marker object as its value instead of None.
         "extra_channels": None,
         "pixel_size_um": None,
+        "frame_shifts": None,
     }
     params.update(form)
     return asyncio.run(

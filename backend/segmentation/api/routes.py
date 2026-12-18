@@ -16,6 +16,7 @@ from ._errors import internal_error
 from ._log_safe import scrub
 from .input_depth import decode_or_400, open_image_page, prepare_for_model
 from .mt_geometry_cost import align_neighbours
+from .mt_frame_shifts import parse_frame_shifts
 from .mt_temporal_vote import parse_curves, verdict
 from PIL import Image
 import io
@@ -404,6 +405,7 @@ def _dispatch_inference(
     extra_images: Sequence = (),
     pixel_size_um: Optional[float] = None,
     max_pixels: Optional[int] = None,
+    frame_shifts: Optional[List[List[int]]] = None,
 ):
     """Run one inference, holding the loader-wide lock.
 
@@ -476,7 +478,16 @@ def _dispatch_inference(
             # `async def`, so before the executor hop it blocked the event loop.
             # It is right about `/frap/targets`, which is a plain `def` and takes
             # the same lock from Starlette's threadpool.)
-            result = loader.predict_microtubule(image)
+            #
+            # `frame_shifts` (only this model accepts it): the zero-filled
+            # border of a drift-corrected / registered frame is hidden from
+            # the network and every centerline is cut to the acquired region.
+            try:
+                result = loader.predict_microtubule(image, frame_shifts=frame_shifts)
+            except ValueError as exc:
+                if frame_shifts and "frame_shifts" in str(exc):
+                    raise HTTPException(status_code=400, detail=str(exc))
+                raise
         elif model == 'microcapsule':
             # Microcapsule distilled U-Net — the user threshold is forwarded as
             # the foreground cutoff. detect_holes is not meaningful: each capsule
@@ -610,6 +621,14 @@ async def segment_image(
         "which resamples to 0.09678 um/px (0.03-0.30 um/px, at most 9 Mpx "
         "after resampling).",
     ),
+    frame_shifts: Optional[str] = Form(
+        None,
+        description="JSON [[dy, dx], ...]: the integer shifts a stored video "
+        "frame went through after acquisition (channel registration, then "
+        "drift correction), in order, each with a zero-filled border. "
+        "Accepted by `microtubule` only: the border is hidden from the model "
+        "and every centerline is cut to the acquired region.",
+    ),
     loader = Depends(get_model_loader)
 ):
     """Main segmentation endpoint"""
@@ -646,6 +665,19 @@ async def segment_image(
                 status_code=400,
                 detail=f"Model {model!r} needs pixel_size_um (um per pixel) of the image",
             )
+
+        # Refused, not ignored, for the same reason as pixel_size_um: only the
+        # microtubule model knows what to do with a shifted frame's border.
+        if frame_shifts is not None and model != "microtubule":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {model!r} does not read frame_shifts; "
+                "it is accepted only by 'microtubule'",
+            )
+        try:
+            shifts = parse_frame_shifts(frame_shifts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
         # Read image data and convert to PIL Image
         image_data = await file.read()
@@ -754,6 +786,7 @@ async def segment_image(
             extra_images,
             pixel_size_um,
             max_pixels,
+            shifts,
         )
         # A client that gives up while this waits in the queue takes its job
         # out of the queue with it — see `_inference_unless_client_left`.
@@ -845,13 +878,20 @@ async def segment_image(
 VOTE_MAX_PIXELS = 36_000_000
 
 
-def _dispatch_vote(loader, image, neighbours_rc):
+def _dispatch_vote(loader, image, neighbours_rc, frame_shifts=None):
     """`predict_microtubule_voted`, holding the loader-wide lock, on the same
     single-slot executor as `/segment`: a vote is one more inference."""
     decode_or_400(image)
     image, _ = prepare_for_model(image, "microtubule")
     with _inference_lock:
-        return loader.predict_microtubule_voted(image, neighbours_rc)
+        try:
+            return loader.predict_microtubule_voted(
+                image, neighbours_rc, frame_shifts=frame_shifts
+            )
+        except ValueError as exc:
+            if frame_shifts and "frame_shifts" in str(exc):
+                raise HTTPException(status_code=400, detail=str(exc))
+            raise
 
 
 @router.post("/microtubule/temporal-vote")
@@ -863,6 +903,12 @@ async def microtubule_temporal_vote(
     current: UploadFile = File(..., description="Frame t's stored per-frame curves, same shape"),
     following: UploadFile = File(..., description="Frame t+1's stored per-frame curves, same shape"),
     loader = Depends(get_model_loader),
+    frame_shifts: Optional[str] = Form(
+        None,
+        description="As on /segment: the shifts frame t went through. Send the "
+        "ones its per-frame segmentation was made with, or the per-frame "
+        "curves will not match `current`.",
+    ),
 ):
     """Re-decode frame t of a microtubule video with the vote of frames t-1 and t+1.
 
@@ -893,6 +939,10 @@ async def microtubule_temporal_vote(
             ]
         except (ValueError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+        try:
+            shifts = parse_frame_shifts(frame_shifts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         image, _ = open_image_page(await file.read(), 0)
         if image.size[0] * image.size[1] > VOTE_MAX_PIXELS:
             return {
@@ -907,7 +957,7 @@ async def microtubule_temporal_vote(
         # the card is not idle while it runs.
         neighbours, (d_prev, d_next) = await loop.run_in_executor(None, align_neighbours, *curves)
         result = await loop.run_in_executor(
-            _INFERENCE_EXECUTOR, _dispatch_vote, loader, image, neighbours
+            _INFERENCE_EXECUTOR, _dispatch_vote, loader, image, neighbours, shifts
         )
         per_frame, voted = result["per_frame"], result["voted"]
         applied, reason, changed = verdict(per_frame, voted, curves[1])
