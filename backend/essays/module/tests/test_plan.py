@@ -237,12 +237,16 @@ def test_one_answer_for_every_well_recorded_twice():
 
 
 def test_a_part_the_run_does_not_read_is_not_asked_about():
-    # E05 lacks 488 InSol, which no measured channel reads once Q3 says "none".
+    # E05 lacks 488 InSol, which no measured channel reads once Q3 says "none":
+    # whether E05 lacks anything is known only then, so its Q6 waits for Q3.
     hs = [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"]), fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 640"])]
     lay = layout.resolve(hs)
-    assert [(q.q, q.target) for q in lay.questions] == [("Q3", "TIRF_640"), ("Q6", "E05")]
+    assert [(q.q, q.target) for q in lay.questions] == [("Q3", "TIRF_640")]
     p = layout.apply_answers(lay, [Answer("Q3", "TIRF_640", "none", "user")])
     assert p.missing == {} and plan.unused_channels(p) == [{"channel": "488 InSol", "by": "user"}]
+    with pytest.raises(layout.OpenQuestions) as e:
+        layout.apply_answers(lay, [Answer("Q3", "TIRF_640", "488_InSol", "user")])
+    assert [(q.q, q.target, q.options) for q in e.value.questions] == [("Q6", "E05", ("measure", "skip"))]
 
 
 def test_expected_lists_every_readable_file():

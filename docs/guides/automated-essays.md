@@ -106,7 +106,9 @@ other wells: measure what it has, or leave it out of the run. A well without
 its trace channel, or without the main channel, can only be left out: nothing
 of it could be measured, and the window says why. While the main channel is
 still being asked, a well that lacks one of the measured channels is asked
-about only in the next round, once the main channel is chosen. A run nobody asked measures neither:
+about only in the next round, once the main channel is chosen; likewise a well
+that lacks a solution channel, while which solution channel belongs to a
+measured channel is still being asked. A run nobody asked measures neither:
 both are listed in `failures.csv` with stage `layout` and the reason, and in
 `wells.csv`; nothing of them is overwritten or guessed. So is a well whose
 measured channels hold different numbers of frames, because every table must

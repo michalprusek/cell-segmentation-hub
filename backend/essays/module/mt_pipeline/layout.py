@@ -860,12 +860,16 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         if need:
             # The reader refuses a well without the trace or the main channel
             # (nd2_io._recording_problem), so such a well can only be left
-            # unmeasured. Without its trace that holds whatever the main channel
-            # is; a well short of a measured channel waits until Q2 says whether
-            # that one is the main channel: its Q6 is asked, and an answer to it
-            # taken, in the round after Q2's.
+            # unmeasured. Without its trace that holds whatever else is answered.
+            # A well short of a measured channel waits until Q2 says whether that
+            # one is the main channel, and one short of a solution channel an
+            # open Q3 offers until Q3 says whether it is read at all (answered
+            # "none", the well lacks nothing and a "skip" given beside it went
+            # unheard): its Q6 is asked, and an answer to it taken, in the round
+            # after.
             trace_missing = any(roles[k] == "trace" for k in need)
-            if q2_open and not trace_missing and any(roles[k] == "measure" for k in need):
+            if not trace_missing and ((q2_open and any(roles[k] == "measure" for k in need))
+                                      or any(k in asked_partners for k in need)):
                 continue
             main_missing = main is not None and main in need
             options = ("skip",) if trace_missing or main_missing else ("measure", "skip")

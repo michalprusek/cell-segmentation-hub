@@ -374,7 +374,7 @@ function ChannelForm({
     if (q.params.traceMissing === true) {
       return String(t(`${K}.q6TraceMissing`));
     }
-    if (q.params.mainMissing === true && inspection.main !== null) {
+    if (q.params.mainMissing === true && typeof inspection.main === 'string') {
       return String(
         t(`${K}.q6MainMissing`, { channel: nameOf(inspection.main) })
       );

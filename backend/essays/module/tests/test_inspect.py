@@ -268,16 +268,19 @@ def _every_answer(lay, given=()):
     [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"]), fakes.fh("WellE05_a.nd2", ["IRM", "488 InSol"])],
     fakes.classic(["D04", "E05"], split=True, tirf=("TIRF 488", "TIRF 640"))[:-2]
     + [fakes.fh("WellE05_ChannelTIRF_640_Seq0001.nd2", ["TIRF 640"])],
-], ids=["alice-darina", "one-measured-channel", "e05-without-tirf-488"])
-def test_no_answer_offered_ends_in_a_well_the_reader_refuses(headers):
-    """Whatever a person picks among the options offered, the reader takes every
-    well left to measure (nd2_io._recording_problem refuses one without the trace
-    or the main channel)."""
+    # E05 lacks the only solution channel, which an open Q3 offers TIRF 640.
+    [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 640", "488 InSol"]), fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 640"])],
+], ids=["alice-darina", "one-measured-channel", "e05-without-tirf-488", "e05-without-an-unclear-partner"])
+def test_every_answer_offered_is_followed_and_no_well_is_refused(headers):
+    """Whatever a person picks among the options offered, each well is measured
+    or left out as answered, and the reader takes every well left to measure
+    (nd2_io._recording_problem refuses one without the trace or the main channel)."""
     lay = layout.resolve(headers)
     sets = list(_every_answer(lay))
     assert sets
     for answers in sets:
         plan = layout.apply_answers(lay, answers)
+        assert plan.missing == {a.target: a.value for a in answers if a.q == "Q6"}, answers
         refused = [(w.well_id, w.problem) for w in nd2_io.build_wells(lay, plan, Path("/data")) if w.problem]
         assert refused == [], (answers, refused)
 
