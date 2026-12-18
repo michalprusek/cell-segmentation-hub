@@ -266,9 +266,9 @@ describe('paintKymograph from the levels', () => {
     if (!s) throw new Error('not levels over the range');
     return s;
   };
-  const reds = (s: KymoSamples, window: readonly [number, number]) => {
+  const reds = (s: KymoSamples, win: readonly [number, number]) => {
     const out = new Uint8ClampedArray(s.data.length * 4);
-    paintKymograph(s, window, '#FFFFFF', out);
+    paintKymograph(s, win, '#FFFFFF', out);
     return pixels(out).map(p => p[0]);
   };
   const distinct = (values: ArrayLike<number>) =>
@@ -314,9 +314,9 @@ describe('paintKymograph from the levels', () => {
         [63, 132, 165],
       ],
     ];
-    for (const [window, middle] of expected) {
-      expect(reds(a, window).slice(1, 4)).toEqual(middle);
-      expect(reds(b, window).slice(1, 4)).toEqual(middle);
+    for (const [win, middle] of expected) {
+      expect(reds(a, win).slice(1, 4)).toEqual(middle);
+      expect(reds(b, win).slice(1, 4)).toEqual(middle);
     }
   });
 

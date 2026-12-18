@@ -319,7 +319,10 @@ Every answer carries `answer_version`: `KYMOGRAPH_ANSWER_REVISION`, the
 default BiNet weights (`<name>:<sha256 or "upstream">`) and the installed
 versions of `KYMOGRAPH_LIBRARIES` (numpy, scipy, scikit-image,
 opencv-python-headless, Pillow, torch; `name=version`, `absent` when not
-installed), joined by `+`. `GET /api/v1/kymograph/version` answers the same
+installed, joined by `,`), the three joined by `+`. The string is opaque: a
+version may hold a `+` of its own (a CUDA build of torch), and Node only
+compares it whole and hashes it into the store key, never splits it.
+`GET /api/v1/kymograph/version` answers the same
 `{ "answer_version": … }` (null when the default weights do not resolve).
 Node names it in every kymograph it keeps on disk (`kymographRenderStore.ts`)
 and never expires them, so **raise `KYMOGRAPH_ANSWER_REVISION` in
