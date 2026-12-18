@@ -74,9 +74,44 @@ def test_a_band_touching_the_border_reads_only_acquired_pixels():
     assert np.allclose(after.max, 100.0)
 
 
-def test_a_line_inside_the_border_is_no_data_not_a_dark_microtubule():
+def test_a_line_inside_the_border_reads_the_nearest_acquired_pixels_not_a_zero():
+    # A polyline of another frame or channel can lie over this frame's strip.
+    # A 0 there would set the picture's minimum and read as a dark microtubule
+    # to the detector (fill_out_of_image keeps zeros on dark-on-bright).
     rows = tk._sample_line_profiles(_frame(), _line(H - 2), 3, (0, BOTTOM, 0, 0))
-    assert np.all(rows.mean == 0.0) and np.all(rows.max == 0.0)
+    assert np.all(rows.mean == 100.0) and np.all(rows.max == 100.0)
+
+
+@pytest.mark.parametrize("width", [1, 3, 5])
+def test_a_microtubule_cut_at_the_border_keeps_a_real_tip_column(width):
+    # The model cuts a centerline where it crosses into the lost columns
+    # (wrapper.clip_to_box); the kymograph of that centerline must read an
+    # acquired value at the tip, not an empty column filled with 0. Before the
+    # two used one convention the cut sat at col 74.5 and the tip read 0.0.
+    h, w, right = 54, 80, 5                       # cols 75..79 are zero fill
+    img = np.full((h, w), 100.0, dtype=np.float32)
+    img[:, w - right:] = 0.0
+    box = (0, h, 0, w - right)
+    cut = _WRAPPER.clip_to_box(np.array([[30.0, 60.0], [30.0, 79.0]]), box)
+    pts = tk._arc_length_resample_polyline(cut, int(round(np.ptp(cut[:, 1]))) + 1)
+    rows = tk._sample_line_profiles(img, pts.astype(np.float32), width, (0, 0, 0, right))
+    assert rows.mean[-1] == 100.0 and rows.max[-1] == 100.0
+    assert np.all(rows.mean == 100.0)
+
+
+def test_sides_that_lost_nothing_sample_exactly_as_before():
+    # Frame 0 of a drift-corrected film has no drift: its rows near the top
+    # and the left must not change because another side has a margin.
+    rng = np.random.default_rng(5)
+    img = rng.uniform(10, 1000, (H, W)).astype(np.float32)
+    img[H - BOTTOM:, :] = 0.0
+    pts = np.array([[0.3, 0.4], [-0.6, 20.2], [0.7, 30.9], [15.5, -0.8], [20.1, 0.2]],
+                   dtype=np.float32)
+    for width in (1, 3, 5):
+        plain = tk._sample_line_profiles(img, pts, width)
+        masked = tk._sample_line_profiles(img, pts, width, (0, BOTTOM, 0, 0))
+        np.testing.assert_array_equal(masked.mean, plain.mean)
+        np.testing.assert_array_equal(masked.max, plain.max)
 
 
 def test_samples_beyond_the_image_keep_their_rule():

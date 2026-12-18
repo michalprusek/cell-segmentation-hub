@@ -1852,10 +1852,15 @@ def _sample_line_profiles(
       (``margins``, rows/columns lost at the top, bottom, left and right by
       registration and drift correction, ``api/mt_frame_shifts.border_margins``).
       Inside the image those zeros are not "outside": they sit where a pixel
-      is expected and would read as a dark microtubule. A sample whose
-      bilinear footprint reaches them is left out of the mean and the max; a
-      column with no sample left is 0, as a row that cannot be sampled is.
-      Samples beyond the image keep the rule above.
+      is expected and would read as a dark microtubule. On a side that lost
+      rows or columns, a sample in the image whose bilinear footprint reaches
+      them is left out of the mean and the max; a column with no sample left
+      (a polyline of another frame or channel lying over this frame's strip)
+      reads the nearest acquired pixels instead, so it is never a 0 that the
+      picture's range, the detector's polarity (``fill_out_of_image``) or the
+      measurement would take for signal. Sides that lost nothing, and samples
+      beyond the image on any side, keep the rule above to the bit, so frame 0
+      of a drift-corrected film (no drift) is sampled exactly as before.
 
     Multi Kymograph's width is deliberately NOT a model: its ``Linewidth`` adds
     the offset to x and to y IDENTICALLY (``MultipleKymograph_.java`` L150-151,
@@ -1904,7 +1909,7 @@ def _sample_line_profiles(
         cval=0.0,
     )
     if margins is not None and any(margins):
-        return _reduce_outside_padding(img.shape, rows, cols, profile, line_width, margins)
+        return _reduce_outside_padding(img, rows, cols, profile, line_width, margins)
     if line_width == 1:
         # No band, so the two reductions are the identical row. One array,
         # shared by both fields — see ``_ReducedRows``.
@@ -1918,7 +1923,7 @@ def _sample_line_profiles(
 
 
 def _reduce_outside_padding(
-    shape: Tuple[int, ...],
+    img: np.ndarray,
     rows: np.ndarray,
     cols: np.ndarray,
     profile: np.ndarray,
@@ -1927,22 +1932,45 @@ def _reduce_outside_padding(
 ) -> _ReducedRows:
     """``_sample_line_profiles``'s reductions without the samples that read a
     shifted frame's zero-filled border. A bilinear sample at ``r`` reads rows
-    ``floor(r)`` and ``ceil(r)``, so it is clean when ``top <= r <= h-1-bottom``
-    (and likewise for columns); one in the image but outside that is dropped."""
-    h, w = int(shape[0]), int(shape[1])
+    ``floor(r)`` and ``ceil(r)``, so on a side with a margin it is clean only
+    up to the last acquired pixel centre (``r >= top`` / ``r <= h-1-bottom``,
+    likewise for columns), the extent ``wrapper.clip_to_box`` cuts
+    centerlines to. Only a side WITH a margin drops anything, and only samples
+    inside the image: the others are exactly the plain reduction's. A column
+    left with no sample is sampled again with its points moved to the nearest
+    acquired pixel centre."""
+    from scipy.ndimage import map_coordinates
+
+    h, w = int(img.shape[0]), int(img.shape[1])
     top, bottom, left, right = margins
     r = rows.ravel()
     c = cols.ravel()
     in_image = (r > -1) & (r < h) & (c > -1) & (c < w)
-    in_box = (r >= top) & (r <= h - 1 - bottom) & (c >= left) & (c <= w - 1 - right)
-    keep = (~in_image | in_box).reshape(line_width, -1)
+    in_strip = (
+        ((top > 0) & (r < top))
+        | ((bottom > 0) & (r > h - 1 - bottom))
+        | ((left > 0) & (c < left))
+        | ((right > 0) & (c > w - 1 - right))
+    )
+    keep = ~(in_image & in_strip).reshape(line_width, -1)
     band = profile.reshape(line_width, -1)
     n = keep.sum(axis=0)
-    mean = np.where(n > 0, np.where(keep, band, 0.0).sum(axis=0) / np.maximum(n, 1), 0.0)
+    empty = n == 0
+    if empty.any():
+        rr = np.clip(rows.reshape(line_width, -1)[:, empty], top, h - 1 - bottom)
+        cc = np.clip(cols.reshape(line_width, -1)[:, empty], left, w - 1 - right)
+        band = band.copy()
+        band[:, empty] = map_coordinates(
+            img, np.stack([rr.ravel(), cc.ravel()]), order=1, mode="constant", cval=0.0
+        ).reshape(line_width, -1)
+        keep = keep.copy()
+        keep[:, empty] = True
+        n = keep.sum(axis=0)
+    mean = np.where(keep, band, 0.0).sum(axis=0) / n
     if line_width == 1:
         row = mean.astype(np.float32)
         return _ReducedRows(row, row)
-    peak = np.where(n > 0, np.where(keep, band, -np.inf).max(axis=0), 0.0)
+    peak = np.where(keep, band, -np.inf).max(axis=0)
     return _ReducedRows(mean.astype(np.float32), peak.astype(np.float32))
 
 

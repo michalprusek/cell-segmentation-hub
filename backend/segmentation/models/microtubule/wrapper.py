@@ -199,15 +199,18 @@ def fill_outside(img: np.ndarray, box: Box) -> np.ndarray:
 
 def eval_box(box: Box, native_hw: tuple[int, int], eval_hw: tuple[int, int]) -> Box:
     """``box`` on the instancer's 1.5x frame, rounded INWARD, so a pixel of the
-    eval map is kept only if it lies wholly over acquired native pixels."""
-    import math
+    eval map is kept only if it lies wholly over acquired native pixels.
 
-    fy = eval_hw[0] / native_hw[0]
-    fx = eval_hw[1] / native_hw[1]
+    Exact integer arithmetic: an edge at ``k`` native pixels lies at
+    ``k * E / N`` eval pixels. In floating point, ``N * (E / N)`` can come out
+    just below ``E`` (145 -> 218 does, and 48 other odd sizes between 64 and
+    4096), and the floor then dropped the last eval row or column of a side
+    that lost nothing."""
+    (eh, ew), (nh, nw) = eval_hw, native_hw
     r0, r1, c0, c1 = box
     return (
-        math.ceil(r0 * fy), math.floor(r1 * fy),
-        math.ceil(c0 * fx), math.floor(c1 * fx),
+        -(-r0 * eh // nh), r1 * eh // nh,
+        -(-c0 * ew // nw), c1 * ew // nw,
     )
 
 
@@ -220,7 +223,14 @@ def _outside(shape: tuple[int, int], box: Box) -> np.ndarray:
 
 def clip_to_box(cl: np.ndarray, box: Box) -> Optional[np.ndarray]:
     """The part of a ``(M, 2)`` (row, col) centerline inside ``box``, whose
-    extent is the pixels' outer edges (``row0 - 0.5`` .. ``row1 - 0.5``).
+    extent is the centres of its outermost pixels (``row0`` .. ``row1 - 1``).
+
+    Pixel centres, not the pixels' outer edges: a point between the last
+    centre and the edge is bilinearly sampled from the zero fill beyond it, so
+    the kymograph and the metrics profile (``_sample_line_profiles`` with
+    ``margins``), which keep a sample only up to that centre, would find
+    nothing left at a cut microtubule's tip. One convention in both places
+    keeps the tip a real value; the cut costs at most half a pixel of length.
 
     A microtubule that crosses the border is CUT where it crosses, never
     dropped: each leg is clipped (Liang-Barsky) and the crossing point added.
@@ -228,8 +238,8 @@ def clip_to_box(cl: np.ndarray, box: Box) -> Optional[np.ndarray]:
     microtubule stays one polyline). ``None`` when no run of positive length
     remains."""
     r0, r1, c0, c1 = box
-    lo = np.array([r0 - 0.5, c0 - 0.5])
-    hi = np.array([r1 - 0.5, c1 - 0.5])
+    lo = np.array([r0, c0], dtype=np.float64)
+    hi = np.array([r1 - 1, c1 - 1], dtype=np.float64)
     pts = np.asarray(cl, dtype=np.float64)
     if pts.shape[0] and np.all((pts >= lo) & (pts <= hi)):
         return cl

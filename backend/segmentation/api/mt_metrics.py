@@ -272,10 +272,12 @@ class MTMetricsRow(BaseModel):
     length_px: float
     area_px: int
     pixel_count: int
-    sum_intensity: float
-    mean_intensity: float
-    median_intensity: float
-    std_intensity: float
+    # None only for a band the zero fill of a shifted frame emptied
+    # (``_emit_channel_rows``); every other row carries numbers.
+    sum_intensity: Optional[float]
+    mean_intensity: Optional[float]
+    median_intensity: Optional[float]
+    std_intensity: Optional[float]
     # Per-MT LOCAL background: median/mean of the pixels in THIS microtubule's
     # own vicinity ring (out to thickness*margin_multiplier around its band,
     # excluding every MT's signal band). null when that ring is empty or the
@@ -663,6 +665,7 @@ def _sample_polyline_profile(
     frame_arr: np.ndarray,
     points_xy: np.ndarray,
     thickness: int,
+    valid_box: Optional[Tuple[int, int, int, int]] = None,
 ) -> Optional[np.ndarray]:
     """Mean intensity along one microtubule, band-reduced, arc-length uniform.
 
@@ -673,6 +676,10 @@ def _sample_polyline_profile(
     frame, unmitred corners), and a competing implementation here would drift
     from it silently. ``line_width`` is the metrics' own ``thickness_px``, so a
     profile covers exactly the band the intensities are measured over.
+
+    ``valid_box`` (``_shifted_box``): the acquired part of a frame shifted with
+    a zero fill. The sampler then leaves the fill out, as the band and ring
+    leave it out (``_within``), instead of reading it as a dark tail.
 
     Returns ``None`` for a degenerate polyline instead of raising: the export
     receives whatever the editor stored, and one bad filament must not cost the
@@ -693,8 +700,13 @@ def _sample_polyline_profile(
     if n_samples < 2:
         return None
     resampled = _arc_length_resample_polyline(pts_rc, n_samples)
+    margins = None
+    if valid_box is not None:
+        y0, y1, x0, x1 = valid_box
+        h, w = frame_arr.shape[:2]
+        margins = (y0, h - y1, x0, w - x1)
     return np.asarray(
-        _sample_line_profiles(frame_arr, resampled, max(1, int(thickness))).mean,
+        _sample_line_profiles(frame_arr, resampled, max(1, int(thickness)), margins).mean,
         dtype=np.float64,
     )
 
@@ -785,6 +797,11 @@ def _emit_channel_rows(
     for pl_idx, pl in enumerate(fr.polylines):
         band = _within(band_masks[pl_idx], valid_box)
         sig = mt_measure.region_stats(frame_arr, band)
+        # A band wholly in the zero fill measured nothing: its intensities are
+        # empty, not 0.0 (which would read as a black microtubule). Only the
+        # box empties a band here; a band empty for another reason keeps the
+        # row it always had.
+        unmeasured = sig.n == 0 and band is not band_masks[pl_idx]
         # Per-MT LOCAL background: pixels in this microtubule's vicinity ring.
         # ImageJ measures the exported ``_bg`` composite ROI as an area, so its
         # median follows the same histogram tie-rule as the signal.
@@ -813,7 +830,9 @@ def _emit_channel_rows(
         # cast to float64 — is read once.
         if profiles_out is not None and backgrounds_out is not None:
             profiles_out.setdefault(channel_name, []).append(
-                _sample_polyline_profile(frame_arr, np.asarray(pl.points), thickness)
+                _sample_polyline_profile(
+                    frame_arr, np.asarray(pl.points), thickness, valid_box
+                )
             )
             backgrounds_out.setdefault(channel_name, []).append(median_bg)
 
@@ -827,10 +846,10 @@ def _emit_channel_rows(
             length_px=polyline_lengths[pl_idx],
             area_px=sig.n,
             pixel_count=sig.n,
-            sum_intensity=sig.sum,
-            mean_intensity=sig.mean,
-            median_intensity=sig.median,
-            std_intensity=sig.std,
+            sum_intensity=None if unmeasured else sig.sum,
+            mean_intensity=None if unmeasured else sig.mean,
+            median_intensity=None if unmeasured else sig.median,
+            std_intensity=None if unmeasured else sig.std,
             median_background=median_bg,
             mean_background=mean_bg,
             signal_minus_background=signal_minus_bg,

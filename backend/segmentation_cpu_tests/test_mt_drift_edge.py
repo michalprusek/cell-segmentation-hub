@@ -173,10 +173,30 @@ def test_the_network_never_sees_the_zero_border_and_the_maps_are_zero_over_it():
     assert ebox[2] >= c0 * fx and ebox[3] <= c1 * fx
 
 
+@pytest.mark.parametrize("n", [145, 333, 607, 1440, 1452, 2048, 1804, 1678, 999, 4095])
+def test_eval_box_keeps_every_eval_row_and_column_of_a_side_that_lost_nothing(n):
+    # 145 -> 218 eval rows, but 145 * (218 / 145) is 217.999... in floating
+    # point, and the floor dropped the last eval row of an unshifted side.
+    e = W.eval_shape((n, n))
+    assert W.eval_box((0, n, 0, n - 3), (n, n), e)[1] == e[0]
+    assert W.eval_box((2, n, 0, n), (n, n), e)[3] == e[1]
+
+
+def test_eval_box_never_rounds_outward():
+    for n in range(64, 700):
+        e = W.eval_shape((n, n))[0]
+        for k in (1, 2, 5, 6, 7):
+            r0, r1, c0, c1 = W.eval_box((k, n - k, k, n - k), (n, n), (e, e))
+            assert r0 * n >= k * e and r1 * n <= (n - k) * e
+
+
 # --------------------------------------------------------------------------- centerlines
 
 
 BOX = (0, 54, 0, 75)  # rows 0..53, cols 0..74: 6 rows and 5 columns lost
+# A centerline is cut at the last acquired pixel CENTRE (col 74 here), not at
+# its outer edge (74.5): the kymograph keeps a bilinear sample only up to that
+# centre, and a cut at the edge left the tip of every cut microtubule empty.
 
 
 def test_a_centerline_inside_is_returned_untouched():
@@ -187,7 +207,7 @@ def test_a_centerline_inside_is_returned_untouched():
 def test_a_centerline_crossing_the_border_is_cut_there_not_dropped():
     cl = np.array([[30.0, 60.0], [30.0, 79.0]])          # runs right, into the lost columns
     out = W.clip_to_box(cl, BOX)
-    np.testing.assert_allclose(out, [[30.0, 60.0], [30.0, 74.5]])
+    np.testing.assert_allclose(out, [[30.0, 60.0], [30.0, 74.0]])
 
 
 def test_a_centerline_wholly_in_the_border_is_dropped():
@@ -197,7 +217,7 @@ def test_a_centerline_wholly_in_the_border_is_dropped():
 def test_a_centerline_leaving_and_reentering_keeps_its_longest_inside_run():
     cl = np.array([[10.0, 70.0], [10.0, 78.0], [20.0, 78.0], [20.0, 40.0]])
     out = W.clip_to_box(cl, BOX)
-    np.testing.assert_allclose(out, [[20.0, 74.5], [20.0, 40.0]])
+    np.testing.assert_allclose(out, [[20.0, 74.0], [20.0, 40.0]])
 
 
 def test_to_input_rc_cuts_every_curve_and_leaves_the_rest_alone():
@@ -210,7 +230,7 @@ def test_to_input_rc_cuts_every_curve_and_leaves_the_rest_alone():
     cut = W._to_input_rc([inside, crossing, gone], merged, BOX)
     assert len(cut) == 2
     np.testing.assert_array_equal(cut[0], plain[0])
-    np.testing.assert_allclose(cut[1], [[30.0, 60.0], [30.0, 74.5]])
+    np.testing.assert_allclose(cut[1], [[30.0, 60.0], [30.0, 74.0]])
 
 
 # --------------------------------------------------------------------------- routes
@@ -321,3 +341,173 @@ def test_metrics_read_no_zero_fill_pixel_and_leave_interior_masks_alone():
     assert mt_measure.region_stats(frame, edge).mean < 100.0      # the zeros pulled it down
     assert mt_measure.region_stats(frame, kept).mean == 100.0
     assert mt_metrics._within(edge, None) is edge
+
+
+# --------------------------------------------------------------------------- end to end
+
+
+class _DarkIsMicrotubule:
+    """Stands in for the network: every dark pixel is microtubule, so a zero
+    border shown to it is traced like a real filament."""
+
+    def __call__(self, img01):
+        dark = (img01 < 0.25).astype(np.float32)
+        return np.stack([dark, dark])
+
+
+def _lh_model():
+    model = W.MicrotubuleModel()
+    model._params_path = _PKG / "params_v16.json"   # the L+H decoder the vote extends
+    model._model = object()
+    model._channels = _DarkIsMicrotubule()
+    return model
+
+
+def _film():
+    """A bright 96 x 128 frame with one dark microtubule running down into the
+    bottom rows, stored after a drift of (-6, -5): six zero rows at the bottom,
+    five zero columns at the right."""
+    raw = np.full((96, 128), 3000.0)
+    raw[20:, 60:63] = 800.0
+    shifts = [[-6, -5]]
+    return _stored(raw, shifts), shifts
+
+
+def _in_box(curves, box):
+    r0, r1, c0, c1 = box
+    pts = np.concatenate(curves)
+    return bool(np.all((pts[:, 0] >= r0) & (pts[:, 0] <= r1 - 1)
+                       & (pts[:, 1] >= c0) & (pts[:, 1] <= c1 - 1)))
+
+
+def test_predict_with_the_shifts_traces_no_border_and_cuts_the_crossing_microtubule():
+    stored, shifts = _film()
+    box = W.valid_box(stored.shape, shifts)
+    without = _lh_model().predict(stored)["centerlines_rc"]
+    # The stand-in does trace the zero border when it is shown it.
+    assert not _in_box(without, box)
+    curves = _lh_model().predict(stored, frame_shifts=shifts)["centerlines_rc"]
+    assert curves and _in_box(curves, box)
+    # The microtubule that runs into the strip is kept up to the edge, not
+    # dropped (its skeleton ends a pixel or two inside the zeroed maps).
+    assert max(float(c[:, 0].max()) for c in curves) >= box[1] - 3
+
+
+def test_predict_voted_with_the_shifts_cuts_both_outputs():
+    stored, shifts = _film()
+    box = W.valid_box(stored.shape, shifts)
+    out = _lh_model().predict_voted(stored, [[], []], frame_shifts=shifts)
+    assert out["decoder"] == "lh"
+    for key in ("per_frame", "voted"):
+        assert out[key] and _in_box(out[key], box), key
+    # lam 0 is predict's output for the same frame and shifts.
+    same = _lh_model().predict(stored, frame_shifts=shifts)["centerlines_rc"]
+    assert len(out["per_frame"]) == len(same)
+    assert all(np.allclose(a, b) for a, b in zip(out["per_frame"], same))
+
+
+def test_the_routes_echo_the_shifts_they_applied():
+    loader = _Loader()
+    loader.predict_microtubule = lambda image, *a, **k: {
+        "polygons": [], "polylines": [[0, 0]], "image_size": {"width": 8, "height": 8}}
+    assert _segment(loader, "microtubule", "[[-6, -5]]")["frame_shifts_applied"] == [[-6, -5]]
+    assert "frame_shifts_applied" not in _segment(loader, "microtubule", None)
+
+
+# --------------------------------------------------------------------------- metrics, end to end
+
+
+def _metrics_rows(valid_box, points, h=40, w=60, competition=False):
+    frame = mt_metrics._shift_frame(np.full((h, w), 100.0), 0, -5)   # cols 55..59 zero
+    band = np.zeros((h, w), bool)
+    (x0, y), (x1, _) = points
+    band[int(y) - 2:int(y) + 3, int(x0):int(x1) + 1] = True
+    ring = np.zeros((h, w), bool)
+    ring[int(y) - 6:int(y) + 7, max(0, int(x0) - 4):int(x1) + 1] = True
+    ring &= ~band
+
+    class _Pl:
+        image_id, instance_id, track_id = "f0", "mt", None
+
+    _Pl.points = points
+
+    class _Fr:
+        frame_index = 0
+        polylines = [_Pl]
+
+    rows, profiles, backgrounds = [], {}, {}
+    mt_metrics._emit_channel_rows(
+        frame, [band], [float(x1 - x0)], [ring], _Fr, "TIRF_488", rows, 0,
+        profiles if competition else None, backgrounds if competition else None,
+        thickness=5, valid_box=valid_box,
+    )
+    return rows[0], profiles.get("TIRF_488", [None])[0]
+
+
+def test_the_competition_profile_reads_no_zero_fill():
+    box = mt_metrics._shifted_box(40, 60, 0, -5)
+    pts = [[40.0, 20.0], [59.0, 20.0]]                 # runs into the 5 lost columns
+    _, plain = _metrics_rows(None, pts, competition=True)
+    _, masked = _metrics_rows(box, pts, competition=True)
+    assert plain.min() < 100.0                         # the old tail read the zeros
+    assert np.all(masked == 100.0)
+
+
+def test_a_band_wholly_in_the_zero_fill_exports_no_intensity():
+    box = mt_metrics._shifted_box(40, 60, 0, -5)
+    row, _ = _metrics_rows(box, [[56.0, 20.0], [59.0, 20.0]])
+    assert row.pixel_count == 0
+    assert row.mean_intensity is None and row.sum_intensity is None
+    assert row.median_intensity is None and row.std_intensity is None
+    # A band the box did not empty keeps its numbers.
+    row, _ = _metrics_rows(box, [[10.0, 20.0], [30.0, 20.0]])
+    assert row.mean_intensity == 100.0 and row.pixel_count > 0
+
+
+def test_mt_metrics_hands_the_registered_channel_its_box(tmp_path, monkeypatch):
+    tifffile = pytest.importorskip("tifffile")
+    h, w = 40, 60
+    vol = np.full((1, 2, h, w), 100, dtype=np.uint16)
+    path = tmp_path / "original.tif"
+    tifffile.imwrite(str(path), vol, metadata={"axes": "TCYX"})
+    monkeypatch.setattr(mt_metrics, "_UPLOAD_ROOT", tmp_path.resolve())
+    req = mt_metrics.MTMetricsRequest(
+        original_path=str(path), file_kind="tiff", channel_indices=[0, 1],
+        channel_names=["IRM", "TIRF_488"],
+        frames=[{"image_id": "f0", "frame_index": 0, "polylines": [
+            {"image_id": "f0", "instance_id": "edge", "points": [[40.0, 20.0], [59.0, 20.0]]},
+        ]}],
+        thickness_px=5, margin_multiplier=2.0,
+        channel_offsets={"0": [[0, 0], [0, -5]]},       # TIRF registered 5 px left
+    )
+    rows = {r.channel: r for r in mt_metrics._mt_metrics_sync(req).rows}
+    # IRM is unshifted: the whole band. TIRF lost 5 columns: only its acquired part,
+    # and none of it reads the zero fill.
+    assert rows["TIRF_488"].pixel_count < rows["IRM"].pixel_count
+    assert rows["TIRF_488"].mean_intensity == 100.0
+
+
+def test_predict_and_the_vote_cut_a_decoded_curve_that_overshoots_the_box(monkeypatch):
+    # The zeroed maps keep the real decoder's skeleton inside the box on the
+    # film above, so the CUT is pinned with a decoder that overshoots, as an
+    # endpoint can (the eval box is rounded inward at 1.5x, and L+H links
+    # extrapolate). (x, y) at the instancer scale, running down to input row 95.
+    import instance.instancer_lh as lh
+    import instance.instancer_lh_vote as lh_vote
+
+    curve = np.array([[91.5, 60.0], [91.5, 142.5]])
+    monkeypatch.setattr(lh, "instance_lh", lambda *a, **k: [curve.copy()])
+    monkeypatch.setattr(
+        lh_vote, "decode_ladder", lambda prob, thr, kappa, params, neighbours, lams:
+        {lam: [curve.copy()] for lam in lams})
+    stored, shifts = _film()
+    box = W.valid_box(stored.shape, shifts)
+
+    (plain,) = _lh_model().predict(stored)["centerlines_rc"]
+    assert plain[:, 0].max() == pytest.approx(95.0)
+    (cut,) = _lh_model().predict(stored, frame_shifts=shifts)["centerlines_rc"]
+    assert cut[:, 0].max() == pytest.approx(box[1] - 1)
+    out = _lh_model().predict_voted(stored, [[], []], frame_shifts=shifts)
+    for key in ("per_frame", "voted"):
+        (c,) = out[key]
+        assert c[:, 0].max() == pytest.approx(box[1] - 1), key

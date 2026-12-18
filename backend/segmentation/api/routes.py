@@ -807,6 +807,11 @@ async def segment_image(
         # be able to tell that the rest was not looked at.
         result["page"] = page
         result["page_count"] = page_count
+        # The shifts this answer hid and cut to, echoed: an ML from before
+        # the field ignores it without an error, and the backend warns when a
+        # frame it sent shifts for comes back without them (frameShifts.ts).
+        if shifts:
+            result["frame_shifts_applied"] = shifts
         
         # Add warning metadata if no detections found (check both polygons and polylines)
         polygon_count = len(result.get('polygons', []))
@@ -950,6 +955,7 @@ async def microtubule_temporal_vote(
                 "polylines": [], "polygons": [], "decoder": None,
                 "image_size": {"width": image.size[0], "height": image.size[1]},
                 "processing_time": time.time() - start_time,
+                **({"frame_shifts_applied": shifts} if shifts else {}),
             }
         loop = asyncio.get_running_loop()
         # The alignment is CPU work on the caller's own curves, about 1 s per shift on a dense
@@ -981,6 +987,9 @@ async def microtubule_temporal_vote(
             "shift_previous": [float(v) for v in d_prev],
             "shift_next": [float(v) for v in d_next],
             "processing_time": time.time() - start_time,
+            # As in `/segment`: the backend warns when it sent shifts and
+            # this is missing.
+            **({"frame_shifts_applied": shifts} if shifts else {}),
         }
     except HTTPException:
         raise
