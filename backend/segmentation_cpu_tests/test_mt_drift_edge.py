@@ -89,8 +89,9 @@ def test_valid_box_is_exactly_what_the_extractor_shifts_leave(shifts):
     np.testing.assert_array_equal(stored == 0, _outside_mask(raw.shape, box))
 
 
-def test_the_real_drift_case_loses_six_rows_at_the_bottom_and_five_columns_at_the_right():
-    assert W.valid_box((1476, 1924), [[-6, -5]]) == (0, 1470, 0, 1919)
+def test_a_drift_of_minus_6_minus_5_loses_six_rows_at_the_bottom_and_five_columns_at_the_right():
+    # The 5 s dynamic film's stored frames are 1452 x 1440 (rows x columns).
+    assert W.valid_box((1452, 1440), [[-6, -5]]) == (0, 1446, 0, 1435)
 
 
 @pytest.mark.parametrize("shifts", [None, [], [[0, 0]], [[0, 0], [0, 0]]])

@@ -547,15 +547,19 @@ conditions and cost: `backend/segmentation/models/microtubule/MODEL_CARD.md` §0
 
 Channel registration and stage-drift correction store each frame shifted by a
 whole number of pixels, with a **zero-filled border** the camera never imaged.
-Its straight dark edge looks like an IRM microtubule, and the model traced it:
-on two real dynamic-MT films, 24 of 77 and 27 of 282 tracks ran along the
-frame border. The backend therefore sends `frame_shifts` (the registration and
+Its straight dark edge looks like an IRM microtubule, and the model traced it.
+On two real dynamic-MT films, 24 of 77 and 27 of 282 tracks hug the frame
+border (most of their polyline within 4 px of it), on the sides and from the
+frames where the shifts zero-fill it; how many of them the change removes has
+not been measured. The backend therefore sends `frame_shifts` (the registration and
 drift steps of that frame, in the order applied, from `registration.json` and
 `drift.json`) with every video frame to `/segment` and to the temporal vote.
 The model then sees the border filled by reflecting the acquired image (no
 edge to trace), its maps are zero over the border, and every centerline is cut
 to the acquired region; a microtubule that crosses the edge keeps its inside
-part. Without `frame_shifts` (a still image, an unshifted frame, an added
+part. The kymograph never samples the border either: each frame of a
+`/kymograph` request carries the same steps, and a sample whose bilinear
+footprint reaches the zero fill is left out of the band's mean and max. Without `frame_shifts` (a still image, an unshifted frame, an added
 PNG channel) the output is bit-identical to before. Frames segmented before
 this change keep their border tracks until they are segmented again.
 

@@ -90,6 +90,38 @@ export function storedFrameShifts(
 }
 
 /**
+ * The steps of every stored frame of ONE channel of a container, from one
+ * read of its two sidecars: `frame -> steps` (null for an unshifted frame).
+ * For a request that sends many frames of a channel (the kymograph); a
+ * PNG-backed or unknown channel is never shifted.
+ */
+export async function channelFrameShifts(
+  containerDir: string,
+  containerChannels: unknown,
+  channelName: string
+): Promise<(frame: number) => FrameShift[] | null> {
+  const channels = Array.isArray(containerChannels)
+    ? (containerChannels as Array<{ name?: unknown; pngBacked?: unknown }>)
+    : [];
+  const cIndex = channels.findIndex(c => c?.name === channelName);
+  if (cIndex < 0 || channels[cIndex]?.pngBacked === true) {
+    return (): null => null;
+  }
+  const [offsets, drift] = await Promise.all([
+    readRegistrationOffsetsIn(containerDir),
+    readDriftAppliedIn(containerDir),
+  ]);
+  if (!offsets && !drift) {
+    return (): null => null;
+  }
+  return (frame: number): FrameShift[] | null =>
+    storedFrameShifts(
+      offsets?.[String(frame)]?.[cIndex],
+      drift?.[String(frame)]
+    );
+}
+
+/**
  * `frame_shifts` for the stored frame at `storageKey` (the file the ML is
  * sent), or null when it has none: not a video frame, a PNG-backed channel
  * (added after upload, never registered or de-drifted), or a container with

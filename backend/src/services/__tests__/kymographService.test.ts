@@ -868,6 +868,46 @@ describe('buildKymograph', () => {
       expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
     });
 
+    // Not flat-field: every request of a shifted frame names its registration
+    // and drift steps, so the ML never samples the zero border they left.
+    it("sends each shifted frame's steps, with or without detection", async () => {
+      files.set(
+        path.join(containerDir, 'drift.json'),
+        JSON.stringify({ applied: { '0': [1, -1] } })
+      );
+      await request('TIRF_488', false);
+      const frames = mockAxios.post.mock.calls[0][1].frames as Array<
+        Record<string, unknown>
+      >;
+      const byFrame = new Map(frames.map(f => [f.frame, f]));
+      // registration = composed [2, -3] − drift [1, -1]; then the drift.
+      expect(byFrame.get(0)?.frame_shifts).toEqual([
+        [1, -2],
+        [1, -1],
+      ]);
+      // Frame 1 is stored unshifted: nothing is added to its entry.
+      expect(byFrame.get(1)?.frame_shifts).toBeUndefined();
+
+      // IRM: composed [0, 0] at frame 0, so its registration step undoes the
+      // drift's; both are sent, as each zero-filled its own border.
+      mockAxios.post.mockClear();
+      await request('IRM', false);
+      const irm = mockAxios.post.mock.calls[0][1].frames as Array<
+        Record<string, unknown>
+      >;
+      expect(irm.find(f => f.frame === 0)?.frame_shifts).toEqual([
+        [-1, 1],
+        [1, -1],
+      ]);
+      // An added channel was never registered or de-drifted.
+      mockAxios.post.mockClear();
+      await request('added_561', false);
+      const added = mockAxios.post.mock.calls[0][1].frames as Array<
+        Record<string, unknown>
+      >;
+      expect(added.every(f => !('frame_shifts' in f))).toBe(true);
+    });
+
     // The kymograph store names its trajectories by this stamp
     // (kymographRenderStore.ts): it must change with whatever is sent.
     describe('the stamp of what is sent', () => {

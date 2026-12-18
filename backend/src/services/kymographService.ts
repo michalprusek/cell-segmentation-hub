@@ -41,6 +41,7 @@ import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
+import { channelFrameShifts } from './video/frameShifts';
 import {
   channelShifts,
   readFlatFieldEntries,
@@ -239,8 +240,12 @@ const CACHE_NAMESPACE = 'kymograph';
  *  trajectories' `intensityMinusBackground` is corrected, and every result
  *  names the profile in `flatFieldProfile` (null when uncorrected). A schema
  *  6 entry has no such field; the profile itself cannot change under a key,
- *  as the sidecar is written once at upload. */
-const CACHE_SCHEMA_VERSION = 7;
+ *  as the sidecar is written once at upload.
+ *
+ *  8 (2026-12-18): every frame of a registered or drift-corrected container
+ *  sends its `frame_shifts`, and the ML no longer samples their zero border.
+ *  A schema 7 entry of such a container read it as dark pixels. */
+const CACHE_SCHEMA_VERSION = 8;
 
 /** 30 minutes.
  *
@@ -1038,6 +1043,12 @@ interface MlKymographBody {
     frame: number;
     polyline_rc: number[][];
     image_path: string;
+    /** The registration and drift steps the stored PNG went through
+     *  (`video/frameShifts.ts`); the ML never samples the zero border they
+     *  left. Omitted for an unshifted frame, so a container without shifts
+     *  posts the body it posted before. The ML item is `extra="forbid"`:
+     *  **deploy ml before this service.** */
+    frame_shifts?: number[][];
   }>;
   tracked: boolean;
   intensity_width: number;
@@ -1146,19 +1157,28 @@ async function buildMlBody(
   const lineReduce = resolveLineReduce(input.lineReduce, lineWidth);
   const minIntensityMinusBg = resolveMinIntensity(input.minIntensityMinusBg);
 
+  const shiftsOf = await channelFrameShifts(
+    containerDirPath(container.projectId, videoContainerId),
+    container.channels,
+    sourceChannel
+  );
   const framePayload = (
     frame: number,
     points: Array<{ x: number; y: number }>
-  ): MlKymographBody['frames'][number] => ({
-    frame,
-    polyline_rc: points.map(pt => [pt.y, pt.x]),
-    image_path: framePngPath(
-      container.projectId,
-      videoContainerId,
+  ): MlKymographBody['frames'][number] => {
+    const shifts = shiftsOf(frame);
+    return {
       frame,
-      sourceChannel
-    ),
-  });
+      polyline_rc: points.map(pt => [pt.y, pt.x]),
+      image_path: framePngPath(
+        container.projectId,
+        videoContainerId,
+        frame,
+        sourceChannel
+      ),
+      ...(shifts ? { frame_shifts: shifts } : {}),
+    };
+  };
 
   // A request names a track, or a polyline in one frame. Only the seed frame
   // is read to tell which: an untracked polyline is a static line and never

@@ -1,16 +1,34 @@
-import * as os from 'os';
 import * as path from 'path';
-import { promises as fs } from 'fs';
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import * as fsp from 'fs/promises';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const cfg = vi.hoisted(() => ({ UPLOAD_DIR: '' }));
-vi.mock('../../../utils/config', () => ({ config: cfg }));
+vi.mock('../../../utils/config', () => ({ config: { UPLOAD_DIR: '/uploads' } }));
 vi.mock('../../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 import { logger } from '../../../utils/logger';
-import { frameShiftsFor, storedFrameShifts } from '../frameShifts';
+import {
+  channelFrameShifts,
+  frameShiftsFor,
+  storedFrameShifts,
+} from '../frameShifts';
+
+// The global test setup replaces fs/promises with bare mocks: `readFile`
+// answers from `files` by absolute path (ENOENT otherwise), and the real
+// sidecar readers parse what it returns.
+const files = new Map<string, string>();
+beforeEach(() => {
+  files.clear();
+  vi.mocked(logger.warn).mockClear();
+  vi.mocked(fsp.readFile).mockImplementation((async (file: unknown) => {
+    const content = files.get(String(file));
+    if (content === undefined) {
+      throw Object.assign(new Error(`ENOENT: ${String(file)}`), { code: 'ENOENT' });
+    }
+    return content;
+  }) as unknown as typeof fsp.readFile);
+});
 
 describe('storedFrameShifts', () => {
   it('drift alone is one step (the real case: 6 rows, 5 columns lost)', () => {
@@ -37,15 +55,17 @@ describe('storedFrameShifts', () => {
 
 describe('frameShiftsFor', () => {
   const container = 'projects/p1/images/v1';
+  const dir = path.join('/uploads', container);
   const key = (frame: string, channel: string): string =>
     `${container}/frames/${frame}/${channel}.png`;
-  const channels = [{ name: 'IRM' }, { name: 'TIRF_488' }, { name: 'added', pngBacked: true }];
+  const channels = [
+    { name: 'IRM' },
+    { name: 'TIRF_488' },
+    { name: 'added', pngBacked: true },
+  ];
 
-  beforeAll(async () => {
-    cfg.UPLOAD_DIR = await fs.mkdtemp(path.join(os.tmpdir(), 'frame-shifts-'));
-    const dir = path.join(cfg.UPLOAD_DIR, container);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(
+  beforeEach(() => {
+    files.set(
       path.join(dir, 'registration.json'),
       JSON.stringify({
         frames: {
@@ -57,14 +77,10 @@ describe('frameShiftsFor', () => {
         },
       })
     );
-    await fs.writeFile(
+    files.set(
       path.join(dir, 'drift.json'),
       JSON.stringify({ applied: { '80': [-6, -5] } })
     );
-  });
-
-  afterAll(async () => {
-    await fs.rm(cfg.UPLOAD_DIR, { recursive: true, force: true });
   });
 
   it("reads the frame's steps from the two sidecars, per channel", async () => {
@@ -80,31 +96,43 @@ describe('frameShiftsFor', () => {
   it('is null for an unshifted frame, a PNG-backed channel and a non-frame key', async () => {
     expect(await frameShiftsFor(key('0081', 'IRM'), channels)).toBeNull();
     expect(await frameShiftsFor(key('0080', 'added'), channels)).toBeNull();
-    expect(await frameShiftsFor(`${container}/original.nd2`, channels)).toBeNull();
+    expect(
+      await frameShiftsFor(`${container}/original.nd2`, channels)
+    ).toBeNull();
   });
 
-  it('a container without sidecars sends nothing', async () => {
+  it('a container without sidecars sends nothing, and says nothing', async () => {
     expect(
-      await frameShiftsFor('projects/p1/images/other/frames/0080/IRM.png', channels)
+      await frameShiftsFor(
+        'projects/p1/images/other/frames/0080/IRM.png',
+        channels
+      )
     ).toBeNull();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('an unreadable drift.json is logged, and registration alone is sent', async () => {
-    const dir = path.join(cfg.UPLOAD_DIR, 'projects/p1/images/broken');
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(
-      path.join(dir, 'registration.json'),
-      JSON.stringify({ frames: { '2': [[1, 0]] } })
-    );
-    await fs.writeFile(path.join(dir, 'drift.json'), '{not json');
-    expect(
-      await frameShiftsFor('projects/p1/images/broken/frames/0002/IRM.png', channels)
-    ).toEqual([[1, 0]]);
+    files.set(path.join(dir, 'drift.json'), '{not json');
+    expect(await frameShiftsFor(key('0080', 'TIRF_488'), channels)).toEqual([
+      [-6, -5],
+    ]);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('drift.json present but unreadable'),
       'FrameShifts',
       expect.any(Object)
     );
+  });
+
+  it('channelFrameShifts answers every frame of a channel from one read', async () => {
+    const shiftsOf = await channelFrameShifts(dir, channels, 'IRM');
+    const reads = vi.mocked(fsp.readFile).mock.calls.length;
+    expect(shiftsOf(80)).toEqual([
+      [3, -2],
+      [-6, -5],
+    ]);
+    expect(shiftsOf(81)).toBeNull();
+    expect(vi.mocked(fsp.readFile).mock.calls.length).toBe(reads);
+    expect((await channelFrameShifts(dir, channels, 'added'))(80)).toBeNull();
+    expect((await channelFrameShifts(dir, channels, 'gone'))(80)).toBeNull();
   });
 });
