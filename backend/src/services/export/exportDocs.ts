@@ -16,16 +16,29 @@ import {
   type ProjectType,
 } from '../../types/validation';
 import { buildYoloClassMap } from './formatConverter';
+import { MT_MAX_VIDEO_UM_PER_PX } from './mtScale';
+
+type ReadmeScaleOptions = Pick<
+  ExportOptions,
+  'pixelToMicrometerScale' | 'pixelScalePrefilled'
+>;
 
 /** The README's one-line statement of units. The sperm report converts each
- *  image by its own pixel size, so a single "Scale Conversion" value there
- *  would be false for every image that carries its own. */
+ *  image by its own pixel size, and a microtubule export each video by its
+ *  own, so a single "Scale Conversion" value there would be false for every
+ *  image or video that carries its own. */
 function readmeScaleLine(
-  projectType: string | null | undefined,
-  scale: number | undefined
+  // `pixelSizeUm` is selected by the export query but not part of the
+  // `ProjectWithImages` type.
+  project: Pick<ProjectWithImages, 'type'> & { pixelSizeUm?: number | null },
+  options: ReadmeScaleOptions
 ): string {
+  const scale = options.pixelToMicrometerScale;
   const entered = scale !== undefined && scale > 0;
-  if (projectType === 'sperm') {
+  if (isMicrotubuleProject(project.type)) {
+    return microtubuleReadmeScaleLine(project.pixelSizeUm ?? null, options);
+  }
+  if (project.type === 'sperm') {
     return (
       '- **Scale**: per image — see the Pixel Size (µm/px) column of the ' +
       'metrics workbook' +
@@ -37,6 +50,42 @@ function readmeScaleLine(
   return entered
     ? `- **Scale Conversion**: ${scale} um/pixel (measurements converted to micrometers)`
     : '- **Units**: All measurements in pixels';
+}
+
+/**
+ * The README's scale line for a microtubule export, saying what
+ * `videoPixelScale` (mtMetricsExporter.ts) does: each video is converted with
+ * its own pixel size unless the user typed one; the export's (or else the
+ * project's) value only fills in; the kymograph sheets never take either.
+ * The fill-in mirrors `exportService`, which passes the project's pixel size
+ * when the request carries none, as a prefill.
+ */
+function microtubuleReadmeScaleLine(
+  projectScale: number | null,
+  options: ReadmeScaleOptions
+): string {
+  const sent = options.pixelToMicrometerScale;
+  const typed = sent !== undefined && sent > 0 ? sent : null;
+  const rows =
+    'the `pixelSizeUm` column of `metrics.*` and `metrics_wide.*` gives the scale each row used';
+  const kymographs =
+    "the kymograph sheets always use the video's own pixel size from its file (their `pixel_size_um` column)";
+  if (typed !== null && options.pixelScalePrefilled !== true) {
+    return (
+      `- **Scale**: ${typed} um/pixel entered for this export converts every ` +
+      `video in the microtubule metrics sheets; ${kymographs}; ${rows}`
+    );
+  }
+  const fill =
+    typed ?? (projectScale !== null && projectScale > 0 ? projectScale : null);
+  return (
+    '- **Scale**: per video, each with its own pixel size from its file ' +
+    `(a value above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel, a print resolution, is passed over)` +
+    (fill !== null
+      ? `; ${fill} um/pixel fills in for a video without a usable one`
+      : '; a video without one has blank um columns (the px columns are always filled)') +
+    `; ${rows}; ${kymographs}`
+  );
 }
 
 /** The README's line for the kymograph stage's folder, or '' when the stage
@@ -84,7 +133,7 @@ export function generateReadme(
 - **Date**: ${new Date().toISOString()}
 - **Total Images**: ${project.images?.length || 0}
 - **Project ID**: ${project.id}
-${readmeScaleLine(project.type, options.pixelToMicrometerScale)}
+${readmeScaleLine(project, options)}
 
 ## Export Contents
 
@@ -266,15 +315,17 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
       : null;
   const rule =
     scale !== null && options?.pixelScalePrefilled !== true
-      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video, whatever its file says.`
+      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video in the Microtubule Metrics sheets, whatever its file says. The kymograph sheets do not take it: they keep each video's own pixel size (their \`pixel_size_um\` column).`
       : scale !== null
-        ? `- A video without a stored pixel size uses ${scale} µm/px (the export dialog's prefilled value).`
-        : "- A video without a stored pixel size uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
+        ? `- A video without a usable pixel size of its own uses ${scale} µm/px (the export dialog's prefilled value).`
+        : "- A video without a usable pixel size of its own uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
   return `
 ## Scale (µm per pixel)
 
 - Each **video** is converted with its **own** pixel size, read from its ND2 / TIFF at upload: a project can hold videos with different pixel sizes, and each gets its own. This applies to \`lengthUm\`, \`areaUm2\` and \`growthRateUmPerMin\`.
+- A stored pixel size above ${MT_MAX_VIDEO_UM_PER_PX} µm/px is not a microscope's but a print resolution (a TIFF saved at 72 dpi reads as 352.78 µm/px). It is passed over, and the video is treated as one without a pixel size.
 ${rule}
+- The last column of both metrics sheets, \`pixelSizeUm\`, is the scale that row was converted with (blank when there was none).
 - Ratios and pixel columns do not depend on the scale.
 `;
 }
@@ -351,8 +402,13 @@ notice a missing column.
   corrected. After the growth columns, for the same reason.
 - **secondsSincePrevious / frameTimeS / timeBasis** — when this row's frame
   was acquired and how long since the previous observation; see "Growth rate
-  between frames" below. They are the **last** three columns, after
-  \`flatFieldProfile\`, for the same reason.
+  between frames" below. They come after \`flatFieldProfile\`, for the
+  same reason.
+- **pixelSizeUm** — the µm/px this row's \`lengthUm\`, \`areaUm2\` and
+  \`growthRateUmPerMin\` were converted with (see "Scale" above): the video's
+  own, the fill-in, or the scale typed for this export. Blank when there was
+  none, and then so are the µm columns. Videos of one export can differ, so it
+  is given per row. It is the **last** column, for the same reason.
 
 Intensity is derived from the **raw 16-bit** ND2/TIFF signal, not the 8-bit
 display-normalised per-channel PNGs. The sampling band width (\`thickness\`)
@@ -543,8 +599,9 @@ line without pivoting yourself.
   below.
 - The seven growth columns (\`lengthChangePx\`, \`framesSincePrevious\`,
   \`growthRatePxPerFrame\`, \`growthRateUmPerMin\`, \`secondsSincePrevious\`,
-  \`frameTimeS\`, \`timeBasis\`) come **last**, after every channel and pair
-  block, once per row; see "Growth rate between frames" above.
+  \`frameTimeS\`, \`timeBasis\`) come after every channel and pair block,
+  once per row; see "Growth rate between frames" above. The very last column
+  is \`pixelSizeUm\`, the row's scale, as in \`metrics.csv\`.
 - Columns follow each channel's first appearance, i.e. the video's own channel
   order; rows are in the same reading order as \`metrics.csv\`
   (frame-ascending).

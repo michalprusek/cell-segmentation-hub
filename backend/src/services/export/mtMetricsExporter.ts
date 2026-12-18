@@ -44,6 +44,7 @@ import {
 } from '../../utils/instanceLabels';
 import { Semaphore, runGated } from '../../utils/concurrency';
 import { neutraliseCsvFormula } from './csvSafety';
+import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from './mtScale';
 import {
   estimateMlRequestTimeoutMs,
   megapixelsFromFrames,
@@ -84,16 +85,9 @@ function usableScale(v: number | null | undefined): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
-/**
- * The largest pixel size a video's own calibration may claim and still be
- * used for MT lengths, µm/px. A microscope's pixel at the sample is far below
- * it (the MT channels here are 0.07 µm/px; a 4x objective on a 6.5 µm camera
- * pixel is 1.6). Above it the file is calibrated for PRINT: a TIFF whose only
- * resolution is 72 dpi in inches reads as 352.78 µm/px (the extractor's
- * resolution-tag fallback), and every length would come out ~4800x too long.
- * Print resolutions up to 2400 dpi (10.6 µm/px) are rejected.
- */
-export const MT_MAX_VIDEO_UM_PER_PX = 10;
+// These live in a module without a DB import, so the README and guide
+// generator (`exportDocs.ts`) can quote them.
+export { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN };
 
 /** A video's own pixel size when it is one a microscope could have given. */
 export function plausibleVideoScale(
@@ -211,6 +205,15 @@ export interface MTMetricsRow extends MTGrowthFields {
    * corrected. Appended last, like `channelFrameSource`.
    */
   flatFieldProfile: string | null;
+  /**
+   * The µm/px scale this row's `lengthUm`, `areaUm2` and `growthRateUmPerMin`
+   * were computed with (see {@link videoPixelScale}): the video's own pixel
+   * size, else the export dialog's value, or that value for every video when
+   * the user typed it as an override. `null` when no scale applied, so every
+   * µm column of the row is blank. Videos of one export can differ, which is
+   * why it is a per-row column and not a README line. Appended last.
+   */
+  pixelSizeUm: number | null;
 }
 
 /**
@@ -296,6 +299,8 @@ export interface MTMetricsWideRow extends MTGrowthFields {
   areaPx: number | null;
   areaUm2: number | null;
   pixelCount: number | null;
+  /** Same as {@link MTMetricsRow.pixelSizeUm}: one value per video. */
+  pixelSizeUm: number | null;
   /**
    * Channel machine name → its per-channel measures. A channel MISSING from
    * this map produced no measurement for this microtubule (e.g. a PNG-backed
@@ -1089,6 +1094,7 @@ export async function computeMTMetrics(
         ...blankGrowth(),
         // After the growth fields, so metrics.json keys follow the CSV order.
         flatFieldProfile: row.flat_field_profile ?? null,
+        pixelSizeUm: scale,
       });
       const key = `${row.image_id}\u0000${row.instance_id}`;
       rowKeys.push(key);
@@ -1303,6 +1309,7 @@ export function computeMTGeometry(
         signalMinusBackground: null,
         ...blankGrowth(),
         flatFieldProfile: null,
+        pixelSizeUm: lengthScale,
       };
       rows.push(row);
       video.rows.push(row);
@@ -1430,6 +1437,7 @@ export function pivotMTMetricsWide(
         secondsSincePrevious: row.secondsSincePrevious ?? null,
         frameTimeS: row.frameTimeS ?? null,
         timeBasis: row.timeBasis ?? null,
+        pixelSizeUm: row.pixelSizeUm ?? null,
         // Null-prototype, kept as belt and braces. `isSafeChannelName` now
         // rejects `__proto__` (and every other `Object.prototype` member) at
         // the gate, so a stored name can no longer reach here — but this map
@@ -1568,6 +1576,9 @@ function wideHeaders(
   // same reason the pair columns sit after the channel blocks: nothing that a
   // script already reads by position moves.
   headers.push(...MT_GROWTH_COLUMNS);
+  // The scale the row's µm columns used, after the growth block that shipped
+  // before it.
+  headers.push(MT_ROW_SCALE_COLUMN);
   return headers;
 }
 
@@ -1597,6 +1608,7 @@ function wideRowValues(
   for (const column of MT_GROWTH_COLUMNS) {
     values.push(row[column] ?? null);
   }
+  values.push(row.pixelSizeUm ?? null);
   return values;
 }
 
@@ -1663,6 +1675,8 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   // The clock of the growth record (real frame times), appended after the
   // flat-field profile, which shipped before it.
   ...MT_FRAME_TIME_COLUMNS,
+  // The µm/px scale the row's µm columns used; videos of one export can differ.
+  MT_ROW_SCALE_COLUMN,
 ] as const;
 
 function csvCell(v: unknown): string {
@@ -1772,7 +1786,8 @@ export function wideCellCount(wide: {
   const columns =
     WIDE_SHARED_HEADERS.length +
     WIDE_CHANNEL_MEASURES.length * wide.channels.length +
-    MT_GROWTH_COLUMNS.length;
+    MT_GROWTH_COLUMNS.length +
+    1; // MT_ROW_SCALE_COLUMN
   return (wide.rows.length + 1) * columns;
 }
 

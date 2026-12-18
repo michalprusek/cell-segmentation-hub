@@ -41,6 +41,7 @@ import {
   generateAnnotationGuides,
 } from '../exportDocs';
 import { MT_GROWTH_COLUMNS } from '../mtGrowthRate';
+import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from '../mtScale';
 import type { ExportOptions, ProjectWithImages } from '../../exportService';
 
 function makeProject(
@@ -117,6 +118,51 @@ describe('generateReadme', () => {
     });
     const result = generateReadme(project, {} as ExportOptions);
     expect(result).toContain('Total Images**: 2');
+  });
+
+  // A microtubule export converts each VIDEO with its own pixel size
+  // (`videoPixelScale`), so the README must not state one scale for all of
+  // them, nor "All measurements in pixels" when the µm columns are filled.
+  describe('microtubule scale line', () => {
+    const mtReadme = (
+      options: Partial<ExportOptions>,
+      pixelSizeUm: number | null = null
+    ): string =>
+      generateReadme(
+        { ...makeProject(), type: 'microtubules', pixelSizeUm } as never,
+        options as ExportOptions
+      );
+
+    it('says per video, with the prefilled value only filling in', () => {
+      const r = mtReadme({
+        pixelToMicrometerScale: 0.0731,
+        pixelScalePrefilled: true,
+      });
+      expect(r).toContain('**Scale**: per video');
+      expect(r).toContain('0.0731 um/pixel fills in for a video without');
+      expect(r).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel`);
+      expect(r).toContain('`pixelSizeUm` column');
+      expect(r).not.toContain('Scale Conversion');
+      expect(r).not.toContain('All measurements in pixels');
+    });
+
+    it("falls back to the project's pixel size, as the export does", () => {
+      const r = mtReadme({}, 0.065);
+      expect(r).toContain('0.065 um/pixel fills in');
+      expect(r).not.toContain('All measurements in pixels');
+      expect(mtReadme({})).toContain('a video without one has blank um columns');
+    });
+
+    it('says a typed scale converts the metrics sheets but not the kymographs', () => {
+      for (const pixelScalePrefilled of [false, undefined]) {
+        const r = mtReadme({ pixelToMicrometerScale: 0.1, pixelScalePrefilled });
+        expect(r).toContain(
+          '0.1 um/pixel entered for this export converts every video in the microtubule metrics sheets'
+        );
+        expect(r).toContain("the kymograph sheets always use the video's own");
+        expect(r).not.toContain('fills in');
+      }
+    });
   });
 
   const mt = (o: object) =>
@@ -224,8 +270,13 @@ describe('generateMetricsGuide — microtubules', () => {
       pixelScalePrefilled: true,
     } as ExportOptions);
     expect(prefilled).toContain('own** pixel size');
-    expect(prefilled).toContain('without a stored pixel size uses 0.0731');
+    expect(prefilled).toContain(
+      'without a usable pixel size of its own uses 0.0731'
+    );
     expect(prefilled).not.toContain('overrides it');
+    // A print resolution is passed over, and the row says its scale.
+    expect(prefilled).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} µm/px`);
+    expect(prefilled).toContain('`pixelSizeUm`, is the scale that row');
 
     // Typed in the dialog, or sent by an API caller (no flag): explicit.
     for (const pixelScalePrefilled of [false, undefined]) {
@@ -234,6 +285,11 @@ describe('generateMetricsGuide — microtubules', () => {
         pixelScalePrefilled,
       } as ExportOptions);
       expect(typed).toContain('This export overrides it:** 0.0731');
+      // …in the metrics sheets only: the kymograph sheets keep their own.
+      expect(typed).toContain('every** video in the Microtubule Metrics sheets');
+      expect(typed).toContain(
+        "kymograph sheets do not take it: they keep each video's own"
+      );
     }
   });
 
@@ -270,6 +326,8 @@ describe('generateMetricsGuide — microtubules', () => {
     for (const column of MT_GROWTH_COLUMNS) {
       expect(guide).toContain(column);
     }
+    // …and the row's scale, the last column of both.
+    expect(guide).toContain(`**${MT_ROW_SCALE_COLUMN}**`);
     expect(guide).toContain('### Growth rate between frames');
     // Sign, unit, when blank, and why one frame is not enough.
     expect(guide).toContain('Positive = growth, negative = shrinkage');

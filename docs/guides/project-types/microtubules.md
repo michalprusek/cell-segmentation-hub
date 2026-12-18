@@ -471,7 +471,7 @@ have no area.
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
 `growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
-`timeBasis`.
+`timeBasis`, `pixelSizeUm`.
 
 `flatFieldProfile`, after the four growth-rate columns, names the illumination profile
 `signalMinusBackground` was divided by when the video was uploaded with a
@@ -501,8 +501,14 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   interval there. One video is never on both clocks.
 - **Scale.** Each video is converted with its own pixel size from its file; the
   export dialog's prefilled value (or the project's) fills in for a video
-  without one. A value you type in the dialog, or send with an API export,
-  replaces every video's. `lengthUm` follows the same rule.
+  without one. A value above 10 µm/px in the file is a print resolution (a TIFF
+  saved at 72 dpi reads as 352.78 µm/px), not a microscope's, and counts as
+  none. A value you type in the dialog, or send with an API export, replaces
+  every video's in the metrics sheets, but not in the kymograph sheets, which
+  always use the video's own (their `pixel_size_um` column). `lengthUm` and
+  `areaUm2` follow the same rule, and the last column, `pixelSizeUm`, is the
+  scale each row was converted with (blank when there was none). It is also the
+  last column of the wide sheet.
 
 Per-frame values are noisy because the detector re-traces the filament every
 frame; average over several frames. Full definitions are in the archive's

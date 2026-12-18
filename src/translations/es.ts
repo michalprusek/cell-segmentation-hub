@@ -1720,7 +1720,7 @@ export default {
     scaleDescription:
       'Especifique cuántos micrómetros representa un píxel para convertir mediciones',
     scaleMicrotubuleHint:
-      'En los vídeos de microtúbulos, cada vídeo usa el tamaño de píxel guardado en su propio archivo y este valor solo se aplica a los vídeos que no lo tienen. Un valor que escriba aquí lo sustituye en todos los vídeos.',
+      'En los vídeos de microtúbulos, cada vídeo usa el tamaño de píxel guardado en su propio archivo y este valor solo se aplica a los vídeos que no lo tienen. Un valor que escriba aquí lo sustituye en todos los vídeos en las hojas de métricas; los kimógrafos conservan el tamaño propio de cada vídeo.',
     scalePlaceholder: 'ej. 0,5 (1 píxel = 0,5 µm)',
     scaleUnit: 'µm/píxel',
     scaleWarning:

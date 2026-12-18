@@ -765,6 +765,8 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
     expect(r.lengthUm).toBeCloseTo(28.28 * scale, 6);
     expect(r.areaPx).toBeCloseTo(56.56, 3);
     expect(r.areaUm2).toBeCloseTo(56.56 * scale * scale, 6);
+    // The scale those two used, on the row itself.
+    expect(r.pixelSizeUm).toBe(scale);
     expect(r.pixelCount).toBe(100);
     expect(r.sumIntensity).toBe(5000);
     expect(r.meanIntensity).toBe(50);
@@ -913,6 +915,7 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
 
     expect(rows[0].lengthUm).toBeNull();
     expect(rows[0].areaUm2).toBeNull();
+    expect(rows[0].pixelSizeUm).toBeNull();
   });
 
   it('re-throws when ML request fails', async () => {
@@ -1776,6 +1779,8 @@ describe('growth columns', () => {
     ]);
     const own = computeMTGeometry(frames, 0.1, new Map(), videos);
     expect(own[0].lengthUm).toBeCloseTo(own[0].lengthPx * 0.0722, 9);
+    // Each row says which scale it used: the video's own, here.
+    expect(own.map(r => r.pixelSizeUm)).toEqual([0.0722, 0.0722]);
     expect(own[1].growthRateUmPerMin).toBeCloseTo(
       ((own[1].lengthPx - own[0].lengthPx) * 0.0722) / (1 / 60),
       9
@@ -1783,11 +1788,13 @@ describe('growth columns', () => {
     // Typed in the export dialog: replaces the file's.
     const typed = computeMTGeometry(frames, 0.1, new Map(), videos, true);
     expect(typed[0].lengthUm).toBeCloseTo(typed[0].lengthPx * 0.1, 9);
+    expect(typed[0].pixelSizeUm).toBe(0.1);
     // A video without one falls back to the export's scale.
     const none = computeMTGeometry(frames, 0.1, new Map(), new Map([
       ['video-1', { frameIntervalMs: 1000, pixelSizeUm: null, channels: [] }],
     ]));
     expect(none[0].lengthUm).toBeCloseTo(none[0].lengthPx * 0.1, 9);
+    expect(none[0].pixelSizeUm).toBe(0.1);
   });
 
   it('computeMTGeometry without the container still gives px/frame, not µm/min', () => {

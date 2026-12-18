@@ -1706,7 +1706,7 @@ export default {
     scaleDescription:
       'Určete, kolik mikrometrů představuje jeden pixel pro převod měření',
     scaleMicrotubuleHint:
-      'U videí mikrotubulů se pro každé video použije velikost pixelu uložená v jeho souboru a tato hodnota jen doplní videa, která ji nemají. Hodnota, kterou sem zadáte ručně, ji nahradí u všech videí.',
+      'U videí mikrotubulů se pro každé video použije velikost pixelu uložená v jeho souboru a tato hodnota jen doplní videa, která ji nemají. Hodnota, kterou sem zadáte ručně, ji v tabulkách metrik nahradí u všech videí; kymografy si ponechají vlastní velikost pixelu každého videa.',
     scalePlaceholder: 'např. 0,5 (1 pixel = 0,5 µm)',
     scaleUnit: 'µm/pixel',
     scaleWarning:

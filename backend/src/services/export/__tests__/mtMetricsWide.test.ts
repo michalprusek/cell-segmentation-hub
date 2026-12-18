@@ -73,7 +73,12 @@ const REAL_ROWS: MTMetricsRow[] = (
       'utf8'
     )
   ) as MTMetricsRow[]
-).map(r => ({ ...r, ...blankGrowth(), flatFieldProfile: null }));
+).map(r => ({
+  ...r,
+  ...blankGrowth(),
+  flatFieldProfile: null,
+  pixelSizeUm: null,
+}));
 
 /** Fresh deep copy per test — the pivot must never mutate its input. */
 const rows = (): MTMetricsRow[] =>
@@ -116,6 +121,7 @@ function unpivot(wide: ReturnType<typeof pivotMTMetricsWide>): MTMetricsRow[] {
         secondsSincePrevious: w.secondsSincePrevious,
         frameTimeS: w.frameTimeS,
         timeBasis: w.timeBasis,
+        pixelSizeUm: w.pixelSizeUm,
         ...m,
       });
     }
@@ -342,6 +348,7 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
       WIDE_CHANNEL_MEASURES.map(m => `${c}_${m}`)
     ),
     ...MT_GROWTH_COLUMNS,
+    'pixelSizeUm',
   ];
 
   it('writes metrics_wide.csv with one row per (frame, MT)', async () => {
@@ -375,7 +382,8 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
         'medianIntensity,stdIntensity,medianBackground,meanBackground,' +
         'signalMinusBackground,channelFrameSource,lengthChangePx,' +
         'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin,' +
-        'flatFieldProfile,secondsSincePrevious,frameTimeS,timeBasis'
+        'flatFieldProfile,secondsSincePrevious,frameTimeS,timeBasis,' +
+        'pixelSizeUm'
     );
     expect(lines).toHaveLength(93); // header + all 92 long rows
   });
@@ -510,9 +518,9 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 36 columns
-      // (11 shared + 9 measures x 2 channels + 7 growth and time).
-      expect.objectContaining({ cells: 1692, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 37 columns
+      // (11 shared + 9 measures x 2 channels + 7 growth and time + scale).
+      expect.objectContaining({ cells: 1739, budget: 100 })
     );
   });
 

@@ -1590,7 +1590,7 @@ export default {
     pixelToMicrometerScale: '像素大小',
     scaleDescription: '指定一个像素代表多少微米来转换测量值',
     scaleMicrotubuleHint:
-      '对于微管视频，每个视频使用其自身文件中记录的像素大小，此处的值仅用于没有该信息的视频。在此手动输入的值将替换所有视频的像素大小。',
+      '对于微管视频，每个视频使用其自身文件中记录的像素大小，此处的值仅用于没有该信息的视频。在此手动输入的值将在指标表中替换所有视频的像素大小；kymograph 仍使用各视频自身的像素大小。',
     scalePlaceholder: '例如 0.5 (1像素 = 0.5µm)',
     scaleUnit: 'µm/像素',
     scaleWarning: '注意：比例值高于1 µm/像素表示非常低的放大倍率。请验证。',

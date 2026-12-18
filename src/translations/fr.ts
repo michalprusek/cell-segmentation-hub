@@ -1727,7 +1727,7 @@ export default {
     scaleDescription:
       'Spécifiez combien de micromètres un pixel représente pour convertir les mesures',
     scaleMicrotubuleHint:
-      'Pour les vidéos de microtubules, chaque vidéo utilise la taille de pixel enregistrée dans son propre fichier, et cette valeur ne sert qu’aux vidéos qui n’en ont pas. Une valeur saisie ici la remplace pour toutes les vidéos.',
+      'Pour les vidéos de microtubules, chaque vidéo utilise la taille de pixel enregistrée dans son propre fichier, et cette valeur ne sert qu’aux vidéos qui n’en ont pas. Une valeur saisie ici la remplace pour toutes les vidéos dans les feuilles de métriques ; les kymographes conservent la taille propre à chaque vidéo.',
     scalePlaceholder: 'ex. 0,5 (1 pixel = 0,5 µm)',
     scaleUnit: 'µm/pixel',
     scaleWarning:
