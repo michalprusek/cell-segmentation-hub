@@ -178,6 +178,11 @@ def test_a_tirf_like_weak_reference_is_refused():
         ff.build_profile(solution_fields(F, level=5.0, noise=1.5), offset=OFFSET,
                          frame_shape=(H, W))
     assert e.value.reason == "weak_reference"
+    # A real solution too dim for a noisy movie's offset meets this gate as
+    # well (review of #717, round 5: an Assays well's 488 InSol, 229 counts
+    # against 318 needed), so the advice must not call it a sample.
+    assert "brighter image of a fluorescent solution" in str(e.value)
+    assert "not of the sample" not in str(e.value)
 
 
 def _fields_at(F, levels, noise=4.0):

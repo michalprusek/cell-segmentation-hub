@@ -186,6 +186,27 @@ def test_a_reader_that_cannot_read_records_nothing():
     assert bff.nd2_channel_paths(Broken(), 2) == [(None, ""), (None, "")]
 
 
+@pytest.mark.parametrize("text,planes", [
+    (["not", "text"], {"SampleSetting": {"0": {"CameraSetting": {"LightPathName": {"a": 1}}}},
+                       "PlaneNew": {"0": {"SampleIndex": 0}}}),
+    (None, {"SampleSetting": ["not", "a", "dict"], "PlaneNew": {"0": "not a dict"}}),
+    ("", {"SampleSetting": {"0": {"OpticalConfigs": {"0": "x", "1": {"OpticalConfigName": 7}},
+                                  "CameraSetting": "not a dict"}},
+          "PlaneNew": {"0": {"SampleIndex": 5}}}),
+    ("", "not a dict"),
+])
+def test_metadata_of_odd_types_reads_as_not_recorded(text, planes):
+    """Round 5: with the guard around the light-path read only, nothing a
+    header holds may escape the reader; what it cannot read is unknown."""
+    class Odd:
+        text_info = {"description": text}
+
+        def unstructured_metadata(self):
+            return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": planes}}}
+
+    assert bff.nd2_channel_paths(Odd(), 2) == [(None, ""), (None, "")]
+
+
 # --- the 73 real headers ------------------------------------------------------
 
 def _files() -> list[dict]:

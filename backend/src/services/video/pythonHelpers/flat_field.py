@@ -942,8 +942,9 @@ class ReferenceStack:
                 "weak_reference",
                 f"the reference has at most {top:.1f} counts above the camera offset "
                 f"({offset:.1f}); at least {MIN_SIGNAL_RATIO * delta:.0f} are needed for a "
-                f"{delta:g}-count error in the offset not to distort the profile. Use an "
-                "image of a fluorescent solution, not of the sample")
+                f"{delta:g}-count error in the offset not to distort the profile. Use a "
+                "brighter image of a fluorescent solution (an image of the sample is too "
+                "dim)")
 
         # 1. A first fit to the bright fields says how dim the field gets.
         #    At least FIRST_PASS_MIN_FIELDS of them, from fields clearing the
