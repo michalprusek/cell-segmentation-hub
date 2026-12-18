@@ -1122,7 +1122,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     elif offered:
         main = offered[0]
         if a is not None and len(measure) >= 2:
-            # Only a name flag answers a Q2 nobody asked (unasked_answers refuses any
+            # Only a name flag answers a Q2 nobody asked (answers_problem refuses any
             # other): naming a channel no measured well has stops the run, as it does
             # beside two channels on offer, rather than being overruled in silence.
             if a.value != main:
@@ -1462,17 +1462,6 @@ def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]
         taken += now
         pending = later
     return questions, taken, pending, None
-
-
-def unasked_answers(layout: Layout, answers: "Sequence[Answer]",
-                    base: "Sequence[Answer]" = ()) -> "list[Answer]":
-    """The answers among ``answers`` that no round of this folder asks (``_replay``).
-
-    None when the planner itself refuses the answers or the folder: the plan
-    built from them raises that error, which says more.
-    """
-    _questions, _taken, pending, error = _replay(layout, answers, base)
-    return [] if error else pending
 
 
 def answers_problem(layout: Layout, answers: "Sequence[Answer]",

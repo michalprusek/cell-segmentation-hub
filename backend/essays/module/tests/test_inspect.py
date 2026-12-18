@@ -744,14 +744,15 @@ def test_a_folder_of_unreadable_files_is_an_error():
     assert "no file could be read" in r["error"] and (r["files"], r["unreadable"]) == (1, 1)
 
 
-def test_unasked_answers_names_only_answers_no_round_asks():
+def test_answers_problem_names_only_answers_no_round_asks():
     lay = layout.resolve(TWO_TIRF)
-    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640")]) == []
-    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640"), _user("Q3", "TIRF_488", "none")]) == [
-        _user("Q3", "TIRF_488", "none")]
+    assert layout.answers_problem(lay, [_user("Q2", None, "TIRF_640")]) is None
+    problem = layout.answers_problem(lay, [_user("Q2", None, "TIRF_640"), _user("Q3", "TIRF_488", "none")])
+    assert problem.startswith("answers to questions this folder does not ask: ") and "Q3" in problem
+    assert "Q2" not in problem
     # The flags count as given, asked or not.
     flags = [_user("Q1", "TIRF_640", "measure")]
-    assert layout.unasked_answers(lay, [_user("Q2", None, "TIRF_640")], flags) == []
+    assert layout.answers_problem(lay, [_user("Q2", None, "TIRF_640")], flags) is None
 
 
 # --------------------------------------------------------------------------

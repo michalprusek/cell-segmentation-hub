@@ -413,7 +413,7 @@ def _json_answers(text: str | None) -> list:
     A list of ``{"q", "target", "value"}`` objects (mt_pipeline/answers.py);
     anything else is a _FlagError, so a malformed list stops the run instead of
     measuring with defaults. Whether each answers a question the folder asks is
-    checked against the layout (``unasked_answers``), not here.
+    checked against the layout (``layout.answers_problem``), not here.
     """
     from mt_pipeline.layout import Answer
 
