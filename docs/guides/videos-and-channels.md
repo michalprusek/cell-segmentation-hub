@@ -319,24 +319,31 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 Each fluorescent channel of the movie is matched to **one** reference channel,
 in this order:
 
-1. the laser line in the names: `TIRF_488` takes the reference channel whose
-   name has `488` as its own token (`Cy5_500ms` is not a laser line). A file
-   with a single channel that names no line takes the line from the file name
-   (`InSol 488.tif`);
-2. the emission wavelength in the files' metadata, within 5 nm, among the
-   references whose name does not carry another laser line (a file can record
-   one emission for several lines, through a multi-band filter);
+1. the laser line: `TIRF_488` takes the reference channel whose line is 488.
+   A channel's line is the one its name carries as its own token
+   (`Cy5_500ms` is not a laser line); a reference file with a single channel
+   that names no line takes it from the file name (`InSol 488.tif`); without
+   either, the excitation an `.nd2` file stores for the channel is the line,
+   for the movie's channels and the references' alike. Of several reference
+   channels of one line, the one whose name gives it is taken when only one
+   does (a reference file can also hold an IRM channel that stores the same
+   excitation);
+2. the emission wavelength in the files' metadata, within 5 nm, **only when
+   neither side knows its laser line** (a file can record one emission for
+   several lines, through a multi-band filter);
 3. one reference channel in total and one channel to correct, **only when
-   neither of them names a laser line or a wavelength**.
+   neither of them knows a laser line or a wavelength**.
 
 Two candidates at the rule that decides leave the channel uncorrected
 (`ambiguous`). A reference of another laser line or wavelength is never used,
 however few files there are (`otherLine`): a 561 solution does not describe
-the 488 illumination. When only one side names its line (the movie says 488,
-the reference file says nothing), the two cannot be checked against each other
-and the channel stays uncorrected; renaming the reference after its line fixes
-it. **IRM is never corrected**, and neither are channels added after upload or
-still images.
+the 488 illumination. When only one side knows its line (the movie says 488,
+the reference file says nothing, in its names or its metadata), the two cannot
+be checked against each other and the channel stays uncorrected, even when
+their emissions agree; renaming the reference after its line fixes it. **IRM
+is never corrected**, and neither are channels added after upload or still
+images. Only a movie uploaded as `.nd2` or `.tif` can be corrected: the frames
+of an `.mp4` or `.avi` are encoded, not the camera's counts.
 
 ### What happens at upload
 
