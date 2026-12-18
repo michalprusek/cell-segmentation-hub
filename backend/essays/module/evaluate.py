@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import os
 import sys
@@ -273,9 +274,9 @@ def build_args() -> argparse.Namespace:
                          "as one [inspect] JSON line. Nothing is measured or written and the "
                          "model is never loaded.")
     ap.add_argument("--headers-cache", type=Path, default=None,
-                    help="With --inspect: a JSON file of the headers already read, reused while "
-                         "the folder's files are unchanged, so the next round of questions "
-                         "opens no file.")
+                    help="With --inspect: a JSON file of the headers already read, each reused "
+                         "while its file is unchanged, so the next round of questions opens only "
+                         "the files that are new, changed or could not be read.")
     # Output toggles / subsetting.
     ap.add_argument("--no-overlays", action="store_true", help="Skip overlay PNGs.")
     ap.add_argument("--no-json", action="store_true", help="Skip annotation JSON.")
@@ -431,45 +432,82 @@ def _json_answers(text: str | None) -> list:
     return out
 
 
-#: The version of the --headers-cache file.
-_HEADERS_CACHE_VERSION = 1
+#: The version of the --headers-cache file. 2: each readable file's header under
+#: its path with its size and mtime, for one version of the reading code (1 kept
+#: the whole folder's headers, an unreadable file's error included).
+_HEADERS_CACHE_VERSION = 2
 
 
-def _files_key(nd2_files, root: Path) -> list:
-    """What the cached headers were read from: every file's path, size and mtime."""
-    out = []
-    for p in nd2_files:
-        st = Path(p).stat()
-        out.append([_layout_path(p, root), st.st_size, st.st_mtime_ns])
-    return out
+def _module_fingerprint() -> str:
+    """The code that reads a header and writes its JSON form: every mt_pipeline source.
+
+    A deploy that changes how a header is read must not be answered from headers
+    the previous code read. The whole package counts, not only layout.py, since
+    what read_header calls may move between its modules.
+    """
+    import mt_pipeline
+
+    digest = hashlib.sha256()
+    for src in sorted(Path(mt_pipeline.__file__).parent.glob("*.py")):
+        digest.update(src.name.encode("utf-8") + b"\0" + src.read_bytes())
+    return digest.hexdigest()
 
 
 def _cached_headers(nd2_files, root: Path, cache: Path | None) -> list:
-    """Every header, from ``cache`` when it was written for exactly these files.
+    """Every header, each from ``cache`` while its file is unchanged, else read now.
 
     The questions come in rounds and each round inspects the folder again; a
-    folder of a thousand files is read once, not once per round. A cache that is
-    missing, unreadable, of another version or of other files is read afresh and
-    rewritten; one that cannot be written only costs the next round its time.
+    folder of a thousand files is read once, not once per round, and a file
+    added since is read alone. A header is kept under the file's path, size and
+    mtime, and only for the code that read it (_module_fingerprint). A file that
+    could not be read is never kept: its error may be a moment's (a stalled
+    volume), and a kept one would stand for the file in every later round, so
+    the run would find a channel the questions never saw. It is read again each
+    round instead. A cache that is missing, unreadable, of another version or of
+    other code counts as empty; one that cannot be written only costs the next
+    round its time.
     """
     from mt_pipeline import read_headers
-    from mt_pipeline.layout import FileHeader
+    from mt_pipeline.layout import FileHeader, read_header
 
-    key = _files_key(nd2_files, root) if cache is not None else None
-    if cache is not None:
+    if cache is None:
+        return read_headers(nd2_files, root)
+    module = _module_fingerprint()
+    kept: dict = {}
+    try:
+        d = json.loads(cache.read_text(encoding="utf-8"))
+        if (isinstance(d, dict) and d.get("version") == _HEADERS_CACHE_VERSION
+                and d.get("module") == module and isinstance(d.get("files"), dict)):
+            kept = d["files"]
+    except (OSError, ValueError):
+        pass  # read afresh below
+    headers, entries, fresh = [], {}, 0
+    for p in nd2_files:
+        rel = _layout_path(p, root)
         try:
-            d = json.loads(cache.read_text(encoding="utf-8"))
-            if d.get("version") == _HEADERS_CACHE_VERSION and d.get("files") == key:
-                return [FileHeader.from_json(h) for h in d["headers"]]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass  # read afresh below
-    headers = read_headers(nd2_files, root)
-    if cache is not None:
+            st = Path(p).stat()
+            stamp = {"size": st.st_size, "mtimeNs": st.st_mtime_ns}
+        except OSError:
+            stamp = None  # read_header names what is wrong with it
+        entry = kept.get(rel)
+        header = None
+        if stamp is not None and isinstance(entry, dict) and all(entry.get(k) == v for k, v in stamp.items()):
+            try:
+                header = FileHeader.from_json(entry["header"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                header = None
+        if header is None or header.error is not None:
+            header = read_header(p, root)
+            fresh += 1
+        headers.append(header)
+        if stamp is not None and header.error is None:
+            entries[rel] = {**stamp, "header": header.to_json()}
+    if fresh or entries.keys() != kept.keys():
         # A temp name of this process's own: two inspections of one folder may overlap.
         tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
         try:
-            tmp.write_text(json.dumps({"version": _HEADERS_CACHE_VERSION, "files": key,
-                                       "headers": [h.to_json() for h in headers]}), encoding="utf-8")
+            tmp.write_text(json.dumps({"version": _HEADERS_CACHE_VERSION, "module": module,
+                                       "files": entries}), encoding="utf-8")
             os.replace(tmp, cache)
         except OSError as exc:
             print(f"[warn] cannot write the headers cache {cache}: {exc}", file=sys.stderr)

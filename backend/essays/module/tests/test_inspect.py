@@ -328,7 +328,7 @@ def test_the_headers_cache_spares_the_next_round_every_file(tmp_path, monkeypatc
     cache = tmp_path / "layout_headers.json"
     assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
     first = _inspected(capsys.readouterr().out)
-    assert len(folder.opened) == 2 and json.loads(cache.read_text())["version"] == 1
+    assert len(folder.opened) == 2 and json.loads(cache.read_text())["version"] == 2
 
     folder.opened.clear()
     assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache),
@@ -336,7 +336,73 @@ def test_the_headers_cache_spares_the_next_round_every_file(tmp_path, monkeypatc
     assert folder.opened == [] and _inspected(capsys.readouterr().out)["ready"] is True
     assert _asked(first) == [("Q2", None)]
 
-    # Another file in the folder: the cache is not the folder's any more and is read afresh.
+    # Another file in the folder: it alone is read, the others come from the cache.
     folder.add("WellE05_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000))
     assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
-    assert len(folder.opened) == 3
+    assert folder.opened == ["WellE05_ChannelIRM_Seq0000.nd2"]
+
+
+def _flaky_folder(tmp_path, monkeypatch, fails: dict):
+    """D04 as two files, the TIRF one asking which channel is the main one (Q2).
+
+    An open of a file named in ``fails`` raises OSError that many times first: the
+    file is still there with the same size and mtime, only one read went wrong.
+    """
+    folder = fakes.install_folder(monkeypatch, root=tmp_path / "data")
+    folder.add("WellD04_ChannelIRM_Seq0000.nd2", FakeND2(["IRM"], base=1000))
+    folder.add("WellD04_ChannelTIRF_Seq0001.nd2", FakeND2(["TIRF 488", "TIRF 640"], base=2000))
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda data: sorted(folder.root / n for n in folder.files))
+    real_open = layout.nd2.ND2File
+
+    def _open(path):
+        name = Path(path).name
+        if fails.get(name, 0) > 0:
+            fails[name] -= 1
+            folder.opened.append(name)
+            raise OSError("Stale file handle")
+        return real_open(path)
+
+    monkeypatch.setattr(layout.nd2, "ND2File", _open)
+    return folder
+
+
+def test_a_file_that_could_not_be_read_is_read_again_next_round(tmp_path, monkeypatch, capsys):
+    # Review of PR #715: the cache kept the error, so every later round saw a
+    # folder without the TIRF file's channels, asked nothing, and the run (which
+    # reads the files itself) stopped for the questions the page never showed.
+    folder = _flaky_folder(tmp_path, monkeypatch, {"WellD04_ChannelTIRF_Seq0001.nd2": 1})
+    cache = tmp_path / "layout_headers.json"
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    first = _inspected(capsys.readouterr().out)
+    assert first["unreadable"] == 1 and ("Q2", None) not in _asked(first)
+    assert list(json.loads(cache.read_text())["files"]) == ["WellD04_ChannelIRM_Seq0000.nd2"]
+
+    folder.opened.clear()
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    second = _inspected(capsys.readouterr().out)
+    assert second["unreadable"] == 0 and _asked(second) == [("Q2", None)]
+    # Only the file that failed is opened again; the readable one comes from the cache.
+    assert folder.opened == ["WellD04_ChannelTIRF_Seq0001.nd2"]
+
+
+def test_headers_read_by_other_code_are_read_again(tmp_path, monkeypatch, capsys):
+    import evaluate
+
+    folder = _flaky_folder(tmp_path, monkeypatch, {})
+    cache = tmp_path / "layout_headers.json"
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    capsys.readouterr()
+    folder.opened.clear()
+    # A deploy that changed how a header is read: nothing the old code read is reused.
+    monkeypatch.setattr(evaluate, "_module_fingerprint", lambda: "another version of mt_pipeline")
+    assert _run_main(tmp_path, monkeypatch, "--inspect", "--headers-cache", str(cache)) == 0
+    assert _asked(_inspected(capsys.readouterr().out)) == [("Q2", None)]
+    assert sorted(folder.opened) == ["WellD04_ChannelIRM_Seq0000.nd2", "WellD04_ChannelTIRF_Seq0001.nd2"]
+    assert json.loads(cache.read_text())["module"] == "another version of mt_pipeline"
+
+
+def test_the_module_fingerprint_follows_the_package_sources():
+    import evaluate
+
+    assert evaluate._module_fingerprint() == evaluate._module_fingerprint()
+    assert len(evaluate._module_fingerprint()) == 64
