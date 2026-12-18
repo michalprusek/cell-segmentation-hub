@@ -27,6 +27,25 @@ export type FrameShift = [number, number];
 const FRAME_KEY_RE = /^(.*)\/frames\/(\d+)\/([^/]+?)\.[A-Za-z0-9]+$/;
 
 /**
+ * `dir` resolved, when it lies strictly below UPLOAD_DIR; null otherwise. The
+ * container part of a storage key comes from a database row, and a `..`, an
+ * absolute path or a NUL in it must not make the sidecar readers open a file
+ * outside the uploads volume (the `resolveInsideUploads` rule of
+ * accountFiles.ts).
+ */
+function containerDirInsideUploads(dir: string): string | null {
+  if (dir.length === 0 || dir.includes('\0')) {
+    return null;
+  }
+  const root = path.resolve(config.UPLOAD_DIR);
+  const resolved = path.resolve(root, dir);
+  if (!resolved.startsWith(root + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+/**
  * `drift.json`'s `applied` map, `frameIndex -> [dy, dx]`, as validated
  * integers. Undefined without the sidecar (no drift correction ran). An
  * unreadable sidecar is logged: the frames are then sent as unshifted and
@@ -104,12 +123,13 @@ export async function channelFrameShifts(
     ? (containerChannels as Array<{ name?: unknown; pngBacked?: unknown }>)
     : [];
   const cIndex = channels.findIndex(c => c?.name === channelName);
-  if (cIndex < 0 || channels[cIndex]?.pngBacked === true) {
+  const dir = containerDirInsideUploads(containerDir);
+  if (!dir || cIndex < 0 || channels[cIndex]?.pngBacked === true) {
     return (): null => null;
   }
   const [offsets, drift] = await Promise.all([
-    readRegistrationOffsetsIn(containerDir),
-    readDriftAppliedIn(containerDir),
+    readRegistrationOffsetsIn(dir),
+    readDriftAppliedIn(dir),
   ]);
   if (!offsets && !drift) {
     return (): null => null;
@@ -144,7 +164,15 @@ export async function frameShiftsFor(
   if (cIndex >= 0 && channels[cIndex]?.pngBacked === true) {
     return null;
   }
-  const dir = path.join(config.UPLOAD_DIR, containerKey);
+  const dir = containerDirInsideUploads(containerKey);
+  if (!dir) {
+    logger.warn(
+      'Frame key resolves outside the upload directory; its frame_shifts are not read',
+      'FrameShifts',
+      { storageKey }
+    );
+    return null;
+  }
   const frame = String(Number(frameDir));
   const [offsets, drift] = await Promise.all([
     readRegistrationOffsetsIn(dir),

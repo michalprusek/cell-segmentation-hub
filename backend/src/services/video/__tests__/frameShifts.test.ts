@@ -123,6 +123,32 @@ describe('frameShiftsFor', () => {
     );
   });
 
+  it('a key or directory that leaves the uploads volume reads no file', async () => {
+    // The same sidecars one level above UPLOAD_DIR: a traversal that reached
+    // them would answer [[-6, -5]].
+    files.set('/drift.json', JSON.stringify({ applied: { '80': [-6, -5] } }));
+    files.set(
+      '/registration.json',
+      JSON.stringify({ frames: { '80': [[-6, -5]] } })
+    );
+    const before = vi.mocked(fsp.readFile).mock.calls.length;
+    for (const escaping of [
+      '../frames/0080/IRM.png',
+      'projects/../../frames/0080/IRM.png',
+      '/frames/0080/IRM.png',
+    ]) {
+      expect(await frameShiftsFor(escaping, channels)).toBeNull();
+    }
+    expect((await channelFrameShifts('/uploads/..', channels, 'IRM'))(80)).toBeNull();
+    expect((await channelFrameShifts('/uploads', channels, 'IRM'))(80)).toBeNull();
+    expect(vi.mocked(fsp.readFile).mock.calls.length).toBe(before);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('outside the upload directory'),
+      'FrameShifts',
+      expect.any(Object)
+    );
+  });
+
   it('channelFrameShifts answers every frame of a channel from one read', async () => {
     const shiftsOf = await channelFrameShifts(dir, channels, 'IRM');
     const reads = vi.mocked(fsp.readFile).mock.calls.length;
