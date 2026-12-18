@@ -311,10 +311,12 @@ def test_two_references_for_one_line_are_ambiguous_not_guessed():
 def test_two_reference_channels_of_one_line_are_ambiguous_whatever_names_them():
     """Review of #717, round 3: a channel whose name gives the line no longer
     beats one that only stores it. The one that names it can be the IRM
-    channel (file_21 names its IRM channel ``TIRF 488 AD``)."""
-    refs = [_ref("Channel 2", excitation=488.0), _ref("488 InSol", excitation=488.0)]
-    ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
+    channel (file_21 names its IRM channel ``TIRF 488 AD``). The message says
+    what to do."""
+    refs = [_ref("Channel 2", excitation=488.0), _ref("TIRF 488", excitation=488.0)]
+    ref, reason, message = bff.match_reference({"name": "TIRF_488"}, refs, 1)
     assert ref is None and reason == "ambiguous"
+    assert "upload a single solution image" in message and "488 InSol" in message
     refs = [_ref("TIRF 488 AD"), _ref("New", excitation=488.0)]
     ref, reason, _ = bff.match_reference({"name": "New", "excitationNm": 488.0}, refs, 1)
     assert ref is None and reason == "ambiguous"
@@ -355,7 +357,9 @@ def test_a_reference_channel_on_the_irm_light_path_is_no_candidate():
 
 @pytest.mark.parametrize("named,stored,conflict", [
     (488, 488.0, False), (488, 491.0, False), (488, 561.0, True),
-    (488, None, False), (None, 561.0, False)])
+    (488, None, False), (None, 561.0, False),
+    # Assays' 15 nm (round 4, N3): a dye name and its laser are one.
+    (647, 640.0, False), (488, 503.0, False), (488, 504.0, True)])
 def test_a_name_and_a_stored_excitation_that_disagree_are_refused(named, stored, conflict):
     """The stored excitation is the line; a name that says another is a
     contradiction, refused with its own reason, never settled by a rule."""
@@ -367,7 +371,7 @@ def test_a_name_and_a_stored_excitation_that_disagree_are_refused(named, stored,
         _ch(display, stored), [_ref(f"{named or 561} InSol")], 1)
     if conflict:
         assert ref is None and reason == "lineConflict"
-        assert "488" in message and "561" in message
+        assert f"gives {named}" in message and f"{stored:g} nm" in message
     else:
         assert reason == "" and ref is not None
 
@@ -410,13 +414,47 @@ def test_of_several_of_the_line_the_same_channel_in_the_same_configuration_is_ta
     assert ref is None and reason == "ambiguous"
     # ``Channel_1`` is where a channel sits, not what it is: no tie-break.
     placeholders = [_ref("Channel 1", excitation=488.0, config="TIRF 488"),
-                    _ref("InSol", excitation=488.0, config="TIRF 488")]
+                    _ref("TIRF 488", excitation=488.0, config="TIRF 488")]
     ref, reason, _ = bff.match_reference(
         {"name": "Channel_1", "excitationNm": 488.0, "config": "TIRF 488"}, placeholders, 1)
     assert ref is None and reason == "ambiguous"
     ref, reason, _ = bff.match_reference(
-        {"name": "InSol", "excitationNm": 488.0, "config": "TIRF 488"}, placeholders, 1)
-    assert reason == "" and ref is not None and ref.label == "InSol"
+        {"name": "TIRF_488", "excitationNm": 488.0, "config": "TIRF 488"}, placeholders, 1)
+    assert reason == "" and ref is not None and ref.label == "TIRF 488"
+
+
+def test_a_solution_beats_a_sample_channel_of_the_same_name_and_configuration():
+    """Review of #717, round 4, N1: an Assays well (one real run)
+    holds IRM, ``488 InSol`` and ``TIRF 488``, the last named and configured
+    like the movie's channel. The solution is taken, never the sample; two
+    solutions of the line stay ambiguous; a solution of another line is no
+    candidate at all."""
+    well = [_ref("IRM", light="irm", config="IRM"),
+            _ref("488 InSol", excitation=488.0, light="laser", config="488 InSol"),
+            _ref("TIRF 488", excitation=488.0, light="laser", config="TIRF 488")]
+    channel = _ch("TIRF 488", 488.0, "laser", "TIRF 488")
+    ref, reason, _ = bff.match_reference(channel, well, 1)
+    assert reason == "" and ref is not None and ref.label == "488 InSol"
+    # Also by its file's name: a one-channel file named for the solution.
+    by_file = _ref("C1", file="InSol 488.tif")
+    by_file.file_line, by_file.file_solution = 488, True
+    ref, reason, _ = bff.match_reference(channel, [well[2], by_file], 1)
+    assert reason == "" and ref is by_file
+    two = well + [_ref("Solution 488", excitation=488.0, file="b.nd2")]
+    ref, reason, message = bff.match_reference(channel, two, 1)
+    assert ref is None and reason == "ambiguous"
+    assert "488 InSol" in message and "Solution 488" in message and "TIRF 488" not in message
+    other = [well[2], _ref("561 InSol", excitation=561.0)]
+    ref, reason, _ = bff.match_reference(channel, other, 1)
+    assert reason == "" and ref is not None and ref.label == "TIRF 488"
+
+
+@pytest.mark.parametrize("name,solution", [
+    ("488 InSol", True), ("InSol", True), ("in_sol 561", True), ("In-Sol", True),
+    ("Solution A", True), ("TIRF 488", False), ("Insulin 488", False), ("Resolution", False),
+    ("New", False)])
+def test_what_a_solution_name_is(name, solution):
+    assert _ref(name).is_solution is solution
 
 
 def _job_nd2(names, configs, paths, excitation, f=None, seed=11, positions=3):
@@ -498,6 +536,157 @@ def test_one_job_s_movie_and_reference_pair_each_channel_with_itself(tmp_path, f
             for o in report["channels"]} == {
         "TIRF_488": (True, "TIRF 488"), "New": (True, "New"),
         "TIRF_640": (True, "TIRF 640")}
+
+
+@pytest.mark.parametrize("ref_name,applied,reason", [
+    ("InSol 647.tif", True, None), ("InSol 640.tif", True, None),
+    ("InSol 561.tif", False, "otherLine")])
+def test_a_channel_named_for_its_dye_takes_a_reference_named_either_way(
+        tmp_path, fake_nd2, ref_name, applied, reason):
+    """Review of #717, round 4, N3: the real channel ``647_OPTO_SR`` stores the
+    640 laser. 647 and 640 are within Assays' 15 nm, so no conflict; the
+    channel is of the 640 line and of the 647 its name gives, so a reference
+    named either way serves it, and one named 561 does not."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"647_OPTO_SR": f})
+    video = tmp_path / "original.nd2"
+    video.write_bytes(b"ND2")
+    fake_nd2[str(video)] = _job_nd2(["647_OPTO_SR"], ["647_OPTO_SR"], [LASER_PATH],
+                                    [640.0], positions=1)
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = build([c], [{"name": "647_OPTO_SR", "displayName": "647_OPTO_SR"}],
+                  [{"path": str(ref), "name": ref_name}], video=video)["channels"]
+    assert (out["applied"], out.get("reason")) == (applied, reason)
+
+
+def test_two_stored_lasers_decide_whatever_the_names_say():
+    """Both files store an excitation: 640 and 647 are two lasers, even when a
+    name says 647 on both sides."""
+    movie = _ch("647_OPTO_SR", 640.0)
+    ref, reason, _ = bff.match_reference(movie, [_ref("647 InSol", excitation=647.0)], 1)
+    assert ref is None and reason == "otherLine"
+    ref, reason, _ = bff.match_reference(movie, [_ref("647 InSol", excitation=640.0)], 1)
+    assert reason == "" and ref is not None
+
+
+@pytest.mark.parametrize("file_name,file_line", [
+    ("20260619_InSol.nd2", None),        # a date
+    ("InSol pll338 500x.nd2", None),     # a plasmid and a dilution
+    ("InSol pll445.nd2", None),          # a sample code that is a laser line
+    ("InSol_001.nd2", None),
+    ("InSol 488 day1.nd2", 488), ("20260619_InSol_488.nd2", 488), ("488nm InSol.nd2", 488),
+    ("InSol 488 561.nd2", None),         # two lines name none
+])
+def test_only_a_laser_line_standing_alone_in_a_file_name_is_one(
+        tmp_path, fake_nd2, file_name, file_line):
+    """Review of #717, round 4, N2, through the real reader: a one-channel ND2
+    ``InSol`` storing 488. A number in its file name that is no laser line
+    standing on its own gives none, so the stored 488 decides and the
+    reference is used; a 488 in the name agrees with it."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = tmp_path / "ref.bin"
+    ref.write_bytes(b"ND2")
+    fake_nd2[str(ref)] = _job_nd2(["InSol"], None, None, [488.0])
+    [chan] = bff.read_reference(ref, file_name)
+    assert chan.file_line == file_line and chan.line == 488.0
+    [out] = build([c], [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": file_name}])["channels"]
+    assert out["applied"] is True, out
+
+
+def test_a_date_in_a_reference_file_name_does_not_sink_a_good_reference(tmp_path, fake_nd2):
+    """N2, round 4: ``20260619_InSol.nd2`` read 619 from its date and its
+    conflict refused the channel beside a good ``InSol 488.tif``. Now both
+    are solutions of 488: ambiguous, with what to do, never a conflict."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = tmp_path / "ref.bin"
+    ref.write_bytes(b"ND2")
+    fake_nd2[str(ref)] = _job_nd2(["InSol"], None, None, [488.0])
+    tif = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = build([c], [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": "20260619_InSol.nd2"},
+                   {"path": str(tif), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is False and out["reason"] == "ambiguous"
+    # Both already say they are solutions: only uploading one of them helps.
+    assert out["message"].endswith("; upload only one solution image of this line"), out
+    assert "whose name says" not in out["message"]
+
+
+def test_two_references_of_a_line_that_name_no_solution_are_told_how_to_settle_it():
+    """Of two of the line, none named as a solution: either upload one image
+    of the line, or name one of them as the solution."""
+    movie = {"name": "TIRF_488", "excitationNm": 488.0, "wavelengthNm": 525.0}
+    a = _ref("TIRF 488", 525.0, file="x.nd2", excitation=488.0)
+    b = _ref("Channel 2", 525.0, file="y.nd2", excitation=488.0)
+    ref, reason, msg = bff.match_reference(movie, [a, b], 1)
+    assert ref is None and reason == "ambiguous"
+    assert "or one whose name says it is the solution (e.g. 488 InSol.tif)" in msg
+
+
+def test_a_reference_file_name_that_disagrees_says_it_is_the_file_name(tmp_path, fake_nd2):
+    ref = tmp_path / "ref.bin"
+    ref.write_bytes(b"ND2")
+    fake_nd2[str(ref)] = _job_nd2(["InSol"], None, None, [561.0])
+    [chan] = bff.read_reference(ref, "InSol 488.nd2")
+    assert chan.line_conflict
+    assert "its file name gives 488" in chan.conflict_text()
+
+
+def test_a_well_of_an_assays_run_gives_its_solution_not_its_sample(tmp_path, fake_nd2):
+    """N1, round 4, through both readers: the movie records IRM and TIRF 488,
+    the reference is a well of the run (IRM, 488 InSol, TIRF 488). The
+    reference's TIRF 488 is a sample here (a dim field and a filament, as in
+    the run's WellD04), so taking it is refused by the gates, which is what
+    the review saw 12 of 12 times; its 488 InSol is taken and applied."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    video, ref = tmp_path / "original.nd2", tmp_path / "ref.bin"
+    video.write_bytes(b"ND2")
+    ref.write_bytes(b"ND2")
+    names = ["IRM", "488 InSol", "TIRF 488"]
+    fake_nd2[str(video)] = _job_nd2(["IRM", "TIRF 488"], ["IRM", "TIRF 488"],
+                                    [IRM_PATH, LASER_PATH], [None, 488.0], positions=1)
+    well = _job_nd2(names, names, [IRM_PATH, LASER_PATH, LASER_PATH], [None, 488.0, 488.0])
+    sample = np.rint(D + 15.0 * f)
+    sample[30:33, :] += 400.0  # a filament across the field
+    well._planes = well._planes.copy()
+    well._planes[:, 2] = sample.astype(np.uint16)
+    fake_nd2[str(ref)] = well
+    [out] = build([c], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
+                  [{"path": str(ref), "name": "WellD04.nd2"}], video=video)["channels"]
+    assert out["applied"] is True and out["referenceChannel"] == "488 InSol", out
+    # The sample alone, as the round-4 matcher took it: refused, not applied.
+    fake_nd2[str(ref)] = _job_nd2(["TIRF 488"], ["TIRF 488"], [LASER_PATH], [488.0])
+    fake_nd2[str(ref)]._planes = well._planes[:, 2:3]
+    [taken] = build([c], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
+                    [{"path": str(ref), "name": "WellD04.nd2"}], video=video)["channels"]
+    assert taken["applied"] is False and taken["reason"] in ("weakReference", "notSmooth")
+
+
+def test_an_irm_channel_no_file_marks_is_stopped_by_its_brightness(tmp_path):
+    """N4, round 4: a TIFF movie records no light path, so its IRM channel
+    named ``TIRF 488 AD`` is matched by the line of its name. Its frames are
+    reflection, tens of thousands of counts: the offset estimated from them
+    sits above the solution's own signal, and the profile is refused."""
+    import tifffile
+
+    f = true_f()
+    rng = np.random.default_rng(3)
+    c = tmp_path / "c"
+    for t in range(4):
+        d = c / "frames" / f"{t:04d}"
+        d.mkdir(parents=True)
+        irm = np.clip(np.rint(39000 + 4000 * f + rng.normal(0, 300, f.shape)), 0, 65535)
+        save_frame_png(irm.astype(np.uint16), d / "TIRF_488_AD.png")
+    video = tmp_path / "original.tif"
+    tifffile.imwrite(str(video), np.zeros((1, H, W), np.uint16), photometric="minisblack")
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    [out] = build([c], [{"name": "TIRF_488_AD", "displayName": "TIRF 488 AD"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}], video=video)["channels"]
+    assert out["applied"] is False
+    assert out["reason"] in ("weakReference", "offsetMismatch"), out
 
 
 def test_a_reference_of_one_file_named_for_a_line_meets_another_named_for_it(

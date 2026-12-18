@@ -122,6 +122,58 @@ def test_the_file_21_fake_reads_as_irm_then_laser():
     assert bff.nd2_channel_paths(fake, 2) == [("irm", "IRM"), ("laser", "TIRF 488 AD")]
 
 
+def test_a_light_path_name_that_is_not_text_keeps_the_description():
+    """Where the copy departs from Assays, on purpose (review of #717, round
+    4): a ``LightPathName`` that is not text fails Assays' whole file once a
+    plane's answer needs the path; here it is an unrecorded path, and the
+    plane's description still decides (it used to be lost with the path)."""
+    fake = FakeND2(["IRM", "TIRF 488"], base=1000, positions=2, light_paths=[17, 17],
+                   plane_texts=["Turret: Half Mirror", "Shutter(AOTF): Active"])
+    with pytest.raises(AttributeError):
+        layout._channel_headers(fake, "x.nd2")
+    assert bff.nd2_channel_paths(fake, 2) == [("irm", "IRM"), ("laser", "TIRF 488")]
+
+
+#: Channel names the copies of Assays' name rules are held to: every real name
+#: in the fixture, and the shapes the review of round 4 named.
+NAMES = ["TIRF_488", "TIRF488", "488 nm", "647_OPTO_SR", "Cy5_500ms", "IRM_500ms",
+         "R100 10X BR", "TIRF 488/561", "TIRF 488 561", "GFP 510", "Ex488Em525", "pll445",
+         "20260619", "InSol 488", "488 InSol", "in_sol 561", "In-Sol", "Solution A",
+         "Insulin 488", "Resolution", "Prime BSI - TIRF:488 InSol", "", "New"]
+
+
+def _all_names() -> list[str]:
+    return NAMES + sorted({ch["name"] for f in _files() for ch in f["channels"]}
+                          | {ch["config"] for f in _files() for ch in f["channels"]})
+
+
+def test_the_line_a_name_gives_is_the_one_assays_reads():
+    assert bff.LASER_LINES_NM == layout.LASER_LINES_NM
+    assert bff.EXCITATION_TOLERANCE_NM == layout.EXCITATION_TOLERANCE_NM
+    assert bff._WAVELENGTH.pattern == layout._WAVELENGTH.pattern
+    differ = [n for n in _all_names() if bff._token(n) != layout.wavelength_nm(n)]
+    assert differ == []
+    assert {bff._token(n) for n in _all_names()} >= {None, 488, 561, 640, 647}
+
+
+def test_a_solution_name_is_the_one_assays_reads_as_a_solution():
+    differ = [n for n in _all_names()
+              if bool(bff.SOLUTION_NAME.search(n.lower())) != ("solution" in layout._role_hits(n))]
+    assert differ == []
+
+
+def test_a_file_name_gives_a_line_only_where_a_channel_name_would_and_less():
+    """The file-name rule is the channel-name rule with one more condition (a
+    number glued to a letter in front is a code), never a line Assays would
+    not read."""
+    stems = NAMES + ["20260619_InSol", "InSol pll338 500x", "InSol pll445", "InSol_001",
+                     "InSol 488 day1", "20260619_InSol_488", "488nm InSol"]
+    for stem in stems:
+        line = bff._file_token(stem)
+        assert line is None or line == layout.wavelength_nm(stem), stem
+    assert bff._file_token("InSol pll445") is None and layout.wavelength_nm("InSol pll445") == 445
+
+
 def test_a_reader_that_cannot_read_records_nothing():
     class Broken:
         @property
@@ -196,6 +248,21 @@ def test_every_real_file_pairs_each_channel_with_itself_and_never_with_irm():
     assert seen["irmChannel"] == 2
     assert seen["self"] > 100
     print(seen)
+
+
+def test_an_assays_well_gives_its_measured_channel_the_solution_not_itself():
+    """Review of #717, round 4, N1: the wells of one Assays run hold
+    IRM, ``488 InSol`` and ``TIRF 488``. As its own reference, the well's
+    measured channel takes the solution; the fixture has no such file."""
+    well = [{"index": 0, "name": "IRM", "config": "IRM", "light": "irm", "excitationNm": None},
+            {"index": 1, "name": "488 InSol", "config": "488 InSol", "light": "laser",
+             "excitationNm": 488.0},
+            {"index": 2, "name": "TIRF 488", "config": "TIRF 488", "light": "laser",
+             "excitationNm": 488.0}]
+    refs = [_as_reference(ch, "WellD04.nd2") for ch in well]
+    for ch in well[1:]:
+        ref, reason, _ = bff.match_reference(_as_movie(ch), refs, 2)
+        assert reason == "" and ref is not None and ref.label == "488 InSol", ch["name"]
 
 
 def test_file_21_and_24_movie_channel_new_never_takes_the_irm_named_tirf_488_ad():

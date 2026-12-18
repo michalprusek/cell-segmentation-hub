@@ -490,7 +490,8 @@ export default {
         '{{file}}: {{channel}} will not be corrected for uneven illumination, {{reason}}.',
       reason: {
         noReference: 'no reference file matches it',
-        ambiguous: 'more than one reference file matches it',
+        ambiguous:
+          'more than one reference matches it: upload a single solution image of its laser line',
         unreadable: 'the reference file could not be read',
         sizeMismatch: 'the reference has a different frame size',
         unsupportedData: 'its frames are not raw camera counts',

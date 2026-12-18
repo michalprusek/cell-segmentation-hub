@@ -493,7 +493,8 @@ export default {
         '{{file}}: {{channel}} no se corregirá por la iluminación desigual, {{reason}}.',
       reason: {
         noReference: 'ningún archivo de referencia le corresponde',
-        ambiguous: 'le corresponde más de un archivo de referencia',
+        ambiguous:
+          'le corresponde más de una referencia: suba una sola imagen de solución de su línea láser',
         unreadable: 'no se pudo leer el archivo de referencia',
         sizeMismatch: 'la referencia tiene otro tamaño de fotograma',
         unsupportedData: 'sus fotogramas no son valores brutos de la cámara',

@@ -494,7 +494,8 @@ export default {
         '{{file}} : {{channel}} ne sera pas corrigé de l’éclairage inégal, {{reason}}.',
       reason: {
         noReference: 'aucun fichier de référence ne lui correspond',
-        ambiguous: 'plusieurs fichiers de référence lui correspondent',
+        ambiguous:
+          'plusieurs références lui correspondent : chargez une seule image de solution de sa raie laser',
         unreadable: 'le fichier de référence n’a pas pu être lu',
         sizeMismatch: 'la référence a une autre taille d’image',
         unsupportedData:

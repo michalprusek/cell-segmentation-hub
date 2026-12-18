@@ -499,7 +499,8 @@ export default {
         '{{file}}: {{channel}} wird nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
       reason: {
         noReference: 'keine Referenzdatei passt dazu',
-        ambiguous: 'mehrere Referenzdateien passen dazu',
+        ambiguous:
+          'mehrere Referenzen passen dazu: laden Sie für seine Laserlinie ein einziges Bild der Lösung hoch',
         unreadable: 'die Referenzdatei konnte nicht gelesen werden',
         sizeMismatch: 'die Referenz hat eine andere Bildgröße',
         unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',

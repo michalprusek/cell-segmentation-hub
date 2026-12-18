@@ -491,7 +491,8 @@ export default {
         '{{file}}: kanál {{channel}} se na nerovnoměrné osvětlení neopraví, {{reason}}.',
       reason: {
         noReference: 'neodpovídá mu žádný referenční soubor',
-        ambiguous: 'odpovídá mu víc referenčních souborů',
+        ambiguous:
+          'odpovídá mu víc referencí: nahrajte pro jeho laserovou linku jediný snímek roztoku',
         unreadable: 'referenční soubor nešlo přečíst',
         sizeMismatch: 'reference má jinou velikost snímku',
         unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',

@@ -452,7 +452,7 @@ export default {
       notApplied: '{{file}}：{{channel}} 不会进行不均匀照明校正，{{reason}}。',
       reason: {
         noReference: '没有匹配的参考文件',
-        ambiguous: '有多个参考文件匹配',
+        ambiguous: '有多个参考匹配：请为其激光谱线只上传一张溶液图像',
         unreadable: '无法读取参考文件',
         sizeMismatch: '参考图像的帧尺寸不同',
         unsupportedData: '其帧不是相机原始计数',
