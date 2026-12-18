@@ -686,16 +686,28 @@ describe('images', () => {
       new File([new Blob(['b'])], 'insol_561.tif'),
     ];
 
-    await c()
-      .uploadVideo('p1', file, undefined, true, undefined, refs)
-      .catch(() => {});
+    // The calls, not `getAll`: the test setup's FormData polyfill keeps only
+    // the last value of a key, where a browser's keeps every one.
+    const append = vi.spyOn(FormData.prototype, 'append');
+    try {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
 
-    const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
-    expect(body.get('flatField')).toBe('true');
-    expect(
-      body.getAll('flatFieldReference').map(f => (f as File).name)
-    ).toEqual(['insol_488.nd2', 'insol_561.tif']);
-    expect((body.get('video') as File).name).toBe('v.nd2');
+      const sent = append.mock.calls.map(([key, value]) => [
+        key,
+        value instanceof File ? value.name : value,
+      ]);
+      expect(sent).toEqual([
+        ['video', 'v.nd2'],
+        ['registerChannels', 'true'],
+        ['flatField', 'true'],
+        ['flatFieldReference', 'insol_488.nd2'],
+        ['flatFieldReference', 'insol_561.tif'],
+      ]);
+    } finally {
+      append.mockRestore();
+    }
   });
 
   it('uploadVideo — sends no flat-field field without references', async () => {
