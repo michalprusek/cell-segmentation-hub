@@ -1220,6 +1220,7 @@ export async function exportMicrotubuleKymographs(
                 result.pixelSizeUm,
                 result.frameIntervalMs,
                 result.flatFieldProfile ?? null,
+                result.timeBasis,
               ])
             );
             rowSlots[jobIndex] = result.tracks.map((tr, ti) => [
@@ -1245,6 +1246,7 @@ export async function exportMicrotubuleKymographs(
               // says "not known", never 'none'.
               tr.timeEdge,
               result.flatFieldProfile ?? null,
+              result.timeBasis,
             ]);
           }
         } catch (err) {

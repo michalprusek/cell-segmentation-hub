@@ -311,8 +311,11 @@ the first or last row, so the run may be truncated in time).
   to 5 is flagged as well.
 
 - **Net velocity** is (last column − first column) / (last row − first row),
-  converted to µm/s with the image pixels per column, `pixel_size_um` and
-  `frame_interval_ms`.
+  converted to µm/s with the image pixels per column, `pixel_size_um` and the
+  video's clock: the recorded times of the first and last row's frames when
+  the file stored one per frame (`time_basis` `recorded`), else
+  `frame_interval_ms` per row (`nominal`). Phase durations and velocities are
+  converted the same way; the phases themselves are found in rows.
 - **Phases.** The trajectory is interpolated onto every kymograph row and
   smoothed with a Gaussian of σ = 2.5 frames; a row is a pause when the
   smoothed speed is at most 0.10 columns per frame, else a run in the direction
@@ -345,8 +348,9 @@ the first or last row, so the run may be truncated in time).
 
 Sampling along the centerline is **arc-length-uniform** with **bilinear**
 interpolation (`map_coordinates(order=1)`, since 2026-09-01) and reads 0
-outside the frame. Velocities depend on `pixel_size_um` and
-`frame_interval_ms`, both carried in the output so a result can be re-derived.
+outside the frame. Velocities depend on `pixel_size_um` and on the clock
+(`time_basis`: the recorded frame times, else `frame_interval_ms`), all carried
+in the output or the video so a result can be re-derived.
 
 ---
 

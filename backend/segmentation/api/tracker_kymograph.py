@@ -44,6 +44,7 @@ import csv
 import hashlib
 import io
 import logging
+import math
 import os
 import sys
 import threading
@@ -67,6 +68,7 @@ from api.kymograph_velocity import (
     kymograph_polarity,
     measure_tracks,
     net_velocity_threshold,
+    net_velocity_um_s,
     render_overlay,
     resolve_binet_weights,
 )
@@ -1290,6 +1292,14 @@ class KymographRequest(BaseModel):
     # one a person kept, however slow.
     pixel_size_um: Optional[float] = Field(None, gt=0)
     frame_interval_ms: Optional[float] = Field(None, gt=0)
+    # The RECORDED time of each kymograph row, ms, one per entry of ``frames``
+    # sorted by ``frame``, strictly increasing. Sent only for a video whose
+    # file records a time per frame (Node: video/frameClock.ts). With it the
+    # velocity cut-off reads each track's net velocity over the time that
+    # really passed; without it, over rows x ``frame_interval_ms`` as before.
+    # A microscope does not acquire at its nominal interval: on two real
+    # dynamic-microtubule films one step was 25.4 s against a 5.0 s median.
+    row_times_ms: Optional[List[float]] = None
     min_net_velocity_um_s: float = Field(0.01, ge=0.0)
     # Absolute intensity floor: drop trajectories whose
     # ``intensity_minus_bg`` (band mean minus the ring's median background) is
@@ -1385,6 +1395,19 @@ class KymographRequest(BaseModel):
     # None by default: an omitted field measures exactly as before, and a Node
     # container that sends it needs this ml build first (``extra="forbid"``).
     flat_field: Optional[KymographFlatField] = None
+
+    @model_validator(mode="after")
+    def _row_times_match_rows(self):
+        times = self.row_times_ms
+        if times is None:
+            return self
+        if len(times) != len(self.frames):
+            raise ValueError("row_times_ms must hold one time per frame")
+        if any(not math.isfinite(t) for t in times) or any(
+            b <= a for a, b in zip(times, times[1:])
+        ):
+            raise ValueError("row_times_ms must be finite and strictly increasing")
+        return self
 
     @model_validator(mode="after")
     def _tracks_need_measurement(self):
@@ -3007,7 +3030,21 @@ def _finish_kymograph(
                 # calibration to convert the µm/s threshold to a column/frame cut-off;
                 # without it we keep every track. Filter BEFORE render_overlay so the
                 # rendered overlay matches the returned table / exported velocity CSV.
-                if req.pixel_size_um and req.frame_interval_ms:
+                kept = None
+                if req.pixel_size_um and req.row_times_ms:
+                    # Recorded clock: each track's net velocity over the time
+                    # that really passed between its first and last row.
+                    kept = []
+                    for tr in raw_tracks:
+                        v = net_velocity_um_s(
+                            tr["points"],
+                            req.row_times_ms,
+                            req.pixel_size_um,
+                            px_per_column,
+                        )
+                        if v is None or abs(v) >= req.min_net_velocity_um_s:
+                            kept.append(tr)
+                elif req.pixel_size_um and req.frame_interval_ms:
                     thr = net_velocity_threshold(
                         req.min_net_velocity_um_s,
                         req.frame_interval_ms,
@@ -3015,6 +3052,7 @@ def _finish_kymograph(
                         px_per_column,
                     )
                     kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
+                if kept is not None:
                     filtered_track_count = len(raw_tracks) - len(kept)
                     if filtered_track_count:
                         logger.info(

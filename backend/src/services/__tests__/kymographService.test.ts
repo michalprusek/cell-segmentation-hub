@@ -977,6 +977,8 @@ describe('buildKymograph', () => {
         sourceChannel: 'IRM',
         pixelSizeUm: null,
         frameIntervalMs: null,
+        // Neither recorded times nor an interval: no clock, null.
+        timeBasis: null,
         filteredTrackCount: 0,
         // Both default to 0 when the ML service does not report them — an ml
         // container that predates the intensity floor omits the fields.
@@ -1486,6 +1488,148 @@ describe('buildKymograph', () => {
       expect(res.tracks?.[0].totalRunTimeS).toBeCloseTo(4 * (400 / 1000), 9);
     });
 
+    describe('on the recorded clock (the times the microscope stored)', () => {
+      // Four frames with a 25 s pause before frame 1 and 5 s steps after it,
+      // the shape of a real 5 s ND2 film (2026-12-18). The recording starts at
+      // 100 ms; times are counted from the first frame.
+      const RECORDED = {
+        pixelSizeUm: 0.1,
+        frameIntervalMs: 5000,
+        frameTimesMs: [100, 25_100, 30_100, 35_100],
+        frameCount: 4,
+      };
+      const ML_ROWS = {
+        data: {
+          ...ML_WITH_TRACKS.data,
+          frame_count: 4,
+          tracks: [
+            {
+              ...ML_WITH_TRACKS.data.tracks[0],
+              // 3 columns over rows 0..3: 1 column per row.
+              points: [
+                [0, 10],
+                [3, 13],
+              ],
+              net_pxframe: 1,
+              total_run_time_frames: 1,
+              total_run_displacement_px: 1,
+              phases: [
+                { direction: 1, t0: 0, t1: 1, v_pxframe: 1, displacement_px: 1, intensity_signal: null, intensity_background: null, intensity_minus_bg: null },
+                { direction: 0, t0: 1, t1: 3, v_pxframe: 0, displacement_px: 0, intensity_signal: null, intensity_background: null, intensity_minus_bg: null },
+              ],
+            },
+          ],
+        },
+      };
+
+      beforeEach(() => {
+        mockPrisma.image.findMany.mockResolvedValue(
+          [0, 1, 2, 3].map(f => makeFrame(f, [POLYLINE_STATIC]))
+        );
+        mockAxios.post = vi.fn().mockResolvedValue(ML_ROWS);
+      });
+
+      it('sends the row times and converts over the time that really passed', async () => {
+        mockPrisma.image.findUnique.mockResolvedValue(makeContainer(RECORDED));
+        const res = await call(true);
+
+        expect(mockAxios.post.mock.calls[0][1].row_times_ms).toEqual([
+          0, 25_000, 30_000, 35_000,
+        ]);
+        // Never the nominal interval for a recorded video's cut-off.
+        expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty(
+          'frame_interval_ms'
+        );
+        expect(res.timeBasis).toBe('recorded');
+        const tr = res.tracks![0];
+        // 3 columns x 0.1 µm over 35 s, not over 3 x 5 s.
+        expect(tr.netVelocityUmPerSec).toBeCloseTo(0.3 / 35, 9);
+        expect(tr.netVelocityPxPerFrame).toBe(1);
+        // The run is rows 0..1: the 25 s pause, not one 5 s interval.
+        expect(tr.phases[0].durationS).toBeCloseTo(25, 9);
+        expect(tr.phases[0].velocityUmPerSec).toBeCloseTo(0.1 / 25, 9);
+        expect(tr.phases[1].durationS).toBeCloseTo(10, 9);
+        expect(tr.phases[1].velocityUmPerSec).toBe(0);
+        // Run time sums the run phases only.
+        expect(tr.totalRunTimeS).toBeCloseTo(25, 9);
+        // Length does not depend on the clock.
+        expect(tr.totalRunLengthUm).toBeCloseTo(0.1, 9);
+      });
+
+      // An ML older than the field (`extra='forbid'`) refuses the request.
+      it('asks an ML older than row_times_ms once more without it, and caches nothing', async () => {
+        mockPrisma.image.findUnique.mockResolvedValue(makeContainer(RECORDED));
+        (axios as unknown as { isAxiosError: unknown }).isAxiosError = (
+          e: { isAxiosError?: boolean } | null
+        ) => e?.isAxiosError === true;
+        mockAxios.post = vi
+          .fn()
+          .mockRejectedValueOnce(
+            Object.assign(new Error('Request failed with status code 422'), {
+              isAxiosError: true,
+              response: {
+                status: 422,
+                data: {
+                  detail: [
+                    {
+                      type: 'extra_forbidden',
+                      loc: ['body', 'row_times_ms'],
+                      msg: 'Extra inputs are not permitted',
+                    },
+                  ],
+                },
+              },
+            })
+          )
+          .mockResolvedValue(ML_ROWS);
+
+        const res = await buildKymograph({
+          videoContainerId: 'container-1',
+          polylineId: 'poly-1',
+          frameIndex: 0,
+          sourceChannel: 'GFP',
+          detectVelocity: true,
+          useCache: true,
+        });
+
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        const { row_times_ms: sentTimes, ...rest } = mockAxios.post.mock.calls[0][1];
+        expect(sentTimes).toEqual([0, 25_000, 30_000, 35_000]);
+        expect(mockAxios.post.mock.calls[1][1]).toEqual(rest);
+        expect(mockAxios.post.mock.calls[1][1]).not.toHaveProperty('frame_interval_ms');
+        // Node still converts on the recorded clock.
+        expect(res.timeBasis).toBe('recorded');
+        expect(res.tracks![0].netVelocityUmPerSec).toBeCloseTo(0.3 / 35, 9);
+        expect(cacheMocks.set).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+          'ML refused row_times_ms: kymograph asked again without it',
+          'KymographService',
+          expect.objectContaining({ videoContainerId: 'container-1', cutOff: 'off' })
+        );
+      });
+
+      it('stays on the nominal clock, body unchanged, without usable times', async () => {
+        for (const frameTimesMs of [null, [100, 25_100, 30_100]]) {
+          mockAxios.post.mockClear();
+          mockPrisma.image.findUnique.mockResolvedValue(
+            makeContainer({ ...RECORDED, frameTimesMs })
+          );
+          const res = await call(true);
+
+          expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty(
+            'row_times_ms'
+          );
+          expect(mockAxios.post.mock.calls[0][1].frame_interval_ms).toBe(5000);
+          expect(res.timeBasis).toBe('nominal');
+          const tr = res.tracks![0];
+          expect(tr.netVelocityUmPerSec).toBeCloseTo((1 * 0.1) / 5, 9);
+          expect(tr.phases[0].durationS).toBeCloseTo(5, 9);
+          expect(tr.phases[1].durationS).toBeCloseTo(10, 9);
+          expect(tr.totalRunTimeS).toBeCloseTo(5, 9);
+        }
+      });
+    });
+
     it('surfaces velocity_error and filtered_track_count from the ML response', async () => {
       mockPrisma.image.findUnique.mockResolvedValue(
         makeContainer({ pixelSizeUm: 0.07245, frameIntervalMs: 400 })
@@ -1892,6 +2036,18 @@ describe('buildKymograph', () => {
       );
       await buildKymograph(filtered);
 
+      expect(lookupKey(1)).not.toBe(lookupKey(0));
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('MISSES the cache when the video gains recorded frame times', async () => {
+      // A backfill writes the times; the stored µm/s and seconds were on the
+      // nominal clock and must not be served again.
+      await buildKymograph(INPUT);
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({ frameTimesMs: [0, 4000], frameCount: 2 })
+      );
+      await buildKymograph(INPUT);
       expect(lookupKey(1)).not.toBe(lookupKey(0));
       expect(mockAxios.post).toHaveBeenCalledTimes(2);
     });
@@ -2341,6 +2497,9 @@ describe('buildKymograph', () => {
           channels: [{ name: 'IRM' }],
           pixelSizeUm: 0.5,
           frameIntervalMs: 200,
+          // The recorded clock's inputs; absent on this row, so null.
+          frameTimesMs: null,
+          frameCount: null,
           updatedAt: CONTAINER_UPDATED_AT,
         },
         frames: [
@@ -2373,6 +2532,8 @@ describe('buildKymograph', () => {
               channels: true,
               pixelSizeUm: true,
               frameIntervalMs: true,
+              frameTimesMs: true,
+              frameCount: true,
               updatedAt: true,
             },
           },

@@ -112,6 +112,8 @@ describe('checkContainerAccess', () => {
         channels: true,
         pixelSizeUm: true,
         frameIntervalMs: true,
+        frameTimesMs: true,
+        frameCount: true,
         updatedAt: true,
       },
     });
@@ -125,6 +127,9 @@ describe('checkContainerAccess', () => {
         channels: [{ name: 'GFP' }],
         pixelSizeUm: 0.1,
         frameIntervalMs: 500,
+        // The row fixture has no clock: no recorded times (the nominal one).
+        frameTimesMs: null,
+        frameCount: null,
         updatedAt: UPDATED,
       },
     });

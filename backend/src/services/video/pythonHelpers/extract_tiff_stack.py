@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from frame_png import save_frame_png
+from frame_times import validated_frame_times_ms
 from channel_registration import (
     initial_reasons,
     register_plane,
@@ -609,6 +610,75 @@ def _median_interval_ms(timestamps_s: list[float]) -> float | None:
     return float(np.median(deltas)) * 1000.0
 
 
+_PLANE_TAG_RE = re.compile(r"<Plane\b([^>]*)>", re.IGNORECASE)
+#: The first ``<Image>`` element (any namespace prefix): series 0, the one the
+#: extractor reads (``tf.series[0]``). A file with several series carries a
+#: ``<Plane>`` list per image, and the others' times are not this movie's.
+_FIRST_IMAGE_RE = re.compile(
+    r"<(?:[\w.-]+:)?Image\b[^>]*>(.*?)</(?:[\w.-]+:)?Image\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_THE_T_RE = re.compile(r'\bTheT="(\d+)"', re.IGNORECASE)
+_DELTA_T_RE = re.compile(r'\bDeltaT="([0-9.eE+-]+)"', re.IGNORECASE)
+_DELTA_T_UNIT_RE = re.compile(r'\bDeltaTUnit="([^"]+)"', re.IGNORECASE)
+_DELTA_T_MS_PER_UNIT = {
+    "s": 1000.0, "sec": 1000.0, "second": 1000.0, "seconds": 1000.0,
+    "ms": 1.0, "millisecond": 1.0, "milliseconds": 1.0,
+    "min": 60_000.0, "minute": 60_000.0, "minutes": 60_000.0,
+}
+
+
+def _ome_frame_times_ms(ome: str, t_count: int) -> list[float] | None:
+    """Recorded time of every frame from OME-XML ``<Plane TheT DeltaT>``.
+
+    One time per frame index ``TheT`` (the earliest plane of that timepoint
+    when several channels or Z slices carry one), from the FIRST ``<Image>``
+    only: the pixels are series 0. All or nothing: unless the
+    planes name exactly the frames ``0 .. t_count - 1``, each with a DeltaT in
+    a known unit, there is no per-frame clock and None is returned — the
+    nominal interval (``_detect_frame_interval_ms``) is then the only timing.
+    """
+    first_image = _FIRST_IMAGE_RE.search(ome)
+    if first_image is not None:
+        ome = first_image.group(1)
+    by_t: dict[int, float] = {}
+    for tag in _PLANE_TAG_RE.finditer(ome):
+        attrs = tag.group(1)
+        t_m = _THE_T_RE.search(attrs)
+        dt_m = _DELTA_T_RE.search(attrs)
+        if t_m is None or dt_m is None:
+            continue
+        unit_m = _DELTA_T_UNIT_RE.search(attrs)
+        # OME spec default for an absent unit is seconds.
+        scale = _DELTA_T_MS_PER_UNIT.get(
+            unit_m.group(1).lower() if unit_m else "s"
+        )
+        if scale is None:
+            return None  # an explicit unit we do not know: refuse to guess
+        try:
+            value_ms = float(dt_m.group(1)) * scale
+        except ValueError:
+            return None
+        t = int(t_m.group(1))
+        by_t[t] = min(value_ms, by_t.get(t, value_ms))
+    if sorted(by_t) != list(range(t_count)):
+        return None
+    return validated_frame_times_ms([by_t[t] for t in range(t_count)])
+
+
+def _detect_frame_times_ms(tf, t_count: int) -> list[float] | None:
+    """Per-frame times of a TIFF, from OME-XML Plane DeltaT only (ImageJ files
+    record at most a single interval)."""
+    ome = getattr(tf, "ome_metadata", None)
+    if not isinstance(ome, str) or t_count < 2:
+        return None
+    try:
+        return _ome_frame_times_ms(ome, t_count)
+    except Exception as exc:
+        sys.stderr.write(f"OME per-frame time read failed: {exc}\n")
+        return None
+
+
 def _detect_frame_interval_ms(tf) -> float | None:
     """Best-effort frame-interval extraction in milliseconds.
 
@@ -801,6 +871,8 @@ def _load_and_resolve(src: Path) -> tuple[np.ndarray, dict]:
         #   3. Raw TIFF resolution tags (last resort, unit may be unclear)
         pixel_size_um = _detect_pixel_size_um(tf)
         frame_interval_ms = _detect_frame_interval_ms(tf)
+        # Kept for the per-frame times, which need the final frame count.
+        ome_xml = getattr(tf, "ome_metadata", None)
 
     # Resolve into (T, C, Y, X) by inserting unit dims for missing axes.
     if "Z" in axes and arr.ndim >= 3:
@@ -876,10 +948,18 @@ def _load_and_resolve(src: Path) -> tuple[np.ndarray, dict]:
             }
         )
 
+    frame_times_ms = None
+    if isinstance(ome_xml, str) and arr.shape[0] >= 2:
+        try:
+            frame_times_ms = _ome_frame_times_ms(ome_xml, int(arr.shape[0]))
+        except Exception as exc:
+            sys.stderr.write(f"OME per-frame time read failed: {exc}\n")
+
     return arr, {
         "channels": channels,
         "pixelSizeUm": pixel_size_um,
         "frameIntervalMs": frame_interval_ms,
+        "frameTimesMs": frame_times_ms,
     }
 
 
@@ -1107,14 +1187,17 @@ def main() -> int:
     if register:
         write_registration_sidecar(dest, channel_names, offsets, reasons)
 
-    # Approximate duration from the (constant) frame interval when we
-    # have it. TIFFs don't carry per-frame timestamps, so this is an
-    # extrapolation, not a measurement.
-    duration_ms = (
-        int(round(frame_interval_ms * (T - 1)))
-        if frame_interval_ms is not None and T > 1
-        else None
-    )
+    # Duration: measured from the per-frame times when the OME-XML records
+    # one per frame, else extrapolated from the (nominal) interval.
+    frame_times_ms = meta.get("frameTimesMs")
+    if frame_times_ms is not None:
+        duration_ms = int(round(frame_times_ms[-1] - frame_times_ms[0]))
+    else:
+        duration_ms = (
+            int(round(frame_interval_ms * (T - 1)))
+            if frame_interval_ms is not None and T > 1
+            else None
+        )
 
     # Channels the acquisition only refreshed every N-th frame come back with
     # `coveredFrames` + `fillFrames`; a fully-covered channel gets neither, so a
@@ -1139,6 +1222,7 @@ def main() -> int:
         "frameCount": int(T),
         "durationMs": duration_ms,
         "frameIntervalMs": frame_interval_ms,
+        "frameTimesMs": frame_times_ms,
         "pixelSizeUm": pixel_size_um,
         "width": int(W),
         "height": int(H),

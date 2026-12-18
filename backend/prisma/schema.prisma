@@ -176,7 +176,8 @@ model Image {
   // Calibration metadata extracted from the upload (ND2 / OME-TIFF / ImageJ-TIFF).
   // Set on container rows only; frames + standalone images stay null.
   pixelSizeUm               Float? // Isotropic XY pixel size in micrometers; null when unknown
-  frameIntervalMs           Float? // Wall-clock ms between consecutive frames; null when unknown
+  frameIntervalMs           Float? // Wall-clock ms between consecutive frames; null when unknown. The median step of frameTimesMs when both came from the upload; a backfill of frameTimesMs leaves the earlier value (0.08 / 0.04 ms off on the two films measured). The recorded clock never reads it
+  frameTimesMs              Json? // Recorded time of EVERY frame, ms from acquisition start, strictly increasing; null = no per-frame clock. Read only through services/video/frameClock.ts
   channels                  Json? // [{name, type:'irm'|'fluorescent', wavelengthNm?, displayColor?, isSegmentationSource}] on container rows
   createdAt                 DateTime            @default(now())
   updatedAt                 DateTime            @updatedAt

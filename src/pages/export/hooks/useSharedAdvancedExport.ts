@@ -95,6 +95,10 @@ export interface ExportOptions {
   includeDocumentation?: boolean;
   selectedImageIds?: string[];
   pixelToMicrometerScale?: number;
+  /** True while `pixelToMicrometerScale` is the dialog's PREFILL. Microtubule
+   *  metrics then use each video's own pixel size and the prefill only for
+   *  videos without one; a typed scale (false) replaces every video's. */
+  pixelScalePrefilled?: boolean;
   /**
    * Microtubule-only metrics. Sent to the backend on POST /export and
    * consumed by the export pipeline only when the project type is

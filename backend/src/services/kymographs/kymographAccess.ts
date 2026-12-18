@@ -23,6 +23,9 @@ export interface KymoContainerRow {
   channels: unknown;
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  /** `Image.frameTimesMs` (recorded clock, see video/frameClock.ts). */
+  frameTimesMs: unknown;
+  frameCount: number | null;
   updatedAt: Date;
 }
 
@@ -43,6 +46,8 @@ export async function checkContainerAccess(
       channels: true,
       pixelSizeUm: true,
       frameIntervalMs: true,
+      frameTimesMs: true,
+      frameCount: true,
       updatedAt: true,
     },
   });
@@ -67,6 +72,8 @@ export async function checkContainerAccess(
       channels: row.channels,
       pixelSizeUm: row.pixelSizeUm,
       frameIntervalMs: row.frameIntervalMs,
+      frameTimesMs: row.frameTimesMs ?? null,
+      frameCount: row.frameCount ?? null,
       updatedAt: row.updatedAt,
     },
   };

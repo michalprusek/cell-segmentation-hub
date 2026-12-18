@@ -106,10 +106,14 @@ function makeRow(overrides: Partial<MTMetricsRow> = {}): MTMetricsRow {
     meanBackground: 10.25,
     signalMinusBackground: 14.44,
     flatFieldProfile: null,
+    pixelSizeUm: null,
     lengthChangePx: null,
     framesSincePrevious: null,
     growthRatePxPerFrame: null,
     growthRateUmPerMin: null,
+    secondsSincePrevious: null,
+    frameTimeS: null,
+    timeBasis: null,
     ...overrides,
   };
 }

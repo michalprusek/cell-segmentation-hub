@@ -202,6 +202,11 @@ export interface ExtractionResult {
    *  or (for mp4/avi/mov) durationMs / frameCount. ``null`` when the
    *  source carries no temporal calibration. */
   frameIntervalMs: number | null;
+  /** Recorded acquisition time of EVERY frame, ms from the acquisition
+   *  start, strictly increasing (ND2 frame metadata, OME-TIFF Plane DeltaT).
+   *  ``null`` when the source records no per-frame time (MP4, ImageJ TIFF):
+   *  consumers then use ``frameIntervalMs``. Read through ``frameClock.ts``. */
+  frameTimesMs: number[] | null;
   /** Isotropic XY pixel size in micrometers. Best-effort: ND2
    *  ``voxel_size().x``, OME-TIFF ``PhysicalSizeX``, ImageJ TIFF info
    *  block, or raw TIFF ``XResolution``. ``null`` when missing or

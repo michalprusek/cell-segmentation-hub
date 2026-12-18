@@ -732,6 +732,25 @@ describe('pythonExtractor', () => {
       const r = await runExtraction(makePythonResult({ durationMs: 1200 }));
       expect(r.durationMs).toBe(1200);
     });
+
+    it('keeps the recorded frame times when there is one per frame', async () => {
+      const times = [0, 100, 200, 25_000, 25_100];
+      const r = await runExtraction(makePythonResult({ frameTimesMs: times }));
+      expect(r.frameTimesMs).toEqual(times);
+    });
+
+    it('drops frame times that cannot serve as a clock', async () => {
+      for (const frameTimesMs of [
+        undefined, // a helper older than the field
+        null,
+        [0, 100, 200, 300], // one short of frameCount 5
+        [0, 100, 100, 200, 300], // not increasing
+        [0, 100, 'x', 200, 300],
+      ]) {
+        const r = await runExtraction(makePythonResult({ frameTimesMs }));
+        expect(r.frameTimesMs).toBeNull();
+      }
+    });
   });
 
   // ── Multi-position ND2 (well-plate / multipoint) ──────────────────────────
@@ -798,6 +817,45 @@ describe('pythonExtractor', () => {
       expect(p0.result.frameCount).toBe(1);
       // Unnamed point → positionName null (caller falls back to ordinal).
       expect(p1.positionName).toBeNull();
+    });
+
+    it("keeps each position's own recorded frame times", async () => {
+      // The positions of one time loop are imaged one after another, so each
+      // has its own clock (offset, and here a pause only in position 1).
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      const position = (index: number, frameTimesMs: unknown): object => ({
+        index,
+        name: null,
+        stageXUm: 0,
+        stageYUm: 0,
+        framesSubdir: `pos_000${index}`,
+        originalFile: 'original.tif',
+        frameCount: 3,
+        durationMs: null,
+        frameIntervalMs: 5000,
+        frameTimesMs,
+        pixelSizeUm: 0.072,
+        width: 64,
+        height: 64,
+        channels: [{ name: 'IRM', displayName: 'IRM', wavelengthNm: 525 }],
+      });
+      resolveWith(fake, [
+        JSON.stringify({
+          positions: [
+            position(0, [0, 5000, 10000]),
+            position(1, [800, 5800, 30800]),
+            position(2, [0, 5000]), // one short: no clock for this one
+          ],
+        }),
+      ]);
+      const outcome = await extractNd2('/well.nd2', '/dest');
+      if (outcome.kind !== 'multi') throw new Error('expected multi');
+      expect(outcome.positions.map(p => p.result.frameTimesMs)).toEqual([
+        [0, 5000, 10000],
+        [800, 5800, 30800],
+        null,
+      ]);
     });
   });
 });
