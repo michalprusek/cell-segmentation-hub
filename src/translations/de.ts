@@ -2013,6 +2013,8 @@ export default {
           'Bildübergreifendes Tracking läuft automatisch, sobald alle Einzelbilder fertig sind, und gibt jedem Filament eine stabile Identität und Farbe. Vorher wird jedes von der Projektseite aus segmentierte Einzelbild noch einmal mit den Kurven seiner beiden Nachbarbilder dekodiert, damit ein Filament von Bild zu Bild gleich geteilt wird; ein Einzelbild, das Sie bearbeitet oder im Editor neu segmentiert haben, bleibt, wie es ist.',
         kymographs:
           'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
+        flatField:
+          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle und Einzelbilder werden nie korrigiert.',
       },
     },
 
@@ -2475,6 +2477,9 @@ export default {
       exportNote: 'Eine fehlgeschlagene Teilstufe bricht den Export nicht ab.',
       exportNoteText:
         'Optionale Stufen enden mit einer Warnung, der Rest des Pakets entsteht trotzdem. Bei der Mikrotubuli-Intensität wird ein eingeschränkter Lauf zusätzlich im Paket selbst festgehalten — in metrics_status.json und am Anfang des Messwert-Leitfadens. Prüfen Sie das, bevor Sie sich auf ein Blatt verlassen.',
+      flatFieldNote: 'Auf ungleichmäßige Ausleuchtung korrigierte Intensitäten',
+      flatFieldNoteText:
+        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die letzte Spalte, flatFieldProfile (flat_field_profile in den Kymographentabellen), nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
     },
 
     // Automatisierte Assays
@@ -2525,6 +2530,9 @@ export default {
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
         'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+      flatFieldNote: 'Ungleichmäßige Ausleuchtung wird standardmäßig korrigiert.',
+      flatFieldNoteText:
+        'Ein TIRF-Feld ist an den Rändern dunkler, daher misst der Lauf die Ausleuchtung aus seinem eigenen Lösungskanal und teilt signal_minus_background und net_mean_intensity dadurch; die Spalte flat_field_profile nennt das Profil, alle anderen Spalten bleiben roh. Ein Kanal ohne verwendbaren Lösungskanal bleibt unkorrigiert, und die Laufkarte sagt das. Schalten Sie „Ungleichmäßige Ausleuchtung korrigieren“ auf der Upload-Seite aus, um einfache Differenzen zu erhalten; „Erneut ausführen“ behält die Wahl bei.',
     },
 
     // Segmenter

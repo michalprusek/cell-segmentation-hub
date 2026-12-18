@@ -142,7 +142,14 @@ export time.
     frames/<NNNN>/<channel>.png        one PNG per frame per channel
     frames/<NNNN>/<channel>.p<R>.webp  playback proxy (generated lazily)
     registration.json                  only if channel registration was used
+    flat_field.json                    only if a flat-field reference was given
 ```
+
+`flat_field.json` holds the illumination profile fitted from the
+fluorescent-solution reference chosen in the upload dialog, per corrected
+channel, and the reason for every channel left uncorrected. The reference file
+itself is not kept. See
+[Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 For a **multi-position ND2** the uploaded `.nd2` is **deleted** after
 extraction; each of the P containers instead owns a self-contained single-position

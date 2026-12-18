@@ -1995,6 +1995,8 @@ export default {
           'El seguimiento entre fotogramas se ejecuta automáticamente cuando todos los fotogramas han terminado, y da a cada filamento una identidad y un color estables. Antes, cada fotograma segmentado desde la página del proyecto se decodifica una vez más con las curvas de sus dos fotogramas vecinos, para que un filamento se divida igual de un fotograma a otro; un fotograma que usted haya editado, o vuelto a segmentar en el editor, se deja como está.',
         kymographs:
           'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
+        flatField:
+          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos y las imágenes fijas nunca se corrigen.',
       },
     },
 
@@ -2457,6 +2459,9 @@ export default {
       exportNote: 'Que falle una etapa no hace fallar la exportación.',
       exportNoteText:
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
+      flatFieldNote: 'Intensidades corregidas por iluminación desigual',
+      flatFieldNoteText:
+        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La última columna, flatFieldProfile (flat_field_profile en las hojas del kimógrafo), indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
     },
 
     // Ensayos automatizados
@@ -2506,6 +2511,9 @@ export default {
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
         'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo.',
+      flatFieldNote: 'La iluminación desigual se corrige por defecto.',
+      flatFieldNoteText:
+        'Un campo TIRF es más oscuro en los bordes, así que la ejecución mide la iluminación a partir de su propio canal de solución y divide por ella signal_minus_background y net_mean_intensity; la columna flat_field_profile indica el perfil y todas las demás columnas quedan en bruto. Un canal sin un canal de solución utilizable queda sin corregir y la tarjeta de la ejecución lo indica. Desactiva Corregir la iluminación desigual en la página de subida para obtener diferencias simples; Ejecutar de nuevo conserva la elección.',
     },
 
     // Segmenter

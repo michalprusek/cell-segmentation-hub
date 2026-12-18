@@ -2003,6 +2003,8 @@ export default {
           'Le suivi d’une image à l’autre se lance automatiquement dès que toutes les images sont terminées et donne à chaque filament une identité et une couleur stables. Auparavant, chaque image segmentée depuis la page du projet est décodée une fois de plus avec les courbes de ses deux images voisines, pour qu’un filament soit découpé de la même façon d’une image à l’autre ; une image que vous avez modifiée, ou re-segmentée dans l’éditeur, reste telle quelle.',
         kymographs:
           'Dès qu’une vidéo a des microtubules suivis, la page du projet propose une vue Kymographes et l’éditeur vidéo un bouton Kymographes qui ouvre l’éditeur de kymographes.',
+        flatField:
+          'Correction de champ plat (flat field) au téléversement, facultative : cochez Corriger l’éclairage inégal dans la boîte de dialogue de téléversement et ajoutez une image d’une solution fluorescente pour chaque canal fluorescent. L’éclairage mesuré sur cette image divise les intensités après soustraction du fond dans l’export des microtubules et dans les kymographes, de sorte qu’un filament dans un coin paraît aussi brillant que le même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres). L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés et les images fixes ne le sont jamais.',
       },
     },
 
@@ -2466,6 +2468,9 @@ export default {
       exportNote: 'L’échec d’une étape ne fait pas échouer l’export.',
       exportNoteText:
         'Les étapes facultatives se soldent par un avertissement et le reste de l’archive est tout de même produit. Pour l’intensité des microtubules, une exécution dégradée est en outre consignée dans l’archive elle-même, dans metrics_status.json et en tête du guide des mesures : consultez-les avant de vous fier à une feuille.',
+      flatFieldNote: 'Intensités corrigées de l’éclairage inégal',
+      flatFieldNoteText:
+        'Si une vidéo a été téléversée avec une référence de solution fluorescente, signalMinusBackground dans Microtubule Metrics et intensity_minus_background dans les feuilles de trajectoires et de segments des kymographes sont divisés par l’éclairage mesuré. La dernière colonne, flatFieldProfile (flat_field_profile dans les feuilles des kymographes), nomme le profil utilisé et reste vide là où rien n’a été corrigé. Les valeurs brutes de la bande et du fond ne changent jamais.',
     },
 
     // Essais automatisés
@@ -2515,6 +2520,9 @@ export default {
       retentionNote: 'Les fichiers importés sont nettoyés, pas les résultats.',
       retentionNoteText:
         'Les fichiers d’entrée sont conservés 30 jours après chaque exécution, si bien que toute exécution peut être refaite sans nouvel import. Une exécution les conserve jusqu’à ce que vous la supprimiez si elle a laissé un canal enregistré sans mesure, s’est arrêtée sur un canal sans rôle ou n’a pas mesuré un puits, quelle qu’en soit la raison. Le résultat, lui, reste jusqu’à ce que vous supprimiez la tâche.',
+      flatFieldNote: 'L’éclairage inégal est corrigé par défaut.',
+      flatFieldNoteText:
+        'Un champ TIRF est plus sombre sur ses bords : l’exécution mesure donc l’éclairage à partir de son propre canal de solution et divise signal_minus_background et net_mean_intensity par celui-ci ; la colonne flat_field_profile nomme le profil, et toutes les autres colonnes restent brutes. Un canal sans canal de solution utilisable reste non corrigé, et la carte de l’exécution le signale. Désactivez Corriger l’éclairage inégal sur la page de téléversement pour obtenir de simples différences ; Relancer conserve ce choix.',
     },
 
     // Segmenter

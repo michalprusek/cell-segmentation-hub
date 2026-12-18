@@ -370,8 +370,8 @@ in.
 
 A TIRF field is not lit evenly: once the camera offset is subtracted, its
 corners typically receive 0.6-0.7 of the light at the brightest point, which
-is often not the centre. The same microtubule therefore reads up to ~1.5×
-brighter in the middle of the field than in a corner.
+is often not the centre. The same microtubule therefore reads up to ~40 %
+dimmer in a corner than in the brightest part of the field.
 
 When the video was uploaded with **"Correct uneven illumination"** and an
 image of a uniform fluorescent solution taken with the same settings, the

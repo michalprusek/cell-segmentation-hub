@@ -71,9 +71,9 @@ table's own:
 | `bg_mean_intensity` | mean intensity over the **background ring** around the MT |
 | `bg_median_intensity` | median intensity over the background ring (robust to bright spots) |
 | `bg_sum_intensity` | summed intensity over the background ring |
-| `net_mean_intensity` | `mt_mean_intensity − bg_mean_intensity` (background-subtracted signal) |
+| `net_mean_intensity` | `mt_mean_intensity − bg_mean_intensity` (background-subtracted signal); flat-field corrected when `flat_field_profile` is set |
 | `mt_median_intensity` | median intensity over the MT band (ImageJ's histogram tie rule) |
-| `signal_minus_background` | `mt_mean_intensity − bg_median_intensity`, the platform's standard readout |
+| `signal_minus_background` | `mt_mean_intensity − bg_median_intensity`, the platform's standard readout; flat-field corrected when `flat_field_profile` is set: the band mean of `(pixel − bg_median_intensity) / F(pixel)` |
 | `n_px_mt`, `n_px_bg` | number of pixels in the band / ring |
 | `source_file` | the `.nd2` file the channel was read from, as its path under `--data` (`plate1/WellD04_….nd2`; the bare file name for a file at the top of `--data`, and in every run before 2026-12). `segmentation_source_file`, `solution_source_file` and the `source_file` of `focus_qc*.csv`, `failures.csv` and the annotations name files the same way |
 | `acquired_at` | when the well was recorded, **ISO-8601 UTC** (e.g. `2026-05-19T21:48:02Z`) — read from the ND2 itself, so it identifies the run no matter how the folder is named |
@@ -92,6 +92,7 @@ table's own:
 | `solution_channel`, `solution_source_file` | recorded name of the solution channel `solution_intensity_median` was read from, and the file it came from; blank when there is none |
 | `readout_label` | the user's name for the table's channel; blank (names cannot be given yet) |
 | `recording` | `1`, or `2` for the second recording of a well recorded twice. The tables of one run join on (`well_id`, `recording`, `position`, `mt_id`, `tirf_frame`) |
+| `flat_field_profile` | the illumination profile `signal_minus_background` and `net_mean_intensity` were divided by, `<solution channel>:<profile id>`; blank when uncorrected (`--no-flat-field`, no solution channel, or a solution too weak to describe the illumination). See §9 |
 
 `irm_tirf_dy` / `irm_tirf_dx` are blank whenever `irm_tirf_reason` is not `ok`:
 a refused estimate has no offset, and writing `0, 0` there would be
@@ -340,6 +341,7 @@ keeps its partial results.
 | `--solution-name` | none | Comma-separated substrings naming the one solution channel. |
 | `--no-overlays` | off | Skip overlay PNGs. |
 | `--no-json` | off | Skip annotation JSON. |
+| `--no-flat-field` | off | Do not correct for uneven illumination (§9): `signal_minus_background` and `net_mean_intensity` stay plain differences and `flat_field_profile` is blank. The platform passes it when the upload page's switch is off. |
 | `--limit-wells` | `0` | Process at most N wells (0 = all). |
 
 **The name flags are answers, not the rules.** Without them every channel's
@@ -642,6 +644,27 @@ crowded field — note the rings never cross onto a neighbouring filament:
 `net_mean_intensity = mt_mean_intensity − bg_mean_intensity` is the
 background-subtracted signal. All intensities are raw 16-bit camera counts (the
 images are not pre-scaled).
+
+**Uneven illumination (flat field).** A TIRF field is not evenly lit: on
+real InSol images the corners receive 0.60-0.69 of the centre's light
+point once the camera offset is subtracted, so a microtubule in a corner reads
+up to ~40 % dimmer than the same one in the centre. A pixel is
+`D + F(x)·s(x)` (camera offset, illumination, sample); background subtraction
+removes D, not F. Unless `--no-flat-field` is given, the run fits F for each
+measured channel from its own solution channel (frame 0 of the solution partner
+at every measured position, per-pixel median of the fields normalised to their
+medians, degree-4 polynomial, mean 1 over the frame) and reports
+`signal_minus_background` and `net_mean_intensity` as band means of
+`(pixel − background) / F(pixel)`. Everything else stays raw. F cannot come
+from the TIRF frames: raw TIRF is ~90 % camera offset (median ~114 over an
+offset of ~109), so it looks flat. The offset D is the median of the 0.1 %
+percentile of the measured channel's own frames, never the solution's. A channel
+without a solution partner, or whose solution is too dim or fits no
+illumination, is left uncorrected and the run says so (`flatNotApplied`).
+Building the profiles reads every measured and solution file once more before
+the first position (12-16 s for a whole 7-position run). The code is
+`mt_pipeline/flat.py` and the shared `flat_field.py`
+(`backend/src/services/video/pythonHelpers/flat_field.py`).
 
 ---
 

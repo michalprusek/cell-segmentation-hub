@@ -281,6 +281,85 @@ shifts, so a run can be audited later.
 
 ---
 
+## Flat-field correction (uneven illumination)
+
+**Microtubule projects only, videos and stacks only.** The same upload dialog
+has a switch, **"Correct uneven illumination (flat field)"**, off by default.
+
+### Why it exists
+
+A TIRF field is not lit evenly. On the InSol (fluorescent solution) images of
+real sessions, once the camera offset is subtracted, the corners receive 0.60
+to 0.69 of the light at the brightest point, which sits slightly off-centre. The
+same microtubule therefore reads up to about 40 % dimmer in a corner than in the
+brightest part of the field. Background subtraction removes the camera offset, not
+this fall-off.
+
+### Why it needs a reference image
+
+The movie cannot correct itself. A raw TIRF frame is about 90 % camera offset
+(a median around 114 counts over an offset around 109), so it **looks flat**
+even when the illumination is not: the fall-off lives in the few counts above
+the offset. A uniform fluorescent solution, imaged with the same objective,
+laser and settings, shows the illumination directly. Its shape correlated 0.95
+to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
+
+### How to use it
+
+1. Turn the switch on. A file picker appears.
+2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
+   (at most 8 files, each under 1 GB). Several fields of one solution in one
+   file are better than one: they are combined by a per-pixel median, so dust
+   or a bubble in one field drops out.
+3. Upload. While the switch is on and no reference is chosen, the upload
+   buttons wait.
+
+Each fluorescent channel of the movie is matched to **one** reference channel,
+in this order:
+
+1. the laser line in the names: `TIRF_488` takes the reference channel whose
+   name has `488` as its own token (`Cy5_500ms` is not a laser line);
+2. the excitation wavelength in the files' metadata, within 5 nm;
+3. one reference channel in total and one channel to correct.
+
+Two candidates at the rule that decides leave the channel uncorrected
+(`ambiguous`). **IRM is never corrected**, and neither are channels added after
+upload or still images.
+
+### What happens at upload
+
+The reference is fitted once, after drift correction: a degree-4 polynomial
+surface F with mean 1 over the frame. The camera offset is estimated from the
+movie's own frames of that channel, never from the reference, whose darkest
+pixels are offset plus signal. The profile is stored in `flat_field.json` next
+to the original; the reference file itself is not kept. A multi-position ND2
+gets one profile for all its positions (one camera, one illumination).
+
+The upload card then says what happened: one line naming the channels that will
+be corrected, and an amber line for each channel that will not, with the
+reason (no reference matches it, more than one does, the reference could not be
+read, has another frame size, holds no raw camera counts, is barely brighter
+than the camera offset, or gives no usable profile). A card with such a warning
+stays open until you close it. **A failed fit never fails the upload**: the
+movie is stored and that channel is simply exported uncorrected.
+
+### What is corrected, and what is not
+
+Only background-subtracted readouts are divided by F, pixel by pixel, at the
+pixel's position on the camera (registration and drift shifts undone):
+
+- `signalMinusBackground` of the microtubule metrics export;
+- `intensity_minus_background` of the kymograph trajectories and segments.
+
+Every row names the profile in a provenance column (`flatFieldProfile`,
+`flat_field_profile`): `<reference file>:<reference channel>:<profile id>`,
+blank when uncorrected. The raw columns, the backgrounds, the displayed frames,
+the frame PNGs and the segmentation input are never changed. A corrected value
+is still in camera counts: what the microtubule would read at the field's
+average illumination.
+
+---
+
 ## Add channel
 
 **Microtubule projects only.** Select frames in the project gallery and click

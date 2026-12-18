@@ -259,6 +259,20 @@ Mounted twice, so the same handlers are reachable as
 > never waits for one. Access is the project's (owner or accepted share), by
 > the session cookie an `<img>` sends.
 
+> **Flat-field references ride on the video upload.** A microtubule upload may
+> add `flatField=true` and up to 8 files in the field `flatFieldReference`
+> (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
+> images of a fluorescent solution, matched to the video's fluorescent
+> channels by name or wavelength. A wrong type or size is refused `400` before
+> anything is extracted. The flag without files, or files without the flag,
+> correct nothing. The answer then carries `flatField: { channels: [...] }`,
+> one item per fluorescent channel: `{channel, applied: true, id, label,
+> referenceFile, referenceChannel, nFields, cornerOverCentre}` or
+> `{channel, applied: false, reason}` (`noReference`, `ambiguous`,
+> `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
+> `weakReference`, `badFit`, `other`). Building the profile never fails the
+> upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
+
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.
 
@@ -588,7 +602,8 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   channels, and no second `unmeasured` line for them. It is empty while a run
   is queued or running. A `failed` run carries none of the notices that
   describe result tables (`mainChannel`, `noSolution`, `focusUncalibrated`,
-  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`), since
+  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`,
+  `flatField`), since
   only a completed run has tables. A failed run may still have printed some:
   `mainChannel`, `noSolution` and `focusUncalibrated` come before the model
   loads, `saturated` and `noMicrotubules` after the last well, so a run whose
@@ -609,6 +624,12 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   that the run recorded a reason, and `notices` may name none.
   It is always `false` while the run is queued or running, whatever is on
   disk, by the same rule as `notices`.
+- `options` on the upload is a JSON string; `parseOptions`
+  (`essaysController.ts`) keeps the known keys of the right type and drops
+  everything else. Of them only `flatField` (boolean; `false` = no flat-field
+  correction, the worker's `--no-flat-field`) is stored, on the job row, and a
+  re-run sends it again (`rerunOptions`). A job stored before the column
+  (`NULL`) re-runs with the worker's default, correction on.
 - `error` may be an i18n key starting with `automatedEssays.error.`
   (`automatedEssays.error.emptyOutput`); the page translates it. Every other
   value is English text. A run refused for a channel without a role is

@@ -1991,6 +1991,8 @@ export default {
           'Cross-frame tracking runs automatically once every frame is finished, giving each filament a stable identity and colour. Before it runs, each frame segmented from the project page is decoded once more with the curves of its two neighbouring frames, so a filament is split the same way from frame to frame; a frame you have edited, or re-segmented in the editor, is left as it is.',
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
+        flatField:
+          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels and still images never are.',
       },
     },
 
@@ -2450,6 +2452,9 @@ export default {
       exportNote: 'A failed stage does not fail the export.',
       exportNoteText:
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
+      flatFieldNote: 'Intensities corrected for uneven illumination',
+      flatFieldNoteText:
+        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The last column, flatFieldProfile (flat_field_profile in the kymograph sheets), names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
     },
 
     // Automated Essays
@@ -2498,6 +2503,9 @@ export default {
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
         'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job.',
+      flatFieldNote: 'Uneven illumination is corrected by default.',
+      flatFieldNoteText:
+        'A TIRF field is dimmer at its edges, so the run measures the illumination from its own solution channel and divides signal_minus_background and net_mean_intensity by it; column flat_field_profile names the profile, and every other column stays raw. A channel without a usable solution channel is left uncorrected and the run card says so. Turn off Correct uneven illumination on the upload page to get plain differences; Run again keeps the choice.',
     },
 
     // Segmenter

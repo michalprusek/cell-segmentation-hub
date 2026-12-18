@@ -1964,6 +1964,8 @@ export default {
           'Sledování napříč snímky proběhne automaticky, jakmile jsou hotové všechny snímky, a dá každému vláknu stabilní identitu i barvu. Předtím se každý snímek segmentovaný ze stránky projektu dekóduje ještě jednou s křivkami obou sousedních snímků, aby se vlákno dělilo ze snímku na snímek stejně; snímek, který jste upravili nebo znovu segmentovali v editoru, zůstane, jak je.',
         kymographs:
           'Jakmile má video sledované mikrotubuly, stránka projektu nabídne zobrazení Kymografy a video editor tlačítko Kymografy, které otevře editor kymografu.',
+        flatField:
+          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály a statické snímky se neopravují nikdy.',
       },
     },
 
@@ -2422,6 +2424,9 @@ export default {
       exportNote: 'Neúspěch dílčí fáze export nezruší.',
       exportNoteText:
         'Volitelné fáze skončí jen varováním a zbytek balíčku se vytvoří. U intenzit mikrotubulů se navíc omezený běh zapíše přímo do balíčku, do metrics_status.json a do záhlaví průvodce metrikami — než se na list spolehnete, podívejte se tam.',
+      flatFieldNote: 'Intenzity opravené na nerovnoměrné osvětlení',
+      flatFieldNoteText:
+        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Poslední sloupec, flatFieldProfile (v listech kymografu flat_field_profile), uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
     },
 
     // Automatizované eseje
@@ -2471,6 +2476,9 @@ export default {
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
         'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete.',
+      flatFieldNote: 'Nerovnoměrné osvětlení se ve výchozím stavu opravuje.',
+      flatFieldNoteText:
+        'Pole TIRF je na okrajích tmavší, a proto běh změří osvětlení z vlastního kanálu roztoku a vydělí jím signal_minus_background a net_mean_intensity; sloupec flat_field_profile uvádí použitý profil a všechny ostatní sloupce zůstávají surové. Kanál bez použitelného kanálu roztoku zůstane neopravený a karta běhu to uvede. Když na stránce nahrávání vypnete Opravit nerovnoměrné osvětlení, dostanete prosté rozdíly; Spustit znovu volbu zachová.',
     },
 
     // Segmenter
