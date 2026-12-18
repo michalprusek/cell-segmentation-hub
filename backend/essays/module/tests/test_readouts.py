@@ -1047,6 +1047,18 @@ def test_a_partner_answer_only_a_skipped_well_holds_is_refused_with_why(folder):
     assert layout.answers_problem(lay, [*chosen, _user("Q6", "D04", "measure"), _user("Q6", "E05", "measure")]) is None
 
 
+def test_a_partner_answer_only_skipped_wells_hold_names_them_all(folder):
+    """The refusal above with two such wells: it names both and asks for one."""
+    files = [*_partner_only_in_a_well_to_skip(folder, ["640 Solution"]),
+             folder.add("WellF06_a.nd2", FakeND2([*THREE, "640 InSol"], base=1000))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    chosen = [_user("Q2", None, "TIRF_488"), _user("Q3", "TIRF_640", "640_InSol"), _user("Q6", "D04", "measure")]
+    assert layout.answers_problem(lay, [*chosen, _user("Q6", "E05", "skip"), _user("Q6", "F06", "skip")]) == (
+        "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 only in wells E05, F06, which these answers leave "
+        "unmeasured; measure one of them to keep '640_InSol'")
+    assert layout.answers_problem(lay, [*chosen, _user("Q6", "E05", "skip"), _user("Q6", "F06", "measure")]) is None
+
+
 def test_rule_partners_that_empty_the_run_together_are_asked_about(tmp_path, monkeypatch, folder, capsys):
     """Review of PR #718, round 3, finding 3 (ruled-partners-crossed, on main
     too). Each solution channel is read in one well, at another place in the
