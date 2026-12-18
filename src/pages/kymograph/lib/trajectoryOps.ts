@@ -4,6 +4,7 @@ import {
   type KymoTrajectory,
 } from '@/types/kymograph';
 import { frameIndexToRow, rdpSimplify } from '@/lib/kymographGeometry';
+import { lineIntersection } from '@/lib/polygonGeometry';
 
 // Edits of a kymograph's trajectories, as pure functions over the whole list.
 // Nothing is changed in place and a trajectory that an edit does not concern
@@ -13,10 +14,18 @@ import { frameIndexToRow, rdpSimplify } from '@/lib/kymographGeometry';
 // is where the pointer is, and the ML reads a trajectory back by interpolating
 // between two anchors row by row. Only a stored point is [frameIndex, column].
 // Where a frame was deleted the two differ, so every conversion goes through
-// `frames`. Rows are whole numbers on the way in; the overlay rounds.
+// `frames`. Rows are whole numbers on the way in; the overlay rounds. A cut
+// line is the exception: its two points are where the user clicked, and the
+// row it cuts after is found here.
 //
 // Every list an edit returns is one the server accepts: at least two points,
 // strictly increasing frames, columns on the kymograph, KYMO_LIMITS.
+
+/** A point on the kymograph where the user clicked, not rounded to a row. */
+export interface KymoCutPoint {
+  row: number;
+  column: number;
+}
 
 export interface KymoGeometry {
   /** frames[row] = Image.frameIndex, ascending. */
@@ -34,6 +43,7 @@ export type TrajectoryOpRefusal =
   | 'too_many_trajectories'
   | 'same_time_index'
   | 'endpoint'
+  | 'no_crossing'
   | 'not_found';
 
 export type TrajectoryOpResult =
@@ -58,6 +68,8 @@ export type TrajectoryEditCommand =
   | { type: 'deleteVertex'; id: string; vertexIndex: number }
   | { type: 'deleteTrajectory'; id: string }
   | { type: 'split'; id: string; row: number }
+  /** The Split tool: a cut line drawn by two clicks across the trajectory. */
+  | { type: 'cut'; id: string; from: KymoCutPoint; to: KymoCutPoint }
   | {
       type: 'merge';
       from: { id: string; row: number };
@@ -411,6 +423,54 @@ export function splitTrajectory(
     selectId: newId,
     warning: null,
   };
+}
+
+/**
+ * The row after which the line from `from` to `to` cuts `t` as it is drawn,
+ * or null when the line does not cross it. The first crossing in time counts,
+ * as the video editor's Slice takes the first crossing along a polyline
+ * (`slicePolyline`). The cut falls between the two rows the line passes
+ * between: a crossing at row 5.7 cuts the edge from row 5 to row 6.
+ */
+export function cutRow(
+  t: KymoTrajectory,
+  from: KymoCutPoint,
+  to: KymoCutPoint,
+  g: KymoGeometry
+): number | null {
+  const drawn: { x: number; y: number }[] = [];
+  for (const point of t.points) {
+    const row = rowOf(point, g);
+    if (row >= 0) drawn.push({ x: point[1], y: row });
+  }
+  const a = { x: from.column, y: from.row };
+  const b = { x: to.column, y: to.row };
+  for (let i = 0; i < drawn.length - 1; i++) {
+    const hit = lineIntersection(a, b, drawn[i], drawn[i + 1]);
+    // The epsilon keeps a crossing on a row (5.0, computed as 4.9999…) on it.
+    if (hit) return Math.min(Math.floor(hit.y + 1e-9), drawn[i + 1].y);
+  }
+  return null;
+}
+
+/**
+ * The Split tool's cut, as the video editor slices a polyline: a line drawn
+ * by two clicks across the selected trajectory splits it where the line
+ * crosses it (`cutRow`), with `splitTrajectory`'s rules and pieces.
+ */
+export function cutTrajectory(
+  list: readonly KymoTrajectory[],
+  id: string,
+  from: KymoCutPoint,
+  to: KymoCutPoint,
+  g: KymoGeometry,
+  newId: string
+): TrajectoryOpResult {
+  const found = list.find(t => t.id === id);
+  if (!found) return refuse('not_found');
+  const row = cutRow(found, from, to, g);
+  if (row === null) return refuse('no_crossing');
+  return splitTrajectory(list, id, row, g, newId);
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   frameIndexToRow,
   rdpSimplify,
   rowToFrameIndex,
+  shownFrame,
   trajectoryColor,
   trajectoryToSvgPoints,
 } from '../kymographGeometry';
@@ -38,6 +39,13 @@ describe('kymographGeometry', () => {
     expect(frameIndexToRow([0, 1, 3, 4], 9)).toBe(-1);
     expect(frameIndexToRow(ID.slice(0, 300), 299)).toBe(299);
     expect(rowToFrameIndex([0, 1, 3, 4], 2)).toBe(3);
+  });
+
+  it("shownFrame counts as the video editor's counter: a place in the list, from 1", () => {
+    expect(shownFrame([0, 1, 3, 4], 0)).toBe(1);
+    expect(shownFrame([0, 1, 3, 4], 3)).toBe(3);
+    expect(shownFrame([0, 1, 3, 4], 2)).toBeNull();
+    expect(shownFrame([], 0)).toBeNull();
   });
 
   it('draws (column,row) and skips frames that are not rows', () => {

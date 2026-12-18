@@ -5,7 +5,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -66,6 +65,11 @@ vi.mock('@/lib/kymographApi', async o => ({
 vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
   useKymographPreviewUpdates: vi.fn(),
 }));
+// The header's project crumb: its name is read from the project, which these
+// tests do not serve.
+vi.mock('../hooks/useProjectName', () => ({
+  useProjectName: () => 'Project 1',
+}));
 vi.mock('../components/KymographViewer', () => ({
   KymographViewer: ({
     children,
@@ -105,11 +109,10 @@ const jsdomLocation = () =>
     .location;
 const probe = () => screen.getByTestId('location');
 const row = (id: string) => screen.queryByTestId(`metrics-row-${id}`);
-const trackButton = (label: string) =>
-  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
-    'button',
-    { name: new RegExp(`^${label}\\b`) }
-  );
+/** The header's steps between microtubules (the list of them on the left is
+ *  gone since 2026-12-18). In these fixtures T2 comes after T1. */
+const nextTrackButton = () =>
+  screen.getByRole('button', { name: 'Next microtubule' });
 
 function renderApp() {
   return render(
@@ -154,7 +157,7 @@ async function openAndEdit() {
 async function forwardAfterDiscardedSwitch() {
   await openAndEdit();
   const popped = probe().dataset.state;
-  fireEvent.click(trackButton('T2'));
+  fireEvent.click(nextTrackButton());
   fireEvent.click(
     await screen.findByRole('button', { name: 'Discard changes' })
   );
@@ -251,9 +254,16 @@ describe('KymographEditor and the browser Back button', () => {
   it('Forward onto the entry a switch left: Back to project goes to the project', async () => {
     await forwardAfterDiscardedSwitch();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Project 1' }));
     await screen.findByText('PROJECT');
     expect(probe().textContent).toBe('/project/p1?view=kymographs');
+  });
+
+  it('Home asks about unsaved changes, as Back to project does', async () => {
+    await openAndEdit();
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    expect(await screen.findByText(UNSAVED_TITLE)).toBeInTheDocument();
+    expect(probe().textContent).toBe(URL_A);
   });
 
   it('Save in the Back prompt saves, then leaves', async () => {

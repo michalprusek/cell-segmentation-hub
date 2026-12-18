@@ -51,12 +51,6 @@ export const KYMO_SMOOTH_KEY = 'spheroseg.kymograph.smoothImage';
 export const kymoTrajectoriesVisibleKey = (userId: string) =>
   `spheroseg.kymograph.trajectoriesVisible.${userId}`;
 
-/** The right sidebar's width, per browser, apart from the video editor's
- *  (`useSidebarWidth`): it holds the metrics table, which wants more room. */
-export const KYMO_SIDEBAR_WIDTH_KEY = 'spheroseg.kymograph.sidebarWidth';
-/** What the metrics table had before the sidebar (`lg:w-[28rem]`). */
-export const KYMO_SIDEBAR_DEFAULT_WIDTH = 448;
-
 /** The videos kept per user; the least recently changed goes first. */
 export const KYMO_DISPLAY_MAX_VIDEOS = 100;
 

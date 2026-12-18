@@ -69,6 +69,7 @@ function setup(over: Partial<TrajectoryOverlayProps> = {}) {
     onFinishDraft: vi.fn(),
     onStartExtension: vi.fn(),
     onMergeFrom: vi.fn(),
+    onCutFrom: vi.fn(),
     onRowFocus: vi.fn(),
     ...over,
   };
@@ -104,6 +105,7 @@ const edits = (p: TrajectoryOverlayProps) => [
   p.onFinishDraft,
   p.onStartExtension,
   p.onMergeFrom,
+  p.onCutFrom!,
 ];
 
 describe('TrajectoryOverlay', () => {
@@ -456,16 +458,129 @@ describe('TrajectoryOverlay', () => {
     });
   });
 
-  it('splits with the Split tool', () => {
+  // As the video editor's Slice (since 2026-12-18): select the trajectory,
+  // then two clicks draw the line that cuts it.
+  it('the Split tool selects a trajectory first; empty space does nothing', () => {
     const { p } = setup({ tool: 'split' });
 
-    fireEvent.click(hit('m_1'), { clientX: 15, clientY: 4.6 });
+    fireEvent.click(background(), { clientX: 60, clientY: 40 });
+    expect(p.onSelect).not.toHaveBeenCalled();
+    expect(p.onCutFrom).not.toHaveBeenCalled();
 
-    expect(p.onCommand).toHaveBeenCalledWith({
-      type: 'split',
-      id: 'm_1',
-      row: 5,
+    fireEvent.click(hit('m_1'), { clientX: 15, clientY: 4.6 });
+    expect(p.onSelect).toHaveBeenCalledWith('m_1');
+    expect(p.onCutFrom).not.toHaveBeenCalled();
+    expect(p.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('then two clicks anywhere draw the cut line: the first starts it, the second cuts', () => {
+    const { p, rerender } = setup({ tool: 'split', selectedId: 'm_1' });
+    // No handles to drag while cutting: a click there is a point of the line.
+    expect(handles()).toHaveLength(0);
+
+    // Not rounded to a row: the line goes where the user clicked.
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4 });
+    expect(p.onCutFrom).toHaveBeenCalledWith({ row: 4.4, column: 10 });
+    expect(p.onCommand).not.toHaveBeenCalled();
+
+    rerender({
+      tool: 'split',
+      selectedId: 'm_1',
+      cutFrom: { row: 4.4, column: 10 },
     });
+    // The line follows the pointer from its first point.
+    fireEvent.mouseMove(background(), { clientX: 30, clientY: 5.2 });
+    const cut = screen.getByTestId('cut-line');
+    expect(['x1', 'y1', 'x2', 'y2'].map(a => cut.getAttribute(a))).toEqual([
+      '10',
+      '4.4',
+      '30',
+      '5.2',
+    ]);
+    expect(screen.getByTestId('cut-from')).toBeInTheDocument();
+
+    // The second point may be on a line, the selected one or another.
+    fireEvent.click(hit('e_1'), { clientX: 30, clientY: 5.2 });
+    expect(p.onCommand).toHaveBeenCalledTimes(1);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'cut',
+      id: 'm_1',
+      from: { row: 4.4, column: 10 },
+      to: { row: 5.2, column: 30 },
+    });
+    expect(p.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('a zoom from the keyboard moves the end of the line with the kymograph under the pointer', () => {
+    const { p, rerender } = setup({ tool: 'split', selectedId: 'm_1' });
+    const cutting = { tool: 'split' as const, selectedId: 'm_1' };
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4 });
+    rerender({ ...cutting, cutFrom: { row: 4.4, column: 10 } });
+    fireEvent.mouseMove(background(), { clientX: 30, clientY: 5.2 });
+
+    // + zooms in twice as far around the origin; the pointer has not moved.
+    const zoomed = (x: number, y: number) => ({ column: x / 2, row: y / 2 });
+    rerender({
+      ...cutting,
+      cutFrom: { row: 4.4, column: 10 },
+      toKymo: zoomed,
+    });
+    const cut = screen.getByTestId('cut-line');
+    expect([cut.getAttribute('x2'), cut.getAttribute('y2')]).toEqual([
+      '15',
+      '2.6',
+    ]);
+
+    // The click there cuts along the line shown.
+    fireEvent.click(background(), { clientX: 30, clientY: 5.2 });
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'cut',
+      id: 'm_1',
+      from: { row: 4.4, column: 10 },
+      to: { row: 2.6, column: 15 },
+    });
+  });
+
+  it('the second click of a double click does not end the line where it starts', () => {
+    const { p } = setup({
+      tool: 'split',
+      selectedId: 'm_1',
+      cutFrom: { row: 4.4, column: 10 },
+    });
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4, detail: 2 });
+    expect(p.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('a quick second click away from the first is a point of the line', () => {
+    const { p, rerender } = setup({ tool: 'split', selectedId: 'm_1' });
+    fireEvent.click(background(), { clientX: 10, clientY: 4.4, detail: 1 });
+    rerender({
+      tool: 'split',
+      selectedId: 'm_1',
+      cutFrom: { row: 4.4, column: 10 },
+    });
+    // On the spot of the first: a double click, nothing.
+    fireEvent.click(background(), { clientX: 11, clientY: 4.4, detail: 2 });
+    expect(p.onCommand).not.toHaveBeenCalled();
+    // Away from it, as quick: the line ends there.
+    fireEvent.click(background(), { clientX: 30, clientY: 5.2, detail: 3 });
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'cut',
+      id: 'm_1',
+      from: { row: 4.4, column: 10 },
+      to: { row: 5.2, column: 30 },
+    });
+  });
+
+  it('a cut line ends on the kymograph', () => {
+    const { p } = setup({ tool: 'split', selectedId: 'm_1' });
+    fireEvent.click(background(), { clientX: 500, clientY: -20 });
+    expect(p.onCutFrom).toHaveBeenCalledWith({ row: -0.5, column: 99.5 });
+  });
+
+  it('shows no cut line without a selected trajectory', () => {
+    setup({ tool: 'split', cutFrom: { row: 4.4, column: 10 } });
+    expect(screen.queryByTestId('cut-line')).toBeNull();
   });
 
   it('deletes a whole trajectory with the Delete tool, in one command', () => {

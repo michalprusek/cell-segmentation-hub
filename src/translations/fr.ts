@@ -474,8 +474,7 @@ export default {
     },
     flatField: {
       label: 'Corriger l’éclairage inégal (flat field)',
-      help:
-        'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      help: 'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       pick: 'Choisir les fichiers de référence',
       pickHint:
         'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. Un .tif à un seul canal indique sa raie dans le nom du fichier (InSol 488.tif). L’IRM n’est jamais corrigé.',
@@ -508,9 +507,11 @@ export default {
         irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
         lineConflict:
           'le nom d’un canal et la raie laser enregistrée dans son fichier se contredisent',
-        notSmooth: 'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
+        notSmooth:
+          'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
         saturated: 'la référence est saturée (surexposée)',
-        offsetMismatch: 'la référence a été acquise avec un autre réglage de la caméra',
+        offsetMismatch:
+          'la référence a été acquise avec un autre réglage de la caméra',
         other: 'le profil n’a pas pu être construit',
       },
       timeApart:
@@ -2337,7 +2338,7 @@ export default {
       editing: 'Modifier les trajectoires',
       editingList: {
         tools:
-          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire là où vous cliquez, J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils quand le focus est sur la page, le kymographe ou la barre (ailleurs, Tab déplace le focus comme d’habitude), et ne font rien au milieu d’un tracé ou d’une fusion ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
+          'Les outils sont sur la barre à gauche du kymographe, comme dans l’éditeur vidéo : V sélectionne, P dessine (cliquez pour ajouter des points, double-cliquez ou Entrée pour terminer, Échap pour annuler ; commencer sur une extrémité de la trajectoire sélectionnée la prolonge à partir de là), S coupe une trajectoire comme Découper dans l’éditeur vidéo (cliquez sur la trajectoire, puis sur deux points d’une ligne qui la traverse ; Échap revient d’une étape), J fusionne deux trajectoires, D supprime la trajectoire sur laquelle vous cliquez. Tab et Maj+Tab parcourent les outils quand le focus est sur la page, le kymographe ou la barre (ailleurs, Tab déplace le focus comme d’habitude), et ne font rien au milieu d’un tracé, d’une fusion ou d’une coupe ; un nouveau clic sur l’outil actif revient à Sélectionner. (Jusqu’en décembre 2026, D dessinait et M fusionnait.)',
         vertices:
           'Faites glisser un sommet de la trajectoire sélectionnée pour le déplacer et cliquez droit dessus pour le supprimer ; Maj+clic sur un segment de la trajectoire sélectionnée en insère un.',
         firstEdit:
@@ -2351,9 +2352,8 @@ export default {
         metrics:
           'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau. La colonne Bord affiche ← → ↔ quand une trajectoire atteint le bord gauche ou droit du kymographe et ↑ ↓ ↕ quand elle atteint la première ou la dernière image (à 5 images près) : sa course est alors coupée par le champ de vue ou par l’enregistrement.',
         display:
-          'Affichage, en haut de la barre latérale, fonctionne comme dans l’éditeur vidéo : Lisser l’image, un histogramme avec Auto, Min et Max, Luminosité, Contraste et Réinitialiser. Le kymographe est dessiné dans votre navigateur à partir de ses intensités brutes, dans la couleur du canal. Ce navigateur mémorise Min, Max, Luminosité et Contraste par utilisateur, vidéo et canal, séparément de ceux de l’éditeur vidéo, et Lisser l’image pour tous les kymographes ; tant que vous ne les modifiez pas, Min et Max couvrent toutes les intensités du kymographe, de la plus sombre à la plus claire, comme dans l’éditeur vidéo. Si le serveur n’envoie pas d’intensités brutes, Min et Max ne sont pas proposés et Luminosité, Contraste et Lisser l’image agissent sur l’image du serveur.',
-        hide:
-          'L’œil de la barre et de la section Trajectoires (touche T) masque les trajectoires pour que vous voyiez le kymographe en dessous ; les bandes des images modifiées restent. Choisir un outil les affiche à nouveau ; Suppr, Annuler et Rétablir attendent tant qu’elles sont masquées, car ils modifieraient des lignes que vous ne voyez pas. Ce navigateur mémorise le choix.',
+          'Affichage, dans la barre latérale, fonctionne comme dans l’éditeur vidéo : Lisser l’image, un histogramme avec Auto, Min et Max, Luminosité, Contraste et Réinitialiser. Le kymographe est dessiné dans votre navigateur à partir de ses intensités brutes, dans la couleur du canal. Ce navigateur mémorise Min, Max, Luminosité et Contraste par utilisateur, vidéo et canal, séparément de ceux de l’éditeur vidéo, et Lisser l’image pour tous les kymographes ; tant que vous ne les modifiez pas, Min et Max couvrent toutes les intensités du kymographe, de la plus sombre à la plus claire, comme dans l’éditeur vidéo. Si le serveur n’envoie pas d’intensités brutes, Min et Max ne sont pas proposés et Luminosité, Contraste et Lisser l’image agissent sur l’image du serveur.',
+        hide: 'L’œil de la barre et de la section Trajectoires (touche T) masque les trajectoires pour que vous voyiez le kymographe en dessous ; les bandes des images modifiées restent. Choisir un outil les affiche à nouveau ; Suppr, Annuler et Rétablir attendent tant qu’elles sont masquées, car ils modifieraient des lignes que vous ne voyez pas. Ce navigateur mémorise le choix.',
       },
       shortcutGroups: {
         tools: 'Outils',
@@ -2371,7 +2371,7 @@ export default {
         redo: 'Rétablir',
         save: 'Enregistrer',
         finish: 'Terminer le dessin',
-        cancel: 'Annuler le dessin ou la fusion',
+        cancel: 'Annuler le dessin, la fusion ou la coupe',
         deleteTool: 'Outil Supprimer',
         cycleTools: 'Outil suivant / précédent',
         zoom: 'Zoom avant / arrière, ajuster',
@@ -3341,7 +3341,8 @@ export default {
         none: "Reste à l'intérieur du microtubule",
       },
       timeEdge: {
-        first: "Atteint la première trame (a pu commencer avant l'enregistrement)",
+        first:
+          "Atteint la première trame (a pu commencer avant l'enregistrement)",
         last: "Atteint la dernière trame (peut se poursuivre après l'enregistrement)",
         both: 'Atteint la première et la dernière trame',
         none: "Commence et se termine pendant l'enregistrement",
@@ -3554,9 +3555,11 @@ export default {
         'les images de solution sont trop faibles pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
       badFit:
         'les images de solution ne donnent pas de profil d’éclairage utilisable',
-      notSmooth: 'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',
+      notSmooth:
+        'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',
       saturated: 'les images de solution sont saturées (surexposées)',
-      offsetMismatch: 'les images de solution ont été acquises avec un autre réglage de la caméra',
+      offsetMismatch:
+        'les images de solution ont été acquises avec un autre réglage de la caméra',
       otherLine:
         'le canal de solution choisi pour lui n’indique pas la même raie laser',
       other: 'les images de solution n’ont pas pu être utilisées',
@@ -3617,12 +3620,10 @@ export default {
         other: 'son rôle n’est pas clair',
       },
       q1: 'Qu’est-ce que {{name}} ?',
-      q2:
-        'Quel canal va dans results.csv ? Chaque autre canal mesuré a sa propre table.',
+      q2: 'Quel canal va dans results.csv ? Chaque autre canal mesuré a sa propre table.',
       q3: 'Quel canal de solution correspond à {{channel}} ?',
       q3None: 'aucun (la colonne de solution reste vide)',
-      q5:
-        'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
+      q5: 'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
       q5Recording: 'enregistrement {{n}}',
       q5Both: 'les deux',
       q5Detail: '{{time}} · positions : {{positions}} · {{files}}',
@@ -3705,13 +3706,11 @@ export default {
       empty: 'Aucune trajectoire sur ce kymographe.',
     },
     trackList: {
-      title: 'Microtubules',
       empty:
         'Cette vidéo n’a aucun microtubule suivi. Utilisez « Afficher le kymographe » sur une polyligne dans l’éditeur vidéo pour en voir une non suivie.',
       edited: 'Modifié',
       needsReview: 'À vérifier',
       frames: 'Images {{first}}–{{last}}',
-      previewPending: 'Aperçu pas encore généré',
       untracked: 'Polyligne non suivie · image {{frame}}',
       untrackedNoFrame: 'Polyligne non suivie',
       orphansTitle: 'Modifications orphelines',
@@ -3769,7 +3768,8 @@ export default {
       },
       select: 'Sélectionner des trajectoires et des sommets',
       draw: 'Dessiner une trajectoire : cliquez pour ajouter des points, double-cliquez ou appuyez sur Entrée pour terminer. Commencez sur une extrémité de la trajectoire sélectionnée pour la prolonger',
-      split: 'Couper une trajectoire à l’endroit du clic',
+      split:
+        'Couper : cliquez sur une trajectoire, puis sur deux points d’une ligne qui la traverse',
       merge:
         'Fusionner : cliquez sur un point d’une trajectoire, puis sur une autre',
       deleteTrajectory: 'Supprimer la trajectoire sélectionnée',
@@ -3782,7 +3782,7 @@ export default {
       nextTrack: 'Microtubule suivant',
       finishDraft:
         'Terminer la trajectoire ou le prolongement en cours de dessin',
-      cancel: 'Annuler le dessin ou la fusion',
+      cancel: 'Annuler le dessin, la fusion ou la coupe',
       rightClickVertex: 'Clic droit sur un sommet',
       shiftClickSegment: 'Maj+clic sur un segment',
       deleteTool:
@@ -3822,11 +3822,52 @@ export default {
       windowFailed:
         'Les intensités brutes de ce kymographe n’ont pas pu être lues : Min et Max ne sont pas disponibles. Luminosité et Contraste restent actifs.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Cliquez sur une trajectoire pour la sélectionner ; faites glisser ses points pour les déplacer',
+        vertices:
+          'Maj+clic sur la trajectoire sélectionnée ajoute un point ; clic droit sur un point le supprime',
+      },
+      draw: {
+        start: 'Cliquez pour placer le premier point',
+        extend:
+          'Ou cliquez sur une extrémité de la trajectoire sélectionnée pour la prolonger à partir de là',
+        next: 'Cliquez pour ajouter des points',
+        finish: 'Double-clic ou Entrée termine ; Échap annule',
+      },
+      split: {
+        select: '1. Cliquez sur une trajectoire pour la sélectionner',
+        first: '2. Cliquez là où la ligne de coupe commence',
+        second:
+          '3. Cliquez là où elle se termine : la trajectoire est coupée là où la ligne la traverse',
+        cancel: 'Échap revient d’une étape',
+      },
+      merge: {
+        first: '1. Cliquez sur un point d’une trajectoire',
+        second:
+          '2. Cliquez sur un point de l’autre : la plus précoce est gardée jusqu’à son point, la plus tardive à partir du sien',
+        cancel: 'Échap annule',
+      },
+      delete: {
+        click: 'Cliquez sur une trajectoire pour la supprimer',
+        undo: 'Ctrl+Z la rétablit',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trajectoires :',
+      points: 'Points :',
+      selected: 'Sélectionnée :',
+      hidden: 'Trajectoires masquées',
+    },
     header: {
       backToProject: 'Retour au projet',
       videoEditor: 'Éditeur vidéo',
       previousTrack: 'Microtubule précédent',
       nextTrack: 'Microtubule suivant',
+      previous: 'Précédent',
+      next: 'Suivant',
+      position: 'Microtubule {{current}} sur {{total}}',
       saved: 'Enregistré',
       unsaved: 'Modifications non enregistrées',
       saving: 'Enregistrement…',
@@ -3887,6 +3928,8 @@ export default {
         'Ce kymographe a déjà le nombre maximal de trajectoires ({{max}}).',
       same_time_index: 'Impossible de relier deux points de la même image.',
       endpoint: 'Impossible de couper une trajectoire à son extrémité.',
+      no_crossing:
+        'La ligne ne traverse pas la trajectoire sélectionnée. Cliquez sur deux points de part et d’autre de celle-ci.',
       not_found: 'Cette trajectoire n’existe plus.',
       piece_dropped: 'Un morceau de moins de 2 points a été supprimé.',
     },

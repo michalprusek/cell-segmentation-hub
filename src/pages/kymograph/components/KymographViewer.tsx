@@ -58,6 +58,12 @@ export interface KymographViewerProps {
    *  preserveAspectRatio="none">: a point at (column, row) is drawn at the
    *  centre of that image pixel. */
   children?: (api: KymographViewerApi) => ReactNode;
+  /** The border's colour classes: the tool in hand, as the video editor's
+   *  canvas border. Default the neutral gray. */
+  frameClassName?: string;
+  /** Laid over the viewport, unzoomed, in its top left corner's frame (the
+   *  tool's instructions). */
+  overlay?: ReactNode;
 }
 
 interface View {
@@ -107,6 +113,8 @@ export function KymographViewer({
   errorMessage,
   panOnLeftDrag,
   children,
+  frameClassName,
+  overlay,
 }: KymographViewerProps) {
   const { t } = useLanguage();
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -288,7 +296,9 @@ export function KymographViewer({
           <div
             ref={viewportRef}
             data-testid="kymograph-viewport"
-            className="relative h-full min-h-0 w-full select-none overflow-hidden rounded border bg-black/20"
+            className={`relative h-full min-h-0 w-full select-none overflow-hidden rounded-lg border-4 bg-black/20 transition-colors duration-200 ${
+              frameClassName ?? 'border-gray-200 dark:border-gray-700'
+            }`}
             style={{ cursor }}
             onMouseDownCapture={onMouseDownCapture}
             onMouseDown={onMouseDown}
@@ -346,6 +356,7 @@ export function KymographViewer({
                 </span>
               </div>
             )}
+            {overlay}
           </div>
         </div>
       </div>
