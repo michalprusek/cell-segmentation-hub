@@ -611,6 +611,13 @@ def _median_interval_ms(timestamps_s: list[float]) -> float | None:
 
 
 _PLANE_TAG_RE = re.compile(r"<Plane\b([^>]*)>", re.IGNORECASE)
+#: The first ``<Image>`` element (any namespace prefix): series 0, the one the
+#: extractor reads (``tf.series[0]``). A file with several series carries a
+#: ``<Plane>`` list per image, and the others' times are not this movie's.
+_FIRST_IMAGE_RE = re.compile(
+    r"<(?:[\w.-]+:)?Image\b[^>]*>(.*?)</(?:[\w.-]+:)?Image\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
 _THE_T_RE = re.compile(r'\bTheT="(\d+)"', re.IGNORECASE)
 _DELTA_T_RE = re.compile(r'\bDeltaT="([0-9.eE+-]+)"', re.IGNORECASE)
 _DELTA_T_UNIT_RE = re.compile(r'\bDeltaTUnit="([^"]+)"', re.IGNORECASE)
@@ -625,11 +632,15 @@ def _ome_frame_times_ms(ome: str, t_count: int) -> list[float] | None:
     """Recorded time of every frame from OME-XML ``<Plane TheT DeltaT>``.
 
     One time per frame index ``TheT`` (the earliest plane of that timepoint
-    when several channels or Z slices carry one). All or nothing: unless the
+    when several channels or Z slices carry one), from the FIRST ``<Image>``
+    only: the pixels are series 0. All or nothing: unless the
     planes name exactly the frames ``0 .. t_count - 1``, each with a DeltaT in
     a known unit, there is no per-frame clock and None is returned — the
     nominal interval (``_detect_frame_interval_ms``) is then the only timing.
     """
+    first_image = _FIRST_IMAGE_RE.search(ome)
+    if first_image is not None:
+        ome = first_image.group(1)
     by_t: dict[int, float] = {}
     for tag in _PLANE_TAG_RE.finditer(ome):
         attrs = tag.group(1)

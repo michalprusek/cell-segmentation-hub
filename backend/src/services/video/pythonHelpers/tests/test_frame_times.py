@@ -185,6 +185,21 @@ def test_ome_without_a_time_for_every_frame_gives_none(planes, t_count):
     assert _ome_frame_times_ms(_ome(planes), t_count) is None
 
 
+def test_ome_reads_only_the_first_image_the_pixels_come_from():
+    # The extractor reads series 0 (`tf.series[0]`), the first <Image>; a
+    # second series' planes must not be merged into its clock.
+    first = [(t, 0, 5.0 * t, "s") for t in range(3)]            # 0, 5, 10 s
+    second = [(0, 0, 1.0, "s"), (1, 0, 3.0, "s"), (2, 0, 11.0, "s")]
+    ome = (
+        "<OME>"
+        + _ome(first)[len("<OME>"):-len("</OME>")]
+        + _ome(second)[len("<OME>"):-len("</OME>")]
+        + "</OME>"
+    )
+    assert ome.count("<Image>") == 2
+    assert _ome_frame_times_ms(ome, 3) == pytest.approx([0.0, 5000.0, 10000.0])
+
+
 def test_reference_values_are_what_the_docstring_says():
     steps = np.diff(GAPPED_S)
     assert steps.max() == pytest.approx(44.696)
