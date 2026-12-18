@@ -48,6 +48,7 @@ import os
 import threading
 import uuid
 from collections import OrderedDict
+from importlib import metadata as importlib_metadata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Literal, NamedTuple, Optional, Tuple
@@ -80,25 +81,56 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Raise whenever ``/kymograph`` would answer the SAME request differently: the
-# colour rendering of ``png_base64``, the raw encoding (``_encode_raw_png``),
-# trajectory detection or measurement, the edge tolerances
+# Raise whenever a CODE change makes ``/kymograph`` answer the SAME request
+# differently: the colour rendering of ``png_base64``, the raw encoding
+# (``_encode_raw_png``), sampling, trajectory detection or measurement (this
+# file, ``models/kymobutler``, ``models/mt_measure.py``), the edge tolerances
 # (``TIME_EDGE_TOL_ROWS``), the fields of a track. Node keeps answers on disk
 # under a version that contains ``kymograph_answer_version()``
 # (``backend/src/services/kymographs/kymographRenderStore.ts``) and never
-# expires them, so an answer that changes without this changing is served stale
-# for ever. The default KymoButler weights are added by the function, from the
-# environment, so a weights switch needs no edit here.
+# expires them, so an answer that changes without the version changing is
+# served stale for ever. The function adds what changes without an edit here:
+# the default KymoButler weights (from the environment) and the installed
+# versions of ``KYMOGRAPH_LIBRARIES``. A requirement outside that list that
+# changes the answer still needs a raise here.
 KYMOGRAPH_ANSWER_REVISION = "2026-12-18.1"
+
+# The installed distributions a kymograph answer depends on: sampling (numpy,
+# scipy), KymoButler's network and post-processing (torch, scikit-image,
+# opencv) and the PNGs (Pillow). Their versions are part of the answer
+# version, so a bump of any of them in requirements.txt retires every kept
+# answer.
+KYMOGRAPH_LIBRARIES = (
+    "numpy",
+    "scipy",
+    "scikit-image",
+    "opencv-python-headless",
+    "Pillow",
+    "torch",
+)
+
+
+def _library_versions(lookup=importlib_metadata.version) -> str:
+    """``name=version`` of each of ``KYMOGRAPH_LIBRARIES``, comma-separated;
+    ``absent`` for one that is not installed, which is as much a version as
+    any other."""
+    parts = []
+    for dist in KYMOGRAPH_LIBRARIES:
+        try:
+            parts.append(f"{dist}={lookup(dist)}")
+        except importlib_metadata.PackageNotFoundError:
+            parts.append(f"{dist}=absent")
+    return ",".join(parts)
 
 
 _answer_version: Optional[str] = None
 
 
 def kymograph_answer_version() -> Optional[str]:
-    """What this ML answers a kymograph request with: the revision above and
-    the BiNet weights a request without ``kymobutler_weights`` runs (the name
-    and, for a staged variant, its pinned SHA256).
+    """What this ML answers a kymograph request with: the revision above, the
+    BiNet weights a request without ``kymobutler_weights`` runs (the name and,
+    for a staged variant, its pinned SHA256) and the versions of
+    ``KYMOGRAPH_LIBRARIES``.
 
     Kept for the process once known: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read
     once at import and a weights switch is an ml recreate. None, and asked
@@ -122,7 +154,9 @@ def kymograph_answer_version() -> Optional[str]:
                 exc,
             )
             return None
-        _answer_version = f"{KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}"
+        _answer_version = (
+            f"{KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+{_library_versions()}"
+        )
     return _answer_version
 
 
@@ -2364,8 +2398,12 @@ def _encode_raw_png(kymo: np.ndarray, mn: float, mx: float) -> str:
     coloured from, to within 0.5/65535, which is what lets Node draw the same
     picture in another colour (``kymographRecolour.ts``). An empty range
     (``mx - mn`` not above the 1e-9 the picture divides by) writes every q as
-    0, as the picture paints it; so does a NaN, which no sampler path produces
-    today.
+    0, as the picture paints it. A NaN sample over a finite range is written
+    as 0. In an answer the range is ``kymo.min()`` .. ``kymo.max()``, so a NaN
+    anywhere (no sampler path produces one today) makes the range itself NaN:
+    every q is 0, the answer's ``raw_min`` / ``raw_max`` are serialised as
+    null, and Node drops the raw samples (``rawOf`` in kymographService.ts),
+    so the editor shows ``png_base64``.
 
     Little-endian ``uint16`` makes Pillow open it as mode ``I;16``, which its
     PNG writer stores as bit depth 16, colour type 0 (grayscale), big-endian

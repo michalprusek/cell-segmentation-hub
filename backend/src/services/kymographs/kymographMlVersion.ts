@@ -1,10 +1,12 @@
 /**
  * Which kymographs the ML would compute now: its answer version, the
- * `KYMOGRAPH_ANSWER_REVISION` of `tracker_kymograph.py` and the default BiNet
- * weights (name and pinned SHA256). The kymograph store
- * (`kymographRenderStore.ts`) names it in every version it keeps, so an ml
- * deploy that would answer differently (a raised revision, other weights)
- * makes every kept answer a miss, with no Node change.
+ * `KYMOGRAPH_ANSWER_REVISION` of `tracker_kymograph.py`, the default BiNet
+ * weights (name and pinned SHA256) and the installed versions of the
+ * libraries the answer depends on (`KYMOGRAPH_LIBRARIES` there). The
+ * kymograph store (`kymographRenderStore.ts`) names it in every version it
+ * keeps, so an ml deploy that would answer differently (a raised revision,
+ * other weights, a library bump) makes every kept answer a miss, with no
+ * Node change.
  *
  * Asked of the ML (`GET /api/v1/kymograph/version`, a cached string there)
  * at most every `ML_VERSION_FRESH_MS`, and noted from every kymograph answer

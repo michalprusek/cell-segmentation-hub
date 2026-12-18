@@ -315,15 +315,20 @@ colour from it (`kymographRecolour.ts`) within one level of `png_base64`.
 Node retries once without the field when an ml container older than it
 answers 422.
 
-Every answer carries `answer_version`, `KYMOGRAPH_ANSWER_REVISION` plus the
-default BiNet weights (`<name>:<sha256 or "upstream">`), and
-`GET /api/v1/kymograph/version` answers the same `{ "answer_version": … }`
-(null when the default weights do not resolve). Node names it in every
-kymograph it keeps on disk (`kymographRenderStore.ts`), so **raise
-`KYMOGRAPH_ANSWER_REVISION` in `tracker_kymograph.py` whenever this endpoint
-would answer the same request differently**: rendering, the raw encoding,
-detection, measurement, `TIME_EDGE_TOL_ROWS`, a field of a track. A weights
-switch needs no edit.
+Every answer carries `answer_version`: `KYMOGRAPH_ANSWER_REVISION`, the
+default BiNet weights (`<name>:<sha256 or "upstream">`) and the installed
+versions of `KYMOGRAPH_LIBRARIES` (numpy, scipy, scikit-image,
+opencv-python-headless, Pillow, torch; `name=version`, `absent` when not
+installed), joined by `+`. `GET /api/v1/kymograph/version` answers the same
+`{ "answer_version": … }` (null when the default weights do not resolve).
+Node names it in every kymograph it keeps on disk (`kymographRenderStore.ts`)
+and never expires them, so **raise `KYMOGRAPH_ANSWER_REVISION` in
+`tracker_kymograph.py` whenever a code change makes this endpoint answer the
+same request differently**: rendering, the raw encoding, sampling, detection,
+measurement (`tracker_kymograph.py`, `models/kymobutler`,
+`models/mt_measure.py`), `TIME_EDGE_TOL_ROWS`, a field of a track; also for a
+requirement outside `KYMOGRAPH_LIBRARIES` that changes the answer. A weights
+switch or a bump of one of those libraries needs no edit.
 
 ### `POST /api/v1/kymograph/batch`
 

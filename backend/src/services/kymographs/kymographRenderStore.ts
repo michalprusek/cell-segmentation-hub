@@ -44,9 +44,12 @@
  * computed, if what it was computed from is still what the version names
  * (`kymographRender.ts`). There is no expiry: what the version does not name
  * stays valid for ever. So **raise `KYMO_STORE_SCHEMA` when Node would answer
- * differently from the same ML answer**: the stored shape, Node's mapping of
- * the ML answer, the store defaults. A change in the ML raises
- * `KYMOGRAPH_ANSWER_REVISION` in `tracker_kymograph.py` instead.
+ * differently from the same ML answer**: the stored shape (`toStoredPart`,
+ * `validStored`), Node's mapping of the ML answer (`mapMlPayload` in
+ * kymographService.ts), the store defaults. A code change in the ML raises
+ * `KYMOGRAPH_ANSWER_REVISION` in `tracker_kymograph.py` instead; other
+ * weights and a bump of a library in its `KYMOGRAPH_LIBRARIES` change the
+ * answer version by themselves.
  *
  * The frame stamp costs one stat per frame, so it is kept for
  * `FRAME_STAMP_TTL_MS` per (container, channel, frames); a frame file
@@ -77,7 +80,8 @@ import {
 } from './kymographPreviewPaths';
 import type { TrackIndex } from './trackIndex';
 
-/** Raise to retire every stored answer (see the module comment for when).
+/** Raise to retire every stored answer: a change of the stored shape, of
+ *  `mapMlPayload` or of the store defaults (the module comment says more).
  *  2 (2026-12-18): files named by geometry, not trackId; the ML's answer
  *  version in every version; raw samples as levels over their range. */
 export const KYMO_STORE_SCHEMA = 2;

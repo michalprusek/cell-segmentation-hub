@@ -186,24 +186,28 @@ def test_every_answer_names_the_version_of_the_ml_that_computed_it(
     frames, monkeypatch
 ):
     monkeypatch.setattr(tk, "_answer_version", None)
+    monkeypatch.setattr(tk, "_library_versions", lambda: "numpy=1.26.4")
     monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "stock")
     kb = types.ModuleType("kymobutler")
     kb.BINET_WEIGHTS_SHA256 = {"finetuned": "33bf"}
     monkeypatch.setitem(sys.modules, "kymobutler", kb)
     res = _render(_payload(frames))
-    assert res.answer_version == f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream"
+    assert res.answer_version == (
+        f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream+numpy=1.26.4"
+    )
     # The route Node asks before it looks for a kept answer says the same.
     assert tk.kymograph_version().answer_version == res.answer_version
 
 
 def test_the_version_names_a_staged_variant_by_its_sha(monkeypatch):
     monkeypatch.setattr(tk, "_answer_version", None)
+    monkeypatch.setattr(tk, "_library_versions", lambda: "numpy=1.26.4")
     monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "finetuned")
     kb = types.ModuleType("kymobutler")
     kb.BINET_WEIGHTS_SHA256 = {"finetuned": "33bf"}
     monkeypatch.setitem(sys.modules, "kymobutler", kb)
     assert tk.kymograph_answer_version() == (
-        f"{tk.KYMOGRAPH_ANSWER_REVISION}+finetuned:33bf"
+        f"{tk.KYMOGRAPH_ANSWER_REVISION}+finetuned:33bf+numpy=1.26.4"
     )
 
 
@@ -211,6 +215,7 @@ def test_a_default_that_does_not_resolve_is_no_version_and_is_asked_again(
     monkeypatch,
 ):
     monkeypatch.setattr(tk, "_answer_version", None)
+    monkeypatch.setattr(tk, "_library_versions", lambda: "numpy=1.26.4")
 
     def unknown(_w):
         raise ValueError("unknown KymoButler BiNet weights 'finetuend'")
@@ -224,5 +229,40 @@ def test_a_default_that_does_not_resolve_is_no_version_and_is_asked_again(
     kb.BINET_WEIGHTS_SHA256 = {}
     monkeypatch.setitem(sys.modules, "kymobutler", kb)
     assert tk.kymograph_answer_version() == (
-        f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream"
+        f"{tk.KYMOGRAPH_ANSWER_REVISION}+stock:upstream+numpy=1.26.4"
     )
+
+
+def test_the_version_names_each_library_the_answer_depends_on():
+    installed = {
+        "numpy": "1.26.4",
+        "scipy": "1.15.3",
+        "scikit-image": "0.25.2",
+        "opencv-python-headless": "4.11.0.86",
+        "Pillow": "12.3.0",
+    }
+
+    def lookup(dist):
+        if dist not in installed:
+            raise tk.importlib_metadata.PackageNotFoundError(dist)
+        return installed[dist]
+
+    assert tk._library_versions(lookup) == (
+        "numpy=1.26.4,scipy=1.15.3,scikit-image=0.25.2,"
+        "opencv-python-headless=4.11.0.86,Pillow=12.3.0,torch=absent"
+    )
+
+
+def test_a_library_bump_is_another_answer_version(monkeypatch):
+    # What retires the store's answers when requirements.txt moves a library,
+    # with no edit of KYMOGRAPH_ANSWER_REVISION.
+    monkeypatch.setattr(tk, "resolve_binet_weights", lambda _w: "stock")
+    kb = types.ModuleType("kymobutler")
+    kb.BINET_WEIGHTS_SHA256 = {}
+    monkeypatch.setitem(sys.modules, "kymobutler", kb)
+    versions = []
+    for libs in ("scipy=1.15.3", "scipy=1.16.0"):
+        monkeypatch.setattr(tk, "_answer_version", None)
+        monkeypatch.setattr(tk, "_library_versions", lambda libs=libs: libs)
+        versions.append(tk.kymograph_answer_version())
+    assert versions[0] != versions[1]
