@@ -99,8 +99,8 @@ class RunFlat:
     key: str                  # the layout's channel key, e.g. TIRF_488
     channel: str              # the measured channel's recorded name
     solution_channel: str     # its solution partner's name, "" without one
-    shape: "tuple[int, int]"  # frame (height, width)
-    profile: "Optional[flat_field.FlatFieldProfile]"
+    shape: tuple[int, int]    # frame (height, width)
+    profile: Optional[flat_field.FlatFieldProfile]
     reason: str = ""          # one of SKIP_REASONS when there is no profile
     message: str = ""         # the full reason, for run_settings.json and the log
 
@@ -133,7 +133,7 @@ def _skip_reason(exc: Exception) -> str:
     return _REASONS.get(reason or "", "other")
 
 
-def _ceiling(f: "nd2.ND2File") -> "Optional[float]":
+def _ceiling(f: nd2.ND2File) -> Optional[float]:
     """The camera's largest count, from the file's significant bits; None if unrecorded."""
     try:
         bits = int(f.attributes.bitsPerComponentSignificant)
@@ -142,7 +142,7 @@ def _ceiling(f: "nd2.ND2File") -> "Optional[float]":
     return float(2 ** bits - 1) if 8 <= bits <= 16 else None
 
 
-def partner_line_conflict(channel: "PlanChannel", plan: "Plan") -> "Optional[str]":
+def partner_line_conflict(channel: PlanChannel, plan: Plan) -> Optional[str]:
     """Why ``channel``'s solution partner cannot stand for its illumination, or None.
 
     A partner rule 4 chose is of the channel's own line (see the module doc).
@@ -159,7 +159,7 @@ def partner_line_conflict(channel: "PlanChannel", plan: "Plan") -> "Optional[str
         return None
     theirs = partner.name if partner is not None else channel.solution
 
-    def line(wl: "Optional[int]") -> str:
+    def line(wl: Optional[int]) -> str:
         return f"{wl} nm" if wl is not None else "no laser line in its name"
 
     return (f"{channel.name} ({line(channel.wavelength)}) was given {theirs} "
@@ -169,8 +169,8 @@ def partner_line_conflict(channel: "PlanChannel", plan: "Plan") -> "Optional[str
             "is still reported). Name the solution after its laser line to have it used")
 
 
-def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
-                       ) -> "dict[tuple[str, tuple[int, int]], RunFlat]":
+def build_run_profiles(sources: Iterable[WellSource], plan: Plan,
+                       ) -> dict[tuple[str, tuple[int, int]], RunFlat]:
     """One :class:`RunFlat` per (measured channel key, frame shape) the run will measure.
 
     ``sources`` are the wells the run measures (``build_wells``, after
@@ -183,18 +183,18 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
     # A partner of another laser line is not read for the profile at all.
     conflicts = {c.key: msg for c in measured
                  if (msg := partner_line_conflict(c, plan)) is not None}
-    stacks: "dict[tuple[str, tuple[int, int]], flat_field.ReferenceStack]" = {}
+    stacks: dict[tuple[str, tuple[int, int]], flat_field.ReferenceStack] = {}
     # The readout planes the offset, the movie's background and the block
     # noise come from (flat_field.MovieSample: reduced as read, not kept).
-    samples: "dict[tuple[str, tuple[int, int]], flat_field.MovieSample]" = {}
-    seen: "set[tuple[str, tuple[int, int]]]" = set()
+    samples: dict[tuple[str, tuple[int, int]], flat_field.MovieSample] = {}
+    seen: set[tuple[str, tuple[int, int]]] = set()
 
     for source in sources:
         if source.problem:
             continue
         located = {key: (path, index) for key, path, index in source.channels}
         # path -> [(kind, measured key, channel index in that file)]
-        wanted: "dict[str, list[tuple[str, str, int]]]" = {}
+        wanted: dict[str, list[tuple[str, str, int]]] = {}
         for c in measured:
             if c.key not in located:
                 continue
@@ -206,8 +206,8 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
         try:
             files = _paths_by_name(source)
             # (kind, measured key) -> that channel's frames, an array (P, T, Y, X)
-            planes: "dict[tuple[str, str], Any]" = {}
-            ceilings: "dict[tuple[str, str], Optional[float]]" = {}
+            planes: dict[tuple[str, str], Any] = {}
+            ceilings: dict[tuple[str, str], Optional[float]] = {}
             for path, items in wanted.items():
                 with nd2.ND2File(str(files[path])) as f:
                     arr = _file_frames(f)
@@ -240,7 +240,7 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
             for p in range(solution.shape[0]):
                 stack.add(solution[p, 0], ceiling=ceilings.get(("solution", c.key)))
 
-    out: "dict[tuple[str, tuple[int, int]], RunFlat]" = {}
+    out: dict[tuple[str, tuple[int, int]], RunFlat] = {}
     for key, shape in sorted(seen):
         c = roles[key]
         partner = roles[c.solution].name if c.solution in roles else ""
