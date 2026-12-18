@@ -227,7 +227,7 @@ export interface KymoRenderResponse {
    *  q = rint((sample - min) / (max - min) * 65535), so a level is min + q * (max - min) / 65535 in
    *  the native units of the source frames, and every level is 0 when max - min <= 1e-9. Filled iff
    *  mode === 'image' and includeImage !== false; the editor draws the kymograph from it with its own
-   *  window and colour. `pngBase64` stays the server-coloured image, which exports and thumbnails
+   *  window and colour, after turning the levels back into counts (levelsToCounts). `pngBase64` stays the server-coloured image, which exports and thumbnails
    *  use. */
   rawPngBase64: string | null;
   /** [min, max] of the matrix: the range pngBase64 was normalised with and the raw levels span;
@@ -253,8 +253,6 @@ export interface KymoRenderResponse {
    *  track index read BEFORE the kymograph was built; null only for a transient render. The editor
    *  sends it back as KymoSaveSetRequest.expectedGeometryHash. */
   geometryHash: string | null;
-  rawPngBase64?: string | null;
-  rawRange?: [number, number] | null;
 }
 
 export interface KymoSaveSetRequest {
