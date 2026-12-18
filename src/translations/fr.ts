@@ -472,6 +472,39 @@ export default {
       confirm: 'Recaler et téléverser',
       decline: 'Téléverser sans recalage',
     },
+    flatField: {
+      label: 'Corriger l’éclairage inégal (flat field)',
+      help:
+        'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      pick: 'Choisir les fichiers de référence',
+      pickHint:
+        'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. L’IRM n’est jamais corrigé.',
+      remove: 'Retirer {{name}}',
+      needReference:
+        'Choisissez un fichier de référence ou désactivez la correction.',
+      stillImages:
+        'Seules les vidéos et les piles (.nd2, .tif multipage) sont corrigées ; les images fixes sont téléversées telles quelles.',
+      tooLarge:
+        '{{name}} dépasse 1 Go ; une référence de solution ne compte que quelques images.',
+      tooMany: 'Au plus {{max}} fichiers de référence.',
+      wrongType: '{{name}} : une référence doit être un fichier .nd2 ou .tif.',
+      applied:
+        '{{file}} : les intensités de {{channels}} seront corrigées de l’éclairage inégal.',
+      notApplied:
+        '{{file}} : {{channel}} ne sera pas corrigé de l’éclairage inégal, {{reason}}.',
+      reason: {
+        noReference: 'aucun fichier de référence ne lui correspond',
+        ambiguous: 'plusieurs fichiers de référence lui correspondent',
+        unreadable: 'le fichier de référence n’a pas pu être lu',
+        sizeMismatch: 'la référence a une autre taille d’image',
+        unsupportedData:
+          'ses images ne sont pas des valeurs brutes de la caméra',
+        noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
+        weakReference: 'la référence dépasse à peine l’offset de la caméra',
+        badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
+        other: 'le profil n’a pas pu être construit',
+      },
+    },
     projectRequired:
       'Vous devez sélectionner un projet avant de pouvoir télécharger des images',
     pending: 'En attente',
@@ -527,6 +560,7 @@ export default {
           'Correction de la dérive (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Génération de la vignette',
+        flatField: 'Construction du profil d’éclairage',
         persistingPositions: 'Enregistrement des positions',
         videoReady: 'Vidéo prête',
       },

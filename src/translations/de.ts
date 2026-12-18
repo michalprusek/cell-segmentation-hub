@@ -476,6 +476,40 @@ export default {
       confirm: 'Registrieren & hochladen',
       decline: 'Ohne Registrierung hochladen',
     },
+    flatField: {
+      label: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+      help:
+        'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      pick: 'Referenzdateien auswählen',
+      pickHint:
+        'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. IRM wird nie korrigiert.',
+      remove: '{{name}} entfernen',
+      needReference:
+        'Wählen Sie eine Referenzdatei oder schalten Sie die Korrektur aus.',
+      stillImages:
+        'Korrigiert werden nur Videos und Stapel (.nd2, mehrseitige .tif); Einzelbilder werden unverändert hochgeladen.',
+      tooLarge:
+        '{{name}} ist größer als 1 GB; eine Lösungsreferenz besteht aus wenigen Bildern.',
+      tooMany: 'Höchstens {{max}} Referenzdateien.',
+      wrongType:
+        '{{name}}: Eine Referenz muss eine .nd2- oder .tif-Datei sein.',
+      applied:
+        '{{file}}: Die Intensitäten von {{channels}} werden auf ungleichmäßige Ausleuchtung korrigiert.',
+      notApplied:
+        '{{file}}: {{channel}} wird nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
+      reason: {
+        noReference: 'keine Referenzdatei passt dazu',
+        ambiguous: 'mehrere Referenzdateien passen dazu',
+        unreadable: 'die Referenzdatei konnte nicht gelesen werden',
+        sizeMismatch: 'die Referenz hat eine andere Bildgröße',
+        unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',
+        noPlanes:
+          'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
+        weakReference: 'die Referenz ist kaum heller als der Kamera-Offset',
+        badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+        other: 'das Profil konnte nicht erstellt werden',
+      },
+    },
     projectRequired:
       'Sie müssen ein Projekt auswählen, bevor Sie Bilder hochladen können',
     pending: 'Ausstehend',
@@ -532,6 +566,7 @@ export default {
           'Bilddrift wird korrigiert (Position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Vorschaubild wird erzeugt',
+        flatField: 'Ausleuchtungsprofil wird erstellt',
         persistingPositions: 'Positionen werden gespeichert',
         videoReady: 'Video bereit',
       },

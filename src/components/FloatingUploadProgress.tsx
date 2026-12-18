@@ -9,6 +9,8 @@ import {
   Loader2,
   XCircle,
   ExternalLink,
+  AlertTriangle,
+  Info,
 } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
@@ -55,6 +57,11 @@ const FloatingUploadProgress: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A warning about the result (a channel the flat-field correction will not
+  // apply to) must be read, so a card carrying one waits for the user's X.
+  const holdForWarning =
+    displaySession?.notices?.some(n => n.level === 'warn') ?? false;
+
   // Auto-collapse completed sessions after 8 seconds
   useEffect(() => {
     if (!displaySession) return;
@@ -64,6 +71,7 @@ const FloatingUploadProgress: React.FC = () => {
       displaySession.status === 'cancelled'
     ) {
       setExpanded(false);
+      if (holdForWarning) return;
       const timer = setTimeout(() => {
         setVisibleSessionId(null);
         clearSession(displaySession.id);
@@ -72,7 +80,12 @@ const FloatingUploadProgress: React.FC = () => {
     }
     // displaySession is derived from activeSession + sessions; tracking id+status is sufficient
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displaySession?.status, displaySession?.id, clearSession]);
+  }, [
+    displaySession?.status,
+    displaySession?.id,
+    holdForWarning,
+    clearSession,
+  ]);
 
   const status = displaySession?.status;
   const totalFiles = displaySession?.totalFiles ?? 0;
@@ -92,6 +105,22 @@ const FloatingUploadProgress: React.FC = () => {
         })
         .join(', '),
     [displaySession?.currentOperation, t]
+  );
+
+  // Result notices, translated here for the same reason as the status line.
+  // `reasonKey` fills the sentence's `{{reason}}`.
+  const noticeLines = useMemo(
+    () =>
+      (displaySession?.notices ?? []).map(n => ({
+        level: n.level,
+        text: String(
+          t(n.key, {
+            ...(n.params ?? {}),
+            ...(n.reasonKey ? { reason: String(t(n.reasonKey)) } : {}),
+          })
+        ),
+      })),
+    [displaySession?.notices, t]
   );
 
   const statusIcon = useMemo(() => {
@@ -233,6 +262,32 @@ const FloatingUploadProgress: React.FC = () => {
             </button>
           )}
         </div>
+
+        {noticeLines.length > 0 && (
+          <ul data-testid="upload-notices" className="px-3 pb-2 space-y-1">
+            {noticeLines.map((n, i) => {
+              const Icon = n.level === 'warn' ? AlertTriangle : Info;
+              return (
+                <li
+                  key={i}
+                  data-testid="upload-notice"
+                  data-level={n.level}
+                  className={`flex items-start gap-1 text-xs ${
+                    n.level === 'warn'
+                      ? 'text-amber-600 dark:text-amber-500'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                >
+                  <Icon
+                    className="h-3 w-3 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span className="break-words">{n.text}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         {/* Progress bar — shown when uploading */}
         {status === 'uploading' && (

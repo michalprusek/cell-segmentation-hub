@@ -676,6 +676,44 @@ describe('images', () => {
     expect(cfg?.signal).toBe(controller.signal);
   });
 
+  it('uploadVideo — sends the flat-field flag and every reference', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+    const refs = [
+      new File([new Blob(['a'])], 'insol_488.nd2'),
+      new File([new Blob(['b'])], 'insol_561.tif'),
+    ];
+
+    await c()
+      .uploadVideo('p1', file, undefined, true, undefined, refs)
+      .catch(() => {});
+
+    const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
+    expect(body.get('flatField')).toBe('true');
+    expect(
+      body.getAll('flatFieldReference').map(f => (f as File).name)
+    ).toEqual(['insol_488.nd2', 'insol_561.tif']);
+    expect((body.get('video') as File).name).toBe('v.nd2');
+  });
+
+  it('uploadVideo — sends no flat-field field without references', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+
+    for (const refs of [undefined, []]) {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
+      const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
+      expect(body.has('flatField')).toBe(false);
+      expect(body.has('flatFieldReference')).toBe(false);
+    }
+  });
+
   it('uploadVideo — leaves config.signal undefined without a signal', async () => {
     mockAxiosInstance.post.mockResolvedValue({
       data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },

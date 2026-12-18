@@ -471,6 +471,38 @@ export default {
       confirm: 'Registrar y subir',
       decline: 'Subir sin registrar',
     },
+    flatField: {
+      label: 'Corregir la iluminación desigual (flat field)',
+      help:
+        'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      pick: 'Elegir archivos de referencia',
+      pickHint:
+        'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. El IRM nunca se corrige.',
+      remove: 'Quitar {{name}}',
+      needReference:
+        'Elige un archivo de referencia o desactiva la corrección.',
+      stillImages:
+        'Solo se corrigen vídeos y pilas (.nd2, .tif de varias páginas); las imágenes sueltas se suben tal cual.',
+      tooLarge:
+        '{{name}} supera 1 GB; una referencia de solución tiene pocos fotogramas.',
+      tooMany: 'Como máximo {{max}} archivos de referencia.',
+      wrongType: '{{name}}: una referencia debe ser un archivo .nd2 o .tif.',
+      applied:
+        '{{file}}: las intensidades de {{channels}} se corregirán por la iluminación desigual.',
+      notApplied:
+        '{{file}}: {{channel}} no se corregirá por la iluminación desigual, {{reason}}.',
+      reason: {
+        noReference: 'ningún archivo de referencia le corresponde',
+        ambiguous: 'le corresponde más de un archivo de referencia',
+        unreadable: 'no se pudo leer el archivo de referencia',
+        sizeMismatch: 'la referencia tiene otro tamaño de fotograma',
+        unsupportedData: 'sus fotogramas no son valores brutos de la cámara',
+        noPlanes: 'no hay fotograma para estimar el offset de la cámara',
+        weakReference: 'la referencia apenas supera el offset de la cámara',
+        badFit: 'la referencia no da un perfil de iluminación utilizable',
+        other: 'no se pudo construir el perfil',
+      },
+    },
     projectRequired:
       'Debes seleccionar un proyecto antes de poder subir imágenes',
     pending: 'Pendiente',
@@ -525,6 +557,7 @@ export default {
           'Corrigiendo la deriva (posición {{index}}/{{total}})',
         position: 'Posición {{index}}/{{total}}',
         generatingThumbnail: 'Generando miniatura',
+        flatField: 'Construyendo el perfil de iluminación',
         persistingPositions: 'Guardando posiciones',
         videoReady: 'Vídeo listo',
       },

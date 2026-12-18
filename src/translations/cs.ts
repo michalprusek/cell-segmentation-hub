@@ -470,6 +470,37 @@ export default {
       confirm: 'Registrovat a nahrát',
       decline: 'Nahrát bez registrace',
     },
+    flatField: {
+      label: 'Opravit nerovnoměrné osvětlení (flat field)',
+      help:
+        'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      pick: 'Vybrat referenční soubory',
+      pickHint:
+        'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. IRM se nikdy neopravuje.',
+      remove: 'Odebrat {{name}}',
+      needReference: 'Vyberte referenční soubor, nebo opravu vypněte.',
+      stillImages:
+        'Opravují se jen videa a stacky (.nd2, vícestránkový .tif); jednotlivé obrázky se nahrají beze změny.',
+      tooLarge:
+        'Soubor {{name}} je větší než 1 GB; reference s roztokem má obvykle jen několik snímků.',
+      tooMany: 'Nejvýše {{max}} referenčních souborů.',
+      wrongType: '{{name}}: reference musí být soubor .nd2 nebo .tif.',
+      applied:
+        '{{file}}: intenzity kanálů {{channels}} se budou opravovat na nerovnoměrné osvětlení.',
+      notApplied:
+        '{{file}}: kanál {{channel}} se na nerovnoměrné osvětlení neopraví, {{reason}}.',
+      reason: {
+        noReference: 'neodpovídá mu žádný referenční soubor',
+        ambiguous: 'odpovídá mu víc referenčních souborů',
+        unreadable: 'referenční soubor nešlo přečíst',
+        sizeMismatch: 'reference má jinou velikost snímku',
+        unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',
+        noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
+        weakReference: 'reference je jen o málo jasnější než offset kamery',
+        badFit: 'z reference nevyšel použitelný profil osvětlení',
+        other: 'profil se nepodařilo sestavit',
+      },
+    },
     projectRequired: 'Před nahráním obrázků musíte vybrat projekt',
     pending: 'Čekající',
     uploading: 'Nahrávání',
@@ -523,6 +554,7 @@ export default {
           'Korekce posunu snímku (pozice {{index}}/{{total}})',
         position: 'Pozice {{index}}/{{total}}',
         generatingThumbnail: 'Generování náhledu',
+        flatField: 'Sestavování profilu osvětlení',
         persistingPositions: 'Ukládání pozic',
         videoReady: 'Video připraveno',
       },

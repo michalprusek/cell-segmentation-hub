@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useParams } from 'react-router-dom';
@@ -7,6 +7,9 @@ import { useUpload } from '@/contexts/useUpload';
 import DropZone from '@/components/upload/DropZone';
 import UploaderOptions from '@/components/upload/UploaderOptions';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,6 +22,10 @@ import {
 } from '@/components/ui/alert-dialog';
 import { apiClient } from '@/lib/api';
 import { logger } from '@/lib/logger';
+import {
+  FLAT_FIELD_REFERENCE_EXTENSIONS,
+  referenceProblem,
+} from '@/lib/flatField';
 
 interface ImageUploaderProps {
   onUploadComplete?: () => void;
@@ -47,6 +54,46 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   // register the channels, instead of a persistent checkbox. The dropped files
   // wait here until they answer. `null` = no pending prompt.
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
+
+  // Flat-field correction, asked in the same dialog (MT only). Off by default:
+  // it needs a fluorescent-solution reference, and without one nothing is
+  // corrected. The references ride with every video of this drop.
+  const [flatFieldOn, setFlatFieldOn] = useState(false);
+  const [references, setReferences] = useState<File[]>([]);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
+  const referenceInput = useRef<HTMLInputElement>(null);
+
+  // A closed dialog forgets its form, so the next drop starts clean.
+  const closePrompt = useCallback(() => {
+    setPendingFiles(null);
+    setFlatFieldOn(false);
+    setReferences([]);
+    setReferenceError(null);
+  }, []);
+
+  const addReferences = useCallback(
+    (picked: File[]) => {
+      let next = references;
+      let problem: string | null = null;
+      for (const f of picked) {
+        if (next.some(r => r.name === f.name && r.size === f.size)) {
+          continue;
+        }
+        const refusal = referenceProblem(f, next.length);
+        if (refusal) {
+          // The first refusal is shown; the rest are the same kind of mistake.
+          if (problem === null) {
+            problem = String(t(refusal.key, refusal.params));
+          }
+          continue;
+        }
+        next = [...next, f];
+      }
+      setReferences(next);
+      setReferenceError(problem);
+    },
+    [references, t]
+  );
 
   useEffect(() => {
     if (currentProjectId) {
@@ -77,21 +124,43 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   );
 
   // Answer to the register-channels prompt → kick off the upload with the
-  // chosen flag and clear the pending files.
+  // chosen flag (and the flat-field references, when asked for) and clear the
+  // dialog.
   const beginUpload = useCallback(
     (registerChannels: boolean) => {
       if (!projectId || !pendingFiles) return;
-      startUpload(
-        projectId,
-        pendingFiles,
-        undefined,
-        onUploadComplete,
-        registerChannels
-      );
-      setPendingFiles(null);
+      if (flatFieldOn && references.length > 0) {
+        startUpload(
+          projectId,
+          pendingFiles,
+          undefined,
+          onUploadComplete,
+          registerChannels,
+          references
+        );
+      } else {
+        startUpload(
+          projectId,
+          pendingFiles,
+          undefined,
+          onUploadComplete,
+          registerChannels
+        );
+      }
+      closePrompt();
     },
-    [projectId, pendingFiles, startUpload, onUploadComplete]
+    [
+      projectId,
+      pendingFiles,
+      startUpload,
+      onUploadComplete,
+      flatFieldOn,
+      references,
+      closePrompt,
+    ]
   );
+  // Switched on, the correction needs a reference; the upload waits for one.
+  const needsReference = flatFieldOn && references.length === 0;
 
   const handleProjectChange = useCallback((value: string) => {
     setProjectId(value);
@@ -124,7 +193,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
       <AlertDialog
         open={pendingFiles !== null}
         onOpenChange={open => {
-          if (!open) setPendingFiles(null);
+          if (!open) closePrompt();
         }}
       >
         <AlertDialogContent>
@@ -136,14 +205,116 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
               {t('images.registerChannels.help')}
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          {/* Flat-field correction: an option with its reference picker. */}
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="flat-field-switch" className="cursor-pointer">
+                {t('images.flatField.label')}
+              </Label>
+              <Switch
+                id="flat-field-switch"
+                data-testid="flat-field-switch"
+                checked={flatFieldOn}
+                onCheckedChange={on => {
+                  setFlatFieldOn(on);
+                  if (!on) {
+                    setReferences([]);
+                    setReferenceError(null);
+                  }
+                }}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t('images.flatField.help')}
+            </p>
+            {flatFieldOn && (
+              <div className="space-y-2">
+                <input
+                  ref={referenceInput}
+                  data-testid="flat-field-input"
+                  type="file"
+                  multiple
+                  accept={FLAT_FIELD_REFERENCE_EXTENSIONS.join(',')}
+                  className="hidden"
+                  onChange={e => {
+                    addReferences(Array.from(e.target.files ?? []));
+                    // Picking the same file again must fire onChange again.
+                    e.target.value = '';
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="flat-field-pick"
+                  onClick={() => referenceInput.current?.click()}
+                >
+                  {t('images.flatField.pick')}
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  {t('images.flatField.pickHint')}
+                </p>
+                {references.length > 0 && (
+                  <ul className="space-y-1">
+                    {references.map(f => (
+                      <li
+                        key={`${f.name}-${f.size}`}
+                        data-testid="flat-field-file"
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="truncate">{f.name}</span>
+                        <button
+                          type="button"
+                          aria-label={String(
+                            t('images.flatField.remove', { name: f.name })
+                          )}
+                          className="p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                          onClick={() =>
+                            setReferences(rs => rs.filter(r => r !== f))
+                          }
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {referenceError && (
+                  <p
+                    data-testid="flat-field-error"
+                    className="text-xs text-amber-600 dark:text-amber-500"
+                  >
+                    {referenceError}
+                  </p>
+                )}
+                {needsReference && (
+                  <p className="text-xs text-amber-600 dark:text-amber-500">
+                    {t('images.flatField.needReference')}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {t('images.flatField.stillImages')}
+                </p>
+              </div>
+            )}
+          </div>
+
           <AlertDialogFooter className="gap-2 sm:gap-2">
-            <AlertDialogCancel onClick={() => setPendingFiles(null)}>
+            <AlertDialogCancel onClick={closePrompt}>
               {t('common.cancel')}
             </AlertDialogCancel>
-            <Button variant="outline" onClick={() => beginUpload(false)}>
+            <Button
+              variant="outline"
+              disabled={needsReference}
+              onClick={() => beginUpload(false)}
+            >
               {t('images.registerChannels.decline')}
             </Button>
-            <AlertDialogAction onClick={() => beginUpload(true)}>
+            <AlertDialogAction
+              disabled={needsReference}
+              onClick={() => beginUpload(true)}
+            >
               {t('images.registerChannels.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>

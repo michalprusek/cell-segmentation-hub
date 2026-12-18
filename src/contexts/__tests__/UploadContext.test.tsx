@@ -390,6 +390,74 @@ describe('UploadContext — startUpload (video routing)', () => {
     expect(uploadImagesMock).not.toHaveBeenCalled();
   });
 
+  it('sends the flat-field references with the video and keeps what the server said', async () => {
+    uploadVideoMock.mockResolvedValue({
+      videoContainerId: 'c-ff',
+      frameCount: 100,
+      channels: [],
+      flatField: {
+        channels: [
+          { channel: 'TIRF_488', applied: true, id: 'abc' },
+          { channel: 'TIRF_561', applied: false, reason: 'weakReference' },
+        ],
+      },
+    });
+    const ref = makeFile('insol_488.nd2', 'application/octet-stream');
+
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    let sessionId = '';
+    await act(async () => {
+      sessionId = result.current.startUpload(
+        'proj-ff',
+        [makeFile('movie.nd2', 'application/octet-stream')],
+        undefined,
+        undefined,
+        true,
+        [ref]
+      );
+    });
+    await waitForTerminal(() => result.current.sessions);
+
+    const call = uploadVideoMock.mock.calls[0];
+    expect(call[3]).toBe(true); // registerChannels
+    expect(call[5]).toEqual([ref]);
+    const session = result.current.sessions[sessionId];
+    expect(session.status).toBe('completed');
+    expect(session.notices).toEqual([
+      {
+        key: 'images.flatField.applied',
+        params: { file: 'movie.nd2', channels: 'TIRF_488' },
+        level: 'info',
+      },
+      {
+        key: 'images.flatField.notApplied',
+        params: { file: 'movie.nd2', channel: 'TIRF_561' },
+        reasonKey: 'images.flatField.reason.weakReference',
+        level: 'warn',
+      },
+    ]);
+  });
+
+  it('keeps no notices for a video uploaded without references', async () => {
+    uploadVideoMock.mockResolvedValue({
+      videoContainerId: 'c-plain',
+      frameCount: 5,
+      channels: [],
+    });
+
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    let sessionId = '';
+    await act(async () => {
+      sessionId = result.current.startUpload('proj-plain', [
+        makeFile('clip.mp4', 'video/mp4'),
+      ]);
+    });
+    await waitForTerminal(() => result.current.sessions);
+
+    expect(uploadVideoMock.mock.calls[0][5]).toBeUndefined();
+    expect(result.current.sessions[sessionId].notices).toBeUndefined();
+  });
+
   it('splits a mixed batch: videos via uploadVideo, images via the image path', async () => {
     uploadVideoMock.mockResolvedValue({
       videoContainerId: 'cX',

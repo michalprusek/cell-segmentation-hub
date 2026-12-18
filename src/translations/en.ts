@@ -470,6 +470,37 @@ export default {
       confirm: 'Register & upload',
       decline: 'Upload without registering',
     },
+    flatField: {
+      label: 'Correct uneven illumination (flat field)',
+      help:
+        'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      pick: 'Choose reference files',
+      pickHint:
+        'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. IRM is never corrected.',
+      remove: 'Remove {{name}}',
+      needReference: 'Choose a reference file, or switch the correction off.',
+      stillImages:
+        'Only videos and stacks (.nd2, multi-page .tif) are corrected; still images are uploaded as they are.',
+      tooLarge: '{{name}} is over 1 GB; a solution reference is a few frames.',
+      tooMany: 'At most {{max}} reference files.',
+      wrongType: '{{name}}: a reference must be an .nd2 or .tif file.',
+      applied:
+        '{{file}}: intensities of {{channels}} will be corrected for uneven illumination.',
+      notApplied:
+        '{{file}}: {{channel}} will not be corrected for uneven illumination, {{reason}}.',
+      reason: {
+        noReference: 'no reference file matches it',
+        ambiguous: 'more than one reference file matches it',
+        unreadable: 'the reference file could not be read',
+        sizeMismatch: 'the reference has a different frame size',
+        unsupportedData: 'its frames are not raw camera counts',
+        noPlanes: 'no frame to estimate the camera offset from',
+        weakReference:
+          'the reference is barely brighter than the camera offset',
+        badFit: 'the reference gives no usable illumination profile',
+        other: 'the profile could not be built',
+      },
+    },
     projectRequired: 'You must select a project before you can upload images',
     pending: 'Pending',
     uploading: 'Uploading',
@@ -523,6 +554,7 @@ export default {
           'Correcting stage drift (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Generating thumbnail',
+        flatField: 'Building illumination profile',
         persistingPositions: 'Persisting positions',
         videoReady: 'Video ready',
       },
