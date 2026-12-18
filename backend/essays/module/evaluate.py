@@ -654,8 +654,10 @@ def main() -> int:
     # not change in silence on Run again (review of #718 round 3). One whose
     # question the folder asked again and was answered afresh is followed in
     # its new answer, and its reason would not hold (follow-up review, finding
-    # 2: dropped answers now reach the run from the asking path too).
-    answered = {(a.q, a.target) for a in plan.answers}
+    # 2: dropped answers now reach the run from the asking path too). Only a
+    # person's answer counts: a default the run took instead is what the card
+    # explains the dropped one against (review of #722, nit 4).
+    answered = {(a.q, a.target) for a in plan.answers if a.by == "user"}
     for a in dropped:
         if (a.q, a.target) not in answered:
             say(Notice("answerNoLongerApplies", "info", answer_no_longer_applies(layout, plan, a)))

@@ -1718,7 +1718,9 @@ def answer_no_longer_applies(layout: Layout, plan: "Plan", a: Answer) -> "dict[s
     the folder afresh (essaysService.settleChannels). Which answer, in channel
     names, and why its question is not asked (notices.ANSWER_REASONS), from the
     plan the run follows: the rules settle the channel's role (Q1); one measured
-    channel is in a well the run measures, the main one (Q2); the rules pair
+    channel is in a well the run measures, the main one (Q2; a run that took
+    its own default for Q2 instead says no reason, review of #722, nit 4,
+    since that one was not the only measured channel); the rules pair
     the channel, leave it none, or it is measured no more (Q3); the well lacks
     nothing the run reads (Q6), or the layout refuses it (Q5, Q6). Anything
     else: the folder does not ask it (``notAsked``)."""
@@ -1730,7 +1732,7 @@ def answer_no_longer_applies(layout: Layout, plan: "Plan", a: Answer) -> "dict[s
     reason, extra = "notAsked", {}
     if a.q == "Q1" and a.target in planned:
         reason = "roleByRule"
-    elif a.q == "Q2" and plan.main in names:
+    elif a.q == "Q2" and plan.main in names and not any(p.q == "Q2" for p in plan.answers):
         reason, extra = "oneMainChannel", {"main": names[plan.main]}
     elif a.q == "Q3" and a.target in planned:
         c = planned[a.target]

@@ -1398,6 +1398,24 @@ def test_a_dropped_answer_whose_question_was_answered_again_is_not_named(tmp_pat
         {"question": "Q6", "target": "D05", "answer": "skip", "reason": "wellComplete"}]
 
 
+def test_a_dropped_answer_a_default_took_the_place_of_is_named(tmp_path, monkeypatch, folder, capsys):
+    """Review of PR #722, nit 4: the run's own default for the same question
+    (here the main channel, lowest wavelength) is no answer given afresh, so
+    the dropped one is still named on the card (a CLI run nobody asked: the
+    backend hands dropped answers only to a run with nothing left to ask)."""
+    files = [folder.add(f"Well{w}_a.nd2", FakeND2([*THREE, "488 InSol", "640 InSol"], base=1000))
+             for w in ("D04", "D05")]
+    stale = [_user("Q2", None, "TIRF_640")]
+    rc, out = _run_measured(tmp_path, monkeypatch, files,
+                            "--dropped-answers", json.dumps([a.to_json() for a in stale]))
+    printed = capsys.readouterr().out
+    assert rc == 0, printed
+    # Named without a reason: "TIRF 488 is now the only measured channel" would
+    # not be so (both are, in both wells); the run chose it by its default.
+    assert [n["params"] for n in _notices(printed) if n["code"] == "answerNoLongerApplies"] == [
+        {"question": "Q2", "target": "", "answer": "TIRF 640", "reason": "notAsked"}]
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""
