@@ -90,6 +90,11 @@ vi.mock('@/lib/kymographApi', async o => ({
 vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
   useKymographPreviewUpdates: vi.fn(),
 }));
+// The header's project crumb: its name is read from the project, which these
+// tests do not serve.
+vi.mock('../hooks/useProjectName', () => ({
+  useProjectName: () => 'Project 1',
+}));
 vi.mock('../components/KymographViewer', () => ({
   KymographViewer: ({
     children,
@@ -198,11 +203,10 @@ const renders = (mode: KymoRenderRequest['mode'], trackId?: string) =>
       c => c[2].mode === mode && (trackId === undefined || c[1] === trackId)
     );
 const lists = () => vi.mocked(getKymographTracks).mock.calls.length;
-const trackButton = (label: string) =>
-  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
-    'button',
-    { name: new RegExp(`^${label}\\b`) }
-  );
+/** The header's steps between microtubules (the list of them on the left is
+ *  gone since 2026-12-18). In these fixtures T2 comes after T1. */
+const nextTrackButton = () =>
+  screen.getByRole('button', { name: 'Next microtubule' });
 const acceptButton = () => screen.getByRole('button', { name: 'Accept' });
 const redetectButton = () => screen.getByRole('button', { name: 'Re-detect' });
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });
@@ -640,7 +644,7 @@ describe('KymographEditor: review', () => {
       await confirmWith('Re-detect');
       await waitFor(() => expect(renders('auto', 'track_A')).toHaveLength(1));
 
-      fireEvent.click(trackButton('T2')); // clean: no prompt
+      fireEvent.click(nextTrackButton()); // clean: no prompt
       await waitFor(() => expect(probe()).toBe(URL_B));
       await loaded(); // B's table
       // The request is dropped, also on the server's queue.
@@ -1074,7 +1078,7 @@ describe('KymographEditor: set changes that overlap', () => {
       await start[kind]();
       await waitFor(() => expect(request[kind]()).toHaveLength(1));
 
-      fireEvent.click(trackButton('T2')); // clean: no prompt
+      fireEvent.click(nextTrackButton()); // clean: no prompt
       await waitFor(() => expect(probe()).toBe(URL_B));
       await loaded(); // B's table
       const bSaved = renders('saved', 'track_B').length;
@@ -1112,7 +1116,7 @@ describe('KymographEditor: set changes that overlap', () => {
     await loaded();
     fireEvent.click(acceptButton());
     await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_B));
     await loaded();
 
@@ -1247,7 +1251,6 @@ describe('KymographEditor: previews', () => {
       });
       qc.setQueryData(kymographKeys.tracks('c1'), again);
     });
-    await waitFor(() => expect(trackButton('T3')).toBeInTheDocument());
     await pause(50);
     expect(requestKymographPreviews).toHaveBeenCalledTimes(1);
 
@@ -1255,7 +1258,14 @@ describe('KymographEditor: previews', () => {
       'p1',
       expect.any(Function)
     );
-    expect(trackButton('T2').querySelector('img')).toBeNull();
+    // The previews are no longer listed (the list of microtubules is gone);
+    // they are the placeholder of a kymograph on its way, read from the list
+    // in the cache, which the socket's update rewrites.
+    const previewOfB = () =>
+      qc
+        .getQueryData<KymoTracksResponse>(kymographKeys.tracks('c1'))
+        ?.tracks.find(tr => tr.trackId === 'track_B')?.previews.GFP;
+    expect(previewOfB()?.ready).toBe(false);
     const onUpdate = vi
       .mocked(useKymographPreviewUpdates)
       .mock.calls.at(-1)![1];
@@ -1268,9 +1278,8 @@ describe('KymographEditor: previews', () => {
       })
     );
     await waitFor(() =>
-      expect(trackButton('T2').querySelector('img')).toHaveAttribute(
-        'src',
-        '/previews/new.png'
+      expect(previewOfB()).toEqual(
+        expect.objectContaining({ url: '/previews/new.png', ready: true })
       )
     );
   });

@@ -472,8 +472,7 @@ export default {
     },
     flatField: {
       label: 'Opravit nerovnoměrné osvětlení (flat field)',
-      help:
-        'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
       pick: 'Vybrat referenční soubory',
       pickHint:
         'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
@@ -2309,8 +2308,7 @@ export default {
           'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří. Sloupec Kraj ukazuje ← → ↔, když trajektorie dosáhne levého nebo pravého konce kymografu, a ↑ ↓ ↕, když dosáhne prvního nebo posledního snímku (do 5 snímků): její běh pak useklo zorné pole nebo konec záznamu.',
         display:
           'Zobrazení nahoře v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
-        hide:
-          'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
+        hide: 'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
       },
       shortcutGroups: {
         tools: 'Nástroje',
@@ -3555,8 +3553,7 @@ export default {
         other: 'jeho role není jasná',
       },
       q1: 'Co je {{name}}?',
-      q2:
-        'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
+      q2: 'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
       q3: 'Který kanál roztoku patří ke kanálu {{channel}}?',
       q3None: 'žádný (sloupec roztoku zůstane prázdný)',
       q5: 'Jamka {{well}} je nahraná víckrát. Který záznam platí?',
@@ -3754,11 +3751,20 @@ export default {
       windowFailed:
         'Surové intenzity tohoto kymografu se nepodařilo načíst, Min a Max proto nejsou k dispozici. Jas a Kontrast fungují dál.',
     },
+    statusBar: {
+      trajectories: 'Trajektorie:',
+      points: 'Body:',
+      selected: 'Vybraná:',
+      hidden: 'Trajektorie skryté',
+    },
     header: {
       backToProject: 'Zpět na projekt',
       videoEditor: 'Video editor',
       previousTrack: 'Předchozí mikrotubulus',
       nextTrack: 'Další mikrotubulus',
+      previous: 'Předchozí',
+      next: 'Další',
+      position: 'Mikrotubulus {{current}} z {{total}}',
       saved: 'Uloženo',
       unsaved: 'Neuložené změny',
       saving: 'Ukládám…',

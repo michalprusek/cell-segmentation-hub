@@ -472,8 +472,7 @@ export default {
     },
     flatField: {
       label: 'Correct uneven illumination (flat field)',
-      help:
-        'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      help: 'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
       pick: 'Choose reference files',
       pickHint:
         'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. A single-channel .tif names its line in the file name (InSol 488.tif). IRM is never corrected.',
@@ -505,7 +504,8 @@ export default {
           'a channel name and the laser line its file stores disagree',
         notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
         saturated: 'the reference is saturated (overexposed)',
-        offsetMismatch: 'the reference was recorded with another camera setting',
+        offsetMismatch:
+          'the reference was recorded with another camera setting',
         other: 'the profile could not be built',
       },
       timeApart:
@@ -2335,8 +2335,7 @@ export default {
           'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again. The Edge column shows ← → ↔ when a trajectory reaches the left or right end of the kymograph and ↑ ↓ ↕ when it reaches the first or last frame (within 5 frames): its run is then cut short by the field of view or by the recording.',
         display:
           'Display, at the top of the sidebar, works as in the video editor: Smooth image, a histogram with Auto, Min and Max, Brightness, Contrast and Reset. The kymograph is drawn in your browser from its raw intensities, in the channel’s colour. This browser remembers Min, Max, Brightness and Contrast per user, video and channel, apart from the video editor’s, and Smooth image for every kymograph; until you change them, Min and Max span the kymograph’s intensities from the dimmest to the brightest, as in the video editor. If the server sends no raw intensities, Min and Max are not offered and Brightness, Contrast and Smooth image act on the server’s image.',
-        hide:
-          'The eye on the rail and in the Trajectories section (key T) hides the trajectories so that you see the kymograph under them; the bands of changed frames stay. Choosing a tool shows them again; Delete, Undo and Redo wait while they are hidden, since they would change lines you cannot see. This browser remembers the choice.',
+        hide: 'The eye on the rail and in the Trajectories section (key T) hides the trajectories so that you see the kymograph under them; the bands of changed frames stay. Choosing a tool shows them again; Delete, Undo and Redo wait while they are hidden, since they would change lines you cannot see. This browser remembers the choice.',
       },
       shortcutGroups: {
         tools: 'Tools',
@@ -3337,7 +3336,8 @@ export default {
         none: 'Stays within the microtubule',
       },
       timeEdge: {
-        first: 'Reaches the first frame (may have started before the recording)',
+        first:
+          'Reaches the first frame (may have started before the recording)',
         last: 'Reaches the last frame (may continue after the recording)',
         both: 'Reaches the first and the last frame',
         none: 'Starts and ends within the recording',
@@ -3545,9 +3545,11 @@ export default {
       weakSolution:
         'the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it',
       badFit: 'the solution fields give no usable illumination profile',
-      notSmooth: 'the solution fields are not smooth (a bubble, an edge or debris)',
+      notSmooth:
+        'the solution fields are not smooth (a bubble, an edge or debris)',
       saturated: 'the solution fields are saturated (overexposed)',
-      offsetMismatch: 'the solution fields were recorded with another camera setting',
+      offsetMismatch:
+        'the solution fields were recorded with another camera setting',
       otherLine:
         'the solution channel chosen for it does not name the same laser line',
       other: 'the solution fields could not be used',
@@ -3607,8 +3609,7 @@ export default {
         other: 'its role is not clear',
       },
       q1: 'What is {{name}}?',
-      q2:
-        'Which channel goes into results.csv? Every other measured channel gets a table of its own.',
+      q2: 'Which channel goes into results.csv? Every other measured channel gets a table of its own.',
       q3: 'Which solution channel belongs to {{channel}}?',
       q3None: 'none (the solution column stays empty)',
       q5: 'Well {{well}} was recorded more than once. Which recording counts?',
@@ -3805,11 +3806,20 @@ export default {
       windowFailed:
         'The raw intensities of this kymograph could not be read, so Min and Max are not available. Brightness and Contrast still apply.',
     },
+    statusBar: {
+      trajectories: 'Trajectories:',
+      points: 'Points:',
+      selected: 'Selected:',
+      hidden: 'Trajectories hidden',
+    },
     header: {
       backToProject: 'Back to project',
       videoEditor: 'Video editor',
       previousTrack: 'Previous microtubule',
       nextTrack: 'Next microtubule',
+      previous: 'Previous',
+      next: 'Next',
+      position: 'Microtubule {{current}} of {{total}}',
       saved: 'Saved',
       unsaved: 'Unsaved changes',
       saving: 'Saving…',

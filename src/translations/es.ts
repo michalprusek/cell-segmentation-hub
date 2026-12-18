@@ -473,8 +473,7 @@ export default {
     },
     flatField: {
       label: 'Corregir la iluminación desigual (flat field)',
-      help:
-        'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      help: 'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
       pick: 'Elegir archivos de referencia',
       pickHint:
         'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. Un .tif de un solo canal indica su línea en el nombre del archivo (InSol 488.tif). El IRM nunca se corrige.',
@@ -506,9 +505,11 @@ export default {
         irmChannel: 'su archivo lo registra en la trayectoria de luz IRM',
         lineConflict:
           'el nombre de un canal y la línea láser que guarda su archivo no coinciden',
-        notSmooth: 'la referencia no es lisa (una burbuja, un borde o suciedad)',
+        notSmooth:
+          'la referencia no es lisa (una burbuja, un borde o suciedad)',
         saturated: 'la referencia está saturada (sobreexpuesta)',
-        offsetMismatch: 'la referencia se adquirió con otro ajuste de la cámara',
+        offsetMismatch:
+          'la referencia se adquirió con otro ajuste de la cámara',
         other: 'no se pudo construir el perfil',
       },
       timeApart:
@@ -733,7 +734,8 @@ export default {
         },
         medusa: {
           name: 'MEDUSA (filopodia)',
-          description: 'Segmentación y seguimiento de filopodios (acceso restringido)',
+          description:
+            'Segmentación y seguimiento de filopodios (acceso restringido)',
         },
       },
     },
@@ -2342,8 +2344,7 @@ export default {
           'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir. La columna Borde muestra ← → ↔ cuando una trayectoria alcanza el extremo izquierdo o derecho del kimograma y ↑ ↓ ↕ cuando alcanza el primer o el último fotograma (con un margen de 5 fotogramas): su carrera queda entonces cortada por el campo de visión o por la grabación.',
         display:
           'Visualización, arriba en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda Mín, Máx, Brillo y Contraste por usuario, vídeo y canal, aparte de los del editor de vídeo, y Suavizar imagen para todos los kimógrafos; hasta que los cambie, Mín y Máx abarcan todas las intensidades del kimógrafo, de la más oscura a la más brillante, como en el editor de vídeo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
-        hide:
-          'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr, Deshacer y Rehacer esperan mientras están ocultas, porque cambiarían líneas que no ve. Este navegador recuerda la elección.',
+        hide: 'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr, Deshacer y Rehacer esperan mientras están ocultas, porque cambiarían líneas que no ve. Este navegador recuerda la elección.',
       },
       shortcutGroups: {
         tools: 'Herramientas',
@@ -3328,7 +3329,8 @@ export default {
         none: 'Se mantiene dentro del microtúbulo',
       },
       timeEdge: {
-        first: 'Alcanza el primer fotograma (pudo empezar antes de la grabación)',
+        first:
+          'Alcanza el primer fotograma (pudo empezar antes de la grabación)',
         last: 'Alcanza el último fotograma (puede continuar después de la grabación)',
         both: 'Alcanza el primer y el último fotograma',
         none: 'Empieza y termina dentro de la grabación',
@@ -3538,9 +3540,11 @@ export default {
         'las imágenes de solución son demasiado tenues para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
       badFit:
         'las imágenes de solución no dan un perfil de iluminación utilizable',
-      notSmooth: 'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
+      notSmooth:
+        'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
       saturated: 'las imágenes de solución están saturadas (sobreexpuestas)',
-      offsetMismatch: 'las imágenes de solución se adquirieron con otro ajuste de la cámara',
+      offsetMismatch:
+        'las imágenes de solución se adquirieron con otro ajuste de la cámara',
       otherLine:
         'el canal de solución elegido para él no indica la misma línea láser',
       other: 'no se pudieron usar las imágenes de solución',
@@ -3601,8 +3605,7 @@ export default {
         other: 'su rol no está claro',
       },
       q1: '¿Qué es {{name}}?',
-      q2:
-        '¿Qué canal va a results.csv? Cada uno de los demás canales medidos tiene su propia tabla.',
+      q2: '¿Qué canal va a results.csv? Cada uno de los demás canales medidos tiene su propia tabla.',
       q3: '¿Qué canal de solución corresponde a {{channel}}?',
       q3None: 'ninguno (la columna de solución queda vacía)',
       q5: 'El pocillo {{well}} se grabó más de una vez. ¿Qué grabación cuenta?',
@@ -3801,11 +3804,20 @@ export default {
       windowFailed:
         'No se pudieron leer las intensidades sin procesar de este kimógrafo, por lo que Mín y Máx no están disponibles. Brillo y Contraste siguen funcionando.',
     },
+    statusBar: {
+      trajectories: 'Trayectorias:',
+      points: 'Puntos:',
+      selected: 'Seleccionada:',
+      hidden: 'Trayectorias ocultas',
+    },
     header: {
       backToProject: 'Volver al proyecto',
       videoEditor: 'Editor de vídeo',
       previousTrack: 'Microtúbulo anterior',
       nextTrack: 'Microtúbulo siguiente',
+      previous: 'Anterior',
+      next: 'Siguiente',
+      position: 'Microtúbulo {{current}} de {{total}}',
       saved: 'Guardado',
       unsaved: 'Cambios sin guardar',
       saving: 'Guardando…',

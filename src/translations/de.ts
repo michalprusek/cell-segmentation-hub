@@ -478,8 +478,7 @@ export default {
     },
     flatField: {
       label: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
-      help:
-        'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      help: 'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
       pick: 'Referenzdateien auswählen',
       pickHint:
         'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. Eine einkanalige .tif nennt ihre Linie im Dateinamen (InSol 488.tif). IRM wird nie korrigiert.',
@@ -513,9 +512,11 @@ export default {
         irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
         lineConflict:
           'ein Kanalname und die in der Datei gespeicherte Laserlinie widersprechen sich',
-        notSmooth: 'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
+        notSmooth:
+          'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
         saturated: 'die Referenz ist gesättigt (überbelichtet)',
-        offsetMismatch: 'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
+        offsetMismatch:
+          'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
         other: 'das Profil konnte nicht erstellt werden',
       },
       timeApart:
@@ -758,7 +759,8 @@ export default {
         },
         medusa: {
           name: 'MEDUSA (filopodia)',
-          description: 'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
+          description:
+            'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
         },
       },
     },
@@ -801,7 +803,8 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, 4-Fold-Ensemble) zur Segmentierung von Neuriten und Somata auf Fluoreszenzbildern, die aus mehreren Kanälen zusammengeführt werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert und sie werden zu einem Graustufenbild zusammengeführt. Dice auf zurückgehaltenen Bildern 0,843 Neurit / 0,879 Soma, auf 15 von Hand korrigierten Bildern aus vier Wells bei etwa 0,18 µm/px. Bei schwacher Färbung findet es nur einen Teil der Neuriten und oft keine Somata, prüfen Sie solche Bilder daher im Editor.',
       neurite_soma_classical:
         'Klassische Segmentierung von Neuriten und Somata ohne neuronales Netz und ohne Gewichte (Meijering-Gratfilter plus Formregeln; nur CPU, etwa 1,3 s pro Bild von 1024 × 1024). Für Fluoreszenzbilder, in denen eine Zelle erst sichtbar wird, wenn mehrere Kanäle zusammengenommen werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert, und sie werden zu einem Graustufenbild zusammengeführt. Schwache, diffuse Somata werden nur manchmal gefunden — prüfen Sie sie im Editor.',
-      medusa: 'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
+      medusa:
+        'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
     },
     dataUsageTitle: 'Datennutzung und Datenschutz',
     dataUsageDescription:
@@ -2361,8 +2364,7 @@ export default {
           'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind. Die Spalte Rand zeigt ← → ↔, wenn eine Trajektorie das linke oder rechte Ende des Kymographen erreicht, und ↑ ↓ ↕, wenn sie den ersten oder letzten Frame erreicht (bis auf 5 Frames): Ihr Lauf ist dann durch das Sichtfeld oder die Aufnahme abgeschnitten.',
         display:
           'Anzeige oben in der Seitenleiste funktioniert wie im Video-Editor: Bild glätten, ein Histogramm mit Auto, Min und Max, Helligkeit, Kontrast und Zurücksetzen. Der Kymograph wird in Ihrem Browser aus seinen Rohintensitäten gezeichnet, in der Farbe des Kanals. Dieser Browser merkt sich Min, Max, Helligkeit und Kontrast pro Benutzer, Video und Kanal, getrennt von denen des Video-Editors, und Bild glätten für alle Kymographen; bis Sie sie ändern, umfassen Min und Max alle Intensitäten des Kymographen, von der dunkelsten bis zur hellsten, wie im Video-Editor. Sendet der Server keine Rohintensitäten, gibt es Min und Max nicht, und Helligkeit, Kontrast und Bild glätten wirken auf das Bild des Servers.',
-        hide:
-          'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf, Rückgängig und Wiederholen warten, solange sie ausgeblendet sind, da sie Linien ändern würden, die Sie nicht sehen. Dieser Browser merkt sich die Wahl.',
+        hide: 'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf, Rückgängig und Wiederholen warten, solange sie ausgeblendet sind, da sie Linien ändern würden, die Sie nicht sehen. Dieser Browser merkt sich die Wahl.',
       },
       shortcutGroups: {
         tools: 'Werkzeuge',
@@ -2557,7 +2559,8 @@ export default {
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
         'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen. Ein Auftrag, der auf Antworten zu seinen Kanälen wartet, behält seine Dateien ebenfalls 30 Tage, gezählt ab dem Hochladen oder der letzten Antwort; bleibt er unbeantwortet, läuft er ab, und der Ordner muss erneut hochgeladen werden.',
-      flatFieldNote: 'Ungleichmäßige Ausleuchtung wird standardmäßig korrigiert.',
+      flatFieldNote:
+        'Ungleichmäßige Ausleuchtung wird standardmäßig korrigiert.',
       flatFieldNoteText:
         'Ein TIRF-Feld ist an den Rändern dunkler, daher misst der Lauf die Ausleuchtung aus seinem eigenen Lösungskanal und teilt signal_minus_background und net_mean_intensity dadurch; die Spalte flat_field_profile nennt das Profil, alle anderen Spalten bleiben roh. Ein Kanal ohne verwendbaren Lösungskanal bleibt unkorrigiert, und die Laufkarte sagt das. Schalten Sie „Ungleichmäßige Ausleuchtung korrigieren“ auf der Upload-Seite aus, um einfache Differenzen zu erhalten; „Erneut ausführen“ behält die Wahl bei.',
     },
@@ -3351,7 +3354,8 @@ export default {
         none: 'Bleibt innerhalb des Mikrotubulus',
       },
       timeEdge: {
-        first: 'Erreicht das erste Bild (begann möglicherweise vor der Aufnahme)',
+        first:
+          'Erreicht das erste Bild (begann möglicherweise vor der Aufnahme)',
         last: 'Erreicht das letzte Bild (läuft möglicherweise nach der Aufnahme weiter)',
         both: 'Erreicht das erste und das letzte Bild',
         none: 'Beginnt und endet innerhalb der Aufnahme',
@@ -3565,9 +3569,11 @@ export default {
         'die Lösungsaufnahmen sind für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
       badFit:
         'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
-      notSmooth: 'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
+      notSmooth:
+        'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
       saturated: 'die Lösungsaufnahmen sind gesättigt (überbelichtet)',
-      offsetMismatch: 'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
+      offsetMismatch:
+        'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
       otherLine:
         'der dafür gewählte Lösungskanal nennt nicht dieselbe Laserlinie',
       other: 'die Lösungsaufnahmen waren nicht verwendbar',
@@ -3627,8 +3633,7 @@ export default {
         other: 'seine Rolle ist nicht klar',
       },
       q1: 'Was ist {{name}}?',
-      q2:
-        'Welcher Kanal kommt in results.csv? Jeder weitere gemessene Kanal bekommt eine eigene Tabelle.',
+      q2: 'Welcher Kanal kommt in results.csv? Jeder weitere gemessene Kanal bekommt eine eigene Tabelle.',
       q3: 'Welcher Lösungskanal gehört zu {{channel}}?',
       q3None: 'keiner (die Lösungsspalte bleibt leer)',
       q5: 'Well {{well}} wurde mehrmals aufgenommen. Welche Aufnahme zählt?',
@@ -3822,7 +3827,8 @@ export default {
       show: 'Trajektorien einblenden',
       hiddenNote:
         'Die Trajektorien sind ausgeblendet. Mit {{key}} oder dem Auge blenden Sie sie wieder ein; die Wahl eines Werkzeugs blendet sie ebenfalls ein. Bis dahin warten Entf, Rückgängig und Wiederholen.',
-      historyHidden: 'Blenden Sie die Trajektorien ein, um rückgängig zu machen oder zu wiederholen',
+      historyHidden:
+        'Blenden Sie die Trajektorien ein, um rückgängig zu machen oder zu wiederholen',
     },
     display: {
       autoHint:
@@ -3832,11 +3838,20 @@ export default {
       windowFailed:
         'Die Rohintensitäten dieses Kymographen konnten nicht gelesen werden, daher sind Min und Max nicht verfügbar. Helligkeit und Kontrast wirken weiterhin.',
     },
+    statusBar: {
+      trajectories: 'Trajektorien:',
+      points: 'Punkte:',
+      selected: 'Ausgewählt:',
+      hidden: 'Trajektorien ausgeblendet',
+    },
     header: {
       backToProject: 'Zurück zum Projekt',
       videoEditor: 'Video-Editor',
       previousTrack: 'Vorheriger Mikrotubulus',
       nextTrack: 'Nächster Mikrotubulus',
+      previous: 'Vorheriger',
+      next: 'Nächster',
+      position: 'Mikrotubulus {{current}} von {{total}}',
       saved: 'Gespeichert',
       unsaved: 'Ungespeicherte Änderungen',
       saving: 'Wird gespeichert…',

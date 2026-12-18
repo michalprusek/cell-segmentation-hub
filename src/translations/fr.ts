@@ -474,8 +474,7 @@ export default {
     },
     flatField: {
       label: 'Corriger l’éclairage inégal (flat field)',
-      help:
-        'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      help: 'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       pick: 'Choisir les fichiers de référence',
       pickHint:
         'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. Un .tif à un seul canal indique sa raie dans le nom du fichier (InSol 488.tif). L’IRM n’est jamais corrigé.',
@@ -508,9 +507,11 @@ export default {
         irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
         lineConflict:
           'le nom d’un canal et la raie laser enregistrée dans son fichier se contredisent',
-        notSmooth: 'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
+        notSmooth:
+          'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
         saturated: 'la référence est saturée (surexposée)',
-        offsetMismatch: 'la référence a été acquise avec un autre réglage de la caméra',
+        offsetMismatch:
+          'la référence a été acquise avec un autre réglage de la caméra',
         other: 'le profil n’a pas pu être construit',
       },
       timeApart:
@@ -2352,8 +2353,7 @@ export default {
           'Le tableau mesure vos trajectoires avec le même code que les trajectoires détectées (lissage sur 2,5 images, une pause fait au plus 0,10 colonne par image, une course dure au moins 6 images) après avoir rempli chaque image entre vos points par interpolation linéaire. Il utilise la largeur de ligne, la réduction sur la largeur et la largeur d’intensité de l’éditeur. CSV de vitesse télécharge ces valeurs ; tant que le tableau affiche Mise à jour…, le bouton est désactivé jusqu’à ce que vos trajectoires soient mesurées à nouveau. La colonne Bord affiche ← → ↔ quand une trajectoire atteint le bord gauche ou droit du kymographe et ↑ ↓ ↕ quand elle atteint la première ou la dernière image (à 5 images près) : sa course est alors coupée par le champ de vue ou par l’enregistrement.',
         display:
           'Affichage, en haut de la barre latérale, fonctionne comme dans l’éditeur vidéo : Lisser l’image, un histogramme avec Auto, Min et Max, Luminosité, Contraste et Réinitialiser. Le kymographe est dessiné dans votre navigateur à partir de ses intensités brutes, dans la couleur du canal. Ce navigateur mémorise Min, Max, Luminosité et Contraste par utilisateur, vidéo et canal, séparément de ceux de l’éditeur vidéo, et Lisser l’image pour tous les kymographes ; tant que vous ne les modifiez pas, Min et Max couvrent toutes les intensités du kymographe, de la plus sombre à la plus claire, comme dans l’éditeur vidéo. Si le serveur n’envoie pas d’intensités brutes, Min et Max ne sont pas proposés et Luminosité, Contraste et Lisser l’image agissent sur l’image du serveur.',
-        hide:
-          'L’œil de la barre et de la section Trajectoires (touche T) masque les trajectoires pour que vous voyiez le kymographe en dessous ; les bandes des images modifiées restent. Choisir un outil les affiche à nouveau ; Suppr, Annuler et Rétablir attendent tant qu’elles sont masquées, car ils modifieraient des lignes que vous ne voyez pas. Ce navigateur mémorise le choix.',
+        hide: 'L’œil de la barre et de la section Trajectoires (touche T) masque les trajectoires pour que vous voyiez le kymographe en dessous ; les bandes des images modifiées restent. Choisir un outil les affiche à nouveau ; Suppr, Annuler et Rétablir attendent tant qu’elles sont masquées, car ils modifieraient des lignes que vous ne voyez pas. Ce navigateur mémorise le choix.',
       },
       shortcutGroups: {
         tools: 'Outils',
@@ -3341,7 +3341,8 @@ export default {
         none: "Reste à l'intérieur du microtubule",
       },
       timeEdge: {
-        first: "Atteint la première trame (a pu commencer avant l'enregistrement)",
+        first:
+          "Atteint la première trame (a pu commencer avant l'enregistrement)",
         last: "Atteint la dernière trame (peut se poursuivre après l'enregistrement)",
         both: 'Atteint la première et la dernière trame',
         none: "Commence et se termine pendant l'enregistrement",
@@ -3554,9 +3555,11 @@ export default {
         'les images de solution sont trop faibles pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
       badFit:
         'les images de solution ne donnent pas de profil d’éclairage utilisable',
-      notSmooth: 'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',
+      notSmooth:
+        'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',
       saturated: 'les images de solution sont saturées (surexposées)',
-      offsetMismatch: 'les images de solution ont été acquises avec un autre réglage de la caméra',
+      offsetMismatch:
+        'les images de solution ont été acquises avec un autre réglage de la caméra',
       otherLine:
         'le canal de solution choisi pour lui n’indique pas la même raie laser',
       other: 'les images de solution n’ont pas pu être utilisées',
@@ -3617,12 +3620,10 @@ export default {
         other: 'son rôle n’est pas clair',
       },
       q1: 'Qu’est-ce que {{name}} ?',
-      q2:
-        'Quel canal va dans results.csv ? Chaque autre canal mesuré a sa propre table.',
+      q2: 'Quel canal va dans results.csv ? Chaque autre canal mesuré a sa propre table.',
       q3: 'Quel canal de solution correspond à {{channel}} ?',
       q3None: 'aucun (la colonne de solution reste vide)',
-      q5:
-        'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
+      q5: 'Le puits {{well}} a été enregistré plus d’une fois. Quel enregistrement compte ?',
       q5Recording: 'enregistrement {{n}}',
       q5Both: 'les deux',
       q5Detail: '{{time}} · positions : {{positions}} · {{files}}',
@@ -3822,11 +3823,20 @@ export default {
       windowFailed:
         'Les intensités brutes de ce kymographe n’ont pas pu être lues : Min et Max ne sont pas disponibles. Luminosité et Contraste restent actifs.',
     },
+    statusBar: {
+      trajectories: 'Trajectoires :',
+      points: 'Points :',
+      selected: 'Sélectionnée :',
+      hidden: 'Trajectoires masquées',
+    },
     header: {
       backToProject: 'Retour au projet',
       videoEditor: 'Éditeur vidéo',
       previousTrack: 'Microtubule précédent',
       nextTrack: 'Microtubule suivant',
+      previous: 'Précédent',
+      next: 'Suivant',
+      position: 'Microtubule {{current}} sur {{total}}',
       saved: 'Enregistré',
       unsaved: 'Modifications non enregistrées',
       saving: 'Enregistrement…',
