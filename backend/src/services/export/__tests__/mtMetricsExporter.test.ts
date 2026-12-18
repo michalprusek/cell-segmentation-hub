@@ -50,10 +50,34 @@ vi.mock('../../../utils/logger', () => ({
 import {
   computeMTMetrics,
   computeMTGeometry,
+  videoPixelScale,
   type MTMetricsOptions,
   type MTMetricsRow,
 } from '../mtMetricsExporter';
 import { logger } from '../../../utils/logger';
+
+describe('videoPixelScale', () => {
+  // Two real ND2 films of one project (2026-12-18): 0.0722 and 0.0731 µm/px.
+  it("prefers the video's own pixel size to the export's", () => {
+    expect(videoPixelScale(0.0722, 0.0731)).toBe(0.0722);
+    expect(videoPixelScale(0.0731, 0.0731)).toBe(0.0731);
+  });
+  it("fills in the export's scale for a video without a usable one", () => {
+    for (const own of [null, undefined, 0, -1, Number.NaN]) {
+      expect(videoPixelScale(own, 0.1)).toBe(0.1);
+    }
+  });
+  it('lets a typed scale override every video', () => {
+    expect(videoPixelScale(0.0722, 0.1, true)).toBe(0.1);
+    // An override without a usable value overrides nothing.
+    expect(videoPixelScale(0.0722, null, true)).toBe(0.0722);
+    expect(videoPixelScale(0.0722, 0, true)).toBe(0.0722);
+  });
+  it('is null when neither is known', () => {
+    expect(videoPixelScale(null, null)).toBeNull();
+    expect(videoPixelScale(undefined, undefined, true)).toBeNull();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1469,6 +1493,53 @@ describe('growth columns', () => {
       ((rows[2].lengthPx - rows[1].lengthPx) * 0.1) / (2000 / 60_000),
       9
     );
+  });
+
+  it('computeMTGeometry divides by the recorded time across a pause', () => {
+    // Frame 2 came 28 s after frame 1 instead of 2 s (an acquisition pause);
+    // the nominal interval stored beside the times is the median step.
+    const rows = computeMTGeometry(frames, 0.1, new Map(), new Map([
+      [
+        'video-1',
+        {
+          frameIntervalMs: 2000,
+          frameTimesMs: [100, 2100, 30_100, 32_100],
+          frameCount: 4,
+          channels: [{ name: 'IRM' }],
+        },
+      ],
+    ]));
+    expect(rows.map(r => r.frameIndex)).toEqual([0, 1, 3]);
+    expect(rows[0]).toMatchObject({ frameTimeS: 0, timeBasis: 'recorded' });
+    expect(rows[1].secondsSincePrevious).toBeCloseTo(2, 9);
+    // Frame 3 against frame 1: 30 s of real time, not 2 x 2 s.
+    expect(rows[2].framesSincePrevious).toBe(2);
+    expect(rows[2].secondsSincePrevious).toBeCloseTo(30, 9);
+    expect(rows[2].frameTimeS).toBeCloseTo(32, 9);
+    expect(rows[2].growthRateUmPerMin).toBeCloseTo(
+      ((rows[2].lengthPx - rows[1].lengthPx) * 0.1) / (30 / 60),
+      9
+    );
+  });
+
+  it("computeMTGeometry converts each video with its own pixel size unless one was typed", () => {
+    const videos = new Map([
+      ['video-1', { frameIntervalMs: 1000, pixelSizeUm: 0.0722, channels: [] }],
+    ]);
+    const own = computeMTGeometry(frames, 0.1, new Map(), videos);
+    expect(own[0].lengthUm).toBeCloseTo(own[0].lengthPx * 0.0722, 9);
+    expect(own[1].growthRateUmPerMin).toBeCloseTo(
+      ((own[1].lengthPx - own[0].lengthPx) * 0.0722) / (1 / 60),
+      9
+    );
+    // Typed in the export dialog: replaces the file's.
+    const typed = computeMTGeometry(frames, 0.1, new Map(), videos, true);
+    expect(typed[0].lengthUm).toBeCloseTo(typed[0].lengthPx * 0.1, 9);
+    // A video without one falls back to the export's scale.
+    const none = computeMTGeometry(frames, 0.1, new Map(), new Map([
+      ['video-1', { frameIntervalMs: 1000, pixelSizeUm: null, channels: [] }],
+    ]));
+    expect(none[0].lengthUm).toBeCloseTo(none[0].lengthPx * 0.1, 9);
   });
 
   it('computeMTGeometry without the container still gives px/frame, not µm/min', () => {

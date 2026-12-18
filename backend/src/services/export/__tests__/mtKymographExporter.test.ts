@@ -239,6 +239,7 @@ function kymoResult(tracks: number, seed: number): unknown {
     sourceChannel: 'x',
     pixelSizeUm: 0.1,
     frameIntervalMs: 100,
+    timeBasis: 'nominal',
     filteredTrackCount: 0,
     overlayPngBase64: 'b3Y=',
     tracks: Array.from({ length: tracks }, (_, t) => ({
@@ -1623,14 +1624,14 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
         'total_run_time_s', 'intensity_signal', 'intensity_background',
         'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
-        'frame_interval_ms', 'time_edge',
+        'frame_interval_ms', 'time_edge', 'time_basis',
       ]);
       expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
         'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
         'segment', 'kind', 'direction', 'start_frame', 'end_frame', 'run_time_s',
         'run_length_um', 'velocity_um_s', 'velocity_px_frame', 'intensity_signal',
         'intensity_background', 'intensity_minus_background', 'pixel_size_um',
-        'frame_interval_ms',
+        'frame_interval_ms', 'time_basis',
       ]);
     });
 
@@ -1700,7 +1701,7 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       ]);
     });
 
-    it('writes the time edge in the last column, after the calibration', async () => {
+    it('writes the time edge and then the clock after the calibration', async () => {
       oneTrackedVideo(['T1']);
       mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
         inputs.map(() => ({ result: resultWith([{ source: 'auto' }]) }))
@@ -1711,8 +1712,10 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       const ws = (await readWorkbook()).getWorksheet('g');
       const header = headerOf(ws);
       const cells = ws!.getRow(2).values as unknown[];
-      expect(header.indexOf('time_edge')).toBe(header.length - 1);
+      expect(header.indexOf('time_edge')).toBe(header.length - 2);
+      expect(header.indexOf('time_basis')).toBe(header.length - 1);
       expect(cells[header.indexOf('time_edge') + 1]).toBe('both');
+      expect(cells[header.indexOf('time_basis') + 1]).toBe('nominal');
       expect(cells[header.indexOf('frame_interval_ms') + 1]).toBe(100);
     });
 

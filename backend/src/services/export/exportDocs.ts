@@ -171,7 +171,10 @@ export function generateMetricsGuide(
     case 'wound':
       return buildWoundGuide(ctx);
     case 'microtubules':
-      return buildMicrotubuleGuide(ctx);
+      return buildMicrotubuleGuide({
+        ...ctx,
+        scaleInfo: microtubuleScaleInfo(options),
+      });
     case 'microcapsule':
       return buildMicrocapsuleGuide(ctx);
     case 'spheroid':
@@ -250,7 +253,33 @@ annotations).
 `;
 }
 
-function buildMicrotubuleGuide({ lengthUnit, scaleInfo }: UnitContext): string {
+/**
+ * The scale section of the microtubule guide. Not the shared one: an MT
+ * export converts each VIDEO with its own pixel size (`videoPixelScale` in
+ * mtMetricsExporter.ts), so a single "Scale: X um/pixel" line would be wrong
+ * for a project whose videos differ.
+ */
+function microtubuleScaleInfo(options?: ExportOptions): string {
+  const scale =
+    options?.pixelToMicrometerScale && options.pixelToMicrometerScale > 0
+      ? options.pixelToMicrometerScale
+      : null;
+  const rule =
+    scale !== null && options?.pixelScaleOverride === true
+      ? `- **This export overrides it:** ${scale} µm/px was typed in the export dialog and converts **every** video, whatever its file says.`
+      : scale !== null
+        ? `- A video without a stored pixel size uses ${scale} µm/px (the export dialog's value).`
+        : "- A video without a stored pixel size uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
+  return `
+## Scale (µm per pixel)
+
+- Each **video** is converted with its **own** pixel size, read from its ND2 / TIFF at upload: a project can hold videos with different pixel sizes, and each gets its own. This applies to \`lengthUm\`, \`areaUm2\` and \`growthRateUmPerMin\`.
+${rule}
+- Ratios and pixel columns do not depend on the scale.
+`;
+}
+
+function buildMicrotubuleGuide({ scaleInfo }: UnitContext): string {
   return `# Microtubule Metrics Reference Guide
 ${scaleInfo}
 ## Metrics file (\`metrics.csv\` / \`metrics.xlsx\` / \`metrics.json\`)
@@ -282,7 +311,8 @@ notice a missing column.
 - **channel** — sampled channel machine name; blank only on a geometry-only
   fallback row.
 - **lengthPx / lengthUm** — centerline arc length, Sum_i ||p_{i+1} - p_i||
-  (the ${lengthUnit} column is filled when a pixel→µm scale was supplied).
+  (\`lengthUm\` with the video's pixel size, see "Scale" above; blank when
+  no scale is known).
 - **areaPx / areaUm2** — area of the thickness-wide sampling band around the
   centerline (blank on a geometry-only fallback row).
 - **pixelCount** — number of pixels in the sampling band (blank on a
@@ -305,11 +335,12 @@ notice a missing column.
   whose exposure stood in. Blank on a geometry-only fallback row, where nothing
   was measured.
 - **lengthChangePx / framesSincePrevious / growthRatePxPerFrame /
-  growthRateUmPerMin** — how much this microtubule grew since its previous
-  observation in the same video; see "Growth rate between frames" below. They
-  are the **last** four columns, after \`channelFrameSource\`, so that every
-  earlier column keeps its position for scripts that read \`metrics.csv\` by
-  column number.
+  growthRateUmPerMin / secondsSincePrevious / frameTimeS / timeBasis** — how
+  much this microtubule grew since its previous observation in the same video,
+  and when; see "Growth rate between frames" below. They are the **last**
+  seven columns, after \`channelFrameSource\`, so that every earlier column
+  keeps its position for scripts that read \`metrics.csv\` by column number
+  (the last three were appended after the first four).
 
 Intensity is derived from the **raw 16-bit** ND2/TIFF signal, not the 8-bit
 display-normalised per-channel PNGs. The sampling band width (\`thickness\`)
@@ -329,26 +360,44 @@ of the same video:
   lost the microtubule for a frame or two, or those frames were not exported).
   The rate uses this real gap; it never pretends a gap was one frame.
 - **growthRatePxPerFrame** — \`lengthChangePx / framesSincePrevious\`.
-- **growthRateUmPerMin** — the same rate in **µm/min**:
-  \`lengthChangePx × µm/px ÷ (framesSincePrevious × frame interval)\`. The
-  µm/px scale is the one entered in the export dialog (the same one behind
-  \`lengthUm\`); the frame interval is the one stored with the video at upload.
-  Blank when either is unknown — the px/frame rate is still given. Where the
-  interval comes from matters:
-  - **ND2 / TIFF:** the **median** step between the per-frame timestamps of the
-    file. This assumes evenly spaced frames; an acquisition with pauses or
-    changing intervals gets a single typical interval.
-  - **MP4 and other encoded video:** the **playback** frame rate (duration ÷
-    (frames − 1)), because the file records nothing about the acquisition. A
-    time-lapse exported at 30 fps therefore shows a µm/min inflated by the
-    speed-up of the time-lapse. Use \`growthRatePxPerFrame\` and your own
-    acquisition interval instead.
+- **secondsSincePrevious** — the **real time** between the two observations,
+  in seconds: \`frameTimeS\` now minus \`frameTimeS\` then.
+- **growthRateUmPerMin** — the rate in **µm/min**:
+  \`lengthChangePx × µm/px ÷ (secondsSincePrevious / 60)\`, with the video's
+  own µm/px (the one behind \`lengthUm\`, see "Scale"). Blank when the scale
+  or the time is unknown; the px/frame rate is still given.
+- **frameTimeS** — when this row's frame was acquired, in seconds from the
+  video's first frame. Filled on every row of a video with a clock, including
+  first observations and rows without a \`trackId\`.
+- **timeBasis** — which clock \`frameTimeS\`, \`secondsSincePrevious\` and
+  \`growthRateUmPerMin\` are on:
+  - **\`recorded\`** — the time the microscope stored for **each frame**: the
+    per-frame metadata of an ND2, the \`DeltaT\` of an OME-TIFF. Microscopes
+    do not acquire evenly: on two real ND2 time-lapses the step was 5 s or 4 s
+    almost everywhere, but 25 s resp. 45 s once near the start (the films
+    lasted 621 s and 341 s, not the nominal 600 s and 300 s). On this clock
+    such a pause is counted at its real length, so the growth across it is not
+    inflated.
+  - **\`nominal\`** — frame steps × the video's single frame interval. Used
+    only when the file stored no per-frame times: a TIFF without OME
+    \`DeltaT\`, a multi-position ND2, a video uploaded before per-frame times
+    were kept (re-upload it, or ask an administrator to backfill it, to get
+    the recorded clock), and **MP4 and other encoded video**, whose interval
+    is the **playback** frame rate (duration ÷ (frames − 1)), because the
+    file records nothing about the acquisition. A time-lapse exported at
+    30 fps therefore shows a µm/min inflated by its speed-up; use
+    \`growthRatePxPerFrame\` and your own acquisition interval instead.
+  - **blank** — neither is known; the seconds and µm/min are blank too.
 
-Like \`lengthPx\`, the four values belong to the microtubule, not the channel,
+  One video is always on one clock: a recorded video never falls back to the
+  nominal interval for some of its frames.
+
+Like \`lengthPx\`, these values belong to the microtubule, not the channel,
 so they repeat on each of its channel rows.
 
-**Blank, not 0**, where there is nothing to measure, because a zero would claim
-the microtubule did not change:
+**Blank, not 0**: the four growth values and \`secondsSincePrevious\`, where
+there is nothing to measure, because a zero would claim the microtubule did not
+change (\`frameTimeS\` and \`timeBasis\` are still filled):
 
 - the **first** observation of a track (nothing to compare with);
 - a row with **no \`trackId\`** (tracking did not run or did not link it);
@@ -458,9 +507,10 @@ line without pivoting yourself.
   Two or more fluorescent channels append a further block of **cross-channel
   pair** columns after them — see "Competition between two labelled proteins"
   below.
-- The four growth columns (\`lengthChangePx\`, \`framesSincePrevious\`,
-  \`growthRatePxPerFrame\`, \`growthRateUmPerMin\`) come **last**, after every
-  channel and pair block, once per row; see "Growth rate between frames" above.
+- The seven growth columns (\`lengthChangePx\`, \`framesSincePrevious\`,
+  \`growthRatePxPerFrame\`, \`growthRateUmPerMin\`, \`secondsSincePrevious\`,
+  \`frameTimeS\`, \`timeBasis\`) come **last**, after every channel and pair
+  block, once per row; see "Growth rate between frames" above.
 - Columns follow each channel's first appearance, i.e. the video's own channel
   order; rows are in the same reading order as \`metrics.csv\`
   (frame-ascending).
@@ -697,8 +747,18 @@ The trajectory sheet then has:
   so its run is censored by the recording window). Within 5 frames counts,
   because automatic detection stops a few frames short of a trajectory's real
   ends. A microtubule's kymograph has a row for every frame of the video, so
-  these are the video's first and last frames that still exist. The last
-  column, after the calibration, so the earlier columns keep their positions.
+  these are the video's first and last frames that still exist. After the
+  calibration, so the earlier columns keep their positions.
+- \`time_basis\` — the clock every second and µm/s of the row is on:
+  \`recorded\` = the time the microscope stored for each frame (ND2 frame
+  metadata, OME \`DeltaT\`), \`nominal\` = frame steps × \`frame_interval_ms\`,
+  blank = neither is known (the seconds and µm/s are then blank too). On the
+  recorded clock a span of rows lasts the difference of its first and last
+  frame's recorded times, so a pause in the acquisition (25 s instead of 5 s
+  between two frames, say) is counted at its real length; \`*_px_frame\` stays
+  per kymograph row. The phases themselves are still found in rows. The
+  0.01 µm/s cut-off for detected trajectories uses the same clock. The last
+  column.
 
 ### Segments sheet (\`<channel> segments\`)
 
@@ -714,7 +774,7 @@ pause is as much a phase as a run. After the six identity columns:
 - \`velocity_um_s\` / \`velocity_px_frame\` — the fitted slope over the phase.
 - \`intensity_signal\` / \`intensity_background\` /
   \`intensity_minus_background\` — as above, measured over the phase.
-- \`pixel_size_um\` / \`frame_interval_ms\` — as above.
+- \`pixel_size_um\` / \`frame_interval_ms\` / \`time_basis\` — as above.
 
 ## Visualisation
 

@@ -100,6 +100,13 @@ export interface ExportOptions {
   selectedImageIds?: string[];
   pixelToMicrometerScale?: number;
   /**
+   * True when the user TYPED `pixelToMicrometerScale` in the export dialog
+   * (rather than it being prefilled). Microtubule metrics then use it for every
+   * video; otherwise each video's own pixel size wins and the scale only fills
+   * in for videos without one (`videoPixelScale`). Absent = false.
+   */
+  pixelScaleOverride?: boolean;
+  /**
    * Microtubule-only export options. For ``microtubules`` projects the MT
    * metrics exporter owns the standard ``metrics.{csv,xlsx,json}`` files:
    * microtubule length is always written (geometry, no channel needed), and the
@@ -758,7 +765,15 @@ export class ExportService {
         mtIntensityStatusPromise = this.generateMicrotubuleMetrics(
           project.images as ImageWithSegmentation[],
           exportDir,
-          options,
+          // The project's pixel size stands in for a scale the caller did not
+          // send (an API export), as for every other project type. It is a
+          // fallback only: each video's own pixel size still wins, unless the
+          // user typed the scale (`videoPixelScale`).
+          {
+            ...options,
+            pixelToMicrometerScale:
+              options.pixelToMicrometerScale ?? project.pixelSizeUm ?? undefined,
+          },
           jobId,
           mlRequestGate
         );
@@ -1973,17 +1988,30 @@ export class ExportService {
       const parents =
         (await prisma.image.findMany({
           where: { id: { in: parentIds } },
-          select: { id: true, frameIntervalMs: true, channels: true },
+          select: {
+            id: true,
+            frameIntervalMs: true,
+            frameTimesMs: true,
+            frameCount: true,
+            pixelSizeUm: true,
+            channels: true,
+          },
         })) ?? [];
       return new Map(
         parents.map(p => [
           p.id,
-          { frameIntervalMs: p.frameIntervalMs, channels: p.channels },
+          {
+            frameIntervalMs: p.frameIntervalMs,
+            frameTimesMs: p.frameTimesMs,
+            frameCount: p.frameCount,
+            pixelSizeUm: p.pixelSizeUm,
+            channels: p.channels,
+          },
         ])
       );
     } catch (err) {
       logger.warn(
-        'MT growth columns: video container lookup failed; growth in µm/min left blank',
+        'MT growth columns: video container lookup failed; growth in µm/min and per-video µm/px fall back',
         'ExportService',
         { error: err instanceof Error ? err.message : String(err) }
       );
@@ -2305,6 +2333,7 @@ export class ExportService {
           marginMultiplier,
           channels,
           pixelToMicrometerScale: scale,
+          pixelScaleOverride: options.pixelScaleOverride === true,
         },
         mlGate
       );
@@ -2352,7 +2381,8 @@ export class ExportService {
         frameInputs,
         scale,
         mtTypeNameById,
-        await this.containerGrowthTiming(images)
+        await this.containerGrowthTiming(images),
+        options.pixelScaleOverride === true
       );
     }
 

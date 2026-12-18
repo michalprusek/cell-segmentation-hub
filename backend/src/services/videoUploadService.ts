@@ -31,6 +31,7 @@
  */
 
 import * as fs from 'fs/promises';
+import { Prisma } from '@prisma/client';
 import { SHARP_INPUT_LIMITS } from '../constants/imageLimits';
 import * as path from 'path';
 import sharp from 'sharp';
@@ -478,6 +479,9 @@ async function finalizeContainer(params: {
       // carries no metadata — the export modal lets users override.
       pixelSizeUm: result.pixelSizeUm ?? null,
       frameIntervalMs: result.frameIntervalMs ?? null,
+      // Validated again by the extractor mapping (`validFrameTimesMs`); null
+      // is written as SQL NULL, never as a JSON null.
+      frameTimesMs: result.frameTimesMs ?? Prisma.DbNull,
       channels: channelsForDb as unknown as object,
       segmentationStatus: 'no_segmentation',
       ...(params.fileSize !== undefined ? { fileSize: params.fileSize } : {}),

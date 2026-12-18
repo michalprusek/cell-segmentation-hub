@@ -79,6 +79,7 @@ import {
   kymographPreviewChannelDirKey,
 } from './kymographPreviewPaths';
 import type { TrackIndex } from './trackIndex';
+import { frameClockKey, type FrameTimeBasis } from '../video/frameClock';
 
 /** Raise to retire every stored answer: a change of the stored shape, of
  *  `mapMlPayload` or of the store defaults (the module comment says more).
@@ -103,6 +104,10 @@ export interface KymoStoreContainer {
   projectId: string;
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  /** The recorded clock: a stored answer's µm/s and durations are computed on
+   *  it, so a backfill of the times must give a new version. */
+  frameTimesMs?: unknown;
+  frameCount?: number | null;
 }
 
 /** The settings a stored answer was computed with; part of every version. */
@@ -209,6 +214,10 @@ export function kymographStoreVersion(inputs: {
   answerVersion: string;
 }): string {
   const { container } = inputs;
+  // The recorded clock is appended only when the video has one, so the version
+  // of a video on the nominal clock is exactly what it was before the clock
+  // existed and its stored answers stay valid.
+  const clock = frameClockKey(container);
   return sha1(
     JSON.stringify([
       KYMO_STORE_SCHEMA,
@@ -219,6 +228,7 @@ export function kymographStoreVersion(inputs: {
       container.frameIntervalMs,
       STORE_DEFAULTS,
       inputs.answerVersion,
+      ...(clock ? [{ frameTimesMs: clock }] : []),
     ])
   ).slice(0, 16);
 }
@@ -285,6 +295,10 @@ interface StoredCommon {
   rowFrames: number[];
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  /** The clock the stored seconds and µm/s are on. Absent from a file written
+   *  before the field: such a file is on the nominal clock, because a video
+   *  that gained recorded times has a different version and never reads it. */
+  timeBasis?: FrameTimeBasis | null;
 }
 
 export interface StoredImage extends StoredCommon {
@@ -332,6 +346,7 @@ function common(
     rowFrames: result.rowFrames,
     pixelSizeUm: result.pixelSizeUm,
     frameIntervalMs: result.frameIntervalMs,
+    timeBasis: result.timeBasis,
   };
 }
 
@@ -406,6 +421,9 @@ export function storedToResult(
     sourceChannel: stored.channel,
     pixelSizeUm: stored.pixelSizeUm,
     frameIntervalMs: stored.frameIntervalMs,
+    timeBasis:
+      stored.timeBasis ??
+      (stored.frameIntervalMs != null ? ('nominal' as const) : null),
     trackId,
     rowFrames: stored.rowFrames,
     answerVersion: stored.answerVersion,

@@ -60,6 +60,11 @@ import {
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
 import { runOnKymographMl } from './kymographs/kymographMlGate';
+import {
+  frameClock,
+  frameClockKey,
+  type FrameTimeBasis,
+} from './video/frameClock';
 import { noteKymographAnswerVersion } from './kymographs/kymographMlVersion';
 import {
   KYMO_LIMITS,
@@ -491,6 +496,10 @@ export interface KymographServiceResult {
   /** Container calibration (null when the source upload had no metadata). */
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
+  /** Which clock every second and µm/s of this result is on: 'recorded' (the
+   *  file's per-frame times), 'nominal' (rows x `frameIntervalMs`), or null
+   *  when neither is known. See video/frameClock.ts. */
+  timeBasis: FrameTimeBasis | null;
   /** Detected moving particles; present only when ``detectVelocity`` was set. */
   tracks?: KymographTrack[];
   /** How many tracks the net-velocity cut-off hid as non-processive. Lets the UI
@@ -674,9 +683,12 @@ function kymographCacheKey(
     updatedAt: Date;
     pixelSizeUm: number | null;
     frameIntervalMs: number | null;
+    frameTimesMs?: unknown;
+    frameCount?: number | null;
   },
   frames: FrameStamp[]
 ): string {
+  const clockKey = frameClockKey(container);
   const descriptor = JSON.stringify({
     v: CACHE_SCHEMA_VERSION,
     trackId: input.trackId ?? null,
@@ -716,6 +728,9 @@ function kymographCacheKey(
     // notably the `channels` JSON.
     pixelSizeUm: container.pixelSizeUm ?? null,
     frameIntervalMs: container.frameIntervalMs ?? null,
+    // The recorded clock, only when the video has one: the key of every other
+    // video is what it was before the clock existed.
+    ...(clockKey ? { frameTimesMs: clockKey } : {}),
     containerUpdatedAt: container.updatedAt.getTime(),
     frames,
   });
@@ -948,6 +963,12 @@ interface MlKymographBody {
   min_intensity_minus_bg?: number;
   pixel_size_um?: number;
   frame_interval_ms?: number;
+  /** The RECORDED time (ms) of each row, i.e. of each of `frames` sorted by
+   *  `frame`. Present only for a video on the recorded clock
+   *  (video/frameClock.ts); the ML then applies its µm/s cut-off over real
+   *  elapsed time. Absent otherwise, so every other body is unchanged — and,
+   *  `extra="forbid"`, **deploy ml before this service**. */
+  row_times_ms?: number[];
   channel_color?: string;
   detect_velocity?: true;
   render_overlay?: true;
@@ -1152,8 +1173,33 @@ async function buildMlBody(
     // Absent unless the caller supplied trajectories, so every other body is
     // unchanged. An empty list is sent as one: measure nothing, do not detect.
     ...(suppliedTracks !== undefined ? { tracks: suppliedTracks } : {}),
+    ...rowTimesField(container, framesPayload),
   };
   return { body, trackedMode, trackId, trackPlan };
+}
+
+/** `row_times_ms` for a video on the recorded clock, else nothing. */
+function rowTimesField(
+  container: KymographContainerContext['container'],
+  frames: ReadonlyArray<{ frame: number }>
+): { row_times_ms?: number[] } {
+  const clock = frameClock(container);
+  if (clock.basis !== 'recorded') {
+    return {};
+  }
+  const times: number[] = [];
+  for (const frame of frames.map(f => f.frame).sort((a, b) => a - b)) {
+    const t = clock.frameTimeMs(frame);
+    // A frame without a time, or one sent twice: the ML would refuse the
+    // list (strictly increasing), so it applies its cut-off on the nominal
+    // interval instead. Only the cut-off: Node's own conversion below reads
+    // the clock directly.
+    if (t === null || (times.length > 0 && t <= times[times.length - 1])) {
+      return {};
+    }
+    times.push(t);
+  }
+  return { row_times_ms: times };
 }
 
 /** How long to wait for an ML kymograph call.
@@ -1294,18 +1340,91 @@ function mapMlPayload(
   let droppedPoints = 0;
   let droppedPhases = 0;
 
+  // TIME. On the RECORDED clock (video/frameClock.ts: the file stored a time
+  // per frame) a span of rows lasts the difference of its first and last
+  // frame's recorded times, and a velocity the ML gives in columns per ROW is
+  // turned into µm/s over that real span. On the nominal clock it is rows x
+  // `frameIntervalMs`, exactly as before. Never a mixture within one video.
+  // The phase SEGMENTATION stays in rows (its constants are row-based); only
+  // the conversion to seconds changes.
+  const clock = frameClock(plan.container);
+  const recorded = clock.basis === 'recorded';
+  const spanSeconds = (r0: number, r1: number): number | null => {
+    if (!recorded) {
+      return toSeconds(r1 - r0);
+    }
+    if (!isRow(r0) || !isRow(r1)) {
+      return null;
+    }
+    const ms = clock.elapsedMs(rowFrames[r0], rowFrames[r1]);
+    return ms === null ? null : ms / 1000;
+  };
+  /** µm/s of a velocity in columns per row held over rows r0..r1. */
+  const spanUms = (
+    colPerRow: number,
+    r0: number,
+    r1: number
+  ): number | null => {
+    if (!recorded) {
+      return toUms(colPerRow);
+    }
+    const seconds = spanSeconds(r0, r1);
+    return umPerColumn != null && seconds !== null && seconds > 0
+      ? (colPerRow * (r1 - r0) * umPerColumn) / seconds
+      : null;
+  };
+  /** Net µm/s of a track from its own first and last ML rows. */
+  const trackUms = (
+    net: number,
+    points: ReadonlyArray<[number, number]> | undefined
+  ): number | null => {
+    if (!recorded) {
+      return toUms(net);
+    }
+    if (!points || points.length < 2) {
+      return null;
+    }
+    return spanUms(net, points[0][0], points[points.length - 1][0]);
+  };
+  /** Sum of the run phases' durations; the ML's `total_run_time_frames` is
+   *  the same sum in rows. */
+  const runSeconds = (
+    totalRows: number,
+    phases: readonly MlPhase[] | undefined
+  ): number | null => {
+    if (!recorded) {
+      return toSeconds(totalRows);
+    }
+    if (!phases) {
+      return null;
+    }
+    let total = 0;
+    for (const ph of phases) {
+      if (ph.direction === 0) {
+        continue;
+      }
+      const seconds = spanSeconds(ph.t0, ph.t1);
+      if (seconds === null) {
+        return null;
+      }
+      total += seconds;
+    }
+    return total;
+  };
+
   const mapPhase = (ph: MlPhase): KymographPhase => ({
     kind: ph.direction === 0 ? 'pause' : 'run',
     direction: ph.direction,
     startFrame: rowFrames[ph.t0],
     endFrame: rowFrames[ph.t1],
-    // A phase spanning rows t0..t1 lasts (t1 - t0) intervals, the same
-    // convention `total_run_time_frames` sums. Counted in rows, like every
-    // per-row velocity the ML reports, even where a gap in the frames lies
-    // between startFrame and endFrame.
-    durationS: toSeconds(ph.t1 - ph.t0),
+    // A phase spanning rows t0..t1 lasts from row t0's frame to row t1's: on
+    // the recorded clock the difference of their recorded times (a skipped
+    // frame or an acquisition pause inside the phase is counted at its real
+    // length), on the nominal clock (t1 - t0) intervals, the convention
+    // `total_run_time_frames` sums.
+    durationS: spanSeconds(ph.t0, ph.t1),
     velocityPxPerFrame: ph.v_pxframe,
-    velocityUmPerSec: toUms(ph.v_pxframe),
+    velocityUmPerSec: spanUms(ph.v_pxframe, ph.t0, ph.t1),
     displacementUm: toUmLength(ph.displacement_px),
     intensitySignal: ph.intensity_signal ?? null,
     intensityBackground: ph.intensity_background ?? null,
@@ -1326,10 +1445,10 @@ function mapMlPayload(
           return [[rowFrames[row], column]];
         }),
         netVelocityPxPerFrame: tr.net_pxframe,
-        netVelocityUmPerSec: toUms(tr.net_pxframe),
+        netVelocityUmPerSec: trackUms(tr.net_pxframe, tr.points),
         snr: tr.snr,
         totalRunLengthUm: toUmLength(tr.total_run_displacement_px),
-        totalRunTimeS: toSeconds(tr.total_run_time_frames),
+        totalRunTimeS: runSeconds(tr.total_run_time_frames, tr.phases),
         intensitySignal: tr.intensity_signal ?? null,
         intensityBackground: tr.intensity_background ?? null,
         intensityMinusBackground: tr.intensity_minus_bg ?? null,
@@ -1395,6 +1514,7 @@ function mapMlPayload(
     sourceChannel,
     pixelSizeUm,
     frameIntervalMs,
+    timeBasis: clock.basis,
     filteredDimTrackCount:
       typeof payload.filtered_dim_track_count === 'number'
         ? payload.filtered_dim_track_count

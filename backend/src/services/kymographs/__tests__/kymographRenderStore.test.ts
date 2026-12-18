@@ -92,6 +92,7 @@ function result(
     sourceChannel: 'GFP',
     pixelSizeUm: 0.1,
     frameIntervalMs: 500,
+    timeBasis: 'nominal',
     tracks: [],
     filteredTrackCount: 1,
     filteredDimTrackCount: 2,
@@ -205,12 +206,29 @@ describe('kymographStoreVersion', () => {
     ['the frame files', { frameStamp: 'f2' }],
     ['the pixel size', { container: { ...CONTAINER, pixelSizeUm: 0.2 } }],
     ['the frame interval', { container: { ...CONTAINER, frameIntervalMs: 250 } }],
+    [
+      'recorded frame times (a backfill)',
+      { container: { ...CONTAINER, frameTimesMs: [0, 500, 1500, 2000], frameCount: 4 } },
+    ],
     ['a pixel size cleared', { container: { ...CONTAINER, pixelSizeUm: null } }],
     ['the ML answer version (a revision, other default weights)', { answerVersion: 'ml-v2' }],
   ])('changes with %s', (_name, change) => {
     expect(kymographStoreVersion({ ...inputs, ...change })).not.toBe(
       kymographStoreVersion(inputs)
     );
+  });
+
+  it('is the version it was before the clock existed for a video on the nominal clock', () => {
+    // A stored answer of a video without recorded times must stay reachable:
+    // the clock enters the version only when it is recorded.
+    for (const frameTimesMs of [null, undefined, [0, 500]]) {
+      expect(
+        kymographStoreVersion({
+          ...inputs,
+          container: { ...CONTAINER, frameTimesMs, frameCount: 4 },
+        })
+      ).toBe(kymographStoreVersion(inputs));
+    }
   });
 
   it('does not change with what a container row carries besides (its colour, its updatedAt)', () => {
@@ -333,6 +351,7 @@ describe('toStoredPart', () => {
       rowFrames: [0, 1, 3],
       pixelSizeUm: 0.1,
       frameIntervalMs: 500,
+      timeBasis: 'nominal',
       part: 'image',
       colour: '#00ff00',
       pngBase64: 'PNG',
@@ -397,6 +416,25 @@ describe('storedToResult', () => {
     expect(storedToResult(stored, 't9', 'RECOLOURED').pngBase64).toBe(
       'RECOLOURED'
     );
+  });
+
+  it('answers the clock it was stored with, and nominal for a file from before the field', () => {
+    const recorded = toStoredPart(
+      'image',
+      target(),
+      result({ timeBasis: 'recorded' }),
+      null
+    );
+    if (!recorded) throw new Error('not stored');
+    expect(storedToResult(recorded, 't1').timeBasis).toBe('recorded');
+
+    const old = toStoredPart('image', target(), result(), null);
+    if (!old) throw new Error('not stored');
+    delete (old as { timeBasis?: unknown }).timeBasis;
+    expect(storedToResult(old, 't1').timeBasis).toBe('nominal');
+    expect(
+      storedToResult({ ...old, frameIntervalMs: null }, 't1').timeBasis
+    ).toBeNull();
   });
 
   it('the trajectories answer their tracks, counts and weights, and no picture', () => {

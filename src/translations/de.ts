@@ -1689,6 +1689,8 @@ export default {
     pixelToMicrometerScale: 'Pixelgröße',
     scaleDescription:
       'Geben Sie an, wie viele Mikrometer ein Pixel repräsentiert, um Messungen umzurechnen',
+    scaleMicrotubuleHint:
+      'Bei Mikrotubuli-Videos verwendet jedes Video die in seiner eigenen Datei gespeicherte Pixelgröße; dieser Wert gilt nur für Videos ohne eigene. Ein hier eingegebener Wert ersetzt sie für alle Videos.',
     scalePlaceholder: 'z.B. 0.5 (1 Pixel = 0.5 µm)',
     scaleUnit: 'µm/Pixel',
     scaleWarning:

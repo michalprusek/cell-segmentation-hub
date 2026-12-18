@@ -470,21 +470,35 @@ have no area.
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
-`growthRateUmPerMin`.
+`growthRateUmPerMin`, `secondsSincePrevious`, `frameTimeS`, `timeBasis`.
 
-**Growth between frames (videos).** The last four columns compare a microtubule
-with the previous observation of the same `trackId` in the same video:
-`lengthChangePx` (positive = growth, negative = shrinkage),
-`framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame` and
-`growthRateUmPerMin` (needs the export's µm/px scale and the video's frame
-interval; blank otherwise). They are **blank, not 0**, on a track's first
-observation, without a `trackId`, and where the geometry was copied rather than
-detected (a still-image or sparse segmentation channel, a microtubule
-propagated in the editor). Per-frame values are noisy because the detector
-re-traces the filament every frame; average over several frames. For an MP4
-the frame interval is the playback rate, so a time-lapse saved at 30 fps
-inflates µm/min by its speed-up; use `growthRatePxPerFrame` with your own
-acquisition interval there. Full definitions are in the archive's
+**Growth between frames (videos).** The last seven columns compare a
+microtubule with the previous observation of the same `trackId` in the same
+video: `lengthChangePx` (positive = growth, negative = shrinkage),
+`framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame`,
+`growthRateUmPerMin` = `lengthChangePx` × µm/px ÷ (`secondsSincePrevious` / 60),
+and `secondsSincePrevious`, the real time between the two frames. They are
+**blank, not 0**, on a track's first observation, without a `trackId`, and
+where the geometry was copied rather than detected (a still-image or sparse
+segmentation channel, a microtubule propagated in the editor). `frameTimeS`
+(seconds from the video's first frame) and `timeBasis` are filled on every row.
+
+- **Time.** `timeBasis` = `recorded`: the time the microscope stored for each
+  frame (ND2 frame metadata, OME-TIFF `DeltaT`). Acquisition is not even: on two
+  real ND2 films one step was 25 s against a 5 s median and another 45 s
+  against 4 s, and on this clock such a pause counts at its real length.
+  `nominal`: frame steps × the video's frame interval, for a file without
+  per-frame times (a TIFF without OME `DeltaT`, a multi-position ND2, a video
+  uploaded before 2026-12-19 unless it was backfilled, an MP4). For an MP4 the
+  interval is the playback rate, so a time-lapse saved at 30 fps inflates
+  µm/min by its speed-up; use `growthRatePxPerFrame` with your own acquisition
+  interval there. One video is never on both clocks.
+- **Scale.** Each video is converted with its own pixel size from its file; the
+  export dialog's value fills in for a video without one, and replaces every
+  video's when you type it yourself. `lengthUm` follows the same rule.
+
+Per-frame values are noisy because the detector re-traces the filament every
+frame; average over several frames. Full definitions are in the archive's
 `metrics_guide.md` (written when the export
 includes documentation).
 

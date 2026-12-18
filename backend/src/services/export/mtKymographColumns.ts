@@ -26,6 +26,12 @@
  * paused, `velocity_*` is the fitted slope over the phase, `run_length_um` its
  * distance and `run_time_s` its duration. `start_frame` / `end_frame` are real
  * frame indices of the video (the service maps kymograph rows to frames).
+ *
+ * TIME. Every second and µm/s of both sheets is on the clock `time_basis`
+ * names: ``recorded`` = the per-frame times the microscope stored (a pause in
+ * the acquisition is counted at its real length), ``nominal`` = frame steps x
+ * ``frame_interval_ms``, empty = neither is known (then the seconds and µm/s
+ * are empty too). ``*_px_frame`` stays per kymograph ROW on both clocks.
  */
 import type { KymoSetStatus } from '../../types/kymograph';
 
@@ -52,6 +58,8 @@ export const VELOCITY_HEADER: readonly string[] = [
   // keeps working. Whether the trajectory reaches the first / last frame of
   // its kymograph (first / last / both / none).
   'time_edge',
+  // recorded / nominal / empty: the clock of every s and µm/s of the row.
+  'time_basis',
 ];
 
 export const SEGMENT_HEADER: readonly string[] = [
@@ -75,6 +83,8 @@ export const SEGMENT_HEADER: readonly string[] = [
   'intensity_minus_background',
   'pixel_size_um',
   'frame_interval_ms',
+  // Appended, as in VELOCITY_HEADER: the clock of every s and µm/s of the row.
+  'time_basis',
 ];
 
 /** The `set_status` column. */

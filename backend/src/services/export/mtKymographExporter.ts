@@ -1219,6 +1219,7 @@ export async function exportMicrotubuleKymographs(
                 ph.intensityMinusBackground,
                 result.pixelSizeUm,
                 result.frameIntervalMs,
+                result.timeBasis,
               ])
             );
             rowSlots[jobIndex] = result.tracks.map((tr, ti) => [
@@ -1243,6 +1244,7 @@ export async function exportMicrotubuleKymographs(
               // null from an ML older than the field: an empty cell, which
               // says "not known", never 'none'.
               tr.timeEdge,
+              result.timeBasis,
             ]);
           }
         } catch (err) {

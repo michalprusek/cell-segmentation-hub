@@ -216,6 +216,23 @@ describe('generateMetricsGuide — microtubules', () => {
     expect(guide).toContain('pixel');
   });
 
+  it('describes the per-video scale, and a typed scale as an override', () => {
+    // Videos of one project can differ (0.0722 vs 0.0731 µm/px): the guide
+    // must not state one scale for all of them unless the user typed it.
+    const prefilled = generateMetricsGuide('microtubules', {
+      pixelToMicrometerScale: 0.0731,
+    } as ExportOptions);
+    expect(prefilled).toContain('own** pixel size');
+    expect(prefilled).toContain('without a stored pixel size uses 0.0731');
+    expect(prefilled).not.toContain('overrides it');
+
+    const typed = generateMetricsGuide('microtubules', {
+      pixelToMicrometerScale: 0.0731,
+      pixelScaleOverride: true,
+    } as ExportOptions);
+    expect(typed).toContain('This export overrides it:** 0.0731');
+  });
+
   it('answers "which channel is the intensity from" and documents the wide view', () => {
     const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
     // The question users actually ask about MT metrics.

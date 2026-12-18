@@ -383,6 +383,9 @@ describe("mode 'image'", () => {
       frames: [0, 1, 3],
       pixelSizeUm: 0.1,
       frameIntervalMs: 500,
+      // The fixture result carries no clock (a cached answer from before the
+      // field): an interval and no times is the nominal clock.
+      timeBasis: 'nominal',
       trajectoriesOrigin: 'none',
       set: null,
       trajectories: [],

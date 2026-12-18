@@ -255,6 +255,39 @@ def net_velocity_threshold(
     )
 
 
+def net_velocity_um_s(
+    points: Sequence[Sequence[float]],
+    row_times_ms: Sequence[float],
+    pixel_size_um: float,
+    px_per_column: float,
+) -> Optional[float]:
+    """A trajectory's net velocity in µm/s over the time that really passed.
+
+    The same end-to-end quantity as ``net_pxframe`` (first to last point), but
+    divided by the difference of the RECORDED times of its first and last rows
+    instead of by their row count x the nominal interval. A microscope does not
+    acquire at its nominal interval (one real 5 s film has a 25.4 s step), so
+    the two differ wherever a track spans an irregular step.
+
+    ``points`` are ``[row, column]``; rows index ``row_times_ms``. Returns 0.0
+    for a track whose first and last rows coincide (no time to divide by),
+    which the cut-off then treats as non-processive, like ``net_pxframe`` = 0.
+    None when a row is outside ``row_times_ms``: not measurable, and the caller
+    keeps the track rather than drop it on a failed measurement.
+    """
+    if len(points) < 2:
+        return 0.0
+    r0, c0 = int(points[0][0]), float(points[0][1])
+    r1, c1 = int(points[-1][0]), float(points[-1][1])
+    n = len(row_times_ms)
+    if not (0 <= r0 < n and 0 <= r1 < n):
+        return None
+    dt_s = (float(row_times_ms[r1]) - float(row_times_ms[r0])) / 1000.0
+    if dt_s <= 0:
+        return 0.0
+    return (c1 - c0) * px_per_column * pixel_size_um / dt_s
+
+
 def filter_dim_tracks(
     tracks: List[Dict[str, Any]],
     threshold: float,

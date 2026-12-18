@@ -9,18 +9,22 @@
  *   lengthChangePx       = L(now) - L(previous)        positive = growth
  *   framesSincePrevious  = frame(now) - frame(previous) (> 1 across a gap)
  *   growthRatePxPerFrame = lengthChangePx / framesSincePrevious
- *   growthRateUmPerMin   = lengthChangePx * µm/px / (framesSincePrevious *
- *                          frameIntervalMs / 60 000)
+ *   secondsSincePrevious = t(now) - t(previous), from the video's CLOCK
+ *   growthRateUmPerMin   = lengthChangePx * µm/px / (secondsSincePrevious / 60)
  *
  * The real frame difference is used, so a frame the tracker lost, or one left
- * out of the export, stretches the interval instead of being skipped over.
+ * out of the export, stretches the interval instead of being skipped over. The
+ * clock is the RECORDED time of each frame when the video stores one
+ * (`Image.frameTimesMs`), else frames × `frameIntervalMs`; `timeBasis` names
+ * it, per video and never mixed (`video/frameClock.ts`). The px/frame rate
+ * counts frames and is the same on either clock.
  *
  * BLANK, NOT ZERO, wherever there is no rate to report: the first observation
  * of a track, a polyline with no `trackId`, a frame holding two polylines of the
  * same track (ambiguous), and an observation whose geometry was COPIED rather
  * than observed. A zero there would claim the microtubule did not change, which
  * is a measurement nobody made. µm/min is also blank when the µm/px scale or the
- * frame interval is unknown; the px/frame rate is still given.
+ * clock is unknown; the px/frame rate is still given.
  *
  * COPIED GEOMETRY. Three paths write a polyline onto a frame without detecting
  * it there, and each produces an exact zero change that is an artefact:
@@ -83,6 +87,7 @@ import {
   type StaticChannelLike,
 } from '../staticChannelProjection';
 import { resolveSegmentationSource } from '../video/types';
+import { frameClock, type FrameTimeBasis } from '../video/frameClock';
 
 /** The four growth columns of one microtubule observation. */
 export interface MTGrowthFields {
@@ -93,8 +98,19 @@ export interface MTGrowthFields {
   framesSincePrevious: number | null;
   /** lengthChangePx / framesSincePrevious. */
   growthRatePxPerFrame: number | null;
-  /** Same rate in µm/min; null without both a µm/px scale and an interval. */
+  /** Same rate in µm/min, over the time that really passed between the two
+   *  frames (`secondsSincePrevious`); null without a µm/px scale or a clock. */
   growthRateUmPerMin: number | null;
+  /** Seconds between the two observations: the difference of their RECORDED
+   *  frame times when the video has them, else frames × nominal interval
+   *  (`timeBasis` says which). The denominator of `growthRateUmPerMin`. */
+  secondsSincePrevious: number | null;
+  /** Time of THIS row's frame since the video's first frame, s. Set on every
+   *  row of a video with a clock, tracked or not. */
+  frameTimeS: number | null;
+  /** 'recorded' (per-frame times from the file) or 'nominal' (frame index ×
+   *  interval); null when the video has neither. One value per video. */
+  timeBasis: FrameTimeBasis | null;
 }
 
 /** Column order, shared by the long and wide writers. */
@@ -103,6 +119,10 @@ export const MT_GROWTH_COLUMNS = [
   'framesSincePrevious',
   'growthRatePxPerFrame',
   'growthRateUmPerMin',
+  // Appended after the first four (2026-12-19), never inserted.
+  'secondsSincePrevious',
+  'frameTimeS',
+  'timeBasis',
 ] as const satisfies readonly (keyof MTGrowthFields)[];
 
 export function blankGrowth(): MTGrowthFields {
@@ -111,6 +131,9 @@ export function blankGrowth(): MTGrowthFields {
     framesSincePrevious: null,
     growthRatePxPerFrame: null,
     growthRateUmPerMin: null,
+    secondsSincePrevious: null,
+    frameTimeS: null,
+    timeBasis: null,
   };
 }
 
@@ -138,8 +161,13 @@ export interface MTGrowthObservation {
 }
 
 export interface MTGrowthContext {
-  /** `Image.frameIntervalMs` of the video container. */
+  /** `Image.frameIntervalMs` of the video container: the NOMINAL clock. */
   frameIntervalMs: number | null | undefined;
+  /** `Image.frameTimesMs` of the container: the RECORDED clock, used for the
+   *  whole video when valid (see `video/frameClock.ts`). */
+  frameTimesMs?: unknown;
+  /** `Image.frameCount` of the container, which the recorded times must match. */
+  frameCount?: number | null;
   /** µm per px — the export modal's scale, the same one `lengthUm` uses. */
   pixelToMicrometerScale: number | null | undefined;
   /** Frames whose geometry is copied, from {@link copiedFrameIndices}. */
@@ -233,10 +261,25 @@ export function computeMTGrowth(
   // Untracked, or no usable length: never a rate, never a reference. Kept
   // apart from `merged` so the answer does not depend on the row order.
   const unusable = new Set<string>();
+  // ONE clock for the whole video: recorded times for every frame, or the
+  // nominal interval for every frame, never a mixture (video/frameClock.ts).
+  const clock = frameClock({
+    frameTimesMs: context.frameTimesMs,
+    frameIntervalMs: context.frameIntervalMs,
+    frameCount: context.frameCount,
+  });
+  const stampedTime = (frameIndex: number): MTGrowthFields => {
+    const ms = clock.frameTimeMs(frameIndex);
+    return {
+      ...blankGrowth(),
+      frameTimeS: ms === null ? null : ms / 1000,
+      timeBasis: clock.basis,
+    };
+  };
 
   for (const o of observations) {
     if (!out.has(o.key)) {
-      out.set(o.key, blankGrowth());
+      out.set(o.key, stampedTime(o.frameIndex));
     }
     const trackId =
       typeof o.trackId === 'string' && o.trackId.length > 0 ? o.trackId : null;
@@ -286,7 +329,6 @@ export function computeMTGrowth(
   }
 
   const scale = positiveFinite(context.pixelToMicrometerScale);
-  const intervalMs = positiveFinite(context.frameIntervalMs);
   const copied = context.copiedFrames;
 
   for (const frames of byTrack.values()) {
@@ -350,14 +392,18 @@ export function computeMTGrowth(
       if (previous) {
         const lengthChangePx = current.lengthPx - previous.lengthPx;
         const framesSincePrevious = frameIndex - previous.frameIndex;
+        const elapsedMs = clock.elapsedMs(previous.frameIndex, frameIndex);
+        const seconds =
+          elapsedMs !== null && elapsedMs > 0 ? elapsedMs / 1000 : null;
         out.set(keys[0], {
+          ...stampedTime(frameIndex),
           lengthChangePx,
           framesSincePrevious,
           growthRatePxPerFrame: lengthChangePx / framesSincePrevious,
+          secondsSincePrevious: seconds,
           growthRateUmPerMin:
-            scale !== null && intervalMs !== null
-              ? (lengthChangePx * scale) /
-                ((framesSincePrevious * intervalMs) / 60_000)
+            scale !== null && seconds !== null
+              ? (lengthChangePx * scale) / (seconds / 60)
               : null,
         });
       }

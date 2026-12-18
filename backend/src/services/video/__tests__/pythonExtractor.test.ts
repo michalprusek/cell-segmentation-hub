@@ -732,6 +732,25 @@ describe('pythonExtractor', () => {
       const r = await runExtraction(makePythonResult({ durationMs: 1200 }));
       expect(r.durationMs).toBe(1200);
     });
+
+    it('keeps the recorded frame times when there is one per frame', async () => {
+      const times = [0, 100, 200, 25_000, 25_100];
+      const r = await runExtraction(makePythonResult({ frameTimesMs: times }));
+      expect(r.frameTimesMs).toEqual(times);
+    });
+
+    it('drops frame times that cannot serve as a clock', async () => {
+      for (const frameTimesMs of [
+        undefined, // a helper older than the field
+        null,
+        [0, 100, 200, 300], // one short of frameCount 5
+        [0, 100, 100, 200, 300], // not increasing
+        [0, 100, 'x', 200, 300],
+      ]) {
+        const r = await runExtraction(makePythonResult({ frameTimesMs }));
+        expect(r.frameTimesMs).toBeNull();
+      }
+    });
   });
 
   // ── Multi-position ND2 (well-plate / multipoint) ──────────────────────────

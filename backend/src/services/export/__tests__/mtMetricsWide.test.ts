@@ -111,6 +111,9 @@ function unpivot(wide: ReturnType<typeof pivotMTMetricsWide>): MTMetricsRow[] {
         framesSincePrevious: w.framesSincePrevious,
         growthRatePxPerFrame: w.growthRatePxPerFrame,
         growthRateUmPerMin: w.growthRateUmPerMin,
+        secondsSincePrevious: w.secondsSincePrevious,
+        frameTimeS: w.frameTimeS,
+        timeBasis: w.timeBasis,
         ...m,
       });
     }
@@ -367,7 +370,8 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
         'lengthUm,areaPx,areaUm2,pixelCount,sumIntensity,meanIntensity,' +
         'medianIntensity,stdIntensity,medianBackground,meanBackground,' +
         'signalMinusBackground,channelFrameSource,lengthChangePx,' +
-        'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin'
+        'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin,' +
+        'secondsSincePrevious,frameTimeS,timeBasis'
     );
     expect(lines).toHaveLength(93); // header + all 92 long rows
   });
@@ -502,9 +506,9 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 31 columns
-      // (11 shared + 8 measures x 2 channels + 4 growth).
-      expect.objectContaining({ cells: 1457, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 34 columns
+      // (11 shared + 8 measures x 2 channels + 7 growth and time).
+      expect.objectContaining({ cells: 1598, budget: 100 })
     );
   });
 

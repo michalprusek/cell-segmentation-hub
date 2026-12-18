@@ -14,6 +14,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { logger } from '../../utils/logger';
 import { pythonHelperEnv } from './pythonHelperEnv';
+import { validFrameTimesMs } from './frameClock';
 import {
   ChannelMeta,
   defaultColorForWavelength,
@@ -36,6 +37,9 @@ interface PythonResult {
   /** Median ms between consecutive frames; null when unknown. Both
    *  helpers always emit the key. */
   frameIntervalMs: number | null;
+  /** Recorded time of every frame (ms); null or absent when the file has
+   *  none, or from a helper older than the field. */
+  frameTimesMs?: number[] | null;
   /** Isotropic pixel size in µm; null when unknown. */
   pixelSizeUm: number | null;
   width: number;
@@ -267,6 +271,7 @@ export async function extractTiffStack(
     frameCount: result.frameCount,
     durationMs: result.durationMs ?? null,
     frameIntervalMs: result.frameIntervalMs,
+    frameTimesMs: validFrameTimesMs(result.frameTimesMs, result.frameCount),
     pixelSizeUm: result.pixelSizeUm,
     channels,
     width: result.width,
@@ -303,6 +308,7 @@ function toExtractionResult(r: PythonResult): ExtractionResult {
     frameCount: r.frameCount,
     durationMs: r.durationMs ?? null,
     frameIntervalMs: r.frameIntervalMs,
+    frameTimesMs: validFrameTimesMs(r.frameTimesMs, r.frameCount),
     pixelSizeUm: r.pixelSizeUm,
     channels: buildChannelMeta(r.channels, true),
     width: r.width,

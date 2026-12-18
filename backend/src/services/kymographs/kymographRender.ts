@@ -277,6 +277,11 @@ export async function renderKymographTrack(
     frames: result.rowFrames,
     pixelSizeUm: result.pixelSizeUm,
     frameIntervalMs: result.frameIntervalMs,
+    // A cached answer from before the field has none; it is nominal (a video
+    // with recorded times has a different cache key).
+    timeBasis:
+      result.timeBasis ??
+      (result.frameIntervalMs != null ? 'nominal' : null),
     trajectoriesOrigin: origin,
     set: set ? toSetDto(set) : null,
     trajectories,

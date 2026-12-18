@@ -109,6 +109,9 @@ function makeRow(overrides: Partial<MTMetricsRow> = {}): MTMetricsRow {
     framesSincePrevious: null,
     growthRatePxPerFrame: null,
     growthRateUmPerMin: null,
+    secondsSincePrevious: null,
+    frameTimeS: null,
+    timeBasis: null,
     ...overrides,
   };
 }

@@ -395,6 +395,11 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                       <CardDescription className="text-xs sm:text-sm">
                         {t('export.scaleDescription')}
                       </CardDescription>
+                      {isMTProject && (
+                        <CardDescription className="text-xs sm:text-sm">
+                          {t('export.scaleMicrotubuleHint')}
+                        </CardDescription>
+                      )}
                     </CardHeader>
                     <CardContent className="space-y-3 sm:space-y-4 p-0">
                       <div className="space-y-2 sm:space-y-3">
@@ -450,6 +455,7 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                               lastPushedScaleRef.current = undefined;
                               updateExportOptions({
                                 pixelToMicrometerScale: undefined,
+                                pixelScaleOverride: false,
                               });
                               return;
                             }
@@ -469,8 +475,11 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                               Math.round(numValue * SCALE_PRECISION) /
                               SCALE_PRECISION;
                             lastPushedScaleRef.current = roundedValue;
+                            // TYPED, not prefilled: for microtubule videos it
+                            // then replaces each video's own pixel size.
                             updateExportOptions({
                               pixelToMicrometerScale: roundedValue,
+                              pixelScaleOverride: true,
                             });
                           }}
                           className="w-full"
