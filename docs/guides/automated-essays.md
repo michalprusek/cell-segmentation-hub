@@ -359,14 +359,15 @@ what it asks) are dropped, all of them, since one answer can be what made
 another one invalid; the card and the window then say the questions changed
 since the last run, and you answer the current ones. Answers it still takes
 with something more to ask are kept, and only the new questions are asked.
-When the analysis service cannot read the folder at that moment, a run with
-no answers stored stays as it was, its result kept, and the page says to try
-again later. A run with answers stored waits instead (**Reading channels**):
-nothing is started on answers the service has not checked, the server reads
-the folder again by itself as it does after an upload, and then starts the
-run, asks or drops the answers as above; after 6 hours without a reading it
-fails with a line saying so. The read is skipped for an upload whose options
-name the channels.
+When the analysis service cannot read the folder at that moment, nothing
+changes, with answers stored or without: the run stays as it was, its result
+still offered for download, nothing is started on answers the service has
+not checked, and the page says to try again later. When the folder cannot
+be measured even without the stored answers (the service refuses it either
+way), the answers are kept and the run starts, and the run itself says why
+on the card, as before the questions; the server does the same for a job
+that waits with answers, whichever of its readings meets it. The read is
+skipped for an upload whose options name the channels.
 
 The button only appears when the inputs are still on disk, which is at least
 30 days after the last run (see [Retention](#retention)). That is checked

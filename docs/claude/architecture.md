@@ -617,11 +617,14 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `questionsChanged: true` inside `channelQuestions` (no column, no
     migration), surfaced as the DTO's `channelQuestionsChanged` and the
     dialog's first-round notice; answering a round clears it. An unavailable
-    worker: a job with no answers refuses the rerun, nothing changed; a job
-    with answers is moved to `awaiting_channels` with `channelQuestions` null
-    (`waitForChannels`, CAS under the lock, `hasInput` checked) and left to
-    `retryUnreadChannels`, so nothing runs on unchecked answers; the rerun
-    answers `channelsPending`. Its readings share `CHANNELS_REQUEST_BUDGET_MS`.
+    worker refuses the rerun (503) with nothing changed, answers or not: the
+    row stays finished and its zip offered (round 7 removed the wait in
+    `awaiting_channels`, which hid a completed run's download and failed it
+    after 6 h although nothing ran). `settleChannels` is one table for every
+    path, by what the readings say: answers refused and the folder failing
+    without them too (422 or `error`, either reading) are kept and
+    dispatched; only a waiting job read with no answers fails at once on an
+    `error`. Its readings share `CHANNELS_REQUEST_BUDGET_MS`.
     Before that reading the rerun re-reads the row's status and
     checks `input/` under `withInputLock`: a delete or the retention sweep
     removing the files finishes first, and the rerun answers `not_found` or

@@ -890,66 +890,215 @@ describe('rerunJob reads the folder with the stored answers', () => {
     });
   });
 
-  it('a worker that cannot say now: the job waits for it with its answers, nothing runs blind', async () => {
-    table = [
-      jobRow({ status: 'completed', resultZipKey: 'job-1.zip', channelAnswers: ANSWERS }),
-    ];
-    inspectReplies = [httpError(503, 'busy')];
-    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
-      ok: true,
-      status: AWAITING_CHANNELS,
-      channelsPending: true,
-    });
-    expect(posted('/process')).toEqual([]);
-    expect(table[0]).toMatchObject({
-      status: AWAITING_CHANNELS,
-      channelQuestions: null,
+  // A completed run whose rerun the worker cannot read now: its zip, as
+  // resolveDownload serves it.
+  const finished = (extra: Partial<Row> = {}): Row => {
+    files.set('job-1.zip', 'PK');
+    return jobRow({
+      status: 'completed',
+      resultZipKey: 'essays-results/job-1.zip',
+      completedAt: AT,
       channelAnswers: ANSWERS,
+      ...extra,
     });
-    // The card says it waits for the worker, not that it has questions.
-    expect((await svc().getJob(USER, JOB))?.hasChannelQuestions).toBe(false);
+  };
 
-    // Read again in the background with the answers, and run on them once
-    // the worker takes them.
-    inspectReplies = [inspection([])];
+  it('a worker that cannot say now: refused, the job and its download as they were', async () => {
+    // Waiting for the worker instead hid the completed run's zip, and failed
+    // the job after 6 h although nothing ran (review of 396e1ce0).
+    table = [finished()];
+    const before = { ...table[0] };
+    const replies = [
+      httpError(503, 'busy'),
+      httpError(504, 'slow'),
+      httpError(500, 'boom'),
+      new Error('timeout of 660000ms exceeded'),
+    ];
+    for (const reply of replies) {
+      inspectReplies = [reply];
+      await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+        ok: false,
+        reason: 'unavailable',
+      });
+      expect(table[0]).toEqual(before);
+    }
+    expect(posted('/inspect')).toHaveLength(replies.length);
+    expect(posted('/process')).toEqual([]);
+    await expect(svc().resolveDownload(USER, JOB)).resolves.toMatchObject({
+      filePath: '/app/uploads/essays-results/job-1.zip',
+    });
+    expect(await svc().getJob(USER, JOB)).toMatchObject({
+      status: 'completed',
+      canRerun: true,
+      hasChannelQuestions: false,
+    });
+    // Not a job the background retry reads: nothing waits.
     await scanNow();
-    expect(posted('/inspect')).toEqual([
-      { inputDir: INPUT, answers: ANSWERS },
-      { inputDir: INPUT, answers: ANSWERS },
-    ]);
-    expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
-    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: ANSWERS });
+    expect(posted('/inspect')).toHaveLength(replies.length);
   });
 
-  it('refused answers and a worker that then cannot say: waits, and the retry drops them', async () => {
-    table = [jobRow({ status: 'failed', channelAnswers: ANSWERS })];
+  it('refused answers and a worker that then cannot say: refused, the answers kept', async () => {
+    table = [finished({ status: 'failed', resultZipKey: null, completedAt: null })];
+    const before = { ...table[0] };
     inspectReplies = [refused(), httpError(504, 'slow')];
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
-      ok: true,
-      status: AWAITING_CHANNELS,
-      channelsPending: true,
+      ok: false,
+      reason: 'unavailable',
     });
     // Nothing decided on a reading the worker did not finish.
-    expect(table[0]).toMatchObject({ channelQuestions: null, channelAnswers: ANSWERS });
-
-    inspectReplies = [refused(), inspection([Q2])];
-    await scanNow();
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT, answers: ANSWERS }, { inputDir: INPUT }]);
     expect(posted('/process')).toEqual([]);
-    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
-    expect(parseInspection(table[0].channelQuestions)).toEqual({
-      ...kept(inspection([Q2])),
-      questionsChanged: true,
+    expect(table[0]).toEqual(before);
+    // Tried again once the worker can: dropped then.
+    inspectReplies = [refused(), inspection([Q2])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: true,
+      status: AWAITING_CHANNELS,
     });
+    expect(table[0]).toMatchObject({ status: AWAITING_CHANNELS, channelAnswers: null });
   });
 
-  it('answers refused by a folder that cannot be measured without them either: kept', async () => {
-    // The folder is the problem, not the answers: a rerun is dispatched all
-    // the same, and the run reports the reason itself, as before.
-    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
-    inspectReplies = [refused(), inspection([], { ready: false, error: 'no channel to trace' })];
+  it('every reading of a rerun shares the route budget, the second waiting only what is left', async () => {
+    table = [finished()];
+    let now = 5_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      http.post.mockImplementationOnce(async () => {
+        now += 100_000; // the first reading took 100 s
+        return { data: refused() };
+      });
+      inspectReplies = [inspection([Q2])];
+      await svc().rerunJob(USER, JOB);
+    } finally {
+      clock.mockRestore();
+    }
+    const timeouts = http.post.mock.calls
+      .filter(([u]) => u === '/inspect')
+      .map(([, , cfg]) => (cfg as { timeout: number }).timeout);
+    // 11 min each at most, and 690 s for the request together.
+    expect(timeouts).toEqual([660_000, 590_000]);
+  });
+
+  it('too little budget left for the second reading: refused, nothing changed', async () => {
+    table = [finished()];
+    const before = { ...table[0] };
+    let now = 5_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      http.post.mockImplementationOnce(async () => {
+        now += 675_000; // 15 s left, under the 20 s a reading needs
+        return { data: refused() };
+      });
+      await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+        ok: false,
+        reason: 'unavailable',
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(posted('/inspect')).toHaveLength(1);
+    expect(posted('/process')).toEqual([]);
+    expect(table[0]).toEqual(before);
+  });
+
+  it('a delete while the worker reads the folder with the answers: nothing dispatched', async () => {
+    table = [finished()];
+    http.post.mockImplementationOnce(async () => {
+      table = [];
+      inputPresent = false;
+      return { data: inspection([]) };
+    });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(posted('/process')).toEqual([]);
+  });
+
+  it('a delete while refused answers are read again without them: nothing dispatched', async () => {
+    table = [finished()];
+    http.post.mockImplementationOnce(async () => {
+      table = [];
+      inputPresent = false;
+      return { data: refused() };
+    });
+    // The worker refuses a folder that is not there.
+    inspectReplies = [httpError(422, 'the input folder is not there')];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(posted('/inspect')).toHaveLength(2);
+    expect(posted('/process')).toEqual([]);
+  });
+
+  // One table for every path (settleChannels): what the readings say
+  // decides, not who reads. A job waits with stored answers and no set only
+  // when its set cannot be read, or a 396e1ce0 rerun parked it.
+  const noTrace = () => inspection([], { ready: false, error: 'no channel to trace' });
+  const badAnswers = () => httpError(422, 'answers: unknown target New');
+  const noNd2 = () => httpError(422, 'no .nd2 file');
+  const FAILS_BOTH: Array<[string, () => unknown, () => unknown]> = [
+    ['an error both times', refused, noTrace],
+    ['a 422 both times', badAnswers, noNd2],
+    ['an error, then a 422', refused, noNd2],
+    ['a 422, then an error', badAnswers, noTrace],
+  ];
+  const READ_BY: Array<[string, () => Row, () => Promise<unknown>]> = [
+    ['Run again', () => finished(), () => svc().rerunJob(USER, JOB)],
+    ['the background retry', () => jobRow({ channelAnswers: ANSWERS }), scanNow],
+    [
+      'the page',
+      () => jobRow({ channelAnswers: ANSWERS }),
+      () => svc().getChannelQuestions(USER, JOB),
+    ],
+  ];
+  describe.each(READ_BY)('read by %s', (_by, row, read) => {
+    it.each(FAILS_BOTH)(
+      'answers refused by a folder that fails without them too (%s): kept, and the run reports it',
+      async (_what, withThem, without) => {
+        table = [row()];
+        inspectReplies = [withThem(), without()];
+        await read();
+        expect(posted('/inspect')).toEqual([{ inputDir: INPUT, answers: ANSWERS }, { inputDir: INPUT }]);
+        expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
+        expect(table[0]).toMatchObject({
+          status: 'queued',
+          error: null,
+          resultZipKey: null,
+          channelAnswers: ANSWERS,
+        });
+      }
+    );
+  });
+
+  it('a folder no answer can fix, read with no answers: a job that never ran fails, Run again runs', async () => {
+    const error = 'no channel to trace';
+    for (const read of [scanNow, () => svc().getChannelQuestions(USER, JOB)]) {
+      table = [jobRow()];
+      inspectReplies = [inspection([], { ready: false, error })];
+      await read();
+      expect(table[0]).toMatchObject({ status: 'failed', error });
+    }
+    expect(posted('/process')).toEqual([]);
+    // A finished run is dispatched: the run reports the reason, its earlier
+    // result cleared by the claim, as before the questions.
+    table = [finished({ channelAnswers: null })];
+    inspectReplies = [inspection([], { ready: false, error })];
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
-    expect(posted('/process')).toEqual([expect.objectContaining({ answers: ANSWERS })]);
-    expect(table[0].channelAnswers).toEqual(ANSWERS);
+    expect(posted('/process')).toHaveLength(1);
+    expect(table[0]).toMatchObject({ status: 'queued', resultZipKey: null });
+  });
+
+  it('a 422 read with no answers is dispatched on every path, as before the questions', async () => {
+    for (const [, row, read] of READ_BY) {
+      vi.clearAllMocks();
+      table = [{ ...row(), channelAnswers: null }];
+      inspectReplies = [httpError(422, 'no .nd2 file')];
+      await read();
+      expect(posted('/process')).toHaveLength(1);
+      expect(table[0]).toMatchObject({ status: 'queued', error: null });
+    }
   });
 
   it('a worker from before /inspect runs the stored answers, as before', async () => {

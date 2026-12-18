@@ -595,8 +595,7 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   The options the upload sent (the `options` form field, a JSON string
   whitelisted by `pickJobOptions`) are stored with the job (`runOptions`) and
   sent with every run of it, **Run again** included.
-- **`POST …/rerun`** answers `{success: true, status}`, plus
-  `channelsPending: true` as for an upload. A job whose options name the
+- **`POST …/rerun`** answers `{success: true, status}`. A job whose options name the
   channels is queued (`queued`) without a reading. Any other is inspected
   first, as an upload is, with the channel answers stored with it: `queued`
   when the worker takes them and asks nothing more (the run gets them),
@@ -606,15 +605,17 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   read without them; the round it asks then is stored with
   `questionsChanged: true`. Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
-  the answers too, they are kept and the run is queued, reporting the reason
-  itself. A worker without `/inspect` (404) queues the run with the stored
-  answers as before. A worker that cannot read the folder now: for a job
-  with no answers stored a 503, nothing changed (the job stays finished, its
-  result kept); for a job with answers `awaiting_channels` with
-  `channelsPending: true` and no questions stored, read again in the
-  background like an upload (and failed with
-  `automatedEssays.error.channelsUnread` after 6 h), nothing dispatched.
-  The readings share the 690 s budget of the channel routes. 404 for an
+  the answers too (a 422 or an `error`, in either reading), they are kept and
+  the run is queued, reporting the reason itself; the background retry and
+  `GET …/channels` do the same for a waiting job with answers (one table for
+  every path). A folder that fails read with no answers is queued too, the
+  run reporting it, where an upload fails at once. A worker without
+  `/inspect` (404) queues the run with the stored answers as before. A
+  worker that cannot read the folder now (503, 504, 500, no answer): a 503,
+  with answers stored or without, and nothing changed: the job stays
+  finished, its result and download kept, and nothing waits in the
+  background. The readings share the 690 s budget of the channel routes;
+  a second reading with under 20 s left is not started (503). 404 for an
   unknown job, 400 for one that is queued or running, 400
   `ESSAYS_INPUT_GONE` when its input is no longer stored, 500
   `ESSAYS_ANSWERS_IGNORED` (see below).
