@@ -192,18 +192,25 @@ def test_the_back_map_keeps_class_labels_and_shape():
 
 
 @pytest.mark.parametrize("um", [1.024, 1.6])  # factors 0.8 and 1.25
-def test_the_back_map_is_centred(um):
+def test_the_back_map_is_centred(um, monkeypatch):
     # cv2.INTER_NEAREST samples floor(x * scale), which moves a back-mapped
     # disk by 0.37-0.42 px; the centred variant by at most 0.11 px on the
-    # ML image's OpenCV 4.11 and 0.04 px on 5.1 (see _NEAREST). The bound
-    # sits between the two.
+    # ML image's OpenCV 4.11 and 0.04 px on OpenCV 5 (see _NEAREST). The
+    # bound sits between the two, and the test checks that on the OpenCV it
+    # runs on: INTER_NEAREST must land outside it.
     plan, _ = dsc.plan_resample(1000, 1000, um)
     mh, mw = plan.model_height, plan.model_width
     yy, xx = np.ogrid[:mh, :mw]
     disk = (((yy - (mh - 1) / 2) ** 2 + (xx - (mw - 1) / 2) ** 2)
             <= (0.3 * mw) ** 2).astype(np.uint8)
-    ys, xs = np.nonzero(dsc.mask_to_original_grid(disk, plan))
-    assert abs(xs.mean() - 499.5) < 0.2 and abs(ys.mean() - 499.5) < 0.2
+
+    def offset():
+        ys, xs = np.nonzero(dsc.mask_to_original_grid(disk, plan))
+        return max(abs(xs.mean() - 499.5), abs(ys.mean() - 499.5))
+
+    assert offset() < 0.2
+    monkeypatch.setattr(dsc, "_NEAREST", cv2.INTER_NEAREST)
+    assert offset() > 0.2
 
 
 @pytest.mark.parametrize("um", [0.5 * 1.28 * 0.99, 2.0 * 1.28 * 1.01, 0.032, 40.0])

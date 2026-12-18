@@ -76,23 +76,66 @@ def _rc(curves):
 _CV2_MAJOR = int(cv2.__version__.split(".")[0])
 
 
-def _thinned_from(kept, dense):
+#: The production vector's RDP tolerance (params_v16.json ``polyline_eps_px``).
+_EPS = 0.3
+
+#: How far ``cv2.approxPolyDP`` lets a point end up from the line through the two kept vertices
+#: around it. Its splitting keeps every point within eps of that line, but a last pass then drops a
+#: kept vertex lying within eps / sqrt(2) of the line through its own neighbours (OpenCV's
+#: approx.cpp, "final clean-up"). One fixture curve shows it on OpenCV 5.1 and 4.11 alike:
+#: 0.331 px (2026-12-19).
+_TOL = _EPS * (1 + np.sqrt(0.5))
+
+
+def _thinned_from(kept, dense, tol=_TOL):
     """``kept`` is ``dense`` thinned as ``cv2.approxPolyDP`` thins it: a subsequence of its points,
-    read as float32, first and last included (``_simplify_polyline``; a curve it leaves alone is
-    ``dense`` itself)."""
+    read as float32, first and last included, and every point between two kept ones within ``tol``
+    of the line through them (``_simplify_polyline``; a curve it leaves alone is ``dense``
+    itself)."""
     if kept.shape == dense.shape and np.array_equal(kept, dense):
         return True
     d = dense.astype(np.float32).astype(np.float64)
     if len(kept) < 2 or not (np.array_equal(kept[0], d[0]) and np.array_equal(kept[-1], d[-1])):
         return False
-    j = 0
+    at, j = [], 0
     for point in kept:
         while j < len(d) and not np.array_equal(d[j], point):
             j += 1
         if j == len(d):
             return False
+        at.append(j)
         j += 1
+    for i, k in zip(at[:-1], at[1:]):
+        between = d[i + 1:k]
+        if not len(between):
+            continue
+        a, ab = d[i], d[k] - d[i]
+        length = np.hypot(*ab)
+        if length > 0:
+            dist = np.abs(ab[0] * (between[:, 1] - a[1]) - ab[1] * (between[:, 0] - a[0])) / length
+        else:
+            dist = np.hypot(*(between - a).T)
+        if dist.max() > tol + 1e-9:
+            return False
     return True
+
+
+def _to_polyline(points, line):
+    """Largest distance of ``points`` from the polyline ``line``, px."""
+    a, b = line[:-1], line[1:]
+    ab = b - a
+    t = np.clip(np.einsum("sk,psk->ps", ab, points[:, None] - a) / np.maximum((ab ** 2).sum(1), 1e-12), 0, 1)
+    nearest = a + t[..., None] * ab
+    return float(np.linalg.norm(points[:, None] - nearest, axis=2).min(1).max())
+
+
+def test_the_thinning_check_holds_the_tolerance():
+    dense = np.array([[0.0, 0.0], [1.0, 0.25], [2.0, 0.0], [3.0, 0.0]])
+    assert _thinned_from(dense[[0, 2, 3]], dense)            # 0.25 px off the kept chord
+    assert not _thinned_from(dense[[0, 2, 3]], dense, 0.2)
+    steep = dense * [1, 4]
+    assert not _thinned_from(steep[[0, 3]], steep)           # 1 px off: kept only the ends
+    assert not _thinned_from(dense[[0, 2, 1, 3]], dense)     # every point, out of order
 
 
 def test_vote_reproduces_the_research_path(fx):
@@ -120,6 +163,11 @@ def test_vote_reproduces_the_research_path(fx):
     moved[0][len(moved[0]) // 2] += 0.01  # one kept vertex, a hundredth of a px off
     assert not _thinned_from(moved[0], dense["voted"][0])
     assert not _thinned_from(research["voted"][0][::-1], dense["voted"][0])  # order counts
+    longest = max(range(len(research["voted"])), key=lambda i: len(research["voted"][i]))
+    swapped = research["voted"][longest][[0, 2, 1, *range(3, len(research["voted"][longest]))]]
+    assert not _thinned_from(swapped, dense["voted"][longest])
+    ends = research["voted"][longest][[0, -1]]
+    assert not _thinned_from(ends, dense["voted"][longest])  # thinned past the tolerance
 
     if _CV2_MAJOR >= 5:
         # The research's own thinning: the output to the byte.
@@ -127,10 +175,16 @@ def test_vote_reproduces_the_research_path(fx):
         # lam 0 is the stored per-frame output, which is what lets the route detect an edit
         assert same_curves(out["per_frame"], current, atol=1e-9)
         assert verdict(out["per_frame"], out["voted"], current) == (True, None, True)
-    # On 4.11 approxPolyDP keeps other points of the same curves for 2 of the 39 voted and 1 of
-    # the 40 per-frame ones, each still within its 0.3 px tolerance and at most 0.26 px from the
-    # research's polyline (2026-12-19). Production stores 4.11's curves and votes against them,
-    # so the route's edit check compares like with like there.
+    else:
+        # On 4.11 approxPolyDP keeps other points of the same curves for 2 of the 39 voted and 1
+        # of the 40 per-frame ones (2026-12-19), each a thinning of the same curve (above), at
+        # most 0.26 px from the research's polyline. Production stores 4.11's curves and votes against them, so the
+        # route's edit check compares like with like there; a new OpenCV would make frames
+        # segmented before it read as edited (`not_per_frame`), and this count is where it shows.
+        for name, at_most in (("voted", 2), ("per_frame", 1)):
+            other = [i for i, (o, w) in enumerate(zip(out[name], research[name])) if not same_curves([o], [w], atol=1e-9)]
+            assert len(other) <= at_most, (name, other)
+            assert all(_to_polyline(out[name][i], research[name][i]) <= _TOL for i in other), name
 
 
 def test_lam_zero_is_instance_lh_whatever_the_neighbours(fx):
@@ -146,13 +200,21 @@ def test_lam_zero_is_instance_lh_whatever_the_neighbours(fx):
 
 def test_the_vote_reads_the_shift_sign_and_the_axis_order(fx):
     # The fixture's frame was chosen, by a rule declared before scoring, so that both mistakes show.
+    # Judged before the thinning, so the check means the same on every OpenCV.
     ref, prob = fx
     model, expected = _model(prob), _rc(ref["voted_rc"])
+    model.params["polyline_eps_px"] = 0.0
     neighbours, (d_prev, d_next) = align_neighbours(*_curves(ref))
+
+    def research_from(neighbours_rc):
+        dense = model.predict_voted(None, neighbours_rc)["voted"]
+        return len(dense) == len(expected) and all(_thinned_from(w, d) for w, d in zip(expected, dense))
+
+    assert research_from(neighbours)
     negated = [[c - 2 * d_prev for c in neighbours[0]], [c - 2 * d_next for c in neighbours[1]]]
-    assert not same_curves(model.predict_voted(None, negated)["voted"], expected)
+    assert not research_from(negated)
     transposed = [[c[:, ::-1] for c in n] for n in neighbours]
-    assert not same_curves(model.predict_voted(None, transposed)["voted"], expected)
+    assert not research_from(transposed)
     alone = model.predict_voted(None, [[], []])
     assert same_curves(alone["voted"], alone["per_frame"], atol=0.0)
 

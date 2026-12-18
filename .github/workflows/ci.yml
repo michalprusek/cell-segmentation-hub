@@ -350,8 +350,9 @@ jobs:
   # failed on the image's numpy 1.26.4 / opencv-python-headless 4.11.0.86 with
   # nothing to show it (found 2026-12-19: the temporal vote's research-path
   # check and the disintegration back-map's centring bound).
-  # The image's own requirements file is the constraint, so this job can never
-  # drift from it; packages it does not name stay as python-tests installs them.
+  # The image's own requirements file is the constraint, and the Stack step
+  # checks every == pin it names; packages it pins with >= or does not name
+  # stay as python-tests installs them.
   # The video helpers are not here: they run in the backend image, not this one.
   python-tests-ml-stack:
     name: python-tests (ML image stack)
@@ -373,8 +374,35 @@ jobs:
       - name: Install, constrained to the ML image's pins
         run: pip install -r backend/requirements-pytest-ci.txt -c backend/segmentation/requirements.txt
 
-      - name: Stack
-        run: python -c "import cv2, numpy, scipy, skimage, PIL; print('numpy', numpy.__version__, 'opencv', cv2.__version__, 'scipy', scipy.__version__, 'scikit-image', skimage.__version__, 'Pillow', PIL.__version__)"
+      # Asserted, not only printed: a pin that left the image's requirements
+      # file (moved into the Dockerfile, say) would otherwise turn this job
+      # into a copy of python-tests that stays green. Packages pinned with
+      # >= and packages the file does not name resolve here, at CI time.
+      - name: Stack (the image's == pins, checked)
+        shell: python
+        run: |
+          import re, sys
+          from importlib.metadata import PackageNotFoundError, version
+
+          pins = {}
+          for line in open("backend/segmentation/requirements.txt"):
+              m = re.fullmatch(r"([A-Za-z0-9_.-]+)==(\S+)", line.split("#", 1)[0].strip())
+              if m:
+                  pins[m.group(1)] = m.group(2)
+          must = ["numpy", "opencv-python-headless", "scipy", "scikit-image", "Pillow"]
+          bad = [f"{n}: not pinned with ==" for n in must if n not in pins]
+          for name, want in sorted(pins.items()):
+              try:
+                  have = version(name)
+              except PackageNotFoundError:
+                  if name in must:
+                      bad.append(f"{name}: not installed")
+                  continue
+              print(f"{name} {have}" + ("" if have == want else f"  <- pinned {want}"))
+              if have != want:
+                  bad.append(f"{name}: {have}, pinned {want}")
+          if bad:
+              sys.exit("the ML image's stack is not what runs here: " + "; ".join(bad))
 
       - name: pytest (essays + segmentation CPU)
         run: |
