@@ -1790,8 +1790,9 @@ describe('growth columns', () => {
     ]);
     const own = computeMTGeometry(frames, 0.1, new Map(), videos);
     expect(own[0].lengthUm).toBeCloseTo(own[0].lengthPx * 0.0722, 9);
-    // Each row says which scale it used: the video's own, here.
-    expect(own.map(r => r.pixelSizeUm)).toEqual([0.0722, 0.0722]);
+    // Each row (frames 0, 1 and 3 of the one video) says which scale it used:
+    // the video's own, here.
+    expect(own.map(r => r.pixelSizeUm)).toEqual([0.0722, 0.0722, 0.0722]);
     expect(own[1].growthRateUmPerMin).toBeCloseTo(
       ((own[1].lengthPx - own[0].lengthPx) * 0.0722) / (1 / 60),
       9
@@ -1799,7 +1800,7 @@ describe('growth columns', () => {
     // Typed in the export dialog: replaces the file's.
     const typed = computeMTGeometry(frames, 0.1, new Map(), videos, true);
     expect(typed[0].lengthUm).toBeCloseTo(typed[0].lengthPx * 0.1, 9);
-    expect(typed[0].pixelSizeUm).toBe(0.1);
+    expect(typed.map(r => r.pixelSizeUm)).toEqual([0.1, 0.1, 0.1]);
     // A video without one falls back to the export's scale.
     const none = computeMTGeometry(frames, 0.1, new Map(), new Map([
       ['video-1', { frameIntervalMs: 1000, pixelSizeUm: null, channels: [] }],
