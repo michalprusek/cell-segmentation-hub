@@ -1842,10 +1842,10 @@ function withoutRefusedFields(
   if (dropped.length === 0) {
     return null;
   }
-  const out: MlKymographBody = { ...body };
-  for (const f of dropped) {
-    delete out[f];
-  }
+  const refused = new Set<string>(dropped);
+  const out = Object.fromEntries(
+    Object.entries(body).filter(([key]) => !refused.has(key))
+  ) as MlKymographBody;
   return { body: out, dropped: [...dropped] };
 }
 
