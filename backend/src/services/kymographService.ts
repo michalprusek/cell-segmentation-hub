@@ -43,7 +43,7 @@ import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
 import {
   channelShifts,
-  readFlatFieldProfiles,
+  readFlatFieldEntries,
   readRegistrationOffsetsIn,
   type FlatFieldProfileJson,
 } from './video/containerSidecars';
@@ -635,6 +635,20 @@ async function kymographFlatField(
   container: { id: string; projectId: string; channels: unknown },
   sourceChannel: string
 ): Promise<MlKymographBody['flat_field']> {
+  return (await kymographFlatFieldEntry(container, sourceChannel))?.body;
+}
+
+/** `kymographFlatField` and the id of the profile it sends, from one read of
+ *  the sidecar. */
+interface KymographFlatFieldEntry {
+  body: NonNullable<MlKymographBody['flat_field']>;
+  id: string | null;
+}
+
+async function kymographFlatFieldEntry(
+  container: { id: string; projectId: string; channels: unknown },
+  sourceChannel: string
+): Promise<KymographFlatFieldEntry | undefined> {
   const channels = Array.isArray(container.channels)
     ? (container.channels as Array<{ name?: unknown; pngBacked?: unknown }>)
     : [];
@@ -643,31 +657,48 @@ async function kymographFlatField(
     return undefined;
   }
   const dir = containerDirPath(container.projectId, container.id);
-  const profile = (await readFlatFieldProfiles(dir))[sourceChannel];
-  if (!profile) {
+  const entry = (await readFlatFieldEntries(dir))[sourceChannel];
+  if (!entry) {
     return undefined;
   }
   return {
-    profile,
-    shifts: channelShifts(await readRegistrationOffsetsIn(dir), cIndex),
+    body: {
+      profile: entry.profile,
+      shifts: channelShifts(await readRegistrationOffsetsIn(dir), cIndex),
+    },
+    id: entry.id,
   };
+}
+
+/** What a measuring request of a channel sends as `flat_field`. */
+export interface KymographFlatFieldStamp {
+  /** A hash of the exact payload, or 'none' when nothing is sent. */
+  stamp: string;
+  /** The id of the profile sent (`FlatFieldProfile.id`), which the ML's
+   *  answer names; null when none is sent or the sidecar names no id. */
+  profileId: string | null;
 }
 
 /**
  * A stamp of what a measuring request of the channel sends as `flat_field`
- * (`kymographFlatField`): a hash of the exact payload, or 'none' when nothing
- * is sent. The kymograph store names its auto part by it
- * (`kymographRenderStore.ts`), since the trajectories' intensities depend on
- * it and the image does not.
+ * (`kymographFlatField`). The kymograph store names its auto part by the
+ * hash (`kymographRenderStore.ts`), since the trajectories' intensities
+ * depend on it and the image does not, and keeps an answer only when it
+ * names the profile with this id.
  */
 export async function kymographFlatFieldStamp(
   container: { id: string; projectId: string; channels: unknown },
   sourceChannel: string
-): Promise<string> {
-  const flatField = await kymographFlatField(container, sourceChannel);
-  return flatField
-    ? createHash('sha1').update(JSON.stringify(flatField)).digest('hex')
-    : 'none';
+): Promise<KymographFlatFieldStamp> {
+  const entry = await kymographFlatFieldEntry(container, sourceChannel);
+  if (!entry) {
+    return { stamp: 'none', profileId: null };
+  }
+  const sent = JSON.stringify(entry.body);
+  return {
+    stamp: createHash('sha1').update(sent).digest('hex'),
+    profileId: entry.id,
+  };
 }
 
 /** Raw ``Segmentation.polygons`` JSON for the named frames, keyed by frame

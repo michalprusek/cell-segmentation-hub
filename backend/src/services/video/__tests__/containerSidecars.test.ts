@@ -7,6 +7,8 @@ vi.mock('../../../utils/logger', () => ({
 import {
   FLAT_FIELD_PROFILE_SCHEMA,
   channelShifts,
+  flatFieldLabelId,
+  flatFieldProfileId,
   sanitizeFlatFieldProfile,
 } from '../containerSidecars';
 
@@ -110,5 +112,68 @@ describe('sanitizeFlatFieldProfile', () => {
       corner_over_centre: [0.7, 'x'],
     });
     expect(p).toMatchObject({ fit_r2: null, n_fields: 0, corner_over_centre: [] });
+  });
+});
+
+describe('the profile id the kymograph store compares (#717)', () => {
+  // `PINNED_PROFILE` in pythonHelpers/tests/test_flat_field.py: what
+  // `FlatFieldProfile.to_json` wrote, and the label the ML gives it.
+  const WRITTEN = {
+    schema: 'spheroseg.flat_field/1',
+    id: '618f9a087a8c',
+    label: 'InSol 488.nd2:488 InSol:618f9a087a8c',
+    degree: 1,
+    terms: [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ],
+    coefficients: [1.0000000000000002, 0.0523, -1e-5],
+    width: 64,
+    height: 48,
+    offset: 109.5,
+    offset_source: 'estimated',
+    reference: {
+      file: 'InSol 488.nd2',
+      channel: '488 InSol',
+      source: 'uploaded reference',
+      offsetPlanes: 40,
+    },
+    n_fields: 4,
+    fit_r2: 0.99,
+    corner_over_centre: [0.7, 0.68, 0.66, 0.65],
+    signal_above_offset: null,
+    clipped_fraction: null,
+    fit_residual: null,
+    offset_uncertainty: null,
+    offset_error: null,
+  };
+
+  it('is the id the profile was written with, which the label the ML answers ends with', () => {
+    expect(sanitizeFlatFieldProfile(WRITTEN)).not.toBeNull();
+    expect(flatFieldProfileId(WRITTEN)).toBe('618f9a087a8c');
+    expect(flatFieldLabelId(WRITTEN.label)).toBe(flatFieldProfileId(WRITTEN));
+    // The coefficients go to the ML exactly as written, so it recomputes the
+    // same id.
+    expect(
+      JSON.parse(JSON.stringify(sanitizeFlatFieldProfile(WRITTEN))).coefficients
+    ).toEqual(WRITTEN.coefficients);
+  });
+
+  it.each([
+    ['no id', { ...WRITTEN, id: undefined }],
+    ['an id that is no hash', { ...WRITTEN, id: '618F9A087A8C' }],
+    ['a short id', { ...WRITTEN, id: '618f9a' }],
+    ['a number', { ...WRITTEN, id: 618 }],
+    ['not an object', 'profile'],
+  ])('is null for %s', (_what, raw) => {
+    expect(flatFieldProfileId(raw)).toBeNull();
+  });
+
+  it.each([
+    ['the id alone', '618f9a087a8c'],
+    ['a file name with a colon', 'run:2.nd2:488 InSol:618f9a087a8c'],
+  ])('is read from a label of %s', (_what, label) => {
+    expect(flatFieldLabelId(label)).toBe('618f9a087a8c');
   });
 });

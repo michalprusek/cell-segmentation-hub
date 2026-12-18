@@ -221,6 +221,36 @@ export function sanitizeFlatFieldProfile(
   };
 }
 
+/** `FlatFieldProfile.id` in `flat_field.py`: 12 hex digits. */
+const FLAT_FIELD_PROFILE_ID = /^[0-9a-f]{12}$/;
+
+/**
+ * The id a sidecar profile names, or null when it names none that could be
+ * one. `to_json` writes it from the coefficients the sanitized profile
+ * carries unchanged, and the ML recomputes it from them, so it is the id the
+ * ML ends its answer's `flat_field_profile` with (`<file>:<channel>:<id>`).
+ */
+export function flatFieldProfileId(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const id = (raw as Record<string, unknown>).id;
+  return typeof id === 'string' && FLAT_FIELD_PROFILE_ID.test(id) ? id : null;
+}
+
+/** The id an answer's `flat_field_profile` label ends with: its last
+ *  `:`-separated part (`FlatFieldProfile.label` never leaves the id out). */
+export function flatFieldLabelId(label: string): string {
+  return label.slice(label.lastIndexOf(':') + 1);
+}
+
+/** One channel's profile, as sent to the ML, and the id it was written with
+ *  (`flatFieldProfileId`), which is not sent. */
+export interface FlatFieldEntry {
+  profile: FlatFieldProfileJson;
+  id: string | null;
+}
+
 /**
  * The illumination profiles of a container, channel machine name -> profile,
  * read from the `flat_field.json` in its directory (next to its original). Empty when the upload
@@ -232,6 +262,16 @@ export function sanitizeFlatFieldProfile(
 export async function readFlatFieldProfiles(
   containerDir: string
 ): Promise<Record<string, FlatFieldProfileJson>> {
+  const entries = await readFlatFieldEntries(containerDir);
+  return Object.fromEntries(
+    Object.entries(entries).map(([name, entry]) => [name, entry.profile])
+  );
+}
+
+/** `readFlatFieldProfiles` with each profile's id beside it. */
+export async function readFlatFieldEntries(
+  containerDir: string
+): Promise<Record<string, FlatFieldEntry>> {
   const sidecarPath = path.join(containerDir, FLAT_FIELD_SIDECAR);
   let parsed: unknown;
   try {
@@ -261,13 +301,13 @@ export async function readFlatFieldProfiles(
     );
     return {};
   }
-  const out: Record<string, FlatFieldProfileJson> = {};
+  const out: Record<string, FlatFieldEntry> = {};
   for (const [name, raw] of Object.entries(
     sidecar.channels as Record<string, unknown>
   )) {
     const profile = sanitizeFlatFieldProfile(raw);
     if (profile) {
-      out[name] = profile;
+      out[name] = { profile, id: flatFieldProfileId(raw) };
     } else {
       logger.warn(
         `${sidecarPath}: the profile for one channel is malformed; that ` +

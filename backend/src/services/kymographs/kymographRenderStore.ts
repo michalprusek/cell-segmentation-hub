@@ -41,7 +41,10 @@
  * channel's flat-field profile, when the container has one
  * (`kymographFlatFieldStamp`: a hash of the exact `flat_field` its request
  * sends), since the trajectories' `intensityMinusBackground` is divided by
- * it; the image does not depend on it (`storePartVersion`). Not the
+ * it; the image does not depend on it (`storePartVersion`). Trajectories are
+ * kept only when the ML's answer names the profile of that stamp
+ * (`flatFieldProfileId`, read with it), so a sidecar changed between the
+ * stamp and the request is never stored under the stamp. Not the
  * container's `updatedAt`: a colour
  * picked for a channel or a playback proxy built writes the row, and neither
  * changes a kymograph (another colour is drawn from the raw matrix). A request
@@ -69,6 +72,7 @@ import path from 'path';
 import { logger } from '../../utils/logger';
 import { assertSafeStorageSegment } from '../../utils/storagePath';
 import type { KymoRenderRequest } from '../../types/kymograph';
+import { flatFieldLabelId } from '../video/containerSidecars';
 import {
   DEFAULT_INTENSITY_WIDTH,
   MIN_NET_VELOCITY_UM_S,
@@ -348,6 +352,26 @@ export interface KymoStoreTarget {
    *  sends as `flat_field`, 'none' when nothing. Part of the auto part's
    *  version only (`storePartVersion`). */
   flatField: string;
+  /** The id of the profile that stamp sends, read with it; null when none is
+   *  sent or the sidecar names no id. */
+  flatFieldProfileId: string | null;
+}
+
+/** Whether an answer's `flatFieldProfile` is the profile the target's stamp
+ *  names: none for 'none', else a label ending with that profile's id. An
+ *  answer of a profile without an id is never kept. */
+function answersTheStampedProfile(
+  target: Pick<KymoStoreTarget, 'flatField' | 'flatFieldProfileId'>,
+  label: string | null
+): boolean {
+  if (target.flatField === 'none') {
+    return label === null;
+  }
+  return (
+    label !== null &&
+    target.flatFieldProfileId !== null &&
+    flatFieldLabelId(label) === target.flatFieldProfileId
+  );
 }
 
 function common(
@@ -373,10 +397,11 @@ function common(
  * an image without its PNG or its raw matrix, a detection that failed, an
  * answer of an ML other than the one the version names (one deployed while
  * it computed) or one older than a field (a track without `timeEdge`), and
- * trajectories corrected when the version names no profile or uncorrected
- * when it names one. The version and the request each read the sidecar, and
- * an unreadable one reads as no profile. Those are transient, and a stored
- * one would be served for ever.
+ * trajectories corrected when the version names no profile, uncorrected when
+ * it names one, or corrected with another profile than the one it names
+ * (`answersTheStampedProfile`). The version and the request each read the
+ * sidecar, and an unreadable one reads as no profile. Those are transient,
+ * and a stored one would be served for ever.
  */
 export function toStoredPart(
   part: KymoStorePart,
@@ -409,7 +434,7 @@ export function toStoredPart(
     result.velocityError ||
     !Array.isArray(result.tracks) ||
     !everyTrackHasTimeEdge(result) ||
-    (target.flatField === 'none') !== (flatFieldProfile === null)
+    !answersTheStampedProfile(target, flatFieldProfile)
   ) {
     return null;
   }

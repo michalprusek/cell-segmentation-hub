@@ -312,13 +312,15 @@ async function storeTarget(
       return null;
     }
     const frameStamp = await channelFrameStamp(container, index.frames, channel);
+    const flat = await kymographFlatFieldStamp(container, channel);
     return {
       container,
       trackId,
       channel,
       answerVersion,
       frameStamp,
-      flatField: await kymographFlatFieldStamp(container, channel),
+      flatField: flat.stamp,
+      flatFieldProfileId: flat.profileId,
       version: kymographStoreVersion({
         geometryHash,
         channel,

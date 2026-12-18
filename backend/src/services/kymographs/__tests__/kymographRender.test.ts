@@ -1405,6 +1405,21 @@ describe('the kymograph store', () => {
       expect(corrected.flatFieldProfile).toBe(LABEL);
     });
 
+    it('trajectories corrected with another profile than the one on file are served, not stored', async () => {
+      // Review of #717, round 2, finding 4: the stamp is read before the
+      // request, the request reads the sidecar again. An answer naming
+      // another profile id than the stamp's is not kept under the stamp.
+      await putSidecar(PROFILE);
+      build.mockResolvedValue(
+        result({ tracks: DETECTED, flatFieldProfile: 'insol.nd2:488:0123456789ab' })
+      );
+      const response = await render(TRAJECTORIES);
+      expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
+      expect(await storeFiles()).toEqual([]);
+      await render(TRAJECTORIES);
+      expect(build).toHaveBeenCalledTimes(2);
+    });
+
     it('uncorrected trajectories under a profile are served, not stored', async () => {
       await putSidecar(PROFILE);
       build.mockResolvedValue(result({ tracks: DETECTED }));

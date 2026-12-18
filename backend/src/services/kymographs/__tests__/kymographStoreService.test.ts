@@ -413,8 +413,12 @@ describe('a job', () => {
         skipped: {},
       })
     );
-    const flatField = await kymographFlatFieldStamp(ROW, 'GFP');
+    const { stamp: flatField, profileId } = await kymographFlatFieldStamp(
+      ROW,
+      'GFP'
+    );
     expect(flatField).not.toBe('none');
+    expect(profileId).toBe('a1b2c3d4e5f6');
     mockBatch.mockImplementation(async inputs =>
       inputs.map(input => ({
         result: {
@@ -459,7 +463,12 @@ describe('a job', () => {
     );
   });
 
-  it('an uncorrected answer under a flat-field profile is not stored (#717)', async () => {
+  it.each<[string, string | null]>([
+    ['an uncorrected answer', null],
+    // Review of #717, round 2, finding 4: the answer must name the profile
+    // the stamp was read with, not merely some profile.
+    ['an answer corrected with another profile', 'insol.nd2:488:0123456789ab'],
+  ])('%s under a flat-field profile is not stored (#717)', async (_name, label) => {
     const sidecar = path.join(
       h.uploadDir,
       'projects',
@@ -497,7 +506,14 @@ describe('a job', () => {
         skipped: {},
       })
     );
-    // answerAll(): no profile named in any answer.
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(input => ({
+        result: {
+          ...answer(input),
+          flatFieldProfile: input.detectVelocity ? label : null,
+        },
+      }))
+    );
     svc.request(C, 'GFP');
     await idle();
     const files = await storeFiles();

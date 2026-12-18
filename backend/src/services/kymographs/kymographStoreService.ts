@@ -333,7 +333,8 @@ export class KymographStoreService {
     // What the auto parts' requests send as `flat_field`: part of their
     // version (`storePartVersion`). One read per job; the sidecar is written
     // once, at upload.
-    const flatField = await kymographFlatFieldStamp(row, channel);
+    const { stamp: flatField, profileId: flatFieldProfileId } =
+      await kymographFlatFieldStamp(row, channel);
 
     const keep = new Set<string>();
     const work: Work[] = [];
@@ -354,6 +355,7 @@ export class KymographStoreService {
         answerVersion,
         frameStamp,
         flatField,
+        flatFieldProfileId,
       };
       const parts: KymoStorePart[] = [];
       for (const part of PARTS) {

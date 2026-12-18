@@ -76,6 +76,7 @@ function target(overrides: Partial<KymoStoreTarget> = {}): KymoStoreTarget {
     answerVersion: 'ml-v1',
     frameStamp: 'f1',
     flatField: 'none',
+    flatFieldProfileId: null,
     ...overrides,
   };
 }
@@ -420,7 +421,8 @@ describe('storedToResult', () => {
 
 describe('the flat-field profile (#717)', () => {
   const PROFILE = 'insol.nd2:488:a1b2c3d4e5f6';
-  const withProfile = (flatField = 'stamp-a') => target({ flatField });
+  const withProfile = (flatField = 'stamp-a') =>
+    target({ flatField, flatFieldProfileId: 'a1b2c3d4e5f6' });
 
   it("names the profile in the auto part's version only", () => {
     // Without a profile both parts keep the target's version, as before.
@@ -471,6 +473,39 @@ describe('the flat-field profile (#717)', () => {
         null
       )
     ).toBeNull();
+  });
+
+  it.each<[string, Partial<KymoStoreTarget>, string]>([
+    // Review of #717, round 2, finding 4: presence alone let an answer of
+    // profile B be kept under the stamp of profile A.
+    ['another profile than the version names', {}, 'insol.nd2:488:0123456789ab'],
+    ['a profile under a stamp whose sidecar names no id', { flatFieldProfileId: null }, PROFILE],
+  ])('does not store trajectories corrected with %s', (_name, change, label) => {
+    expect(
+      toStoredPart(
+        'auto',
+        { ...withProfile(), ...change },
+        result({ tracks: [TRACK], flatFieldProfile: label }),
+        null
+      )
+    ).toBeNull();
+  });
+
+  it.each([
+    ['a label of the id alone (a profile without a reference)', 'a1b2c3d4e5f6'],
+    // The ML labels the sanitized reference (cut to 200 characters); the id
+    // is the part compared.
+    ['a reference cut short', `${'f'.repeat(200)}:488:a1b2c3d4e5f6`],
+    ['a reference file name with a colon', 'run:2.nd2:488 InSol:a1b2c3d4e5f6'],
+  ])('stores trajectories whose label ends with the id: %s', (_name, label) => {
+    expect(
+      toStoredPart(
+        'auto',
+        withProfile(),
+        result({ tracks: [TRACK], flatFieldProfile: label }),
+        null
+      )
+    ).not.toBeNull();
   });
 
   it('trajectories stored under one profile are not read under another; the image is', async () => {

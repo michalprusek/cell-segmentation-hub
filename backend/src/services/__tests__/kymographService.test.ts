@@ -892,38 +892,45 @@ describe('buildKymograph', () => {
           })
         );
 
+      const stampOf = async (channel: string) =>
+        (await kymographFlatFieldStamp(CONTAINER, channel)).stamp;
+      const NONE = { stamp: 'none', profileId: null };
+
       it("is 'none' where nothing is sent", async () => {
-        expect(await kymographFlatFieldStamp(CONTAINER, 'IRM')).toBe('none');
-        expect(await kymographFlatFieldStamp(CONTAINER, 'added_561')).toBe(
-          'none'
+        expect(await kymographFlatFieldStamp(CONTAINER, 'IRM')).toEqual(NONE);
+        expect(await kymographFlatFieldStamp(CONTAINER, 'added_561')).toEqual(
+          NONE
         );
-        expect(await kymographFlatFieldStamp(CONTAINER, 'gone')).toBe('none');
+        expect(await kymographFlatFieldStamp(CONTAINER, 'gone')).toEqual(NONE);
         files.delete(path.join(containerDir, 'flat_field.json'));
-        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
-          'none'
+        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toEqual(
+          NONE
         );
       });
 
-      it('is a hash of what is sent, and changes with the profile and the shifts', async () => {
+      it('names the id of the profile sent, which is not itself sent', async () => {
         const first = await kymographFlatFieldStamp(CONTAINER, 'TIRF_488');
+        expect(first.profileId).toBe('a1b2c3d4e5f6');
+        sidecar({ TIRF_488: { ...profile, id: undefined } });
+        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toEqual({
+          stamp: first.stamp,
+          profileId: null,
+        });
+      });
+
+      it('is a hash of what is sent, and changes with the profile and the shifts', async () => {
+        const first = await stampOf('TIRF_488');
         expect(first).toMatch(/^[0-9a-f]{40}$/);
-        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
-          first
-        );
+        expect(await stampOf('TIRF_488')).toBe(first);
 
         sidecar({
           TIRF_488: { ...profile, coefficients: [1, 0.06, -0.05] },
         });
-        const otherProfile = await kymographFlatFieldStamp(
-          CONTAINER,
-          'TIRF_488'
-        );
+        const otherProfile = await stampOf('TIRF_488');
         expect(otherProfile).not.toBe(first);
 
         sidecar({ TIRF_488: profile });
-        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toBe(
-          first
-        );
+        expect(await stampOf('TIRF_488')).toBe(first);
         files.set(
           path.join(containerDir, 'registration.json'),
           JSON.stringify({
@@ -936,10 +943,7 @@ describe('buildKymograph', () => {
             },
           })
         );
-        const otherShifts = await kymographFlatFieldStamp(
-          CONTAINER,
-          'TIRF_488'
-        );
+        const otherShifts = await stampOf('TIRF_488');
         expect(otherShifts).not.toBe(first);
         expect(otherShifts).not.toBe(otherProfile);
       });

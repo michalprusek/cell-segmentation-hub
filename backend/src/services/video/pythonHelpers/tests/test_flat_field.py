@@ -422,6 +422,38 @@ def test_json_round_trip_keeps_the_surface_and_the_provenance():
     assert d["n_fields"] == 3
 
 
+#: A profile as ``to_json`` wrote it, pinned verbatim in
+#: ``containerSidecars.test.ts``: the backend keeps the id written here and
+#: compares it with the end of the label the ML answers.
+PINNED_PROFILE = {
+    "schema": "spheroseg.flat_field/1", "id": "618f9a087a8c",
+    "label": "InSol 488.nd2:488 InSol:618f9a087a8c", "degree": 1,
+    "terms": [[0, 0], [0, 1], [1, 0]],
+    "coefficients": [1.0000000000000002, 0.0523, -1e-05], "width": 64, "height": 48,
+    "offset": 109.5, "offset_source": "estimated",
+    "reference": {"file": "InSol 488.nd2", "channel": "488 InSol",
+                  "source": "uploaded reference", "offsetPlanes": 40},
+    "n_fields": 4, "fit_r2": 0.99, "corner_over_centre": [0.7, 0.68, 0.66, 0.65],
+    "signal_above_offset": None, "clipped_fraction": None, "fit_residual": None,
+    "offset_uncertainty": None, "offset_error": None,
+}
+
+
+def test_the_ml_labels_a_forwarded_profile_with_the_id_it_was_written_with():
+    """The backend forwards the profile without ``id``/``label``/``terms`` and
+    with its reference text cut to 200 characters (``sanitizeFlatFieldProfile``);
+    the ML's label still ends with the id the sidecar wrote."""
+    # The keys sanitizeFlatFieldProfile rebuilds, and no other.
+    forwarded = {k: v for k, v in json.loads(json.dumps(PINNED_PROFILE)).items()
+                 if k not in ("id", "label", "terms", "fit_residual",
+                              "offset_uncertainty", "offset_error")}
+    assert ff.profile_from_json(forwarded).label == PINNED_PROFILE["label"]
+    p = ff.profile_from_json(forwarded)
+    assert p.to_json()["coefficients"] == PINNED_PROFILE["coefficients"]
+    forwarded["reference"] = {"file": "f" * 200, "channel": "488 InSol"}
+    assert ff.profile_from_json(forwarded).label.rsplit(":", 1)[1] == "618f9a087a8c"
+
+
 @pytest.mark.parametrize("mutate,reason", [
     (lambda d: d.update(schema="other/1"), "bad_profile"),
     (lambda d: d.update(coefficients=d["coefficients"][:-1]), "bad_profile"),
