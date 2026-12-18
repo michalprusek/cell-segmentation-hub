@@ -271,9 +271,10 @@ Mounted twice, so the same handlers are reachable as
 > `flatField: { channels: [...] }`, one item per fluorescent channel:
 > `{channel, applied: true, id, label, referenceFile, referenceChannel,
 > nFields, cornerOverCentre, warning?}` or `{channel, applied: false, reason}`
-> (`noReference`, `ambiguous`, `otherLine`, `unreadable`, `sizeMismatch`,
-> `unsupportedData`, `noPlanes`, `weakReference`, `notSmooth`, `saturated`,
-> `offsetMismatch`, `badFit`, `other`). `warning` is
+> (`noReference`, `ambiguous`, `otherLine`, `irmChannel`, `lineConflict`,
+> `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
+> `weakReference`, `notSmooth`, `saturated`, `offsetMismatch`, `badFit`,
+> `other`). `warning` is
 > `{code: "timeApart", hours}` when an ND2 reference was recorded more than
 > 12 h from the video. Building the profile never fails the upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
 

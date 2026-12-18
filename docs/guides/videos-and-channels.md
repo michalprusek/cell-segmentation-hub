@@ -316,18 +316,20 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 3. Upload. While the switch is on and no reference is chosen, the upload
    buttons wait. With the switch off, files chosen earlier are not sent.
 
-Each fluorescent channel of the movie is matched to **one** reference channel,
-in this order:
+Each fluorescent channel of the movie is matched to **one** reference channel.
+A channel's laser line is the excitation an `.nd2` file stores for it, for
+the movie's channels and the references' alike, because the microscope wrote
+it; without one, the line its name carries as its own token (`Cy5_500ms` is
+not a laser line); and for a reference file with a single channel that names
+no line, the line in the file name (`InSol 488.tif`). When a name and the
+stored excitation give two different lines, nothing is guessed: that channel,
+or a reference channel whose name or stored line is the channel's, is refused
+(`lineConflict`). Then, in this order:
 
 1. the laser line: `TIRF_488` takes the reference channel whose line is 488.
-   A channel's line is the one its name carries as its own token
-   (`Cy5_500ms` is not a laser line); a reference file with a single channel
-   that names no line takes it from the file name (`InSol 488.tif`); without
-   either, the excitation an `.nd2` file stores for the channel is the line,
-   for the movie's channels and the references' alike. Of several reference
-   channels of one line, the one whose name gives it is taken when only one
-   does (a reference file can also hold an IRM channel that stores the same
-   excitation);
+   Of several reference channels of one line, the one recorded as the same
+   channel (the same channel name in the same `.nd2` optical configuration)
+   is taken when exactly one is;
 2. the emission wavelength in the files' metadata, within 5 nm, **only when
    neither side knows its laser line** (a file can record one emission for
    several lines, through a multi-band filter);
@@ -340,13 +342,19 @@ however few files there are (`otherLine`): a 561 solution does not describe
 the 488 illumination. When only one side knows its line (the movie says 488,
 the reference file says nothing, in its names or its metadata), the two cannot
 be checked against each other and the channel stays uncorrected, even when
-their emissions agree; renaming the reference after its line fixes it. **IRM
-is never corrected**, and neither are channels added after upload or still
-images. An IRM or transmitted-light channel inside a reference file (named
-IRM, BF, DIC or TL, or with emission 0) is never taken as a reference either,
-whatever laser line it stores or names. Only a movie uploaded as `.nd2` or
-`.tif` can be corrected: the frames of an `.mp4` or `.avi` are encoded, not
-the camera's counts.
+their emissions agree; renaming the reference after its line fixes it.
+
+**IRM is never corrected**, and neither are channels added after upload or
+still images. A channel is IRM when its name says so, and also when its
+`.nd2` file records it on the IRM light path, whatever it is called: some
+files name their IRM channel after a laser (`TIRF 488 AD` in the IRM
+configuration), and such a channel is skipped with `irmChannel`. An IRM or
+transmitted-light channel inside a reference file (on the IRM light path,
+named IRM, BF, DIC or TL, or with emission 0) is never taken as a reference
+either, whatever laser line it stores or names. A light path the file does
+not record (a `.tif`) is unknown and refuses nothing. Only a movie uploaded as
+`.nd2` or `.tif` can be corrected: the frames of an `.mp4` or `.avi` are
+encoded, not the camera's counts.
 
 ### What happens at upload
 
@@ -400,7 +408,9 @@ The fit is refused rather than trusted when the reference cannot carry it:
 The upload card then says what happened: one line naming the channels that will
 be corrected, and an amber line for each channel that will not, with the
 reason (no reference matches it, more than one does, the only one is of
-another laser line, the reference could not be read, has another frame size,
+another laser line, the movie records the channel on the IRM light path, a
+channel name and the laser line its file stores disagree, the reference could
+not be read, has another frame size,
 holds no raw camera counts, is too dim for its offset, is not smooth, is
 saturated, was recorded with another camera setting, or gives no usable
 profile). An ND2 reference recorded **more than 12 hours** before or after the

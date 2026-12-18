@@ -513,10 +513,10 @@ export interface FlatFieldChannelOutcome {
   /** F at the four corners over F at the centre, top-left first. */
   cornerOverCentre?: number[];
   /** Set when not applied: a stable code (`noReference`, `ambiguous`,
-   *  `otherLine`, `unreadable`, `sizeMismatch`, `unsupportedData`,
-   *  `noPlanes`, `weakReference`, `badFit`, `notSmooth`, `saturated`,
-   *  `offsetMismatch`, `other`; `REASONS` in build_flat_field.py) and the
-   *  helper's own sentence. */
+   *  `otherLine`, `irmChannel`, `lineConflict`, `unreadable`,
+   *  `sizeMismatch`, `unsupportedData`, `noPlanes`, `weakReference`,
+   *  `badFit`, `notSmooth`, `saturated`, `offsetMismatch`, `other`;
+   *  `REASONS` in build_flat_field.py) and the helper's own sentence. */
   reason?: string;
   message?: string;
 }
