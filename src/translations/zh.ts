@@ -3597,6 +3597,7 @@ export default {
       previous: '上一根',
       next: '下一根',
       position: '第 {{current}} 根微管，共 {{total}} 根',
+      goToTrack: '跳转到微管（1–{{total}}）',
       saved: '已保存',
       unsaved: '有未保存的更改',
       saving: '正在保存…',

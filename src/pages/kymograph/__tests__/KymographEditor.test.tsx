@@ -692,6 +692,27 @@ describe('KymographEditor: saving', () => {
     expect(row(J1.id)).toBeInTheDocument();
   });
 
+  it('the counter opens a typed microtubule, through the unsaved-changes prompt', async () => {
+    renderPage();
+    await loaded();
+    const field = screen.getByRole('spinbutton', {
+      name: 'Go to microtubule (1–2)',
+    });
+    expect(field).toHaveValue(1);
+    await deleteRow(J2.id); // an unsaved edit
+    fireEvent.change(field, { target: { value: '2' } });
+    fireEvent.blur(field);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('spinbutton', { name: 'Go to microtubule (1–2)' })
+      ).toHaveValue(2)
+    );
+  });
+
   it('a save that answers after the switch leaves the new MT alone', async () => {
     const a = holdPut();
     renderPage();

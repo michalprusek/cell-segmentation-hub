@@ -155,4 +155,92 @@ describe('KymographEditorHeader', () => {
     expect(screen.queryByRole('group')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
   });
+
+  describe('the counter as a field (onGoToTrack)', () => {
+    const field = () =>
+      screen.getByRole('spinbutton', { name: 'Go to microtubule (1–20)' });
+    const setup = (over: Partial<KymographEditorHeaderProps> = {}) => {
+      const onGoToTrack = vi.fn();
+      render(<KymographEditorHeader {...props({ onGoToTrack, ...over })} />);
+      return onGoToTrack;
+    };
+
+    it('shows the open place and opens the typed one on Enter, not while typing', () => {
+      const go = setup();
+      expect(field()).toHaveValue(3);
+      fireEvent.change(field(), { target: { value: '1' } });
+      fireEvent.change(field(), { target: { value: '12' } });
+      expect(go).not.toHaveBeenCalled();
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      fireEvent.blur(field()); // what blur() in the Enter handler does in a browser
+      expect(go).toHaveBeenCalledTimes(1);
+      expect(go).toHaveBeenCalledWith(11);
+    });
+
+    it('leaving the field opens what was typed', () => {
+      const go = setup();
+      fireEvent.change(field(), { target: { value: '7' } });
+      fireEvent.blur(field());
+      expect(go).toHaveBeenCalledWith(6);
+    });
+
+    it('Escape puts the open place back and opens nothing', () => {
+      const go = setup();
+      fireEvent.change(field(), { target: { value: '7' } });
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      fireEvent.blur(field());
+      expect(go).not.toHaveBeenCalled();
+      expect(field()).toHaveValue(3);
+      // and the next edit is not swallowed by that Escape
+      fireEvent.change(field(), { target: { value: '5' } });
+      fireEvent.blur(field());
+      expect(go).toHaveBeenCalledWith(4);
+    });
+
+    it('a place outside 1..total opens the nearest end', () => {
+      const go = setup();
+      fireEvent.change(field(), { target: { value: '99' } });
+      fireEvent.blur(field());
+      fireEvent.change(field(), { target: { value: '0' } });
+      fireEvent.blur(field());
+      fireEvent.change(field(), { target: { value: '4.9' } });
+      fireEvent.blur(field());
+      expect(go.mock.calls).toEqual([[19], [0], [3]]);
+    });
+
+    it('the open place, an empty field or no number opens nothing', () => {
+      const go = setup();
+      // '3' is what the field shows, so React sees no change unless the
+      // field held something else first.
+      for (const value of ['3', '', '  ']) {
+        fireEvent.change(field(), { target: { value: '4' } });
+        fireEvent.change(field(), { target: { value } });
+        fireEvent.blur(field());
+      }
+      expect(go).not.toHaveBeenCalled();
+      expect(field()).toHaveValue(3);
+    });
+
+    it('an untracked polyline shows no place, and any typed one opens', () => {
+      const go = setup({ position: { index: -1, total: 20 } });
+      expect(field()).toHaveValue(null);
+      expect(field()).toHaveAttribute('placeholder', '–');
+      fireEvent.change(field(), { target: { value: '3' } });
+      fireEvent.blur(field());
+      expect(go).toHaveBeenCalledWith(2);
+    });
+
+    it('follows the open microtubule when it changes from outside', () => {
+      const go = vi.fn();
+      const { rerender } = render(
+        <KymographEditorHeader {...props({ onGoToTrack: go })} />
+      );
+      rerender(
+        <KymographEditorHeader
+          {...props({ onGoToTrack: go, position: { index: 9, total: 20 } })}
+        />
+      );
+      expect(field()).toHaveValue(10);
+    });
+  });
 });

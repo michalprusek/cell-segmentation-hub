@@ -3868,6 +3868,7 @@ export default {
       previous: 'Précédent',
       next: 'Suivant',
       position: 'Microtubule {{current}} sur {{total}}',
+      goToTrack: 'Aller au microtubule (1–{{total}})',
       saved: 'Enregistré',
       unsaved: 'Modifications non enregistrées',
       saving: 'Enregistrement…',
