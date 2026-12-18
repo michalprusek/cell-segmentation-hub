@@ -1125,6 +1125,69 @@ def test_a_partner_answer_refused_beside_the_main_channel_is_refused_once(folder
                        "answers the reader takes no recording holding it: in well E05, it lacks the main channel")
 
 
+FOUR_TIRF = ["IRM", "TIRF 488", "TIRF 561", "TIRF 640"]
+
+
+def test_a_partner_a_partner_unread_beside_the_main_channel_kept_from_its_well_is_kept(folder):
+    """Review of PR #722, finding 1 at the main channel's step (on main since
+    #718). With TIRF 561 the main channel, 488 InSol is read in no well (only
+    G07 holds it aligned, and G07 has no TIRF 561), yet its file at another
+    place refused F06, where 640 InSol is read: the step dropped both. Settled
+    to a fixed point, 488 InSol goes first and 640 InSol stays."""
+    files = [folder.add("WellD04_a.nd2", FakeND2(FOUR_TIRF, base=1000)),
+             folder.add("WellG07_a.nd2", FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000)),
+             folder.add("WellE05_a.nd2", FakeND2(["IRM", "TIRF 640", "640 InSol"], base=1000)),
+             folder.add("WellF06_a.nd2", FakeND2([*FOUR_TIRF, "640 InSol"], base=1000)),
+             folder.add("WellF06_b.nd2", FakeND2(["488 InSol"], base=1000, stage=SHIFTED))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    q2 = [_user("Q2", None, "TIRF_561")]
+    # 640 InSol is TIRF 640's partner, so D04, which lacks it, is asked too.
+    assert [(q["q"], q["target"], q["options"]) for q in layout.inspect_layout(lay, q2)["questions"]] == [
+        ("Q6", "D04", ["measure", "skip"]), ("Q6", "E05", ["skip"]), ("Q6", "G07", ["skip"])]
+    answers = [*q2, _user("Q6", "D04", "measure"), _user("Q6", "E05", "skip"), _user("Q6", "G07", "skip")]
+    assert layout.answers_problem(lay, answers) is None
+    plan, wells = _plan_wells(files, answers=answers)
+    assert {c.key: c.solution for c in plan.channels if c.role == "measure"} == {
+        "TIRF_488": None, "TIRF_561": None, "TIRF_640": "640_InSol"}
+    assert sorted(w.well_id for w in wells if not w.problem) == ["D04", "F06"]
+
+
+def test_an_answer_crossed_with_a_rule_partner_is_refused_not_the_rule_partner_dropped(folder):
+    """The order _settled_partners takes when two partners are each read without
+    the other but not together: the answer goes first, refused with a way out,
+    and the rule's partner of another channel stays, as Q3 offers its options
+    beside the rule's partners. 488 InSol (the rule's, for TIRF 488) is read in
+    X01, where the 640 InSol file is elsewhere; 640 InSol (answered for TIRF
+    640) in X02, where the 488 InSol file is; both together only in Z09, which
+    lacks 561 InSol and is left out. W03 holds neither and is read with all.
+    V08, left out too, reads 640 InSol only without 488 InSol: measuring it
+    would not keep the answer, so the refusal does not name it (dropping both
+    partners at once would)."""
+    sol = ["561 InSol", "640 Solution"]
+    files = [folder.add("WellZ09_a.nd2", FakeND2([*FOUR_TIRF, "488 InSol", "640 InSol"], base=1000)),
+             folder.add("WellX01_a.nd2", FakeND2([*FOUR_TIRF, "488 InSol", *sol], base=1000)),
+             folder.add("WellX01_b.nd2", FakeND2(["640 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellX02_a.nd2", FakeND2([*FOUR_TIRF, "640 InSol", "561 InSol"], base=1000)),
+             folder.add("WellX02_b.nd2", FakeND2(["488 InSol"], base=1000, stage=SHIFTED)),
+             folder.add("WellW03_a.nd2", FakeND2([*FOUR_TIRF, "561 InSol"], base=1000)),
+             folder.add("WellV08_a.nd2", FakeND2([*FOUR_TIRF, "640 InSol"], base=1000)),
+             folder.add("WellV08_b.nd2", FakeND2(["488 InSol"], base=1000, stage=SHIFTED))]
+    lay = layout.resolve(layout.read_headers(files, Path("/data")))
+    chosen = [_user("Q2", None, "TIRF_488"), _user("Q3", "TIRF_640", "640_InSol")]
+    asked = {(q["q"], q["target"]): q["options"] for q in layout.inspect_layout(lay, chosen)["questions"]}
+    assert asked[("Q6", "Z09")] == asked[("Q6", "V08")] == ["measure", "skip"]
+    wells = {w: "measure" for q, w in asked if q == "Q6"} | {"Z09": "skip", "V08": "skip"}
+    answers = [*chosen, *[_user("Q6", w, v) for w, v in sorted(wells.items())]]
+    assert layout.answers_problem(lay, answers) == (
+        "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 by a recording the reader takes only in well Z09, "
+        "which these answers leave unmeasured; measure it to keep '640_InSol'")
+    answers[-1 if answers[-1].target == "Z09" else [a.target for a in answers].index("Z09")] = \
+        _user("Q6", "Z09", "measure")
+    plan = layout.apply_answers(lay, answers)
+    assert {c.key: c.solution for c in plan.channels if c.role == "measure"} == {
+        "TIRF_488": "488_InSol", "TIRF_561": "561_InSol", "TIRF_640": "640_InSol"}
+
+
 def test_a_rule_partner_a_skipped_well_took_away_is_left_out_by_the_rule(tmp_path, monkeypatch, folder, capsys):
     """Review of PR #722, nit 6. 640 InSol was the partner of TIRF 640 by rule 4
     and only E05 held it; E05 skipped, it is none. The card said the person left

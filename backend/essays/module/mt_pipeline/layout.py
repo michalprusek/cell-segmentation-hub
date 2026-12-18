@@ -1225,8 +1225,11 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         # reader takes beside its channel. One the rule chose is then none, as
         # above; one a person chose is refused with the reason (review of #718
         # round 3, finding 2), never kept naming a column nobody reads.
+        # Settled to a fixed point, as after the wells (review of #722: with
+        # TIRF 561 the main channel, 488 InSol, read in no well that has it,
+        # refused F06 for 640 InSol, read there).
         known_ = {k: p for k, p in partners.items() if p}
-        for k in _unread_partners(recordings, roles, main_, known_):
+        for k in sorted(set(known_) - set(_settled_partners(recordings, roles, main_, known_, chosen))):
             if k in chosen and k not in refused:
                 invalid.append(f"Q3 {k}: {known_[k]!r} is held beside {k} by no recording the reader takes; "
                                + _why_unread(known_[k], k, recordings, roles, main_, known_))

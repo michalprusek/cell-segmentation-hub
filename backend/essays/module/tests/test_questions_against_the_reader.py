@@ -78,7 +78,10 @@ taking its wells from ``plan.missing`` measured it too). Properties:
    each such recording is refused for another partner in play (the rule's or
    an answer's) that is read on its own in such a well. A partner read nowhere
    does not excuse dropping another (488 InSol, read in no measured well,
-   refused F06, where 640 InSol was read). A refusal for wells left out names
+   refused F06, where 640 InSol was read). A partner already none before the
+   wells were answered is judged by the wells before those answers: Q6 is
+   asked with it none, and leaving wells out does not bring it back (a well
+   would lack it unasked). A refusal for wells left out names
    one, at least, measuring any of them takes the answer, and no answer is
    refused twice (finding 2).
 
@@ -259,9 +262,11 @@ def _followed(facts: Facts, plan, given, code) -> list:
     name = {c.key: c.name for c in plan.channels}
     play = _in_play(roles, given, name)
     kept = _kept(facts, given)
+    before = _kept(facts, [a for a in given if not (a.q == "Q6" and a.value == "skip")])
     for m, s in sorted(play.items()):
         if m not in partners and not any(a.q == "Q3" and name.get(a.target) == m for a in given) \
-                and not _justified(facts, roles, main, kept, m, s, play):
+                and not _justified(facts, roles, main, kept, m, s, play) \
+                and not _justified(facts, roles, main, before, m, s, play):
             bad.append(("partner-dropped", _where(given), m, s))
     return bad
 
@@ -813,6 +818,13 @@ PICKED = [
     pytest.param([F("WellD04_a.nd2", THREE), F("WellD05_a.nd2", THREE), F("WellE05_a.nd2", ("IRM", "TIRF 640")),
                   F("WellE05_b.nd2", ("640 InSol", "640 Solution")),
                   F("WellF06_a.nd2", ("TIRF 488", "TIRF 640", "640 InSol"))], id="partner-answer-refused-twice"),
+    # The same at the main channel's step (on main since #718): with TIRF 561 the main
+    # channel, 488 InSol is read in no well, yet refused F06 for 640 InSol.
+    pytest.param([F("WellD04_a.nd2", ("IRM", "TIRF 488", "TIRF 561", "TIRF 640")),
+                  F("WellG07_a.nd2", ("IRM", "TIRF 488", "488 InSol")),
+                  F("WellE05_a.nd2", ("IRM", "TIRF 640", "640 InSol")),
+                  F("WellF06_a.nd2", ("IRM", "TIRF 488", "TIRF 561", "TIRF 640", "640 InSol")),
+                  F("WellF06_b.nd2", ("488 InSol",), stage="shifted")], id="partner-refused-beside-the-main-channel"),
     # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
     # read under the roles, and the partners and the main channel are the names' alone.
     pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),
