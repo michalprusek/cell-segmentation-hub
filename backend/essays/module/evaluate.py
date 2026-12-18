@@ -275,6 +275,12 @@ def build_args() -> argparse.Namespace:
     ap.add_argument("--answers", default=None,
                     help='Answers to the folder\'s questions: a JSON list of {"q", "target", '
                          '"value"} objects, as --inspect asked them.')
+    # Answers the job had stored that the folder no longer asks: the backend
+    # dropped them before this run (essaysService.settleChannels). Not followed:
+    # the card names each, and why its question is no longer asked.
+    ap.add_argument("--dropped-answers", default=None,
+                    help="Stored answers the folder no longer asks, as JSON like --answers. Not "
+                         "followed: each is named on the card (notice answerNoLongerApplies).")
     ap.add_argument("--inspect", action="store_true",
                     help="Read the headers only and print what the folder still needs answered, "
                          "as one [inspect] JSON line. Nothing is measured or written and the "
@@ -378,7 +384,7 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
     so every other channel the names make a trace is left out; otherwise a folder
     with an IRM channel could not be segmented on another one at all.
     """
-    from mt_pipeline.layout import Answer
+    from mt_pipeline.layout import Answer, rule_roles
 
     claimed: dict[str, str] = {}
 
@@ -404,18 +410,22 @@ def _flag_answers(layout, *, irm_name: str | None, tirf_name: str | None,
         parts = [s.strip().lower() for s in solution_name.split(",") if s.strip()]
         answers.append(Answer("Q1", one("--solution-name", solution_name, parts).key, "solution", "user"))
     if irm_name is not None:
+        # The traces of rules 1-2: the layout's own role and reason are those after
+        # rule 3, and a second IRM only a refused well holds is reasoned
+        # only_refused_wells there, not two_trace (review of PR #718, B1).
+        traces = rule_roles(layout)
         answers += [Answer("Q1", c.key, "skip", "user") for c in layout.channels
-                    if c.key not in claimed and (c.role == "trace" or c.reason == "two_trace")]
+                    if c.key not in claimed and traces[c.key] == "trace"]
     return answers
 
 
-def _json_answers(text: str | None) -> list:
-    """``--answers`` as answers, given by the user unless an item says who.
+def _json_answers(text: str | None, flag: str = "--answers") -> list:
+    """``--answers`` (or ``flag``) as answers, given by the user unless an item says who.
 
     A list of ``{"q", "target", "value"}`` objects (mt_pipeline/answers.py);
     anything else is a _FlagError, so a malformed list stops the run instead of
     measuring with defaults. Whether each answers a question the folder asks is
-    checked against the layout (``unasked_answers``), not here.
+    checked against the layout (``layout.answers_problem``), not here.
     """
     from mt_pipeline.layout import Answer
 
@@ -424,17 +434,17 @@ def _json_answers(text: str | None) -> list:
     try:
         items = json.loads(text)
     except ValueError as exc:
-        raise _FlagError(f"--answers is not JSON: {exc}") from None
+        raise _FlagError(f"{flag} is not JSON: {exc}") from None
     if not isinstance(items, list):
-        raise _FlagError("--answers must be a JSON list of answers")
+        raise _FlagError(f"{flag} must be a JSON list of answers")
     out = []
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("value"), str):
-            raise _FlagError(f"--answers: {item!r} is not an answer with a string value")
+            raise _FlagError(f"{flag}: {item!r} is not an answer with a string value")
         try:
             out.append(Answer.from_json({"by": "user", "target": None, **item}))
         except (KeyError, ValueError) as exc:
-            raise _FlagError(f"--answers: {item!r} is not an answer: {exc}") from None
+            raise _FlagError(f"{flag}: {item!r} is not an answer: {exc}") from None
     return out
 
 
@@ -559,7 +569,8 @@ def main() -> int:
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
-    from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, unasked_answers
+    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, answer_no_longer_applies,
+                                    answers_problem, partner_offers, readable_channels)
     from mt_pipeline.flat import announced as flat_announced, notice_params as flat_notice_params
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
@@ -579,12 +590,13 @@ def main() -> int:
         flags = _flag_answers(layout, irm_name=args.irm_name, tirf_name=args.tirf_name,
                               solution_name=args.solution_name)
         given = _json_answers(args.answers)
+        dropped = _json_answers(args.dropped_answers, "--dropped-answers")
         # An answer to a question no round asks would change a role the rules
-        # settled, or decide nothing; either way not what the person chose.
-        unasked = unasked_answers(layout, given, flags)
-        if unasked:
-            raise PlanError("answers to questions this folder does not ask: "
-                            + ", ".join(f"{a.q} {a.target or ''}".strip() for a in unasked))
+        # settled, or decide nothing; either way not what the person chose. One
+        # that is none of its round's options would be taken by the plan alone.
+        problem = answers_problem(layout, given, flags, headless=True)
+        if problem:
+            raise PlanError(problem)
         plan = headless_plan(layout, on_question="default", answers=[*flags, *given])
     except OpenQuestions as exc:
         # Nothing is written and the model is never loaded: a channel without a
@@ -617,7 +629,7 @@ def main() -> int:
     if len(readouts) > 1:
         q2 = next((a for a in plan.answers if a.q == "Q2"), None)
         # No Q2 beside two measured channels: only one of them is in a well the run
-        # measures (layout._measurable), so it is the main channel unasked.
+        # measures (layout.readable_channels), so it is the main channel unasked.
         say(Notice("mainChannel", "info", {"channel": readouts[0].name,
                                            "rule": _MAIN_RULE.get(q2.by, "lowestWavelength") if q2
                                            else "onlyMeasurable"}))
@@ -626,13 +638,22 @@ def main() -> int:
             say(Notice("noSolution", "warn", {"channel": c.name}))
     # A channel the user left out is information; one the rules left out is a
     # warning, because nobody chose to lose it.
-    for item in unused_channels(plan):
+    roles = {c.key: c.role for c in plan.channels}
+    offered = readable_channels(layout, roles) - {
+        c.key for c in plan.channels if c.role == "solution"} | partner_offers(layout, roles)
+    unused = unused_channels(plan, offered)
+    for item in unused:
         say(Notice("unmeasured", "info" if item["by"] == "user" else "warn", item))
     # A well an answer left out (Q6 "skip") has no row anywhere, not even in
     # wells.csv, which lists the wells the run was given: the card names it.
     skipped = sorted(w for w, value in plan.missing.items() if value == "skip")
     if skipped:
         say(Notice("wellsSkipped", "info", {"n": len(skipped), "wells": ", ".join(skipped)}))
+    # A stored answer the backend dropped is named with why, so a well once
+    # skipped and now measured, or a partner once chosen and now another, does
+    # not change in silence on Run again (review of #718 round 3).
+    for a in dropped:
+        say(Notice("answerNoLongerApplies", "info", answer_no_longer_applies(layout, plan, a)))
     # The fluorescence threshold was fitted on one line: other channels are
     # scored and never flagged, and the card says so.
     for c in readouts:
@@ -961,7 +982,7 @@ def main() -> int:
                       "solutionChannel": names.get(c.solution),
                       "focusCalibrated": c.wavelength in FOCUS_CALIBRATED_NM}
                      for c in readouts],
-        "unused": unused_channels(plan),
+        "unused": unused,
         # Off (`--no-flat-field`), or one entry per measured channel and frame
         # size with the profile it was divided by, or why it was not.
         "flatField": {"enabled": not args.no_flat_field,

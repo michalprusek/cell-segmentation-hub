@@ -3508,6 +3508,8 @@ export default {
         '{{channel}}: intensidades sin corregir por la iluminación desigual, {{reason}}.',
       wellsSkipped:
         'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Una respuesta anterior no se usó porque la carpeta ya no la pregunta: {{reason}}.',
     },
     noticeRule: {
       lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
@@ -3518,7 +3520,8 @@ export default {
     wellReason: {
       recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
       missingPart: 'sin {{channels}}, que tienen los demás pocillos',
-      filesDoNotFit: 'los archivos no forman una sola grabación',
+      filesDoNotFit:
+        'los archivos no forman una sola grabación o muestran otras posiciones u otro tamaño de imagen',
       untimed:
         'grabado más de una vez, y los archivos no se pueden emparejar por hora de adquisición (sin hora utilizable en {{files}})',
       framesDiffer: 'los canales medidos tienen distinto número de fotogramas',
@@ -3539,6 +3542,23 @@ export default {
       otherLine:
         'el canal de solución elegido para él no indica la misma línea láser',
       other: 'no se pudieron usar las imágenes de solución',
+    },
+    answerReason: {
+      roleByRule:
+        'el rol de {{target}}, respuesta «{{answer}}»; ahora lo fijan las reglas',
+      oneMainChannel:
+        'el canal principal, respuesta «{{answer}}»; {{main}} es ahora el único canal medido que tienen los pocillos medidos',
+      partnerByRule:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; las reglas ahora lo emparejan con {{solution}}',
+      noPartner:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; según las reglas ahora no tiene ninguno',
+      notMeasured:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; {{target}} ya no se mide',
+      wellComplete:
+        'pocillo {{target}}, respuesta «{{answer}}»; ya no le falta ningún canal que lea la ejecución, así que no se deja fuera',
+      wellRefused:
+        'pocillo {{target}}, respuesta «{{answer}}»; el pocillo no se puede medir (ver la línea sobre pocillos no medidos)',
+      notAsked: '{{question}} {{target}}, respuesta «{{answer}}»',
     },
     channels: {
       title: 'Canales de {{name}}',
@@ -3574,6 +3594,8 @@ export default {
         no_trace: 'ningún canal se reconoció como canal de trazado',
         twice_in_file:
           'está grabado dos veces en un archivo, así que solo puede omitirse',
+        only_refused_wells:
+          'solo lo tienen pocillos cuyos archivos no se pueden leer o no forman una sola grabación, así que ningún pocillo medido lo tiene y solo puede omitirse',
         other: 'su rol no está claro',
       },
       q1: '¿Qué es {{name}}?',

@@ -220,6 +220,11 @@ class ProcessRequest(BaseModel):
     # backend from before the questions sends none, and the run then decides
     # as it always did (headless defaults, exit 3 for a channel without a role).
     answers: list[AnswerIn] | None = Field(default=None, max_length=MAX_ANSWERS)
+    # Answers the job had stored that the folder no longer asks, dropped by the
+    # backend before this run (essaysService.settleChannels): not followed, only
+    # named on the card with why (notice answerNoLongerApplies). Optional: the
+    # worker deploys first, and a backend that drops none sends none.
+    droppedAnswers: list[AnswerIn] | None = Field(default=None, max_length=MAX_ANSWERS)
 
 
 class InspectRequest(BaseModel):
@@ -434,12 +439,11 @@ def _await_gpu(job_id: str, out_dir: str) -> tuple[Device, "CpuReason | None"]:
         free = probe.free_mib
 
 
-def _answer_flags(answers: "Sequence[AnswerIn] | None") -> list[str]:
-    """``--answers`` with the answers as JSON, or nothing when none were given."""
+def _answer_flags(answers: "Sequence[AnswerIn] | None", flag: str = "--answers") -> list[str]:
+    """``flag`` with the answers as JSON, or nothing when none were given."""
     if not answers:
         return []
-    return ["--answers", json.dumps([a.model_dump() for a in answers], ensure_ascii=True,
-                                    separators=(",", ":"))]
+    return [flag, json.dumps([a.model_dump() for a in answers], ensure_ascii=True, separators=(",", ":"))]
 
 
 def _name_flags(opts: dict) -> list[str]:
@@ -461,7 +465,7 @@ def _build_cmd(req: ProcessRequest, device: Device) -> list[str]:
     for key, flag in _ON_ONLY_IF_TRUE.items():
         if opts.get(key) is not True:
             cmd.append(flag)
-    return cmd + _answer_flags(req.answers)
+    return cmd + _answer_flags(req.answers) + _answer_flags(req.droppedAnswers, "--dropped-answers")
 
 
 def _exit_error(code: int, tail: "collections.deque[str]") -> str:

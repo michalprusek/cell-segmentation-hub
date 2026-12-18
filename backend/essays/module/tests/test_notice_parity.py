@@ -18,7 +18,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
-from mt_pipeline.notices import NOTICE_CODES, WELL_REASONS, Notice, json_line, notice_line  # noqa: E402
+from mt_pipeline.notices import ANSWER_REASONS, NOTICE_CODES, WELL_REASONS, Notice, json_line, notice_line  # noqa: E402
 
 UNMEASURED = Notice("unmeasured", "warn", {"channel": "TIRF 488 µ", "by": "rule"})
 
@@ -27,7 +27,7 @@ def test_codes_are_the_fixed_list_in_order():
     assert NOTICE_CODES == ("unmeasured", "noSolution", "settingsDiffer", "focusUncalibrated", "saturated",
                             "noMicrotubules", "sharpnessVaries", "layoutRefused", "mainChannel",
                             "incompleteWell", "flatNotApplied", "wellsNotMeasured", "wellsSkipped",
-                            "flatField")
+                            "flatField", "answerNoLongerApplies")
 
 
 def test_the_line_is_ascii_compact_and_sorted():
@@ -98,3 +98,16 @@ def test_every_reason_a_well_is_not_measured_for_has_a_card_text(lang):
     block = re.search(r"^(\s*)wellReason: \{\n(.*?)\n\1\},", text, re.S | re.M)
     assert block, lang
     assert sorted(re.findall(r"^\s*(\w+):", block.group(2), re.M)) == sorted(WELL_REASONS)
+
+
+@pytest.mark.parametrize("lang", ["en", "cs", "de", "es", "fr", "zh"])
+def test_every_reason_a_stored_answer_is_not_used_has_a_card_text(lang):
+    """Review of #718 round 3: the card says which stored answer a run no longer
+    used and why, by the reason's own text; both directions, as for wells."""
+    root = _repo_root()
+    if root is None:
+        pytest.skip("not a repository checkout (the essays image has no TypeScript)")
+    text = (root / "src" / "translations" / f"{lang}.ts").read_text(encoding="utf-8")
+    block = re.search(r"^(\s*)answerReason: \{\n(.*?)\n\1\},", text, re.S | re.M)
+    assert block, lang
+    assert sorted(re.findall(r"^\s*(\w+):", block.group(2), re.M)) == sorted(ANSWER_REASONS)
