@@ -445,16 +445,24 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     decided over every solution channel, as before the reader was weighed:
     with two of the wavelength Q3 asks even when only one can be read, and
     offers that one (a run nobody answers takes none). When no solution
-    channel of the wavelength can be read beside the measured channel, it has
-    no partner and nobody is asked (`noSolution`): one of another laser line
-    says nothing about it. With none of its wavelength in the folder at all,
+    channel of the wavelength can be read beside the measured channel and the
+    partners the rule chose for the others, it has no partner and nobody is
+    asked (`noSolution`): one of another laser line says nothing about it, so
+    Q3 never offers only those. With none of its wavelength in the folder at all,
     Q3 asks among the others, as before; with none of those readable beside
     it either, there is no question and no partner. The reader takes a recording with
     every partner at once, so the partners the rule chose are weighed
     together: one that no recording read with all of them holds beside its
-    channel is none (`noSolution`), and when together they leave no recording
-    at all, while each alone leaves one, Q3 asks about each. So is one the
-    only main channel on offer leaves so. A partner answered in Q3 that the
+    channel is none (`noSolution`), and so is one the only main channel on
+    offer leaves so. When together they leave no recording at all, while each
+    alone leaves one, Q3 asks about each that refuses a recording read
+    without partners; one every recording is read with stays paired. While
+    some recording is still read with all of them (a well holding none, say),
+    nobody is asked: each one no such recording holds beside its channel is
+    none. A partner held beside its channel only in wells a Q6 answer leaves
+    out is none as well; one answered in Q3 is refused, naming those wells (a
+    well answered `skip` is left out whatever it lacks once the run starts).
+    A partner answered in Q3 that the
     main channel or another partner answered beside it leaves in no recording
     read beside its channel is refused, saying why (exit 2, §11).
   * **The main channel** — the one in `results.csv` — is the measured channel
@@ -799,6 +807,7 @@ core normally is free.
 | `--tirf-name 'tirf' must name exactly one channel; it names TIRF 488, TIRF 640` | A name flag is an answer for one channel; make the substring specific. |
 | `Q2: 'TIRF_640' is not a measured channel the measured wells have; with these answers the reader takes no recording holding it: in well D04, …` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the run cannot measure record (refused by the layout, without the trace channel, with measured channels of different frame counts, or with files that show other fields than the trace's), so no well the run measures has it; or a partner answered in the same round (Q3) leaves it in no such recording. The reason names a well and why. Name another channel or another partner, or fix the refused well (`failures.csv` says why it was refused). |
 | `Q3 TIRF_640: '488_InSol' is held beside TIRF_640 by no recording the reader takes; …` | Exit 2 (or the window's error): the partner was on offer, but the main channel or another partner answered beside it leaves it in no recording read beside its channel, so its column would stay empty. Choose another partner, or none. |
+| `Q3 TIRF_640: '640_InSol' is held beside TIRF_640 only in well E05, which these answers leave unmeasured; measure it to keep '640_InSol'` | Exit 2 (or the window's error): the partner answered in an earlier round is held beside its channel only in wells a Q6 answer leaves out, so its column would stay empty. The window cannot go back to the Q3 answer: measure one of those wells. On the command line, `--answers` may instead choose another partner, or none. |
 | `the later answers leave Q6 D05 (answered 'skip') unasked, so the run would not follow that answer; answer the questions again` | Exit 2 (or the window's error): an answer taken in the round that asked it, whose question a later answer of the same set takes away (a well's lack that the main channel or a partner removed). The rounds ask a question only once what it depends on is answered, so this names a gap in their order, not a case a person should meet (a set stored before the rules changed ends as `answers to questions this folder does not ask` instead); the run is refused rather than measuring the well. Ask the folder again (`--inspect`) and report it. |
 | `these answers leave no well the run can measure (Q1 New = measure, Q1 Other = measure): in well D04, …` | Exit 2 (or the window's error): each answer was on offer, but together they leave the reader no recording, while other answers would leave one. The reason is that of the first recording these answers took away. Answer one of them differently. |
 | `Q5 D04: '2' is not one of 1, both; with these answers the reader cannot take recording 2 of D04: …` | Exit 2 (or the window's error): recording 2 was on offer, but not beside another answer of the same round (a partner whose file shows other fields in recording 2). Choose another recording or another partner. |

@@ -1145,7 +1145,10 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     # empty under a partner run_settings.json named). When the rule's partners
     # together leave no recording at all, while each alone leaves one, which
     # one to give up is the person's choice: Q3 asks about each that refuses a
-    # recording read without partners (finding 3). The reader refuses a
+    # recording read without partners (finding 3). While some recording is
+    # still read with all of them (a well that holds none, say), nobody is
+    # asked: each that no such recording holds beside its channel is none by
+    # the line below (follow-up review, finding 7, kept so). The reader refuses a
     # recording for each partner's file on its own (misaligned), so one that
     # refuses none takes no part in emptying the run and is kept (follow-up
     # review, finding 3: 561 InSol, read in every well, was asked about, and a
