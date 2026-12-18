@@ -33,6 +33,11 @@ vi.mock('../kymographContext', async importOriginal => ({
 vi.mock('../trackIndex', async importOriginal => ({
   ...(await importOriginal<typeof import('../trackIndex')>()),
   getTrackIndex: vi.fn(),
+  containerStamp: vi.fn(),
+}));
+vi.mock('../kymographMlVersion', () => ({
+  kymographAnswerVersion: vi.fn(),
+  noteKymographAnswerVersion: vi.fn(),
 }));
 vi.mock('../../kymographService', async importOriginal => ({
   ...(await importOriginal<typeof import('../../kymographService')>()),
@@ -48,6 +53,7 @@ import { logger } from '../../../utils/logger';
 import {
   buildKymograph,
   buildKymographBatch,
+  framePngPath,
   type KymographServiceInput,
   type KymographServiceResult,
   type KymographTrack,
@@ -56,27 +62,43 @@ import {
   loadKymographContainerContext,
   loadKymographContainerRow,
 } from '../kymographContext';
+import { kymographAnswerVersion } from '../kymographMlVersion';
 import {
   kymographPreviewAbsPath,
   kymographPreviewChannelDirKey,
 } from '../kymographPreviewPaths';
 import { renderKymographTrack } from '../kymographRender';
-import { isKymographStoreFileName } from '../kymographRenderStore';
+import {
+  channelFrameStamp,
+  invalidateChannelFrameStamps,
+  isKymographStoreFileName,
+  kymographStoreVersion,
+} from '../kymographRenderStore';
 import {
   KYMO_STORE_BATCH_ITEMS,
+  KYMO_STORE_DETECT_BATCH_ITEMS,
   KYMO_STORE_FAILURE_BACKOFF_MS,
+  KYMO_STORE_REQUEUE_DELAY_MS,
   KymographStoreService,
 } from '../kymographStoreService';
-import { getTrackIndex, type TrackIndex } from '../trackIndex';
+import {
+  containerStamp,
+  getTrackIndex,
+  trackGeometryHash,
+  type TrackIndex,
+} from '../trackIndex';
 import { loadReconciledSets } from '../trajectorySetStore';
 
 const mockRow = vi.mocked(loadKymographContainerRow);
 const mockContext = vi.mocked(loadKymographContainerContext);
 const mockIndex = vi.mocked(getTrackIndex);
+const mockStamp = vi.mocked(containerStamp);
 const mockBatch = vi.mocked(buildKymographBatch);
 const mockBuild = vi.mocked(buildKymograph);
 const mockReconciled = vi.mocked(loadReconciledSets);
+const mockMlVersion = vi.mocked(kymographAnswerVersion);
 
+const ML = 'rev+finetuned:33bf';
 const P = '11111111-1111-4111-8111-111111111111';
 const C = '22222222-2222-4222-8222-222222222222';
 const CHANNELS = [
@@ -92,10 +114,15 @@ const ROW = {
   updatedAt: new Date('2026-12-01T10:00:00.000Z'),
 };
 
-/** A track index with frames 0..2; each track its own row hashes. */
-const idx = (ids: string[], salt = ''): TrackIndex => ({
+/** A track index with frames 0..2; each track its own row hashes, named
+ *  after `geometry` (its trackId unless given). */
+const idx = (
+  ids: string[],
+  salt = '',
+  geometry: (trackId: string) => string = id => id
+): TrackIndex => ({
   containerId: C,
-  stamp: 's',
+  stamp: `s${salt}`,
   frames: [0, 1, 2].map(f => ({ frameIndex: f, imageId: `f${f}` })),
   tracks: ids.map((trackId, i) => ({
     trackId,
@@ -106,9 +133,9 @@ const idx = (ids: string[], salt = ''): TrackIndex => ({
     lastFrameIndex: 2,
     nColumns: 10,
     presentHashes: {
-      '0': `${trackId}${salt}a`,
-      '1': `${trackId}${salt}b`,
-      '2': `${trackId}${salt}c`,
+      '0': `${geometry(trackId)}${salt}a`,
+      '1': `${geometry(trackId)}${salt}b`,
+      '2': `${geometry(trackId)}${salt}c`,
     },
   })),
 });
@@ -155,11 +182,13 @@ function answer(input: KymographServiceInput): KymographServiceResult {
     trackId: input.trackId ?? null,
     rowFrames: [0, 1, 2],
     kymobutlerWeights: input.detectVelocity ? 'finetuned' : null,
+    answerVersion: ML,
   } as KymographServiceResult;
 }
 
 let index: TrackIndex;
 let clock: number;
+let timers: Array<{ run: () => void; ms: number }>;
 let svc: KymographStoreService;
 
 const chDir = (ch = 'GFP') =>
@@ -168,9 +197,27 @@ const storeFiles = async (ch = 'GFP') =>
   (await fs.readdir(chDir(ch)).catch(() => [] as string[]))
     .filter(isKymographStoreFileName)
     .sort();
+/** The version a track's files are named by, as the job computes it now. */
+const versionOf = async (trackId: string, ch = 'GFP') =>
+  kymographStoreVersion({
+    geometryHash: trackGeometryHash(index, trackId),
+    channel: ch,
+    frameStamp: await channelFrameStamp(ROW, index.frames, ch, {
+      fresh: true,
+    }),
+    container: ROW,
+    answerVersion: ML,
+  });
+const filesOf = async (trackId: string) => {
+  const version = await versionOf(trackId);
+  return (await storeFiles()).filter(f => f.startsWith(`${version}.`));
+};
 const idle = () =>
   vi.waitFor(
-    () => expect(svc.status()).toEqual({ queued: 0, running: null }),
+    () => {
+      const { queued, running } = svc.status();
+      expect([queued, running]).toEqual([0, null]);
+    },
     { timeout: 10_000 }
   );
 const batchItems = () => mockBatch.mock.calls.flatMap(([inputs]) => inputs);
@@ -181,20 +228,34 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
+const answerAll = () =>
+  mockBatch.mockImplementation(async inputs =>
+    inputs.map(input => ({ result: answer(input) }))
+  );
 
 beforeEach(async () => {
   vi.clearAllMocks();
   h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-store-svc-'));
+  invalidateChannelFrameStamps(C);
   index = idx(['t1', 't2', 't3']);
   clock = 1_000_000;
-  svc = new KymographStoreService(() => clock);
+  timers = [];
+  svc = new KymographStoreService(
+    () => clock,
+    (run, ms) => {
+      timers.push({ run, ms });
+    }
+  );
   mockRow.mockResolvedValue(ROW);
   mockIndex.mockImplementation(async () => index);
+  mockStamp.mockImplementation(async () => ({
+    stamp: index.stamp,
+    frames: index.frames,
+  }));
   mockContext.mockResolvedValue({ marker: 'ctx' } as never);
+  mockMlVersion.mockResolvedValue(ML);
   h.setsFindMany.mockResolvedValue([]);
-  mockBatch.mockImplementation(async inputs =>
-    inputs.map(input => ({ result: answer(input) }))
-  );
+  answerAll();
 });
 afterEach(async () => {
   await fs.rm(h.uploadDir, { recursive: true, force: true });
@@ -220,23 +281,49 @@ describe('a job', () => {
         containerContext: { marker: 'ctx' },
       }))
     );
-    const files = await storeFiles();
-    expect(files).toHaveLength(6);
+    expect(await storeFiles()).toHaveLength(6);
     for (const t of ['t1', 't2', 't3']) {
-      expect(files.filter(f => f.startsWith(`${t}.`)).map(f => f.split('.')[2]).sort()).toEqual(['auto', 'image']);
+      const version = await versionOf(t);
+      expect(await filesOf(t)).toEqual([
+        `${version}.auto.kymo.json`,
+        `${version}.image.kymo.json`,
+      ]);
     }
     expect(logger.info).toHaveBeenCalledWith(
       'Kymograph store filled',
       'KymographStore',
-      expect.objectContaining({ containerId: C, channel: 'GFP', tracks: 3, stored: 6, failed: 0, mlChunks: 1 })
+      expect.objectContaining({
+        containerId: C,
+        channel: 'GFP',
+        tracks: 3,
+        stored: 6,
+        failed: 0,
+        mlChunks: 1,
+      })
     );
   });
 
-  it('reads the index before the frames: the context is loaded after it', async () => {
+  it('names files by geometry: no trackId, and a version that names the ML', async () => {
+    svc.request(C, 'GFP');
+    await idle();
+    for (const f of await storeFiles()) {
+      expect(f).toMatch(/^[0-9a-f]{16}\.(image|auto)\.kymo\.json$/);
+    }
+    const stored = JSON.parse(
+      await fs.readFile(path.join(chDir(), (await filesOf('t1'))[0]), 'utf8')
+    );
+    expect(stored.answerVersion).toBe(ML);
+    expect(stored).not.toHaveProperty('trackId');
+  });
+
+  it('reads the index before the frames: the context is loaded after it, and the stamp checked after that', async () => {
     svc.request(C, 'GFP');
     await idle();
     expect(mockIndex.mock.invocationCallOrder[0]).toBeLessThan(
       mockContext.mock.invocationCallOrder[0]
+    );
+    expect(mockContext.mock.invocationCallOrder[0]).toBeLessThan(
+      mockStamp.mock.invocationCallOrder[0]
     );
   });
 
@@ -257,8 +344,8 @@ describe('a job', () => {
     const t2 = batchItems().find(i => i.trackId === 't2');
     expect(t2).toMatchObject({ detectVelocity: false, includeRaw: true });
     expect(t2).not.toHaveProperty('intensityWidth');
-    expect((await storeFiles()).filter(f => f.startsWith('t2.'))).toEqual([
-      expect.stringMatching(/^t2\.[0-9a-f]{16}\.image\.kymo\.json$/),
+    expect(await filesOf('t2')).toEqual([
+      `${await versionOf('t2')}.image.kymo.json`,
     ]);
   });
 
@@ -275,10 +362,31 @@ describe('a job', () => {
     );
   });
 
+  it('a tracking pass that re-mints every trackId but moves nothing asks the ML for nothing', async () => {
+    svc.request(C, 'GFP');
+    await idle();
+    const before = await storeFiles();
+    // New ids, the same polylines (and a new segmentation stamp).
+    index = idx(['n1', 'n2', 'n3'], '', id => id.replace('n', 't'));
+    index = { ...index, stamp: 'after-pass' };
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(await storeFiles()).toEqual(before);
+  });
+
+  it('two microtubules of identical geometry are computed once', async () => {
+    index = idx(['t1', 't2'], '', () => 'same');
+    svc.request(C, 'GFP');
+    await idle();
+    expect(batchItems().map(i => i.trackId)).toEqual(['t1']);
+    expect(await storeFiles()).toHaveLength(2);
+  });
+
   it('asks only for what is missing: the trajectories alone come without raw samples', async () => {
     svc.request(C, 'GFP');
     await idle();
-    const auto = (await storeFiles()).find(f => f.startsWith('t3.') && f.includes('.auto.'));
+    const auto = (await filesOf('t3')).find(f => f.includes('.auto.'));
     await fs.rm(path.join(chDir(), auto as string));
     mockBatch.mockClear();
     svc.request(C, 'GFP');
@@ -289,11 +397,27 @@ describe('a job', () => {
     expect(batchItems()[0]).not.toHaveProperty('includeRaw');
   });
 
-  it('sends chunks of 60 microtubules', async () => {
-    index = idx(Array.from({ length: KYMO_STORE_BATCH_ITEMS + 1 }, (_, i) => `t${i}`));
+  it('sends pictures first, in chunks of 60, and detections in chunks of 20', async () => {
+    const ids = Array.from({ length: 2 * KYMO_STORE_BATCH_ITEMS + 1 }, (_, i) => `t${i}`);
+    index = idx(ids);
+    // The first 61 have a saved set: their pictures only.
+    h.setsFindMany.mockResolvedValue(
+      ids.slice(0, KYMO_STORE_BATCH_ITEMS + 1).map(trackId => ({ trackId }))
+    );
     svc.request(C, 'GFP');
     await idle();
-    expect(mockBatch.mock.calls.map(([inputs]) => inputs.length)).toEqual([60, 1]);
+    expect(
+      mockBatch.mock.calls.map(([inputs]) => [
+        inputs.length,
+        inputs.every(i => i.detectVelocity),
+      ])
+    ).toEqual([
+      [60, false],
+      [1, false],
+      [KYMO_STORE_DETECT_BATCH_ITEMS, true],
+      [KYMO_STORE_DETECT_BATCH_ITEMS, true],
+      [KYMO_STORE_DETECT_BATCH_ITEMS, true],
+    ]);
   });
 
   it('a channel the container does not declare is not computed', async () => {
@@ -308,6 +432,44 @@ describe('a job', () => {
     await idle();
     expect(mockBatch).not.toHaveBeenCalled();
     expect(mockContext).not.toHaveBeenCalled();
+  });
+
+  it('an ML that names no answer version keeps nothing: the job asks it for nothing', async () => {
+    mockMlVersion.mockResolvedValue(null);
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockIndex).not.toHaveBeenCalled();
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(timers).toEqual([]);
+  });
+
+  it('another ML answer version is another version: an ml deploy retires every file', async () => {
+    svc.request(C, 'GFP');
+    await idle();
+    const before = await storeFiles();
+    mockMlVersion.mockResolvedValue('rev2+finetuned:33bf');
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(input => ({
+        result: { ...answer(input), answerVersion: 'rev2+finetuned:33bf' },
+      }))
+    );
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(2);
+    const after = await storeFiles();
+    expect(after).toHaveLength(6);
+    expect(after.filter(f => before.includes(f))).toEqual([]);
+  });
+
+  it('an answer of an ML other than the version names is not stored', async () => {
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(input => ({
+        result: { ...answer(input), answerVersion: 'deployed-meanwhile' },
+      }))
+    );
+    svc.request(C, 'GFP');
+    await idle();
+    expect(await storeFiles()).toEqual([]);
   });
 });
 
@@ -347,6 +509,7 @@ describe('what the editor finds', () => {
       { priority: 'interactive' }
     );
     expect(mockBuild).not.toHaveBeenCalled();
+    expect(image.trackId).toBe('t1');
     expect(image.pngBase64).toBe('PNG:t1');
     expect(image.rawPngBase64).toBe('RAW:t1');
     expect(image.rawRange).toEqual([10, 900]);
@@ -361,22 +524,40 @@ describe('what the editor finds', () => {
     });
   });
 
+  it('after a tracking pass that re-minted the trackIds, the new trackId opens from the same files', async () => {
+    svc.request(C, 'GFP');
+    await idle();
+    index = idx(['n1', 'n2', 'n3'], '', id => id.replace('n', 't'));
+    const image = await renderKymographTrack(
+      { container: RENDER_ROW, trackId: 'n2', request: IMAGE },
+      { priority: 'interactive' }
+    );
+    expect(mockBuild).not.toHaveBeenCalled();
+    expect(image.trackId).toBe('n2');
+    expect(image.pngBase64).toBe('PNG:t2');
+  });
+
   it('a microtubule edited after the job is computed on open, and the next job prunes its old files', async () => {
     mockReconciled.mockImplementation(async () => ({ index, sets: [] }));
     svc.request(C, 'GFP');
     await idle();
     const before = await storeFiles();
+    const oldT2 = await filesOf('t2');
+    expect(oldT2).toHaveLength(2);
 
     // t2's polyline moves: its geometry hash, and so its version, changes.
     index = {
       ...index,
+      stamp: 'edited',
       tracks: index.tracks.map(t =>
         t.trackId === 't2'
           ? { ...t, presentHashes: { ...t.presentHashes, '1': 'moved' } }
           : t
       ),
     };
-    mockBuild.mockImplementation(async input => answer({ ...input, includeRaw: true }));
+    mockBuild.mockImplementation(async input =>
+      answer({ ...input, includeRaw: true })
+    );
     await renderKymographTrack(
       { container: RENDER_ROW, trackId: 't2', request: IMAGE },
       { priority: 'interactive' }
@@ -384,6 +565,9 @@ describe('what the editor finds', () => {
     expect(mockBuild).toHaveBeenCalledTimes(1);
 
     mockBatch.mockClear();
+    // The prune spares a file written after the job started; this job starts
+    // later than the open's write.
+    await new Promise(r => setTimeout(r, 5));
     svc.request(C, 'GFP');
     await idle();
     // The open stored t2's new picture; the job adds its trajectories only.
@@ -393,36 +577,113 @@ describe('what the editor finds', () => {
     expect(batchItems()[0]).not.toHaveProperty('includeRaw');
     const after = await storeFiles();
     expect(after).toHaveLength(6);
-    const oldT2 = before.filter(f => f.startsWith('t2.'));
-    expect(oldT2).toHaveLength(2);
     for (const f of oldT2) {
       expect(after).not.toContain(f);
     }
-    expect(after.filter(f => !f.startsWith('t2.'))).toEqual(
-      before.filter(f => !f.startsWith('t2.'))
-    );
+    expect(after.filter(f => !oldT2.includes(f) && before.includes(f))).toHaveLength(4);
   });
 
   it('the files of a microtubule that is gone are pruned', async () => {
     svc.request(C, 'GFP');
     await idle();
+    const gone = await filesOf('t2');
     index = idx(['t1', 't3']);
     svc.request(C, 'GFP');
     await idle();
     const files = await storeFiles();
-    expect(files.some(f => f.startsWith('t2.'))).toBe(false);
+    expect(files.filter(f => gone.includes(f))).toEqual([]);
     expect(files).toHaveLength(4);
+  });
+
+  it('the prune never deletes a file newer than the job start', async () => {
+    svc.request(C, 'GFP');
+    await idle();
+    // A file another version wrote, as a render that computed while the
+    // next job ran would: modified after that job started.
+    const fresh = path.join(chDir(), '0123456789abcdef.image.kymo.json');
+    const stale = path.join(chDir(), 'fedcba9876543210.image.kymo.json');
+    await fs.writeFile(fresh, '{}');
+    await fs.writeFile(stale, '{}');
+    const later = new Date(Date.now() + 60_000);
+    await fs.utimes(fresh, later, later);
+    const earlier = new Date(Date.now() - 60_000);
+    await fs.utimes(stale, earlier, earlier);
+    svc.request(C, 'GFP');
+    await idle();
+    const all = await fs.readdir(chDir());
+    expect(all).toContain('0123456789abcdef.image.kymo.json');
+    expect(all).not.toContain('fedcba9876543210.image.kymo.json');
   });
 
   it('thumbnails and writes in flight in the same directory are left alone', async () => {
     await fs.mkdir(chDir(), { recursive: true });
     await fs.writeFile(path.join(chDir(), 't1.abcdef0123456789.png'), 'png');
-    await fs.writeFile(path.join(chDir(), '.t1.x.image.kymo.json.ab12.tmp'), '{}');
+    await fs.writeFile(
+      path.join(chDir(), '.0123456789abcdef.image.kymo.json.ab12.tmp'),
+      '{}'
+    );
     svc.request(C, 'GFP');
     await idle();
     const all = await fs.readdir(chDir());
     expect(all).toContain('t1.abcdef0123456789.png');
-    expect(all).toContain('.t1.x.image.kymo.json.ab12.tmp');
+    expect(all).toContain('.0123456789abcdef.image.kymo.json.ab12.tmp');
+  });
+});
+
+describe('a change while the job runs', () => {
+  const manyTracks = () =>
+    idx(Array.from({ length: KYMO_STORE_DETECT_BATCH_ITEMS + 1 }, (_, i) => `t${i}`));
+
+  it('segmentations written between the index and the polygons: nothing is computed, and the job runs again later', async () => {
+    mockStamp.mockResolvedValue({ stamp: 'written-meanwhile', frames: index.frames });
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_REQUEUE_DELAY_MS]);
+    // A request meanwhile does not queue it sooner.
+    svc.request(C, 'GFP');
+    expect(svc.status()).toMatchObject({ queued: 0, running: null, scheduled: 1 });
+
+    mockStamp.mockImplementation(async () => ({ stamp: index.stamp, frames: index.frames }));
+    timers[0].run();
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(await storeFiles()).toHaveLength(6);
+  });
+
+  it('segmentations written during a chunk: the chunk is kept, the rest waits for the rerun', async () => {
+    index = manyTracks();
+    let chunks = 0;
+    mockBatch.mockImplementation(async inputs => {
+      chunks++;
+      return inputs.map(input => ({ result: answer(input) }));
+    });
+    mockStamp.mockImplementation(async () => ({
+      stamp: chunks > 0 ? 'tracked-meanwhile' : index.stamp,
+      frames: index.frames,
+    }));
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    // Its geometry is the one its names say: the polygons sent were read
+    // before the write.
+    expect(await storeFiles()).toHaveLength(2 * KYMO_STORE_DETECT_BATCH_ITEMS);
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_REQUEUE_DELAY_MS]);
+  });
+
+  it('a frame file rewritten during a chunk: the chunk is dropped', async () => {
+    index = manyTracks();
+    mockBatch.mockImplementation(async inputs => {
+      const file = framePngPath(P, C, 1, 'GFP');
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, 'pixels the version does not name');
+      return inputs.map(input => ({ result: answer(input) }));
+    });
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(await storeFiles()).toEqual([]);
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_REQUEUE_DELAY_MS]);
   });
 });
 
@@ -437,13 +698,14 @@ describe('failures', () => {
     );
     svc.request(C, 'GFP');
     await idle();
-    expect((await storeFiles()).some(f => f.startsWith('t2.'))).toBe(false);
+    expect(await filesOf('t2')).toEqual([]);
     expect(await storeFiles()).toHaveLength(4);
     expect(logger.warn).toHaveBeenCalledWith(
       'Kymograph store part failed',
       'KymographStore',
       expect.objectContaining({ trackId: 't2', part: 'image', error: 'ML 500' })
     );
+    expect(timers).toEqual([]);
   });
 
   it('a failed detection stores the picture, not the trajectories', async () => {
@@ -464,17 +726,120 @@ describe('failures', () => {
     );
   });
 
-  it('a thrown batch fails its own chunk only', async () => {
-    index = idx(Array.from({ length: KYMO_STORE_BATCH_ITEMS + 1 }, (_, i) => `t${i}`));
-    mockBatch
-      .mockRejectedValueOnce(new Error('ML down'))
-      .mockImplementation(async inputs => inputs.map(input => ({ result: answer(input) })));
+  it("trajectories of an ML older than time_edge are not stored", async () => {
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(input => {
+        const result = answer(input);
+        return {
+          result: {
+            ...result,
+            tracks: result.tracks?.map(t => ({ ...t, timeEdge: null })),
+          },
+        };
+      })
+    );
     svc.request(C, 'GFP');
     await idle();
-    expect(await storeFiles()).toHaveLength(2);
+    const files = await storeFiles();
+    expect(files).toHaveLength(3);
+    expect(files.every(f => f.includes('.image.'))).toBe(true);
   });
 
-  it('a failed part is not tried again until its back-off has passed', async () => {
+  it('a thrown batch stops the job at that chunk, and it runs again after a back-off that doubles', async () => {
+    index = idx(Array.from({ length: KYMO_STORE_DETECT_BATCH_ITEMS + 1 }, (_, i) => `t${i}`));
+    mockBatch.mockRejectedValue(new Error('ML down'));
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(await storeFiles()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Kymograph store job stopped: ML did not answer',
+      'KymographStore',
+      expect.objectContaining({
+        containerId: C,
+        channel: 'GFP',
+        failures: 1,
+        retryInMs: KYMO_STORE_FAILURE_BACKOFF_MS,
+      })
+    );
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_FAILURE_BACKOFF_MS]);
+
+    // A page view meanwhile does not hammer the ML.
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+
+    timers[0].run();
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(2);
+    expect(timers.map(t => t.ms)).toEqual([
+      KYMO_STORE_FAILURE_BACKOFF_MS,
+      2 * KYMO_STORE_FAILURE_BACKOFF_MS,
+    ]);
+
+    // The ML is back: the rerun stores everything, and the back-off is over.
+    answerAll();
+    timers[1].run();
+    await idle();
+    expect(await storeFiles()).toHaveLength(2 * index.tracks.length);
+    mockBatch.mockRejectedValue(new Error('ML down again'));
+    await fs.rm(chDir(), { recursive: true, force: true });
+    svc.request(C, 'GFP');
+    await idle();
+    expect(timers.at(-1)?.ms).toBe(KYMO_STORE_FAILURE_BACKOFF_MS);
+  });
+
+  it('a chunk whose every item failed stops the job too', async () => {
+    index = idx(Array.from({ length: KYMO_STORE_DETECT_BATCH_ITEMS + 1 }, (_, i) => `t${i}`));
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(() => ({ error: new Error('timeout') }))
+    );
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).toHaveBeenCalledTimes(1);
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_FAILURE_BACKOFF_MS]);
+  });
+
+  it('a failed part is not tried again until its back-off has passed, and the back-off grows', async () => {
+    mockBatch.mockImplementation(async inputs =>
+      inputs.map(input =>
+        input.trackId === 't2' ? { error: new Error('ML 500') } : { result: answer(input) }
+      )
+    );
+    svc.request(C, 'GFP');
+    await idle();
+    expect(timers).toEqual([]);
+    mockBatch.mockClear();
+
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).not.toHaveBeenCalled();
+
+    // Past the first back-off it is tried again, alone in its chunk, and
+    // fails again: its part back-off doubles, and the job stops too.
+    clock += KYMO_STORE_FAILURE_BACKOFF_MS + 1;
+    svc.request(C, 'GFP');
+    await idle();
+    expect(batchItems().map(i => i.trackId)).toEqual(['t2']);
+    expect(timers.map(t => t.ms)).toEqual([KYMO_STORE_FAILURE_BACKOFF_MS]);
+    mockBatch.mockClear();
+
+    // The job's rerun skips it: its second back-off is twice the first.
+    clock += KYMO_STORE_FAILURE_BACKOFF_MS + 1;
+    timers[0].run();
+    await idle();
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(timers).toHaveLength(1);
+
+    clock += KYMO_STORE_FAILURE_BACKOFF_MS;
+    answerAll();
+    svc.request(C, 'GFP');
+    await idle();
+    expect(batchItems().map(i => i.trackId)).toEqual(['t2']);
+    expect(await storeFiles()).toHaveLength(6);
+  });
+
+  it("a part's back-off outlives a tracking pass that re-mints its trackId", async () => {
     mockBatch.mockImplementation(async inputs =>
       inputs.map(input =>
         input.trackId === 't2' ? { error: new Error('ML 500') } : { result: answer(input) }
@@ -483,20 +848,13 @@ describe('failures', () => {
     svc.request(C, 'GFP');
     await idle();
     mockBatch.mockClear();
-
+    index = idx(['n1', 'n2', 'n3'], '', id => id.replace('n', 't'));
     svc.request(C, 'GFP');
     await idle();
     expect(mockBatch).not.toHaveBeenCalled();
-
-    clock += KYMO_STORE_FAILURE_BACKOFF_MS + 1;
-    mockBatch.mockImplementation(async inputs => inputs.map(input => ({ result: answer(input) })));
-    svc.request(C, 'GFP');
-    await idle();
-    expect(batchItems().map(i => i.trackId)).toEqual(['t2']);
-    expect(await storeFiles()).toHaveLength(6);
   });
 
-  it('a job that throws is logged, and the next one runs', async () => {
+  it('a job that throws before the ML is logged, and the next one runs', async () => {
     mockIndex.mockRejectedValueOnce(new Error('db down'));
     svc.request(C, 'GFP');
     await idle();
@@ -505,6 +863,7 @@ describe('failures', () => {
       'KymographStore',
       expect.objectContaining({ containerId: C, channel: 'GFP', error: 'db down' })
     );
+    expect(timers).toEqual([]);
     svc.request(C, 'GFP');
     await idle();
     expect(await storeFiles()).toHaveLength(6);
@@ -522,7 +881,7 @@ describe('the queue', () => {
     await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
     svc.request(C, 'IRM');
     svc.request(C, 'IRM');
-    expect(svc.status()).toEqual({ queued: 1, running: `${C}:GFP` });
+    expect(svc.status()).toEqual({ queued: 1, running: `${C}:GFP`, scheduled: 0 });
     gate.resolve();
     await idle();
     expect(mockBatch).toHaveBeenCalledTimes(2);
@@ -538,7 +897,7 @@ describe('the queue', () => {
     await vi.waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(1));
     svc.request(C, 'GFP');
     svc.request(C, 'GFP');
-    expect(svc.status()).toEqual({ queued: 0, running: `${C}:GFP` });
+    expect(svc.status()).toEqual({ queued: 0, running: `${C}:GFP`, scheduled: 0 });
     gate.resolve();
     await idle();
     // Two runs read the index; the second found everything stored.

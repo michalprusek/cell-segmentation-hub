@@ -23,6 +23,7 @@ const cache = vi.hoisted(() => {
   const store = new Map<string, unknown>();
   type Options = { namespace?: string };
   return {
+    store,
     get: vi.fn(
       async (key: string, opts?: Options) =>
         store.get(`${opts?.namespace}:${key}`) ?? null
@@ -49,6 +50,11 @@ vi.mock('../../kymographService', async importOriginal => ({
 vi.mock('../trackIndex', async importOriginal => ({
   ...(await importOriginal<typeof import('../trackIndex')>()),
   getTrackIndex: vi.fn(),
+  containerStamp: vi.fn(),
+}));
+vi.mock('../kymographMlVersion', () => ({
+  kymographAnswerVersion: vi.fn(),
+  noteKymographAnswerVersion: vi.fn(),
 }));
 // The real wire mapping; a stub for the reconciled read.
 vi.mock('../trajectorySetStore', async importOriginal => ({
@@ -74,10 +80,16 @@ import {
 import type { KymoContainerRow } from '../kymographAccess';
 import { renderKymographTrack } from '../kymographRender';
 import {
+  containerStamp,
   getTrackIndex,
   trackGeometryHash,
   type TrackIndex,
 } from '../trackIndex';
+import { kymographAnswerVersion } from '../kymographMlVersion';
+import {
+  FRAME_STAMP_TTL_MS,
+  invalidateChannelFrameStamps,
+} from '../kymographRenderStore';
 import {
   loadReconciledSets,
   toSetDto,
@@ -94,6 +106,8 @@ import parity from './fixtures/recolourParity.json';
 
 const build = vi.mocked(buildKymograph);
 const indexRead = vi.mocked(getTrackIndex);
+const stampRead = vi.mocked(containerStamp);
+const mlVersion = vi.mocked(kymographAnswerVersion);
 const reconciled = vi.mocked(loadReconciledSets);
 
 const CONTAINER: KymoContainerRow = {
@@ -202,6 +216,7 @@ function result(
     trackId: 'T',
     rowFrames: [0, 1, 3],
     kymobutlerWeights: 'finetuned',
+    answerVersion: 'ml-v1',
     ...overrides,
   };
 }
@@ -311,11 +326,20 @@ function render(request: KymoRenderRequest, trackId = 'T') {
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  for (const mock of [build, indexRead, reconciled]) {
+  for (const mock of [build, indexRead, stampRead, mlVersion, reconciled]) {
     mock.mockReset();
   }
   h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-render-'));
+  invalidateChannelFrameStamps('c1');
+  cache.store.clear();
   indexRead.mockResolvedValue(INDEX_A);
+  // Nothing written since the render read its index, unless a test says so.
+  stampRead.mockImplementation(async () => {
+    const last = indexRead.mock.results.at(-1);
+    const index = last ? await (last.value as Promise<TrackIndex>) : INDEX_A;
+    return { stamp: index.stamp, frames: index.frames };
+  });
+  mlVersion.mockResolvedValue('ml-v1');
   reconciled.mockResolvedValue({ index: INDEX_A, sets: [] });
   build.mockResolvedValue(result());
 });
@@ -963,8 +987,9 @@ describe('the kymograph store', () => {
     build.mockResolvedValueOnce(imageResult());
     const first = await render(IMAGE);
     expect(build).toHaveBeenCalledTimes(1);
+    // Named by geometry: no trackId, which every tracking pass re-mints.
     expect(await storeFiles()).toEqual([
-      expect.stringMatching(/^T\.[0-9a-f]{16}\.image\.kymo\.json$/),
+      expect.stringMatching(/^[0-9a-f]{16}\.image\.kymo\.json$/),
     ]);
 
     const second = await render(IMAGE);
@@ -1065,13 +1090,130 @@ describe('the kymograph store', () => {
     expect(await storeFiles()).toHaveLength(2);
   });
 
-  it('a rewritten frame file of the channel is a miss', async () => {
-    await putFrame(1, 'before');
+  /** Run `body` with `Date.now` on a clock of the test's own. */
+  async function withClock(body: (advance: (ms: number) => void) => Promise<void>) {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await body(ms => {
+        now += ms;
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it('a rewritten frame file of the channel is a miss once the kept frame stamp runs out', async () => {
+    await withClock(async advance => {
+      await putFrame(1, 'before');
+      build.mockResolvedValue(imageResult());
+      await render(IMAGE);
+      await putFrame(1, 'after, longer');
+      await render(IMAGE);
+      // The stamp is kept for FRAME_STAMP_TTL_MS: one stat pass per channel,
+      // not per call.
+      expect(build).toHaveBeenCalledTimes(1);
+      advance(FRAME_STAMP_TTL_MS + 1);
+      await render(IMAGE);
+      expect(build).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('a frame file whose mtime alone changed is a miss', async () => {
+    await withClock(async advance => {
+      await putFrame(1, 'same bytes');
+      build.mockResolvedValue(imageResult());
+      await render(IMAGE);
+      // The same size and content: only the mtime says the frame was written.
+      const file = framePngPath('p1', 'c1', 1, 'GFP');
+      const later = new Date(Date.now() + 60_000);
+      await fs.utimes(file, later, later);
+      advance(FRAME_STAMP_TTL_MS + 1);
+      await render(IMAGE);
+      expect(build).toHaveBeenCalledTimes(2);
+      expect(await storeFiles()).toHaveLength(2);
+    });
+  });
+
+  it('a frame file rewritten while the ML computed: the answer is served, not stored', async () => {
+    build.mockImplementation(async () => {
+      await putFrame(1, 'written while the ML read the frames');
+      return imageResult();
+    });
+    const response = await render(IMAGE);
+    expect(response.pngBase64).toBe('PNG');
+    expect(await storeFiles()).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Kymograph changed while it computed: not stored',
+      'KymographStore',
+      expect.objectContaining({ framesChanged: true, geometryChanged: false })
+    );
+  });
+
+  it('segmentations written while the ML computed (a tracking pass): the answer is served, not stored', async () => {
+    build.mockResolvedValue(imageResult());
+    stampRead.mockResolvedValue({ stamp: 'tracked-meanwhile', frames: INDEX_A.frames });
+    const response = await render(IMAGE);
+    expect(response.pngBase64).toBe('PNG');
+    expect(response.geometryHash).toBe(trackGeometryHash(INDEX_A, 'T'));
+    expect(await storeFiles()).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Kymograph changed while it computed: not stored',
+      'KymographStore',
+      expect.objectContaining({ geometryChanged: true, framesChanged: false })
+    );
+  });
+
+  it('another ML answer version is a miss: an ml deploy retires what was stored', async () => {
     build.mockResolvedValue(imageResult());
     await render(IMAGE);
-    await putFrame(1, 'after, longer');
+    mlVersion.mockResolvedValue('ml-v2');
+    build.mockResolvedValue({ ...imageResult(), answerVersion: 'ml-v2' });
     await render(IMAGE);
     expect(build).toHaveBeenCalledTimes(2);
+    expect(await storeFiles()).toHaveLength(2);
+    // And the new one is found again.
+    await render(IMAGE);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('an answer of an ML other than the one the version names is not stored', async () => {
+    build.mockResolvedValue({ ...imageResult(), answerVersion: 'ml-v2' });
+    await render(IMAGE);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('no ML answer version known: nothing is stored, and the response cache serves the call', async () => {
+    mlVersion.mockResolvedValue(null);
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    expect(build.mock.calls[0][0]).toMatchObject({ includeRaw: true, useCache: true });
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('trajectories of an ML older than time_edge are served as "none" and never stored', async () => {
+    build.mockResolvedValue(
+      result({ tracks: DETECTED.map(t => ({ ...t, timeEdge: null })) })
+    );
+    const response = await render(TRAJECTORIES);
+    expect(response.trajectories.map(t => t.metrics?.timeEdge)).toEqual([
+      'none',
+      'none',
+    ]);
+    expect(await storeFiles()).toEqual([]);
+  });
+
+  it('a picture in another colour is drawn once: the next call reads it from Redis', async () => {
+    build.mockResolvedValueOnce(imageResult());
+    await render(IMAGE);
+    const first = await render({ ...IMAGE, channelColor: '#FF00FF' });
+    const recolourSets = () =>
+      cache.set.mock.calls.filter(([, , o]) => o?.namespace === 'kymograph-recolour');
+    expect(recolourSets()).toHaveLength(1);
+    const second = await render({ ...IMAGE, channelColor: '#ff00ff' });
+    expect(recolourSets()).toHaveLength(1);
+    expect(second.pngBase64).toBe(first.pngBase64);
+    expect(build).toHaveBeenCalledTimes(1);
   });
 
   it('another channel is its own store', async () => {
@@ -1082,12 +1224,18 @@ describe('the kymograph store', () => {
     expect(await storeFiles('IRM')).toHaveLength(1);
   });
 
-  it('another track is its own store', async () => {
+  it('a track of other geometry is its own store', async () => {
     const twoTracks: TrackIndex = {
       ...INDEX_A,
       tracks: [
         ...INDEX_A.tracks,
-        { ...INDEX_A.tracks[0], trackId: 'T2', label: 'T2', ordinal: 2 },
+        {
+          ...INDEX_A.tracks[0],
+          trackId: 'T2',
+          label: 'T2',
+          ordinal: 2,
+          presentHashes: { '0': 'other0', '3': 'other3' },
+        },
       ],
     };
     indexRead.mockResolvedValue(twoTracks);
@@ -1095,6 +1243,21 @@ describe('the kymograph store', () => {
     await render(IMAGE);
     await render(IMAGE, 'T2');
     expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('a re-minted trackId of the same geometry opens from the stored files, answered for itself', async () => {
+    build.mockResolvedValue(imageResult());
+    await render(IMAGE);
+    const reminted: TrackIndex = {
+      ...INDEX_A,
+      stamp: 'after-a-tracking-pass',
+      tracks: [{ ...INDEX_A.tracks[0], trackId: 'T9' }],
+    };
+    indexRead.mockResolvedValue(reminted);
+    const response = await render(IMAGE, 'T9');
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(response.trackId).toBe('T9');
+    expect(response.geometryHash).toBe(trackGeometryHash(INDEX_A, 'T'));
   });
 
   it.each<[string, KymoRenderRequest]>([

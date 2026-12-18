@@ -223,13 +223,15 @@ export interface KymoRenderResponse {
   pngBase64: string | null;
   csvBase64: string | null;
   /** The sampled matrix as a base64 16-bit single-channel grayscale PNG: row r = frames[r], column c =
-   *  sample c along the MT, value round(intensity) clipped to 0..65535, in the native units of the
-   *  source frames (a mean across lineWidth, or a max). Filled iff mode === 'image' and includeImage
-   *  !== false; the editor draws the kymograph from it with its own window and colour. `pngBase64`
-   *  stays the server-coloured image, which exports and thumbnails use. */
+   *  sample c along the MT (a mean across lineWidth, or a max). Its levels span rawRange:
+   *  q = rint((sample - min) / (max - min) * 65535), so a level is min + q * (max - min) / 65535 in
+   *  the native units of the source frames, and every level is 0 when max - min <= 1e-9. Filled iff
+   *  mode === 'image' and includeImage !== false; the editor draws the kymograph from it with its own
+   *  window and colour. `pngBase64` stays the server-coloured image, which exports and thumbnails
+   *  use. */
   rawPngBase64: string | null;
-  /** [min, max] of the UNROUNDED matrix (the range pngBase64 was normalised with); null iff
-   *  rawPngBase64 is null. */
+  /** [min, max] of the matrix: the range pngBase64 was normalised with and the raw levels span;
+   *  null iff rawPngBase64 is null. */
   rawRange: [number, number] | null;
   nColumns: number;
   /** frames[row] = Image.frameIndex of kymograph row `row` */

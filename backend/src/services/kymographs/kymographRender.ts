@@ -16,7 +16,9 @@
  * The editor's two first calls at the default settings, the picture and the
  * trajectories of a microtubule without a saved set, are answered from the
  * kymograph store when it holds them (`kymographRenderStore.ts`), and a call
- * that computes one of them stores it. Every other call computes as before.
+ * that computes one of them stores it, if the geometry and the frame files it
+ * was computed from are still those its version names (read again after the
+ * ML answered). Every other call computes as before.
  */
 
 import type {
@@ -36,8 +38,10 @@ import {
   type KymographServiceResult,
   type KymographTrack,
 } from '../kymographService';
+import { CacheService, cacheService } from '../cacheService';
 import { logger } from '../../utils/logger';
 import type { KymoContainerRow } from './kymographAccess';
+import { kymographAnswerVersion } from './kymographMlVersion';
 import { recolourKymograph } from './kymographRecolour';
 import {
   channelFrameStamp,
@@ -49,8 +53,14 @@ import {
   writeStoredPart,
   type KymoStorePart,
   type KymoStoreTarget,
+  type StoredImage,
 } from './kymographRenderStore';
-import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex';
+import {
+  containerStamp,
+  getTrackIndex,
+  trackGeometryHash,
+  type TrackIndex,
+} from './trackIndex';
 import {
   loadReconciledSets,
   toSetDto,
@@ -74,7 +84,10 @@ function metricsOf(track: KymographTrack): KymoTrajectoryMetrics {
     intensityBackground: track.intensityBackground,
     intensityMinusBackground: track.intensityMinusBackground,
     edge: track.edge,
-    timeEdge: track.timeEdge,
+    // Unknown (an ML older than the field) is sent as 'none', what a client
+    // read before the flag; such an answer is never kept, so this lasts only
+    // until the ml deploy.
+    timeEdge: track.timeEdge ?? 'none',
     bright: track.bright,
     phases: track.phases.map(p => ({
       kind: p.kind,
@@ -223,10 +236,15 @@ export async function renderKymographTrack(
   const target = part
     ? await storeTarget(container, index, trackId, geometryHash, request.channel)
     : null;
+  // No store for this call after all (no ML answer version known, a frame
+  // file that cannot be read): the response cache serves it, as any other.
+  if (part && !target && serviceInput.useCache === false) {
+    serviceInput = { ...serviceInput, useCache: true };
+  }
   let result = part && target ? await fromStore(part, target, colour) : null;
   if (!result) {
     result = await buildKymograph(serviceInput, options);
-    if (part && target) {
+    if (part && target && (await stillCurrent(target, index))) {
       await toStore(part, target, result, colour);
     }
   }
@@ -276,8 +294,9 @@ const STORE_LOG = 'KymographStore';
 const storeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Where this call's stored answer lives; null when that cannot be told (a
- *  frame file that cannot be read), and the call then computes. */
+/** Where this call's stored answer lives; null when that cannot be told (no
+ *  ML answer version known, a frame file that cannot be read), and the call
+ *  then computes and keeps nothing. */
 async function storeTarget(
   container: KymoContainerRow,
   index: TrackIndex,
@@ -286,16 +305,23 @@ async function storeTarget(
   channel: string
 ): Promise<KymoStoreTarget | null> {
   try {
+    const answerVersion = await kymographAnswerVersion();
+    if (!answerVersion) {
+      return null;
+    }
     const frameStamp = await channelFrameStamp(container, index.frames, channel);
     return {
       container,
       trackId,
       channel,
+      answerVersion,
+      frameStamp,
       version: kymographStoreVersion({
         geometryHash,
         channel,
         frameStamp,
         container,
+        answerVersion,
       }),
     };
   } catch (error) {
@@ -306,6 +332,86 @@ async function storeTarget(
     });
     return null;
   }
+}
+
+/**
+ * Whether what the call computed from is still what its version names, read
+ * after the ML answered: the container's segmentations (one query, no
+ * polygons; the service read the geometry at compute time, the version names
+ * the index read before) and the channel's frame files (statted afresh, not
+ * the kept stamp). Every tracking pass changes the former. A call that
+ * computed across a change answers what it computed and keeps nothing.
+ */
+async function stillCurrent(
+  target: KymoStoreTarget,
+  index: TrackIndex
+): Promise<boolean> {
+  try {
+    const [after, frameStamp] = await Promise.all([
+      containerStamp(target.container.id),
+      channelFrameStamp(target.container, index.frames, target.channel, {
+        fresh: true,
+      }),
+    ]);
+    if (after.stamp === index.stamp && frameStamp === target.frameStamp) {
+      return true;
+    }
+    logger.info('Kymograph changed while it computed: not stored', STORE_LOG, {
+      containerId: target.container.id,
+      trackId: target.trackId,
+      channel: target.channel,
+      geometryChanged: after.stamp !== index.stamp,
+      framesChanged: frameStamp !== target.frameStamp,
+    });
+    return false;
+  } catch (error) {
+    logger.warn('Kymograph store check failed', STORE_LOG, {
+      containerId: target.container.id,
+      channel: target.channel,
+      error: storeError(error),
+    });
+    return false;
+  }
+}
+
+/** Redis namespace of the pictures drawn from stored raw samples. */
+const RECOLOUR_CACHE_NAMESPACE = 'kymograph-recolour';
+/** A footprint bound, as the render cache's (`CACHE_TTL_SECONDS` in
+ *  kymographService.ts): production Redis runs `noeviction`. The key names
+ *  the store version, so the TTL is not what keeps an entry right. */
+const RECOLOUR_CACHE_TTL_SECONDS = CacheService.TTL_PRESETS.MEDIUM;
+/** A picture larger than this is drawn again on every call instead. */
+const RECOLOUR_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The stored picture drawn in `colour` (null = viridis): from Redis when it
+ *  was drawn in the last half hour, else from the raw samples. null when the
+ *  raw samples do not decode. */
+async function recoloured(
+  stored: StoredImage,
+  target: KymoStoreTarget,
+  colour: string | null
+): Promise<string | null> {
+  const key = `${target.container.id}:${target.channel}:${target.version}:${(
+    colour ?? 'viridis'
+  ).toLowerCase()}`;
+  const cached = await cacheService.get<string>(key, {
+    namespace: RECOLOUR_CACHE_NAMESPACE,
+  });
+  if (typeof cached === 'string' && cached.length > 0) {
+    return cached;
+  }
+  const png = await recolourKymograph(
+    stored.rawPngBase64,
+    stored.rawRange,
+    colour
+  );
+  if (png && Buffer.byteLength(png) <= RECOLOUR_CACHE_MAX_BYTES) {
+    await cacheService.set(key, png, {
+      namespace: RECOLOUR_CACHE_NAMESPACE,
+      ttl: RECOLOUR_CACHE_TTL_SECONDS,
+    });
+  }
+  return png;
 }
 
 /** Whether a picture drawn in `stored` serves a request for `wanted`; both
@@ -330,13 +436,9 @@ async function fromStore(
       return null;
     }
     if (stored.part === 'auto' || sameColour(stored.colour, colour)) {
-      return storedToResult(stored);
+      return storedToResult(stored, target.trackId);
     }
-    const png = await recolourKymograph(
-      stored.rawPngBase64,
-      stored.rawRange,
-      colour
-    );
+    const png = await recoloured(stored, target, colour);
     if (!png) {
       logger.warn('Kymograph store recolour failed', STORE_LOG, {
         containerId: target.container.id,
@@ -345,7 +447,7 @@ async function fromStore(
       });
       return null;
     }
-    return storedToResult(stored, png);
+    return storedToResult(stored, target.trackId, png);
   } catch (error) {
     logger.warn('Kymograph store read failed', STORE_LOG, {
       containerId: target.container.id,

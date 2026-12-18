@@ -35,9 +35,11 @@ import {
   kymographPreviewFileKey,
 } from '../kymographPreviewPaths';
 import {
+  FRAME_STAMP_TTL_MS,
   KYMO_STORE_SCHEMA,
   channelFrameStamp,
   hasStoredPart,
+  invalidateChannelFrameStamps,
   isKymographStoreFileName,
   kymographStoreAbsPath,
   kymographStoreFileName,
@@ -70,6 +72,8 @@ function target(overrides: Partial<KymoStoreTarget> = {}): KymoStoreTarget {
     trackId: 't1',
     channel: 'GFP',
     version: '0123456789abcdef',
+    answerVersion: 'ml-v1',
+    frameStamp: 'f1',
     ...overrides,
   };
 }
@@ -95,6 +99,7 @@ function result(
     trackId: 't1',
     rowFrames: [0, 1, 3],
     kymobutlerWeights: 'finetuned',
+    answerVersion: 'ml-v1',
     ...overrides,
   };
 }
@@ -142,6 +147,7 @@ async function putFrame(frameIndex: number, channel: string, bytes: string) {
 beforeEach(async () => {
   vi.clearAllMocks();
   h.uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kymo-store-'));
+  invalidateChannelFrameStamps(CONTAINER.id);
 });
 afterEach(async () => {
   await fs.rm(h.uploadDir, { recursive: true, force: true });
@@ -184,6 +190,7 @@ describe('kymographStoreVersion', () => {
     channel: 'GFP',
     frameStamp: 'f1',
     container: CONTAINER,
+    answerVersion: 'ml-v1',
   };
 
   it('is 16 hex digits and the same for the same inputs', () => {
@@ -199,6 +206,7 @@ describe('kymographStoreVersion', () => {
     ['the pixel size', { container: { ...CONTAINER, pixelSizeUm: 0.2 } }],
     ['the frame interval', { container: { ...CONTAINER, frameIntervalMs: 250 } }],
     ['a pixel size cleared', { container: { ...CONTAINER, pixelSizeUm: null } }],
+    ['the ML answer version (a revision, other default weights)', { answerVersion: 'ml-v2' }],
   ])('changes with %s', (_name, change) => {
     expect(kymographStoreVersion({ ...inputs, ...change })).not.toBe(
       kymographStoreVersion(inputs)
@@ -223,22 +231,35 @@ describe('kymographStoreVersion', () => {
 });
 
 describe('channelFrameStamp', () => {
+  const fresh = { fresh: true };
+
   it('stamps missing frames, and changes when a frame of the channel is written', async () => {
-    const none = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
-    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).toBe(none);
+    const none = await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh);
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).toBe(none);
     await putFrame(1, 'GFP', 'abc');
-    const one = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
+    const one = await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh);
     expect(one).not.toBe(none);
     await putFrame(1, 'GFP', 'abcd');
-    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).not.toBe(one);
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).not.toBe(one);
+  });
+
+  it('changes when only the mtime of a frame file does', async () => {
+    await putFrame(1, 'GFP', 'abc');
+    const before = await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh);
+    const file = framePngPath(CONTAINER.projectId, CONTAINER.id, 1, 'GFP');
+    const later = new Date(Date.now() + 60_000);
+    await fs.utimes(file, later, later);
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).not.toBe(
+      before
+    );
   });
 
   it('reads only the frames of its own channel and of the index', async () => {
     await putFrame(0, 'GFP', 'abc');
-    const before = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
+    const before = await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh);
     await putFrame(0, 'IRM', 'other channel');
     await putFrame(2, 'GFP', 'frame 2 is not in the index');
-    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).toBe(before);
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).toBe(before);
   });
 
   it('a frame added to the index changes it', async () => {
@@ -246,20 +267,48 @@ describe('channelFrameStamp', () => {
     const more = [...FRAMES, { frameIndex: 4, imageId: 'i4' }];
     expect(await channelFrameStamp(CONTAINER, more, 'GFP')).not.toBe(before);
   });
+
+  it('is kept for its lifetime: a rewrite is noticed when that runs out, at once when asked fresh', async () => {
+    let now = 5_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const before = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
+      await putFrame(1, 'GFP', 'rewritten');
+      // Kept: no stat.
+      expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).toBe(before);
+      now += FRAME_STAMP_TTL_MS + 1;
+      const after = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
+      expect(after).not.toBe(before);
+
+      await putFrame(1, 'GFP', 'rewritten again');
+      const freshStamp = await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh);
+      expect(freshStamp).not.toBe(after);
+      // A fresh read keeps what it read for the next caller.
+      expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).toBe(freshStamp);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a tracking pass drops the container's kept stamps", async () => {
+    const before = await channelFrameStamp(CONTAINER, FRAMES, 'GFP');
+    await putFrame(1, 'GFP', 'new frames came with the pass');
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).toBe(before);
+    invalidateChannelFrameStamps(CONTAINER.id);
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP')).not.toBe(before);
+  });
 });
 
 describe('file names', () => {
-  it('<trackId>.<version>.<part>.kymo.json in the thumbnail channel directory', () => {
-    expect(kymographStoreFileName('t1', 'v1', 'image')).toBe(
-      't1.v1.image.kymo.json'
-    );
-    expect(kymographStoreAbsPath(CONTAINER, 'GFP', 't1', 'v1', 'auto')).toBe(
-      path.join(channelDir(), 't1.v1.auto.kymo.json')
+  it('<version>.<part>.kymo.json in the thumbnail channel directory: no trackId, which a tracking pass re-mints', () => {
+    expect(kymographStoreFileName('v1', 'image')).toBe('v1.image.kymo.json');
+    expect(kymographStoreAbsPath(CONTAINER, 'GFP', 'v1', 'auto')).toBe(
+      path.join(channelDir(), 'v1.auto.kymo.json')
     );
   });
 
-  it('refuses a trackId that would leave the directory', () => {
-    expect(() => kymographStoreFileName('../x', 'v1', 'image')).toThrow();
+  it('refuses a name that would leave the directory', () => {
+    expect(() => kymographStoreFileName('../x', 'image')).toThrow();
   });
 
   it('tells store files from thumbnails and writes in flight', () => {
@@ -277,8 +326,8 @@ describe('toStoredPart', () => {
     expect(toStoredPart('image', target(), result(), '#00ff00')).toStrictEqual({
       schema: KYMO_STORE_SCHEMA,
       version: '0123456789abcdef',
+      answerVersion: 'ml-v1',
       containerId: CONTAINER.id,
-      trackId: 't1',
       channel: 'GFP',
       lengthPx: 11,
       rowFrames: [0, 1, 3],
@@ -311,6 +360,9 @@ describe('toStoredPart', () => {
     ['a kymograph with no rows', 'image', { rowFrames: [] }],
     ['a detection that failed', 'auto', { velocityError: 'KymoButler failed', tracks: [] }],
     ['an answer without trajectories', 'auto', { tracks: undefined }],
+    ['an answer of an ML deployed while it computed', 'image', { answerVersion: 'ml-v2' }],
+    ['an answer of an ML older than answer_version', 'auto', { answerVersion: null, tracks: [TRACK] }],
+    ['trajectories of an ML older than time_edge', 'auto', { tracks: [TRACK, { ...TRACK, id: 'a2', timeEdge: null }] }],
   ])('does not store %s: it would be served for ever', (_name, part, change) => {
     expect(toStoredPart(part, target(), result(change), null)).toBeNull();
   });
@@ -326,7 +378,8 @@ describe('storedToResult', () => {
   it('an image answers what the render reads of a computed one', () => {
     const stored = toStoredPart('image', target(), result(), null);
     if (!stored) throw new Error('not stored');
-    const back = storedToResult(stored);
+    // Served for the trackId asked for: the file names geometry only.
+    const back = storedToResult(stored, 't9');
     expect(back).toMatchObject({
       pngBase64: 'PNG',
       csvBase64: null,
@@ -337,16 +390,19 @@ describe('storedToResult', () => {
       frameCount: 3,
       pixelSizeUm: 0.1,
       frameIntervalMs: 500,
-      trackId: 't1',
+      trackId: 't9',
       sourceChannel: 'GFP',
+      answerVersion: 'ml-v1',
     });
-    expect(storedToResult(stored, 'RECOLOURED').pngBase64).toBe('RECOLOURED');
+    expect(storedToResult(stored, 't9', 'RECOLOURED').pngBase64).toBe(
+      'RECOLOURED'
+    );
   });
 
   it('the trajectories answer their tracks, counts and weights, and no picture', () => {
     const stored = toStoredPart('auto', target(), result({ tracks: [TRACK] }), null);
     if (!stored) throw new Error('not stored');
-    expect(storedToResult(stored)).toMatchObject({
+    expect(storedToResult(stored, 't1')).toMatchObject({
       pngBase64: '',
       rawPngBase64: null,
       rawRange: null,
@@ -368,7 +424,7 @@ describe('read, write, prune', () => {
     expect(await readStoredPart(t, 'image')).toBeNull();
     await writeStoredPart(t, stored);
     expect(await fs.readdir(channelDir())).toEqual([
-      't1.0123456789abcdef.image.kymo.json',
+      '0123456789abcdef.image.kymo.json',
     ]);
     expect(await hasStoredPart(t, 'image')).toBe(true);
     expect(await hasStoredPart(t, 'auto')).toBe(false);
@@ -379,7 +435,7 @@ describe('read, write, prune', () => {
     const t = target();
     const stored = toStoredPart('image', t, result(), null);
     if (!stored) throw new Error('not stored');
-    const file = kymographStoreAbsPath(CONTAINER, 'GFP', 't1', t.version, 'image');
+    const file = kymographStoreAbsPath(CONTAINER, 'GFP', t.version, 'image');
     await fs.mkdir(path.dirname(file), { recursive: true });
 
     await fs.writeFile(file, '{"half a file');
@@ -388,7 +444,7 @@ describe('read, write, prune', () => {
     for (const wrong of [
       { ...stored, schema: KYMO_STORE_SCHEMA + 1 },
       { ...stored, version: 'fedcba9876543210' },
-      { ...stored, trackId: 't2' },
+      { ...stored, answerVersion: 'ml-v2' },
       { ...stored, channel: 'IRM' },
       { ...stored, containerId: 'another' },
       { ...stored, part: 'auto' },
@@ -400,15 +456,24 @@ describe('read, write, prune', () => {
     }
   });
 
+  it('a part stored for one trackId answers another of the same geometry', async () => {
+    const stored = toStoredPart('image', target(), result(), null);
+    if (!stored) throw new Error('not stored');
+    await writeStoredPart(target(), stored);
+    expect(await readStoredPart(target({ trackId: 'reminted' }), 'image')).toStrictEqual(
+      stored
+    );
+  });
+
   it('prune keeps the named files, thumbnails and writes in flight, and deletes the other store files', async () => {
     const dir = channelDir();
     await fs.mkdir(dir, { recursive: true });
     const names = [
-      't1.new.image.kymo.json',
-      't1.new.auto.kymo.json',
-      't1.old.image.kymo.json',
-      'gone.new.image.kymo.json',
-      '.t1.new.image.kymo.json.ab12.tmp',
+      'new1.image.kymo.json',
+      'new1.auto.kymo.json',
+      'old1.image.kymo.json',
+      'gone.image.kymo.json',
+      '.new1.image.kymo.json.ab12.tmp',
     ];
     for (const name of names) {
       await fs.writeFile(path.join(dir, name), '{}');
@@ -421,21 +486,42 @@ describe('read, write, prune', () => {
     const pruned = await pruneStore(
       CONTAINER,
       'GFP',
-      new Set(['t1.new.image.kymo.json', 't1.new.auto.kymo.json'])
+      new Set(['new1.image.kymo.json', 'new1.auto.kymo.json']),
+      Date.now() + 60_000
     );
     expect(pruned).toBe(2);
     expect((await fs.readdir(dir)).sort()).toEqual(
       [
-        '.t1.new.image.kymo.json.ab12.tmp',
-        't1.new.auto.kymo.json',
-        't1.new.image.kymo.json',
+        '.new1.image.kymo.json.ab12.tmp',
+        'new1.auto.kymo.json',
+        'new1.image.kymo.json',
         't1.v9.png',
       ].sort()
     );
     expect(await exists(thumbnail)).toBe(true);
   });
 
+  it('prune never deletes a file modified at or after its caller started', async () => {
+    const dir = channelDir();
+    await fs.mkdir(dir, { recursive: true });
+    const started = Date.now();
+    for (const [name, mtime] of [
+      ['before.image.kymo.json', started - 1000],
+      ['at.image.kymo.json', started],
+      ['after.image.kymo.json', started + 1000],
+    ] as const) {
+      const file = path.join(dir, name);
+      await fs.writeFile(file, '{}');
+      await fs.utimes(file, new Date(mtime), new Date(mtime));
+    }
+    expect(await pruneStore(CONTAINER, 'GFP', new Set(), started)).toBe(1);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      'after.image.kymo.json',
+      'at.image.kymo.json',
+    ]);
+  });
+
   it('prune of a channel with no directory deletes nothing', async () => {
-    expect(await pruneStore(CONTAINER, 'IRM', new Set())).toBe(0);
+    expect(await pruneStore(CONTAINER, 'IRM', new Set(), Date.now())).toBe(0);
   });
 });

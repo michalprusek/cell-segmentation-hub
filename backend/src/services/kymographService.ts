@@ -60,6 +60,7 @@ import {
   type TrackFramePlan,
 } from './kymographs/trackFramePlan';
 import { runOnKymographMl } from './kymographs/kymographMlGate';
+import { noteKymographAnswerVersion } from './kymographs/kymographMlVersion';
 import {
   KYMO_LIMITS,
   type KymoPoint,
@@ -221,8 +222,12 @@ const CACHE_NAMESPACE = 'kymograph';
  *  5 (2026-12-17): the result gained the raw matrix (`rawPngBase64`,
  *  `rawRange`, asked for with `includeRaw`, which joined the key so a result
  *  without it cannot answer a caller that wants it) and every track a
- *  `timeEdge` flag. A schema 4 entry has neither. */
-const CACHE_SCHEMA_VERSION = 5;
+ *  `timeEdge` flag. A schema 4 entry has neither.
+ *
+ *  6 (2026-12-18): the raw matrix holds levels over its range, not whole
+ *  counts (`rawPngBase64`), and the result names the ML's answer version
+ *  (`answerVersion`). A schema 5 entry would be decoded wrong. */
+const CACHE_SCHEMA_VERSION = 6;
 
 /** 30 minutes.
  *
@@ -286,7 +291,8 @@ interface MlTrack {
   total_run_time_frames: number;
   total_run_displacement_px: number;
   edge: EdgeFlag;
-  /** Absent from an ml container older than this field: read with `??`. */
+  /** Absent from an ml container older than this field: mapped to null,
+   *  never to 'none' (see `KymographTrack.timeEdge`). */
   time_edge?: TimeEdgeFlag;
   intensity_signal: number | null;
   intensity_background: number | null;
@@ -436,8 +442,13 @@ export interface KymographTrack {
   intensityMinusBackground: number | null;
   /** Which kymograph end(s) the trajectory reaches. */
   edge: EdgeFlag;
-  /** Whether it reaches the kymograph's first / last row (recording window). */
-  timeEdge: TimeEdgeFlag;
+  /** Whether it reaches the kymograph's first / last row (recording window).
+   *  null when the ML did not say (one older than the field), which is not
+   *  'none': such an answer is served but never kept, in Redis or in the
+   *  kymograph store (`everyTrackHasTimeEdge`), so it cannot outlive the ml
+   *  deploy. Every exit to a client or a file writes it out (`?? 'none'` on
+   *  the wire, an empty cell in an export). */
+  timeEdge: TimeEdgeFlag | null;
   /** True when this trajectory's signal is an intensity outlier (median + k·MAD)
    *  relative to the other tracks on the same kymograph — likely a multi-motor
    *  aggregate rather than a single motor. */
@@ -512,13 +523,43 @@ export interface KymographServiceResult {
    *  detect (or is older than the field). */
   kymobutlerWeights: string | null;
   /** The sampled matrix as a base64 16-bit single-channel grayscale PNG
-   *  (rows = `rowFrames`, columns = samples along the MT, values
-   *  `round(kymo)` clipped to 0..65535, native units of the frames); null
-   *  unless the caller set `includeRaw`. */
+   *  (rows = `rowFrames`, columns = samples along the MT) whose levels span
+   *  `rawRange`: `q = rint((kymo - min) / (max - min) * 65535)`, so a
+   *  level is `min + q * (max - min) / 65535` in the frames' native units,
+   *  and every level is 0 when `max - min <= 1e-9`. null unless the caller
+   *  set `includeRaw`. */
   rawPngBase64: string | null;
-  /** `[min, max]` of the UNROUNDED matrix, the range `pngBase64` was
-   *  normalised with; null with `rawPngBase64`. */
+  /** `[min, max]` of the matrix, the range `pngBase64` was normalised with
+   *  and the raw levels span; null with `rawPngBase64`. */
   rawRange: [number, number] | null;
+  /** The ML's answer version (`kymographMlVersion.ts`) of the ML that
+   *  computed this answer; null from one older than the field. The
+   *  kymograph store keeps an answer only under the version it names. */
+  answerVersion: string | null;
+}
+
+/** The result as a client reads it: a track's unknown `timeEdge` (an ML
+ *  older than the field) as 'none', what a client read before the flag
+ *  existed. Only for an answer that leaves the server; never kept. */
+export function withWireTimeEdges(
+  result: KymographServiceResult
+): KymographServiceResult {
+  if (everyTrackHasTimeEdge(result)) {
+    return result;
+  }
+  return {
+    ...result,
+    tracks: result.tracks?.map(t => ({ ...t, timeEdge: t.timeEdge ?? 'none' })),
+  };
+}
+
+/** Whether every track of the answer says whether it reaches the first or
+ *  last row; false for an answer of an ML older than `time_edge`, which must
+ *  not be kept (Redis, the kymograph store). */
+export function everyTrackHasTimeEdge(result: KymographServiceResult): boolean {
+  return (result.tracks ?? []).every(
+    t => t.timeEdge !== null && t.timeEdge !== undefined
+  );
 }
 
 /** No trackable polyline of the track is left in any frame of the container. */
@@ -693,11 +734,13 @@ async function cacheKymographResult(
   // A crashed velocity run and a render that came back without a PNG are both
   // transient ML failures. Caching either would pin the failure in front of
   // the user for the whole TTL, and a retry would never reach the ML service.
-  // So is a raw matrix asked for and not answered.
+  // So is a raw matrix asked for and not answered, and an answer of an ML
+  // older than `time_edge` (it lasts only until the ml deploy).
   if (
     result.velocityError ||
     !result.pngBase64 ||
-    (wantedRaw && !result.rawPngBase64)
+    (wantedRaw && !result.rawPngBase64) ||
+    !everyTrackHasTimeEdge(result)
   ) {
     return;
   }
@@ -1153,6 +1196,8 @@ interface MlKymographPayload {
   raw_png_b64?: string | null;
   raw_min?: number | null;
   raw_max?: number | null;
+  /** Absent from an ml container older than the field. */
+  answer_version?: string | null;
 }
 
 /** The raw matrix and its range, both or neither: a matrix without its range
@@ -1289,9 +1334,9 @@ function mapMlPayload(
         intensityBackground: tr.intensity_background ?? null,
         intensityMinusBackground: tr.intensity_minus_bg ?? null,
         edge: tr.edge ?? 'none',
-        // An ml container older than the field sends none; 'none' is also what
-        // it would have meant to the reader before the flag existed.
-        timeEdge: tr.time_edge ?? 'none',
+        // An ml container older than the field sends none: null, which
+        // keeps the answer out of every cache (see `KymographTrack`).
+        timeEdge: tr.time_edge ?? null,
         bright: tr.bright ?? false,
         // An older ml container has no `phases`; an empty list keeps the
         // exporter's segment sheet empty rather than throwing.
@@ -1375,7 +1420,16 @@ function mapMlPayload(
         ? payload.kymobutler_weights
         : null,
     ...rawOf(payload),
+    answerVersion: answerVersion(payload),
   };
+}
+
+/** The answer's version, noted as the ML's current one. */
+function answerVersion(payload: MlKymographPayload): string | null {
+  noteKymographAnswerVersion(payload.answer_version);
+  return typeof payload.answer_version === 'string' && payload.answer_version
+    ? payload.answer_version
+    : null;
 }
 
 /** How a caller's ML kymograph call waits for the one ML permit
@@ -1451,15 +1505,34 @@ export async function buildKymograph(
   // Only the HTTP call waits for the permit; the database work above does
   // not. The signal is not handed to axios: see the gate's docstring for why
   // an in-flight call keeps the permit until the ML answers.
+  const post = (body: MlKymographBody) =>
+    axios.post(`${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`, body, {
+      timeout: ML_KYMOGRAPH_TIMEOUT_MS,
+    });
   const res = await runOnKymographMl(
     options?.priority ?? 'interactive',
     options?.signal,
-    () =>
-      axios.post(
-        `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`,
-        built.body,
-        { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
-      )
+    async () => {
+      try {
+        return await post(built.body);
+      } catch (error) {
+        // An ML older than `include_raw` refuses the whole request
+        // (`extra='forbid'`): ask once more without it, in the same permit.
+        // The answer has no raw samples, so it is neither cached nor stored,
+        // and the editor shows the server's picture.
+        if (!built.body.include_raw || !refusesField(error, 'include_raw')) {
+          throw error;
+        }
+        logger.warn(
+          'ML refused include_raw: kymograph asked again without it',
+          'KymographService',
+          { videoContainerId, trackId: built.trackId }
+        );
+        const body: MlKymographBody = { ...built.body };
+        delete body.include_raw;
+        return post(body);
+      }
+    }
   );
   const result = mapMlPayload(
     input,
@@ -1478,6 +1551,25 @@ export async function buildKymograph(
   }
 
   return result;
+}
+
+/** Whether an ML error is the 422 that names this request field: FastAPI's
+ *  validation detail, `[{ loc: ['body', ..., field], ... }]`
+ *  (`validation_exception_handler` in `api/main.py`). */
+function refusesField(error: unknown, field: string): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 422) {
+    return false;
+  }
+  const detail = (error.response.data as { detail?: unknown } | undefined)
+    ?.detail;
+  return (
+    Array.isArray(detail) &&
+    detail.some(
+      d =>
+        Array.isArray((d as { loc?: unknown })?.loc) &&
+        (d as { loc: unknown[] }).loc.includes(field)
+    )
+  );
 }
 
 /** One item's outcome from `buildKymographBatch`: EXACTLY one of `result` and
