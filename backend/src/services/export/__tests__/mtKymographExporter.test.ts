@@ -1622,14 +1622,47 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         'net_velocity_um_s', 'net_velocity_px_frame', 'snr', 'total_run_length_um',
         'total_run_time_s', 'intensity_signal', 'intensity_background',
         'intensity_minus_background', 'bright', 'edge_touch', 'pixel_size_um',
-        'frame_interval_ms',
+        'frame_interval_ms', 'flat_field_profile',
       ]);
       expect(headerOf(wb.getWorksheet('g segments'))).toEqual([
         'video', 'microtubule', 'trackId', 'track', 'source', 'set_status',
         'segment', 'kind', 'direction', 'start_frame', 'end_frame', 'run_time_s',
         'run_length_um', 'velocity_um_s', 'velocity_px_frame', 'intensity_signal',
         'intensity_background', 'intensity_minus_background', 'pixel_size_um',
-        'frame_interval_ms',
+        'frame_interval_ms', 'flat_field_profile',
+      ]);
+    });
+
+    it('names the flat-field profile last on every row, blank when none', async () => {
+      oneTrackedVideo(['T1', 'kinesin']);
+      mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+        inputs.map(i => ({
+          result: {
+            ...(resultWith([{ source: 'auto', phases: [phase(0, 2)] }]) as object),
+            flatFieldProfile:
+              i.trackId === 't1' ? 'insol.nd2:488:a1b2c3d4e5f6' : null,
+          },
+        }))
+      );
+
+      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+
+      const wb = await readWorkbook();
+      const lastCells = (name: string): unknown[] => {
+        const out: unknown[] = [];
+        wb.getWorksheet(name)!.eachRow((row, i) => {
+          if (i > 1) {
+            const values = row.values as unknown[];
+            // A blank trailing cell is not stored, so read the column itself.
+            out.push(values[headerOf(wb.getWorksheet(name)).length] ?? null);
+          }
+        });
+        return out;
+      };
+      expect(lastCells('g')).toEqual([null, 'insol.nd2:488:a1b2c3d4e5f6']);
+      expect(lastCells('g segments')).toEqual([
+        null,
+        'insol.nd2:488:a1b2c3d4e5f6',
       ]);
     });
 

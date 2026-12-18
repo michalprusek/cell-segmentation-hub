@@ -1027,7 +1027,14 @@ export default function KymographEditor() {
       ? () =>
           downloadBlob(
             new Blob(
-              [trajectoriesToCsv(trajectories, metrics?.byId ?? new Map())],
+              [
+                trajectoriesToCsv(
+                  trajectories,
+                  metrics?.byId ?? new Map(),
+                  // Per (video, channel), so any answer of this target names it.
+                  render.trajectories.data?.flatFieldProfile ?? null
+                ),
+              ],
               { type: 'text/csv' }
             ),
             { filename: `${fileBase}-trajectories.csv` }

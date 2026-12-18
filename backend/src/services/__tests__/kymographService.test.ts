@@ -22,6 +22,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fsp from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 
 // Hoist mocks before all imports so the factory runs first.
 vi.mock('../../db/prismaClient', () => ({
@@ -96,6 +99,7 @@ import {
 } from '../kymographs/kymographMlGate';
 import { prisma } from '../../db/prismaClient';
 import { logger } from '../../utils/logger';
+import { config } from '../../utils/config';
 import axios from 'axios';
 
 const mockPrisma = prisma as unknown as {
@@ -708,6 +712,141 @@ describe('buildKymograph', () => {
         [6, 5],
         [8, 7],
       ]);
+    });
+  });
+
+  // ── Flat-field profile ────────────────────────────────────────────────────
+  //
+  // A real flat_field.json and registration.json in a temp UPLOAD_DIR, read
+  // the way production reads them.
+
+  describe('flat-field profile', () => {
+    let dir = '';
+    let containerDir = '';
+
+    const profile = {
+      schema: 'spheroseg.flat_field/1',
+      id: 'a1b2c3d4e5f6',
+      label: 'insol.nd2:488:a1b2c3d4e5f6',
+      degree: 1,
+      coefficients: [1, 0.05, -0.05],
+      width: 64,
+      height: 64,
+      offset: 109.5,
+      offset_source: 'estimated',
+      reference: { file: 'insol.nd2', channel: '488' },
+      n_fields: 4,
+      fit_r2: 0.99,
+      corner_over_centre: [0.7, 0.68, 0.66, 0.65],
+      signal_above_offset: 820,
+      clipped_fraction: 0,
+    };
+
+    beforeEach(async () => {
+      dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kymo-flat-'));
+      (config as { UPLOAD_DIR: string }).UPLOAD_DIR = dir;
+      containerDir = path.join(dir, 'projects', 'proj-42', 'images', 'container-1');
+      await fsp.mkdir(containerDir, { recursive: true });
+      await fsp.writeFile(
+        path.join(containerDir, 'flat_field.json'),
+        JSON.stringify({
+          schema: 'spheroseg.flat_field_sidecar/1',
+          createdAt: '2026-12-18T00:00:00Z',
+          references: ['insol.nd2'],
+          channels: { TIRF_488: profile, added_561: profile },
+          skipped: {},
+        })
+      );
+      // Frame 0 of TIRF_488 (C index 1) is stored shifted; frame 1 is not.
+      await fsp.writeFile(
+        path.join(containerDir, 'registration.json'),
+        JSON.stringify({
+          channels: ['IRM', 'TIRF_488'],
+          frames: {
+            '0': [
+              [0, 0],
+              [2, -3],
+            ],
+            '1': [
+              [0, 0],
+              [0, 0],
+            ],
+          },
+        })
+      );
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({
+          projectId: 'proj-42',
+          channels: [
+            { name: 'IRM', type: 'irm' },
+            { name: 'TIRF_488', type: 'fluorescent' },
+            { name: 'added_561', type: 'fluorescent', pngBacked: true },
+          ],
+        })
+      );
+      mockPrisma.image.findMany.mockResolvedValue([
+        makeFrame(0, [POLYLINE_STATIC]),
+        makeFrame(1, [POLYLINE_STATIC]),
+      ]);
+    });
+
+    afterEach(async () => {
+      (config as { UPLOAD_DIR: string }).UPLOAD_DIR = '/uploads';
+      await fsp.rm(dir, { recursive: true, force: true });
+    });
+
+    const request = (sourceChannel: string, detectVelocity = true) =>
+      buildKymograph({
+        videoContainerId: 'container-1',
+        polylineId: 'poly-1',
+        frameIndex: 0,
+        sourceChannel,
+        detectVelocity,
+      });
+
+    it('sends the channel profile with its stored shifts and names it', async () => {
+      mockAxios.post.mockResolvedValue({
+        data: {
+          ...ML_RESPONSE.data,
+          tracks: [],
+          flat_field_profile: 'insol.nd2:488:a1b2c3d4e5f6',
+        },
+      });
+
+      const result = await request('TIRF_488');
+
+      const body = mockAxios.post.mock.calls[0][1];
+      expect(body.flat_field.shifts).toEqual({ '0': [2, -3] });
+      expect(body.flat_field.profile).toMatchObject({
+        schema: 'spheroseg.flat_field/1',
+        degree: 1,
+        coefficients: [1, 0.05, -0.05],
+        width: 64,
+        height: 64,
+      });
+      // Rebuilt from known keys; the ML derives the id and label itself.
+      expect(body.flat_field.profile).not.toHaveProperty('label');
+      expect(result.flatFieldProfile).toBe('insol.nd2:488:a1b2c3d4e5f6');
+    });
+
+    it('sends nothing without detection: nothing is measured', async () => {
+      const result = await request('TIRF_488', false);
+
+      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
+      expect(result.flatFieldProfile).toBeNull();
+    });
+
+    it('sends nothing for a channel without a profile', async () => {
+      const result = await request('IRM');
+
+      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
+      expect(result.flatFieldProfile).toBeNull();
+    });
+
+    it('sends nothing for an added channel, even with a profile on file', async () => {
+      await request('added_561');
+
+      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
     });
   });
 

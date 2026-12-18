@@ -160,6 +160,7 @@ const base = (): KymoRenderResponse => ({
   velocityError: null,
   detection: null,
   geometryHash: H1,
+  flatFieldProfile: null,
 });
 
 /** The answer of `mode: 'saved'` for an MT that has `set`. */

@@ -48,6 +48,8 @@ export const VELOCITY_HEADER: readonly string[] = [
   'edge_touch',
   'pixel_size_um',
   'frame_interval_ms',
+  // Appended: the profile `intensity_minus_background` was divided by.
+  'flat_field_profile',
 ];
 
 export const SEGMENT_HEADER: readonly string[] = [
@@ -71,6 +73,7 @@ export const SEGMENT_HEADER: readonly string[] = [
   'intensity_minus_background',
   'pixel_size_um',
   'frame_interval_ms',
+  'flat_field_profile',
 ];
 
 /** The `set_status` column. */

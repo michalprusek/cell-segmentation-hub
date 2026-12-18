@@ -215,6 +215,7 @@ export async function renderKymographTrack(
     velocityError: result.velocityError ?? null,
     detection,
     geometryHash,
+    flatFieldProfile: result.flatFieldProfile ?? null,
   };
 }
 

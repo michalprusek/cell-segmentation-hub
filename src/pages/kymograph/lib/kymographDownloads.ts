@@ -16,6 +16,11 @@ import type { KymoTrajectory, KymoTrajectoryMetrics } from '@/types/kymograph';
  * export dialog's line settings. `snr`, the intensity columns and `bright`
  * depend on those. `bright` is written as true/false; the workbook has an
  * Excel boolean.
+ *
+ * `flat_field_profile` names the illumination profile `intensity_minus_background`
+ * was divided by (empty when uncorrected, and on a row without numbers). It is
+ * the same for every trajectory of one kymograph: it belongs to the video's
+ * channel, from the fluorescent-solution reference given at upload.
  */
 export const TRAJECTORY_CSV_HEADER: readonly string[] = [
   'track',
@@ -30,6 +35,7 @@ export const TRAJECTORY_CSV_HEADER: readonly string[] = [
   'intensity_minus_background',
   'bright',
   'edge_touch',
+  'flat_field_profile',
 ];
 
 const cell = (value: number | boolean | string | null | undefined): string =>
@@ -43,7 +49,8 @@ const cell = (value: number | boolean | string | null | undefined): string =>
  */
 export function trajectoriesToCsv(
   trajectories: readonly KymoTrajectory[],
-  metricsById: ReadonlyMap<string, KymoTrajectoryMetrics | null>
+  metricsById: ReadonlyMap<string, KymoTrajectoryMetrics | null>,
+  flatFieldProfile: string | null = null
 ): string {
   const lines = [TRAJECTORY_CSV_HEADER.join(',')];
   trajectories.forEach((t, i) => {
@@ -62,6 +69,7 @@ export function trajectoriesToCsv(
         m?.intensityMinusBackground,
         m?.bright,
         m?.edge,
+        m ? flatFieldProfile : null,
       ]
         .map(cell)
         .join(',')
