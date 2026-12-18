@@ -2987,7 +2987,11 @@ class ApiClient {
     }
   ): Promise<{
     jobId: string;
-    status?: 'queued' | 'awaiting_channels' | 'failed';
+    /** queued | awaiting_channels | failed, or the job's status as another
+     *  request left it; absent from an older server. */
+    status?: string;
+    /** Waits for the worker to read its channels: nothing to ask yet. */
+    channelsPending?: boolean;
   }> {
     const formData = new FormData();
     for (const f of files) {
@@ -3011,7 +3015,8 @@ class ApiClient {
     });
     return response.data as {
       jobId: string;
-      status?: 'queued' | 'awaiting_channels' | 'failed';
+      status?: string;
+      channelsPending?: boolean;
     };
   }
 
@@ -3029,26 +3034,42 @@ class ApiClient {
     await this.instance.delete(`/essays/jobs/${jobId}`);
   }
 
-  /** Run a finished job again from the files already on the server. */
-  async rerunEssayJob(jobId: string): Promise<void> {
-    await this.instance.post(`/essays/jobs/${jobId}/rerun`);
+  /** Run a finished job again from the files already on the server. A job
+   *  nobody answered channel questions for is asked first, which reads every
+   *  file header: no client timeout, nginx and the worker own the ceiling.
+   *  `awaiting_channels`: the folder asks questions now, nothing started. */
+  async rerunEssayJob(jobId: string): Promise<{ status?: string }> {
+    const response = await this.instance.post(
+      `/essays/jobs/${jobId}/rerun`,
+      undefined,
+      { timeout: 0 }
+    );
+    return { status: response.data?.status };
   }
 
   /** The channel questions a job waits on, with the folder's channels. The
    *  first read of a stopped run reads every file header: no client timeout,
-   *  nginx and the worker own the ceiling. */
-  async getEssayChannels(jobId: string): Promise<ChannelInspection> {
+   *  nginx and the worker own the ceiling. `started`: the job waited for the
+   *  worker to read its channels, they asked nothing, and its run started. */
+  async getEssayChannels(
+    jobId: string
+  ): Promise<{ inspection: ChannelInspection; started: boolean }> {
     const response = await this.instance.get(
       `/essays/jobs/${jobId}/channels`,
       { timeout: 0 }
     );
-    return response.data.inspection as ChannelInspection;
+    return {
+      inspection: response.data.inspection as ChannelInspection,
+      started: response.data.started === true,
+    };
   }
 
   /**
    * Answer them. `queued`: the run started. `awaiting_channels`: the answers
    * raised the next round, which `inspection` holds. A 400 with code
-   * ESSAYS_ANSWERS_INVALID lists what does not fit in `details.problems`.
+   * ESSAYS_ANSWERS_INVALID lists what does not fit in `details.problems`, and
+   * carries `details.inspection` when the folder asks other questions now
+   * than the ones answered (asked before a worker update).
    */
   async answerEssayChannels(
     jobId: string,

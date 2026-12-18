@@ -2438,11 +2438,11 @@ export default {
         step2:
           'Arrastre la carpeta con los archivos .nd2 a la página, o use el botón de seleccionar carpeta',
         channels:
-          'Si la carpeta plantea preguntas sobre sus canales, un diálogo las hace justo después de subirla; no se ejecuta nada hasta que responda. Una carpeta sin preguntas empieza enseguida',
+          'Si la carpeta plantea preguntas sobre sus canales, un diálogo las hace justo después de subirla; no se ejecuta nada hasta que responda. Una carpeta sin preguntas empieza enseguida. Si el servidor aún no puede leer los canales, la tarjeta del trabajo lo indica, y la ejecución empieza por sí sola, o la tarjeta ofrece sus preguntas, en cuanto pueda',
         step3:
           'Espere: los trabajos se ejecutan de uno en uno y la lista se actualiza sola mientras haya algo en marcha',
         step4:
-          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos',
+          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos. Un trabajo cuyas preguntas nadie respondió vuelve a leer primero su carpeta y pregunta si ahora plantea preguntas',
       },
       results: 'Qué recibe',
       resultsList: {
@@ -3348,6 +3348,12 @@ export default {
       'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado o un pocillo sin medir, o un canal sin rol.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
+    rerunNotMeasurable:
+      'Esta carpeta no se puede medir, así que no se ha ejecutado nada; su tarjeta explica el motivo.',
+    rerunUnavailable:
+      'El servicio de análisis no ha podido leer la carpeta en este momento, así que no se ha iniciado nada y la ejecución sigue igual. Inténtelo más tarde.',
+    rerunInputGone:
+      'Los archivos subidos ya no están almacenados, así que esta carpeta no se puede volver a ejecutar. Súbala de nuevo para medirla.',
     rerunConfirm:
       '¿Ejecutar esta carpeta de nuevo? Se usarán los archivos ya almacenados en el servidor.',
     rerunConfirmReplace:
@@ -3399,6 +3405,10 @@ export default {
       'Subida completa: responda a las preguntas sobre los canales de la carpeta para iniciar la ejecución.',
     notMeasurable:
       'Subida completa, pero esta carpeta no se puede medir; su tarjeta indica por qué.',
+    channelsPending:
+      'Subida completa — el servidor aún no ha podido leer los canales de la carpeta. Lo sigue intentando y después inicia la ejecución por sí mismo o le pregunta en la tarjeta del trabajo.',
+    awaitingChannelsPending:
+      'Esperando a que el servidor pueda leer los canales de la carpeta. Después la ejecución empieza por sí sola o se le pregunta aquí.',
     notice: {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
@@ -3499,12 +3509,24 @@ export default {
         'Los archivos subidos ya no están guardados, así que no se pueden responder las preguntas.',
       changed:
         'Este trabajo ha cambiado entretanto. Cierre esta ventana y vuelva a abrirla.',
+      questionsChanged:
+        'Las preguntas sobre esta carpeta han cambiado desde que se hicieron (el análisis se ha actualizado). Responda a las nuevas:',
+      nothingToAsk:
+        'La ejecución se detuvo por preguntas sobre los canales, pero la carpeta, leída de nuevo, no plantea ninguna. Ejecútela de nuevo: la ejecución vuelve a leer la carpeta.',
+      answersIgnored:
+        'El servicio de análisis aceptó la ejecución sin sus respuestas (es anterior a las preguntas sobre los canales), así que el trabajo se marca como fallido. Ejecútelo de nuevo cuando el servicio se haya actualizado.',
+      startedNoQuestions:
+        'El servidor ha leído los canales de la carpeta: no hay nada que responder y la ejecución ha empezado.',
     },
     error: {
       emptyOutput:
         'La ejecución terminó sin nada medido en results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
       channelsExpired:
         'Nadie respondió a las preguntas sobre los canales de esta carpeta antes de que caducaran sus archivos subidos, que se han eliminado. Vuelva a subir la carpeta para medirla.',
+      channelsUnread:
+        'El servidor no pudo leer los canales de esta carpeta durante 6 horas, así que no se ejecutó nada. Use «Ejecutar de nuevo» para intentarlo otra vez; los archivos subidos siguen guardados.',
+      answersIgnored:
+        'El servicio de análisis aceptó esta ejecución sin sus respuestas sobre los canales (es anterior a las preguntas), así que su resultado no se usa. Ejecútela de nuevo cuando el servicio se haya actualizado.',
     },
     status: {
       queued: 'En cola',
@@ -3512,6 +3534,7 @@ export default {
       completed: 'Completado',
       failed: 'Fallido',
       awaiting_channels: 'Esperando respuestas',
+      readingChannels: 'Leyendo canales',
     },
   },
   kymographEditor: {

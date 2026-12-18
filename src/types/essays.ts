@@ -174,8 +174,10 @@ export interface EssayJob {
   /**
    * The folder has channel questions the user can answer now: the job awaits
    * them, or a run from before the page asked them stopped for them (exit 3)
-   * and its input is still stored. Answering starts the run. Absent from a
-   * backend that predates the questions.
+   * and its input is still stored. Answering starts the run. False for an
+   * `awaiting_channels` job whose channels the worker has not read yet (the
+   * server keeps trying; channelsPending). Absent from a backend that
+   * predates the questions.
    */
   hasChannelQuestions?: boolean;
 }
@@ -204,3 +206,11 @@ export interface EssayJobOptions {
   noOverlays?: boolean;
   noJson?: boolean;
 }
+
+/** An `awaiting_channels` job the worker has not read yet: nothing to answer
+ *  until it has, and the server starts the run or asks by itself. */
+export const channelsPending = (job: {
+  status: string;
+  hasChannelQuestions?: boolean;
+}): boolean =>
+  job.status === 'awaiting_channels' && job.hasChannelQuestions === false;

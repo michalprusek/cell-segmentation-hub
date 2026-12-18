@@ -21,20 +21,24 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import type { ChannelInspection, ChannelQuestion } from '@/types/essays';
 
-const { mockGet, mockAnswer, mockToastSuccess } = vi.hoisted(() => ({
-  mockGet: vi.fn(),
-  mockAnswer: vi.fn(),
-  mockToastSuccess: vi.fn(),
-}));
+const { mockGet, mockAnswer, mockRerun, mockToastSuccess, mockToastError } =
+  vi.hoisted(() => ({
+    mockGet: vi.fn(),
+    mockAnswer: vi.fn(),
+    mockRerun: vi.fn(),
+    mockToastSuccess: vi.fn(),
+    mockToastError: vi.fn(),
+  }));
 
 vi.mock('@/lib/api', () => ({
   default: {
     getEssayChannels: mockGet,
     answerEssayChannels: mockAnswer,
+    rerunEssayJob: mockRerun,
   },
 }));
 vi.mock('sonner', () => ({
-  toast: { success: mockToastSuccess, error: vi.fn(), info: vi.fn() },
+  toast: { success: mockToastSuccess, error: mockToastError, info: vi.fn() },
 }));
 // t() looks keys up in the real English file and fills {{x}} as the app
 // does; a key that is not there comes back unchanged, as in the app.
@@ -66,7 +70,12 @@ vi.mock('@/contexts/useLanguage', async () => {
 });
 
 import EssayChannelDialog from '../EssayChannelDialog';
-import { initialChoices, recordingTime } from '../channelChoices';
+import {
+  codeText,
+  initialChoices,
+  recordingTime,
+  requestProblem,
+} from '../channelChoices';
 
 const channel = (
   key: string,
@@ -117,13 +126,23 @@ const inspection = (
   error: null,
 });
 
+/** The folder's questions as GET /channels sends them for a job that has
+ *  them: read, nothing started. */
+const reads = (i: ChannelInspection) =>
+  mockGet.mockResolvedValue({ inspection: i, started: false });
+/** A request the backend refused with `code`. */
+const refused = (status: number, code: string, details?: unknown) =>
+  Object.assign(new Error(`Request failed with status code ${status}`), {
+    response: { status, data: { code, ...(details ? { details } : {}) } },
+  });
+
 const onClose = vi.fn();
 const onStarted = vi.fn();
-const open = () =>
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const open = (client: QueryClient = newClient()) =>
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <EssayChannelDialog
         job={{ id: 'job-1', name: '20261217_plate' }}
         onClose={onClose}
@@ -138,7 +157,7 @@ afterEach(() => cleanup());
 
 describe('EssayChannelDialog', () => {
   it('lists the channels with their roles and asks the open one, with no answer preselected', async () => {
-    mockGet.mockResolvedValue(inspection([Q1_NEW]));
+    reads(inspection([Q1_NEW]));
     open();
     const rows = await screen.findAllByTestId('essay-channel-row');
     expect(rows.map(r => r.textContent)).toEqual([
@@ -159,7 +178,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('sends exactly one answer per question and starts the run', async () => {
-    mockGet.mockResolvedValue(inspection([Q1_NEW]));
+    reads(inspection([Q1_NEW]));
     mockAnswer.mockResolvedValue({ status: 'queued' });
     open();
     fireEvent.click(
@@ -181,7 +200,7 @@ describe('EssayChannelDialog', () => {
   it('preselects a run’s own default and labels it a suggestion', async () => {
     // Two fluorescence channels: results.csv holds one of them, and a run
     // nobody asked would have taken the lowest wavelength.
-    mockGet.mockResolvedValue(inspection([Q2]));
+    reads(inspection([Q2]));
     mockAnswer.mockResolvedValue({ status: 'queued' });
     open();
     const suggested = await screen.findByRole('radio', {
@@ -202,7 +221,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('shows the next round in place when the answers raise more questions', async () => {
-    mockGet.mockResolvedValue(inspection([Q1_NEW]));
+    reads(inspection([Q1_NEW]));
     mockAnswer.mockResolvedValueOnce({
       status: 'awaiting_channels',
       inspection: inspection(
@@ -243,7 +262,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('shows why the server refused the answers, in the dialog', async () => {
-    mockGet.mockResolvedValue(inspection([Q1_NEW]));
+    reads(inspection([Q1_NEW]));
     mockAnswer.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 400'), {
         response: {
@@ -267,7 +286,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('Answer later closes without answering', async () => {
-    mockGet.mockResolvedValue(inspection([Q1_NEW]));
+    reads(inspection([Q1_NEW]));
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Answer later' }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -301,7 +320,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('tells the recordings of a well apart by time, positions and files', async () => {
-    mockGet.mockResolvedValue(
+    reads(
       inspection([
         {
           q: 'Q5',
@@ -329,7 +348,7 @@ describe('EssayChannelDialog', () => {
   });
 
   it('a reason this build has no text for reads as an unclear role', async () => {
-    mockGet.mockResolvedValue(
+    reads(
       inspection([{ ...Q1_NEW, params: { name: 'New', reason: 'aReasonAddedLater' } }], [
         channel('IRM', 'trace'),
         channel('New', null, 'aReasonAddedLater'),
@@ -350,7 +369,7 @@ describe('EssayChannelDialog', () => {
       suggestion: null,
       suggestedBy: null,
     });
-    mockGet.mockResolvedValue(
+    reads(
       inspection([q5('D04', ['1', '2', 'both']), q5('D05', ['1', '2', '3', 'both'])])
     );
     mockAnswer.mockResolvedValue({ status: 'queued' });
@@ -371,6 +390,181 @@ describe('EssayChannelDialog', () => {
         { q: 'Q5', target: 'D05', value: 'both' },
       ])
     );
+  });
+});
+
+describe('EssayChannelDialog after a server change', () => {
+  const MEASURE = { name: 'measure (intensity under the microtubules)' };
+
+  it('says the run started when the folder, read only now, asked nothing', async () => {
+    // The worker could not read the folder at upload; opening the dialog
+    // read it, nothing was open, and the server started the run.
+    mockGet.mockResolvedValue({ inspection: inspection([]), started: true });
+    open();
+    expect(await screen.findByTestId('essay-channel-started')).toHaveTextContent(
+      'The server has read the folder’s channels: nothing needs answering, and the run has started.'
+    );
+    // Never an empty round to submit.
+    expect(screen.queryByTestId('essay-channel-submit')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('essay-channel-close'));
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(mockAnswer).not.toHaveBeenCalled();
+  });
+
+  it('offers Run again for a stopped run whose folder, read again, asks nothing', async () => {
+    mockGet.mockRejectedValue(refused(409, 'ESSAYS_NOTHING_TO_ASK'));
+    mockRerun.mockResolvedValue({ status: 'queued' });
+    open();
+    expect(await screen.findByTestId('essay-channel-error')).toHaveTextContent(
+      'The run stopped for questions about the channels, but the folder, read again, raises none.'
+    );
+    expect(screen.queryByTestId('essay-channel-submit')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('essay-channel-rerun'));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(mockRerun).toHaveBeenCalledWith('job-1');
+    expect(mockToastSuccess).toHaveBeenCalledWith('The run has been queued again.');
+  });
+
+  it('asks in place when Run again finds questions after all', async () => {
+    mockGet
+      .mockRejectedValueOnce(refused(409, 'ESSAYS_NOTHING_TO_ASK'))
+      .mockResolvedValueOnce({ inspection: inspection([Q1_NEW]), started: false });
+    mockRerun.mockResolvedValue({ status: 'awaiting_channels' });
+    open();
+    fireEvent.click(await screen.findByTestId('essay-channel-rerun'));
+    expect(await screen.findByTestId('essay-channel-question')).toHaveAttribute(
+      'data-q',
+      'Q1'
+    );
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('does not call a rerun whose folder cannot be measured started', async () => {
+    mockGet.mockRejectedValue(refused(409, 'ESSAYS_NOTHING_TO_ASK'));
+    mockRerun.mockResolvedValue({ status: 'failed' });
+    open();
+    fireEvent.click(await screen.findByTestId('essay-channel-rerun'));
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        'This folder cannot be measured, so nothing was run; its card says why.'
+      )
+    );
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+    // The card shows why; the dialog has nothing left to do.
+    expect(onStarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces questions the server no longer asks with the ones it asks now', async () => {
+    // Asked before the worker was updated: the refusal carries the folder's
+    // questions as they are now, and they replace the round, with why.
+    reads(inspection([Q1_NEW]));
+    mockAnswer.mockRejectedValueOnce(
+      refused(400, 'ESSAYS_ANSWERS_INVALID', {
+        problems: ['Q1 is not asked for New'],
+        inspection: inspection([Q2]),
+      })
+    );
+    open();
+    fireEvent.click(await screen.findByRole('radio', MEASURE));
+    fireEvent.click(submit());
+    const problem = await screen.findByTestId('essay-channel-problem');
+    expect(problem).toHaveTextContent(
+      'The questions about this folder have changed since they were asked'
+    );
+    expect(problem).toHaveTextContent('Q1 is not asked for New');
+    expect(screen.getByTestId('essay-channel-question')).toHaveAttribute(
+      'data-q',
+      'Q2'
+    );
+    // It follows from no answers, so the dialog does not say it does.
+    expect(
+      screen.queryByText(
+        'Your answers settled the previous questions; these follow from them.'
+      )
+    ).not.toBeInTheDocument();
+    mockAnswer.mockResolvedValueOnce({ status: 'queued' });
+    fireEvent.click(submit());
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(mockAnswer).toHaveBeenLastCalledWith('job-1', [
+      { q: 'Q2', target: null, value: 'TIRF_488' },
+    ]);
+  });
+
+  it('stays open while the answers are on their way', async () => {
+    reads(inspection([Q1_NEW]));
+    let reply: (v: unknown) => void = () => undefined;
+    mockAnswer.mockReturnValue(
+      new Promise(resolve => {
+        reply = resolve;
+      })
+    );
+    open();
+    fireEvent.click(await screen.findByRole('radio', MEASURE));
+    fireEvent.click(submit());
+    const later = screen.getByRole('button', { name: 'Answer later' });
+    await waitFor(() => expect(later).toBeDisabled());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    reply({ status: 'queued' });
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a reply that comes after the dialog is gone changes nothing', async () => {
+    reads(inspection([Q1_NEW]));
+    let reply: (v: unknown) => void = () => undefined;
+    mockAnswer.mockReturnValue(
+      new Promise(resolve => {
+        reply = resolve;
+      })
+    );
+    const client = newClient();
+    const view = open(client);
+    fireEvent.click(await screen.findByRole('radio', MEASURE));
+    fireEvent.click(submit());
+    await waitFor(() => expect(client.isMutating()).toBe(1));
+    view.unmount();
+    reply({ status: 'queued' });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    // Observers are told on the next task; let it run.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('codeText', () => {
+  const t = (key: string) => key;
+  const K = 'automatedEssays.channels';
+
+  it('reads the backend code, never the status alone', () => {
+    expect(codeText(refused(400, 'ESSAYS_INPUT_GONE'), t)).toBe(`${K}.inputGone`);
+    expect(codeText(refused(409, 'ESSAYS_STATE_CONFLICT'), t)).toBe(`${K}.changed`);
+    expect(codeText(refused(409, 'ESSAYS_NO_QUESTIONS'), t)).toBe(`${K}.changed`);
+    expect(codeText(refused(409, 'ESSAYS_NOTHING_TO_ASK'), t)).toBe(
+      `${K}.nothingToAsk`
+    );
+    expect(codeText(refused(500, 'ESSAYS_ANSWERS_IGNORED'), t)).toBe(
+      `${K}.answersIgnored`
+    );
+    expect(codeText(refused(503, 'SERVICE_UNAVAILABLE'), t)).toBe(
+      `${K}.unavailable`
+    );
+    // A malformed request is a 400 too: it does not mean the files are gone.
+    expect(codeText(refused(400, 'VALIDATION_ERROR'), t)).toBeNull();
+    expect(codeText(refused(409, 'SOMETHING_ELSE'), t)).toBeNull();
+    expect(codeText(new Error('Network Error'), t)).toBeNull();
+  });
+
+  it('leaves a request it has no text for to the caller', () => {
+    expect(requestProblem(refused(400, 'VALIDATION_ERROR'), t).text).toBe(
+      `${K}.failed`
+    );
+    expect(
+      requestProblem(refused(400, 'VALIDATION_ERROR'), t, 'unavailable').text
+    ).toBe(`${K}.unavailable`);
   });
 });
 

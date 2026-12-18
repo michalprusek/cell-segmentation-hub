@@ -40,6 +40,8 @@ const {
   mockToastInfo,
   mockDeleteEssayJob,
   mockGetEssayChannels,
+  mockRerunEssayJob,
+  mockToastSuccess,
 } = vi.hoisted(() => ({
   mockListEssayJobs: vi.fn(),
   mockUploadEssays: vi.fn(),
@@ -47,6 +49,8 @@ const {
   mockToastInfo: vi.fn(),
   mockDeleteEssayJob: vi.fn(),
   mockGetEssayChannels: vi.fn(),
+  mockRerunEssayJob: vi.fn(),
+  mockToastSuccess: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -56,6 +60,7 @@ vi.mock('@/lib/api', () => ({
     deleteEssayJob: mockDeleteEssayJob,
     getEssayChannels: mockGetEssayChannels,
     answerEssayChannels: vi.fn(),
+    rerunEssayJob: mockRerunEssayJob,
     getEssayDownloadToken: vi.fn(),
     buildEssayDownloadUrl: vi.fn(),
   },
@@ -76,7 +81,11 @@ vi.mock('@/components/essays/EssaysDropzone', () => ({
   ),
 }));
 vi.mock('sonner', () => ({
-  toast: { error: mockToastError, info: mockToastInfo, success: vi.fn() },
+  toast: {
+    error: mockToastError,
+    info: mockToastInfo,
+    success: mockToastSuccess,
+  },
 }));
 // t() looks keys up in the real English file and fills {{x}} as the app
 // does; a key that is not there comes back unchanged, as in the app.
@@ -499,6 +508,43 @@ describe('AutomatedEssays job that waits for channel answers', () => {
     );
   });
 
+  it('an upload whose channels the server could not read yet asks nothing yet', async () => {
+    // The worker was busy or down at upload: there is nothing to ask until
+    // it has read the folder, and the server keeps trying by itself.
+    mockListEssayJobs.mockResolvedValue([]);
+    mockUploadEssays.mockResolvedValue({
+      jobId: 'job-11',
+      status: 'awaiting_channels',
+      channelsPending: true,
+    });
+    renderWaitingPage();
+    fireEvent.click(screen.getByTestId('essays-dropzone'));
+    fireEvent.click(await screen.findByText('Upload & process'));
+    await waitFor(() =>
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        'Upload complete — the server could not read the folder’s channels yet. It keeps trying, then starts the run by itself or asks you on the job’s card.'
+      )
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+    expect(mockGetEssayChannels).not.toHaveBeenCalled();
+  });
+
+  it('a job whose channels are not read yet waits for the server, with nothing to answer', async () => {
+    mockListEssayJobs.mockResolvedValue([
+      { ...waiting, hasChannelQuestions: false },
+    ]);
+    renderWaitingPage();
+    expect(await screen.findByText('Reading channels')).toBeInTheDocument();
+    expect(screen.queryByText('Needs answers')).not.toBeInTheDocument();
+    expect(screen.getByTestId('essay-job-channels-pending')).toHaveTextContent(
+      'Waiting until the server can read the folder’s channels. The run then starts by itself, or you are asked here.'
+    );
+    expect(screen.queryByTestId('essay-job-answer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('essay-job-questions')).not.toBeInTheDocument();
+    // It is not with the worker either, so it can go.
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
   it('an upload that asks nothing opens nothing', async () => {
     mockListEssayJobs.mockResolvedValue([]);
     mockUploadEssays.mockResolvedValue({ jobId: 'job-10', status: 'queued' });
@@ -511,6 +557,102 @@ describe('AutomatedEssays job that waits for channel answers', () => {
     );
     expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
     expect(mockGetEssayChannels).not.toHaveBeenCalled();
+  });
+});
+
+describe('AutomatedEssays run again', () => {
+  // A run nobody answered questions for is asked first: the folder may raise
+  // questions now (a worker update, or a run from before the questions).
+  const finished = job({
+    status: 'failed',
+    error: 'evaluate.py exited with code 1',
+    resultZipKey: null,
+    canRerun: true,
+    keepInput: true,
+    hasChannelQuestions: false,
+  });
+  const runAgain = async () => {
+    mockListEssayJobs.mockResolvedValue([finished]);
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <AutomatedEssays />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(await screen.findByRole('button', { name: /Run again/ }));
+    await waitFor(() => expect(mockRerunEssayJob).toHaveBeenCalledWith('job-1'));
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a run that starts says so and opens nothing', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'queued' });
+    await runAgain();
+    await waitFor(() =>
+      expect(mockToastSuccess).toHaveBeenCalledWith(
+        'The run has been queued again.'
+      )
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+  });
+
+  it('a folder that asks now opens its questions instead of running on defaults', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'awaiting_channels' });
+    mockGetEssayChannels.mockReturnValue(new Promise(() => undefined));
+    await runAgain();
+    expect(await screen.findByTestId('essay-channel-dialog')).toBeInTheDocument();
+    expect(mockGetEssayChannels).toHaveBeenCalledWith('job-1');
+    expect(
+      screen.getByRole('heading', { name: 'Channels of 20260601_201313_389' })
+    ).toBeInTheDocument();
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('a folder that cannot be measured is not reported as started', async () => {
+    mockRerunEssayJob.mockResolvedValue({ status: 'failed' });
+    await runAgain();
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        'This folder cannot be measured, so nothing was run; its card says why.'
+      )
+    );
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'its files are gone',
+      400,
+      'ESSAYS_INPUT_GONE',
+      'The uploaded files are no longer stored, so this folder cannot be run again. Upload it again to measure it.',
+    ],
+    [
+      'the folder cannot be read now',
+      503,
+      'SERVICE_UNAVAILABLE',
+      'The analysis service could not read the folder right now, so nothing was started and the run is unchanged. Try again later.',
+    ],
+    [
+      'the service took the run without its answers',
+      500,
+      'ESSAYS_ANSWERS_IGNORED',
+      'The analysis service took the run without your answers (it is older than the channel questions), so the job is marked failed. Run it again once the service has been updated.',
+    ],
+    // A 400 is also a malformed request: it does not mean the files are gone.
+    ['anything else', 400, 'VALIDATION_ERROR', 'Could not start the run again.'],
+  ])('a refusal because %s is told by its code', async (_why, status, code, text) => {
+    mockRerunEssayJob.mockRejectedValue(
+      Object.assign(new Error(`Request failed with status code ${status}`), {
+        response: { status, data: { code } },
+      })
+    );
+    await runAgain();
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(text));
   });
 });
 

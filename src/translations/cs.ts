@@ -2403,11 +2403,11 @@ export default {
         step2:
           'Přetáhněte složku se soubory .nd2 na stránku, nebo použijte tlačítko pro výběr složky',
         channels:
-          'Pokud má složka otázky ke svým kanálům, okno se na ně zeptá hned po nahrání; dokud neodpovíte, nic se nespustí. Složka bez otázek se spustí hned',
+          'Pokud má složka otázky ke svým kanálům, okno se na ně zeptá hned po nahrání; dokud neodpovíte, nic se nespustí. Složka bez otázek se spustí hned. Když server kanály zatím přečíst nedokáže, karta úlohy to uvede a běh se spustí sám, nebo karta nabídne otázky, jakmile to půjde',
         step3:
           'Vyčkejte — úlohy běží po jedné a seznam se sám obnovuje, dokud něco běží',
         step4:
-          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání',
+          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání. Úloha, ke které nikdo na otázky neodpovídal, nejdřív složku znovu načte a zeptá se, pokud teď nějaké otázky klade',
       },
       results: 'Co dostanete zpět',
       resultsList: {
@@ -3307,6 +3307,12 @@ export default {
       'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud není změřený některý nahraný kanál nebo některá jamka, nebo některý kanál nemá roli.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
+    rerunNotMeasurable:
+      'Tuto složku nelze změřit, a tak se nic nespustilo; důvod je uvedený na její kartě.',
+    rerunUnavailable:
+      'Analytická služba teď složku nedokázala načíst, takže se nic nespustilo a běh zůstal beze změny. Zkuste to později.',
+    rerunInputGone:
+      'Nahrané soubory už nejsou uložené, takže tuto složku nelze spustit znovu. Pro změření ji nahrajte znovu.',
     rerunConfirm:
       'Spustit tuto složku znovu? Použijí se soubory, které už jsou na serveru.',
     rerunConfirmReplace:
@@ -3358,6 +3364,10 @@ export default {
       'Nahrávání dokončeno — odpovězte na otázky ke kanálům složky a běh se spustí.',
     notMeasurable:
       'Nahrávání dokončeno, ale tuto složku nejde změřit; proč, uvádí její karta.',
+    channelsPending:
+      'Nahráno — server zatím nedokázal přečíst kanály složky. Zkouší to dál a pak běh spustí sám, nebo se vás zeptá na kartě úlohy.',
+    awaitingChannelsPending:
+      'Čeká se, až server přečte kanály složky. Běh se pak spustí sám, nebo se vás zeptá tady.',
     notice: {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
@@ -3455,12 +3465,24 @@ export default {
         'Nahrané soubory už nejsou uložené, takže na otázky nejde odpovědět.',
       changed:
         'Úloha se mezitím změnila. Zavřete toto okno a otevřete ho znovu.',
+      questionsChanged:
+        'Otázky k této složce se od chvíle, kdy byly položeny, změnily (analýza byla aktualizována). Odpovězte prosím na nové:',
+      nothingToAsk:
+        'Běh se zastavil kvůli otázkám ke kanálům, ale složka po novém načtení žádné neklade. Spusťte ho znovu: běh složku načte nanovo.',
+      answersIgnored:
+        'Analytická služba převzala běh bez vašich odpovědí (je starší než otázky ke kanálům), proto je úloha označená jako neúspěšná. Spusťte ji znovu, až bude služba aktualizovaná.',
+      startedNoQuestions:
+        'Server přečetl kanály složky: není potřeba nic odpovídat a běh se spustil.',
     },
     error: {
       emptyOutput:
         'Běh skončil, aniž by v results.csv bylo cokoli změřeno, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
       channelsExpired:
         'Na otázky ke kanálům této složky nikdo neodpověděl dřív, než vypršely její nahrané soubory, a ty byly smazány. Chcete-li ji změřit, nahrajte složku znovu.',
+      channelsUnread:
+        'Server nedokázal 6 hodin přečíst kanály této složky, takže se nic nespustilo. Zkuste to znovu tlačítkem Spustit znovu; nahrané soubory jsou stále uložené.',
+      answersIgnored:
+        'Analytická služba převzala tento běh bez vašich odpovědí ke kanálům (je starší než otázky), takže se jeho výsledek nepoužije. Spusťte ho znovu, až bude služba aktualizovaná.',
     },
     status: {
       queued: 'Ve frontě',
@@ -3468,6 +3490,7 @@ export default {
       completed: 'Dokončeno',
       failed: 'Selhalo',
       awaiting_channels: 'Čeká na odpovědi',
+      readingChannels: 'Čte kanály',
     },
   },
   kymographEditor: {

@@ -2454,11 +2454,11 @@ export default {
         step2:
           'Ziehen Sie den Ordner mit den .nd2-Dateien auf die Seite oder nutzen Sie die Schaltfläche zur Ordnerauswahl',
         channels:
-          'Wirft der Ordner Fragen zu seinen Kanälen auf, stellt ein Dialog sie direkt nach dem Hochladen; bis Sie antworten, läuft nichts. Ein Ordner ohne Fragen startet sofort',
+          'Wirft der Ordner Fragen zu seinen Kanälen auf, stellt ein Dialog sie direkt nach dem Hochladen; bis Sie antworten, läuft nichts. Ein Ordner ohne Fragen startet sofort. Kann der Server die Kanäle noch nicht lesen, sagt die Karte des Auftrags das, und der Lauf startet von selbst, oder die Karte bietet seine Fragen an, sobald er es kann',
         step3:
           'Warten Sie — Aufträge laufen nacheinander, und die Liste aktualisiert sich selbst, solange etwas läuft',
         step4:
-          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen',
+          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen. Ein Auftrag, dessen Fragen niemand beantwortet hat, liest seinen Ordner zuerst neu und fragt, falls der Ordner jetzt Fragen stellt',
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
@@ -3369,6 +3369,12 @@ export default {
       'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal oder ein Well nicht gemessen wurde oder ein Kanal keine Rolle hat.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
+    rerunNotMeasurable:
+      'Dieser Ordner kann nicht gemessen werden, daher wurde nichts gestartet; seine Karte nennt den Grund.',
+    rerunUnavailable:
+      'Der Analysedienst konnte den Ordner gerade nicht lesen; es wurde nichts gestartet und der Lauf bleibt unverändert. Versuchen Sie es später erneut.',
+    rerunInputGone:
+      'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher kann dieser Ordner nicht erneut ausgeführt werden. Laden Sie ihn erneut hoch, um ihn zu messen.',
     rerunConfirm:
       'Diesen Ordner erneut ausführen? Es werden die bereits auf dem Server gespeicherten Dateien verwendet.',
     rerunConfirmReplace:
@@ -3421,6 +3427,10 @@ export default {
       'Hochladen abgeschlossen — beantworten Sie die Fragen zu den Kanälen des Ordners, um den Lauf zu starten.',
     notMeasurable:
       'Hochladen abgeschlossen, aber dieser Ordner lässt sich nicht messen; seine Karte nennt den Grund.',
+    channelsPending:
+      'Hochladen abgeschlossen — der Server konnte die Kanäle des Ordners noch nicht lesen. Er versucht es weiter und startet den Lauf dann selbst oder fragt Sie auf der Karte des Auftrags.',
+    awaitingChannelsPending:
+      'Wartet, bis der Server die Kanäle des Ordners lesen kann. Der Lauf startet dann von selbst, oder Sie werden hier gefragt.',
     notice: {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
@@ -3524,12 +3534,24 @@ export default {
         'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher lassen sich die Fragen nicht beantworten.',
       changed:
         'Dieser Auftrag hat sich inzwischen geändert. Schließen Sie dieses Fenster und öffnen Sie es erneut.',
+      questionsChanged:
+        'Die Fragen zu diesem Ordner haben sich geändert, seit sie gestellt wurden (die Analyse wurde aktualisiert). Bitte beantworten Sie die neuen:',
+      nothingToAsk:
+        'Der Lauf hat wegen Fragen zu den Kanälen angehalten, aber der erneut gelesene Ordner stellt keine. Führen Sie ihn erneut aus: Der Lauf liest den Ordner neu.',
+      answersIgnored:
+        'Der Analysedienst hat den Lauf ohne Ihre Antworten übernommen (er ist älter als die Kanalfragen), daher ist der Auftrag als fehlgeschlagen markiert. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
+      startedNoQuestions:
+        'Der Server hat die Kanäle des Ordners gelesen: Es gibt nichts zu beantworten, und der Lauf hat begonnen.',
     },
     error: {
       emptyOutput:
         'Der Lauf endete, ohne dass in results.csv etwas gemessen wurde, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
       channelsExpired:
         'Die Fragen zu den Kanälen dieses Ordners wurden nicht beantwortet, bevor seine hochgeladenen Dateien abliefen; sie wurden gelöscht. Laden Sie den Ordner erneut hoch, um ihn zu messen.',
+      channelsUnread:
+        'Der Server konnte die Kanäle dieses Ordners 6 Stunden lang nicht lesen, daher wurde nichts ausgeführt. Versuchen Sie es mit „Erneut ausführen“ noch einmal; die hochgeladenen Dateien sind noch gespeichert.',
+      answersIgnored:
+        'Der Analysedienst hat diesen Lauf ohne Ihre Antworten zu den Kanälen übernommen (er ist älter als die Fragen), daher wird sein Ergebnis nicht verwendet. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
     },
     status: {
       queued: 'In Warteschlange',
@@ -3537,6 +3559,7 @@ export default {
       completed: 'Abgeschlossen',
       failed: 'Fehlgeschlagen',
       awaiting_channels: 'Wartet auf Antworten',
+      readingChannels: 'Liest Kanäle',
     },
   },
   kymographEditor: {

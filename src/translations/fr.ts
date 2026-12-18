@@ -2446,11 +2446,11 @@ export default {
         step2:
           'Glissez le dossier de fichiers .nd2 sur la page, ou utilisez le bouton de sélection de dossier',
         channels:
-          'Si le dossier soulève des questions sur ses canaux, une boîte de dialogue les pose juste après l’import ; rien ne s’exécute tant que vous n’avez pas répondu. Un dossier sans question démarre aussitôt',
+          'Si le dossier soulève des questions sur ses canaux, une boîte de dialogue les pose juste après l’import ; rien ne s’exécute tant que vous n’avez pas répondu. Un dossier sans question démarre aussitôt. Si le serveur ne peut pas encore lire les canaux, la carte de la tâche l’indique, et le traitement démarre tout seul, ou la carte propose ses questions, dès qu’il le peut',
         step3:
           'Patientez : les tâches s’exécutent une par une et la liste se rafraîchit d’elle-même tant qu’une tâche est en cours',
         step4:
-          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter',
+          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter. Une tâche dont personne n’a répondu aux questions relit d’abord son dossier et pose les questions s’il en soulève maintenant',
       },
       results: 'Ce que vous recevez',
       resultsList: {
@@ -3360,6 +3360,12 @@ export default {
       'Relance ce dossier à partir des fichiers déjà présents sur le serveur — aucun nouvel envoi nécessaire. Les fichiers téléversés sont conservés 30 jours après un traitement, et tant qu’un canal enregistré ou un puits n’a pas été mesuré, ou qu’un canal n’a pas de rôle.',
     rerunStarted: "Le traitement a été remis en file d'attente.",
     rerunFailed: 'Impossible de relancer le traitement.',
+    rerunNotMeasurable:
+      'Ce dossier ne peut pas être mesuré, donc rien n’a été lancé ; sa carte indique pourquoi.',
+    rerunUnavailable:
+      'Le service d’analyse n’a pas pu lire le dossier pour le moment ; rien n’a été lancé et le traitement reste inchangé. Réessayez plus tard.',
+    rerunInputGone:
+      'Les fichiers téléversés ne sont plus stockés, ce dossier ne peut donc pas être relancé. Téléversez-le à nouveau pour le mesurer.',
     rerunConfirm:
       'Relancer ce dossier ? Les fichiers déjà stockés sur le serveur seront utilisés.',
     rerunConfirmReplace:
@@ -3413,6 +3419,10 @@ export default {
       'Import terminé — répondez aux questions sur les canaux du dossier pour lancer l’exécution.',
     notMeasurable:
       'Import terminé, mais ce dossier ne peut pas être mesuré ; sa carte indique pourquoi.',
+    channelsPending:
+      'Import terminé — le serveur n’a pas encore pu lire les canaux du dossier. Il continue d’essayer, puis lance le traitement lui-même ou vous pose les questions sur la carte de la tâche.',
+    awaitingChannelsPending:
+      'En attente que le serveur puisse lire les canaux du dossier. Le traitement démarre ensuite tout seul, ou les questions vous sont posées ici.',
     notice: {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',
@@ -3515,12 +3525,24 @@ export default {
         'Les fichiers importés ne sont plus conservés, il n’est donc plus possible de répondre aux questions.',
       changed:
         'Cette tâche a changé entre-temps. Fermez cette fenêtre et rouvrez-la.',
+      questionsChanged:
+        'Les questions sur ce dossier ont changé depuis qu’elles ont été posées (l’analyse a été mise à jour). Répondez aux nouvelles :',
+      nothingToAsk:
+        'Le traitement s’est arrêté pour des questions sur les canaux, mais le dossier, relu, n’en pose aucune. Relancez-le : le traitement relit le dossier.',
+      answersIgnored:
+        'Le service d’analyse a pris le traitement sans vos réponses (il est antérieur aux questions sur les canaux), la tâche est donc marquée en échec. Relancez-la une fois le service mis à jour.',
+      startedNoQuestions:
+        'Le serveur a lu les canaux du dossier : il n’y a rien à répondre, et le traitement a démarré.',
     },
     error: {
       emptyOutput:
         'Le traitement s’est terminé sans aucune mesure dans results.csv, donc rien n’a été empaqueté. Relancez-le — les fichiers téléversés sont toujours stockés.',
       channelsExpired:
         'Personne n’a répondu aux questions sur les canaux de ce dossier avant l’expiration de ses fichiers importés, qui ont été supprimés. Importez de nouveau le dossier pour le mesurer.',
+      channelsUnread:
+        'Le serveur n’a pas pu lire les canaux de ce dossier pendant 6 heures, rien n’a donc été lancé. Utilisez « Relancer » pour réessayer ; les fichiers importés sont toujours conservés.',
+      answersIgnored:
+        'Le service d’analyse a pris ce traitement sans vos réponses sur les canaux (il est antérieur aux questions), son résultat n’est donc pas utilisé. Relancez-le une fois le service mis à jour.',
     },
     status: {
       queued: 'En file d’attente',
@@ -3528,6 +3550,7 @@ export default {
       completed: 'Terminé',
       failed: 'Échec',
       awaiting_channels: 'En attente de réponses',
+      readingChannels: 'Lecture des canaux',
     },
   },
   kymographEditor: {

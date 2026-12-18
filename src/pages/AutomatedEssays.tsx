@@ -20,11 +20,16 @@ import EssaysDropzone from '@/components/essays/EssaysDropzone';
 import EssayNotices from '@/components/essays/EssayNotices';
 import EssayChannelDialog from '@/components/essays/EssayChannelDialog';
 import { essayErrorText } from '@/components/essays/essayText';
+import { rerunErrorText } from '@/components/essays/channelChoices';
 import { folderNameFromFiles } from '@/components/essays/folderName';
 import { useLanguage } from '@/contexts/useLanguage';
 import apiClient from '@/lib/api';
 import { isEssaysTooManyFilesError } from '@/lib/errorUtils';
-import { ESSAYS_MAX_FILES, type EssayJob } from '@/types/essays';
+import {
+  ESSAYS_MAX_FILES,
+  channelsPending,
+  type EssayJob,
+} from '@/types/essays';
 
 const humanSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -72,10 +77,15 @@ const AutomatedEssays: React.FC = () => {
   const { data: jobs = [] } = useQuery({
     queryKey: ['essay-jobs'],
     queryFn: () => apiClient.listEssayJobs(),
-    // Poll while any job is active so status/progress stay live.
+    // Poll while any job is active so status/progress stay live, and while
+    // one waits for the worker to read its channels: the server starts it or
+    // stores its questions by itself.
     refetchInterval: query => {
       const list = (query.state.data as EssayJob[] | undefined) ?? [];
-      return list.some(j => j.status === 'queued' || j.status === 'running')
+      return list.some(
+        j =>
+          j.status === 'queued' || j.status === 'running' || channelsPending(j)
+      )
         ? 3000
         : false;
     },
@@ -94,7 +104,11 @@ const AutomatedEssays: React.FC = () => {
     onSuccess: res => {
       // Asked here, once per upload, and never from the polled list: a
       // dialog opened from the list would open again on every refetch.
-      if (res.status === 'awaiting_channels') {
+      if (res.status === 'awaiting_channels' && res.channelsPending) {
+        // Nothing to ask yet: the card says so until the server has read
+        // the channels, then starts the run or offers the questions.
+        toast.info(t('automatedEssays.channelsPending'));
+      } else if (res.status === 'awaiting_channels') {
         toast.info(t('automatedEssays.channelsAsked'));
         // No folder name from the browser: the server named the run itself,
         // and the dialog says "the uploaded folder" instead.
@@ -135,12 +149,23 @@ const AutomatedEssays: React.FC = () => {
   });
 
   const rerunMutation = useMutation({
-    mutationFn: (jobId: string) => apiClient.rerunEssayJob(jobId),
-    onSuccess: () => {
-      toast.success(t('automatedEssays.rerunStarted'));
+    mutationFn: (job: EssayJob) => apiClient.rerunEssayJob(job.id),
+    onSuccess: (res, job) => {
+      // A job nobody answered questions for is asked first; a folder that
+      // asks now waits for its answers instead of running on defaults.
+      if (res.status === 'awaiting_channels') {
+        toast.info(t('automatedEssays.channelsAsked'));
+        setAsking({ id: job.id, name: job.name });
+      } else if (res.status === 'failed') {
+        // Read again, the folder cannot be measured: nothing started, and
+        // the card shows the reason the worker gave.
+        toast.error(t('automatedEssays.rerunNotMeasurable'));
+      } else {
+        toast.success(t('automatedEssays.rerunStarted'));
+      }
       queryClient.invalidateQueries({ queryKey: ['essay-jobs'] });
     },
-    onError: () => toast.error(t('automatedEssays.rerunFailed')),
+    onError: (e: unknown) => toast.error(rerunErrorText(e, t)),
   });
 
   /** The re-run replaces this job's existing result, so say so before starting
@@ -149,7 +174,7 @@ const AutomatedEssays: React.FC = () => {
     const warn = job.resultZipKey
       ? String(t('automatedEssays.rerunConfirmReplace'))
       : String(t('automatedEssays.rerunConfirm'));
-    if (window.confirm(warn)) rerunMutation.mutate(job.id);
+    if (window.confirm(warn)) rerunMutation.mutate(job);
   };
 
   /** Deleting a run cannot be undone and takes its uploaded files with it,
@@ -258,7 +283,9 @@ const AutomatedEssays: React.FC = () => {
                         {job.name}
                       </span>
                       <Badge variant={statusVariant(job.status)}>
-                        {t(`automatedEssays.status.${job.status}`)}
+                        {channelsPending(job)
+                          ? t('automatedEssays.status.readingChannels')
+                          : t(`automatedEssays.status.${job.status}`)}
                       </Badge>
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -305,6 +332,17 @@ const AutomatedEssays: React.FC = () => {
                     </div>
                     {(job.status === 'running' || job.status === 'queued') && (
                       <Progress value={job.progress} className="mt-2" />
+                    )}
+                    {channelsPending(job) && (
+                      <div
+                        data-testid="essay-job-channels-pending"
+                        className="flex items-start gap-1 text-xs mt-2 text-gray-500 dark:text-gray-400"
+                      >
+                        <Loader2 className="h-3 w-3 shrink-0 mt-0.5 animate-spin" />
+                        <span className="break-words">
+                          {t('automatedEssays.awaitingChannelsPending')}
+                        </span>
+                      </div>
                     )}
                     {job.hasChannelQuestions && (
                       <div

@@ -2431,11 +2431,11 @@ export default {
         step2:
           'Drag the folder of .nd2 files onto the page, or use the Select folder button',
         channels:
-          'If the folder raises questions about its channels, a dialog asks them right after the upload; nothing runs until you answer. A folder that asks nothing starts at once',
+          'If the folder raises questions about its channels, a dialog asks them right after the upload; nothing runs until you answer. A folder that asks nothing starts at once. When the server cannot read the channels yet, the job’s card says so, and the run starts by itself, or the card offers its questions, once it can',
         step3:
           'Wait — jobs run one at a time and the list refreshes itself while anything is running',
         step4:
-          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time',
+          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time. A job nobody answered questions for reads its folder again first, and asks if the folder raises questions now',
       },
       results: 'What you get back',
       resultsList: {
@@ -3359,6 +3359,12 @@ export default {
       'Run this folder again using the files already on the server — no re-upload needed. Uploaded files are kept for 30 days after a run, and for as long as a recorded channel or a well has not been measured, or a channel has no role.',
     rerunStarted: 'The run has been queued again.',
     rerunFailed: 'Could not start the run again.',
+    rerunNotMeasurable:
+      'This folder cannot be measured, so nothing was run; its card says why.',
+    rerunUnavailable:
+      'The analysis service could not read the folder right now, so nothing was started and the run is unchanged. Try again later.',
+    rerunInputGone:
+      'The uploaded files are no longer stored, so this folder cannot be run again. Upload it again to measure it.',
     rerunConfirm:
       'Run this folder again? It uses the files already stored on the server.',
     rerunConfirmReplace:
@@ -3410,6 +3416,10 @@ export default {
       'Upload complete — answer the questions about the folder’s channels to start the run.',
     notMeasurable:
       'Upload complete, but this folder cannot be measured; its card says why.',
+    channelsPending:
+      'Upload complete — the server could not read the folder’s channels yet. It keeps trying, then starts the run by itself or asks you on the job’s card.',
+    awaitingChannelsPending:
+      'Waiting until the server can read the folder’s channels. The run then starts by itself, or you are asked here.',
     notice: {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
@@ -3509,12 +3519,24 @@ export default {
         'The uploaded files are no longer stored, so these questions cannot be answered.',
       changed:
         'This job has changed in the meantime. Close this window and open it again.',
+      questionsChanged:
+        'The questions about this folder have changed since they were asked (the analysis was updated). Please answer the new ones:',
+      nothingToAsk:
+        'The run stopped for questions about the channels, but the folder, read again, raises none. Run it again: the run reads the folder afresh.',
+      answersIgnored:
+        'The analysis service took the run without your answers (it is older than the channel questions), so the job is marked failed. Run it again once the service has been updated.',
+      startedNoQuestions:
+        'The server has read the folder’s channels: nothing needs answering, and the run has started.',
     },
     error: {
       emptyOutput:
         'The run finished with nothing measured in results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
       channelsExpired:
         'Nobody answered the questions about this folder’s channels before its uploaded files expired, so they were removed. Upload the folder again to measure it.',
+      channelsUnread:
+        'The server could not read this folder’s channels for 6 hours, so nothing was run. Use Run again to try once more; the uploaded files are still stored.',
+      answersIgnored:
+        'The analysis service took this run without your answers about the channels (it is older than the questions), so its result is not used. Run it again once the service has been updated.',
     },
     status: {
       queued: 'Queued',
@@ -3522,6 +3544,7 @@ export default {
       completed: 'Completed',
       failed: 'Failed',
       awaiting_channels: 'Needs answers',
+      readingChannels: 'Reading channels',
     },
   },
   kymographEditor: {

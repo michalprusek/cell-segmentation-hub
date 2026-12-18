@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import {
@@ -25,10 +25,20 @@ import {
   initialChoices,
   questionId,
   recordingTime,
+  requestCode,
   requestProblem,
+  rerunErrorText,
 } from './channelChoices';
 
 const K = CHANNEL_KEYS;
+
+/** What the dialog shows above a round: why it is asked again, or what
+ *  went wrong with the last answers. */
+type Problem = { text: string; problems: string[] };
+
+/** Every request the dialog makes for a job starts with this key, so the
+ *  dialog knows while one is under way and does not close under it. */
+const mutationKey = (jobId: string | null) => ['essay-channel', jobId];
 
 /**
  * The channel questions of an Automated Essays folder, asked before its run.
@@ -65,20 +75,143 @@ export default function EssayChannelDialog({
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
-  // A later round, as the answers to the previous one returned it. Kept with
-  // the job it belongs to, so the dialog of another job never shows it.
+  // A later round, as the answers to the previous one returned it, with what
+  // to say above it. Kept with the job it belongs to, so the dialog of
+  // another job never shows it.
   const [round, setRound] = useState<{
     jobId: string;
     n: number;
     inspection: ChannelInspection;
+    notice: Problem | null;
   } | null>(null);
   const later = round !== null && round.jobId === jobId ? round : null;
-  const inspection = later?.inspection ?? query.data ?? null;
+  const inspection = later?.inspection ?? query.data?.inspection ?? null;
+  // Answers or a rerun under way: the dialog stays open until the server
+  // has said what became of them (Esc and the overlay included), so no
+  // reply lands on a dialog that shows another job or none.
+  const busy = useIsMutating({ mutationKey: mutationKey(jobId) }) > 0;
+  const rerun = useMutation({
+    mutationKey: mutationKey(jobId),
+    mutationFn: (id: string) => apiClient.rerunEssayJob(id),
+  });
 
   const close = () => {
+    if (busy) return;
     setRound(null);
     onClose();
   };
+  // A run that stopped for questions the folder, read again, no longer
+  // asks: running it again reads the folder afresh.
+  const runAgain = (id: string) =>
+    rerun.mutate(id, {
+      onSuccess: res => {
+        if (res.status === 'awaiting_channels') {
+          void query.refetch();
+          return;
+        }
+        if (res.status === 'failed') {
+          toast.error(t('automatedEssays.rerunNotMeasurable'));
+        } else {
+          toast.success(t('automatedEssays.rerunStarted'));
+        }
+        onStarted();
+      },
+      onError: e => toast.error(rerunErrorText(e, t)),
+    });
+
+  const message = (text: string, testId: string, tone: 'error' | 'info') => (
+    <p
+      className={`flex items-start gap-1 text-sm ${
+        tone === 'error' ? 'text-red-500' : 'text-gray-600 dark:text-gray-300'
+      }`}
+      data-testid={testId}
+    >
+      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+      {text}
+    </p>
+  );
+
+  let body: JSX.Element;
+  if (inspection === null) {
+    if (query.isError && requestCode(query.error) === 'ESSAYS_NOTHING_TO_ASK') {
+      body = (
+        <div className="space-y-4">
+          {message(String(t(`${K}.nothingToAsk`)), 'essay-channel-error', 'error')}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              data-testid="essay-channel-close"
+              disabled={busy}
+              onClick={() => close()}
+            >
+              {t('common.close')}
+            </Button>
+            <Button
+              data-testid="essay-channel-rerun"
+              disabled={busy}
+              onClick={() => runAgain(jobId as string)}
+            >
+              {rerun.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {t('automatedEssays.rerun')}
+            </Button>
+          </DialogFooter>
+        </div>
+      );
+    } else if (query.isError) {
+      body = message(
+        requestProblem(query.error, t, 'unavailable').text,
+        'essay-channel-error',
+        'error'
+      );
+    } else {
+      body = (
+        <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {t(`${K}.loading`)}
+        </p>
+      );
+    }
+  } else if (later === null && query.data?.started === true) {
+    // The job waited for the worker to read its channels; reading them now
+    // found nothing to ask, and the server started the run.
+    body = (
+      <div className="space-y-4">
+        {message(String(t(`${K}.startedNoQuestions`)), 'essay-channel-started', 'info')}
+        <DialogFooter>
+          <Button data-testid="essay-channel-close" onClick={() => onStarted()}>
+            {t('common.close')}
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  } else if (inspection.questions.length === 0 && inspection.error === null) {
+    // Never an empty round to submit: answering nothing would only start a
+    // run that stops again. The server does not send one; if it ever does,
+    // the job moved on since it was read.
+    body = message(String(t(`${K}.changed`)), 'essay-channel-error', 'error');
+  } else {
+    body = (
+      <ChannelForm
+        key={`${jobId}:${later?.n ?? 0}`}
+        jobId={jobId as string}
+        inspection={inspection}
+        notice={later?.notice ?? null}
+        onRound={(next, notice) =>
+          setRound(prev => ({
+            jobId: jobId as string,
+            n: (prev?.jobId === jobId ? prev.n : 0) + 1,
+            inspection: next,
+            notice,
+          }))
+        }
+        onStarted={() => {
+          setRound(null);
+          onStarted();
+        }}
+        onCancel={close}
+      />
+    );
+  }
 
   return (
     <Dialog open={jobId !== null} onOpenChange={o => !o && close()}>
@@ -93,43 +226,14 @@ export default function EssayChannelDialog({
               : t(`${K}.titleUnnamed`)}
           </DialogTitle>
           <DialogDescription>
-            {later ? t(`${K}.nextRound`) : t(`${K}.intro`)}
+            {/* A round that replaces questions the server no longer asks
+                says so itself, above the form: it follows from no answers. */}
+            {later !== null && later.notice === null
+              ? t(`${K}.nextRound`)
+              : t(`${K}.intro`)}
           </DialogDescription>
         </DialogHeader>
-        {inspection === null ? (
-          query.isError ? (
-            <p
-              className="flex items-start gap-1 text-sm text-red-500"
-              data-testid="essay-channel-error"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              {requestProblem(query.error, t, 'unavailable').text}
-            </p>
-          ) : (
-            <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t(`${K}.loading`)}
-            </p>
-          )
-        ) : (
-          <ChannelForm
-            key={`${jobId}:${later?.n ?? 0}`}
-            jobId={jobId as string}
-            inspection={inspection}
-            onRound={next =>
-              setRound(prev => ({
-                jobId: jobId as string,
-                n: (prev?.jobId === jobId ? prev.n : 0) + 1,
-                inspection: next,
-              }))
-            }
-            onStarted={() => {
-              setRound(null);
-              onStarted();
-            }}
-            onCancel={close}
-          />
-        )}
+        {body}
       </DialogContent>
     </Dialog>
   );
@@ -138,13 +242,16 @@ export default function EssayChannelDialog({
 function ChannelForm({
   jobId,
   inspection,
+  notice,
   onRound,
   onStarted,
   onCancel,
 }: {
   jobId: string;
   inspection: ChannelInspection;
-  onRound: (next: ChannelInspection) => void;
+  /** Shown above the round until the next answers are sent. */
+  notice: Problem | null;
+  onRound: (next: ChannelInspection, notice: Problem | null) => void;
   onStarted: () => void;
   onCancel: () => void;
 }): JSX.Element {
@@ -155,10 +262,7 @@ function ChannelForm({
   const [choices, setChoices] = useState<Record<string, string>>(() =>
     initialChoices(questions)
   );
-  const [problem, setProblem] = useState<{
-    text: string;
-    problems: string[];
-  } | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(notice);
 
   const nameOf = (key: unknown): string =>
     channels.find(c => c.key === key)?.name ?? String(key ?? '');
@@ -179,18 +283,48 @@ function ChannelForm({
   }));
   const complete = answers.every(a => a.value !== '');
 
+  // The reply is acted on by callbacks given to mutate(), not to
+  // useMutation: those run only while this form is mounted, so a reply never
+  // reaches the round or the job the dialog no longer shows.
   const submit = useMutation({
-    mutationFn: () => apiClient.answerEssayChannels(jobId, answers),
-    onSuccess: res => {
-      if (res.status === 'awaiting_channels') {
-        onRound(res.inspection);
-        return;
-      }
-      toast.success(t(`${K}.started`));
-      onStarted();
-    },
-    onError: e => setProblem(requestProblem(e, t)),
+    mutationKey: mutationKey(jobId),
+    mutationFn: (sent: ChannelAnswer[]) =>
+      apiClient.answerEssayChannels(jobId, sent),
   });
+  const send = () => {
+    setProblem(null);
+    submit.mutate(answers, {
+      onSuccess: res => {
+        if (res.status === 'awaiting_channels') {
+          onRound(res.inspection, null);
+          return;
+        }
+        toast.success(t(`${K}.started`));
+        onStarted();
+      },
+      onError: e => {
+        // The folder asks other questions now than the ones answered (they
+        // were asked before the worker was updated): the new ones replace
+        // this round, with why.
+        const details = (
+          e as {
+            response?: {
+              data?: { details?: { inspection?: ChannelInspection } };
+            };
+          }
+        )?.response?.data?.details;
+        const p = requestProblem(e, t);
+        if (requestCode(e) === 'ESSAYS_ANSWERS_INVALID' && details?.inspection) {
+          onRound(details.inspection, {
+            text: String(t(`${K}.questionsChanged`)),
+            problems: p.problems,
+          });
+          return;
+        }
+        setProblem(p);
+      },
+    });
+  };
 
   const questionText = (q: ChannelQuestion): string => {
     switch (q.q) {
@@ -420,16 +554,22 @@ function ChannelForm({
       )}
 
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
+        <Button
+          variant="outline"
+          disabled={submit.isPending}
+          onClick={() => onCancel()}
+        >
           {t(`${K}.later`)}
         </Button>
         <Button
           data-testid="essay-channel-submit"
-          disabled={!complete || submit.isPending || inspection.error !== null}
-          onClick={() => {
-            setProblem(null);
-            submit.mutate();
-          }}
+          disabled={
+            !complete ||
+            submit.isPending ||
+            inspection.error !== null ||
+            questions.length === 0
+          }
+          onClick={() => send()}
         >
           {submit.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
           {t(`${K}.submit`)}
