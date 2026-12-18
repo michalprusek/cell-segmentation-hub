@@ -24,7 +24,18 @@ import {
   type TrajectoryOpResult,
 } from '../lib/trajectoryOps';
 
-export type KymoTool = 'select' | 'draw' | 'split' | 'merge';
+/** `'delete'`: a click on a trajectory deletes it, as the video editor's
+ *  Delete tool (D) does with a polyline. */
+export type KymoTool = 'select' | 'draw' | 'split' | 'merge' | 'delete';
+
+/** The tools in rail order: Tab walks them, as in the video editor. */
+export const KYMO_TOOLS: readonly KymoTool[] = [
+  'select',
+  'draw',
+  'split',
+  'merge',
+  'delete',
+];
 
 /** One state of the working set. `seq` names it for the whole life of the
  *  page: what was saved, loaded or measured is told apart by it. */

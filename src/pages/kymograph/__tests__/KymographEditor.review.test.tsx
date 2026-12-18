@@ -258,7 +258,7 @@ const deleteRow = async (id: string) => {
 };
 const ctrlS = () => user.keyboard('{Control>}s{/Control}');
 const startDraft = async () => {
-  await user.keyboard('d');
+  await user.keyboard('p');
   fireEvent.click(screen.getByTestId('overlay-background'), {
     clientX: 10,
     clientY: 2,
@@ -706,7 +706,7 @@ describe('KymographEditor: review', () => {
     await waitFor(() => expect(row(J2.id)).toBeInTheDocument());
     expect(undoButton()).toBeEnabled();
     expect(redoButton()).toBeEnabled();
-    await user.keyboard('d');
+    await user.keyboard('p');
     fireEvent.click(screen.getByTestId('overlay-background'), {
       clientX: 10,
       clientY: 0,

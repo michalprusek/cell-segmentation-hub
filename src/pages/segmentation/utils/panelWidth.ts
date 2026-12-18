@@ -50,19 +50,22 @@ export function widthFromDrag(
 }
 
 /** Read the stored width, falling back to the default. Tolerates a private
- *  window, cleared site data, and a hand-edited garbage value. */
+ *  window, cleared site data, and a hand-edited garbage value. `key` and
+ *  `fallback` are another panel's (the kymograph editor's sidebar). */
 export function readStoredPanelWidth(
-  storage: Pick<Storage, 'getItem'> | null | undefined
+  storage: Pick<Storage, 'getItem'> | null | undefined,
+  key: string = PANEL_WIDTH_STORAGE_KEY,
+  fallback: number = DEFAULT_PANEL_WIDTH
 ): number {
   try {
-    const raw = storage?.getItem(PANEL_WIDTH_STORAGE_KEY);
+    const raw = storage?.getItem(key);
     if (!raw) {
-      return DEFAULT_PANEL_WIDTH;
+      return fallback;
     }
     const n = Number(raw);
-    return Number.isFinite(n) ? clampPanelWidth(n) : DEFAULT_PANEL_WIDTH;
+    return Number.isFinite(n) ? clampPanelWidth(n) : fallback;
   } catch {
     // Some browsers THROW on storage access rather than returning null.
-    return DEFAULT_PANEL_WIDTH;
+    return fallback;
   }
 }

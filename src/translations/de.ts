@@ -2331,7 +2331,7 @@ export default {
       editing: 'Trajektorien bearbeiten',
       editingList: {
         tools:
-          'Werkzeuge: V wählt aus, D zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, M verbindet zwei Trajektorien.',
+          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie an der angeklickten Stelle, J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug, wenn der Fokus auf der Seite, dem Kymographen oder der Leiste liegt (sonst verschiebt Tab wie üblich den Fokus), und tun mitten im Zeichnen oder Verbinden nichts; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
         vertices:
           'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
         firstEdit:
@@ -2344,10 +2344,15 @@ export default {
           'Neu erkennen ersetzt nach einer Bestätigung alle Trajektorien, als ein Schritt, den Sie rückgängig machen können. Min. Intensität im Editor gilt nur für Neu erkennen.',
         metrics:
           'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind.',
+        display:
+          'Anzeige oben in der Seitenleiste funktioniert wie im Video-Editor: Bild glätten, ein Histogramm mit Auto, Min und Max, Helligkeit, Kontrast und Zurücksetzen. Der Kymograph wird in Ihrem Browser aus seinen Rohintensitäten gezeichnet, in der Farbe des Kanals. Dieser Browser merkt sich Min, Max, Helligkeit und Kontrast pro Benutzer, Video und Kanal, getrennt von denen des Video-Editors, und Bild glätten für alle Kymographen; bis Sie sie ändern, umfassen Min und Max alle Intensitäten des Kymographen, von der dunkelsten bis zur hellsten, wie im Video-Editor. Sendet der Server keine Rohintensitäten, gibt es Min und Max nicht, und Helligkeit, Kontrast und Bild glätten wirken auf das Bild des Servers.',
+        hide:
+          'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf, Rückgängig und Wiederholen warten, solange sie ausgeblendet sind, da sie Linien ändern würden, die Sie nicht sehen. Dieser Browser merkt sich die Wahl.',
       },
       shortcutGroups: {
         tools: 'Werkzeuge',
         actions: 'Bearbeiten',
+        view: 'Ansicht',
         navigation: 'Navigation',
       },
       shortcutsList: {
@@ -2361,6 +2366,11 @@ export default {
         save: 'Speichern',
         finish: 'Zeichnen beenden',
         cancel: 'Zeichnen oder Verbinden abbrechen',
+        deleteTool: 'Löschwerkzeug',
+        cycleTools: 'Nächstes / vorheriges Werkzeug',
+        zoom: 'Vergrößern / verkleinern, einpassen',
+        toggleTrajectories: 'Trajektorien ein- oder ausblenden',
+        help: 'Tastenkürzel',
         prevNext: 'Vorheriger / nächster Mikrotubulus',
       },
       saving: 'Speichern und Teilen',
@@ -3534,7 +3544,7 @@ export default {
         'Klicken, um die Trajektorie von diesem Ende aus zu verlängern',
     },
     metrics: {
-      title: 'Trajektorien',
+      title: 'Messwerte',
       colSource: 'Quelle',
       pending: 'Wird aktualisiert…',
       unmeasured:
@@ -3602,6 +3612,7 @@ export default {
       categories: {
         tools: 'Werkzeuge',
         edit: 'Bearbeiten',
+        view: 'Ansicht',
         navigation: 'Navigation',
       },
       select: 'Trajektorien und Stützpunkte auswählen',
@@ -3621,8 +3632,42 @@ export default {
       cancel: 'Zeichnen oder Verbinden abbrechen',
       rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
       shiftClickSegment: 'Umschalt+Klick auf ein Segment',
+      deleteTool:
+        'Löschwerkzeug: eine Trajektorie anklicken, um sie zu löschen',
+      cycleTools: 'Nächstes Werkzeug',
+      cycleToolsBack: 'Vorheriges Werkzeug',
+      zoomIn: 'Vergrößern',
+      zoomOut: 'Verkleinern',
+      fit: 'Einpassen',
+      toggleTrajectories: 'Trajektorien ein- oder ausblenden',
+      help: 'Tastenkürzel anzeigen',
       footerNote:
         'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen oder aus einer geöffneten Liste wählen.',
+    },
+    rail: {
+      select: 'Auswählen',
+      draw: 'Trajektorie zeichnen',
+      split: 'Teilen',
+      merge: 'Verbinden',
+      delete: 'Trajektorie löschen',
+    },
+    sidebar: {
+      trajectories: 'Trajektorien',
+    },
+    trajectories: {
+      hide: 'Trajektorien ausblenden',
+      show: 'Trajektorien einblenden',
+      hiddenNote:
+        'Die Trajektorien sind ausgeblendet. Mit {{key}} oder dem Auge blenden Sie sie wieder ein; die Wahl eines Werkzeugs blendet sie ebenfalls ein. Bis dahin warten Entf, Rückgängig und Wiederholen.',
+      historyHidden: 'Blenden Sie die Trajektorien ein, um rückgängig zu machen oder zu wiederholen',
+    },
+    display: {
+      autoHint:
+        'Passt Min und Max an diesen Kymographen an, wie Auto in ImageJ. Erneutes Drücken sättigt stärker.',
+      windowUnavailable:
+        'Min und Max brauchen die Rohintensitäten des Kymographen, die dieser Server noch nicht sendet. Helligkeit und Kontrast wirken weiterhin.',
+      windowFailed:
+        'Die Rohintensitäten dieses Kymographen konnten nicht gelesen werden, daher sind Min und Max nicht verfügbar. Helligkeit und Kontrast wirken weiterhin.',
     },
     header: {
       backToProject: 'Zurück zum Projekt',

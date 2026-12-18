@@ -468,6 +468,19 @@ describe('TrajectoryOverlay', () => {
     });
   });
 
+  it('deletes a whole trajectory with the Delete tool, in one command', () => {
+    const { p } = setup({ tool: 'delete', selectedId: 'e_1' });
+
+    fireEvent.click(hit('m_1'), { clientX: 15, clientY: 4.6 });
+
+    expect(p.onCommand).toHaveBeenCalledTimes(1);
+    expect(p.onCommand).toHaveBeenCalledWith({
+      type: 'deleteTrajectory',
+      id: 'm_1',
+    });
+    expect(p.onSelect).not.toHaveBeenCalled();
+  });
+
   it('merges with the Merge tool: a node on one line, then one on another', () => {
     const A: KymoTrajectory = { ...MANUAL, id: 'A' };
     const B: KymoTrajectory = {
@@ -511,7 +524,7 @@ describe('TrajectoryOverlay', () => {
     expect(p.onMergeFrom).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['draw', 'split', 'merge'] as const)(
+  it.each(['draw', 'split', 'merge', 'delete'] as const)(
     'only selects with the %s tool when it is not editable',
     tool => {
       const { p } = setup({ tool, editable: false, selectedId: 'm_1' });
@@ -591,5 +604,50 @@ describe('TrajectoryOverlay', () => {
       'Trajectory 3 (Auto)'
     );
     expect(document.body.textContent).not.toMatch(/\{\{|\}\}/);
+  });
+
+  describe('with the trajectories hidden (T, the eye)', () => {
+    const HIDDEN: Partial<TrajectoryOverlayProps> = {
+      trajectoriesVisible: false,
+      tool: 'draw',
+      selectedId: 'm_1',
+      draft: [[3, 12]],
+      mergeFrom: { id: 'm_1', row: 5 },
+      changedFrames: [5],
+    };
+
+    it('draws no trajectory, drawing, merge mark or vertex handle', () => {
+      const { rerender } = setup(HIDDEN);
+      for (const id of ['e_1', 'm_1', 'a1']) {
+        expect(screen.queryByTestId(`trajectory-${id}`)).toBeNull();
+        expect(screen.queryByTestId(`hit-${id}`)).toBeNull();
+      }
+      expect(screen.queryByTestId('draft')).toBeNull();
+      expect(screen.queryByTestId('merge-from')).toBeNull();
+      expect(handles()).toHaveLength(0);
+
+      // Shown again, all of it is back: hiding kept the state, only the
+      // page drops the drawing and the merge (by going back to Select).
+      rerender({ ...HIDDEN, trajectoriesVisible: true });
+      expect(line('m_1')).toBeInTheDocument();
+      expect(screen.getByTestId('draft')).toBeInTheDocument();
+      expect(screen.getByTestId('merge-from')).toBeInTheDocument();
+      expect(handles().length).toBeGreaterThan(0);
+    });
+
+    it('keeps the changed-frame bands, the row under the pointer and clicks on empty space', () => {
+      const { p } = setup(HIDDEN);
+      expect(screen.getAllByTestId('changed-frames')).toHaveLength(1);
+
+      fireEvent.mouseMove(background(), { clientX: 10, clientY: 7.6 });
+      expect(p.onRowFocus).toHaveBeenLastCalledWith(8);
+
+      // A tool acts on trajectories the user cannot see: none does. A click
+      // on empty space selects nothing, as with Select.
+      fireEvent.click(background(), { clientX: 10, clientY: 3.4 });
+      fireEvent.doubleClick(background(), { clientX: 10, clientY: 3.4 });
+      expect(p.onSelect).toHaveBeenCalledWith(null);
+      for (const fn of edits(p)) expect(fn).not.toHaveBeenCalled();
+    });
   });
 });
