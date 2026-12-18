@@ -71,12 +71,23 @@ taking its wells from ``plan.missing`` measured it too). Properties:
    its channel by some recording the reader takes in a well the answers do
    not leave out (the follow-up review, finding 4: a partner only a well
    answered "skip" held stayed named).
+9. **A partner left out is read nowhere it could be** (the review of #722,
+   finding 1, the other way round from 8): a partner rule 4 chose that a run
+   leaves none, or a partner answer a set is refused for, is held beside its
+   channel in no well the answers keep and the reader would take with it, or
+   each such recording is refused for another partner in play (the rule's or
+   an answer's) that is read on its own in such a well. A partner read nowhere
+   does not excuse dropping another (488 InSol, read in no measured well,
+   refused F06, where 640 InSol was read). A refusal for wells left out names
+   one, at least, measuring any of them takes the answer, and no answer is
+   refused twice (finding 2).
 
 Properties 4-6 are checked in the first round after the roles (Q2, Q3, Q5
 are all asked there, the partners of rule 4 known), Q1 in every round that
 asks it, Q6 wherever it is asked; 4 and 5 not when no recording can be read
 under the roles at all (property 6 is checked then). Properties 1, 3, 7 and 8
-are checked in every run the page can start, and the net of 7 in every round.
+are checked in every run the page can start, and the net of 7 in every round;
+9 in every run the page can start and in every set refused for a partner.
 """
 from __future__ import annotations
 
@@ -245,6 +256,88 @@ def _followed(facts: Facts, plan, given, code) -> list:
     for m, p in sorted(partners.items()):
         if read and not any(m in held and p in held for held in read):
             bad.append(("partner-unread", _where(given), m, p))
+    name = {c.key: c.name for c in plan.channels}
+    play = _in_play(roles, given, name)
+    kept = _kept(facts, given)
+    for m, s in sorted(play.items()):
+        if m not in partners and not any(a.q == "Q3" and name.get(a.target) == m for a in given) \
+                and not _justified(facts, roles, main, kept, m, s, play):
+            bad.append(("partner-dropped", _where(given), m, s))
+    return bad
+
+
+def _kept(facts: Facts, given) -> "set[tuple[str, int]]":
+    """The recordings the answers ``given`` keep: not of a well answered "skip",
+    and of a well recorded twice only those its Q5 answer picks."""
+    skipped = {a.target for a in given if a.q == "Q6" and a.value == "skip"}
+    picked = {a.target: a.value for a in given if a.q == "Q5"}
+    return {(w.well_id, r.recording) for w in facts.wells if w.well_id not in skipped for r in w.recordings
+            if len(w.recordings) == 1 or picked.get(w.well_id, "both") in ("both", str(r.recording))}
+
+
+def _in_play(roles, given, name) -> "dict[str, str]":
+    """The partners in play under ``roles``, by channel name: each partner answer
+    of ``given`` (not "none"), and rule 4's for every measured channel nobody
+    answered (``_rule``, by the names alone)."""
+    solutions = sorted(n for n, r in roles.items() if r == "solution")
+    measured = sorted(n for n, r in roles.items() if r == "measure")
+    play = {name[a.target]: name[a.value] for a in given
+            if a.q == "Q3" and a.value != "none" and a.target in name and a.value in name}
+    for m in measured:
+        if m not in play and not any(a.q == "Q3" and name.get(a.target) == m for a in given):
+            partner, ask = _rule(m, solutions, measured)
+            if partner is not None and not ask:
+                play[m] = partner
+    return play
+
+
+def _justified(facts: Facts, roles, main, kept, m: str, s: str, play: "dict[str, str]") -> bool:
+    """Property 9: whether leaving ``s`` out as the partner of ``m`` is so. Every
+    recording ``kept`` that the reader takes with ``s`` alone beside ``m``, holding
+    both, must be refused for another partner in ``play`` that is read on its own
+    in a recording kept (a partner read nowhere excuses nothing)."""
+    def alone(m_: str, s_: str) -> bool:
+        return any(m_ in facts.held[rec] and s_ in facts.held[rec]
+                   for rec in facts.taken(roles, {m_: s_}, main, kept))
+    standing = {j: q for j, q in play.items() if j != m and alone(j, q)}
+    for rec in facts.taken(roles, {m: s}, main, kept):
+        held = facts.held[rec]
+        if m in held and s in held and all(_measurable(held, roles, {m: s, j: q}, main)
+                                           for j, q in standing.items()):
+            return False
+    return True
+
+
+#: The refusal of a partner answer only wells left out read (layout._decide), also
+#: as #722 worded it at first ("is held beside X only in well ...").
+SKIP_REFUSAL = re.compile(r"Q3 (\w+): '([^']+)' is held beside \w+ (?:by a recording the reader takes )?only "
+                          r"in wells? (.*?), which these answers leave unmeasured")
+
+
+def _refused(lay, facts: Facts, r, given) -> list:
+    """Breaches of property 9 in a set refused with ``r["error"]``: an answer
+    refused twice; a refusal for wells left out that names none, whose way out
+    (measuring one of them) is refused too, or that holds the partner read
+    where the reader would take it."""
+    bad: list = []
+    error = r["error"]
+    targets = re.findall(r"(?:^|; )Q3 (\w+): ", error)
+    bad += [("refused-twice", _where(given), t, error) for t in sorted(set(targets)) if targets.count(t) > 1]
+    name = {c["key"]: c["name"] for c in r["channels"]}
+    roles = {c["name"]: c["role"] for c in r["channels"]}
+    main = name.get(r["main"]) if r["main"] else None
+    for m_key, s_key, wells in SKIP_REFUSAL.findall(error):
+        named = [w for w in wells.split(", ") if w]
+        if not named:
+            bad.append(("refused-no-well", _where(given), m_key, error))
+        for w in named:
+            out = [a for a in given if not (a.q == "Q6" and a.target == w)] + [_user("Q6", w, "measure")]
+            again = layout.inspect_layout(lay, out)["error"]
+            if again is not None and (f"Q3 {m_key}:" in again or f"Q6 {w}:" in again):
+                bad.append(("no-way-out", _where(given), m_key, w, again))
+        if not _justified(facts, roles, main, _kept(facts, given), name[m_key], name[s_key],
+                          _in_play(roles, given, name)):
+            bad.append(("refused-falsely", _where(given), m_key, s_key))
     return bad
 
 
@@ -451,7 +544,7 @@ UNFOLLOWED = "the later answers leave "
 
 
 def violations(folder, files: "list[F]") -> list:
-    """Every breach of the eight properties in one folder, as readable tuples."""
+    """Every breach of the nine properties in one folder, as readable tuples."""
     folder.files.clear()
     paths = [folder.add(f.name, f.fake()) for f in files]
     spec = {f.name: f for f in files}
@@ -470,6 +563,7 @@ def violations(folder, files: "list[F]") -> list:
         if r["error"] is not None:
             if r["error"].startswith(UNFOLLOWED):
                 bad.append(("unfollowed", _where(given), r["error"]))
+            bad.extend(_refused(lay, facts, r, given))
             ok = False
         else:
             bad.extend(_offered(facts, r, given))
@@ -704,6 +798,21 @@ PICKED = [
     # partner, and the reader measured it against its answer (a wider sweep, seed 508).
     pytest.param([F("WellD04_a.nd2", (*THREE, "488 InSol")), F("WellD05_a.nd2", (*THREE, "488 InSol")),
                   F("WellE05_a.nd2", (*THREE, "640 InSol"))], id="skipped-well-lacking-only-a-partner-gone"),
+    # Review of #722, finding 1: 488 InSol, read only in G07, refuses F06 (its file
+    # there is elsewhere), where 640 InSol is read. E05 and G07 skipped, the rule's
+    # 488 InSol is read nowhere, and 640 InSol must stay (and an answer of it be taken).
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellE05_a.nd2", (*THREE, "640 InSol")),
+                  F("WellG07_a.nd2", (*THREE, "488 InSol")), F("WellF06_a.nd2", (*THREE, "640 InSol")),
+                  F("WellF06_b.nd2", ("488 InSol",), stage="shifted")], id="partner-refused-by-a-dropped-one"),
+    pytest.param([F("WellD04_a.nd2", (*THREE, "640 Solution")), F("WellE05_a.nd2", (*THREE, "640 InSol")),
+                  F("WellG07_a.nd2", (*THREE, "488 InSol")), F("WellF06_a.nd2", (*THREE, "640 InSol")),
+                  F("WellF06_b.nd2", ("488 InSol",), stage="shifted")],
+                 id="partner-answer-refused-by-a-dropped-one"),
+    # Finding 2: F06 has no IRM (Q6 offers only "skip" beside Q2 and Q3); 640 InSol,
+    # answered beside TIRF 488 as the main channel, was refused twice.
+    pytest.param([F("WellD04_a.nd2", THREE), F("WellD05_a.nd2", THREE), F("WellE05_a.nd2", ("IRM", "TIRF 640")),
+                  F("WellE05_b.nd2", ("640 InSol", "640 Solution")),
+                  F("WellF06_a.nd2", ("TIRF 488", "TIRF 640", "640 InSol"))], id="partner-answer-refused-twice"),
     # Round 3, N42: D05 is refused (IRM in two files), D04 has no IRM: no recording is
     # read under the roles, and the partners and the main channel are the names' alone.
     pytest.param([F("WellD04_a.nd2", ("TIRF 488",)),
