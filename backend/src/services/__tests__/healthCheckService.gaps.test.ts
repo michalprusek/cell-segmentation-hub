@@ -209,6 +209,43 @@ describe('HealthCheckService — uncovered branches', () => {
       expect(result.checks.emailService.details?.connected).toBe(true);
       process.env.NODE_ENV = 'test';
     });
+
+    it('logs in to SMTP once for many checks, also when the login fails', async () => {
+      delete process.env.SKIP_EMAIL_SEND;
+      process.env.NODE_ENV = 'production';
+      mockEmailTestConnection.mockClear();
+      mockEmailTestConnection.mockResolvedValue(false);
+      service = new HealthCheckService();
+      const results = [
+        await service.checkHealth(),
+        ...(await Promise.all([service.checkHealth(), service.checkHealth()])),
+      ];
+      expect(results.map(r => r.checks.emailService.status)).toEqual([
+        'unhealthy',
+        'unhealthy',
+        'unhealthy',
+      ]);
+      expect(mockEmailTestConnection).toHaveBeenCalledTimes(1);
+      process.env.NODE_ENV = 'test';
+    });
+
+    it('does not wait for a mail server that never answers', async () => {
+      delete process.env.SKIP_EMAIL_SEND;
+      process.env.NODE_ENV = 'production';
+      mockEmailTestConnection.mockReturnValue(new Promise<boolean>(() => {}));
+      service = new HealthCheckService();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = service.checkHealth();
+        await vi.advanceTimersByTimeAsync(5_000);
+        const result = await pending;
+        expect(result.checks.emailService.status).toBe('unhealthy');
+        expect(result.checks.database.status).toBe('healthy');
+      } finally {
+        vi.useRealTimers();
+        process.env.NODE_ENV = 'test';
+      }
+    });
   });
 
   // ─── calculateOverallStatus aggregation ──────────────────────────────────

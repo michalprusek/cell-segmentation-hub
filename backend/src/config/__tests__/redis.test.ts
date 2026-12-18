@@ -122,6 +122,30 @@ afterEach(async () => {
 // initializeRedis
 // ---------------------------------------------------------------------------
 
+// Before every other describe: the module remembers the first connection, and the
+// fork (so the module) is shared by the whole file.
+describe('reconnectStrategy', () => {
+  const strategy = (): ((retries: number) => number | Error) =>
+    (
+      mockCreateClient.mock.calls.at(-1) as unknown as [
+        { socket: { reconnectStrategy: (retries: number) => number | Error } },
+      ]
+    )[0].socket.reconnectStrategy;
+
+  it('gives up at start-up, so the app can start without Redis', async () => {
+    await initializeRedis();
+    expect(strategy()(10)).toBe(1000);
+    expect(strategy()(11)).toBeInstanceOf(Error);
+  });
+
+  it('never gives up once it has been connected', async () => {
+    await initializeRedis();
+    fireEvent('ready');
+    expect(strategy()(11)).toBe(1100);
+    expect(strategy()(100_000)).toBe(3000);
+  });
+});
+
 describe('initializeRedis', () => {
   it('calls createClient exactly once', async () => {
     await initializeRedis();

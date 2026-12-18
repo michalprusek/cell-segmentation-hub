@@ -303,12 +303,95 @@ notice a missing column.
   channel the microscope refreshed every N-th timepoint (see "Channels the
   microscope did not refresh every frame" below), where it names the frame
   whose exposure stood in. Blank on a geometry-only fallback row, where nothing
-  was measured. It is the **last** column so that the existing ones keep their
-  positions for scripts that read \`metrics.csv\` by column number.
+  was measured.
+- **lengthChangePx / framesSincePrevious / growthRatePxPerFrame /
+  growthRateUmPerMin** — how much this microtubule grew since its previous
+  observation in the same video; see "Growth rate between frames" below. They
+  are the **last** four columns, after \`channelFrameSource\`, so that every
+  earlier column keeps its position for scripts that read \`metrics.csv\` by
+  column number.
 
 Intensity is derived from the **raw 16-bit** ND2/TIFF signal, not the 8-bit
 display-normalised per-channel PNGs. The sampling band width (\`thickness\`)
 and the background margin are set in the export dialog.
+
+### Growth rate between frames
+
+For a **video**, every row of a microtubule that has a \`trackId\` is compared
+with the **previous observation of the same \`trackId\`** in an earlier frame
+of the same video:
+
+- **lengthChangePx** — \`lengthPx\` now minus \`lengthPx\` then, in pixels.
+  **Positive = growth, negative = shrinkage.** It is exactly the difference of
+  the two \`lengthPx\` cells, so you can check it by hand.
+- **framesSincePrevious** — how many frames apart the two observations are:
+  1 for adjacent frames, more when frames are missing in between (the tracker
+  lost the microtubule for a frame or two, or those frames were not exported).
+  The rate uses this real gap; it never pretends a gap was one frame.
+- **growthRatePxPerFrame** — \`lengthChangePx / framesSincePrevious\`.
+- **growthRateUmPerMin** — the same rate in **µm/min**:
+  \`lengthChangePx × µm/px ÷ (framesSincePrevious × frame interval)\`. The
+  µm/px scale is the one entered in the export dialog (the same one behind
+  \`lengthUm\`); the frame interval is the one stored with the video at upload.
+  Blank when either is unknown — the px/frame rate is still given. Where the
+  interval comes from matters:
+  - **ND2 / TIFF:** the **median** step between the per-frame timestamps of the
+    file. This assumes evenly spaced frames; an acquisition with pauses or
+    changing intervals gets a single typical interval.
+  - **MP4 and other encoded video:** the **playback** frame rate (duration ÷
+    (frames − 1)), because the file records nothing about the acquisition. A
+    time-lapse exported at 30 fps therefore shows a µm/min inflated by the
+    speed-up of the time-lapse. Use \`growthRatePxPerFrame\` and your own
+    acquisition interval instead.
+
+Like \`lengthPx\`, the four values belong to the microtubule, not the channel,
+so they repeat on each of its channel rows.
+
+**Blank, not 0**, where there is nothing to measure, because a zero would claim
+the microtubule did not change:
+
+- the **first** observation of a track (nothing to compare with);
+- a row with **no \`trackId\`** (tracking did not run or did not link it);
+- a frame holding **two polylines with the same \`trackId\`**;
+- a frame whose geometry was **copied, not detected**: a segmentation channel
+  built from a single still image (one picture on every frame), the frames a
+  sparse segmentation channel did not refresh (they show the last real
+  exposure), and microtubules **propagated** to later frames in the editor. The
+  next real observation is then compared with the last real one, over the
+  real number of frames between them.
+
+How the copied frames are recognised: the still-image and sparse cases from the
+video's channel settings, and every copy (propagate included) from its geometry
+— a copy has exactly the same vertices as an **earlier** geometry of the same
+track (any earlier one, copies included), at most shifted as a whole. Two
+independent detections almost never do (on real production frames, about one
+short two-point polyline in 600 by coincidence, which then leaves one cell
+blank, never a wrong value). Consequences:
+
+- A propagated microtubule that you then **edit by hand** counts as an
+  observation again. The frames after it that still hold the old copy stay
+  blank, and the next real observation is compared with your edit.
+- The channel settings describe the **current** segmentation channel, not the
+  one each frame was segmented from. If a video was segmented from a different
+  channel, only the geometric check applies. If the segmentation channel is
+  switched **later** to a still-image or sparse channel, frames that were
+  really detected are blanked as copies — blank cells, never wrong numbers.
+- **Not caught:** a propagated copy that is the **first** exported observation
+  of its track (its source frame has no \`trackId\`, or the export covers only
+  part of the video and starts inside a run of copies). It becomes the
+  reference, so the next real observation is measured from the copy's frame,
+  over too few frames, and its rate comes out too large (growth or shrinkage
+  alike). Export the whole video, or make sure the source frame is tracked, if
+  you propagated.
+
+**Per-frame values are noisy.** The detector traces each filament afresh on
+every frame and may cover a slightly different stretch of it, so the length of
+a microtubule that is not changing still varies a little from frame to frame,
+and a single \`growthRatePxPerFrame\` mixes that noise with real growth.
+Average the rate over several frames of a growth or shrinkage phase — or fit a
+line to \`lengthPx\` against time — rather than reading one frame. A
+catastrophe (rapid shrinkage) shows up as a run of large negative values on
+one \`trackId\`.
 
 ### Which channel do the intensity numbers come from?
 
@@ -375,6 +458,9 @@ line without pivoting yourself.
   Two or more fluorescent channels append a further block of **cross-channel
   pair** columns after them — see "Competition between two labelled proteins"
   below.
+- The four growth columns (\`lengthChangePx\`, \`framesSincePrevious\`,
+  \`growthRatePxPerFrame\`, \`growthRateUmPerMin\`) come **last**, after every
+  channel and pair block, once per row; see "Growth rate between frames" above.
 - Columns follow each channel's first appearance, i.e. the video's own channel
   order; rows are in the same reading order as \`metrics.csv\`
   (frame-ascending).
@@ -637,9 +723,16 @@ untracked one's \`<video>__<polyline>__<channel>.png\`.
   under a hard curvature bound (0.25 rad/px), which rules out kinked
   joins but cannot separate two filaments that cross at a shallow angle.
   Splits/merges may surface as multiple short tracks for one real MT.
-- Tracking does not currently model catastrophe / rescue events
-  explicitly — sharp drops in length within a single trackId are the
-  best heuristic for now.
+- Tracking does not model catastrophe / rescue events explicitly. It keeps
+  one \`trackId\` through steady growth and shrinkage and through a sudden
+  large loss of length (checked on synthetic filaments, not yet on a real
+  dynamic-microtubule video); the event shows up as a large negative
+  \`growthRatePxPerFrame\` within that \`trackId\`. A microtubule that shrinks
+  below the detector's minimum length (10 px: \`min_length\` 15 at the
+  instancer's 1.5x working scale) disappears. The tracker bridges a gap of up
+  to two missing frames (\`max_gap\` 3, counted from the last frame seen to the
+  frame it returns); a microtubule missing for three or more frames in a row
+  comes back under a new \`trackId\`.
 `;
 }
 
