@@ -1217,8 +1217,14 @@ export class EssaysService {
     if (outcome.kind === 'result' && !outcome.inspection.ready) {
       const { inspection } = outcome;
       if (inspection.error === null || job.status === AWAITING_CHANNELS) {
-        const moved = await this.withInputLock(job.id, () =>
-          prisma.essayJob.updateMany({
+        const moved = await this.withInputLock(job.id, async () => {
+          // Questions only for an input still there: the retention sweep
+          // removes a finished run's input without changing its row, and
+          // may have done so while the worker read the folder.
+          if (inspection.error === null && !(await this.hasInput(job.userId, job.id))) {
+            return null;
+          }
+          return prisma.essayJob.updateMany({
             where: asRead,
             data:
               inspection.error !== null
@@ -1232,8 +1238,11 @@ export class EssaysService {
                     channelQuestions: storedInspection(inspection),
                     channelAnswers: kept,
                   },
-          })
-        );
+          });
+        });
+        if (moved === null) {
+          return { kind: 'input_gone' };
+        }
         if (moved.count === 0) {
           return { kind: 'moved', why: 'in_flight' };
         }
@@ -1426,6 +1435,14 @@ export class EssaysService {
     if (settled === null) {
       return; // the upload or the page reads it now
     }
+    if (settled.kind === 'input_gone') {
+      // Its files went with the row unchanged (by hand: the retention sweep
+      // fails the row itself, and does so for this one once its time is up).
+      // Read again at the backoff, not at every scan.
+      logger.warn(`essays job ${job.id}: waits for its channels, but its input is gone`, CTX);
+      this.scheduleChannelRetry(job.id, job.updatedAt.getTime());
+      return;
+    }
     if (settled.kind !== 'pending') {
       this.channelRetry.delete(job.id);
       logger.info(`essays job ${job.id}: its channels were read again: ${settled.kind}`, CTX);
@@ -1544,8 +1561,36 @@ export class EssaysService {
       // jobDir outside any try: its guard against a crafted id must throw,
       // not read as a missing input (hasInput catches everything).
       const inputDir = path.join(this.jobDir(job.userId, job.id), 'input');
-      if (!(await fs.access(inputDir).then(() => true, () => false))) {
-        return { ok: false, reason: 'input_gone' };
+      // The folder is read only for a run still finished with its input
+      // there, checked under the job's lock as requeue's claim is: a delete
+      // (deleteUnrecorded) or the retention sweep that is removing the files
+      // finishes first, and the rerun then finds the row or the input gone
+      // without the worker ever reading a folder on its way out. What the
+      // reading leads to is decided under the lock again (settleChannels,
+      // requeue), so a removal during the reading is caught there.
+      const before = await this.withInputLock(
+        job.id,
+        async (): Promise<'ok' | 'not_found' | 'in_flight' | 'input_gone'> => {
+          const now = await prisma.essayJob.findFirst({
+            where: { id: job.id, userId: job.userId },
+            select: { status: true },
+          });
+          if (!now) {
+            return 'not_found';
+          }
+          if (!FINISHED_STATES.includes(now.status)) {
+            return 'in_flight';
+          }
+          return (await fs.access(inputDir).then(
+            () => true,
+            () => false
+          ))
+            ? 'ok'
+            : 'input_gone';
+        }
+      );
+      if (before !== 'ok') {
+        return { ok: false, reason: before };
       }
       const settled = await this.readingChannels(job.id, () =>
         this.settleChannels(job, [], { states: FINISHED_STATES, data: {} })

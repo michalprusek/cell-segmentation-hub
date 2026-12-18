@@ -603,7 +603,14 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `channelAnswers`**, and an unparsable stored set refuses the rerun; a job
     with no answers and no channel options is inspected first (it may now
     wait for answers; an unavailable worker refuses the rerun, nothing
-    changed). A legacy exit-3 run (`status.json` questions, input present) is
+    changed). Before that reading the rerun re-reads the row's status and
+    checks `input/` under `withInputLock`: a delete or the retention sweep
+    removing the files finishes first, and the rerun answers `not_found` or
+    `input_gone` with nothing sent to the worker (a check outside the lock
+    let it post `/inspect` for a folder a delete was removing). A round of
+    questions is stored only if `input/` is still there, checked under the
+    lock with the compare-and-set, since the sweep removes a finished run's
+    input without changing its row. A legacy exit-3 run (`status.json` questions, input present) is
     `hasChannelQuestions`, is inspected live (kept answers set aside if
     refused; nothing to ask drops `layout_headers.json`, reads again, and
     then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,

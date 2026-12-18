@@ -524,8 +524,11 @@ describe('rerunJob', () => {
     async (_how, reread, reason) => {
       // The first read is taken outside the job's lock; the re-read under it
       // decides. A second click whose first read saw the finished run must not
-      // touch the run the first click has just dispatched.
+      // touch the run the first click has just dispatched. The second read is
+      // the check before the folder is read (still finished); the third, the
+      // claim's re-read, is the one this is about.
       prismaMock.essayJob.findFirst
+        .mockResolvedValueOnce(completedRow)
         .mockResolvedValueOnce(completedRow)
         .mockResolvedValueOnce(reread);
       fsAccess.mockResolvedValue(undefined);
@@ -542,6 +545,33 @@ describe('rerunJob', () => {
       expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
       // The folder was read; nothing was dispatched.
       expect(urls()).toEqual(['/inspect']);
+    }
+  );
+
+  it.each([
+    ['gone', null, 'not_found'],
+    ['queued by another click', { status: 'queued' }, 'in_flight'],
+  ])(
+    'a row %s before the folder is read is not read at all',
+    async (_how, reread, reason) => {
+      // The check before the reading is taken under the job's lock, so a
+      // delete or the sweep removing the files finishes first: the worker
+      // never reads a folder on its way out.
+      prismaMock.essayJob.findFirst
+        .mockResolvedValueOnce(completedRow)
+        .mockResolvedValueOnce(reread);
+      fsAccess.mockResolvedValue(undefined);
+      await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+        ok: false,
+        reason,
+      });
+      expect(prismaMock.essayJob.findFirst).toHaveBeenLastCalledWith({
+        where: { id: JOB, userId: USER },
+        select: { status: true },
+      });
+      expect(urls()).toEqual([]);
+      expect(fsRm).not.toHaveBeenCalled();
+      expect(prismaMock.essayJob.updateMany).not.toHaveBeenCalled();
     }
   );
 
@@ -600,8 +630,8 @@ describe('rerunJob', () => {
       // The rerun removed status.json, and no worker ever wrote a new one.
       // The input is still kept for TIRF 640, so the card must still say why.
       jobFiles({ 'status.json': LAST_RUN, 'KEEP_INPUT.json': KEPT_640 });
-      // Not Once: the rerun reads the row twice, the second time under the
-      // job's lock, and a re-read answered with nothing is a not_found.
+      // Not Once: the rerun reads the row three times, the last two under
+      // the job's lock, and a re-read answered with nothing is a not_found.
       prismaMock.essayJob.findFirst.mockResolvedValue(completedRow);
       // The folder is read first (it asks nothing); the dispatch then fails.
       http.post

@@ -809,6 +809,29 @@ describe('rerunJob replays the stored answers', () => {
     expect(parseInspection(table[0].channelQuestions)).toEqual(kept(inspection([Q1_NEW])));
   });
 
+  it('a folder whose input went while the worker read it stores no questions', async () => {
+    // The retention sweep removes a finished run's input without changing
+    // its row, and may do so while /inspect reads the folder: a round stored
+    // then could never be answered, and the run would wait for nothing.
+    table = [jobRow({ status: 'completed', resultZipKey: 'job-1.zip' })];
+    http.post.mockImplementationOnce(async () => {
+      inputPresent = false;
+      return { data: inspection([Q1_NEW]) };
+    });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'input_gone',
+    });
+    expect(table[0]).toMatchObject({
+      status: 'completed',
+      resultZipKey: 'job-1.zip',
+      channelQuestions: null,
+      updatedAt: AT,
+    });
+    expect(posted('/inspect')).toEqual([{ inputDir: INPUT }]);
+    expect(posted('/process')).toEqual([]);
+  });
+
   it('a worker that cannot say now refuses the rerun and changes nothing', async () => {
     table = [jobRow({ status: 'completed', resultZipKey: 'job-1.zip' })];
     inspectReplies = [httpError(503, 'busy')];
