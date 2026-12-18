@@ -288,27 +288,32 @@ test-ml:
 	@# models loaded). See the comment on the ml service in
 	@# docker-compose.production.yml.
 	@#
-	@# `large_images.py` is mounted separately because the mount above HIDES it.
-	@# The image copies it flat onto PYTHONPATH from
+	@# `large_images.py` and `flat_field.py` are mounted separately because the
+	@# mount above HIDES them. The image copies both flat onto PYTHONPATH from
 	@# `backend/src/services/video/pythonHelpers/` (ml.optimized.Dockerfile),
 	@# which is outside the tree we bind over /app -- and `api/main.py` imports
-	@# it at module scope, so `conftest.py` dies on collection and the ENTIRE
-	@# suite reports as one import error. It is the only such file: the image
-	@# has exactly three top-level .py and the other two are in this tree.
+	@# the first at module scope, `api/tracker_kymograph.py` the second, so
+	@# `conftest.py` dies on collection and the ENTIRE suite reports as one
+	@# import error (rc 4). Every file the ML Dockerfile copies into the image
+	@# from outside backend/segmentation needs its mount here;
+	@# backend/segmentation_cpu_tests/test_ml_suite_mounts.py fails CI when one
+	@# is missing.
 	@#
-	@# That is not hypothetical. The COPY landed 2026-09-07 in #505 and this
-	@# target could not run for two days without anyone noticing, which is the
-	@# failure mode a test suite is least able to report about itself.
+	@# That is not hypothetical. The COPY of `large_images.py` landed 2026-09-07
+	@# in #505 and this target could not run for two days without anyone
+	@# noticing, which is the failure mode a test suite is least able to report
+	@# about itself; `flat_field.py` (#717) did it again on 2026-12-18.
 	@#
-	@# It goes to /opt/helpers and NOT to /app/large_images.py: the target of a
+	@# They go to /opt/helpers and NOT to /app/<name>.py: the target of a
 	@# bind mount has to exist, so docker would create it -- and since /app is
 	@# itself bind-mounted from the repo, that means an empty root-owned
-	@# `backend/segmentation/large_images.py` appearing in the working tree
+	@# `backend/segmentation/<name>.py` appearing in the working tree
 	@# every time the suite runs. Prepending the directory to PYTHONPATH gets
 	@# the same import with nothing written back.
 	@docker run --rm --gpus all --entrypoint sh \
 	  -v "$$PWD/backend/segmentation":/app -w /app \
 	  -v "$$PWD/backend/src/services/video/pythonHelpers/large_images.py":/opt/helpers/large_images.py:ro \
+	  -v "$$PWD/backend/src/services/video/pythonHelpers/flat_field.py":/opt/helpers/flat_field.py:ro \
 	  -e PYTHONPATH=/opt/helpers:/app \
 	  cell-segmentation-hub-ml:latest -c '\
 	    pip install -q -r requirements-test.txt && \
