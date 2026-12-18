@@ -75,9 +75,11 @@ export function KymographEditorHeader({
   return (
     <header className="z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 shadow-sm sm:px-6 dark:border-gray-700 dark:bg-gray-900">
       {/* Left: the breadcrumb. It carries a crumb more than the video
-          editor's, so the video's name steps aside below `md` and the frames
-          below `lg`; what is open stays. */}
-      <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+          editor's, so the video's name steps aside below `lg` and the frames
+          below `xl`. What is open stays: its label keeps its width, and the
+          project's and the video's names shorten instead. The crumbs are
+          clipped, never drawn under the buttons on the right. */}
+      <div className="flex min-w-0 items-center gap-1 overflow-hidden sm:gap-2">
         <Button
           type="button"
           variant="ghost"
@@ -103,9 +105,9 @@ export function KymographEditorHeader({
             {projectName ?? t(`${H}.backToProject`)}
           </span>
         </Button>
-        <ChevronRight className={`${CHEVRON} hidden md:block`} aria-hidden />
+        <ChevronRight className={`${CHEVRON} hidden lg:block`} aria-hidden />
         <span
-          className="hidden min-w-0 max-w-48 truncate text-sm text-slate-600 md:block dark:text-slate-300"
+          className="hidden min-w-0 max-w-48 truncate text-sm text-slate-600 lg:block dark:text-slate-300"
           title={videoName}
         >
           {videoName}
@@ -115,19 +117,19 @@ export function KymographEditorHeader({
         {title !== '' && (
           <>
             <ChevronRight className={CHEVRON} aria-hidden />
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Activity
                 className="h-4 w-4 shrink-0 text-blue-500"
                 aria-hidden
               />
               <span
-                className="truncate text-sm font-medium text-slate-900 dark:text-white"
+                className="max-w-48 shrink-0 truncate text-sm font-medium text-slate-900 dark:text-white"
                 title={title}
               >
                 {title}
               </span>
               {frames !== null && (
-                <span className="hidden shrink-0 text-xs tabular-nums text-slate-500 lg:inline dark:text-slate-400">
+                <span className="hidden shrink-0 text-xs tabular-nums text-slate-500 xl:inline dark:text-slate-400">
                   {frames}
                 </span>
               )}
