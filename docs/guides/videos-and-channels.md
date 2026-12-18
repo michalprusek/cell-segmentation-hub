@@ -342,8 +342,11 @@ the reference file says nothing, in its names or its metadata), the two cannot
 be checked against each other and the channel stays uncorrected, even when
 their emissions agree; renaming the reference after its line fixes it. **IRM
 is never corrected**, and neither are channels added after upload or still
-images. Only a movie uploaded as `.nd2` or `.tif` can be corrected: the frames
-of an `.mp4` or `.avi` are encoded, not the camera's counts.
+images. An IRM or transmitted-light channel inside a reference file (named
+IRM, BF, DIC or TL, or with emission 0) is never taken as a reference either,
+whatever laser line it stores or names. Only a movie uploaded as `.nd2` or
+`.tif` can be corrected: the frames of an `.mp4` or `.avi` are encoded, not
+the camera's counts.
 
 ### What happens at upload
 

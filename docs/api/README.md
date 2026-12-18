@@ -263,7 +263,8 @@ Mounted twice, so the same handlers are reachable as
 > add `flatField=true` and up to 8 files in the field `flatFieldReference`
 > (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
 > images of a fluorescent solution, matched to the video's fluorescent
-> channels by name or wavelength. A wrong type is refused `400` before anything
+> channels by laser line (from the names, or the excitation an `.nd2` stores)
+> or, when neither side knows one, by emission wavelength. A wrong type is refused `400` before anything
 > is extracted; a file past 1 GB is stopped `400` while it streams, and its
 > partial copy removed. The flag without files corrects nothing; files without
 > the flag are neither checked nor used. The answer then carries
