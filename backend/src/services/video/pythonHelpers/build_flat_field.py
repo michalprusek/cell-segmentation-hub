@@ -70,6 +70,12 @@ be checked against each other. The line rule is checked once more in
 around the matcher corrects with another line, or with an unknown one,
 either.
 
+A reference channel of a label-free name (IRM, BF, DIC, TL, brightfield,
+transmitted, read as ``isIrmChannel`` reads them) or of emission 0 is no
+candidate at all: it is not a solution image, and real IRM channels store a
+laser excitation (400, 500 or 561 nm, essays ``test_layout.py``) and can carry
+a line in their name (``IRM 561``), which would pair them with that line.
+
 Usage:
 
     build_flat_field.py '<spec json>'
@@ -98,6 +104,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -115,6 +122,11 @@ raise_pil_pixel_limit()
 #: Two laser lines closer than this are one: a name says 488 and the ND2 stores
 #: the laser's 488.0. Real lines are farther apart (561 / 568, 640 / 647).
 LINE_TOLERANCE_NM = 5.0
+
+#: Label-free channel names, the tokens ``isIrmChannel``
+#: (``backend/src/services/video/types.ts``) reads, matched the same way:
+#: upper case, ``_`` as a separator.
+LABEL_FREE = re.compile(r"\b(IRM|BF|DIC|TL|BRIGHTFIELD|TRANSMITTED)\b")
 
 #: Sidecar file name, next to the container's ``original.*`` and
 #: ``registration.json``.
@@ -181,6 +193,14 @@ class RefChannel:
     @property
     def label(self) -> str:
         return self.display_name or self.name
+
+    @property
+    def label_free(self) -> bool:
+        """An IRM or transmitted-light channel: emission 0 or a label-free name."""
+        if self.wavelength_nm == 0:
+            return True
+        return any(LABEL_FREE.search(n.upper().replace("_", " "))
+                   for n in (self.label, self.name) if n)
 
     @property
     def named_line(self) -> Optional[float]:
@@ -489,6 +509,7 @@ def match_reference(channel: dict, candidates: list[RefChannel],
                     n_channels: int) -> tuple[Optional[RefChannel], str, str]:
     """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
     name, line, emission = channel_line(channel)
+    candidates = [c for c in candidates if not c.label_free]
     if line is not None:
         hits = [c for c in candidates if same_line(c.line, line)]
         if len(hits) > 1:

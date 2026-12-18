@@ -271,16 +271,16 @@ def test_two_references_for_one_line_are_ambiguous_not_guessed():
 
 def test_a_line_a_name_gives_beats_one_only_stored():
     """A reference ND2 can hold a channel that is not the solution and stores
-    the same excitation (an IRM recorded with the 488 laser): the channel
-    whose name gives the line is the reference. Two that only store it, or
-    two that both name it, stay ambiguous."""
-    refs = [_ref("IRM", excitation=488.0), _ref("488 InSol", excitation=488.0)]
+    the same excitation: the channel whose name gives the line is the
+    reference. Two that only store it, or two that both name it, stay
+    ambiguous."""
+    refs = [_ref("Channel 2", excitation=488.0), _ref("488 InSol", excitation=488.0)]
     ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
     assert reason == "" and ref is not None and ref.label == "488 InSol"
     refs = [_ref("InSol A", excitation=488.0), _ref("InSol B", excitation=488.0)]
     ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
     assert ref is None and reason == "ambiguous"
-    refs = [_ref("IRM", excitation=488.0), _ref("488 InSol", file="a.nd2"),
+    refs = [_ref("Channel 2", excitation=488.0), _ref("488 InSol", file="a.nd2"),
             _ref("488 InSol", file="b.nd2")]
     ref, reason, _ = bff.match_reference({"name": "TIRF_488"}, refs, 1)
     assert ref is None and reason == "ambiguous"
@@ -288,6 +288,31 @@ def test_a_line_a_name_gives_beats_one_only_stored():
     ref = _ref("C1", excitation=561.0)
     ref.file_line = 488
     assert ref.line == 488.0
+
+
+@pytest.mark.parametrize("irm", [
+    _ref("IRM", excitation=561.0),           # real IRM channels store 400, 500 or 561
+    _ref("IRM_widefield", excitation=561.0),
+    _ref("IRM 561"),                         # a line in a label-free name
+    _ref("BF", excitation=561.0),
+    _ref("C2", wl=0.0, excitation=561.0),    # emission 0: isIrmChannel's other rule
+])
+def test_a_label_free_reference_channel_is_no_candidate(irm):
+    """An IRM channel in a reference ND2 is not a solution image, whatever
+    line it stores or names: TIRF_561 with it and an InSol that names no line
+    stays uncorrected, it is not corrected with the IRM image."""
+    ref, reason, _ = bff.match_reference({"name": "TIRF_561"}, [irm, _ref("InSol")], 1)
+    assert ref is None and reason == "noReference"
+    ref, reason, _ = bff.match_reference({"name": "TIRF_561"}, [irm, _ref("561 InSol")], 1)
+    assert reason == "" and ref is not None and ref.label == "561 InSol"
+
+
+def test_a_label_free_reference_channel_is_not_the_one_to_one_fallback():
+    # Neither side knows a line or an emission: rule 3 would pair them.
+    ref, reason, _ = bff.match_reference({"name": "GFP"}, [_ref("IRM")], 1)
+    assert ref is None and reason == "noReference"
+    ref, reason, _ = bff.match_reference({"name": "GFP"}, [_ref("Channel 1")], 1)
+    assert ref is not None and reason == ""
 
 
 def test_one_reference_is_not_spread_over_several_channels():
