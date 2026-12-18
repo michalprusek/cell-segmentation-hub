@@ -3524,6 +3524,8 @@ export default {
       notSmooth: 'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
       saturated: 'las imágenes de solución están saturadas (sobreexpuestas)',
       offsetMismatch: 'las imágenes de solución se adquirieron con otro ajuste de la cámara',
+      otherLine:
+        'el canal de solución elegido para él no indica la misma línea láser',
       other: 'no se pudieron usar las imágenes de solución',
     },
     channels: {

@@ -3552,6 +3552,8 @@ export default {
       notSmooth: 'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
       saturated: 'die Lösungsaufnahmen sind gesättigt (überbelichtet)',
       offsetMismatch: 'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
+      otherLine:
+        'der dafür gewählte Lösungskanal nennt nicht dieselbe Laserlinie',
       other: 'die Lösungsaufnahmen waren nicht verwendbar',
     },
     channels: {

@@ -61,10 +61,10 @@ def _band(cl, half=2):
     return m
 
 
-def _well(concentration=300.0, seed=0):
-    """One file: IRM | 488 InSol | TIRF 488, ``P`` positions."""
+def _well(concentration=300.0, seed=0, names=(IRM, SOL, TIRF)):
+    """One file: IRM | 488 InSol | TIRF 488 (or ``names``), ``P`` positions."""
     rng = np.random.default_rng(seed)
-    fake = FakeND2([IRM, SOL, TIRF], base=1000, positions=P, size=(H, W))  # type: ignore[arg-type]
+    fake = FakeND2(list(names), base=1000, positions=P, size=(H, W))  # type: ignore[arg-type]
     assert fake._axes == ["P", "C", "Y", "X"]
     mts = _band(CENTRE) | _band(CORNER)
     for p in range(P):
@@ -177,6 +177,43 @@ def test_a_solution_with_a_bubble_is_not_used_and_the_card_says_so(run):
     assert "not smooth" in entry["message"]
     (notice,) = [n for n in settings["notices"] if n["code"] == "flatNotApplied"]
     assert notice["params"] == {"channel": TIRF, "reason": "notSmooth"}
+
+
+def test_a_solution_of_another_line_chosen_by_an_answer_is_not_used(run):
+    """Review of PR #717 (2026-12-18), finding 1. Since the page asks the
+    solution question (Q3), a TIRF 640 channel can be given the 488 InSol as its
+    solution, for the concentration column. A 488 nm solution image says nothing
+    about the 640 nm laser's illumination: the channel stays uncorrected, the
+    card says why, and the solution median is still reported."""
+    import json as _json
+
+    answers = _json.dumps([{"q": "Q3", "target": "TIRF_640", "value": "488_InSol"}])
+    rows, settings = run(_well(names=(IRM, SOL, "TIRF 640")), "--answers", answers)
+    assert rows and {r["flat_field_profile"] for r in rows} == {""}
+    assert all(r["solution_intensity_median"] for r in rows)
+    (entry,) = settings["flatField"]["channels"]
+    assert (entry["key"], entry["applied"], entry["reason"]) == ("TIRF_640", False, "otherLine")
+    assert entry["solutionChannel"] == SOL and "640 nm" in entry["message"]
+    codes = [n["code"] for n in settings["notices"]]
+    assert "flatField" not in codes and "noSolution" not in codes
+    (notice,) = [n for n in settings["notices"] if n["code"] == "flatNotApplied"]
+    assert notice == {"code": "flatNotApplied", "level": "warn",
+                      "params": {"channel": "TIRF 640", "reason": "otherLine"}}
+
+
+def test_a_solution_of_the_same_line_chosen_by_an_answer_is_used(run):
+    """Two 488 solutions: rule 4 cannot choose, Q3 asks, and the answer picks
+    one of the channel's own line. That one is a valid reference."""
+    import json as _json
+
+    fake = _well(names=(IRM, SOL, TIRF, "488 InSol B"))
+    fake.data[:, 3] = fake.data[:, 1]
+    answers = _json.dumps([{"q": "Q3", "target": "TIRF_488", "value": "488_InSol"}])
+    rows, settings = run(fake, "--answers", answers)
+    (label,) = {r["flat_field_profile"] for r in rows}
+    assert label.startswith(f"{SOL}:")
+    (entry,) = settings["flatField"]["channels"]
+    assert (entry["applied"], entry["solutionChannel"]) == (True, SOL)
 
 
 def test_every_refusal_of_a_solution_has_a_card_reason():

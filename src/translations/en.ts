@@ -3531,6 +3531,8 @@ export default {
       notSmooth: 'the solution fields are not smooth (a bubble, an edge or debris)',
       saturated: 'the solution fields are saturated (overexposed)',
       offsetMismatch: 'the solution fields were recorded with another camera setting',
+      otherLine:
+        'the solution channel chosen for it does not name the same laser line',
       other: 'the solution fields could not be used',
     },
     channels: {

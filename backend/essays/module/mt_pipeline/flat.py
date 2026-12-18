@@ -32,6 +32,20 @@ partner, a solution too dim to describe an illumination, or a fit that does not
 describe one is left uncorrected, and the run says so (notice
 ``flatNotApplied``) rather than correcting with a guess.
 
+The partner stands for the channel's illumination only when it is of the same
+laser line: a 488 nm solution image says nothing about how a 640 nm laser lights
+the field. Rule 4 of the layout pairs a channel only with a solution of its own
+wavelength (or the lone pair whose stored excitations agree), so its pairs
+qualify. A partner chosen by an answer to the solution question (Q3) may be of
+any wavelength, for the concentration column; it is used here only when both
+names carry the same line, and otherwise the channel is left uncorrected with
+the reason ``otherLine`` (review of PR #717, 2026-12-18). Its solution median
+is reported as before.
+
+The fields come from the wells the run measures: ``--limit-wells`` shortens
+that list, so a limited run builds its profile from fewer fields than the full
+run of the same folder, and its profile (and corrected values) differ slightly.
+
 What is corrected: ``signal_minus_background`` and ``net_mean_intensity`` of
 the results tables. Everything else (the raw band and ring statistics, the
 solution median, the overlays, the segmentation input) is the raw image.
@@ -63,7 +77,7 @@ from .nd2_io import _file_frames, _paths_by_name  # noqa: E402
 
 if TYPE_CHECKING:
     from .nd2_io import WellSource
-    from .plan import Plan
+    from .plan import Plan, PlanChannel
 
 #: Planes of a measured channel whose low percentile goes into its offset. One
 #: per position (frame 0) until this many; the floor of a 1024 x 1024 plane
@@ -75,7 +89,7 @@ MAX_OFFSET_PLANES = 64
 #: but not announced: the run's own ``noSolution`` notice already names the
 #: channel, and its text says the channel cannot be corrected.
 SKIP_REASONS = ("noSolution", "weakSolution", "badFit", "notSmooth", "saturated",
-                "offsetMismatch", "other")
+                "offsetMismatch", "otherLine", "other")
 
 
 @dataclass(frozen=True)
@@ -128,6 +142,33 @@ def _ceiling(f: "nd2.ND2File") -> "Optional[float]":
     return float(2 ** bits - 1) if 8 <= bits <= 16 else None
 
 
+def partner_line_conflict(channel: "PlanChannel", plan: "Plan") -> "Optional[str]":
+    """Why ``channel``'s solution partner cannot stand for its illumination, or None.
+
+    A partner rule 4 chose is of the channel's own line (see the module doc).
+    One an answer to Q3 chose is used only when both names carry the same laser
+    line; a partner of another line, or one whose line no name says, is not.
+    """
+    if not channel.solution:
+        return None
+    if not any(a.q == "Q3" and a.target == channel.key for a in plan.answers):
+        return None
+    partner = next((c for c in plan.channels if c.key == channel.solution), None)
+    if (partner is not None and channel.wavelength is not None
+            and partner.wavelength == channel.wavelength):
+        return None
+    theirs = partner.name if partner is not None else channel.solution
+
+    def line(wl: "Optional[int]") -> str:
+        return f"{wl} nm" if wl is not None else "no laser line in its name"
+
+    return (f"{channel.name} ({line(channel.wavelength)}) was given {theirs} "
+            f"({line(partner.wavelength if partner is not None else None)}) as its solution "
+            "channel; another laser line's solution says nothing about this channel's "
+            "illumination, so its intensities are left uncorrected (its solution median "
+            "is still reported). Name the solution after its laser line to have it used")
+
+
 def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                        ) -> "dict[tuple[str, tuple[int, int]], RunFlat]":
     """One :class:`RunFlat` per (measured channel key, frame shape) the run will measure.
@@ -139,6 +180,9 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
     """
     roles = {c.key: c for c in plan.channels}
     measured = [c for c in plan.channels if c.role == "measure"]
+    # A partner of another laser line is not read for the profile at all.
+    conflicts = {c.key: msg for c in measured
+                 if (msg := partner_line_conflict(c, plan)) is not None}
     stacks: "dict[tuple[str, tuple[int, int]], flat_field.ReferenceStack]" = {}
     floors: "dict[tuple[str, tuple[int, int]], list[float]]" = {}
     # Block means of the same readout planes: the movie the offset's
@@ -157,7 +201,7 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                 continue
             path, index = located[c.key]
             wanted.setdefault(path, []).append(("readout", c.key, index))
-            if c.solution and c.solution in located:
+            if c.solution and c.solution in located and c.key not in conflicts:
                 spath, sindex = located[c.solution]
                 wanted.setdefault(spath, []).append(("solution", c.key, sindex))
         try:
@@ -205,6 +249,9 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
         c = roles[key]
         partner = roles[c.solution].name if c.solution in roles else ""
         k = (key, shape)
+        if key in conflicts:
+            out[k] = RunFlat(key, c.name, partner, shape, None, "otherLine", conflicts[key])
+            continue
         stack = stacks.get(k)
         if stack is None:
             out[k] = RunFlat(key, c.name, partner, shape, None, "noSolution",
@@ -249,4 +296,4 @@ def notice_params(run_flat: RunFlat) -> dict:
 
 
 __all__ = ["MAX_OFFSET_PLANES", "SKIP_REASONS", "RunFlat", "announced", "build_run_profiles",
-           "notice_params", "flat_field"]
+           "notice_params", "partner_line_conflict", "flat_field"]

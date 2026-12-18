@@ -3299,6 +3299,7 @@ export default {
       notSmooth: '溶液图像不平滑（气泡、边缘或杂质）',
       saturated: '溶液图像已饱和（过曝）',
       offsetMismatch: '溶液图像是在不同的相机设置下采集的',
+      otherLine: '为其选择的溶液通道未标明相同的激光谱线',
       other: '溶液图像无法使用',
     },
     channels: {

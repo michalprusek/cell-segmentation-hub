@@ -3479,6 +3479,8 @@ export default {
       notSmooth: 'snímky roztoku nejsou hladké (bublina, okraj nebo nečistota)',
       saturated: 'snímky roztoku jsou saturované (přeexponované)',
       offsetMismatch: 'snímky roztoku byly pořízeny s jiným nastavením kamery',
+      otherLine:
+        'kanál roztoku, který k němu byl zvolen, nenese v názvu stejnou laserovou linku',
       other: 'snímky roztoku nešlo použít',
     },
     channels: {

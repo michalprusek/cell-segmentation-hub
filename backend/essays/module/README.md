@@ -676,7 +676,12 @@ whose solution has no field left, is not smooth (fit residual over 32 px
 blocks > 1.5 %: a bubble or an edge in every field), lies below the camera
 offset, or fits no illumination, is left uncorrected and the run says so
 (`flatNotApplied`, reason `weakSolution`, `notSmooth`, `saturated`,
-`offsetMismatch` or `badFit`).
+`offsetMismatch` or `badFit`). So is a channel whose solution partner was chosen
+by an answer to Q3 and does not carry the same laser line in its name
+(`otherLine`): the partner still gives `solution_intensity_median`, but a 488 nm
+solution says nothing about a 640 nm laser's illumination. The fields come from
+the wells the run measures, so `--limit-wells` gives a profile from fewer
+fields than the full run.
 Building the profiles reads every measured and solution file once more before
 the first position (the IRM file is not read); a whole 7-position run with it
 took 12-16 s, of which that extra read is a fraction. The code is

@@ -320,6 +320,7 @@ describe('EssayNotices: a channel left without flat-field correction', () => {
         'notSmooth',
         'saturated',
         'offsetMismatch',
+        'otherLine',
         'other',
       ]) {
         expect(typeof texts.flatReason[reason]).toBe('string');
