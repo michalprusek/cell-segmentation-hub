@@ -71,6 +71,7 @@ import {
   moduleForModel,
 } from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
+import { frameShiftsFor } from './video/frameShifts';
 
 export interface SegmentationPoint {
   x: number;
@@ -1550,6 +1551,24 @@ export class SegmentationService {
       const pixelSizeField = pixelSizeFormValue(model, pixelSizeUm);
       if (pixelSizeField !== null) {
         formData.append('pixel_size_um', pixelSizeField);
+      }
+      // A drift-corrected or registered frame carries a zero-filled border
+      // the microtubule model would trace as microtubules: send the shifts it
+      // went through, and the ML hides that border and cuts the centerlines
+      // to it. Only this model accepts the field (400 otherwise), and only a
+      // frame that was shifted sends it, so every other body is unchanged.
+      if (model === 'microtubule' && image.parentVideoId) {
+        const container = await this.prisma.image.findUnique({
+          where: { id: image.parentVideoId },
+          select: { channels: true },
+        });
+        const frameShifts = await frameShiftsFor(
+          resolvedPath,
+          container?.channels
+        );
+        if (frameShifts) {
+          formData.append('frame_shifts', JSON.stringify(frameShifts));
+        }
       }
       extraChannelBuffers.forEach((buffer, i) => {
         formData.append('extra_channels', buffer, {

@@ -52,6 +52,7 @@ import { segmentationTimeoutMs } from '../../constants/imageLimits';
 import { runMlInference } from '../mlInferenceSlots';
 import { toStoredPolygon } from '../../utils/storedPolygon';
 import { previewService } from '../previews/previewService';
+import { frameShiftsFor } from '../video/frameShifts';
 import type { SegmentationPolygon } from '../segmentationService';
 
 interface FreshFrame {
@@ -207,6 +208,15 @@ export async function runTemporalVote(
       }
     }
     const jobs = frames.filter(f => noted.has(f.id));
+    // The channel list maps a frame's file to its registration offsets
+    // (`frameShiftsFor`). Read once, and only when there is something to vote.
+    const container =
+      jobs.length > 0
+        ? await prisma.image.findUnique({
+            where: { id: containerId },
+            select: { channels: true },
+          })
+        : null;
     let routeMissing = false;
     let consecutiveErrors = 0;
     await mapWithConcurrency(jobs, VOTE_CONCURRENCY, async f => {
@@ -241,14 +251,24 @@ export async function runTemporalVote(
         return;
       }
       try {
-        const buffer = await getStorageProvider().getBuffer(
-          resolveChannelPath(f.originalPath, note.channel)
-        );
+        const framePath = resolveChannelPath(f.originalPath, note.channel);
+        const buffer = await getStorageProvider().getBuffer(framePath);
         const form = new FormData();
         form.append('file', buffer, {
           filename: safeMlFilename(f),
           contentType: f.mimeType || 'image/png',
         });
+        // The shifts the queue's segmentation sent for the same file
+        // (`segmentationService`), so the ML's per-frame curves are the
+        // stored ones; without them a de-drifted frame is refused as
+        // `not_per_frame`, never voted wrong.
+        const frameShifts = await frameShiftsFor(
+          framePath,
+          container?.channels
+        );
+        if (frameShifts) {
+          form.append('frame_shifts', JSON.stringify(frameShifts));
+        }
         // File parts, not fields: Starlette caps a non-file part at 1 MB,
         // which the full-precision curves of a dense frame can exceed.
         for (const [name, value] of [
