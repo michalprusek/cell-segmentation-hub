@@ -260,6 +260,35 @@ def test_an_emission_that_contradicts_is_not_paired_one_to_one():
     assert "emission 525 nm" in message and "emission 610 nm" in message
 
 
+@pytest.mark.parametrize("n_channels", [1, 2])
+def test_a_shared_emission_does_not_pair_another_laser_line(n_channels):
+    """Review of #717, finding 2: an ND2 can record the same emission for
+    several lines (a multi-band filter). TIRF_640 with emission 525 and the
+    only reference, a 488 InSol with emission 525, are two laser lines."""
+    ref, reason, message = bff.match_reference(
+        {"name": "TIRF_640", "wavelengthNm": 525}, [_ref("488 InSol", 525.0)], n_channels)
+    assert ref is None and reason == "otherLine"
+    assert "640 line" in message and "488 line" in message
+    # The same emission still decides between references of the channel's line.
+    ref, reason, _ = bff.match_reference(
+        {"name": "TIRF_640", "wavelengthNm": 525},
+        [_ref("488 InSol", 525.0), _ref("Solution", 524.0)], n_channels)
+    assert ref is not None and ref.display_name == "Solution" and reason == ""
+
+
+def test_build_refuses_another_line_whatever_the_matcher_says(tmp_path, monkeypatch):
+    """The B1 rule is checked once more right before the fit, so a matcher
+    that offered a reference of another line still corrects nothing."""
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_640": f})
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    monkeypatch.setattr(bff, "match_reference", lambda ch, cands, n: (cands[0], "", ""))
+    [out] = bff.build([c], [{"name": "TIRF_640"}],
+                      [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is False and out["reason"] == "otherLine"
+    assert sidecar(c)["channels"] == {}
+
+
 def test_a_line_on_one_side_only_is_not_guessed():
     # The movie says 488, the reference says nothing: they cannot be checked
     # against each other, and the message says how to name the reference.

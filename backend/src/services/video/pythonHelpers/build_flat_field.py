@@ -43,7 +43,8 @@ reference channel, in this order:
    name carries 488 (``488 InSol``), parsed by the extractor's own
    ``_wavelength_from_name``;
 2. the emission wavelength in the metadata (ND2 ``emissionLambdaNm``), within
-   :data:`WAVELENGTH_TOLERANCE_NM`;
+   :data:`WAVELENGTH_TOLERANCE_NM`, among the references that do not name
+   another laser line (one file can record one emission for several lines);
 3. one reference channel in total and one channel to correct, and only when
    NEITHER of them names a laser line or carries an emission wavelength.
 
@@ -54,6 +55,9 @@ laser line (or another emission) than the channel is ``otherLine``, never a
 fallback match: a 488 nm solution image says nothing about a 561 nm laser's
 illumination. Like is compared with like: a line in one name with a line in the
 other, an emission in one file's metadata with an emission in the other's. A
+line against a line is checked once more in :func:`build`, right before the
+fit (:func:`other_line`), so no path around the matcher corrects with another
+line either. A
 reference channel that names no line takes the line its file name carries
 (``InSol 488.tif``) when the file holds that one channel.
 
@@ -375,13 +379,32 @@ def _describe(line: Optional[int], emission: Optional[float]) -> str:
     return ", ".join(parts) or "no laser line or emission recorded"
 
 
-def match_reference(channel: dict, candidates: list[RefChannel],
-                    n_channels: int) -> tuple[Optional[RefChannel], str, str]:
-    """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
+def channel_line(channel: dict) -> tuple[str, Optional[int], Optional[float]]:
+    """``(name, laser line, emission)`` of a channel to correct, as matched."""
     name = channel.get("displayName") or channel["name"]
     line = _token(name) or _token(channel["name"])
     wl = channel.get("wavelengthNm")
     emission = float(wl) if isinstance(wl, (int, float)) and wl > 0 else None
+    return name, line, emission
+
+
+def other_line(line: Optional[int], ref: RefChannel) -> bool:
+    """Both name a laser line, and not the same one (review B1).
+
+    The one rule no match may break, whatever else agrees: a 488 nm solution
+    image says nothing about a 640 nm laser's illumination, even when both
+    files record the same emission (a multi-band filter, one optical
+    configuration for several lines). :func:`match_reference` never offers
+    such a reference, and :func:`build` checks it again right before the
+    profile is fitted, so no path around the matcher can either.
+    """
+    return line is not None and ref.line is not None and ref.line != line
+
+
+def match_reference(channel: dict, candidates: list[RefChannel],
+                    n_channels: int) -> tuple[Optional[RefChannel], str, str]:
+    """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
+    name, line, emission = channel_line(channel)
     if line is not None:
         hits = [c for c in candidates if c.line == line]
         if len(hits) == 1:
@@ -391,8 +414,12 @@ def match_reference(channel: dict, candidates: list[RefChannel],
                 f"{len(hits)} reference channels name {line} nm: "
                 + ", ".join(f"{h.file}:{h.label}" for h in hits))
     if emission is not None:
+        # The emission decides only between references whose line does not
+        # contradict the channel's (review of #717, finding 2: TIRF_640 and a
+        # 488 InSol recorded with the same emission were paired here).
         hits = [c for c in candidates if c.emission is not None
-                and abs(c.emission - emission) <= WAVELENGTH_TOLERANCE_NM]
+                and abs(c.emission - emission) <= WAVELENGTH_TOLERANCE_NM
+                and not other_line(line, c)]
         if len(hits) == 1:
             return hits[0], "", ""
         if len(hits) > 1:
@@ -505,6 +532,11 @@ def build(containers: list[Path], channels: list[dict],
     for ch in channels:
         name = ch["name"]
         ref, reason, message = match_reference(ch, candidates, len(channels))
+        _shown, line, _emission = channel_line(ch)
+        if ref is not None and other_line(line, ref):
+            ref, reason, message = None, "otherLine", (
+                f"{_shown} ({line} line) is not the laser line of the reference "
+                f"{ref.file}:{ref.label} ({ref.line} line)")
         if ref is None:
             if reason == "noReference" and not candidates and any("error" in r for r in ref_report):
                 reason, message = "unreadable", "; ".join(

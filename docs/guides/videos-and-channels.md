@@ -323,7 +323,9 @@ in this order:
    name has `488` as its own token (`Cy5_500ms` is not a laser line). A file
    with a single channel that names no line takes the line from the file name
    (`InSol 488.tif`);
-2. the emission wavelength in the files' metadata, within 5 nm;
+2. the emission wavelength in the files' metadata, within 5 nm, among the
+   references whose name does not carry another laser line (a file can record
+   one emission for several lines, through a multi-band filter);
 3. one reference channel in total and one channel to correct, **only when
    neither of them names a laser line or a wavelength**.
 
