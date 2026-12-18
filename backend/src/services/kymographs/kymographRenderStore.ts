@@ -557,11 +557,21 @@ export async function writeStoredPart(
 }
 
 /**
+ * How far before `notBefore` a file's mtime still counts as written after
+ * it. Linux stamps a file from its coarse clock, which runs up to a jiffy
+ * (1-10 ms) behind `Date.now()`, and some filesystems keep whole seconds, so
+ * a file written just after the caller started can carry an earlier mtime. A
+ * superseded file this spares goes at the next prune.
+ */
+const PRUNE_MTIME_SLACK_MS = 1000;
+
+/**
  * Delete the channel's store files that `keep` does not name: superseded
  * versions. Thumbnails and writes in flight are never touched, nor a file
- * modified at or after `notBefore` (ms since the epoch; the caller's start):
- * a render that computed while the caller ran wrote it under a version the
- * caller's older reads did not know. Answers how many went.
+ * modified at or after `notBefore` (ms since the epoch; the caller's start;
+ * `PRUNE_MTIME_SLACK_MS` before it, for the file clock): a render that
+ * computed while the caller ran wrote it under a version the caller's older
+ * reads did not know. Answers how many went.
  */
 export async function pruneStore(
   container: Pick<KymoStoreContainer, 'id' | 'projectId'>,
@@ -589,7 +599,7 @@ export async function pruneStore(
     const file = path.join(dir, name);
     try {
       const st = await fs.stat(file);
-      if (st.mtimeMs >= notBefore) {
+      if (st.mtimeMs >= notBefore - PRUNE_MTIME_SLACK_MS) {
         continue;
       }
       await fs.rm(file, { force: true });

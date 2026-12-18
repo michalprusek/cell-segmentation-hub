@@ -197,6 +197,16 @@ const storeFiles = async (ch = 'GFP') =>
   (await fs.readdir(chDir(ch)).catch(() => [] as string[]))
     .filter(isKymographStoreFileName)
     .sort();
+/** Date every store file a minute back, as the files a job prunes are in
+ *  production (written by an earlier job or open): the prune spares a file
+ *  modified within its clock slack of the job's start, and a test's jobs run
+ *  milliseconds apart. */
+const ageStoreFiles = async (ch = 'GFP') => {
+  const then = new Date(Date.now() - 60_000);
+  for (const name of await storeFiles(ch)) {
+    await fs.utimes(path.join(chDir(ch), name), then, then);
+  }
+};
 /** The version a track's files are named by, as the job computes it now. */
 const versionOf = async (trackId: string, ch = 'GFP') =>
   kymographStoreVersion({
@@ -453,6 +463,7 @@ describe('a job', () => {
         result: { ...answer(input), answerVersion: 'rev2+finetuned:33bf' },
       }))
     );
+    await ageStoreFiles();
     svc.request(C, 'GFP');
     await idle();
     expect(mockBatch).toHaveBeenCalledTimes(2);
@@ -565,9 +576,9 @@ describe('what the editor finds', () => {
     expect(mockBuild).toHaveBeenCalledTimes(1);
 
     mockBatch.mockClear();
-    // The prune spares a file written after the job started; this job starts
-    // later than the open's write.
-    await new Promise(r => setTimeout(r, 5));
+    // The open's new file is aged too: it is kept because the job's version
+    // names it, not because of its mtime.
+    await ageStoreFiles();
     svc.request(C, 'GFP');
     await idle();
     // The open stored t2's new picture; the job adds its trajectories only.
@@ -588,6 +599,7 @@ describe('what the editor finds', () => {
     await idle();
     const gone = await filesOf('t2');
     index = idx(['t1', 't3']);
+    await ageStoreFiles();
     svc.request(C, 'GFP');
     await idle();
     const files = await storeFiles();

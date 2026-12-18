@@ -505,8 +505,12 @@ describe('read, write, prune', () => {
     const dir = channelDir();
     await fs.mkdir(dir, { recursive: true });
     const started = Date.now();
+    // `coarse`: written just after the start, stamped a few ms before it by
+    // the kernel's coarse file clock (and `at` reads back a hair below the
+    // start, as a Date passes through seconds on its way to the file).
     for (const [name, mtime] of [
-      ['before.image.kymo.json', started - 1000],
+      ['before.image.kymo.json', started - 60_000],
+      ['coarse.image.kymo.json', started - 8],
       ['at.image.kymo.json', started],
       ['after.image.kymo.json', started + 1000],
     ] as const) {
@@ -518,6 +522,7 @@ describe('read, write, prune', () => {
     expect((await fs.readdir(dir)).sort()).toEqual([
       'after.image.kymo.json',
       'at.image.kymo.json',
+      'coarse.image.kymo.json',
     ]);
   });
 
