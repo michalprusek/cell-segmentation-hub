@@ -81,6 +81,8 @@ for _extra_path in (_PKG_DIR, _PKG_DIR / "vendor"):
     if str(_extra_path) not in sys.path:
         sys.path.insert(0, str(_extra_path))
 
+from vote_map_cache import MapCache, budget_from_env, frame_key  # noqa: E402  (numpy only)
+
 #: Scale of the INSTANCER's frame relative to the input. The network runs at
 #: native scale; its probabilities are resampled by this factor before
 #: instancing, because every instancer constant (tolerance, min_length, the
@@ -368,6 +370,17 @@ class MicrotubuleModel:
         self._ckpt_path: Optional[Path] = None
         self._params: Optional[dict] = None
         self._params_path: Path = DEFAULT_PARAMS_PATH
+        self._map_cache: Optional[MapCache] = None
+
+    def enable_map_cache(self, budget_bytes: Optional[int] = None) -> Optional[MapCache]:
+        """Keep the maps ``predict(..., remember_maps=True)`` computes for ``predict_voted``.
+
+        ``budget_bytes`` None reads ``MT_VOTE_MAP_CACHE_MB`` (see :mod:`vote_map_cache`); 0 leaves
+        the cache off. Only the ML service turns it on: the essays batch never votes.
+        """
+        budget = budget_from_env() if budget_bytes is None else int(budget_bytes)
+        self._map_cache = MapCache(budget) if budget > 0 else None
+        return self._map_cache
 
     @property
     def params(self) -> dict:
@@ -394,6 +407,10 @@ class MicrotubuleModel:
         a hard-coded default happened to match the models tested first, so the
         detection went unexercised until a 1-channel checkpoint reached it.
         """
+        # A map belongs to the network that computed it: forget them before anything can fail.
+        if self._map_cache is not None:
+            self._map_cache.clear()
+
         import torch
 
         from net import build, head_width
@@ -577,6 +594,7 @@ class MicrotubuleModel:
         seed_threshold: Optional[float] = None,
         params: Optional[dict] = None,
         frame_shifts=None,
+        remember_maps: bool = False,
     ) -> dict:
         """Run the model on a single 2D grayscale frame.
 
@@ -597,6 +615,9 @@ class MicrotubuleModel:
                 they zero-filled is hidden from the network and every
                 centerline is cut to the acquired region. ``None``: the whole
                 frame, as before.
+            remember_maps: Keep this frame's eval-scale map for ``predict_voted``
+                (:meth:`enable_map_cache`; nothing happens while it is off). Only
+                the L+H pipeline keeps one, the only one that votes.
 
         Returns:
             ``{
@@ -643,10 +664,13 @@ class MicrotubuleModel:
             # The declared numbers read a map stored as float16, whose step just below
             # 1.0 is 2^-11 (about 5e-4, a tenth of the gap between the cuts 0.99 and
             # 0.995). Round the same way, so the mask and the link logits are the measured ones.
-            try:
-                polylines = instance_lh(
-                    prob_eval.astype(np.float16).astype(np.float32), thr, KAPPA_MAX, merged
+            prob16 = prob_eval.astype(np.float16)
+            if remember_maps and self._map_cache is not None:
+                self._map_cache.put(
+                    frame_key(image_np, frame_shifts), prob16, maps["prob"].shape
                 )
+            try:
+                polylines = instance_lh(prob16.astype(np.float32), thr, KAPPA_MAX, merged)
                 decoder = "lh"
             except TooManyArcs as exc:
                 # Far outside anything L+H was measured on. instance_a answers such a frame
@@ -701,13 +725,17 @@ class MicrotubuleModel:
         ``api.mt_geometry_cost.align_neighbours`` returns. They must be the neighbours'
         PER-FRAME curves; voted ones were never measured.
 
-        Returns ``{'per_frame': [...], 'voted': [...], 'decoder': 'lh'}``, both lists as
+        Returns ``{'per_frame': [...], 'voted': [...], 'decoder': 'lh', 'maps': ...}``, both lists as
         ``predict``'s ``centerlines_rc``. ``per_frame`` is the vote at lam 0, which is
         ``predict``'s output for the same image: a caller compares it with the curves it stored
         to prove the frame was not edited in between. Beyond the L+H arc limit both are ``None``
         and ``decoder`` is ``'instance_a_fallback'``, the frame's per-frame decoder.
         ``frame_shifts`` as in ``predict``; the caller must send the ones the frame was
         segmented with, or ``per_frame`` will not match the stored curves.
+
+        ``maps`` says where the probability map came from: ``'cached'``, taken out of the map
+        cache where ``predict(..., remember_maps=True)`` left it for the same frame and shifts
+        (the very map its stored curves were decoded from), or ``'computed'``, by the network.
         """
         from instance.instancer_lh import TooManyArcs
         from instance.instancer_lh_vote import VOTE_LAM, Neighbour, decode_ladder
@@ -718,20 +746,30 @@ class MicrotubuleModel:
                 f"the neighbour vote extends instancer L+H; {self._params_path.name} decodes with "
                 f"{merged.get('decoder') or 'instance_a'}"
             )
-        maps = self._maps(image_np, frame_shifts)
-        box = self._box(maps, frame_shifts)
+        cached = None
+        if self._map_cache is not None and isinstance(image_np, np.ndarray):
+            cached = self._map_cache.take(frame_key(image_np, frame_shifts))
+        if cached is not None:
+            prob16, native_shape = cached
+            box = valid_box(native_shape, frame_shifts) if frame_shifts else None
+        else:
+            maps = self._maps(image_np, frame_shifts)
+            box = self._box(maps, frame_shifts)
+            # The same float16 rounding as `predict`, so lam 0 reproduces it.
+            prob16 = maps["prob_eval"].astype(np.float16)
+        source = "computed" if cached is None else "cached"
         thr = merged.get("prob_thr", self.DEFAULT_SEED_THRESHOLD)
-        # The same float16 rounding as `predict`, so lam 0 reproduces it.
-        prob = maps["prob_eval"].astype(np.float16).astype(np.float32)
+        prob = prob16.astype(np.float32)
         # (row, col) input px -> (x, y) at the instancer scale, the frame the votes are cast in.
         neighbours = [Neighbour([(np.asarray(c, float) * UP)[:, ::-1] for c in n]) for n in neighbours_rc]
         try:
             out = decode_ladder(prob, thr, KAPPA_MAX, merged, neighbours, (0.0, VOTE_LAM))
         except TooManyArcs as exc:
             logger.warning("microtubule frame beyond the L+H arc limit, no vote: %s", exc)
-            return {"per_frame": None, "voted": None, "decoder": "instance_a_fallback"}
+            return {"per_frame": None, "voted": None, "decoder": "instance_a_fallback", "maps": source}
         return {
             "per_frame": _to_input_rc(out[0.0], merged, box),
             "voted": _to_input_rc(out[VOTE_LAM], merged, box),
             "decoder": "lh",
+            "maps": source,
         }

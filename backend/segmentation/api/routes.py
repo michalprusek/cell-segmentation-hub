@@ -483,7 +483,12 @@ def _dispatch_inference(
             # border of a drift-corrected / registered frame is hidden from
             # the network and every centerline is cut to the acquired region.
             try:
-                result = loader.predict_microtubule(image, frame_shifts=frame_shifts)
+                # remember_maps: a video frame's temporal vote, after the whole
+                # container, then decodes this very map instead of running
+                # the network again (models/microtubule/vote_map_cache.py).
+                result = loader.predict_microtubule(
+                    image, frame_shifts=frame_shifts, remember_maps=True
+                )
             except ValueError as exc:
                 if frame_shifts and "frame_shifts" in str(exc):
                     raise HTTPException(status_code=400, detail=str(exc))
@@ -969,10 +974,11 @@ async def microtubule_temporal_vote(
         per_frame, voted = result["per_frame"], result["voted"]
         applied, reason, changed = verdict(per_frame, voted, curves[1])
         logger.info(
-            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s in %.2fs",
+            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s maps %s in %.2fs",
             applied, reason, changed,
             None if per_frame is None else len(per_frame), None if voted is None else len(voted),
-            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), time.time() - start_time,
+            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), result.get("maps"),
+            time.time() - start_time,
         )
         return {
             "success": True,

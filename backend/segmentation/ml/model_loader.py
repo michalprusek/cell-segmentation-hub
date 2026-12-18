@@ -575,8 +575,13 @@ class ModelLoader:
                     )
                 model = MicrotubuleModel()
                 model.load_weights(str(weights_full_path), self.device)
+                # The /segment maps kept for the temporal vote (wrapper.enable_map_cache).
+                cache = model.enable_map_cache()
                 self.loaded_models[model_name] = model
-                logger.info(f"Successfully loaded microtubule model from: {weights_full_path}")
+                logger.info(
+                    f"Successfully loaded microtubule model from: {weights_full_path} "
+                    f"(vote map cache {cache.budget_bytes // 2**20 if cache else 0} MiB)"
+                )
                 return model
             elif model_name == 'microcapsule':
                 # Microcapsule distilled U-Net — the wrapper builds the smp
@@ -2072,7 +2077,8 @@ class ModelLoader:
                             threshold: Optional[float] = None,
                             timeout: Optional[float] = None,
                             include_prob: bool = False,
-                            frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
+                            frame_shifts: Optional[List[List[int]]] = None,
+                            remember_maps: bool = False) -> Dict[str, Any]:
         """Run the microtubule model (V16 DEB_S4 ep040: ResEnc-M + instancer L+H) on one frame.
 
         Differs from the standard predict() path:
@@ -2098,6 +2104,11 @@ class ModelLoader:
 
         ``frame_shifts``: the shifts a stored video frame went through
         (``MicrotubuleModel.predict``); ``None`` is the whole frame.
+
+        ``remember_maps`` keeps the frame's map for its temporal vote
+        (``MicrotubuleModel.enable_map_cache``). The /segment route asks for it: a video frame's
+        vote then decodes the map its stored curves came from instead of running the network
+        again. Other callers have no vote to come and leave it off.
         """
         import time as _time
 
@@ -2118,7 +2129,8 @@ class ModelLoader:
             image_np = _mt_image_array(image)
 
             result = mt_model.predict(
-                image_np, seed_threshold=threshold, frame_shifts=frame_shifts
+                image_np, seed_threshold=threshold, frame_shifts=frame_shifts,
+                remember_maps=remember_maps,
             )
             threshold_used = (
                 threshold if threshold is not None
@@ -2188,10 +2200,11 @@ class ModelLoader:
             )
             voted = result["voted"]
             logger.info(
-                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs",
+                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs (maps %s)",
                 None if result["per_frame"] is None else len(result["per_frame"]),
                 None if voted is None else len(voted),
                 _time.time() - start_time,
+                result.get("maps"),
             )
             return {
                 **result,
