@@ -1682,6 +1682,70 @@ describe('the MTs beside the one open', () => {
     ]);
   });
 
+  it('asks for them as background work, the open one as an editor request', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    mount(listed('track_B'));
+    await deliver();
+    const priorityOf = (trackId: string, mode: string) =>
+      render.mock.calls.find(c => c[1] === trackId && c[2].mode === mode)?.[4];
+    expect(priorityOf('track_B', 'image')).toBeUndefined();
+    expect(priorityOf('track_B', 'saved')).toBeUndefined();
+    expect(priorityOf('track_A', 'image')).toEqual({ priority: 'background' });
+    expect(priorityOf('track_C', 'image')).toEqual({ priority: 'background' });
+  });
+
+  it('asks for nothing beside it on a line the server does not keep', async () => {
+    answer({ image: imageAnswer, saved: async () => response() });
+    mount(listed('track_B', { lineWidth: 3, lineReduce: 'max' }));
+    await deliver();
+    expect(modes()).toStrictEqual([
+      ['track_B', 'image'],
+      ['track_B', 'saved'],
+    ]);
+  });
+
+  it('drops what it asked for once another opens, but not the image of the one opened', async () => {
+    render.mockImplementation((_c, trackId, body) =>
+      trackId === 'track_B' && body.mode === 'image'
+        ? imageAnswer(body)
+        : never()
+    );
+    const { rerender } = mount(listed('track_B'));
+    await deliver();
+    const signalOf = (trackId: string) =>
+      render.mock.calls.find(c => c[1] === trackId && c[2].mode === 'image')?.[3];
+    expect(signalOf('track_A')?.aborted).toBe(false);
+    expect(signalOf('track_C')?.aborted).toBe(false);
+
+    rerender(listed('track_C'));
+    await tick(1);
+    // track_A is nobody's any more; track_C's answer is what the editor now
+    // waits for.
+    expect(signalOf('track_A')?.aborted).toBe(true);
+    expect(signalOf('track_C')?.aborted).toBe(false);
+    await tick(300);
+    expect(
+      render.mock.calls.filter(c => c[1] === 'track_C' && c[2].mode === 'image')
+    ).toHaveLength(1);
+  });
+
+  it('drops what it asked for when the editor closes', async () => {
+    render.mockImplementation((_c, trackId, body) =>
+      trackId === 'track_B' && body.mode === 'image'
+        ? imageAnswer(body)
+        : never()
+    );
+    const { unmount } = mount(listed('track_B'));
+    await deliver();
+    const neighbourSignals = render.mock.calls
+      .filter(c => c[1] !== 'track_B')
+      .map(c => c[3]);
+    expect(neighbourSignals).toHaveLength(2);
+    unmount();
+    await tick(1);
+    expect(neighbourSignals.map(signal => signal?.aborted)).toEqual([true, true]);
+  });
+
   it('asks for nothing beside an untracked polyline or without the list', async () => {
     answer({ image: imageAnswer, saved: async () => response() });
     mount(input('track_B'));

@@ -2274,7 +2274,7 @@ export default {
         untracked:
           'Una polilínea sin seguimiento se abre en solo lectura: puede ver su kimógrafo y su detección, pero sus trayectorias no se pueden guardar. Si cuando se abre el editor ya tiene seguimiento, el editor abre ese microtúbulo seguido.',
         precomputed:
-          'Los kimógrafos se calculan en segundo plano en cuanto un vídeo tiene seguimiento, así que un microtúbulo suele abrirse con su kimógrafo al instante. Si aún no está listo, el editor muestra la miniatura del microtúbulo, ampliada, con Calculando kimógrafo… hasta que llega el kimógrafo completo. Los microtúbulos justo antes y después del abierto se cargan por adelantado, de modo que anterior / siguiente los muestra al instante.',
+          'Los kimógrafos se calculan en segundo plano en cuanto un vídeo tiene seguimiento, así que un microtúbulo suele abrirse con su kimógrafo al instante. Si aún no está listo, el editor muestra la miniatura del microtúbulo, ampliada, con Calculando kimógrafo… hasta que llega el kimógrafo completo. Con Ancho de línea 1, el valor por defecto, los microtúbulos justo antes y después del abierto se cargan por adelantado, de modo que anterior / siguiente los muestra al instante.',
       },
       editing: 'Edición de trayectorias',
       editingList: {

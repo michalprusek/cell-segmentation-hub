@@ -19,6 +19,7 @@ import {
   kymographKeys,
   renderKymographTrack,
   renderTransientKymograph,
+  type KymoRenderOptions,
   type TransientKymographRequest,
 } from '@/lib/kymographApi';
 import type {
@@ -151,11 +152,12 @@ const trackQuery = (
   containerId: string,
   trackId: string,
   body: KymoRenderRequest,
-  queryKey: QueryKey
+  queryKey: QueryKey,
+  options?: KymoRenderOptions
 ): { queryKey: QueryKey; queryFn: QueryFunction<KymoRenderResponse> } => ({
   queryKey,
   queryFn: ({ signal }) =>
-    renderKymographTrack(containerId, trackId, body, signal),
+    renderKymographTrack(containerId, trackId, body, signal, options),
 });
 
 /** The image of a tracked MT. The server keeps this answer for the default
@@ -267,13 +269,17 @@ export function useKymographRender(
 
   const trackImageQuery = (
     id: string,
-    ch: string
+    ch: string,
+    options?: KymoRenderOptions
   ): ReturnType<typeof trackQuery> => {
     const body = trackImageBody(ch, channelColor, lineWidth, lineReduce);
-    return trackQuery(containerId, id, body, [
-      ...kymographKeys.render(containerId, id, body),
-      epoch,
-    ]);
+    return trackQuery(
+      containerId,
+      id,
+      body,
+      [...kymographKeys.render(containerId, id, body), epoch],
+      options
+    );
   };
 
   const imageQuery = (): RenderQuery => {
@@ -367,34 +373,70 @@ export function useKymographRender(
   // list are asked for: stepping to one shows its kymograph at once, as a
   // cached answer is shown before the settle delay is over. Not their
   // trajectories: the server answers those from its store as fast, and they
-  // are loaded only after the delay anyway.
+  // are loaded only after the delay anyway. Only on the default line (width
+  // 1), the one the server keeps (`isDefaultLineSampling`): on any other the
+  // server would compute both on the ML for microtubules nobody may open.
+  // Asked for as 'background', so they wait for the ML after every request
+  // of the editor; and dropped once the open microtubule changes, unless one
+  // of them is the microtubule now open (its image query reads that answer).
   const queryClient = useQueryClient();
   const imageReady = settled && image.data !== undefined;
+  const storeAnswers = lineWidth === 1;
   const neighbours = useMemo((): string[] => {
-    if (!imageReady || trackId === null || !tracks) return [];
+    if (!imageReady || !storeAnswers || trackId === null || !tracks) return [];
     const at = tracks.findIndex(t => t.trackId === trackId);
     if (at < 0) return [];
     return [tracks[at - 1], tracks[at + 1]]
       .filter((t): t is KymoTrackSummary => t !== undefined)
       .map(t => t.trackId);
-  }, [imageReady, trackId, tracks]);
+  }, [imageReady, storeAnswers, trackId, tracks]);
   const neighbourKey = JSON.stringify(neighbours);
-  const prefetchRef = useRef<(id: string, ch: string) => void>();
-  prefetchRef.current = (id, ch) => {
-    void queryClient.prefetchQuery({
-      ...trackImageQuery(id, ch),
-      staleTime: RENDER_CACHE.staleTime,
-      gcTime: RENDER_CACHE.gcTime,
-      retry: RENDER_CACHE.retry,
-    });
+  /** The image queries this hook asked for ahead, by their key's JSON. */
+  const [prefetched] = useState(() => new Map<string, QueryKey>());
+  const prefetchRef = useRef<(ids: string[], ch: string | null) => void>();
+  prefetchRef.current = (ids, ch) => {
+    const wanted = new Map<string, ReturnType<typeof trackQuery>>();
+    if (ch !== null) {
+      for (const id of ids) {
+        const query = trackImageQuery(id, ch, { priority: 'background' });
+        wanted.set(JSON.stringify(query.queryKey), query);
+      }
+    }
+    const open =
+      trackId !== null && channel !== null
+        ? JSON.stringify(trackImageQuery(trackId, channel).queryKey)
+        : null;
+    for (const [hash, queryKey] of prefetched) {
+      if (!wanted.has(hash) && hash !== open) {
+        // A query that is not fetching any more is left as it is.
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+    }
+    prefetched.clear();
+    for (const [hash, query] of wanted) {
+      prefetched.set(hash, query.queryKey);
+    }
+    for (const query of wanted.values()) {
+      void queryClient.prefetchQuery({
+        ...query,
+        staleTime: RENDER_CACHE.staleTime,
+        gcTime: RENDER_CACHE.gcTime,
+        retry: RENDER_CACHE.retry,
+      });
+    }
   };
   useEffect(() => {
-    if (channel === null) return;
-    for (const id of JSON.parse(neighbourKey) as string[]) {
-      prefetchRef.current?.(id, channel);
-    }
+    prefetchRef.current?.(JSON.parse(neighbourKey) as string[], channel);
     // What the image key holds: another value prefetches again.
   }, [neighbourKey, channel, channelColor, lineWidth, lineReduce, epoch]);
+  useEffect(
+    () => () => {
+      for (const queryKey of prefetched.values()) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+    },
+    [queryClient, prefetched]
+  );
 
   // `isStale` is what the mark of a save sets: nothing else makes an answer out
   // of date here.

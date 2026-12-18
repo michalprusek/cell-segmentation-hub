@@ -207,16 +207,25 @@ export async function getKymographTracks(
   );
 }
 
+/** How a render waits for the server's one ML slot: 'background' after every
+ *  editor request (`kymographMlGate.ts`), for an image asked for ahead of
+ *  being opened. A render the kymograph store answers never waits. */
+export interface KymoRenderOptions {
+  priority?: 'background';
+}
+
 export async function renderKymographTrack(
   containerId: string,
   trackId: string,
   body: KymoRenderRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: KymoRenderOptions = {}
 ): Promise<KymoRenderResponse> {
   return unwrap(
     await apiClient.post(`${trackPath(containerId, trackId)}/render`, body, {
       signal,
       timeout: KYMO_RENDER_TIMEOUT_MS,
+      ...(options.priority ? { params: { priority: options.priority } } : {}),
     })
   );
 }

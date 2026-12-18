@@ -244,10 +244,10 @@ Three ways lead there:
 Kymographs are computed in the background once a video is tracked, so a
 microtubule usually opens with its kymograph at once. When it is not ready
 yet, the editor shows the microtubule's thumbnail, enlarged, with **Computing
-kymograph…** until the full kymograph arrives. The microtubules just before
-and after the one open are loaded ahead, so previous / next shows them at
-once. A kymograph at another line width, or of a microtubule changed since,
-is computed when you open it.
+kymograph…** until the full kymograph arrives. At line width 1 (the default)
+the microtubules just before and after the one open are loaded ahead, so
+previous / next shows them at once. A kymograph at another line width, or of
+a microtubule changed since, is computed when you open it.
 
 A polyline without a track opens **read-only**: you can view its kymograph and
 its detection, but its trajectories cannot be saved. If it has a track by the

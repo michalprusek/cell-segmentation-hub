@@ -818,6 +818,29 @@ describe('POST render', () => {
     expect(success).toHaveBeenCalledTimes(1);
   });
 
+  it('?priority=background is handed on: an image asked for ahead waits after every editor request', async () => {
+    render.mockResolvedValue(RENDER_ANSWER);
+    await request(app)
+      .post(`${renderUrl()}?priority=background`)
+      .send({ channel: 'GFP', mode: 'image' })
+      .expect(200);
+    expect(render.mock.calls[0][1]).toEqual({
+      signal: expect.any(AbortSignal),
+      priority: 'background',
+    });
+  });
+
+  it.each([['interactive'], ['urgent'], ['']])(
+    '?priority=%s is refused: the editor sends nothing or background',
+    async priority => {
+      await request(app)
+        .post(`${renderUrl()}?priority=${priority}`)
+        .send({ channel: 'GFP', mode: 'image' })
+        .expect(400);
+      expect(render).not.toHaveBeenCalled();
+    }
+  );
+
   it('passes only the fields of a render request on', async () => {
     render.mockResolvedValue(RENDER_ANSWER);
     await request(app)

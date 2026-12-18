@@ -2269,7 +2269,7 @@ export default {
         untracked:
           'A polyline without a track opens read-only: you can view its kymograph and its detection, but its trajectories cannot be saved. If it has a track by the time the editor opens, the editor opens that track instead.',
         precomputed:
-          'Kymographs are computed in the background once a video is tracked, so a microtubule usually opens with its kymograph at once. When it is not ready yet, the editor shows the microtubule’s thumbnail, enlarged, with Computing kymograph… until the full kymograph arrives. The microtubules just before and after the one open are loaded ahead, so previous / next shows them at once.',
+          'Kymographs are computed in the background once a video is tracked, so a microtubule usually opens with its kymograph at once. When it is not ready yet, the editor shows the microtubule’s thumbnail, enlarged, with Computing kymograph… until the full kymograph arrives. At Line width 1, the default, the microtubules just before and after the one open are loaded ahead, so previous / next shows them at once.',
       },
       editing: 'Editing trajectories',
       editingList: {

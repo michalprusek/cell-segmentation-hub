@@ -344,10 +344,18 @@ kymographRoutes.get(
   }
 );
 
-/** @route POST /api/kymographs/videos/:containerId/tracks/:trackId/render */
+/** @route POST /api/kymographs/videos/:containerId/tracks/:trackId/render
+ *  `?priority=background`: an image the editor asks for ahead of its being
+ *  opened (the microtubules beside the open one) waits for the ML after every
+ *  editor request. */
 kymographRoutes.post(
   '/videos/:containerId/tracks/:trackId/render',
-  [containerIdParam(), trackIdParam(), ...renderBody],
+  [
+    containerIdParam(),
+    trackIdParam(),
+    ...renderBody,
+    oneValue(query('priority').optional()).isIn(['background']),
+  ],
   handleKymoValidation,
   async (req: Request, res: Response) => {
     const signal = abortSignalFor(res);
@@ -362,7 +370,11 @@ kymographRoutes.post(
           trackId: req.params.trackId,
           request: renderRequestOf(req.body),
         },
-        { signal, priority: 'interactive' }
+        {
+          signal,
+          priority:
+            req.query.priority === 'background' ? 'background' : 'interactive',
+        }
       );
       // The client left while the ML was working on it: the render was not
       // dropped (the ML finishes it anyway), and nobody reads the answer.

@@ -2291,7 +2291,7 @@ export default {
         untracked:
           'Eine Polylinie ohne Track öffnet sich schreibgeschützt: Sie sehen ihren Kymographen und ihre Erkennung, ihre Trajektorien lassen sich aber nicht speichern. Hat sie beim Öffnen des Editors schon einen Track, öffnet der Editor stattdessen diesen Track.',
         precomputed:
-          'Kymographen werden im Hintergrund berechnet, sobald ein Video getrackt ist; ein Mikrotubulus öffnet sich daher meist sofort mit seinem Kymographen. Ist er noch nicht fertig, zeigt der Editor das Vorschaubild des Mikrotubulus vergrößert mit Kymograph wird berechnet…, bis der vollständige Kymograph da ist. Die Mikrotubuli direkt vor und nach dem geöffneten werden vorab geladen, sodass Zurück / Weiter sie sofort zeigt.',
+          'Kymographen werden im Hintergrund berechnet, sobald ein Video getrackt ist; ein Mikrotubulus öffnet sich daher meist sofort mit seinem Kymographen. Ist er noch nicht fertig, zeigt der Editor das Vorschaubild des Mikrotubulus vergrößert mit Kymograph wird berechnet…, bis der vollständige Kymograph da ist. Bei Linienbreite 1, der Voreinstellung, werden die Mikrotubuli direkt vor und nach dem geöffneten vorab geladen, sodass Zurück / Weiter sie sofort zeigt.',
       },
       editing: 'Trajektorien bearbeiten',
       editingList: {

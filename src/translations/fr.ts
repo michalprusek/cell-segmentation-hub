@@ -2283,7 +2283,7 @@ export default {
         untracked:
           'Une polyligne sans piste s’ouvre en lecture seule : vous voyez son kymographe et sa détection, mais ses trajectoires ne peuvent pas être enregistrées. Si elle a une piste au moment où l’éditeur s’ouvre, l’éditeur ouvre cette piste à la place.',
         precomputed:
-          'Les kymographes sont calculés en arrière-plan dès qu’une vidéo est suivie ; un microtubule s’ouvre donc en général aussitôt avec son kymographe. S’il n’est pas encore prêt, l’éditeur affiche la miniature du microtubule, agrandie, avec Calcul du kymographe… jusqu’à l’arrivée du kymographe complet. Les microtubules juste avant et après celui qui est ouvert sont chargés à l’avance, si bien que précédent / suivant les affiche aussitôt.',
+          'Les kymographes sont calculés en arrière-plan dès qu’une vidéo est suivie ; un microtubule s’ouvre donc en général aussitôt avec son kymographe. S’il n’est pas encore prêt, l’éditeur affiche la miniature du microtubule, agrandie, avec Calcul du kymographe… jusqu’à l’arrivée du kymographe complet. Avec une Largeur de ligne de 1, la valeur par défaut, les microtubules juste avant et après celui qui est ouvert sont chargés à l’avance, si bien que précédent / suivant les affiche aussitôt.',
       },
       editing: 'Modifier les trajectoires',
       editingList: {

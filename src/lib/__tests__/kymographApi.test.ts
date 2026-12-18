@@ -143,6 +143,19 @@ describe('kymographApi', () => {
       );
     });
 
+    it('asks for a render ahead as background work', async () => {
+      api.post.mockResolvedValue(ok({}));
+      const body: KymoRenderRequest = { channel: 'GFP', mode: 'image' };
+      await renderKymographTrack('c1', T, body, undefined, {
+        priority: 'background',
+      });
+      expect(api.post).toHaveBeenCalledWith(
+        `/kymographs/videos/c1/tracks/${T}/render`,
+        body,
+        { signal: undefined, timeout: 600_000, params: { priority: 'background' } }
+      );
+    });
+
     it('asks for the missing previews of a channel', async () => {
       api.post.mockResolvedValue(ok({ queued: true, missing: 4 }));
 
