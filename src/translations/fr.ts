@@ -3509,6 +3509,8 @@ export default {
         no_trace: 'aucun canal n’a été reconnu comme canal de tracé',
         twice_in_file:
           'il est enregistré deux fois dans un fichier, il ne peut donc qu’être ignoré',
+        only_refused_wells:
+          'seuls des puits dont les fichiers ne forment pas un seul enregistrement le contiennent ; aucun puits mesuré ne l’a, il ne peut donc qu’être ignoré',
         other: 'son rôle n’est pas clair',
       },
       q1: 'Qu’est-ce que {{name}} ?',

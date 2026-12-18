@@ -3519,6 +3519,8 @@ export default {
         no_trace: 'kein Kanal wurde als Verfolgungskanal erkannt',
         twice_in_file:
           'er ist in einer Datei zweimal aufgenommen und kann nur ausgelassen werden',
+        only_refused_wells:
+          'nur Wells, deren Dateien keine gemeinsame Aufnahme ergeben, enthalten ihn; kein gemessenes Well hat ihn, er kann nur ausgelassen werden',
         other: 'seine Rolle ist nicht klar',
       },
       q1: 'Was ist {{name}}?',

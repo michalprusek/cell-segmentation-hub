@@ -3450,6 +3450,8 @@ export default {
         no_trace: 'žádný kanál nebyl rozpoznán jako trasovací',
         twice_in_file:
           'je v jednom souboru nahraný dvakrát, takže ho lze jen vynechat',
+        only_refused_wells:
+          'mají ho jen jamky, jejichž soubory nejdou složit do jednoho záznamu, takže ho žádná měřená jamka nemá a lze ho jen vynechat',
         other: 'jeho role není jasná',
       },
       q1: 'Co je {{name}}?',

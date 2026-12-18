@@ -3494,6 +3494,8 @@ export default {
         no_trace: 'ningún canal se reconoció como canal de trazado',
         twice_in_file:
           'está grabado dos veces en un archivo, así que solo puede omitirse',
+        only_refused_wells:
+          'solo lo tienen pocillos cuyos archivos no forman una sola grabación, así que ningún pocillo medido lo tiene y solo puede omitirse',
         other: 'su rol no está claro',
       },
       q1: '¿Qué es {{name}}?',

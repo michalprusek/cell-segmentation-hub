@@ -424,7 +424,10 @@ after the answers, no checkpoint; `3` a channel needs a role: one
   * **A channel one file records twice** under the same name and
     configuration leaves its role open (`"reason":"twice_in_file"`), and the
     only answer is to leave it out: its pixels are found by name, so one of
-    the two would be read in place of both.
+    the two would be read in place of both. So is a channel with an open
+    role that only wells the layout refuses hold
+    (`"reason":"only_refused_wells"`): no well a run measures has it, and as
+    the trace it would leave every other well without one.
   * **Every measure channel is measured**, each into its own table, with the
     solution channel of the **same wavelength** as its partner (or the only
     one, when there is one of each, neither name carries a wavelength and no
@@ -434,14 +437,19 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     the run says so (`noSolution`).
   * **The main channel** — the one in `results.csv` — is the measured channel
     with the lowest wavelength, unless `--tirf-name` names one. Only a channel
-    some well without a layout problem records can be the main one (or a
-    solution partner); naming one only refused wells have stops the run
-    (exit 2, §11).
+    some recording the reader takes holds can be the main one, a solution
+    partner, or a channel a well lacks (`layout.readable_channels`): a
+    recording of a well without a layout problem, with the trace channel, and
+    whose measured channels hold the same number of frames
+    (`layout.reader_refusal`, the one rule the reader applies too). Naming any
+    other stops the run (exit 2, §11).
   * **A channel without a role stops the run** (exit 3, §6): no default is
     ever taken for a role. Answer it with `--irm-name` / `--tirf-name` /
     `--solution-name`.
   A recorded channel the run does not read (left out by `--irm-name`, or a
-  solution channel no measured channel pairs with) is never dropped silently:
+  solution channel no measured channel pairs with; one only wells the run
+  cannot measure hold was offered by no question, so the rules left it out:
+  `by` is `rule`, a warning) is never dropped silently:
   the run prints it as an `unmeasured` notice (§8) and lists it in
   `run_settings.json`, and the app keeps the uploaded files until the run is
   deleted.
@@ -542,7 +550,7 @@ with `µ` survives any locale:
 notices before the first well are `mainChannel` (only with two or more
 measured channels; `rule` is `answer`, `memory`, `lowestWavelength` for a
 default, or `onlyMeasurable` when the other measured channels are only in
-wells the layout refuses, so no question was asked), `noSolution` and
+wells the run cannot measure, so no question was asked), `noSolution` and
 `focusUncalibrated` per channel, `unmeasured` per recorded channel the run
 does not read, and `wellsSkipped` (`n`, `wells`: the wells an answer left
 out, which have no row in any table, `wells.csv` included); after the last well
@@ -713,7 +721,8 @@ core normally is free.
 | `no .nd2 files found` | Check `--data`; the folder is searched recursively for `*.nd2`. |
 | Exit 3 with `[question] {…"q":"Q1","target":"New"…}` | A channel's role is open: its name states none or two roles, its configuration or light path contradicts the name (`"reason":"conflict_config"` / `"conflict_light"` / `"conflict_wavelength"`), or the folder has two IRM channels or none (`"two_trace"` / `"no_trace"`), or one file records the channel twice under the same name (`"twice_in_file"`, which only leaving it out answers). Nothing was written. Answer with `--irm-name` / `--tirf-name` / `--solution-name`, each naming exactly one channel. |
 | `--tirf-name 'tirf' must name exactly one channel; it names TIRF 488, TIRF 640` | A name flag is an answer for one channel; make the substring specific. |
-| `Q2: 'TIRF_640' is not a measured channel the measured wells have` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the layout refuses record, so no well the run measures has it. Name another channel, or fix the refused well (`failures.csv` says why it was refused). |
+| `Q2: 'TIRF_640' is not a measured channel the measured wells have` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the run cannot measure record (refused by the layout, without the trace channel, or with measured channels of different frame counts), so no well the run measures has it. Name another channel, or fix the refused well (`failures.csv` says why it was refused). |
+| `Q1 New: New is only in wells whose files do not make one recording, so no well the run measures has it; it can only be left out` | Exit 2: a name flag gave a role to a channel whose role the rules leave open and that only wells the layout refuses hold. Leave it out, or fix those wells (`failures.csv` says why they were refused). |
 | `exactly one channel must trace microtubules (IRM), the answers give 0` / `nothing to measure` | Exit 2: the folder has nothing to segment or nothing to measure even after the answers; no question can fix that. |
 | `[notice] {"code":"unmeasured",…}` | A recorded channel the run does not read: one `--irm-name` left out, or a solution channel whose wavelength no measured channel has. Nothing failed, and it is listed under `unused` in `run_settings.json`. |
 | `well D04 was recorded 2 times (14:46, 15:02) and nobody chose which recording counts` | Two complete sets of files carry one well id. Neither is measured, so neither overwrites the other; run the recording that counts on its own. |

@@ -496,8 +496,11 @@ runs at a time and the queue does not survive a restart.
 `/inspect` takes `{inputDir, options?, answers?}` and answers what the folder
 still needs answered after `answers`: its channels with their roles, the open
 questions (`Q1` role, without `trace` once an answer made another channel the
-trace, `Q2` main channel and `Q3` solution partner, each offering only
-channels some well without a layout problem records, `Q5` a well
+trace and `skip` only for a channel that only wells the layout refuses hold
+(`reason` `only_refused_wells`), `Q2` main channel and `Q3` solution partner,
+each offering only channels a recording the reader takes holds
+(`layout.readable_channels`: the layout accepts the well, it has the trace
+channel, its measured channels hold the same number of frames), `Q5` a well
 recorded more than once, `Q6` a well lacking a channel: `skip` only, with
 `traceMissing` or `mainMissing` in its params, for a well without the trace or
 the main channel, and asked only once `Q2` is answered when the well lacks a
