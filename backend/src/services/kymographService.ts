@@ -35,7 +35,7 @@
 
 import * as path from 'path';
 import { createHash } from 'crypto';
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import { prisma } from '../db/prismaClient';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
@@ -1505,7 +1505,7 @@ export async function buildKymograph(
   // Only the HTTP call waits for the permit; the database work above does
   // not. The signal is not handed to axios: see the gate's docstring for why
   // an in-flight call keeps the permit until the ML answers.
-  const post = (body: MlKymographBody) =>
+  const post = (body: MlKymographBody): Promise<AxiosResponse> =>
     axios.post(`${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`, body, {
       timeout: ML_KYMOGRAPH_TIMEOUT_MS,
     });
