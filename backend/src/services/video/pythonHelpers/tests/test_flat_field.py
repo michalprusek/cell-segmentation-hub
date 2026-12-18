@@ -348,18 +348,60 @@ def test_a_few_counts_of_offset_error_barely_move_a_solution_profile():
 
 def test_offset_estimate_ignores_zero_fill_and_constant_planes():
     rng = np.random.default_rng(1)
+    clean = [OFFSET + np.abs(rng.normal(3, 1.5, (H, W))) for _ in range(5)]
     planes = []
-    for _ in range(5):
-        p = OFFSET + np.abs(rng.normal(3, 1.5, (H, W)))
-        # A registered frame's zero-filled border: 4 px of 512, 0.8 % of pixels.
-        p[:, :4] = 0
+    for p in clean:
+        p = p.copy()
+        # A registered frame's zero-filled border: 6 px of 512, 1.2 % of the
+        # pixels, ending inside a 4 x 4 block (that block must go too).
+        p[:, :6] = 0
         planes.append(p)
     planes.append(np.full((H, W), 4095.0))  # an un-acquired timepoint's fill
     d = ff.estimate_offset(planes)
-    assert OFFSET <= d < OFFSET + 1.0
+    assert OFFSET < d < OFFSET + 3.0
+    assert abs(d - ff.estimate_offset(clean)) < 0.05
     with pytest.raises(ff.FlatFieldError) as e:
         ff.estimate_offset([np.zeros((4, 4)), np.full((4, 4), 7.0)])
     assert e.value.reason == "no_planes"
+
+
+def test_offset_estimate_is_not_pulled_below_the_offset_by_pixel_noise():
+    # Production, 2026-12-18 (five 488 sessions): the 0.1 % tail of single
+    # pixels sat 11.6-12.2 counts below the same tail of 4 x 4 block means
+    # (96-97 against 107.9-108.6), and the solution fields' own regression put
+    # the offset at 108.7-110.0. A movie like theirs: a few counts of
+    # background that follows the illumination, and ~5 counts of noise per
+    # pixel (what a 12-count gap between the two tails implies).
+    rng = np.random.default_rng(5)
+    F = radial_flat()
+    background = 8.0 * F
+    planes = [OFFSET + background + rng.normal(0, 5.0, F.shape) for _ in range(5)]
+    d = ff.estimate_offset(planes)
+    # It errs high, by at most the background where the field is dimmest:
+    # the side and the size ReferenceStack.build's uncertainty assumes.
+    assert OFFSET - 1.0 <= d <= OFFSET + float(background.min())
+    # Over single pixels it would sit ~3 sigma low: outside that uncertainty.
+    pixels = float(np.median([np.percentile(p, ff.OFFSET_PERCENTILE) for p in planes]))
+    assert pixels < OFFSET - 5.0
+
+
+def test_one_much_brighter_odd_field_does_not_decide_the_first_fit():
+    # A production file: three fields at ~720 counts and one at 3517. The
+    # first fit took the bright one alone, its own structure made the surface
+    # fall below MIN_F, and the file was refused although three good fields
+    # were there.
+    F = radial_flat()
+    fields = _fields_at(F, [710, 720, 730])
+    odd = np.ones_like(F)
+    odd[: H // 2, : W // 2] = 0.0  # a dark quarter (a chamber edge): fit alone, degenerate
+    fields.append(OFFSET + F * odd * 3500 + RNG.normal(0, 4, F.shape))
+    stack = ff.ReferenceStack((H, W))
+    for f in fields:
+        stack.add(f)
+    p = stack.build(offset=OFFSET)
+    assert stack.diagnostics["first_fit"]["fields"] == 3
+    rms, p99, _ = err_stats(p, F)
+    assert rms < 0.006 and p99 < 0.02
 
 
 # --- serialisation and evaluation --------------------------------------------

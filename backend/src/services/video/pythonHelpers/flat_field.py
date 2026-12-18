@@ -86,8 +86,11 @@ DEGREE = 4
 DOWNSAMPLE = 4
 
 #: The offset is estimated as this low percentile of the corrected channel's
-#: raw pixels. The darkest pixels of a TIRF frame are within a few ADU of the
-#: camera offset (measured: p0.1 = 108.7-109.1 against an offset of ~109).
+#: frames, taken over their :data:`DOWNSAMPLE` x :data:`DOWNSAMPLE` block means
+#: (:func:`plane_floor`). Five production 488 sessions (2026-12-18): 107.9-108.6,
+#: against 108.7-110.0 from the solution fields' own per-pixel regression where
+#: that worked. Over single pixels the same percentile was 96-97: their noise
+#: puts the 0.1 % tail ~3 sigma low, 12 counts on that camera.
 OFFSET_PERCENTILE = 0.1
 
 #: How well the offset is known at best, in camera counts (ADU): the floor of
@@ -117,17 +120,18 @@ MAX_OFFSET_ERROR = 0.02
 #: is relative to the image's own variation, which is small for an evenly lit
 #: field (a flat illumination scored 0.29 in review).
 #:
-#: Set from the five production sessions' 488 InSol (2026-12-18; their
-#: per-session shapes from the 2026-12-17 experiment, 128 fields each, which
-#: that experiment had blurred with a 24 px Gaussian, so these are lower
-#: bounds): 0.46-0.75 %, and up to 1.06 % for one field at the dimmest level a
-#: session recorded, with its shot noise simulated. A dark disk with a soft
-#: edge in the shape (a bubble) bends the fit, and the statistic grows with it:
-#: every disk tried (depth 0.1-0.7, radius 30-350 px) that moved F by 4.3 % or
-#: more read 1.95 % or more; the worst one under 1.5 % moved F by 3.8 % (depth
-#: 0.1, radius 120 px). The largest value of a single 32 px block does not
-#: separate them: it is 2.5-4.9 % on the real shapes, all of it in a corner
-#: block, where a degree-4 surface meets the steepest fall-off.
+#: Set on the five production sessions' 488 InSol (2026-12-18, this code on
+#: their raw fields, 128 per session in 32 files of 4): a session's profile
+#: 0.46-0.62 %, the worst accepted single file 0.96 %, a clean single field
+#: 0.55-0.79 %. Refused: three files of one session at 2.7-4.3 %, each with one
+#: 32 px block 21-42 % off the fit (a local structure). A dark disk with a soft
+#: edge (a bubble) put into a clean field bends the fit, and the statistic
+#: grows with it: every disk tried (depth 0.1-0.7, radius 30-350 px) that moved
+#: F by 4 % or more read 1.95 % or more; the worst one under 1.5 % moved F by
+#: 3.8 % (depth 0.1, radius 120 px; 1.35-1.49 %). The largest value of a single
+#: 32 px block does not separate them: 1.5-8.1 % on accepted real files, the
+#: peak in an edge block (where a degree-4 surface meets the steepest
+#: fall-off) in 46 of 66.
 MAX_FIT_RESIDUAL = 0.015
 RESIDUAL_BLOCK = 8
 
@@ -138,8 +142,14 @@ RESIDUAL_BLOCK = 8
 SATURATED_FRACTION = 1e-4
 
 #: The first fit (which tells how dim the field gets) uses the fields at least
-#: this bright relative to the brightest; see :meth:`ReferenceStack.build`.
+#: this bright relative to the brightest, and never fewer than the
+#: :data:`FIRST_PASS_MIN_FIELDS` brightest; see :meth:`ReferenceStack.build`.
+#: The minimum is for a file with one field far brighter than the rest (3517
+#: counts beside ~720 in a production file): alone, that field decided the first
+#: fit, and its own structure made it fail although three good fields were
+#: there; with two more, the per-pixel median outvotes it.
 FIRST_PASS_FRACTION = 0.5
+FIRST_PASS_MIN_FIELDS = 3
 
 #: Structures in a reference (a filament, dust, an aggregate) are rejected as
 #: LOCAL outliers before the fit: a pixel of the per-pixel median image that
@@ -419,21 +429,28 @@ def _check_floor(profile: FlatFieldProfile) -> None:
 
 
 def plane_floor(plane: np.ndarray, percentile: float = OFFSET_PERCENTILE) -> Optional[float]:
-    """The ``percentile`` of one raw plane, or None for a plane that cannot say.
+    """The ``percentile`` of one raw plane's block means, or None for a plane
+    that cannot say.
 
-    Exact zeros are dropped first: a registered or de-drifted frame is
-    zero-filled at its shifted border, and a 2 px shift of a 1500 px frame
-    already puts more than 0.1 % of its pixels there. A constant plane (the fill
-    an acquisition writes for a timepoint it never imaged) says nothing about
-    the camera and gives None.
+    Block means (:func:`movie_block`, the :data:`DOWNSAMPLE` x
+    :data:`DOWNSAMPLE` blocks the fit works in), not single pixels: a pixel's
+    noise puts the 0.1 % tail ~3 sigma below the offset (12 counts on the
+    production camera, see :data:`OFFSET_PERCENTILE`), and a 4 x 4 mean cuts
+    that four-fold, so the estimate errs where :func:`offset_error` assumes it
+    does, high by the background. A block holding an exact zero is left out: a
+    registered or de-drifted frame is zero-filled at its shifted border, and a
+    2 px shift of a 1500 px frame already puts more than 0.1 % of its pixels
+    there. A constant plane (the fill an acquisition writes for a timepoint it
+    never imaged) says nothing about the camera and gives None, and so does a
+    plane smaller than one block.
     """
     a = np.asarray(plane)
-    if a.size == 0:
+    if a.ndim != 2 or min(a.shape) < DOWNSAMPLE:
         return None
-    lo, hi = a.min(), a.max()
-    if lo == hi:
+    b = movie_block(a)
+    if b is None:
         return None
-    vals = a[a != 0]
+    vals = b[np.isfinite(b)]
     if vals.size == 0:
         return None
     return float(np.percentile(vals, percentile))
@@ -445,8 +462,9 @@ def estimate_offset(planes: Iterable[np.ndarray],
 
     The median of each usable plane's low percentile (see :func:`plane_floor`),
     so one odd plane cannot move it. Never pass the reference here: a solution
-    image's darkest pixels are offset PLUS signal (p0.1 was 131-142 ADU against
-    an offset of ~109).
+    image's darkest pixels are offset PLUS signal (the accepted solution fields'
+    floors were 142-223 counts in the five production sessions, against an
+    offset of ~108).
     """
     floors = [f for f in (plane_floor(p, percentile) for p in planes) if f is not None]
     if not floors:
@@ -550,9 +568,9 @@ def movie_background(movie: np.ndarray, shape: np.ndarray,
     a robust straight-line fit (structures dropped beyond
     :data:`MOVIE_CLIP_SIGMA` robust sigmas, four rounds) gives ``c``, and the
     background at the dimmest point is ``c * shape_min`` (its 0.5th
-    percentile). The offset estimate (a low percentile of the raw frames,
-    :func:`estimate_offset`) sits on that background minus the pixel noise,
-    so it can be too high by up to this much.
+    percentile). The offset estimate (a low percentile of the frames' block
+    means, :func:`estimate_offset`) sits on that background minus what is left
+    of the noise after the block mean, so it can be too high by up to this much.
 
     Only the SLOPE is used: a uniform term (stray light, or an offset error in
     either image) moves ``a`` and not ``c``. Returns ``{"background",
@@ -801,7 +819,12 @@ class ReferenceStack:
                 "image of a fluorescent solution, not of the sample")
 
         # 1. A first fit to the bright fields says how dim the field gets.
+        #    At least FIRST_PASS_MIN_FIELDS of them, from fields clearing the
+        #    coarse gate above (a dimmer one would only add its noise).
         first = levels >= FIRST_PASS_FRACTION * top
+        if int(first.sum()) < FIRST_PASS_MIN_FIELDS:
+            bright = np.flatnonzero(levels >= MIN_SIGNAL_RATIO * delta)
+            first[bright[np.argsort(levels[bright])[::-1][:FIRST_PASS_MIN_FIELDS]]] = True
         fit = _fit(stack[first], levels[first], height, width, offset, offset_source)
         diag["first_fit"] = {"fields": int(first.sum()), "f_min": fit.f_min,
                              "f_median": fit.f_median, **fit.residual_stats}
@@ -899,7 +922,9 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
        field with pixels at the camera's ceiling is left out (``saturated``
        when that is every field);
     2. a first fit to the fields at least :data:`FIRST_PASS_FRACTION` as bright
-       as the brightest tells how dim the field gets (F's minimum); with
+       as the brightest (and to no fewer than :data:`FIRST_PASS_MIN_FIELDS`
+       fields when that many clear the coarse gate) tells how dim the field
+       gets (F's minimum); with
        ``movie`` (:func:`movie_image` of the corrected channel), the offset
        uncertainty grows to the movie's own background there
        (:func:`movie_background`);
