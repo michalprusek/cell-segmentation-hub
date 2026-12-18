@@ -370,6 +370,10 @@ it, never on the message.
 A point is `[frameIndex, column]`: the absolute `Image.frameIndex`, never a
 kymograph row, and a sub-pixel column in `[0, nColumns - 1]`.
 
+`POST …/render?priority=background` asks for a render ahead of its being
+opened (the editor does, for the images of the microtubules beside the open
+one): on the ML it waits after every other render. Any other value is a 400.
+
 **Render modes** (`POST …/render`, `mode`):
 
 - `image`: the picture only; `trajectories: []`, `trajectoriesOrigin: 'none'`.
@@ -395,9 +399,13 @@ their metrics (null for one that could not be measured), the filter counts,
 `rawPngBase64` is the sampled matrix itself, for a client that draws the
 kymograph with its own window and colours: a 16-bit single-channel grayscale
 PNG, one pixel row per kymograph row (frame) and one column per sample along
-the microtubule, values `round(sample)` clipped to 0–65535 (round half to
-even). `rawRange` is `[min, max]` of the unrounded samples. Both are filled in
-mode `image` when `includeImage` is not false, and null otherwise. A
+the microtubule. Its 65 536 levels span `rawRange` = `[min, max]` of the
+samples: level `q = rint((sample - min) / (max - min) * 65535)` (round half to
+even), so a level is `min + q * (max - min) / 65535` in the frames' native
+units, to within half a level; every level is 0 when `max - min <= 1e-9`.
+(Until 2026-12-18 the levels were the samples rounded to whole counts, which
+lost the detail of a narrow range.) Both are filled in mode `image` when
+`includeImage` is not false, and null otherwise. A
 trajectory's metrics carry `edge` (`left` / `right` / `both` / `none`, the
 position axis) and `timeEdge` (`first` / `last` / `both` / `none`: it reaches
 the kymograph's first or last row, within 5 rows).
