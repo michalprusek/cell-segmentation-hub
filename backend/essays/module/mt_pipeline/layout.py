@@ -745,6 +745,19 @@ def _different_lines(a: "frozenset[float]", b: "frozenset[float]") -> bool:
     return any(abs(x - y) > EXCITATION_TOLERANCE_NM for x in a for y in b)
 
 
+def _not_an_option(q: Question, value: str) -> str:
+    """Why ``value`` is no answer to ``q``: none of its options, and, for a well
+    that can only be left unmeasured, why it cannot be measured."""
+    text = f"{q.q} {q.target or ''}".strip() + f": {value!r} is not one of {', '.join(q.options)}"
+    if q.q == "Q6" and q.params.get("traceMissing"):
+        return (f"{text}; well {q.target} has no channel to find microtubules on, "
+                "so it can only be left unmeasured")
+    if q.q == "Q6" and q.params.get("mainMissing"):
+        return (f"{text}; well {q.target} lacks the main channel, the one results.csv holds, "
+                "so it can only be left unmeasured")
+    return text
+
+
 def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             answers: "Mapping[tuple[str, str | None], Answer]",
             excitations: "Mapping[str, frozenset[float]]") -> _Decision:
@@ -808,6 +821,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
 
     main = None
+    q2_open = False
     a = answers.get(("Q2", None))
     if len(measure) >= 2 and a is not None:
         if a.value not in {m.key for m in measure}:
@@ -815,6 +829,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         main = a.value
         applied.append(a)
     elif len(measure) >= 2:
+        q2_open = True
         rest.append(Question("Q2", None, {"candidates": [m.key for m in measure], "previous": None,
                                           "previousOn": None}, tuple(m.key for m in measure), True))
     elif measure:
@@ -843,15 +858,25 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     applied.append(a)
         need = [k for k in w.missing if k in used]
         if need:
+            # The reader refuses a well without the trace or the main channel
+            # (nd2_io._recording_problem), so such a well can only be left
+            # unmeasured. Without its trace that holds whatever the main channel
+            # is; a well short of a measured channel waits until Q2 says whether
+            # that one is the main channel: its Q6 is asked, and an answer to it
+            # taken, in the round after Q2's.
             trace_missing = any(roles[k] == "trace" for k in need)
-            options = ("skip",) if trace_missing else ("measure", "skip")
+            if q2_open and not trace_missing and any(roles[k] == "measure" for k in need):
+                continue
+            main_missing = main is not None and main in need
+            options = ("skip",) if trace_missing or main_missing else ("measure", "skip")
+            question = Question("Q6", w.well_id, {"missing": need, "traceMissing": trace_missing,
+                                                  "mainMissing": main_missing}, options, True)
             a = answers.get(("Q6", w.well_id))
             if a is None:
-                rest.append(Question("Q6", w.well_id, {"missing": need, "traceMissing": trace_missing},
-                                     options, True))
+                rest.append(question)
             else:
                 if a.value not in options:
-                    invalid.append(f"Q6 {w.well_id}: {a.value!r} is not one of {', '.join(options)}")
+                    invalid.append(_not_an_option(question, a.value))
                 missing[w.well_id] = a.value
                 applied.append(a)
 
@@ -1068,8 +1093,7 @@ def _replay(layout: Layout, answers: "Sequence[Answer]", base: "Sequence[Answer]
             if q is None and not (a.q == "Q5" and a.target == "*" and q5):
                 later.append(a)
             elif q is not None and a.value not in q.options:
-                return questions, taken, pending, (f"{_where(a)}: {a.value!r} is not one of "
-                                                   f"{', '.join(q.options)}")
+                return questions, taken, pending, _not_an_option(q, a.value)
             else:
                 now.append(a)
         if not now:

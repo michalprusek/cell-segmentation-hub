@@ -11,6 +11,7 @@ Run with: pytest tests/ (no GPU, no checkpoint, no ND2 file needed).
 """
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
 import mt_pipeline  # noqa: E402
-from mt_pipeline import layout  # noqa: E402
+from mt_pipeline import layout, nd2_io  # noqa: E402
+from mt_pipeline.plan import PlanError  # noqa: E402
 import layout_fakes as fakes  # noqa: E402
 from layout_fakes import AD_NEW_FILE, FakeND2  # noqa: E402
 
@@ -186,6 +188,98 @@ def test_wells_recorded_twice_or_missing_a_part_are_asked_without_a_suggestion()
     assert done["ready"] is True
     plan = layout.apply_answers(lay, [_user("Q5", "D05", "2"), _user("Q6", "E05", "measure")])
     assert (plan.duplicates, plan.missing) == ({"D05": "2"}, {"E05": "measure"})
+
+
+#: A folder whose wells lack different parts: alice066 has no TIRF 561 or 640,
+#: darina001Ai no IRM. Answered Q2 = TIRF 640 and "measure what it has" for
+#: alice066, it ran into a refusal (2026-12-18): the reader cannot measure a
+#: well without the main channel.
+ALICE_DARINA = [fakes.fh("alice066.nd2", ["IRM", "TIRF 488"]),
+                fakes.fh("darina001Ai.nd2", ["TIRF 488", "TIRF 561", "TIRF 640"])]
+
+
+def _params(result):
+    return {q["target"]: (q["options"], q["params"]) for q in result["questions"] if q["q"] == "Q6"}
+
+
+def test_a_well_short_of_a_measured_channel_is_asked_once_the_main_channel_is_known():
+    lay = layout.resolve(ALICE_DARINA)
+    first = layout.inspect_layout(lay)
+    # darina001Ai lacks its IRM: left out whatever the main channel, so asked now.
+    # alice066 lacks two of the channels Q2 offers: asked once Q2 is answered.
+    assert _asked(first) == [("Q2", None), ("Q6", "darina001Ai")]
+    assert _params(first) == {"darina001Ai": (
+        ["skip"], {"missing": ["IRM"], "traceMissing": True, "mainMissing": False})}
+
+    on_640 = layout.inspect_layout(lay, [_user("Q2", None, "TIRF_640"), _user("Q6", "darina001Ai", "skip")])
+    assert (_asked(on_640), on_640["main"], on_640["error"]) == ([("Q6", "alice066")], "TIRF_640", None)
+    assert _params(on_640) == {"alice066": (
+        ["skip"], {"missing": ["TIRF_561", "TIRF_640"], "traceMissing": False, "mainMissing": True})}
+
+    on_488 = layout.inspect_layout(lay, [_user("Q2", None, "TIRF_488"), _user("Q6", "darina001Ai", "skip")])
+    assert (_asked(on_488), on_488["main"]) == ([("Q6", "alice066")], "TIRF_488")
+    assert _params(on_488) == {"alice066": (
+        ["measure", "skip"], {"missing": ["TIRF_561", "TIRF_640"], "traceMissing": False, "mainMissing": False})}
+
+    # A run without a person still decides as before: Q2 by default, both wells open.
+    plan = layout.headless_plan(lay, on_question="default")
+    assert (plan.main, plan.missing) == ("TIRF_488", {})
+
+
+def test_measure_for_a_well_without_the_main_channel_is_refused_with_why():
+    """Answers given before the fix (a stored round, a Run again) are refused, saying why."""
+    lay = layout.resolve(ALICE_DARINA)
+    old = [_user("Q2", None, "TIRF_640"), _user("Q6", "alice066", "measure"), _user("Q6", "darina001Ai", "skip")]
+    r = layout.inspect_layout(lay, old)
+    assert r["error"] == ("Q6 alice066: 'measure' is not one of skip; well alice066 lacks the main channel, "
+                          "the one results.csv holds, so it can only be left unmeasured")
+    assert (r["questions"], r["ready"]) == ([], False)
+    for build in (layout.apply_answers, lambda lay_, a: layout.headless_plan(lay_, on_question="default",
+                                                                              answers=a)):
+        with pytest.raises(PlanError, match="lacks the main channel"):
+            build(lay, old)
+    # The same answers with TIRF 488 as the main channel are still taken.
+    fine = [_user("Q2", None, "TIRF_488"), *old[1:]]
+    assert layout.inspect_layout(lay, fine)["ready"] is True
+    assert layout.apply_answers(lay, fine).missing == {"alice066": "measure", "darina001Ai": "skip"}
+
+
+def test_measure_for_a_well_without_its_irm_is_refused_with_why():
+    lay = layout.resolve(ALICE_DARINA)
+    r = layout.inspect_layout(lay, [_user("Q2", None, "TIRF_488"), _user("Q6", "darina001Ai", "measure")])
+    assert "well darina001Ai has no channel to find microtubules on" in r["error"]
+
+
+def _every_answer(lay, given=()):
+    """Every set of answers the rounds offer, each option of each question taken."""
+    r = layout.inspect_layout(lay, list(given))
+    assert r["error"] is None, r["error"]
+    if r["ready"]:
+        yield list(given)
+        return
+    asked = r["questions"]
+    for values in itertools.product(*(q["options"] for q in asked)):
+        yield from _every_answer(lay, [*given, *(_user(q["q"], q["target"], v) for q, v in zip(asked, values))])
+
+
+@pytest.mark.parametrize("headers", [
+    ALICE_DARINA,
+    # The only measured channel is the main channel by rule.
+    [fakes.fh("WellD04_a.nd2", ["IRM", "TIRF 488", "488 InSol"]), fakes.fh("WellE05_a.nd2", ["IRM", "488 InSol"])],
+    fakes.classic(["D04", "E05"], split=True, tirf=("TIRF 488", "TIRF 640"))[:-2]
+    + [fakes.fh("WellE05_ChannelTIRF_640_Seq0001.nd2", ["TIRF 640"])],
+], ids=["alice-darina", "one-measured-channel", "e05-without-tirf-488"])
+def test_no_answer_offered_ends_in_a_well_the_reader_refuses(headers):
+    """Whatever a person picks among the options offered, the reader takes every
+    well left to measure (nd2_io._recording_problem refuses one without the trace
+    or the main channel)."""
+    lay = layout.resolve(headers)
+    sets = list(_every_answer(lay))
+    assert sets
+    for answers in sets:
+        plan = layout.apply_answers(lay, answers)
+        refused = [(w.well_id, w.problem) for w in nd2_io.build_wells(lay, plan, Path("/data")) if w.problem]
+        assert refused == [], (answers, refused)
 
 
 @pytest.mark.parametrize("answers,needle", [
