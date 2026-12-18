@@ -34,6 +34,11 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { isSafeChannelName, type ChannelType } from '../video/types';
 import {
+  readFlatFieldProfiles,
+  readRegistrationOffsets,
+  type FlatFieldProfileJson,
+} from '../video/containerSidecars';
+import {
   buildInstanceLabelMap,
   MICROTUBULE_LABEL_PREFIX,
 } from '../../utils/instanceLabels';
@@ -112,7 +117,18 @@ export interface MTMetricsRow {
   stdIntensity: number | null;
   medianBackground: number | null;
   meanBackground: number | null;
+  /** The band mean minus the local background. Flat-field corrected (divided
+   *  per pixel by the illumination profile) when `flatFieldProfile` is set. */
   signalMinusBackground: number | null;
+  /**
+   * The illumination profile `signalMinusBackground` was divided by, as
+   * `<reference file>:<reference channel>:<profile id>`, or `null` when it was
+   * not corrected: no reference at upload, a channel the reference did not
+   * cover, an IRM or added (PNG-backed) channel, or a geometry-only row. The
+   * raw columns (`sum/mean/median/stdIntensity`, the backgrounds) are never
+   * corrected. Appended last, like `channelFrameSource`.
+   */
+  flatFieldProfile: string | null;
 }
 
 /**
@@ -156,6 +172,8 @@ export const WIDE_CHANNEL_MEASURES = [
   'meanBackground',
   'signalMinusBackground',
   'channelFrameSource',
+  // Per channel, because a reference covers some channels and not others.
+  'flatFieldProfile',
 ] as const;
 
 export type MTChannelMeasure = (typeof WIDE_CHANNEL_MEASURES)[number];
@@ -201,7 +219,7 @@ export interface MTMetricsWideRow {
    * this map produced no measurement for this microtubule (e.g. a PNG-backed
    * channel whose frame PNG is absent), and its columns are written blank.
    */
-  channels: Record<string, Record<MTChannelMeasure, number | null>>;
+  channels: Record<string, Record<MTChannelMeasure, number | string | null>>;
   /**
    * Column name → value for the cross-channel competition measures, e.g.
    * `competition_488_640` and `anticorrelation_488_640`. Empty unless the
@@ -283,13 +301,13 @@ interface MLMTMetricsRequest {
    *  sampled channel is sparse, which is every container extracted before
    *  2026-08-28. */
   sparse_fill?: Record<string, Record<string, number>>;
-}
-
-/** On-disk shape of the `registration.json` sidecar written by the extractors
- *  when channel registration ran. */
-interface RegistrationSidecar {
-  channels: string[];
-  frames: Record<string, number[][]>;
+  /** Illumination profiles from the container's `flat_field.json`, volume
+   *  channel machine name -> profile. The ML divides that channel's
+   *  `signal_minus_background` by it per pixel and names it in the row's
+   *  `flat_field_profile`. Omitted when no sampled volume channel has one,
+   *  which keeps the body byte-identical for every container uploaded without
+   *  a reference, and an un-recreated ML (`extra="forbid"`) from 422-ing. */
+  flat_field?: Record<string, FlatFieldProfileJson>;
 }
 
 interface MLMTMetricsResponseRow {
@@ -319,6 +337,9 @@ interface MLMTMetricsResponseRow {
   median_background: number | null;
   mean_background: number | null;
   signal_minus_background: number | null;
+  /** Optional: an ML build from before flat-field correction has no such
+   *  field, and is only ever sent a body without `flat_field`. */
+  flat_field_profile?: string | null;
 }
 
 interface MLMTMetricsResponseChannelSummary {
@@ -420,65 +441,6 @@ function detectFileKind(mimeType: string | null, originalPath: string): 'nd2' | 
     return 'tiff';
   }
   return null;
-}
-
-/**
- * Read the per-frame channel-registration offsets that sit next to the original
- * file (``registration.json``), written by the extractor when the user enabled
- * channel registration at upload. Returns the ``frameIndex -> [[dy, dx], ...]``
- * map (offsets indexed by C-axis channel index), or ``undefined`` when the
- * sidecar is absent/unreadable — in which case the ML endpoint samples the raw
- * file unchanged (legacy / unregistered uploads). The sidecar lives in the same
- * directory as the original (both the single- and per-position ND2 layouts).
- */
-async function readRegistrationOffsets(
-  originalAbsPath: string
-): Promise<Record<string, number[][]> | undefined> {
-  const sidecarPath = path.join(
-    path.dirname(originalAbsPath),
-    'registration.json'
-  );
-  try {
-    const raw = await fs.readFile(sidecarPath, 'utf-8');
-    const parsed = JSON.parse(raw) as RegistrationSidecar;
-    if (!parsed?.frames || typeof parsed.frames !== 'object') {
-      return undefined;
-    }
-    // Reconstruct as validated integer offsets rather than forwarding the raw
-    // parsed file object into the outbound ML request. This (a) guards against a
-    // malformed / hand-edited sidecar (a bad entry degrades to [0, 0] = no
-    // shift) and (b) coerces every value through Number/Math.trunc so only
-    // sanitised integers — never raw file data — reach the network request.
-    const clean: Record<string, number[][]> = {};
-    for (const [frame, rows] of Object.entries(parsed.frames)) {
-      if (!/^\d+$/.test(frame) || !Array.isArray(rows)) {
-        continue;
-      }
-      clean[frame] = rows.map(o => {
-        const dy = Array.isArray(o) ? Math.trunc(Number(o[0])) : NaN;
-        const dx = Array.isArray(o) ? Math.trunc(Number(o[1])) : NaN;
-        return [Number.isFinite(dy) ? dy : 0, Number.isFinite(dx) ? dx : 0];
-      });
-    }
-    return Object.keys(clean).length > 0 ? clean : undefined;
-  } catch (err) {
-    // "No sidecar" and "a sidecar that cannot be read" are different events and
-    // must not share a silent return. The second means the container HAS
-    // registered or de-drifted frames while this export samples the raw file
-    // unshifted — every intensity off by exactly the offsets in the file we
-    // just failed to parse. Undefined is still returned (an export that works
-    // beats one that aborts), but it no longer happens in silence.
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      logger.warn(
-        `${sidecarPath} present but unreadable; ` +
-          'sampling the raw file UNSHIFTED — intensities will be off by the ' +
-          'recorded offsets',
-        'MTMetricsExporter',
-        { error: err instanceof Error ? err.message : String(err) }
-      );
-    }
-    return undefined;
-  }
 }
 
 function resolveChannelIndices(
@@ -863,6 +825,19 @@ export async function computeMTMetrics(
     // channel's intensity would be read at the wrong pixels.
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
 
+    // Illumination profiles built at upload from a fluorescent-solution
+    // reference. Only VOLUME channels: an added (PNG-backed) channel was not
+    // acquired with the reference, and the ML would ignore its profile anyway.
+    const flatProfiles = await readFlatFieldProfiles(
+      path.dirname(absoluteOriginalPath)
+    );
+    const flatField: Record<string, FlatFieldProfileJson> = {};
+    for (const name of names) {
+      if (flatProfiles[name]) {
+        flatField[name] = flatProfiles[name];
+      }
+    }
+
     // Channels this container only acquired every N-th frame. Sent so the gap
     // frames are measured on the plane that stands in for them and stamped with
     // it, instead of on the constant fill the microscope left behind.
@@ -897,6 +872,7 @@ export async function computeMTMetrics(
       channel_offsets: channelOffsets,
       png_channels: pngChannelNames.length ? pngChannelNames : undefined,
       sparse_fill: sparseFill,
+      flat_field: Object.keys(flatField).length > 0 ? flatField : undefined,
       // Omitted below two, so the ordinary single-label export sends a body
       // byte-identical to before and an un-recreated ML container cannot 422.
       fluorescent_channels:
@@ -990,6 +966,7 @@ export async function computeMTMetrics(
         medianBackground: row.median_background,
         meanBackground: row.mean_background,
         signalMinusBackground: row.signal_minus_background,
+        flatFieldProfile: row.flat_field_profile ?? null,
       });
     }
     // Order this video's rows by frame (stable sort preserves the ML row order
@@ -1132,6 +1109,7 @@ export function computeMTGeometry(
         medianBackground: null,
         meanBackground: null,
         signalMinusBackground: null,
+        flatFieldProfile: null,
       });
     }
   }
@@ -1268,6 +1246,9 @@ export function pivotMTMetricsWide(
       meanBackground: row.meanBackground,
       signalMinusBackground: row.signalMinusBackground,
       channelFrameSource: row.channelFrameSource,
+      // `?? null`: a row built before this field existed must still give the
+      // JSON output a key, not drop it.
+      flatFieldProfile: row.flatFieldProfile ?? null,
     };
   }
 
@@ -1427,6 +1408,8 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   // would silently pick this up where it expects `lengthPx`. Last in each
   // channel's block in the wide view too, for the same reason.
   'channelFrameSource',
+  // Appended after `channelFrameSource` for the same reason.
+  'flatFieldProfile',
 ] as const;
 
 function csvCell(v: unknown): string {

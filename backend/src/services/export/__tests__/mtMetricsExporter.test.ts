@@ -11,7 +11,10 @@
  *                           shape, px→µm conversion on ML response)
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fsp from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 
 // ---------------------------------------------------------------------------
 // Mock config FIRST — it process.exit(1)s when env is incomplete.
@@ -54,6 +57,7 @@ import {
   type MTMetricsRow,
 } from '../mtMetricsExporter';
 import { logger } from '../../../utils/logger';
+import { config } from '../../../utils/config';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1281,4 +1285,224 @@ describe('computeMTMetrics — sparse channels', () => {
     expect(rows[0].channelFrameSource).toBeGreaterThan(rows[0].frameIndex);
   });
 
+});
+
+// ---------------------------------------------------------------------------
+// Flat-field profiles: read from the container's flat_field.json (a real file
+// in a temp UPLOAD_DIR), sent for volume channels only, and the ML's label
+// carried into `flatFieldProfile`.
+// ---------------------------------------------------------------------------
+
+describe('computeMTMetrics — flat-field profiles', () => {
+  const uploadDirBefore = config.UPLOAD_DIR;
+  let dir = '';
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mt-flat-'));
+    await fsp.mkdir(path.join(dir, 'projects', 'p1'), { recursive: true });
+    (config as { UPLOAD_DIR: string }).UPLOAD_DIR = dir;
+  });
+
+  afterEach(async () => {
+    (config as { UPLOAD_DIR: string }).UPLOAD_DIR = uploadDirBefore;
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  const container = {
+    id: 'video-1',
+    name: 'movie.nd2',
+    originalPath: 'projects/p1/original.nd2',
+    mimeType: null,
+    channels: [
+      { name: 'IRM', type: 'irm' },
+      { name: 'TIRF_488', type: 'fluorescent' },
+      { name: 'added_561', type: 'fluorescent', pngBacked: true },
+    ],
+  };
+
+  /** A degree-1 profile as FlatFieldProfile.to_json() writes it. */
+  const profile = (overrides: Record<string, unknown> = {}) => ({
+    schema: 'spheroseg.flat_field/1',
+    id: 'a1b2c3d4e5f6',
+    label: 'insol.nd2:488:a1b2c3d4e5f6',
+    degree: 1,
+    terms: [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ],
+    coefficients: [1, 0.05, -0.05],
+    width: 5,
+    height: 5,
+    offset: 109.5,
+    offset_source: 'estimated',
+    reference: {
+      file: 'insol.nd2',
+      channel: '488',
+      source: 'uploaded reference',
+      offsetPlanes: 3,
+    },
+    n_fields: 4,
+    fit_r2: 0.99,
+    corner_over_centre: [0.7, 0.68, 0.66, 0.65],
+    signal_above_offset: 820,
+    clipped_fraction: 0,
+    ...overrides,
+  });
+
+  const writeSidecar = (channels: Record<string, unknown>) =>
+    fsp.writeFile(
+      path.join(dir, 'projects', 'p1', 'flat_field.json'),
+      JSON.stringify({
+        schema: 'spheroseg.flat_field_sidecar/1',
+        createdAt: '2026-12-18T00:00:00Z',
+        references: ['insol.nd2'],
+        channels,
+        skipped: {},
+      })
+    );
+
+  const seg = polylineJson(
+    [
+      { x: 1, y: 1 },
+      { x: 3, y: 3 },
+    ],
+    { instanceId: 'inst-1', trackId: 'track-7' }
+  );
+  const frames = [
+    makeFrame({ id: 'frame-0', frameIndex: 0, segmentation: { polygons: seg } }),
+  ];
+  const allChannels = { ...BASE_OPTIONS, channels: [] };
+
+  const mlRow = (channel: string, flat: string | null | undefined) => ({
+    frame_index: 0,
+    image_id: 'frame-0',
+    instance_id: 'inst-1',
+    track_id: 'track-7',
+    channel,
+    source_frame_index: 0,
+    length_px: 2.83,
+    area_px: 9,
+    pixel_count: 9,
+    sum_intensity: 1000,
+    mean_intensity: 111,
+    median_intensity: 110,
+    std_intensity: 3,
+    median_background: 100,
+    mean_background: 101,
+    signal_minus_background: 15.7,
+    ...(flat === undefined ? {} : { flat_field_profile: flat }),
+  });
+
+  it('sends the profile of a volume channel and labels its rows', async () => {
+    await writeSidecar({
+      TIRF_488: profile(),
+      // Never sent: an added channel was not acquired with the reference.
+      added_561: profile(),
+    });
+    prismaMock.image.findMany.mockResolvedValueOnce([container]);
+    axiosPostMock.mockResolvedValueOnce({
+      data: {
+        rows: [
+          mlRow('IRM', null),
+          mlRow('TIRF_488', 'insol.nd2:488:a1b2c3d4e5f6'),
+        ],
+        frames_processed: 1,
+        frame_height: 5,
+        frame_width: 5,
+      },
+    });
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', allChannels);
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(Object.keys(body.flat_field)).toEqual(['TIRF_488']);
+    const sent = body.flat_field.TIRF_488;
+    // Rebuilt from known keys: the ML recomputes id and label itself.
+    expect(sent).not.toHaveProperty('id');
+    expect(sent).not.toHaveProperty('label');
+    expect(sent).not.toHaveProperty('terms');
+    expect(sent).toMatchObject({
+      schema: 'spheroseg.flat_field/1',
+      degree: 1,
+      coefficients: [1, 0.05, -0.05],
+      width: 5,
+      height: 5,
+      offset: 109.5,
+      reference: { file: 'insol.nd2', channel: '488' },
+    });
+    expect(rows.map(r => [r.channel, r.flatFieldProfile])).toEqual([
+      ['IRM', null],
+      ['TIRF_488', 'insol.nd2:488:a1b2c3d4e5f6'],
+    ]);
+  });
+
+  it('sends no flat_field without a sidecar, and every row reads null', async () => {
+    prismaMock.image.findMany.mockResolvedValueOnce([container]);
+    // An ML build from before flat-field correction: no such field at all.
+    axiosPostMock.mockResolvedValueOnce({
+      data: {
+        rows: [mlRow('TIRF_488', undefined)],
+        frames_processed: 1,
+        frame_height: 5,
+        frame_width: 5,
+      },
+    });
+
+    const { rows } = await computeMTMetrics(frames, 'proj-1', allChannels);
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(body.flat_field).toBeUndefined();
+    expect(rows[0].flatFieldProfile).toBeNull();
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('flat_field.json'),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ['too few coefficients', { coefficients: [1, 0.05] }],
+    ['a non-finite coefficient', { coefficients: [1, 'x', 0] }],
+    ['another schema', { schema: 'spheroseg.flat_field/2' }],
+    ['no frame size', { width: 0 }],
+  ])('drops a profile with %s and says so', async (_what, bad) => {
+    await writeSidecar({ TIRF_488: profile(bad) });
+    prismaMock.image.findMany.mockResolvedValueOnce([container]);
+    axiosPostMock.mockResolvedValueOnce({
+      data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
+    });
+
+    await computeMTMetrics(frames, 'proj-1', allChannels);
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(body.flat_field).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('malformed'),
+      'ContainerSidecars',
+      { channel: 'TIRF_488' }
+    );
+  });
+
+  it('a sidecar that is not JSON leaves the export uncorrected, loudly', async () => {
+    await fsp.writeFile(
+      path.join(dir, 'projects', 'p1', 'flat_field.json'),
+      '{"schema": "spheroseg.flat_field_sidecar/1", "chan'
+    );
+    prismaMock.image.findMany.mockResolvedValueOnce([container]);
+    axiosPostMock.mockResolvedValueOnce({
+      data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
+    });
+
+    await computeMTMetrics(frames, 'proj-1', allChannels);
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(body.flat_field).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('WITHOUT flat-field correction'),
+      'ContainerSidecars',
+      expect.anything()
+    );
+  });
 });

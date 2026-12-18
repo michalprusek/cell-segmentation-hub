@@ -105,6 +105,7 @@ function makeRow(overrides: Partial<MTMetricsRow> = {}): MTMetricsRow {
     medianBackground: 10,
     meanBackground: 10.25,
     signalMinusBackground: 14.44,
+    flatFieldProfile: null,
     ...overrides,
   };
 }
