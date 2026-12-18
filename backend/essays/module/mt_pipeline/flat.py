@@ -72,7 +72,8 @@ MAX_OFFSET_PLANES = 64
 #: an unknown one as ``other``. ``noSolution`` is recorded in run_settings.json
 #: but not announced: the run's own ``noSolution`` notice already names the
 #: channel, and its text says the channel cannot be corrected.
-SKIP_REASONS = ("noSolution", "weakSolution", "badFit", "other")
+SKIP_REASONS = ("noSolution", "weakSolution", "badFit", "notSmooth", "saturated",
+                "offsetMismatch", "other")
 
 
 @dataclass(frozen=True)
@@ -102,9 +103,27 @@ class RunFlat:
                 "profile": self.profile.to_json() if self.profile is not None else None}
 
 
+_REASONS = {
+    "weak_reference": "weakSolution",
+    "degenerate": "badFit",
+    "not_smooth": "notSmooth",
+    "saturated": "saturated",
+    "offset_mismatch": "offsetMismatch",
+}
+
+
 def _skip_reason(exc: Exception) -> str:
     reason = getattr(exc, "reason", None) if isinstance(exc, flat_field.FlatFieldError) else None
-    return {"weak_reference": "weakSolution", "degenerate": "badFit"}.get(reason or "", "other")
+    return _REASONS.get(reason or "", "other")
+
+
+def _ceiling(f: "nd2.ND2File") -> "Optional[float]":
+    """The camera's largest count, from the file's significant bits; None if unrecorded."""
+    try:
+        bits = int(f.attributes.bitsPerComponentSignificant)
+    except Exception:  # noqa: BLE001 - optional metadata; the pile-up rule still applies
+        return None
+    return float(2 ** bits - 1) if 8 <= bits <= 16 else None
 
 
 def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
@@ -120,6 +139,9 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
     measured = [c for c in plan.channels if c.role == "measure"]
     stacks: "dict[tuple[str, tuple[int, int]], flat_field.ReferenceStack]" = {}
     floors: "dict[tuple[str, tuple[int, int]], list[float]]" = {}
+    # Block means of the same readout planes: the movie the offset's
+    # uncertainty is read from (flat_field.movie_background).
+    movies: "dict[tuple[str, tuple[int, int]], list]" = {}
     seen: "set[tuple[str, tuple[int, int]]]" = set()
 
     for source in sources:
@@ -139,11 +161,14 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
         try:
             files = _paths_by_name(source)
             planes: "dict[tuple[str, str], np.ndarray]" = {}
+            ceilings: "dict[tuple[str, str], Optional[float]]" = {}
             for path, items in wanted.items():
                 with nd2.ND2File(str(files[path])) as f:
                     arr = _file_frames(f)
+                    ceiling = _ceiling(f)
                 for kind, key, index in items:
                     planes[kind, key] = arr[:, :, index]  # (P, T, Y, X)
+                    ceilings[kind, key] = ceiling
                 del arr
         except Exception as exc:  # noqa: BLE001 - the run records the well itself
             print(f"[warn] flat-field: could not read {source.name}: {exc}", file=sys.stderr)
@@ -156,12 +181,14 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
             k = (c.key, shape)
             seen.add(k)
             fl = floors.setdefault(k, [])
+            mv = movies.setdefault(k, [])
             for p in range(readout.shape[0]):
                 if len(fl) >= MAX_OFFSET_PLANES:
                     break
                 v = flat_field.plane_floor(readout[p, 0])
                 if v is not None:
                     fl.append(v)
+                    mv.append(flat_field.movie_block(readout[p, 0]))
             solution = planes.get(("solution", c.key))
             # A solution of another frame size is another acquisition; the run
             # refuses such a well anyway (nd2_io.iter_positions).
@@ -169,7 +196,7 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                 continue
             stack = stacks.setdefault(k, flat_field.ReferenceStack(shape))
             for p in range(solution.shape[0]):
-                stack.add(solution[p, 0])
+                stack.add(solution[p, 0], ceiling=ceilings.get(("solution", c.key)))
 
     out: "dict[tuple[str, tuple[int, int]], RunFlat]" = {}
     for key, shape in sorted(seen):
@@ -192,7 +219,8 @@ def build_run_profiles(sources: "Iterable[WellSource]", plan: "Plan",
                     "no_planes", "no non-constant frame of the measured channel to "
                                  "estimate the camera offset from")
             profile = stack.build(offset=offset, offset_source="estimated",
-                                  reference={"channel": partner, "source": "run solution fields"})
+                                  reference={"channel": partner, "source": "run solution fields"},
+                                  movie=flat_field.movie_median(movies.get(k, [])))
         except Exception as exc:  # noqa: BLE001 - a run is never lost to its flat field
             out[k] = RunFlat(key, c.name, partner, shape, None, _skip_reason(exc), str(exc))
             continue

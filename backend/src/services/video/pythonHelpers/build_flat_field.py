@@ -44,11 +44,18 @@ reference channel, in this order:
    ``_wavelength_from_name``;
 2. the emission wavelength in the metadata (ND2 ``emissionLambdaNm``), within
    :data:`WAVELENGTH_TOLERANCE_NM`;
-3. one reference channel in total and one channel to correct.
+3. one reference channel in total and one channel to correct, and only when
+   NEITHER of them names a laser line or carries an emission wavelength.
 
 Two candidates at the first rule that decides is ``ambiguous`` and the channel
 is left uncorrected: guessing which solution image is the right one would
-correct with the wrong profile and say nothing.
+correct with the wrong profile and say nothing. A reference that names another
+laser line (or another emission) than the channel is ``otherLine``, never a
+fallback match: a 488 nm solution image says nothing about a 561 nm laser's
+illumination. Like is compared with like: a line in one name with a line in the
+other, an emission in one file's metadata with an emission in the other's. A
+reference channel that names no line takes the line its file name carries
+(``InSol 488.tif``) when the file holds that one channel.
 
 Usage:
 
@@ -57,7 +64,13 @@ Usage:
     {"containers": ["/abs/container/dir", ...],
      "channels":   [{"name": "TIRF_488", "displayName": "TIRF 488",
                      "wavelengthNm": 525}, ...],
-     "references": [{"path": "/abs/tmp/file", "name": "InSol 488.nd2"}, ...]}
+     "references": [{"path": "/abs/tmp/file", "name": "InSol 488.nd2"}, ...],
+     "video":      "/abs/container/dir/original.nd2"}      (optional)
+
+``video`` is the uploaded movie, read only for its acquisition time: a
+reference recorded more than :data:`MAX_HOURS_APART` hours away from it is
+still used, but the channel's outcome carries a ``timeApart`` warning (the lamp,
+the alignment or the TIRF angle may have changed in between).
 
 Writes ``<container>/flat_field.json`` into EVERY container dir (the positions
 of one multi-position upload share the camera and the illumination, so they
@@ -101,18 +114,27 @@ MAX_OFFSET_PLANES = 64
 MAX_REFERENCE_BYTES = 1 << 30
 #: Two emission wavelengths this close name the same filter.
 WAVELENGTH_TOLERANCE_NM = 5.0
+#: A reference recorded further than this from the movie gets a warning.
+MAX_HOURS_APART = 12.0
+# Julian Day Number of the Unix epoch; ND2 stores the acquisition instant as a
+# JD float (see backend/essays/module/mt_pipeline/layout.py).
+_JD_UNIX_EPOCH = 2440587.5
 
 #: Why a channel was left uncorrected. Stable codes: the upload response
 #: carries them and the browser translates them.
 REASONS = (
     "noReference",      # no reference channel matches this channel
     "ambiguous",        # more than one does
+    "otherLine",        # the reference names another laser line / emission
     "unreadable",       # the matching reference could not be read
     "sizeMismatch",     # the reference frames are not the movie's size
     "unsupportedData",  # not raw integer counts, see the module doc
     "noPlanes",         # no non-constant movie frame to estimate the offset
     "weakReference",    # the reference is barely above the camera offset
     "badFit",           # the fitted profile is unusable
+    "notSmooth",        # the reference holds a bubble, an edge, debris
+    "saturated",        # the reference is cut off at the camera's ceiling
+    "offsetMismatch",   # the movie's offset is not below the reference's floor
     "other",
 )
 
@@ -128,10 +150,25 @@ class RefChannel:
     wavelength_nm: Optional[float]
     dtype: str
     stack: flat_field.ReferenceStack = field(default_factory=flat_field.ReferenceStack)
+    #: The laser line of the file name, for a file of this one channel whose
+    #: own name carries none (``InSol 488.tif`` with a channel ``C1``).
+    file_line: Optional[int] = None
+    #: ISO-8601 UTC acquisition time, when the file records one (ND2).
+    acquired_at: Optional[str] = None
 
     @property
     def label(self) -> str:
         return self.display_name or self.name
+
+    @property
+    def line(self) -> Optional[int]:
+        """The laser line this channel names, or None."""
+        return _token(self.label) or _token(self.name) or self.file_line
+
+    @property
+    def emission(self) -> Optional[float]:
+        wl = self.wavelength_nm
+        return float(wl) if isinstance(wl, (int, float)) and wl > 0 else None
 
 
 @dataclass
@@ -143,9 +180,13 @@ class Outcome:
     profile: Optional[flat_field.FlatFieldProfile] = None
     reference_file: str = ""
     reference_channel: str = ""
+    #: Not a refusal: said on the card beside the applied line.
+    warning: Optional[dict] = None
 
     def to_json(self) -> dict:
         out: dict = {"channel": self.channel, "applied": self.applied}
+        if self.warning:
+            out["warning"] = self.warning
         if self.profile is not None:
             p = self.profile
             out.update({
@@ -157,6 +198,7 @@ class Outcome:
                 "offset": round(p.offset, 2),
                 "cornerOverCentre": [round(v, 3) for v in p.corner_over_centre],
                 "fitR2": None if p.fit_r2 is None else round(p.fit_r2, 4),
+                "fitResidual": None if p.fit_residual is None else round(p.fit_residual, 4),
             })
         else:
             out.update({"reason": self.reason, "message": self.message})
@@ -199,6 +241,8 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
     from extract_nd2 import Nd2Frames, _build_channel_meta, position_axis
 
     with nd2.ND2File(str(path)) as f:
+        ceiling = _nd2_ceiling(f)
+        acquired_at = nd2_acquired_at(f)
         sizes = {str(k): int(v) for k, v in dict(f.sizes).items()}
         axes = "".join(sizes)
         pos_axis = position_axis(axes)
@@ -220,11 +264,11 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
                     RefChannel(file=file_label, index=c, name=m["name"],
                                display_name=m["displayName"],
                                wavelength_nm=m.get("wavelengthNm"),
-                               dtype=_dtype_name(cyx))
+                               dtype=_dtype_name(cyx), acquired_at=acquired_at)
                     for c, m in enumerate(meta)
                 ]
             for c, ch in enumerate(out):
-                ch.stack.add(cyx[c])
+                ch.stack.add(cyx[c], ceiling=ceiling)
             del cyx
     return out or []
 
@@ -250,7 +294,8 @@ def read_reference(path: Path, file_label: str) -> list[RefChannel]:
 
     Raises ``ValueError`` with a reason the user can act on for a file that is
     too large or of a type this deployment cannot read; whatever the readers
-    raise for a broken file propagates.
+    raise for a broken file propagates. (The upload route stops a larger file
+    while it streams; this is the helper's own bound.)
     """
     size = path.stat().st_size
     if size > MAX_REFERENCE_BYTES:
@@ -259,10 +304,61 @@ def read_reference(path: Path, file_label: str) -> list[RefChannel]:
             f"frames, at most {MAX_REFERENCE_BYTES / 2**30:.0f} GiB")
     suffix = Path(file_label).suffix.lower() or path.suffix.lower()
     if suffix == ".nd2":
-        return _read_nd2(path, file_label)
-    if suffix in (".tif", ".tiff"):
-        return _read_tiff(path, file_label)
-    raise ValueError(f"{file_label}: a reference must be an .nd2 or .tif file")
+        chans = _read_nd2(path, file_label)
+    elif suffix in (".tif", ".tiff"):
+        chans = _read_tiff(path, file_label)
+    else:
+        raise ValueError(f"{file_label}: a reference must be an .nd2 or .tif file")
+    if len(chans) == 1 and chans[0].line is None:
+        chans[0].file_line = _token(Path(file_label).stem)
+    return chans
+
+
+def _nd2_ceiling(f) -> Optional[float]:
+    """The camera's largest count, from the file's significant bits; None if unrecorded."""
+    try:
+        bits = int(f.attributes.bitsPerComponentSignificant)
+    except Exception:  # noqa: BLE001 - optional metadata; the pile-up rule still applies
+        return None
+    return float(2 ** bits - 1) if 8 <= bits <= 16 else None
+
+
+def nd2_acquired_at(f) -> Optional[str]:
+    """ISO-8601 UTC acquisition time of an open ND2, or None.
+
+    Only the absolute Julian Day of the first frame: the text date is the
+    acquisition PC's local clock in its own locale and cannot be compared.
+    """
+    try:
+        jd = f.frame_metadata(0).channels[0].time.absoluteJulianDayNumber
+        if jd:
+            ts = (float(jd) - _JD_UNIX_EPOCH) * 86400.0
+            return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+    except Exception:  # noqa: BLE001 - optional metadata
+        pass
+    return None
+
+
+def video_acquired_at(path: Optional[Path]) -> Optional[str]:
+    """The uploaded movie's acquisition time (ND2 only), or None."""
+    if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
+        return None
+    try:
+        import nd2
+
+        with nd2.ND2File(str(path)) as f:
+            return nd2_acquired_at(f)
+    except Exception:  # noqa: BLE001 - a warning's input, never a failure
+        return None
+
+
+def hours_apart(a: Optional[str], b: Optional[str]) -> Optional[float]:
+    if not a or not b:
+        return None
+    try:
+        return abs((datetime.fromisoformat(a) - datetime.fromisoformat(b)).total_seconds()) / 3600.0
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -270,32 +366,61 @@ def read_reference(path: Path, file_label: str) -> list[RefChannel]:
 # ---------------------------------------------------------------------------
 
 
+def _describe(line: Optional[int], emission: Optional[float]) -> str:
+    parts = []
+    if line is not None:
+        parts.append(f"{line} line")
+    if emission is not None:
+        parts.append(f"emission {emission:g} nm")
+    return ", ".join(parts) or "no laser line or emission recorded"
+
+
 def match_reference(channel: dict, candidates: list[RefChannel],
                     n_channels: int) -> tuple[Optional[RefChannel], str, str]:
     """``(reference, "", "")`` or ``(None, reason, message)``. See the module doc."""
     name = channel.get("displayName") or channel["name"]
-    token = _token(name) or _token(channel["name"])
-    if token is not None:
-        hits = [c for c in candidates if _token(c.label) == token or _token(c.name) == token]
-        if len(hits) == 1:
-            return hits[0], "", ""
-        if len(hits) > 1:
-            return None, "ambiguous", (
-                f"{len(hits)} reference channels name {token} nm: "
-                + ", ".join(f"{h.file}:{h.label}" for h in hits))
+    line = _token(name) or _token(channel["name"])
     wl = channel.get("wavelengthNm")
-    if isinstance(wl, (int, float)) and wl > 0:
-        hits = [c for c in candidates
-                if isinstance(c.wavelength_nm, (int, float)) and c.wavelength_nm > 0
-                and abs(float(c.wavelength_nm) - float(wl)) <= WAVELENGTH_TOLERANCE_NM]
+    emission = float(wl) if isinstance(wl, (int, float)) and wl > 0 else None
+    if line is not None:
+        hits = [c for c in candidates if c.line == line]
         if len(hits) == 1:
             return hits[0], "", ""
         if len(hits) > 1:
             return None, "ambiguous", (
-                f"{len(hits)} reference channels have an emission of {wl:g} nm: "
+                f"{len(hits)} reference channels name {line} nm: "
                 + ", ".join(f"{h.file}:{h.label}" for h in hits))
+    if emission is not None:
+        hits = [c for c in candidates if c.emission is not None
+                and abs(c.emission - emission) <= WAVELENGTH_TOLERANCE_NM]
+        if len(hits) == 1:
+            return hits[0], "", ""
+        if len(hits) > 1:
+            return None, "ambiguous", (
+                f"{len(hits)} reference channels have an emission of {emission:g} nm: "
+                + ", ".join(f"{h.file}:{h.label}" for h in hits))
+
+    def contradicts(c: RefChannel) -> bool:
+        # Like with like: a line against a line, an emission against an emission.
+        return ((line is not None and c.line is not None and c.line != line)
+                or (emission is not None and c.emission is not None
+                    and abs(c.emission - emission) > WAVELENGTH_TOLERANCE_NM))
+
+    if candidates and all(contradicts(c) for c in candidates):
+        return None, "otherLine", (
+            f"{name} ({_describe(line, emission)}) is not the laser line of "
+            + ("the reference " if len(candidates) == 1 else "any reference ")
+            + "; ".join(f"{c.file}:{c.label} ({_describe(c.line, c.emission)})"
+                        for c in candidates))
     if len(candidates) == 1 and n_channels == 1:
-        return candidates[0], "", ""
+        only = candidates[0]
+        if line is None and emission is None and only.line is None and only.emission is None:
+            return only, "", ""
+        return None, "noReference", (
+            f"{name} ({_describe(line, emission)}) and the only reference "
+            f"{only.file}:{only.label} ({_describe(only.line, only.emission)}) cannot be "
+            "checked against each other; name the reference after its laser line "
+            "(e.g. 488 InSol)")
     return None, "noReference", (
         f"no reference channel matches {name} by laser line or emission wavelength")
 
@@ -308,17 +433,21 @@ def _frame_pngs(container: Path, channel: str) -> list[Path]:
             if (d / f"{channel}.png").is_file()]
 
 
-def movie_offset(containers: list[Path], channel: str,
-                 reference_dtype: str) -> tuple[float, int, tuple[int, int]]:
-    """Camera offset of ``channel`` from its stored frames: ``(D, planes, (h, w))``.
+def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
+                 ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray]]:
+    """Camera offset of ``channel`` from its stored frames.
 
-    Raises ``ValueError`` (``unsupportedData``) when the PNGs are not the raw
-    integer counts the reference is in, and ``flat_field.FlatFieldError``
-    (``no_planes``) when no frame can say."""
+    ``(D, planes, (h, w), movie)``: ``movie`` is the same planes' block-mean
+    median (:func:`flat_field.movie_image`), which tells how far the movie's
+    own background can lift the offset estimate. Raises ``ValueError``
+    (``unsupportedData``) when the PNGs are not the raw integer counts the
+    reference is in, and ``flat_field.FlatFieldError`` (``no_planes``) when no
+    frame can say."""
     paths = [p for c in containers for p in _frame_pngs(c, channel)]
     if not paths:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
     planes = []
+    blocks = []
     shape: Optional[tuple[int, int]] = None
     for p in _spread(paths, MAX_OFFSET_PLANES):
         with Image.open(p) as im:
@@ -333,8 +462,9 @@ def movie_offset(containers: list[Path], channel: str,
                 f"{reference_dtype} counts; only raw uint8/uint16 data can be corrected")
         shape = (int(a.shape[0]), int(a.shape[1]))
         planes.append(a)
+        blocks.append(flat_field.movie_block(a))
     offset = flat_field.estimate_offset(planes)
-    return offset, len(planes), shape  # type: ignore[return-value]
+    return offset, len(planes), shape, flat_field.movie_median(blocks)  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -346,12 +476,16 @@ _FF_REASONS = {
     "degenerate": "badFit",
     "size_mismatch": "sizeMismatch",
     "no_planes": "noPlanes",
+    "not_smooth": "notSmooth",
+    "saturated": "saturated",
+    "offset_mismatch": "offsetMismatch",
 }
 
 
 def build(containers: list[Path], channels: list[dict],
-          references: list[dict]) -> dict:
+          references: list[dict], video: Optional[Path] = None) -> dict:
     """Read the references, match, fit, write the sidecars. Returns the report."""
+    video_time = video_acquired_at(video)
     candidates: list[RefChannel] = []
     ref_report = []
     for ref in references:
@@ -378,7 +512,7 @@ def build(containers: list[Path], channels: list[dict],
             outcomes.append(Outcome(name, False, reason, message))
             continue
         try:
-            offset, n_planes, shape = movie_offset(containers, name, ref.dtype)
+            offset, n_planes, shape, movie = movie_offset(containers, name, ref.dtype)
             if ref.stack.frame_shape is not None and ref.stack.frame_shape != shape:
                 raise flat_field.FlatFieldError(
                     "size_mismatch",
@@ -391,9 +525,13 @@ def build(containers: list[Path], channels: list[dict],
                 offset=offset, offset_source="estimated",
                 reference={"file": ref.file, "channel": ref.label,
                            "source": "uploaded reference",
-                           "offsetPlanes": n_planes})
+                           "offsetPlanes": n_planes},
+                movie=movie)
+            apart = hours_apart(video_time, ref.acquired_at)
+            warning = ({"code": "timeApart", "hours": int(round(apart))}
+                       if apart is not None and apart > MAX_HOURS_APART else None)
             outcomes.append(Outcome(name, True, profile=profile, reference_file=ref.file,
-                                    reference_channel=ref.label))
+                                    reference_channel=ref.label, warning=warning))
         except flat_field.FlatFieldError as exc:
             outcomes.append(Outcome(name, False, _FF_REASONS.get(exc.reason, "other"),
                                     str(exc), reference_file=ref.file,
@@ -431,6 +569,7 @@ def main(argv: list[str]) -> int:
         containers = [Path(str(c)) for c in spec["containers"]]
         channels = [c for c in spec["channels"] if isinstance(c, dict) and c.get("name")]
         references = [r for r in spec["references"] if isinstance(r, dict) and r.get("path")]
+        video = Path(str(spec["video"])) if spec.get("video") else None
     except (ValueError, KeyError, TypeError) as exc:
         print(f"build_flat_field.py: malformed spec: {exc}", file=sys.stderr)
         return 2
@@ -438,7 +577,7 @@ def main(argv: list[str]) -> int:
         print("build_flat_field.py: every container must be an existing directory",
               file=sys.stderr)
         return 2
-    report = build(containers, channels, references)
+    report = build(containers, channels, references, video)
     print(json.dumps(report))
     return 0
 

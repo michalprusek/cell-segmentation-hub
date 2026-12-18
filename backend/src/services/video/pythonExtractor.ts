@@ -499,6 +499,9 @@ export async function correctDriftInContainer(
 export interface FlatFieldChannelOutcome {
   channel: string;
   applied: boolean;
+  /** Applied, but worth a look: `timeApart` = the reference was recorded
+   *  `hours` away from the movie (more than 12 h; ND2 times only). */
+  warning?: { code: string; hours?: number };
   /** Set when applied: the profile's content id and its provenance label
    *  (`<reference file>:<reference channel>:<id>`), the same label the
    *  corrected rows carry. */
@@ -510,8 +513,10 @@ export interface FlatFieldChannelOutcome {
   /** F at the four corners over F at the centre, top-left first. */
   cornerOverCentre?: number[];
   /** Set when not applied: a stable code (`noReference`, `ambiguous`,
-   *  `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
-   *  `weakReference`, `badFit`, `other`) and the helper's own sentence. */
+   *  `otherLine`, `unreadable`, `sizeMismatch`, `unsupportedData`,
+   *  `noPlanes`, `weakReference`, `badFit`, `notSmooth`, `saturated`,
+   *  `offsetMismatch`, `other`; `REASONS` in build_flat_field.py) and the
+   *  helper's own sentence. */
   reason?: string;
   message?: string;
 }
@@ -534,6 +539,8 @@ export async function buildFlatFieldInContainers(spec: {
   containers: string[];
   channels: { name: string; displayName?: string; wavelengthNm?: number }[];
   references: { path: string; name: string }[];
+  /** The uploaded movie, read only for its acquisition time. */
+  video?: string;
 }): Promise<FlatFieldBuildResult> {
   const result = await runHelper<FlatFieldBuildResult>('build_flat_field.py', [
     JSON.stringify(spec),

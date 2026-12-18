@@ -498,8 +498,14 @@ export default {
         weakReference:
           'the reference is barely brighter than the camera offset',
         badFit: 'the reference gives no usable illumination profile',
+        otherLine: 'the reference is of another laser line',
+        notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
+        saturated: 'the reference is saturated (overexposed)',
+        offsetMismatch: 'the reference was recorded with another camera setting',
         other: 'the profile could not be built',
       },
+      timeApart:
+        '{{file}}: the reference for {{channel}} was recorded {{hours}} h apart from the video. If the microscope was realigned in between, record a new one.',
     },
     projectRequired: 'You must select a project before you can upload images',
     pending: 'Pending',
@@ -3495,6 +3501,9 @@ export default {
       weakSolution:
         'the solution fields are barely brighter than the camera offset',
       badFit: 'the solution fields give no usable illumination profile',
+      notSmooth: 'the solution fields are not smooth (a bubble, an edge or debris)',
+      saturated: 'the solution fields are saturated (overexposed)',
+      offsetMismatch: 'the solution fields were recorded with another camera setting',
       other: 'the solution fields could not be used',
     },
     error: {

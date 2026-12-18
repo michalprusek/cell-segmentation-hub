@@ -502,8 +502,14 @@ export default {
         noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
         weakReference: 'la référence dépasse à peine l’offset de la caméra',
         badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
+        otherLine: 'la référence est d’une autre raie laser',
+        notSmooth: 'la référence n’est pas lisse (une bulle, un bord ou une impureté)',
+        saturated: 'la référence est saturée (surexposée)',
+        offsetMismatch: 'la référence a été acquise avec un autre réglage de la caméra',
         other: 'le profil n’a pas pu être construit',
       },
+      timeApart:
+        '{{file}} : la référence de {{channel}} a été acquise à {{hours}} h de la vidéo. Si le microscope a été réaligné entre-temps, acquérez-en une nouvelle.',
     },
     projectRequired:
       'Vous devez sélectionner un projet avant de pouvoir télécharger des images',
@@ -3502,6 +3508,9 @@ export default {
         'les images de solution dépassent à peine l’offset de la caméra',
       badFit:
         'les images de solution ne donnent pas de profil d’éclairage utilisable',
+      notSmooth: 'les images de solution ne sont pas lisses (une bulle, un bord ou une impureté)',
+      saturated: 'les images de solution sont saturées (surexposées)',
+      offsetMismatch: 'les images de solution ont été acquises avec un autre réglage de la caméra',
       other: 'les images de solution n’ont pas pu être utilisées',
     },
     error: {

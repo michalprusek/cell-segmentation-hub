@@ -158,6 +158,43 @@ def test_a_dim_solution_is_not_used_and_the_card_says_so(run):
                       "params": {"channel": TIRF, "reason": "weakSolution"}}
 
 
+def test_a_solution_with_a_bubble_is_not_used_and_the_card_says_so(run):
+    # The same dark disk in every position's solution: the per-pixel median
+    # keeps it, and the fit cannot follow it (review B2). Measured on this
+    # frame: a 30 px disk 30 % deep leaves a smoothed residual of 3.2 %; a
+    # 16 px one is narrower than the outlier window, is clipped (6 % of the
+    # pixels) and the profile is used.
+    fake = _well()
+    dent = 1.0 - 0.3 * np.clip((30.0 - np.hypot(_XX - 0.3 * W, _YY - 0.65 * H)) / 2.0 + 0.5,
+                               0.0, 1.0)
+    for p in range(P):
+        sol = fake.data[p, 1].astype(np.float64)
+        fake.data[p, 1] = np.round(D + (sol - D) * dent).astype(np.uint16)
+    rows, settings = run(fake)
+    assert {r["flat_field_profile"] for r in rows} == {""}
+    (entry,) = settings["flatField"]["channels"]
+    assert (entry["applied"], entry["reason"]) == (False, "notSmooth")
+    assert "not smooth" in entry["message"]
+    (notice,) = [n for n in settings["notices"] if n["code"] == "flatNotApplied"]
+    assert notice["params"] == {"channel": TIRF, "reason": "notSmooth"}
+
+
+def test_every_refusal_of_a_solution_has_a_card_reason():
+    """A refusal added to ``ReferenceStack.build`` must reach the card as itself,
+    not as "other": its code needs an entry in ``_REASONS`` (and a text in the
+    six translation files, which EssayNotices.test.tsx pins)."""
+    import inspect
+    import re
+
+    ff = run_flat.flat_field
+    raised = set(re.findall(r'FlatFieldError\(\s*"(\w+)"', inspect.getsource(ff.ReferenceStack.build)))
+    raised |= set(re.findall(r'FlatFieldError\(\s*"(\w+)"', inspect.getsource(ff._fit)))
+    assert {"weak_reference", "not_smooth", "saturated", "offset_mismatch"} <= raised
+    # no_fields: every solution plane constant, which the reader never hands over.
+    assert raised - {"no_fields"} <= set(run_flat._REASONS), raised - set(run_flat._REASONS)
+    assert set(run_flat._REASONS.values()) <= set(run_flat.SKIP_REASONS)
+
+
 def test_a_channel_without_a_solution_is_named_once(run):
     """The run's own ``noSolution`` notice names the channel; a second line saying
     it was not corrected would repeat it. run_settings.json still records why."""
@@ -194,6 +231,59 @@ def test_measure_frame_corrects_per_pixel_and_names_the_profile(profile):
         for k in a:
             if k not in ("signal_minus_background", "net_mean_intensity", "flat_field_profile"):
                 assert a[k] == b[k], k
+
+
+# --- exact wiring (review S5, 2026-12-18) -----------------------------------
+#
+# The tests above compare with SIGNAL within a few percent, which a transposed
+# F lookup or a band-averaged F can pass. This one compares both corrected
+# readouts with the definition, computed here from the profile's coefficients:
+# the band mean of (pixel - ring background) / F(x, y), with the ring's MEDIAN
+# for ``signal_minus_background`` and its MEAN for ``net_mean_intensity``. The
+# frame is not square, the surface is not symmetric under x <-> y, and the
+# signal varies along a diagonal band, so each mistake changes the number by
+# far more than the CSV's 3-decimal rounding.
+
+ASYM = run_flat.flat_field.FlatFieldProfile(
+    degree=4,
+    # 1 + 0.25 x - 0.1 y - 0.15 x^2 + 0.1 x y - 0.05 y^2, in terms() order.
+    coefficients=tuple(
+        {(0, 0): 1.0, (1, 0): 0.25, (0, 1): -0.1, (2, 0): -0.15, (1, 1): 0.1,
+         (0, 2): -0.05}.get(t, 0.0) for t in run_flat.flat_field.terms(4)),
+    width=W, height=H, offset=D, reference={"channel": SOL},
+)
+DIAGONAL = np.array([[10.0, 12.0], [H - 12.0, W - 14.0]])  # (row, col)
+
+
+def _f_by_definition(x, y):
+    xn = (np.asarray(x, float) - (W - 1) / 2) / (W / 2)
+    yn = (np.asarray(y, float) - (H - 1) / 2) / (H / 2)
+    return 1 + 0.25 * xn - 0.1 * yn - 0.15 * xn ** 2 + 0.1 * xn * yn - 0.05 * yn ** 2
+
+
+def test_measure_frame_is_the_per_pixel_definition_exactly():
+    mt_measure = essays_measure.mt_measure
+    geom = mt_measure.frame_geometry(
+        [DIAGONAL[:, ::-1].astype(np.float32)], H, W, 5, 2.0)
+    band, ring = geom.bands[0].astype(bool), geom.vicinities[0].astype(bool)
+    frame = D + _f_by_definition(_XX, _YY) * (BG + (50.0 + 400.0 * _XX / W) * band)
+    [row] = essays_measure.measure_frame(frame, [DIAGONAL], flat=ASYM)
+    assert row["flat_field_profile"] == ASYM.label
+    ys, xs = np.nonzero(band)
+    px, f = frame[ys, xs], _f_by_definition(xs, ys)
+    bg_median, bg_mean = float(np.median(frame[ring])), float(frame[ring].mean())
+    want = float(np.mean((px - bg_median) / f))
+    assert row["signal_minus_background"] == pytest.approx(want, abs=6e-4)
+    assert row["net_mean_intensity"] == pytest.approx(
+        float(np.mean((px - bg_mean) / f)), abs=6e-4)
+    # Each wrong wiring gives another number:
+    wrong = {
+        "transposed": np.mean((px - bg_median) / _f_by_definition(ys, xs)),
+        "band-mean F": (px.mean() - bg_median) / f.mean(),
+        "ring mean": np.mean((px - bg_mean) / f),
+    }
+    for what, v in wrong.items():
+        assert abs(float(v) - want) > 0.05, what
 
 
 def test_one_copy_of_the_flat_field_code():

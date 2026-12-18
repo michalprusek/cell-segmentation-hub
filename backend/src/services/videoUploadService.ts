@@ -119,7 +119,8 @@ export interface FlatFieldReferenceFile {
 async function buildFlatFieldForUpload(
   containerDirs: string[],
   channels: ChannelMeta[],
-  references: FlatFieldReferenceFile[]
+  references: FlatFieldReferenceFile[],
+  video: string
 ): Promise<{ channels: FlatFieldChannelOutcome[] }> {
   const correctable = channels.filter(
     c =>
@@ -140,6 +141,7 @@ async function buildFlatFieldForUpload(
         ...(c.wavelengthNm ? { wavelengthNm: c.wavelengthNm } : {}),
       })),
       references,
+      video,
     });
     return { channels: result.channels };
   } catch (err) {
@@ -743,7 +745,8 @@ export async function uploadVideoFromFile(options: {
         flatField = await buildFlatFieldForUpload(
           [baseDir],
           outcome.result.channels,
-          flatFieldRefs
+          flatFieldRefs,
+          originalPath
         );
       }
       reportProgress('persisting', 0.95, 'Generating thumbnail', 'images.upload.op.generatingThumbnail');
@@ -915,23 +918,25 @@ export async function uploadVideoFromFile(options: {
       );
     }
 
-    // The multi-position source ND2 has been fully split into per-position
-    // frames + TIFF originals; drop it so it isn't counted/served as position
-    // 0's original (its key now points at position 0's TIFF). ``originalPath``
-    // is the same join computed when the source was first persisted.
-    await fs.rm(originalPath, { force: true }).catch(() => undefined);
-
     // One profile for every position (one camera, one illumination), after
-    // each position's drift correction.
+    // each position's drift correction. Before the source ND2 goes: the
+    // helper reads its acquisition time.
     let flatField: VideoUploadResult['flatField'];
     if (flatFieldRefs) {
       reportProgress('persisting', 0.99, 'Building illumination profile', 'images.upload.op.flatField');
       flatField = await buildFlatFieldForUpload(
         createdContainerIds.map(id => videoContainerDir(projectId, id)),
         positions[0].result.channels,
-        flatFieldRefs
+        flatFieldRefs,
+        originalPath
       );
     }
+
+    // The multi-position source ND2 has been fully split into per-position
+    // frames + TIFF originals; drop it so it isn't counted/served as position
+    // 0's original (its key now points at position 0's TIFF). ``originalPath``
+    // is the same join computed when the source was first persisted.
+    await fs.rm(originalPath, { force: true }).catch(() => undefined);
 
     reportProgress('completed', 1.0, 'Video ready', 'images.upload.op.videoReady');
     logger.info('Multi-position video upload complete', 'VideoUploadService', {

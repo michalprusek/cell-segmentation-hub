@@ -90,13 +90,56 @@ DOWNSAMPLE = 4
 #: camera offset (measured: p0.1 = 108.7-109.1 against an offset of ~109).
 OFFSET_PERCENTILE = 0.1
 
-#: How well the offset is assumed to be known, in camera counts (ADU).
+#: How well the offset is known at best, in camera counts (ADU): the floor of
+#: the uncertainty :meth:`ReferenceStack.build` works with. When the movie is
+#: passed in, the uncertainty grows to the movie's own background at the dimmest
+#: point of the field (see :func:`movie_background`), because that is how far
+#: the percentile estimate can sit above the true offset.
 DEFAULT_OFFSET_UNCERTAINTY = 5.0
 
 #: A reference is refused unless its median signal above the offset is at least
-#: this many times the offset uncertainty. With the default uncertainty that is
-#: 50 ADU: the weakest measured solution image had ~80, a TIRF frame has 0-5.
+#: this many times the offset uncertainty. A coarse first gate: what decides is
+#: :data:`MAX_OFFSET_ERROR`.
 MIN_SIGNAL_RATIO = 10.0
+
+#: The largest relative error of F, at the dimmest point of the frame, that an
+#: offset error of the assumed uncertainty may cause. See :func:`offset_error`
+#: for the formula. A reference (or one field of it) that cannot meet it is not
+#: bright enough for this camera offset.
+MAX_OFFSET_ERROR = 0.02
+
+#: The largest smoothed relative residual of the polynomial fit (see
+#: :func:`_fit`): RMS over blocks of :data:`RESIDUAL_BLOCK` x
+#: :data:`RESIDUAL_BLOCK` downsampled pixels (32 x 32 frame pixels) of
+#: ``(median image - fit) / fit``. A smooth illumination leaves the polynomial
+#: little to miss; a bubble, an edge of the chamber or a fold leaves a dent it
+#: cannot follow and bends the surface around it. R^2 cannot be this gate: it
+#: is relative to the image's own variation, which is small for an evenly lit
+#: field (a flat illumination scored 0.29 in review).
+#:
+#: Set from the five production sessions' 488 InSol (2026-12-18; their
+#: per-session shapes from the 2026-12-17 experiment, 128 fields each, which
+#: that experiment had blurred with a 24 px Gaussian, so these are lower
+#: bounds): 0.46-0.75 %, and up to 1.06 % for one field at the dimmest level a
+#: session recorded, with its shot noise simulated. A dark disk with a soft
+#: edge in the shape (a bubble) bends the fit, and the statistic grows with it:
+#: every disk tried (depth 0.1-0.7, radius 30-350 px) that moved F by 4.3 % or
+#: more read 1.95 % or more; the worst one under 1.5 % moved F by 3.8 % (depth
+#: 0.1, radius 120 px). The largest value of a single 32 px block does not
+#: separate them: it is 2.5-4.9 % on the real shapes, all of it in a corner
+#: block, where a degree-4 surface meets the steepest fall-off.
+MAX_FIT_RESIDUAL = 0.015
+RESIDUAL_BLOCK = 8
+
+#: A field with at least this fraction of its pixels at the camera's ceiling is
+#: saturated: its brightest part is cut off flat, so its shape is wrong exactly
+#: where the illumination peaks. One pixel in ten thousand; a hot pixel or two
+#: does not reach it.
+SATURATED_FRACTION = 1e-4
+
+#: The first fit (which tells how dim the field gets) uses the fields at least
+#: this bright relative to the brightest; see :meth:`ReferenceStack.build`.
+FIRST_PASS_FRACTION = 0.5
 
 #: Structures in a reference (a filament, dust, an aggregate) are rejected as
 #: LOCAL outliers before the fit: a pixel of the per-pixel median image that
@@ -126,6 +169,11 @@ class FlatFieldError(ValueError):
     ``no_planes``       no usable plane to estimate the offset from
     ``bad_profile``     a serialised profile is malformed or not finite
     ``degenerate``      the fitted surface is unusable (too low somewhere)
+    ``not_smooth``      the reference holds a structure the illumination cannot
+                        (a bubble, an edge): the fit's residual is too large
+    ``saturated``       every reference field is cut off at the camera ceiling
+    ``offset_mismatch`` the offset is not below the reference's own darkest
+                        pixels, so it is not this reference's camera offset
     """
 
     def __init__(self, reason: str, message: str):
@@ -169,6 +217,12 @@ class FlatFieldProfile:
     corner_over_centre: tuple[float, ...] = ()
     signal_above_offset: Optional[float] = None
     clipped_fraction: Optional[float] = None
+    #: Smoothed relative residual of the fit (:data:`MAX_FIT_RESIDUAL`).
+    fit_residual: Optional[float] = None
+    #: The offset uncertainty the profile was checked against, in ADU, and the
+    #: relative error of F it allows at the dimmest point (:func:`offset_error`).
+    offset_uncertainty: Optional[float] = None
+    offset_error: Optional[float] = None
 
     # -- identity -----------------------------------------------------------
 
@@ -261,7 +315,14 @@ class FlatFieldProfile:
                                     else float(self.signal_above_offset)),
             "clipped_fraction": (None if self.clipped_fraction is None
                                  else float(self.clipped_fraction)),
+            "fit_residual": _opt(self.fit_residual),
+            "offset_uncertainty": _opt(self.offset_uncertainty),
+            "offset_error": _opt(self.offset_error),
         }
+
+
+def _opt(v: Optional[float]) -> Optional[float]:
+    return None if v is None else float(v)
 
 
 def _finite(v: Any, what: str) -> float:
@@ -321,20 +382,30 @@ def profile_from_json(d: Any) -> FlatFieldProfile:
                              else _finite(d["signal_above_offset"], "signal_above_offset")),
         clipped_fraction=(None if d.get("clipped_fraction") is None
                           else _finite(d["clipped_fraction"], "clipped_fraction")),
+        # Absent from profiles written before 2026-12-18; provenance only.
+        **{k: (None if d.get(k) is None else _finite(d[k], k))
+           for k in ("fit_residual", "offset_uncertainty", "offset_error")},
     )
     _check_floor(profile)
     return profile
 
 
-def _check_floor(profile: FlatFieldProfile) -> None:
-    # Every 8th pixel plus the last row and column: corners are where a
-    # polynomial misbehaves, and they must be in the sample.
+def _lowest(profile: FlatFieldProfile) -> float:
+    """The lowest value of F inside its frame.
+
+    Every 8th pixel plus the last row and column: corners are where a
+    polynomial misbehaves, and they must be in the sample.
+    """
     grid = profile.field(step=8)
     edge = np.concatenate([
         profile.evaluate(np.arange(profile.width), np.full(profile.width, profile.height - 1)),
         profile.evaluate(np.full(profile.height, profile.width - 1), np.arange(profile.height)),
     ])
-    lowest = float(min(grid.min(), edge.min()))
+    return float(min(grid.min(), edge.min()))
+
+
+def _check_floor(profile: FlatFieldProfile) -> None:
+    lowest = _lowest(profile)
     if not math.isfinite(lowest) or lowest < MIN_F:
         raise FlatFieldError(
             "degenerate",
@@ -383,6 +454,137 @@ def estimate_offset(planes: Iterable[np.ndarray],
     return float(np.median(floors))
 
 
+def offset_error(delta: float, s_mean: float, f_min: float) -> float:
+    """Relative error of F at its dimmest point when the offset is off by ``delta``.
+
+    A reference pixel is ``D + s(x)``. With ``D + delta`` subtracted its signal
+    reads ``s(x) - delta``, and once the surface is normalised to the field's
+    mean signal ``s_mean`` the estimate at ``x`` is off by the factor
+    ``(1 - delta / s(x)) / (1 - delta / s_mean)``. At the dimmest point
+    ``s = f_min * s_mean`` (``f_min`` = F's minimum, F having mean 1), so::
+
+        e = delta * (1 - f_min) / (f_min * (s_mean - delta))
+
+    for an offset estimated too HIGH, the side a background pushes the
+    percentile estimate to (too low gives a slightly smaller error of the
+    other sign). Infinite when the signal does not clear ``delta`` at all.
+    """
+    delta, s_mean, f_min = float(delta), float(s_mean), float(f_min)
+    if not (s_mean > delta and f_min > 0):
+        return math.inf
+    return max(0.0, delta * (1.0 - f_min) / (f_min * (s_mean - delta)))
+
+
+def saturated_fraction(plane: np.ndarray, ceiling: Optional[float] = None) -> float:
+    """Fraction of a raw plane's pixels at the camera's ceiling.
+
+    ``ceiling`` is the largest count the camera writes, when the file says so
+    (ND2: significant bits per component). Without it, a pile-up at the
+    plane's own maximum counts when that maximum is ``2**k - 1`` (k >= 8):
+    what a 12-bit mode stored in uint16 (4095) or the full 16-bit range
+    (65535) looks like. A float plane has no ceiling and gives 0.
+    """
+    a = np.asarray(plane)
+    if a.size == 0:
+        return 0.0
+    if ceiling is None:
+        if not np.issubdtype(a.dtype, np.integer):
+            return 0.0
+        hi = int(a.max())
+        if hi < 255 or (hi + 1) & hi:
+            return 0.0
+        ceiling = hi
+    return float(np.count_nonzero(a >= ceiling)) / float(a.size)
+
+
+#: A movie pixel further than this many robust sigmas from the background line
+#: is a structure (a microtubule, a speck) and is left out of
+#: :func:`movie_background`.
+MOVIE_CLIP_SIGMA = 3.0
+
+
+def movie_block(plane: np.ndarray) -> Optional[np.ndarray]:
+    """One raw movie plane, block-averaged like a reference field.
+
+    A block that holds an exact zero (a registered frame's zero-filled border)
+    is NaN; a constant plane (an un-acquired timepoint's fill) gives None.
+    """
+    a = np.asarray(plane, dtype=np.float64)
+    if a.ndim != 2 or a.size == 0 or a.min() == a.max():
+        return None
+    b = block_mean(a)
+    b[block_mean((a == 0).astype(np.float64)) > 0] = np.nan
+    return b.astype(np.float32)
+
+
+def movie_median(blocks: Iterable[Optional[np.ndarray]]) -> Optional[np.ndarray]:
+    """Per-pixel median of :func:`movie_block` results; None without one.
+
+    Positions of a session hold different microtubules, so their median is
+    mostly background; frames of one position keep theirs, which
+    :func:`movie_background` clips.
+    """
+    kept = [b for b in blocks if b is not None]
+    if not kept:
+        return None
+    stack = np.stack(kept)
+    out = np.full(stack.shape[1:], np.nan, dtype=np.float64)
+    seen = np.isfinite(stack).any(axis=0)
+    out[seen] = np.nanmedian(stack[:, seen], axis=0)
+    return out
+
+
+def movie_image(planes: Iterable[np.ndarray]) -> Optional[np.ndarray]:
+    """:func:`movie_median` of raw planes."""
+    return movie_median(movie_block(p) for p in planes)
+
+
+def movie_background(movie: np.ndarray, shape: np.ndarray,
+                     keep: Optional[np.ndarray] = None) -> Optional[dict]:
+    """The movie's own background above the offset where the field is dimmest.
+
+    ``movie`` is :func:`movie_image` of the corrected channel; ``shape`` is
+    the reference's per-pixel median, normalised to ~1 (the fit's input), on
+    the same downsampled grid. A background excited by the same illumination
+    is proportional to it, so the movie is ``a + c * shape`` plus structures;
+    a robust straight-line fit (structures dropped beyond
+    :data:`MOVIE_CLIP_SIGMA` robust sigmas, four rounds) gives ``c``, and the
+    background at the dimmest point is ``c * shape_min`` (its 0.5th
+    percentile). The offset estimate (a low percentile of the raw frames,
+    :func:`estimate_offset`) sits on that background minus the pixel noise,
+    so it can be too high by up to this much.
+
+    Only the SLOPE is used: a uniform term (stray light, or an offset error in
+    either image) moves ``a`` and not ``c``. Returns ``{"background",
+    "slope", "intercept", "pixels"}`` or None when too few pixels are usable.
+    """
+    m = np.asarray(movie, dtype=np.float64).ravel()
+    s = np.asarray(shape, dtype=np.float64).ravel()
+    if m.shape != s.shape:
+        return None
+    base = np.isfinite(m) & np.isfinite(s)
+    if keep is not None:
+        base &= np.asarray(keep, dtype=bool).ravel()
+    ok = base
+    a = c = 0.0
+    for _ in range(4):
+        if int(ok.sum()) < 16:
+            return None
+        X = np.stack([np.ones(int(ok.sum())), s[ok]], axis=1)
+        (a, c), *_ = np.linalg.lstsq(X, m[ok], rcond=None)
+        r = m - a - c * s
+        mid = float(np.median(r[ok]))
+        sigma = 1.4826 * float(np.median(np.abs(r[ok] - mid)))
+        if not sigma > 0:
+            break
+        ok = base & (np.abs(r - mid) <= MOVIE_CLIP_SIGMA * sigma)
+    if int(ok.sum()) < 16:
+        return None
+    s_min = float(np.percentile(s[ok], 0.5))
+    return {"background": max(0.0, float(c)) * max(0.0, s_min), "slope": float(c),
+            "intercept": float(a), "pixels": int(ok.sum())}
+
+
 # ---------------------------------------------------------------------------
 #  Building a profile
 # ---------------------------------------------------------------------------
@@ -429,26 +631,121 @@ def _local_outliers(img: np.ndarray, window: int = OUTLIER_WINDOW,
     return finite & (np.abs(dev) > max(k * sigma, OUTLIER_FLOOR))
 
 
+def _block_nanmean(a: np.ndarray, k: int) -> np.ndarray:
+    """``k x k`` block means of the finite values; NaN for a block less than half finite."""
+    h, w = a.shape
+    h2, w2 = h // k * k, w // k * k
+    if h2 == 0 or w2 == 0:
+        return a
+    blocks = a[:h2, :w2].reshape(h2 // k, k, w2 // k, k)
+    finite = np.isfinite(blocks)
+    count = finite.sum(axis=(1, 3))
+    total = np.where(finite, blocks, 0.0).sum(axis=(1, 3))
+    return np.where(count >= (k * k) / 2, total / np.maximum(count, 1), np.nan)
+
+
+@dataclass
+class _Fit:
+    draft: FlatFieldProfile   # the surface, normalised to mean 1; no provenance
+    median: np.ndarray        # the per-pixel median it was fitted to (level ~1)
+    keep: np.ndarray          # 2-D: the pixels the fit used
+    r2: Optional[float]
+    clipped_fraction: float
+    residual: float           # the gated statistic, see MAX_FIT_RESIDUAL
+    residual_stats: dict
+    f_min: float              # F's lowest value inside the frame
+    f_median: float           # F's median over the frame
+
+
+def _fit(stack: np.ndarray, levels: np.ndarray, height: int, width: int,
+         offset: float, offset_source: str) -> _Fit:
+    """Steps 3-5 of :func:`build_profile` on offset-subtracted fields."""
+    norm = stack / levels[:, None, None]
+    med = np.median(norm, axis=0)
+
+    h2, w2 = med.shape
+    # Block centres in full-frame pixel coordinates.
+    yc = np.arange(h2, dtype=np.float64) * DOWNSAMPLE + (DOWNSAMPLE - 1) / 2.0
+    xc = np.arange(w2, dtype=np.float64) * DOWNSAMPLE + (DOWNSAMPLE - 1) / 2.0
+    yy, xx = np.meshgrid(_norm(yc, height), _norm(xc, width), indexing="ij")
+    px, py = _powers(xx.ravel(), DEGREE), _powers(yy.ravel(), DEGREE)
+    A = np.stack([px[i] * py[j] for i, j in terms(DEGREE)], axis=1)
+    b = med.ravel()
+    keep = (np.isfinite(med) & ~_local_outliers(med)).ravel()
+    if keep.sum() < A.shape[1]:
+        keep = np.isfinite(b)
+    coef, *_ = np.linalg.lstsq(A[keep], b[keep], rcond=None)
+    fitted = A @ coef
+    res = b - fitted
+    var = float(np.var(b[keep]))
+    fit_r2 = (1.0 - float(np.var(res[keep])) / var) if var > 0 else None
+
+    # The residual RELATIVE to the fit, over the pixels it used, then averaged
+    # in 32 x 32 px blocks: pixel noise averages out there, a dent the
+    # polynomial cannot follow does not.
+    rel = np.full(b.shape, np.nan)
+    ok = keep & (fitted > 0)
+    rel[ok] = res[ok] / fitted[ok]
+    smooth = _block_nanmean(rel.reshape(h2, w2), RESIDUAL_BLOCK)
+    sm = np.abs(smooth[np.isfinite(smooth)])
+    pix = np.abs(rel[ok])
+    stats = {
+        "rms": float(np.sqrt(np.mean(pix ** 2))) if pix.size else math.nan,
+        "p99": float(np.percentile(pix, 99)) if pix.size else math.nan,
+        "smooth_rms": float(np.sqrt(np.mean(sm ** 2))) if sm.size else math.nan,
+        "smooth_p95": float(np.percentile(sm, 95)) if sm.size else math.nan,
+        "smooth_max": float(sm.max()) if sm.size else math.nan,
+    }
+    residual = stats["smooth_rms"] if sm.size else stats["rms"]
+
+    # Mean 1 over the FULL frame. The pixel grid is a product grid, so the
+    # mean of x^i y^j over it is mean(x^i) * mean(y^j): exact, no sampling.
+    mx = [float(p.mean()) for p in _powers(_norm(np.arange(width), width), DEGREE)]
+    my = [float(p.mean()) for p in _powers(_norm(np.arange(height), height), DEGREE)]
+    mean = sum(c * mx[i] * my[j] for c, (i, j) in zip(coef, terms(DEGREE)))
+    if not (math.isfinite(mean) and mean > 0):
+        raise FlatFieldError("degenerate", "the fitted surface has no positive mean")
+    draft = FlatFieldProfile(
+        degree=DEGREE, coefficients=tuple(float(c) for c in coef / mean),
+        width=int(width), height=int(height), offset=float(offset),
+        offset_source=offset_source)
+    _check_floor(draft)
+    return _Fit(draft=draft, median=med, keep=keep.reshape(h2, w2), r2=fit_r2,
+                clipped_fraction=float(1.0 - keep.mean()), residual=float(residual),
+                residual_stats=stats, f_min=_lowest(draft),
+                f_median=float(np.median(draft.field(step=8))))
+
+
 class ReferenceStack:
     """Accumulates reference fields (positions / frames) for one profile.
 
     Each field is block-averaged on arrival (:data:`DOWNSAMPLE`), so a session
     of 128 solution fields of 1500 x 1500 costs 72 MB rather than 1.1 GB, and
     the offset can be decided after the last one arrives: a block mean is linear,
-    so ``block_mean(f) - D == block_mean(f - D)``.
+    so ``block_mean(f) - D == block_mean(f - D)``. What needs the raw pixels is
+    taken on arrival too: the field's darkest pixels (:func:`plane_floor`) and
+    the fraction at the camera's ceiling (:func:`saturated_fraction`).
     """
 
     def __init__(self, frame_shape: Optional[Sequence[int]] = None):
         self.frame_shape: Optional[tuple[int, int]] = (
             None if frame_shape is None else (int(frame_shape[0]), int(frame_shape[1])))
         self._fields: list[np.ndarray] = []
+        self._floors: list[Optional[float]] = []
+        self._saturated: list[float] = []
         self.skipped_constant = 0
+        #: Every number the last :meth:`build` looked at, whatever its outcome.
+        self.diagnostics: dict = {}
 
     def __len__(self) -> int:
         return len(self._fields)
 
-    def add(self, plane: np.ndarray) -> bool:
-        """Add one 2-D field. False for a constant plane, which is skipped."""
+    def add(self, plane: np.ndarray, *, ceiling: Optional[float] = None) -> bool:
+        """Add one 2-D field. False for a constant plane, which is skipped.
+
+        ``ceiling``: the camera's largest count, when the file records it
+        (see :func:`saturated_fraction`).
+        """
         a = np.asarray(plane)
         if a.ndim != 2:
             raise FlatFieldError("no_fields", f"a reference field must be 2-D, got {a.shape}")
@@ -464,60 +761,111 @@ class ReferenceStack:
             self.skipped_constant += 1
             return False
         self._fields.append(block_mean(a).astype(np.float32))
+        self._floors.append(plane_floor(a))
+        self._saturated.append(saturated_fraction(a, ceiling))
         return True
 
     def build(self, *, offset: float, offset_source: str = "estimated",
               offset_uncertainty: float = DEFAULT_OFFSET_UNCERTAINTY,
-              reference: Optional[dict] = None) -> FlatFieldProfile:
+              reference: Optional[dict] = None,
+              movie: Optional[np.ndarray] = None) -> FlatFieldProfile:
         """Fit the profile. See :func:`build_profile`."""
         if not self._fields or self.frame_shape is None:
             raise FlatFieldError("no_fields", "no usable reference field")
         height, width = self.frame_shape
         offset = _finite(offset, "offset")
-        stack = np.stack(self._fields).astype(np.float64) - offset
+        diag: dict = {"offset": offset, "fields": len(self._fields)}
+        self.diagnostics = diag
+
+        saturated = np.asarray(self._saturated) >= SATURATED_FRACTION
+        diag["saturated_fields"] = int(saturated.sum())
+        diag["saturated_fraction_max"] = float(max(self._saturated))
+        if saturated.all():
+            raise FlatFieldError(
+                "saturated",
+                f"every reference field ({len(saturated)}) has pixels at the camera's "
+                "ceiling: a saturated solution image is cut off flat where the "
+                "illumination peaks. Record it with a shorter exposure or less laser power")
+        idx = np.flatnonzero(~saturated)
+        stack = np.stack([self._fields[i] for i in idx]).astype(np.float64) - offset
         levels = np.median(stack.reshape(len(stack), -1), axis=1)
-        signal = float(np.median(levels))
-        floor = MIN_SIGNAL_RATIO * float(offset_uncertainty)
-        if not signal >= floor:
+        diag["levels"] = [round(float(v), 2) for v in levels]
+        top = float(levels.max())
+        delta = float(offset_uncertainty)
+        if not top >= MIN_SIGNAL_RATIO * delta:
+            raise FlatFieldError(
+                "weak_reference",
+                f"the reference has at most {top:.1f} counts above the camera offset "
+                f"({offset:.1f}); at least {MIN_SIGNAL_RATIO * delta:.0f} are needed for a "
+                f"{delta:g}-count error in the offset not to distort the profile. Use an "
+                "image of a fluorescent solution, not of the sample")
+
+        # 1. A first fit to the bright fields says how dim the field gets.
+        first = levels >= FIRST_PASS_FRACTION * top
+        fit = _fit(stack[first], levels[first], height, width, offset, offset_source)
+        diag["first_fit"] = {"fields": int(first.sum()), "f_min": fit.f_min,
+                             "f_median": fit.f_median, **fit.residual_stats}
+
+        # 2. How well the offset is known: the movie's own background at the
+        #    dimmest point is how far the percentile estimate can sit above it.
+        if movie is not None:
+            bg = movie_background(movie, fit.median, fit.keep)
+            diag["movie"] = bg
+            if bg is not None:
+                delta = max(delta, bg["background"])
+        diag["offset_uncertainty"] = delta
+
+        # 3. Drop the fields too dim for that, then decide.
+        errors = np.array([offset_error(delta, lv / fit.f_median, fit.f_min) for lv in levels])
+        good = (levels >= MIN_SIGNAL_RATIO * delta) & (errors <= MAX_OFFSET_ERROR)
+        diag["field_offset_errors"] = [round(float(e), 4) if math.isfinite(e) else None
+                                       for e in errors]
+        diag["good_fields"] = int(good.sum())
+        if not good.any():
+            raise FlatFieldError(
+                "weak_reference",
+                f"the brightest reference field has {top:.1f} counts above the camera "
+                f"offset ({offset:.1f}); with the offset known to {delta:.1f} counts, F at "
+                f"the dimmest part of the field ({fit.f_min:.2f} of its mean) could be off "
+                f"by {100 * float(errors.min()):.1f} % (at most {100 * MAX_OFFSET_ERROR:g} % "
+                "is accepted). Use a brighter image of a fluorescent solution")
+
+        # 4. The offset must lie below the reference's own darkest pixels.
+        floors = [self._floors[i] for i in idx[good] if self._floors[i] is not None]
+        ref_floor = float(np.median(floors)) if floors else None
+        diag["reference_floor"] = ref_floor
+        if ref_floor is not None and not ref_floor > offset:
+            raise FlatFieldError(
+                "offset_mismatch",
+                f"the camera offset estimated from the data ({offset:.1f}) is not below "
+                f"the reference's own darkest pixels ({ref_floor:.1f}): the reference "
+                "was not recorded with the same camera setting")
+
+        if not np.array_equal(good, first):
+            fit = _fit(stack[good], levels[good], height, width, offset, offset_source)
+        signal = float(np.median(levels[good]))
+        error = offset_error(delta, signal / fit.f_median, fit.f_min)
+        diag.update({"fit_fields": int(good.sum()), "signal": signal, "f_min": fit.f_min,
+                     "f_median": fit.f_median, "offset_error": error, "r2": fit.r2,
+                     "clipped_fraction": fit.clipped_fraction, **fit.residual_stats})
+        if not error <= MAX_OFFSET_ERROR:
             raise FlatFieldError(
                 "weak_reference",
                 f"the reference has a median of {signal:.1f} counts above the camera "
-                f"offset ({offset:.1f}); at least {floor:.0f} are needed for a "
-                f"{offset_uncertainty:g}-count error in the offset not to distort the "
-                "profile. Use an image of a fluorescent solution, not of the sample")
-        usable = levels > 0
-        norm = stack[usable] / levels[usable, None, None]
-        med = np.median(norm, axis=0)
+                f"offset ({offset:.1f}); with the offset known to {delta:.1f} counts, F "
+                f"at the dimmest part of the field could be off by {100 * error:.1f} % "
+                f"(at most {100 * MAX_OFFSET_ERROR:g} % is accepted)")
 
-        h2, w2 = med.shape
-        # Block centres in full-frame pixel coordinates.
-        yc = np.arange(h2, dtype=np.float64) * DOWNSAMPLE + (DOWNSAMPLE - 1) / 2.0
-        xc = np.arange(w2, dtype=np.float64) * DOWNSAMPLE + (DOWNSAMPLE - 1) / 2.0
-        yy, xx = np.meshgrid(_norm(yc, height), _norm(xc, width), indexing="ij")
-        px, py = _powers(xx.ravel(), DEGREE), _powers(yy.ravel(), DEGREE)
-        A = np.stack([px[i] * py[j] for i, j in terms(DEGREE)], axis=1)
-        b = med.ravel()
-        keep = (np.isfinite(med) & ~_local_outliers(med)).ravel()
-        if keep.sum() < A.shape[1]:
-            keep = np.isfinite(b)
-        coef, *_ = np.linalg.lstsq(A[keep], b[keep], rcond=None)
-        res = b - A @ coef
-        var = float(np.var(b[keep]))
-        fit_r2 = (1.0 - float(np.var(res[keep])) / var) if var > 0 else None
+        # 5. A reference whose fit leaves a dent is not an illumination.
+        if not fit.residual <= MAX_FIT_RESIDUAL:
+            raise FlatFieldError(
+                "not_smooth",
+                f"the reference is not smooth: the illumination fit misses it by "
+                f"{100 * fit.residual:.1f} % (RMS over 32 px blocks; at most "
+                f"{100 * MAX_FIT_RESIDUAL:g} % is accepted). A bubble, an edge of the "
+                "chamber or debris in the solution? Record the solution where it is clear")
 
-        # Mean 1 over the FULL frame. The pixel grid is a product grid, so the
-        # mean of x^i y^j over it is mean(x^i) * mean(y^j): exact, no sampling.
-        mx = [float(p.mean()) for p in _powers(_norm(np.arange(width), width), DEGREE)]
-        my = [float(p.mean()) for p in _powers(_norm(np.arange(height), height), DEGREE)]
-        mean = sum(c * mx[i] * my[j] for c, (i, j) in zip(coef, terms(DEGREE)))
-        if not (math.isfinite(mean) and mean > 0):
-            raise FlatFieldError("degenerate", "the fitted surface has no positive mean")
-        coef = coef / mean
-
-        draft = FlatFieldProfile(
-            degree=DEGREE, coefficients=tuple(float(c) for c in coef),
-            width=int(width), height=int(height), offset=float(offset),
-            offset_source=offset_source)
+        draft = fit.draft
         corners = draft.evaluate(np.array([0, width - 1, 0, width - 1]),
                                  np.array([0, 0, height - 1, height - 1]))
         centre = float(draft.evaluate((width - 1) / 2.0, (height - 1) / 2.0))
@@ -525,11 +873,14 @@ class ReferenceStack:
             degree=DEGREE, coefficients=draft.coefficients, width=draft.width,
             height=draft.height, offset=float(offset), offset_source=offset_source,
             reference=dict(reference or {}),
-            n_fields=int(usable.sum()),
-            fit_r2=fit_r2,
+            n_fields=int(good.sum()),
+            fit_r2=fit.r2,
             corner_over_centre=tuple(float(v / centre) for v in corners),
             signal_above_offset=signal,
-            clipped_fraction=float(1.0 - keep.mean()),
+            clipped_fraction=fit.clipped_fraction,
+            fit_residual=fit.residual,
+            offset_uncertainty=delta,
+            offset_error=error,
         )
         _check_floor(profile)
         return profile
@@ -539,28 +890,41 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
                   frame_shape: Optional[Sequence[int]] = None,
                   offset_source: str = "estimated",
                   offset_uncertainty: float = DEFAULT_OFFSET_UNCERTAINTY,
-                  reference: Optional[dict] = None) -> FlatFieldProfile:
+                  reference: Optional[dict] = None,
+                  movie: Optional[np.ndarray] = None,
+                  ceiling: Optional[float] = None) -> FlatFieldProfile:
     """F from reference fields of a fluorescent solution.
 
-    1. every field is block-averaged and the offset ``offset`` subtracted;
-    2. refused unless the median signal above the offset is at least
-       ``MIN_SIGNAL_RATIO * offset_uncertainty`` (``weak_reference``);
-    3. each field is divided by its own median, and the per-pixel MEDIAN across
-       fields is taken, so structures present in some fields drop out;
-    4. pixels of that median that are LOCAL outliers (structures present in
-       every field, e.g. a single reference field with a filament in it) are
+    1. every field is block-averaged and the offset ``offset`` subtracted; a
+       field with pixels at the camera's ceiling is left out (``saturated``
+       when that is every field);
+    2. a first fit to the fields at least :data:`FIRST_PASS_FRACTION` as bright
+       as the brightest tells how dim the field gets (F's minimum); with
+       ``movie`` (:func:`movie_image` of the corrected channel), the offset
+       uncertainty grows to the movie's own background there
+       (:func:`movie_background`);
+    3. fields too dim for that uncertainty (:func:`offset_error` above
+       :data:`MAX_OFFSET_ERROR`) are left out; none left is
+       ``weak_reference``; the offset must lie below the reference's own
+       darkest pixels (``offset_mismatch``);
+    4. each remaining field is divided by its own median, the per-pixel MEDIAN
+       across them is taken (structures present in some fields drop out),
+       LOCAL outliers of that median (structures present in every field) are
        left out, and a degree-4 polynomial is fitted to the rest by least
        squares;
-    5. the surface is normalised to mean 1 over the whole frame.
+    5. a fit that misses the reference by more than :data:`MAX_FIT_RESIDUAL`
+       (smoothed) is ``not_smooth``;
+    6. the surface is normalised to mean 1 over the whole frame.
 
     ``frame_shape`` is the DATA's ``(height, width)``; a reference of another
     size is refused (``size_mismatch``).
     """
     stack = ReferenceStack(frame_shape)
     for f in fields:
-        stack.add(f)
+        stack.add(f, ceiling=ceiling)
     return stack.build(offset=offset, offset_source=offset_source,
-                       offset_uncertainty=offset_uncertainty, reference=reference)
+                       offset_uncertainty=offset_uncertainty, reference=reference,
+                       movie=movie)
 
 
 # ---------------------------------------------------------------------------
@@ -602,8 +966,11 @@ def corrected_band_mean(image: np.ndarray, mask: np.ndarray, background: float,
 
 __all__ = [
     "SCHEMA", "DEGREE", "DOWNSAMPLE", "OFFSET_PERCENTILE",
-    "DEFAULT_OFFSET_UNCERTAINTY", "MIN_SIGNAL_RATIO", "MIN_F",
+    "DEFAULT_OFFSET_UNCERTAINTY", "MIN_SIGNAL_RATIO", "MIN_F", "MAX_OFFSET_ERROR",
+    "MAX_FIT_RESIDUAL", "SATURATED_FRACTION",
     "FlatFieldError", "FlatFieldProfile", "ReferenceStack",
-    "terms", "profile_from_json", "plane_floor", "estimate_offset",
+    "terms", "profile_from_json", "plane_floor", "estimate_offset", "offset_error",
+    "saturated_fraction", "movie_block", "movie_median", "movie_image",
+    "movie_background",
     "block_mean", "build_profile", "corrected_mean", "corrected_band_mean",
 ]

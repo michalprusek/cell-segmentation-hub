@@ -56,6 +56,31 @@ describe('flatFieldNotices', () => {
     expect(notices[2].reasonKey).toBe('images.flatField.reason.noReference');
   });
 
+  it('warns, without refusing, when the reference was recorded far from the video', () => {
+    const notices = flatFieldNotices('movie.nd2', {
+      channels: [
+        {
+          channel: 'TIRF_488',
+          applied: true,
+          warning: { code: 'timeApart', hours: 30 },
+        },
+        { channel: 'TIRF_561', applied: true },
+      ],
+    });
+    expect(notices).toEqual([
+      {
+        key: 'images.flatField.applied',
+        params: { file: 'movie.nd2', channels: 'TIRF_488, TIRF_561' },
+        level: 'info',
+      },
+      {
+        key: 'images.flatField.timeApart',
+        params: { file: 'movie.nd2', channel: 'TIRF_488', hours: 30 },
+        level: 'warn',
+      },
+    ]);
+  });
+
   it('reads a reason this build does not know as "other"', () => {
     const [n] = flatFieldNotices('movie.nd2', {
       channels: [{ channel: 'TIRF_561', applied: false, reason: 'cosmicRay' }],
@@ -121,6 +146,8 @@ describe('flat-field translations', () => {
     for (const reason of FLAT_FIELD_REASONS) {
       expect(ff.reason[reason], `${lang} reason.${reason}`).toBeTruthy();
     }
+    expect(ff.timeApart).toContain('{{hours}}');
+    expect(ff.timeApart).toContain('{{channel}}');
     expect(ff.applied).toContain('{{file}}');
     expect(ff.applied).toContain('{{channels}}');
     expect(ff.notApplied).toContain('{{channel}}');

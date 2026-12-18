@@ -303,7 +303,15 @@ describe('EssayNotices: a channel left without flat-field correction', () => {
       const texts = (await import(`@/translations/${lang}.ts`)).default
         .automatedEssays;
       // SKIP_REASONS in backend/essays/module/mt_pipeline/flat.py.
-      for (const reason of ['noSolution', 'weakSolution', 'badFit', 'other']) {
+      for (const reason of [
+        'noSolution',
+        'weakSolution',
+        'badFit',
+        'notSmooth',
+        'saturated',
+        'offsetMismatch',
+        'other',
+      ]) {
         expect(typeof texts.flatReason[reason]).toBe('string');
       }
       expect(texts.notice.flatField).toContain('{{corner}}');

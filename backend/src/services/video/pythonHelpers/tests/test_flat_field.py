@@ -5,7 +5,10 @@ a camera pixel is ``D + F(x) * s`` with a chosen offset D, a chosen surface F
 (a polynomial, or a radial fall-off it can only approximate) and a chosen
 solution brightness s, plus Gaussian noise of a few counts. The shapes mirror
 the 2026-12-17 measurement: corners at ~0.6 of an off-centre maximum, offset
-~109 ADU, solution 80-300 ADU above it.
+~109 ADU. The fields of a real session lie 32-3503 ADU above the offset (per
+session: min 32-46, median 92-230, max 503-3503); the fixtures default to 500,
+a bright field, and the dim ones are exercised where they matter (the offset
+criterion keeps a field only when a 5-count offset error moves F by <= 2 %).
 """
 from __future__ import annotations
 
@@ -43,7 +46,7 @@ def poly_flat(h=H, w=W):
     return f / f.mean()
 
 
-def solution_fields(F, n=12, level=300.0, noise=4.0, offset=OFFSET, structures=False,
+def solution_fields(F, n=12, level=500.0, noise=4.0, offset=OFFSET, structures=False,
                     same_structures=False):
     """``n`` images of a fluorescent solution under illumination ``F``.
 
@@ -177,12 +180,133 @@ def test_a_tirf_like_weak_reference_is_refused():
     assert e.value.reason == "weak_reference"
 
 
-def test_the_weakest_measured_solution_is_accepted():
-    # e9bf266b: InSol p50 191 against an offset of ~109, i.e. ~80 counts.
+def _fields_at(F, levels, noise=4.0):
+    return [OFFSET + F * s + RNG.normal(0, noise, F.shape) for s in levels]
+
+
+def _needed(F, delta=5.0, max_error=0.02):
+    """Signal above the offset at which a ``delta`` offset error moves F by
+    ``max_error`` at its dimmest point, from the construction's own F:
+    ``delta (1 - f_min) / (f_min (s - delta)) = max_error``."""
+    f_min = float(F.min() / F.mean())
+    return delta + delta * (1 - f_min) / (f_min * max_error)
+
+
+def test_the_weakest_measured_session_keeps_its_bright_fields():
+    # The weakest of the five measured sessions: fields 32-503 counts above
+    # the offset, median 92. Its median field is too dim for the criterion;
+    # the session is still corrected, from the fields bright enough.
     F = radial_flat()
-    p = ff.build_profile(solution_fields(F, level=80.0), offset=OFFSET, frame_shape=(H, W))
+    need = _needed(F)
+    # 161 by the construction's own minimum (0.62 of the mean); the fitted
+    # polynomial cannot reach the extreme corner and reads ~140. The levels
+    # below stay clear of that band, so both agree on every field.
+    assert 120 < need < 180
+    levels = [32, 45, 60, 75, 92, 110, 220, 260, 350, 503]
+    bright = [s for s in levels if s > need]
+    assert min(bright) > 1.25 * need and max(s for s in levels if s < need) < 0.85 * need
+    stack = ff.ReferenceStack((H, W))
+    for f in _fields_at(F, levels):
+        stack.add(f)
+    p = stack.build(offset=OFFSET)
+    assert p.n_fields == len(bright)
+    assert stack.diagnostics["good_fields"] == len(bright)
     rms, p99, _ = err_stats(p, F)
     assert rms < 0.006 and p99 < 0.02
+    assert p.offset_error is not None and p.offset_error <= 0.02
+
+
+def test_a_session_with_no_field_bright_enough_is_refused_with_the_numbers():
+    F = radial_flat()
+    with pytest.raises(ff.FlatFieldError) as e:
+        ff.build_profile(_fields_at(F, [60, 80, 95]), offset=OFFSET, frame_shape=(H, W))
+    assert e.value.reason == "weak_reference"
+    assert "could be off by" in str(e.value) and "at most 2 %" in str(e.value)
+
+
+def _bubble(shape, r, depth, cx=0.30, cy=0.65):
+    """A dark disk with a soft 8 px edge: solution displaced by a bubble."""
+    h, w = shape
+    y, x = np.mgrid[0:h, 0:w]
+    d = np.hypot(x - cx * w, y - cy * h)
+    return 1.0 - depth * np.clip((r - d) / 8.0 + 0.5, 0.0, 1.0)
+
+
+def test_a_bubble_in_every_field_is_refused_as_not_smooth():
+    # Review B2: the polynomial bends towards a dent it cannot follow, and the
+    # surface is then wrong far from it. Measured with this construction: the
+    # smoothed residual 2.6 % (the clean field: 0.34 %), F off by 11 % at worst
+    # and 2.6 % at the 99th percentile.
+    F = radial_flat()
+    dent = _bubble((H, W), 40, 0.2)
+    fields = [OFFSET + F * dent * s + RNG.normal(0, 4, F.shape) for s in (500, 550, 600)]
+    stack = ff.ReferenceStack((H, W))
+    for f in fields:
+        stack.add(f)
+    with pytest.raises(ff.FlatFieldError) as e:
+        stack.build(offset=OFFSET)
+    assert e.value.reason == "not_smooth"
+    assert stack.diagnostics["smooth_rms"] > ff.MAX_FIT_RESIDUAL
+    # What the gate is for: the surface it refused was wrong.
+    loose = ff.MAX_FIT_RESIDUAL
+    try:
+        ff.MAX_FIT_RESIDUAL = 1.0
+        bent = ff.build_profile(fields, offset=OFFSET, frame_shape=(H, W))
+    finally:
+        ff.MAX_FIT_RESIDUAL = loose
+    assert max_rel_err(bent, F) > 0.05
+
+
+def test_a_bubble_in_one_field_of_twelve_is_removed_by_the_median():
+    F = radial_flat()
+    fields = solution_fields(F)
+    fields[3] = OFFSET + (fields[3] - OFFSET) * _bubble((H, W), 90, 0.5)
+    p = ff.build_profile(fields, offset=OFFSET, frame_shape=(H, W))
+    rms, p99, _ = err_stats(p, F)
+    assert rms < 0.006 and p99 < 0.02
+    assert p.fit_residual is not None and p.fit_residual < ff.MAX_FIT_RESIDUAL
+
+
+# --- saturation ---------------------------------------------------------------
+
+
+def _clipped(fields, ceiling=4095):
+    """What a 12-bit camera writes: counts above its ceiling stored AS it."""
+    return [np.clip(np.rint(f), 0, ceiling).astype(np.uint16) for f in fields]
+
+
+def test_a_saturated_reference_is_refused():
+    # The centre of a 4000-count solution runs past a 12-bit ceiling: its
+    # brightest part is cut off flat, exactly where the illumination peaks.
+    F = radial_flat()
+    with pytest.raises(ff.FlatFieldError) as e:
+        ff.build_profile(_clipped(solution_fields(F, n=3, level=4000.0)),
+                         offset=OFFSET, frame_shape=(H, W))
+    assert e.value.reason == "saturated"
+
+
+def test_a_saturated_field_is_left_out_and_the_rest_used():
+    F = radial_flat()
+    fields = _clipped(solution_fields(F, n=4, level=1000.0))
+    fields += _clipped(solution_fields(F, n=1, level=4000.0))
+    stack = ff.ReferenceStack((H, W))
+    for f in fields:
+        stack.add(f)
+    p = stack.build(offset=OFFSET)
+    assert stack.diagnostics["saturated_fields"] == 1
+    assert p.n_fields == 4
+    rms, p99, _ = err_stats(p, F)
+    assert rms < 0.006 and p99 < 0.02
+
+
+def test_a_ceiling_the_file_records_is_used_and_a_hot_pixel_is_not_saturation():
+    a = np.full((100, 100), 900, dtype=np.uint16)
+    a[0, 0] = 4095                                   # one hot pixel: 1e-4 of 10 000
+    assert ff.saturated_fraction(a) == pytest.approx(1e-4)
+    a[0, 0] = 4000
+    assert ff.saturated_fraction(a) == 0.0          # 4000 is no 2^k - 1 ceiling
+    assert ff.saturated_fraction(a, ceiling=4000) == pytest.approx(1e-4)
+    assert ff.saturated_fraction(a.astype(np.float32)) == 0.0
 
 
 # --- the offset --------------------------------------------------------------
@@ -191,27 +315,34 @@ def test_the_weakest_measured_solution_is_accepted():
 def _offset_shift(level, error):
     """Largest relative change of F when the offset is wrong by ``error`` counts."""
     F = radial_flat()
-    fields = solution_fields(F, level=level, noise=0.5)
+    fields = [OFFSET + F * level + RNG.normal(0, 0.5, F.shape) for _ in range(6)]
     right = ff.build_profile(fields, offset=OFFSET, frame_shape=(H, W))
     wrong = ff.build_profile(fields, offset=OFFSET + error, frame_shape=(H, W))
     return float(np.max(np.abs(wrong.field() / right.field() - 1)))
 
 
 def test_a_few_counts_of_offset_error_barely_move_a_solution_profile():
-    """The claim the design rests on, measured at both ends of the real range.
+    """The claim the offset criterion rests on (review S1, 2026-12-18).
 
-    Measured with this construction (corners ~0.55 of the centre): a 5-count
-    error moves F by at most ~4 % at 80 counts above the offset (the weakest
-    measured session) and ~1 % at 300 (a typical one). Leaving the offset out
-    altogether (D = 0) is the error that matters: it moves the corners by tens
-    of percent, because a raw pixel is mostly offset.
+    ``offset_error`` promises that at the weakest accepted signal a 5-count
+    offset error moves F by at most 2 % where the field is dimmest. Measured
+    here against the construction, just above that signal and at a typical
+    bright field. Leaving the offset out altogether (D = 0) is the error that
+    matters: it moves the corners by tens of percent, because a raw pixel is
+    mostly offset.
     """
-    weak = max(_offset_shift(80.0, 5.0), _offset_shift(80.0, -5.0))
-    typical = max(_offset_shift(300.0, 5.0), _offset_shift(300.0, -5.0))
-    assert weak < 0.06
-    assert typical < 0.02
+    F = radial_flat()
+    weakest = 1.1 * _needed(F)
+    weak = max(_offset_shift(weakest, 5.0), _offset_shift(weakest, -5.0))
+    typical = max(_offset_shift(500.0, 5.0), _offset_shift(500.0, -5.0))
+    assert weak <= 0.02
     assert typical < weak
-    ignored = _offset_shift(300.0, -OFFSET)
+    # The formula is the bound, not a loose one: within a factor 1.5 of what
+    # the construction shows at the dimmest point.
+    f_min = float(F.min() / F.mean())
+    assert weak > ff.offset_error(5.0, weakest, f_min) / 1.5
+    # At a session's median field (92-230 counts above the offset):
+    ignored = _offset_shift(200.0, -OFFSET)
     assert ignored > 0.10
 
 

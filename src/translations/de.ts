@@ -507,8 +507,14 @@ export default {
           'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
         weakReference: 'die Referenz ist kaum heller als der Kamera-Offset',
         badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+        otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
+        notSmooth: 'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
+        saturated: 'die Referenz ist gesättigt (überbelichtet)',
+        offsetMismatch: 'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
         other: 'das Profil konnte nicht erstellt werden',
       },
+      timeApart:
+        '{{file}}: Die Referenz für {{channel}} wurde {{hours}} h vom Video entfernt aufgenommen. Wurde das Mikroskop dazwischen neu justiert, nehmen Sie eine neue auf.',
     },
     projectRequired:
       'Sie müssen ein Projekt auswählen, bevor Sie Bilder hochladen können',
@@ -3513,6 +3519,9 @@ export default {
         'die Lösungsaufnahmen sind kaum heller als der Kamera-Offset',
       badFit:
         'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
+      notSmooth: 'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
+      saturated: 'die Lösungsaufnahmen sind gesättigt (überbelichtet)',
+      offsetMismatch: 'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
       other: 'die Lösungsaufnahmen waren nicht verwendbar',
     },
     error: {

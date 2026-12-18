@@ -500,8 +500,14 @@ export default {
         noPlanes: 'no hay fotograma para estimar el offset de la cámara',
         weakReference: 'la referencia apenas supera el offset de la cámara',
         badFit: 'la referencia no da un perfil de iluminación utilizable',
+        otherLine: 'la referencia es de otra línea láser',
+        notSmooth: 'la referencia no es lisa (una burbuja, un borde o suciedad)',
+        saturated: 'la referencia está saturada (sobreexpuesta)',
+        offsetMismatch: 'la referencia se adquirió con otro ajuste de la cámara',
         other: 'no se pudo construir el perfil',
       },
+      timeApart:
+        '{{file}}: la referencia de {{channel}} se adquirió a {{hours}} h del vídeo. Si el microscopio se realineó entre medias, adquiere una nueva.',
     },
     projectRequired:
       'Debes seleccionar un proyecto antes de poder subir imágenes',
@@ -3486,6 +3492,9 @@ export default {
         'las imágenes de solución apenas superan el offset de la cámara',
       badFit:
         'las imágenes de solución no dan un perfil de iluminación utilizable',
+      notSmooth: 'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
+      saturated: 'las imágenes de solución están saturadas (sobreexpuestas)',
+      offsetMismatch: 'las imágenes de solución se adquirieron con otro ajuste de la cámara',
       other: 'no se pudieron usar las imágenes de solución',
     },
     error: {

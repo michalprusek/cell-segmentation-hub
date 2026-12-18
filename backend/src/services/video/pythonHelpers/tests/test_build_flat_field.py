@@ -14,6 +14,7 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -78,8 +79,10 @@ def write_tiff_reference(path: Path, f: np.ndarray, frames: int = 4,
 class FakeND2:
     """Just enough of ``nd2.ND2File`` for ``Nd2Frames``: P x C x Y x X."""
 
-    def __init__(self, planes: np.ndarray, names: list[str], emission: list[float]):
+    def __init__(self, planes: np.ndarray, names: list[str], emission: list[float],
+                 jd: Optional[float] = None):
         self._planes = planes  # (P, C, H, W)
+        self._jd = jd  # absolute Julian Day of the first frame, when recorded
         p, c, h, w = planes.shape
         self.sizes = {"P": p, "C": c, "Y": h, "X": w}
         self.metadata = types.SimpleNamespace(channels=[
@@ -94,6 +97,12 @@ class FakeND2:
 
     def read_frame(self, seq: int) -> np.ndarray:
         return self._planes[int(seq)]
+
+    def frame_metadata(self, seq: int):
+        if self._jd is None:
+            raise AttributeError("no frame metadata")
+        return types.SimpleNamespace(channels=[types.SimpleNamespace(
+            time=types.SimpleNamespace(absoluteJulianDayNumber=self._jd))])
 
 
 @pytest.fixture
@@ -122,11 +131,11 @@ def test_tiff_reference_builds_the_true_profile_for_every_position(tmp_path):
     ref = write_tiff_reference(tmp_path / "upload.tmp", f)
 
     report = bff.build([c0, c1], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
-                       [{"path": str(ref), "name": "InSol.tif"}])
+                       [{"path": str(ref), "name": "InSol 488.tif"}])
 
     [out] = report["channels"]
     assert out["applied"] is True, out
-    assert out["label"].startswith("InSol.tif:")
+    assert out["label"].startswith("InSol 488.tif:")
     assert out["label"].endswith(out["id"])
     # Both positions carry the same profile: one camera, one illumination.
     assert sidecar(c0)["channels"] == sidecar(c1)["channels"]
@@ -146,7 +155,7 @@ def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path)
     f = true_f()
     c = make_container(tmp_path, "c", {"TIRF_488": f})
     ref = write_tiff_reference(tmp_path / "r.tif", f)
-    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
     profile = ff.profile_from_json(sidecar(c)["channels"]["TIRF_488"])
 
     signal, bg = 80.0, D + 6.0
@@ -171,7 +180,7 @@ def test_frames_are_never_rewritten(tmp_path):
     digest = lambda: sorted(  # noqa: E731
         hashlib.sha256(p.read_bytes()).hexdigest() for p in c.rglob("*.png"))
     before = digest()
-    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
     assert digest() == before
 
 
@@ -236,6 +245,44 @@ def test_one_reference_is_not_spread_over_several_channels():
     assert ref is None and reason == "noReference"
 
 
+def test_a_reference_of_another_laser_line_is_not_paired_one_to_one():
+    # Review B1 (2026-12-18): with one reference and one channel, rule 3 used
+    # to pair them whatever they said, so a 561 solution corrected a 488 movie.
+    ref, reason, message = bff.match_reference({"name": "TIRF_488"}, [_ref("561 InSol")], 1)
+    assert ref is None and reason == "otherLine"
+    assert "488 line" in message and "561 line" in message
+
+
+def test_an_emission_that_contradicts_is_not_paired_one_to_one():
+    ref, reason, message = bff.match_reference(
+        {"name": "GFP", "wavelengthNm": 525}, [_ref("Solution", 610.0)], 1)
+    assert ref is None and reason == "otherLine"
+    assert "emission 525 nm" in message and "emission 610 nm" in message
+
+
+def test_a_line_on_one_side_only_is_not_guessed():
+    # The movie says 488, the reference says nothing: they cannot be checked
+    # against each other, and the message says how to name the reference.
+    ref, reason, message = bff.match_reference({"name": "TIRF_488"}, [_ref("Channel 1")], 1)
+    assert ref is None and reason == "noReference"
+    assert "488 InSol" in message
+    ref, reason, _ = bff.match_reference({"name": "GFP"}, [_ref("488 InSol")], 1)
+    assert ref is None and reason == "noReference"
+
+
+def test_a_single_channel_tiff_takes_its_line_from_the_file_name(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    ref = write_tiff_reference(tmp_path / "x.tmp", f)
+    [wrong] = bff.build([c], [{"name": "TIRF_488"}],
+                        [{"path": str(ref), "name": "InSol 561.tif"}])["channels"]
+    assert wrong["applied"] is False and wrong["reason"] == "otherLine"
+    assert "InSol 561.tif" in wrong["message"]
+    [right] = bff.build([c], [{"name": "TIRF_488"}],
+                        [{"path": str(ref), "name": "InSol_488.tif"}])["channels"]
+    assert right["applied"] is True
+
+
 def test_an_exposure_time_is_not_a_laser_line():
     ref, reason, _ = bff.match_reference(
         {"name": "Cy5_500ms"}, [_ref("500 InSol"), _ref("640 InSol")], 2)
@@ -246,7 +293,7 @@ def test_a_reference_barely_above_the_offset_is_refused(tmp_path):
     f = true_f()
     c = make_container(tmp_path, "c", {"TIRF_488": f})
     ref = write_tiff_reference(tmp_path / "r.tif", f, level=20.0)
-    report = bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "r.tif"}])
+    report = bff.build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
     [out] = report["channels"]
     assert out["applied"] is False and out["reason"] == "weakReference"
     assert sidecar(c)["channels"] == {}
@@ -257,7 +304,7 @@ def test_a_reference_of_another_size_is_refused(tmp_path):
     c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
     ref = write_tiff_reference(tmp_path / "r.tif", true_f(H, W + 32))
     [out] = bff.build([c], [{"name": "TIRF_488"}],
-                      [{"path": str(ref), "name": "r.tif"}])["channels"]
+                      [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
     assert out["reason"] == "sizeMismatch"
 
 
@@ -266,7 +313,7 @@ def test_frames_that_are_not_the_references_counts_are_refused(tmp_path):
     c = make_container(tmp_path, "c", {"TIRF_488": true_f()}, dtype=np.uint8)
     ref = write_tiff_reference(tmp_path / "r.tif", true_f())
     [out] = bff.build([c], [{"name": "TIRF_488"}],
-                      [{"path": str(ref), "name": "r.tif"}])["channels"]
+                      [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
     assert out["reason"] == "unsupportedData"
 
 
@@ -285,7 +332,7 @@ def test_an_unreadable_reference_says_so_and_spares_the_others(tmp_path):
 
     report = bff.build([c], [{"name": "TIRF_488"}],
                        [{"path": str(bad), "name": "broken.tif"},
-                        {"path": str(good), "name": "InSol.tif"}])
+                        {"path": str(good), "name": "InSol 488.tif"}])
     assert report["channels"][0]["applied"] is True
     assert "error" in report["references"][0]
 
@@ -305,7 +352,7 @@ def test_cli_prints_one_json_object_and_writes_the_sidecar(tmp_path):
     c = make_container(tmp_path, "c", {"TIRF_488": f})
     ref = write_tiff_reference(tmp_path / "r.tif", f)
     spec = {"containers": [str(c)], "channels": [{"name": "TIRF_488"}],
-            "references": [{"path": str(ref), "name": "r.tif"}]}
+            "references": [{"path": str(ref), "name": "InSol 488.tif"}]}
     run = subprocess.run([sys.executable, os.path.join(HELPERS, "build_flat_field.py"),
                           json.dumps(spec)], capture_output=True, text=True, cwd=HELPERS)
     assert run.returncode == 0, run.stderr
@@ -320,3 +367,40 @@ def test_cli_prints_one_json_object_and_writes_the_sidecar(tmp_path):
                                    '"references": []}']])
 def test_cli_refuses_a_malformed_spec(argv):
     assert bff.main(argv) == 2
+
+
+# --- acquisition times (review S4, 2026-12-18) ------------------------------
+
+JD_VIDEO = 2461391.75  # 2026-12-17 06:00 UTC
+
+
+def _nd2_pair(tmp_path, fake_nd2, ref_jd, video_jd=JD_VIDEO):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    rng = np.random.default_rng(6)
+    planes = np.stack([np.stack([reference_plane(rng, f)]) for _ in range(3)])
+    ref, video = tmp_path / "ref.bin", tmp_path / "original.nd2"
+    ref.write_bytes(b"ND2")
+    video.write_bytes(b"ND2")
+    fake_nd2[str(ref)] = FakeND2(planes, ["488 InSol"], [525.0], jd=ref_jd)
+    fake_nd2[str(video)] = FakeND2(planes[:1], ["TIRF 488"], [525.0], jd=video_jd)
+    return bff.build([c], [{"name": "TIRF_488"}],
+                     [{"path": str(ref), "name": "insol.nd2"}], video=video)
+
+
+def test_a_reference_recorded_18_h_from_the_movie_is_used_with_a_warning(tmp_path, fake_nd2):
+    [out] = _nd2_pair(tmp_path, fake_nd2, JD_VIDEO + 0.75)["channels"]
+    assert out["applied"] is True
+    assert out["warning"] == {"code": "timeApart", "hours": 18}
+
+
+def test_a_reference_of_the_same_session_carries_no_warning(tmp_path, fake_nd2):
+    [out] = _nd2_pair(tmp_path, fake_nd2, JD_VIDEO - 0.25)["channels"]
+    assert out["applied"] is True
+    assert out.get("warning") is None
+
+
+def test_without_recorded_times_there_is_no_warning(tmp_path, fake_nd2):
+    [out] = _nd2_pair(tmp_path, fake_nd2, None)["channels"]
+    assert out["applied"] is True
+    assert out.get("warning") is None

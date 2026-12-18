@@ -1213,6 +1213,11 @@ describe('videoUploadService — flat-field references', () => {
       { name: 'TIRF_488', displayName: 'TIRF 488', wavelengthNm: 525 },
     ]);
     expect(spec.references).toEqual(REFS);
+    // The movie itself, for its acquisition time (a reference recorded far
+    // from it is flagged on the card).
+    expect(spec.video).toBe(
+      '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2'
+    );
     // The offset is read from the frames AS STORED, i.e. de-drifted.
     expect(correctDriftMock.mock.invocationCallOrder[0]).toBeLessThan(
       buildFlatFieldMock.mock.invocationCallOrder[0]
@@ -1297,5 +1302,13 @@ describe('videoUploadService — flat-field references', () => {
     );
     expect(result.containerIds).toHaveLength(3);
     expect(result.flatField).toEqual({ channels: APPLIED.channels });
+    // The source ND2 is read for its acquisition time, so it goes only after.
+    const source = '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2';
+    expect(buildFlatFieldMock.mock.calls[0][0].video).toBe(source);
+    const rmOfSource = fsRmMock.mock.calls.findIndex(c => c[0] === source);
+    expect(rmOfSource).toBeGreaterThanOrEqual(0);
+    expect(fsRmMock.mock.invocationCallOrder[rmOfSource]).toBeGreaterThan(
+      buildFlatFieldMock.mock.invocationCallOrder[0]
+    );
   });
 });

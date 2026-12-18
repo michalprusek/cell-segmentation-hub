@@ -23,12 +23,16 @@ export const FLAT_FIELD_REFERENCE_EXTENSIONS = ['.nd2', '.tif', '.tiff'];
 export const FLAT_FIELD_REASONS = [
   'noReference',
   'ambiguous',
+  'otherLine',
   'unreadable',
   'sizeMismatch',
   'unsupportedData',
   'noPlanes',
   'weakReference',
   'badFit',
+  'notSmooth',
+  'saturated',
+  'offsetMismatch',
   'other',
 ] as const;
 
@@ -36,6 +40,9 @@ export const FLAT_FIELD_REASONS = [
 export interface FlatFieldChannelOutcome {
   channel: string;
   applied: boolean;
+  /** Applied, but worth a look: `timeApart` = the reference was recorded
+   *  `hours` away from the video (more than 12 h). */
+  warning?: { code: string; hours?: number };
   id?: string;
   label?: string;
   referenceFile?: string;
@@ -51,7 +58,9 @@ export interface FlatFieldUploadOutcome {
 /**
  * The card's lines for one uploaded file: one `info` line naming the channels
  * that will be corrected, one `warn` line per channel that will not, with its
- * reason. Nothing when the upload came without references.
+ * reason, and one `warn` line per corrected channel whose reference was
+ * recorded far from the video. Nothing when the upload came without
+ * references.
  */
 export function flatFieldNotices(
   fileName: string,
@@ -71,6 +80,18 @@ export function flatFieldNotices(
   }
   for (const c of outcome.channels) {
     if (c.applied) {
+      // Not a refusal: the reference is used, the card says it may be stale.
+      if (c.warning?.code === 'timeApart') {
+        notices.push({
+          key: 'images.flatField.timeApart',
+          params: {
+            file: fileName,
+            channel: c.channel,
+            hours: c.warning.hours ?? '',
+          },
+          level: 'warn',
+        });
+      }
       continue;
     }
     const reason = (FLAT_FIELD_REASONS as readonly string[]).includes(
