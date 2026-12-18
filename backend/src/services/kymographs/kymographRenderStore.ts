@@ -95,8 +95,14 @@ import type { TrackIndex } from './trackIndex';
  *  version in every version; raw samples as levels over their range.
  *  3 (2026-12-18, PR #717): an answer names the flat-field profile its
  *  intensities were divided by (`flatFieldProfile`, kept in the auto part),
- *  and the auto part's version names the profile sent. */
-export const KYMO_STORE_SCHEMA = 3;
+ *  and the auto part's version names the profile sent.
+ *  4 (2026-12-18): a request sends each frame's registration and drift steps
+ *  (`frame_shifts`) and the ML leaves their zero border out of the band. The
+ *  version does not name the steps (a re-run drift correction rewrites the
+ *  frames, which the frame stamp sees), so answers kept by a backend that sent
+ *  none (the ml deploys first, and its new revision then answers unmasked)
+ *  would stay hits for ever without this bump. */
+export const KYMO_STORE_SCHEMA = 4;
 
 export type KymoStorePart = 'image' | 'auto';
 
