@@ -238,6 +238,19 @@ def test_best_shift_is_the_research_loop_bit_for_bit_for_other_tolerances_and_ra
     assert _same(best_shift(B, A, tol=tol, R=R), _best_shift_reference(B, A, tol=tol, R=R))
 
 
+def test_best_shift_sums_its_point_chunks_exactly(monkeypatch):
+    # A dense frame fits one chunk; a chunk of 7 points makes every field here span several,
+    # unequal in A and B, so a count that is overwritten or dropped between chunks shows.
+    import api.mt_geometry_cost as geo
+    monkeypatch.setattr(geo, "_GRID_CHUNK", 7)
+    rng = np.random.default_rng(11)
+    for _ in range(3):
+        A = _field(rng, n_max=6)
+        B = (A + rng.uniform(-30, 30, size=2) + rng.normal(scale=0.5, size=A.shape))[: max(3, len(A) * 2 // 3)]
+        assert _same(best_shift(A, B), _best_shift_reference(A, B))
+        assert _same(best_shift(B, A), _best_shift_reference(B, A))
+
+
 def test_best_shift_prefers_the_smaller_shift_among_equal_overlaps_as_in_the_loop():
     # A lone point lies within the tolerance of its partner for a whole block of shifts: the
     # overlap ties there, and the -1e-6 * |t| term decides as in the loop.

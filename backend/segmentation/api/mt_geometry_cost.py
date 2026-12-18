@@ -281,6 +281,11 @@ def _near(P, lo, shape, tol):
     return near
 
 
+#: Sampled points :func:`_grid_search` takes at a time: its index arrays and gathers stay at
+#: about 50 MB whatever the curves' length (a dense production frame has about 2 600).
+_GRID_CHUNK = 1 << 15
+
+
 def _grid_search(near_b, near_a, a, b, cy, cx, half, step):
     """The search of :func:`best_shift`'s reference loop, every grid shift at once.
 
@@ -288,16 +293,20 @@ def _grid_search(near_b, near_a, a, b, cy, cx, half, step):
     ``near_a`` at ``rint(b - t)``, minus ``1e-6 * hypot(t)``, and keeps the first strict maximum
     in row-major order. Here the same per-axis sums and roundings are taken for every ``y`` and
     every ``x`` (an axis of ``a + t`` depends on that axis of ``t`` only), the means are the same
-    count over the same length, and ``argmax`` returns the first maximum in the same order.
+    count over the same length, and ``argmax`` returns the first maximum in the same order. The
+    counts are integers, so taking them a row of shifts and a chunk of points at a time
+    (``_GRID_CHUNK``) gives the same sums with memory bounded for any number of points.
     """
     ys = np.arange(cy - half, cy + half + step / 2, step)
     xs = np.arange(cx - half, cx + half + step / 2, step)
-    ra = np.rint(a[None, :, 0] + ys[:, None]).astype(int)   # (ny, n)
-    ca = np.rint(a[None, :, 1] + xs[:, None]).astype(int)   # (nx, n)
-    rb = np.rint(b[None, :, 0] - ys[:, None]).astype(int)
-    cb = np.rint(b[None, :, 1] - xs[:, None]).astype(int)
-    hit_a = near_b[ra[:, None, :], ca[None, :, :]].sum(axis=2)   # (ny, nx)
-    hit_b = near_a[rb[:, None, :], cb[None, :, :]].sum(axis=2)
+    hit_a = np.zeros((len(ys), len(xs)), int); hit_b = np.zeros_like(hit_a)
+    for s in range(0, max(len(a), len(b)), _GRID_CHUNK):
+        pa, pb = a[s:s + _GRID_CHUNK], b[s:s + _GRID_CHUNK]
+        ca = np.rint(pa[None, :, 1] + xs[:, None]).astype(int)   # (nx, m)
+        cb = np.rint(pb[None, :, 1] - xs[:, None]).astype(int)
+        for i, y in enumerate(ys):
+            hit_a[i] += near_b[np.rint(pa[:, 0] + y).astype(int)[None, :], ca].sum(axis=1)
+            hit_b[i] += near_a[np.rint(pb[:, 0] - y).astype(int)[None, :], cb].sum(axis=1)
     score = (hit_a / len(a) + hit_b / len(b)) / 2 - 1e-6 * np.hypot(ys[:, None], xs[None, :])
     if score.size == 0:   # R <= -0.5: the loop scores nothing and keeps its starting point
         return np.zeros(2)
