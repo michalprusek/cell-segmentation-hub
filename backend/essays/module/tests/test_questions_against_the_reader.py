@@ -59,12 +59,12 @@ class F:
     frames: int = 1
     positions: int = 4
     size: int = 6
-    stage: str = "fields"           # "fields" or "shifted"
+    stage: str = "fields"           # "fields", "shifted" or "none" (no stage loop)
     start_s: float = 0.0            # the second recording of a well: later
 
     def fake(self) -> FakeND2:
         return FakeND2(list(self.channels), base=1000, frames=self.frames, positions=self.positions,
-                       size=self.size, stage=fakes.FIELDS if self.stage == "fields" else SHIFTED,
+                       size=self.size, stage={"fields": fakes.FIELDS, "shifted": SHIFTED, "none": None}[self.stage],
                        start_s=self.start_s)
 
     @property
@@ -219,6 +219,11 @@ PICKED = [
     pytest.param([F("WellD04_a.nd2", CLASSIC), F("WellD05_a.nd2", CLASSIC),
                   F("WellE05_a.nd2", CLASSIC), F("WellE05_b.nd2", ("TIRF 640",), stage="shifted")],
                  id="640-only-in-a-well-whose-fields-differ"),
+    # The same without a stage loop in either file: only the number of positions differs.
+    pytest.param([F("WellD04_a.nd2", CLASSIC), F("WellD05_a.nd2", CLASSIC),
+                  F("WellE05_a.nd2", CLASSIC, stage="none"),
+                  F("WellE05_b.nd2", ("TIRF 640",), positions=2, stage="none")],
+                 id="640-only-in-a-well-whose-position-count-differs-without-stage"),
     # A partner whose file is of another place in every well.
     pytest.param([F(f"Well{w}_a.nd2", ("IRM", "TIRF 488")) for w in ("D04", "D05")]
                  + [F(f"Well{w}_b.nd2", ("488 InSol",), stage="shifted") for w in ("D04", "D05")],
