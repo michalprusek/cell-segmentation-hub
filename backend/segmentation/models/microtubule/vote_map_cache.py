@@ -14,19 +14,32 @@ stored curves were decoded from, never a recomputation of it.
 Bytes, not entries, bound the cache: a dense 1804x1678 frame keeps 13.6 MB (4.5 bytes per input
 pixel), and the vote reaches frame 1 only after the last frame was segmented. The least recently
 stored map goes first, and a vote takes its map out, so a video larger than the budget still hits
-on its later frames and nothing outlives its vote. A miss is never an error: the vote recomputes,
-as it did before.
+on its later frames. A miss is never an error: the vote recomputes, as it did before.
+
+Many maps are never voted: the first and last frame of a video, a frame the vote skips, every
+frame when the backend turns the vote off or restarts before it. So age bounds the cache too: a
+map older than ``MAX_AGE_ENV`` goes, and a background sweep removes it even when no request
+comes. Freed maps do not shrink the process by themselves: glibc keeps the pages of 13.6 MB
+blocks freed in the middle of its heaps (measured 2026-12-19: 1.95 GB of maps stored from a
+worker thread and then dropped left the RSS at 801 MB, 35 MB after ``malloc_trim(0)``). The
+sweep therefore hands the freed memory back once enough of it was freed.
 """
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import logging
 import os
 import threading
+import time
+import weakref
 from collections import OrderedDict
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 #: Environment variable with the budget in MiB; 0 turns the cache off.
 BUDGET_ENV = "MT_VOTE_MAP_CACHE_MB"
@@ -36,15 +49,46 @@ BUDGET_ENV = "MT_VOTE_MAP_CACHE_MB"
 #: 2.2 GB it peaked at.
 DEFAULT_BUDGET_MB = 2048
 
+#: A larger value is a typo, not a plan: the pod's memory limit is 12 GiB.
+MAX_BUDGET_MB = 4096
+
+#: Environment variable with the longest time, in seconds, a map waits for its vote.
+MAX_AGE_ENV = "MT_VOTE_MAP_CACHE_MAX_AGE_S"
+
+#: 30 min. A map waits for the rest of its video to be segmented and for the votes before its
+#: own: 353 s and then 313 s for the 76 frames of the e2e video (2026-12-19), and the budget
+#: holds about 150 such frames. Too short only costs hits.
+DEFAULT_MAX_AGE_S = 1800
+
+#: How often the background sweep looks for old maps.
+SWEEP_INTERVAL_S = 60.0
+
+#: Freed map bytes after which the sweep hands memory back to the system.
+RELEASE_AFTER_BYTES = 64 * 1024 * 1024
+
+
+def _env_int(environ, name: str, default: int) -> int:
+    raw = (environ.get(name) or "").strip()
+    try:
+        return int(raw) if raw else default
+    except ValueError:
+        return default
+
 
 def budget_from_env(environ=os.environ) -> int:
-    """The budget in bytes; the default for an unset, empty or unreadable value."""
-    raw = (environ.get(BUDGET_ENV) or "").strip()
-    try:
-        mb = int(raw) if raw else DEFAULT_BUDGET_MB
-    except ValueError:
-        mb = DEFAULT_BUDGET_MB
+    """The budget in bytes: the default for an unset, empty or unreadable value, at most
+    ``MAX_BUDGET_MB``."""
+    mb = _env_int(environ, BUDGET_ENV, DEFAULT_BUDGET_MB)
+    if mb > MAX_BUDGET_MB:
+        logger.warning("%s=%s is above %s MiB; using %s MiB", BUDGET_ENV, mb, MAX_BUDGET_MB, MAX_BUDGET_MB)
+        mb = MAX_BUDGET_MB
     return max(mb, 0) * 1024 * 1024
+
+
+def max_age_from_env(environ=os.environ) -> float:
+    """The longest wait, in seconds: the default for an unset, empty, unreadable or non-positive value."""
+    seconds = _env_int(environ, MAX_AGE_ENV, DEFAULT_MAX_AGE_S)
+    return float(seconds if seconds > 0 else DEFAULT_MAX_AGE_S)
 
 
 def frame_key(image_np: np.ndarray, frame_shifts) -> bytes:
@@ -58,22 +102,77 @@ def frame_key(image_np: np.ndarray, frame_shifts) -> bytes:
     a = np.ascontiguousarray(image_np)
     h = hashlib.blake2b(digest_size=20)
     h.update(f"{a.dtype.str}|{a.shape}|".encode())
-    h.update(a.tobytes())
+    h.update(a)  # the buffer itself: a contiguous array is hashed without a copy
     shifts = tuple(tuple(int(v) for v in s) for s in (frame_shifts or ()))
     h.update(repr(shifts).encode())
     return h.digest()
 
 
-class MapCache:
-    """A byte-bounded, least-recently-stored map store. Thread-safe."""
+def _find_malloc_trim() -> Optional[Callable[[int], int]]:
+    try:
+        return ctypes.CDLL("libc.so.6").malloc_trim
+    except (OSError, AttributeError):
+        return None
 
-    def __init__(self, budget_bytes: int) -> None:
+
+_MALLOC_TRIM = _find_malloc_trim()
+
+
+def release_free_memory() -> bool:
+    """Hand the free pages of the C heap back to the system (glibc ``malloc_trim``).
+
+    False where there is no glibc (macOS, musl): there the call does nothing.
+    """
+    if _MALLOC_TRIM is None:
+        return False
+    _MALLOC_TRIM(0)
+    return True
+
+
+def _sweep_until_gone(ref: "weakref.ref[MapCache]", interval: float) -> None:
+    # A weak reference: the sweep must not keep a cache alive whose model was unloaded or
+    # replaced (``MicrotubuleModel.load_weights``); it ends at the first tick after that.
+    while True:
+        time.sleep(interval)
+        cache = ref()
+        if cache is None:
+            return
+        try:
+            cache.sweep()
+        except Exception:  # pragma: no cover - a sweep must never take the process down
+            logger.exception("vote map sweep failed")
+        del cache
+
+
+class MapCache:
+    """A byte- and age-bounded, least-recently-stored map store. Thread-safe.
+
+    ``clock`` and ``release`` are seams for tests; ``sweep_interval_s`` 0 starts no
+    background sweep (then only ``put`` and ``sweep`` drop old maps).
+    """
+
+    def __init__(
+        self,
+        budget_bytes: int,
+        max_age_s: float = DEFAULT_MAX_AGE_S,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        release: Callable[[], bool] = release_free_memory,
+        sweep_interval_s: float = SWEEP_INTERVAL_S,
+    ) -> None:
         self.budget_bytes = int(budget_bytes)
-        self._items: "OrderedDict[bytes, tuple[np.ndarray, tuple[int, ...]]]" = OrderedDict()
+        self.max_age_s = float(max_age_s)
+        self._clock = clock
+        self._release = release
+        self._sweep_interval_s = float(sweep_interval_s)
+        self._items: "OrderedDict[bytes, tuple[np.ndarray, tuple[int, ...], float]]" = OrderedDict()
         self._bytes = 0
+        self._freed = 0  # map bytes dropped since memory was last handed back
         self._lock = threading.Lock()
+        self._sweeper: Optional[threading.Thread] = None
         self.hits = 0
         self.misses = 0
+        self.expired = 0
 
     @property
     def nbytes(self) -> int:
@@ -82,6 +181,29 @@ class MapCache:
     def __len__(self) -> int:
         return len(self._items)
 
+    def _expire_locked(self) -> None:
+        # Store order is age order: a key stored again moves to the end with its new time.
+        deadline = self._clock() - self.max_age_s
+        while self._items:
+            key, (prob, _, stored_at) = next(iter(self._items.items()))
+            if stored_at >= deadline:
+                break
+            del self._items[key]
+            self._bytes -= int(prob.nbytes)
+            self._freed += int(prob.nbytes)
+            self.expired += 1
+
+    def _start_sweeper_locked(self) -> None:
+        if self._sweeper is not None or self._sweep_interval_s <= 0:
+            return
+        self._sweeper = threading.Thread(
+            target=_sweep_until_gone,
+            args=(weakref.ref(self), self._sweep_interval_s),
+            name="vote-map-sweep",
+            daemon=True,
+        )
+        self._sweeper.start()
+
     def put(self, key: bytes, prob16: np.ndarray, native_shape) -> bool:
         """Keep ``prob16`` (float16, eval scale) for ``key``; False when it does not fit at all."""
         if prob16.dtype != np.float16:
@@ -89,16 +211,18 @@ class MapCache:
         size = int(prob16.nbytes)
         if size > self.budget_bytes:
             return False
-        value = (prob16, tuple(int(v) for v in native_shape))
         with self._lock:
+            self._expire_locked()
             old = self._items.pop(key, None)
             if old is not None:
                 self._bytes -= int(old[0].nbytes)
+            # Evicted bytes are not counted as freed: the map stored next reuses them.
             while self._items and self._bytes + size > self.budget_bytes:
-                _, (evicted, _) = self._items.popitem(last=False)
+                _, (evicted, _, _) = self._items.popitem(last=False)
                 self._bytes -= int(evicted.nbytes)
-            self._items[key] = value
+            self._items[key] = (prob16, tuple(int(v) for v in native_shape), self._clock())
             self._bytes += size
+            self._start_sweeper_locked()
         return True
 
     def take(self, key: bytes) -> Optional[tuple[np.ndarray, tuple[int, ...]]]:
@@ -109,10 +233,38 @@ class MapCache:
                 self.misses += 1
                 return None
             self._bytes -= int(value[0].nbytes)
+            self._freed += int(value[0].nbytes)
             self.hits += 1
-            return value
+            return value[0], value[1]
 
-    def clear(self) -> None:
+    def sweep(self) -> int:
+        """Drop the maps older than ``max_age_s``; hand memory back once enough was freed.
+
+        Returns how many maps it dropped. The background sweep calls this.
+        """
         with self._lock:
+            before = self.expired
+            self._expire_locked()
+            dropped = self.expired - before
+            release = self._freed >= RELEASE_AFTER_BYTES
+            if release:
+                self._freed = 0
+        if release:
+            # Outside the lock: a vote taking its map must not wait for the C heap.
+            self._release()
+        return dropped
+
+    def release_memory(self) -> bool:
+        """Hand the memory of dropped maps back now, not at the next sweep."""
+        with self._lock:
+            self._freed = 0
+        return self._release()
+
+    def clear(self) -> int:
+        """Drop every map; returns the bytes dropped."""
+        with self._lock:
+            dropped = self._bytes
             self._items.clear()
             self._bytes = 0
+            self._freed += dropped
+        return dropped

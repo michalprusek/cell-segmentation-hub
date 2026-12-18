@@ -574,13 +574,15 @@ class ModelLoader:
                         f"{_microtubule_import_error}"
                     )
                 model = MicrotubuleModel()
+                # load_weights also makes the store of the /segment maps kept for the
+                # temporal vote (wrapper.enable_map_cache).
                 model.load_weights(str(weights_full_path), self.device)
-                # The /segment maps kept for the temporal vote (wrapper.enable_map_cache).
-                cache = model.enable_map_cache()
                 self.loaded_models[model_name] = model
+                cache = model.map_cache
                 logger.info(
                     f"Successfully loaded microtubule model from: {weights_full_path} "
-                    f"(vote map cache {cache.budget_bytes // 2**20 if cache else 0} MiB)"
+                    f"(vote map cache {cache.budget_bytes // 2**20 if cache else 0} MiB, "
+                    f"{cache.max_age_s if cache else 0:.0f} s)"
                 )
                 return model
             elif model_name == 'microcapsule':
@@ -2172,6 +2174,22 @@ class ModelLoader:
             # from hoarding VRAM the other tenants are waiting on.
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+
+    def drop_vote_maps(self) -> int:
+        """Drop the /segment maps kept for microtubule votes and hand their memory back.
+
+        The /segment route calls this before a frame large enough to need it. Returns the
+        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing.
+        """
+        model = self.loaded_models.get('microtubule')
+        cache = getattr(model, 'map_cache', None)
+        if cache is None:
+            return 0
+        dropped = cache.clear()
+        if dropped:
+            cache.release_memory()
+            logger.info("Dropped %d MiB of vote maps before a large frame", dropped // 2**20)
+        return dropped
 
     def predict_microtubule_voted(self, image: Image.Image, neighbours_rc,
                                   frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:

@@ -7,19 +7,29 @@ counts its calls, so every test says both what was decoded and whether the netwo
 
 from __future__ import annotations
 
+import asyncio
+import gc
+import io
 import json
+import threading
 
 import numpy as np
 import pytest
 
 from test_mt_temporal_vote import FIX, W, _curves, _PKG  # the wrapper, loaded torch-free
 from api.mt_geometry_cost import align_neighbours  # noqa: E402  (path set by that module)
-from vote_map_cache import (  # noqa: E402  (the wrapper put its package on sys.path)
+import vote_map_cache  # noqa: E402  (the wrapper put its package on sys.path)
+from vote_map_cache import (  # noqa: E402
     BUDGET_ENV,
     DEFAULT_BUDGET_MB,
+    DEFAULT_MAX_AGE_S,
+    MAX_AGE_ENV,
+    MAX_BUDGET_MB,
+    RELEASE_AFTER_BYTES,
     MapCache,
     budget_from_env,
     frame_key,
+    max_age_from_env,
 )
 
 NATIVE = (1024, 1024)
@@ -176,28 +186,144 @@ def test_the_sparse35_pipeline_keeps_nothing(fx):
     assert len(model._map_cache) == 0
 
 
-def test_loading_weights_forgets_every_map(fx):
+def test_loading_weights_makes_a_new_empty_store_from_the_environment(fx, monkeypatch):
     prob, _ = fx
     model = _model(prob)
     model.predict(_frame(), remember_maps=True)
-    assert len(model._map_cache) == 1
-    # Cleared before anything can fail: here the name check (or, without torch, the import).
+    old = model.map_cache
+    assert len(old) == 1
+    monkeypatch.setenv(BUDGET_ENV, "300")
+    monkeypatch.setenv(MAX_AGE_ENV, "120")
+    # Made before anything can fail: here the name check (or, without torch, the import).
     with pytest.raises((ValueError, ImportError)):
         model.load_weights("not_a_microtubule_checkpoint.pth")
-    assert len(model._map_cache) == 0 and model._map_cache.nbytes == 0
+    new = model.map_cache
+    assert new is not old and len(new) == 0
+    assert (new.budget_bytes, new.max_age_s) == (300 * MiB, 120.0)
+    monkeypatch.setenv(BUDGET_ENV, "0")
+    with pytest.raises((ValueError, ImportError)):
+        model.load_weights("not_a_microtubule_checkpoint.pth")
+    assert model.map_cache is None
 
 
-def test_the_route_asks_segment_to_keep_the_map():
-    from test_inference_serialisation import routes
+# --- the /segment route ---------------------------------------------------------------------------
 
-    class _Recorder:
-        def predict_microtubule(self, image, **kwargs):
-            self.kwargs = kwargs
-            return {"polygons": [], "polylines": []}
+class _Recorder:
+    """A loader that records what the routes hand it."""
+
+    AVAILABLE_MODELS = {"microtubule": {}, "hrnet": {}}
+    device = "cpu"
+
+    def __init__(self):
+        self.kwargs, self.dropped, self.inputs = None, 0, []
+
+    def predict_microtubule(self, image, **kwargs):
+        self.kwargs = kwargs
+        self.inputs.append(("segment", image.mode, frame_key(np.asarray(image), kwargs.get("frame_shifts"))))
+        return {"polygons": [], "polylines": [], "image_size": {"width": image.size[0], "height": image.size[1]}}
+
+    def predict(self, *a, **k):
+        return {"polygons": []}
+
+    def predict_microtubule_voted(self, image, neighbours_rc, frame_shifts=None):
+        self.inputs.append(("vote", image.mode, frame_key(np.asarray(image), frame_shifts)))
+        return {"per_frame": [], "voted": [], "decoder": "lh", "polylines": [], "maps": "computed",
+                "model_used": "microtubule", "threshold_used": 0.995,
+                "image_size": {"width": image.size[0], "height": image.size[1]}}
+
+    def drop_vote_maps(self):
+        self.dropped += 1
+        return 0
+
+
+def _routes():
+    from test_inference_serialisation import routes  # the real routes, torch-free
+
+    return routes
+
+
+# 6000 x 6000 is VOTE_MAX_PIXELS, the largest frame the vote takes.
+@pytest.mark.parametrize("size, keeps", [((64, 48), True), ((6000, 6000), True), ((6001, 6000), False)])
+def test_segment_keeps_the_map_of_a_frame_the_vote_takes_and_only_then(size, keeps):
+    from PIL import Image
 
     loader = _Recorder()
-    routes._dispatch_inference(loader, "microtubule", None, 0.5, True, frame_shifts=[[1, 2]])
-    assert loader.kwargs == {"frame_shifts": [[1, 2]], "remember_maps": True}
+    _routes()._dispatch_inference(loader, "microtubule", Image.new("L", size), 0.5, True, frame_shifts=[[1, 2]])
+    assert loader.kwargs == {"frame_shifts": [[1, 2]], "remember_maps": keeps}
+    # and a frame too large for the vote makes room first
+    assert loader.dropped == (0 if keeps else 1)
+
+
+@pytest.mark.parametrize("size, drops", [((6000, 6000), 0), ((6001, 6000), 1)])
+def test_a_frame_of_any_model_too_large_for_the_vote_drops_the_maps_first(size, drops):
+    from PIL import Image
+
+    loader = _Recorder()
+    _routes()._dispatch_inference(loader, "hrnet", Image.new("L", size), 0.5, True)
+    assert loader.dropped == drops
+
+
+class _StaysConnected:
+    async def receive(self):
+        await asyncio.Event().wait()
+
+
+def _tiff(pages):
+    """A multi-page 16-bit TIFF: a page other than 0 would be another frame."""
+    from PIL import Image
+
+    images = [Image.fromarray(p) for p in pages]
+    buf = io.BytesIO()
+    images[0].save(buf, format="TIFF", save_all=True, append_images=images[1:])
+    return buf.getvalue()
+
+
+def _upload(name, data):
+    from fastapi import UploadFile
+
+    return UploadFile(filename=name, file=io.BytesIO(data))
+
+
+def _through_both_routes(segment_bytes, segment_shifts, vote_bytes, vote_shifts):
+    routes = _routes()
+    loader = _Recorder()
+    asyncio.run(routes.segment_image(
+        request=_StaysConnected(), file=_upload("frame.tif", segment_bytes),
+        model="microtubule", threshold=0.5, detect_holes=True, page=0, max_pixels=None,
+        extra_channels=None, pixel_size_um=None, frame_shifts=segment_shifts, loader=loader,
+    ))
+    part = lambda name: _upload(f"{name}.json", b"[]")  # noqa: E731
+    asyncio.run(routes.microtubule_temporal_vote(
+        _upload("frame.tif", vote_bytes), part("previous"), part("current"), part("following"), loader,
+        frame_shifts=vote_shifts,
+    ))
+    (seg, seg_mode, seg_key), (vote, vote_mode, vote_key) = loader.inputs
+    assert (seg, vote) == ("segment", "vote")
+    return (seg_mode, seg_key), (vote_mode, vote_key)
+
+
+def test_segment_and_the_vote_hand_the_model_the_same_frame_and_shifts():
+    # What a hit needs to begin with: the backend sends the vote the bytes and shifts the queue
+    # segmented, and both routes must make the same model input of them (page, depth, shifts).
+    rng = np.random.default_rng(3)
+    pages = [rng.integers(0, 65535, (40, 56), dtype=np.uint16) for _ in range(2)]
+    data = _tiff(pages)
+    seg, vote = _through_both_routes(data, "[[3, 0]]", data, "[[3, 0]]")
+    assert seg == vote
+    assert seg[0] == "I;16"   # the native depth, not a stretched 8-bit copy
+    assert seg[1] == frame_key(pages[0], [[3, 0]])
+
+
+@pytest.mark.parametrize("change", ["shifts", "page order"])
+def test_another_frame_or_other_shifts_make_another_model_input(change):
+    rng = np.random.default_rng(3)
+    pages = [rng.integers(0, 65535, (40, 56), dtype=np.uint16) for _ in range(2)]
+    data = _tiff(pages)
+    if change == "shifts":
+        seg, vote = _through_both_routes(data, "[[3, 0]]", data, "[[0, 3]]")
+    else:
+        seg, vote = _through_both_routes(data, None, _tiff(pages[::-1]), None)
+    assert seg[1] != vote[1]
 
 
 # --- the store itself ---------------------------------------------------------------------------
@@ -257,3 +383,150 @@ def test_the_key_is_the_decoded_frame_and_its_shifts():
 def test_the_budget_comes_from_the_environment(raw, mb):
     env = {} if raw is None else {BUDGET_ENV: raw}
     assert budget_from_env(env) == mb * MiB
+
+
+def test_the_budget_has_a_ceiling():
+    assert budget_from_env({BUDGET_ENV: str(MAX_BUDGET_MB)}) == MAX_BUDGET_MB * MiB
+    assert budget_from_env({BUDGET_ENV: "20480"}) == MAX_BUDGET_MB * MiB
+
+
+@pytest.mark.parametrize(
+    "raw, seconds",
+    [(None, DEFAULT_MAX_AGE_S), ("", DEFAULT_MAX_AGE_S), (" 90 ", 90), ("0", DEFAULT_MAX_AGE_S),
+     ("-5", DEFAULT_MAX_AGE_S), ("soon", DEFAULT_MAX_AGE_S)],
+)
+def test_the_longest_wait_comes_from_the_environment(raw, seconds):
+    env = {} if raw is None else {MAX_AGE_ENV: raw}
+    assert max_age_from_env(env) == float(seconds)
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class _Release:
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        return True
+
+
+def _aged(budget=10_000, max_age=100.0):
+    clock, release = _Clock(), _Release()
+    return MapCache(budget, max_age, clock=clock, release=release, sweep_interval_s=0), clock, release
+
+
+def test_a_map_older_than_the_longest_wait_goes_and_a_younger_one_stays():
+    cache, clock, _ = _aged()
+    cache.put(b"a", _map(2_000), (1, 1))
+    clock.now += 60
+    cache.put(b"b", _map(2_000), (1, 1))
+    clock.now += 40                        # a is exactly 100 s old: it may still be voted
+    assert cache.sweep() == 0 and len(cache) == 2
+    clock.now += 1
+    assert cache.sweep() == 1
+    assert cache.take(b"a") is None and cache.take(b"b") is not None
+    assert cache.nbytes == 0 and cache.expired == 1
+
+
+def test_storing_a_key_again_restarts_its_wait():
+    cache, clock, _ = _aged()
+    cache.put(b"a", _map(2_000), (1, 1))
+    cache.put(b"b", _map(2_000), (1, 1))
+    clock.now += 80
+    cache.put(b"a", _map(2_000), (1, 1))  # the same frame segmented again
+    clock.now += 30
+    assert cache.sweep() == 1
+    assert cache.take(b"b") is None and cache.take(b"a") is not None
+
+
+def test_storing_drops_the_old_maps_first():
+    cache, clock, _ = _aged()
+    cache.put(b"a", _map(2_000), (1, 1))
+    clock.now += 101
+    cache.put(b"b", _map(2_000), (1, 1))
+    assert len(cache) == 1 and cache.nbytes == 2_000 and cache.expired == 1
+
+
+def test_memory_is_handed_back_once_enough_maps_were_freed():
+    n = RELEASE_AFTER_BYTES // 2
+    cache, clock, release = _aged(budget=4 * RELEASE_AFTER_BYTES)
+    for k in (b"a", b"b", b"c"):
+        cache.put(k, _map(n), (1, 1))
+    cache.take(b"a")
+    cache.sweep()
+    assert release.calls == 0             # half of the threshold freed
+    cache.take(b"b")
+    cache.sweep()
+    assert release.calls == 1             # the threshold: votes took two maps
+    cache.sweep()
+    assert release.calls == 1             # nothing freed since
+    clock.now += 101
+    cache.sweep()
+    assert release.calls == 1 and len(cache) == 0  # c, expired: half the threshold again
+    cache.put(b"d", _map(n), (1, 1))
+    cache.clear()
+    cache.sweep()
+    assert release.calls == 2
+
+
+def test_evicted_maps_do_not_count_as_freed():
+    # The map that evicted them reuses their memory; there is nothing to hand back.
+    cache, _, release = _aged(budget=RELEASE_AFTER_BYTES)
+    for i in range(6):
+        cache.put(bytes([i]), _map(RELEASE_AFTER_BYTES // 2), (1, 1))
+    cache.sweep()
+    assert release.calls == 0
+
+
+def test_release_memory_hands_back_now_and_restarts_the_count():
+    cache, _, release = _aged(budget=4 * RELEASE_AFTER_BYTES)
+    cache.put(b"a", _map(RELEASE_AFTER_BYTES), (1, 1))
+    assert cache.clear() == RELEASE_AFTER_BYTES
+    assert cache.release_memory() is True and release.calls == 1
+    cache.sweep()
+    assert release.calls == 1
+
+
+def _wait_for(condition, timeout=5.0):
+    done = threading.Event()
+    while not condition():
+        if done.wait(0.005) or timeout <= 0:
+            return False
+        timeout -= 0.005
+    return True
+
+
+def test_old_maps_go_without_any_request():
+    clock, release = _Clock(), _Release()
+    cache = MapCache(4 * RELEASE_AFTER_BYTES, 100.0, clock=clock, release=release, sweep_interval_s=0.01)
+    cache.put(b"a", _map(RELEASE_AFTER_BYTES), (1, 1))
+    clock.now += 101
+    assert _wait_for(lambda: len(cache) == 0 and release.calls == 1)
+
+
+def test_the_sweep_does_not_keep_a_dropped_store_alive():
+    cache = MapCache(10_000, 100.0, sweep_interval_s=0.01)
+    cache.put(b"a", _map(2_000), (1, 1))
+    sweeper = cache._sweeper
+    assert sweeper is not None and sweeper.is_alive()
+    del cache
+    gc.collect()
+    sweeper.join(timeout=5.0)
+    assert not sweeper.is_alive()
+
+
+def test_an_empty_store_starts_no_sweep():
+    # Every loaded model has a store (load_weights); one that never keeps a map costs no thread.
+    assert MapCache(10_000)._sweeper is None
+
+
+def test_releasing_memory_is_a_no_op_without_glibc(monkeypatch):
+    monkeypatch.setattr(vote_map_cache, "_MALLOC_TRIM", None)
+    assert vote_map_cache.release_free_memory() is False

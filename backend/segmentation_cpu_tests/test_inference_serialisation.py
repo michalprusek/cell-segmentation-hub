@@ -33,6 +33,7 @@ import types
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 _SEG = Path(__file__).resolve().parents[1] / 'segmentation'
 
@@ -78,6 +79,11 @@ def _torch_or_stand_in():
 sys.path.insert(0, str(_SEG))
 with _torch_or_stand_in():
     routes = importlib.import_module('api.routes')
+
+
+#: The frame every dispatch here segments. The stand-in loaders ignore it; the dispatch reads its
+#: size (a frame too large for the temporal vote drops the vote's maps first).
+_FRAME = Image.new('L', (8, 8))
 
 
 def test_the_torch_stand_in_does_not_outlive_the_imports():
@@ -135,7 +141,7 @@ def test_dispatch_completes_and_does_not_deadlock():
     # must NOT take it again: `threading.Lock` is not reentrant, so a second
     # acquisition would hang here forever rather than fail.
     loader = _StubLoader(duration=0.01)
-    result = routes._dispatch_inference(loader, 'microtubule', None, 0.5, True)
+    result = routes._dispatch_inference(loader, 'microtubule', _FRAME, 0.5, True)
     assert result == {'polygons': [], 'polylines': []}
     assert not routes._inference_lock.locked()
 
@@ -157,7 +163,7 @@ def test_the_event_loop_keeps_running_during_inference():
             routes._dispatch_inference,
             loader,
             'neurite_soma',
-            None,
+            _FRAME,
             0.5,
             True,
         )
@@ -184,7 +190,7 @@ def test_two_inferences_never_overlap():
             loop.run_in_executor(
                 routes._INFERENCE_EXECUTOR,
                 routes._dispatch_inference,
-                loader, 'microtubule', None, 0.5, True,
+                loader, 'microtubule', _FRAME, 0.5, True,
             ),
             loop.run_in_executor(
                 routes._INFERENCE_EXECUTOR,
@@ -194,7 +200,7 @@ def test_two_inferences_never_overlap():
             loop.run_in_executor(
                 routes._INFERENCE_EXECUTOR,
                 routes._dispatch_inference,
-                loader, 'neurite_soma', None, 0.5, True,
+                loader, 'neurite_soma', _FRAME, 0.5, True,
             ),
         )
 
@@ -237,7 +243,7 @@ def test_a_frap_style_caller_cannot_overlap_the_executor():
         inference = loop.run_in_executor(
             routes._INFERENCE_EXECUTOR,
             routes._dispatch_inference,
-            loader, 'neurite_soma', None, 0.5, True,
+            loader, 'neurite_soma', _FRAME, 0.5, True,
         )
         await asyncio.sleep(0.05)  # let the executor take the lock first
         thread = threading.Thread(target=frap_style)

@@ -429,7 +429,13 @@ def _dispatch_inference(
     for extra in extra_images:
         decode_or_400(extra)
     image, input_conversion = prepare_for_model(image, model)
+    pixels = image.size[0] * image.size[1]
     with _inference_lock:
+        if pixels > VOTE_MAX_PIXELS:
+            # A frame this large, of any model, may need every byte the pod has; the maps kept
+            # for microtubule votes (up to 2 GiB) only save time. It is also a frame the vote
+            # refuses, so it keeps no map of its own below.
+            loader.drop_vote_maps()
         if model == 'neurite_soma_classical':
             # Classical ridge filter on ONE image merged from N channels. It
             # runs on the CPU and holds no GPU memory, but it stays under the
@@ -486,8 +492,11 @@ def _dispatch_inference(
                 # remember_maps: a video frame's temporal vote, after the whole
                 # container, then decodes this very map instead of running
                 # the network again (models/microtubule/vote_map_cache.py).
+                # Not for a frame the vote refuses as too large: nothing
+                # would ever take its map.
                 result = loader.predict_microtubule(
-                    image, frame_shifts=frame_shifts, remember_maps=True
+                    image, frame_shifts=frame_shifts,
+                    remember_maps=pixels <= VOTE_MAX_PIXELS,
                 )
             except ValueError as exc:
                 if frame_shifts and "frame_shifts" in str(exc):

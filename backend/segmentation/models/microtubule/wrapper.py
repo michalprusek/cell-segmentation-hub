@@ -81,7 +81,7 @@ for _extra_path in (_PKG_DIR, _PKG_DIR / "vendor"):
     if str(_extra_path) not in sys.path:
         sys.path.insert(0, str(_extra_path))
 
-from vote_map_cache import MapCache, budget_from_env, frame_key  # noqa: E402  (numpy only)
+from vote_map_cache import MapCache, budget_from_env, frame_key, max_age_from_env  # noqa: E402  (numpy only)
 
 #: Scale of the INSTANCER's frame relative to the input. The network runs at
 #: native scale; its probabilities are resampled by this factor before
@@ -372,14 +372,25 @@ class MicrotubuleModel:
         self._params_path: Path = DEFAULT_PARAMS_PATH
         self._map_cache: Optional[MapCache] = None
 
-    def enable_map_cache(self, budget_bytes: Optional[int] = None) -> Optional[MapCache]:
-        """Keep the maps ``predict(..., remember_maps=True)`` computes for ``predict_voted``.
+    def enable_map_cache(
+        self, budget_bytes: Optional[int] = None, max_age_s: Optional[float] = None
+    ) -> Optional[MapCache]:
+        """A new, empty store for the maps ``predict(..., remember_maps=True)`` computes for
+        ``predict_voted``; the old one and its maps are dropped.
 
-        ``budget_bytes`` None reads ``MT_VOTE_MAP_CACHE_MB`` (see :mod:`vote_map_cache`); 0 leaves
-        the cache off. Only the ML service turns it on: the essays batch never votes.
+        None reads ``MT_VOTE_MAP_CACHE_MB`` and ``MT_VOTE_MAP_CACHE_MAX_AGE_S`` (see
+        :mod:`vote_map_cache`); a budget of 0 leaves the cache off. ``load_weights`` calls it, so
+        every loaded model has one, but only a caller that asks (the ``/segment`` route) puts
+        maps in it: the essays batch never votes and keeps nothing.
         """
         budget = budget_from_env() if budget_bytes is None else int(budget_bytes)
-        self._map_cache = MapCache(budget) if budget > 0 else None
+        age = max_age_from_env() if max_age_s is None else float(max_age_s)
+        self._map_cache = MapCache(budget, age) if budget > 0 else None
+        return self._map_cache
+
+    @property
+    def map_cache(self) -> Optional[MapCache]:
+        """The store ``enable_map_cache`` made, or None while it is off."""
         return self._map_cache
 
     @property
@@ -407,9 +418,9 @@ class MicrotubuleModel:
         a hard-coded default happened to match the models tested first, so the
         detection went unexercised until a 1-channel checkpoint reached it.
         """
-        # A map belongs to the network that computed it: forget them before anything can fail.
-        if self._map_cache is not None:
-            self._map_cache.clear()
+        # A map belongs to the network that computed it: a new, empty store before anything
+        # can fail.
+        self.enable_map_cache()
 
         import torch
 
