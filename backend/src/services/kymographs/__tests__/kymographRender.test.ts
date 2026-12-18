@@ -938,8 +938,8 @@ describe('the kymograph store', () => {
     includeImage: false,
     includeCsv: false,
   };
-  const WIDE = parity.find(c => c.name === 'wide viridis');
-  if (!WIDE) throw new Error('fixture case missing');
+  // A raw PNG as the ML writes it (`scripts/kymograph/gen-recolour-parity.py`).
+  const WIDE = parity.raws.wide;
   const WIDE_RANGE = WIDE.rawRange as [number, number];
   const imageResult = () =>
     result({ rawPngBase64: WIDE.rawPngBase64, rawRange: WIDE_RANGE });

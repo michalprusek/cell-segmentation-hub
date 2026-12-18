@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import functools
 import hashlib
 import io
 import logging
@@ -79,6 +80,54 @@ from api.mt_geometry_cost import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Raise whenever ``/kymograph`` would answer the SAME request differently: the
+# colour rendering of ``png_base64``, the raw encoding (``_encode_raw_png``),
+# trajectory detection or measurement, the edge tolerances
+# (``TIME_EDGE_TOL_ROWS``), the fields of a track. Node keeps answers on disk
+# under a version that contains ``kymograph_answer_version()``
+# (``backend/src/services/kymographs/kymographRenderStore.ts``) and never
+# expires them, so an answer that changes without this changing is served stale
+# for ever. The default KymoButler weights are added by the function, from the
+# environment, so a weights switch needs no edit here.
+KYMOGRAPH_ANSWER_REVISION = "2026-12-18.1"
+
+
+@functools.lru_cache(maxsize=1)
+def kymograph_answer_version() -> str:
+    """What this ML answers a kymograph request with: the revision above and
+    the BiNet weights a request without ``kymobutler_weights`` runs (the name
+    and, for a staged variant, its pinned SHA256).
+
+    Cached for the process: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read once at
+    import and a weights switch is an ml recreate. Never raises: a default
+    that does not resolve (a mistyped name, or a test environment without
+    KymoButler's dependencies) is named as such, and detection then reports
+    ``velocity_error``, which Node never stores.
+    """
+    try:
+        name = resolve_binet_weights(None)
+        import kymobutler  # noqa: E402  (path set by api.kymograph_velocity)
+
+        weights = f"{name}:{kymobutler.BINET_WEIGHTS_SHA256.get(name, 'upstream')}"
+    except Exception as exc:  # noqa: BLE001 - reported in the version itself
+        weights = f"unresolved:{type(exc).__name__}"
+    return f"{KYMOGRAPH_ANSWER_REVISION}+{weights}"
+
+
+class KymographVersionResponse(BaseModel):
+    answer_version: str
+
+
+@router.get("/kymograph/version", response_model=KymographVersionResponse)
+def kymograph_version() -> KymographVersionResponse:
+    """The version Node puts into the name of every kymograph it keeps.
+
+    A plain ``def``: FastAPI runs it on its thread pool, never on
+    ``_KYMOGRAPH_EXECUTOR``, so it answers while a render runs; after the
+    first call it is a cached string.
+    """
+    return KymographVersionResponse(answer_version=kymograph_answer_version())
 
 # Storage root that the ML container may access. Matches the volume mount in
 # docker-compose (./backend/uploads → /app/uploads) and the UPLOAD_DIR env
@@ -1217,11 +1266,14 @@ class KymographRequest(BaseModel):
     include_csv: bool = True
     # Also return the sampled matrix itself as ``raw_png_b64``: a 16-bit
     # single-channel grayscale PNG, rows = this request's frames sorted by
-    # ``frame``, columns = samples along the microtubule, each value
-    # ``round(kymo)`` clipped to [0, 65535], plus ``raw_min`` / ``raw_max``, the
-    # range of the UNROUNDED matrix. It is in the native units of the frames
-    # (16-bit PNGs; ``_sample_frame_rows`` never converts to 8-bit), and a mean
-    # over ``line_width`` (or a max), so the rounding is the only loss.
+    # ``frame``, columns = samples along the microtubule, plus ``raw_min`` /
+    # ``raw_max``, the range of the matrix. The 65536 levels span that range:
+    # ``q = rint((kymo - raw_min) / (raw_max - raw_min) * 65535)``, so a value
+    # in the frames' units is ``raw_min + q * (raw_max - raw_min) / 65535``
+    # (``_encode_raw_png``; every q is 0 when the range is empty). A kymograph
+    # spans a few to a few thousand counts, so this keeps ~1/65535 of its span
+    # where rounding to whole counts lost up to half a count (2.5 % of a
+    # 20-count span: 6 levels of the 8-bit picture).
     #
     # The kymograph editor draws the kymograph itself from this, with a
     # window, brightness/contrast, a histogram and the user's colour, as the
@@ -1391,11 +1443,14 @@ class KymographResponse(BaseModel):
     # the (optional) profile render failed — the base kymograph is never blocked.
     profiles: Optional[List[ProfilePng]] = None
     # Populated only when the request set ``include_raw``: the sampled matrix as
-    # a 16-bit grayscale PNG (``_encode_raw_png``) and the range of the
-    # unrounded matrix. None otherwise.
+    # a 16-bit grayscale PNG over the range ``raw_min`` .. ``raw_max``
+    # (``_encode_raw_png``). None otherwise.
     raw_png_b64: Optional[str] = None
     raw_min: Optional[float] = None
     raw_max: Optional[float] = None
+    # ``kymograph_answer_version()`` of the ML that computed this answer, so a
+    # caller that keeps answers can tell one computed by another release.
+    answer_version: Optional[str] = None
 
 
 # Upper bound on the items of ONE batch.
@@ -2286,15 +2341,19 @@ def _linear_gradient(values: np.ndarray, hex_color: str) -> np.ndarray:
     return (rgb * 255.0).astype(np.uint8)
 
 
-def _encode_raw_png(kymo: np.ndarray) -> str:
+def _encode_raw_png(kymo: np.ndarray, mn: float, mx: float) -> str:
     """The sampled matrix as a base64 16-bit single-channel grayscale PNG.
 
     Row r is the kymograph's row r (this request's frames sorted by ``frame``),
-    column c its sample c along the microtubule. Each value is ``round(kymo)``
-    (half to even, as ``np.rint``) clipped to [0, 65535]: the frames are 16-bit
-    PNGs, so a mean of their samples fits, and the half-count rounding is the
-    only loss. A NaN, which no sampler path produces today, is written as 0
-    rather than as whatever an undefined cast leaves.
+    column c its sample c along the microtubule. The 65536 levels span
+    ``mn`` .. ``mx``, the range ``png_base64`` is normalised with:
+    ``q = rint((kymo - mn) / (mx - mn) * 65535)`` (half to even), clipped to
+    [0, 65535]. ``q / 65535`` is then the normalised value the picture was
+    coloured from, to within 0.5/65535, which is what lets Node draw the same
+    picture in another colour (``kymographRecolour.ts``). An empty range
+    (``mx - mn`` not above the 1e-9 the picture divides by) writes every q as
+    0, as the picture paints it; so does a NaN, which no sampler path produces
+    today.
 
     Little-endian ``uint16`` makes Pillow open it as mode ``I;16``, which its
     PNG writer stores as bit depth 16, colour type 0 (grayscale), big-endian
@@ -2302,7 +2361,12 @@ def _encode_raw_png(kymo: np.ndarray) -> str:
     """
     from PIL import Image as PILImage
 
-    values = np.clip(np.rint(np.nan_to_num(kymo, nan=0.0)), 0, 65535)
+    span = mx - mn
+    if span > 1e-9:
+        norm = (np.asarray(kymo, dtype=np.float64) - mn) / span
+        values = np.clip(np.rint(np.nan_to_num(norm * 65535.0, nan=0.0)), 0, 65535)
+    else:
+        values = np.zeros(np.shape(kymo))
     buf = io.BytesIO()
     PILImage.fromarray(np.ascontiguousarray(values, dtype="<u2")).save(
         buf, format="PNG"
@@ -2846,13 +2910,13 @@ def _finish_kymograph(
     png_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
     # The matrix itself, for a caller that draws the kymograph on its own
-    # (``KymographRequest.include_raw``). ``mn`` / ``mx`` are the unrounded
-    # range the PNG above was normalised with.
+    # (``KymographRequest.include_raw``), over the range the PNG above was
+    # normalised with.
     raw_b64: Optional[str] = None
     raw_min: Optional[float] = None
     raw_max: Optional[float] = None
     if req.include_raw:
-        raw_b64 = _encode_raw_png(kymo)
+        raw_b64 = _encode_raw_png(kymo, mn, mx)
         raw_min, raw_max = mn, mx
 
     # Render the "segmented kymograph" whenever the caller asked for it — even
@@ -2909,4 +2973,5 @@ def _finish_kymograph(
         raw_png_b64=raw_b64,
         raw_min=raw_min,
         raw_max=raw_max,
+        answer_version=kymograph_answer_version(),
     )
