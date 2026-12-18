@@ -497,7 +497,9 @@ runs at a time and the queue does not survive a restart.
 still needs answered after `answers`: its channels with their roles, the open
 questions (`Q1` role, without `trace` once an answer made another channel the
 trace and `skip` only for a channel that only wells the layout refuses hold
-(`reason` `only_refused_wells`), `Q2` main channel and `Q3` solution partner,
+(`reason` `only_refused_wells`), and no role with which the reader could
+take no recording while another role leaves one, `Q2` main channel and `Q3`
+solution partner,
 each offering only channels a recording the reader takes holds
 (`layout.readable_channels`: the layout accepts the well, it has the trace
 channel, its measured channels hold the same number of frames), `Q5` a well

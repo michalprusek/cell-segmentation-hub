@@ -104,8 +104,9 @@ measured and a second one was lost.
   wells have (files that do not make one recording, such as a channel in two
   files of one well; a well without its IRM; a well whose measured channels
   differ in frames) is in no well the run measures, and as the main channel
-  it would leave every other well without it; no well counts as lacking it
-  either. When that leaves one measured channel, it is the main channel
+  it would leave every other well without it; nor is a well asked about
+  lacking it (`wells.csv` still lists it under `missing`, as a channel another
+  well has). When that leaves one measured channel, it is the main channel
   without a question, and the card says so. Upload options that name such a
   channel as the one to measure stop the run, and the card says why.
 
@@ -137,7 +138,7 @@ answer), or why its role is open, and below them every open question:
 
 | Question                                                      | Options                                                  | Preselected                                        |
 | ------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
-| What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace) | nothing                                            |
+| What is `<channel>`? (a channel without a role)               | trace, measure, solution, skip (no trace once an answer made another channel the trace; no role with which no well could be measured while another role leaves one) | nothing                                            |
 | Which channel goes into `results.csv`? (several measured)     | every measured channel a well the run measures has       | the lowest wavelength, marked _suggested_          |
 | Which solution channel belongs to `<channel>`?                | every solution channel a well the run measures has, or none | none, marked _suggested_                           |
 | Well `<well>` was recorded more than once                     | each recording (with when it was acquired, its positions and files), or both | nothing                                            |

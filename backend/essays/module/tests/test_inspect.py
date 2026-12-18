@@ -342,12 +342,16 @@ def test_once_an_answer_made_a_channel_the_trace_no_later_round_offers_trace():
     """New answered as the trace reopens IRM (two traces); IRM is not offered "trace"
     again, since two answered traces are a folder no answer can fix."""
     lay = layout.resolve([AD_NEW_FILE])
-    first = [_user("Q1", "New", "trace"), _user("Q1", "TIRF_488_AD", "skip")]
+    first = [_user("Q1", "New", "trace"), _user("Q1", "TIRF_488_AD", "measure")]
     r = layout.inspect_layout(lay, first)
     assert [(q["q"], q["target"], q["options"], q["params"]["reason"]) for q in r["questions"]] == [
         ("Q1", "IRM", ["measure", "solution", "skip"], "two_trace")]
     r = layout.inspect_layout(lay, [*first, _user("Q1", "IRM", "trace")])
     assert r["error"] == "Q1 IRM: 'trace' is not one of measure, solution, skip"
+    # With TIRF 488 AD left out, IRM as a solution channel would leave nothing to
+    # measure (_role_options), so only measuring it or leaving it out is offered.
+    r = layout.inspect_layout(lay, [_user("Q1", "New", "trace"), _user("Q1", "TIRF_488_AD", "skip")])
+    assert [(q["target"], q["options"]) for q in r["questions"]] == [("IRM", ["measure", "skip"])]
     # With no trace answered, every role is still offered.
     assert {tuple(q["options"]) for q in layout.inspect_layout(lay)["questions"]} == {
         ("trace", "measure", "solution", "skip")}
@@ -409,6 +413,9 @@ def test_the_reader_and_the_questions_refuse_a_recording_by_one_rule():
     # The trace's and the solution's frames do not count, and an open role checks no trace.
     assert layout.reader_refusal({"IRM": 9, "TIRF_488": 3, "488_InSol": 1}, roles, "TIRF_488") is None
     assert layout.reader_refusal({"TIRF_488": 1}, {**roles, "IRM": None}) is None
+    # Whatever the main channel turns out to be, a recording holding none of the
+    # measured channels lacks it.
+    assert layout.reader_refusal({"IRM": 1, "488_InSol": 1}, roles) == "main"
 
 
 def test_a_role_only_refused_wells_hold_can_only_be_left_out():
@@ -430,6 +437,29 @@ def test_a_role_only_refused_wells_hold_can_only_be_left_out():
         fakes.fh("WellE05_a.nd2", ["IRM", "New"]), fakes.fh("WellE05_b.nd2", ["IRM"])]
     assert [(q["q"], q["options"]) for q in layout.inspect_layout(layout.resolve(shared))["questions"]] == [
         ("Q1", ["trace", "measure", "solution", "skip"])]
+
+
+#: E05 holds only New. As the trace it is in no well beside a channel to measure,
+#: and D04 and D05 would lack it (advisor's check on this PR).
+NEW_ALONE_IN_E05 = fakes.classic(["D04", "D05"]) + [fakes.fh("WellE05_a.nd2", ["New"])]
+#: No IRM anywhere: every role is open (no_trace).
+NO_IRM = [fakes.fh("WellD04_a.nd2", ["TIRF 488"]), fakes.fh("WellD05_a.nd2", ["TIRF 488", "New"])]
+
+
+def test_a_role_with_which_no_well_could_be_read_is_not_offered():
+    """Q1 offers no role (but "skip") with which the reader could take no
+    recording while another role leaves one (layout._role_options)."""
+    r = layout.inspect_layout(layout.resolve(NEW_ALONE_IN_E05))
+    assert [(q["target"], q["options"]) for q in r["questions"]] == [("New", ["measure", "solution", "skip"])]
+    # Beside TIRF 488 in a well of its own, New may be the trace.
+    beside = fakes.classic(["D04"]) + [fakes.fh("WellE05_a.nd2", ["New", "TIRF 488"])]
+    assert [(q["target"], q["options"]) for q in layout.inspect_layout(layout.resolve(beside))["questions"]] == [
+        ("New", ["trace", "measure", "solution", "skip"])]
+    # With no IRM, D05 can be measured only with one of its channels the trace and
+    # the other measured: neither is offered as a solution channel.
+    r = layout.inspect_layout(layout.resolve(NO_IRM))
+    assert [(q["target"], q["options"]) for q in r["questions"]] == [
+        ("New", ["trace", "measure", "skip"]), ("TIRF_488", ["trace", "measure", "skip"])]
 
 
 def test_a_solution_channel_no_question_offered_is_left_out_by_the_rules(tmp_path, monkeypatch, capsys):
@@ -457,16 +487,24 @@ def test_a_solution_channel_no_question_offered_is_left_out_by_the_rules(tmp_pat
         {"channel": "561 InSol", "by": "rule"}]
 
 
-def _every_answer(lay, given=()):
-    """Every set of answers the rounds offer, each option of each question taken."""
+def _every_answer(lay, given=(), refused=None):
+    """Every set of answers the rounds offer, each option of each question taken.
+
+    A set the planner refuses (two traces answered in one round, every channel
+    left out) is an error unless ``refused`` collects it: the page refuses such
+    answers when they are sent, and nothing is stored or run."""
     r = layout.inspect_layout(lay, list(given))
-    assert r["error"] is None, r["error"]
+    if r["error"] is not None:
+        assert refused is not None, r["error"]
+        refused.append(r["error"])
+        return
     if r["ready"]:
         yield list(given)
         return
     asked = r["questions"]
     for values in itertools.product(*(q["options"] for q in asked)):
-        yield from _every_answer(lay, [*given, *(_user(q["q"], q["target"], v) for q, v in zip(asked, values))])
+        yield from _every_answer(lay, [*given, *(_user(q["q"], q["target"], v) for q, v in zip(asked, values))],
+                                 refused)
 
 
 #: Folders with wells that lack parts or that the layout or the reader refuses.
@@ -486,11 +524,16 @@ FOLDERS = [
     pytest.param(FRAMES_DIFFER_E05, id="tirf-640-only-in-a-well-whose-frames-differ"),
     pytest.param(NEW_ONLY_IN_REFUSED_E05, id="new-only-in-a-refused-well"),
     pytest.param(SOLUTION_ONLY_WITHOUT_IRM, id="561-insol-only-in-a-well-without-irm"),
+    pytest.param(NEW_ALONE_IN_E05, id="new-alone-in-a-well"),
+    pytest.param(NO_IRM, id="no-irm"),
 ]
 
 #: Wells the reader refuses whatever is answered, by folder: their measured
 #: channels hold different numbers of frames, which no question can change.
 READER_REFUSES = {"tirf-640-only-in-a-well-whose-frames-differ": {"E05"}}
+#: Folders where some combination of offered options is refused when sent: with
+#: no IRM, both channels answered "trace", or both left out.
+REFUSES_SOME_SETS = {"no-irm"}
 
 
 @pytest.mark.parametrize("headers", FOLDERS)
@@ -502,8 +545,10 @@ def test_every_answer_offered_is_followed_and_no_well_is_refused(request, header
     line up (READER_REFUSES), is listed with a problem, and no well goes missing:
     those built are every well but the ones left out and those."""
     lay = layout.resolve(headers)
-    problems = {w.well_id for w in lay.wells if w.problem} | READER_REFUSES.get(request.node.callspec.id, set())
-    sets = list(_every_answer(lay))
+    folder = request.node.callspec.id
+    problems = {w.well_id for w in lay.wells if w.problem} | READER_REFUSES.get(folder, set())
+    refused: list = []
+    sets = list(_every_answer(lay, refused=refused if folder in REFUSES_SOME_SETS else None))
     assert sets
     for answers in sets:
         plan = layout.apply_answers(lay, answers)
@@ -564,6 +609,70 @@ def test_no_option_offered_leaves_only_an_empty_run(headers):
                         f"after {[(a.q, a.target, a.value) for a in given]}, {q['q']} {q['target']} = "
                         f"{option!r} leaves only runs that measure nothing")
         rounds += [child for _values, child, ok in children if ok]
+
+
+def _empty_only_options(lay) -> list:
+    """Every option (but "skip") after which no answers measure a well, while some do."""
+    memo: dict = {}
+    if not _measures_a_well(lay, [], memo):
+        return []
+    found, rounds = [], [[]]
+    while rounds:
+        given = rounds.pop()
+        r = layout.inspect_layout(lay, given)
+        if r["error"] is not None or r["ready"]:
+            continue
+        children = [(values, child, _measures_a_well(lay, child, memo)) for values, child in _round(given, r)]
+        found += [(q["q"], q["target"], o) for i, q in enumerate(r["questions"]) for o in q["options"]
+                  if o != "skip" and not any(ok for values, _c, ok in children if values[i] == o)]
+        rounds += [child for _values, child, ok in children if ok]
+    return found
+
+
+def _refused_by_the_reader(lay) -> list:
+    """Wells the reader refuses although the layout accepts them and no answer left
+    them out, for every set of answers offered, but framesDiffer (no question can
+    change it) and answers after which no recording is readable at all (a role
+    left out: then the questions are not narrowed, and the run says why)."""
+    keys = layout.identity_keys(lay.files)
+    accepted = layout._accepted_recordings(lay.files, keys, lay.wells)
+    problems = {w.well_id for w in lay.wells if w.problem}
+    found = []
+    for answers in _every_answer(lay, refused=[]):
+        plan = layout.apply_answers(lay, answers)
+        if layout._readable(accepted, {c.key: c.role for c in plan.channels}) is None:
+            continue
+        found += [(w.well_id, w.problem_reason) for w in nd2_io.build_wells(lay, plan, Path("/data"))
+                  if w.problem and w.well_id not in problems and w.problem_reason != "framesDiffer"]
+    return found
+
+
+#: Wells D04 and D05 holding every combination of these, one file each.
+SWEEP = {"irm-488-640-new": ["IRM", "TIRF 488", "TIRF 640", "New"],
+         "irm-488-new-insol": ["IRM", "TIRF 488", "New", "488 InSol"]}
+#: Beside them, no E05, an E05 the layout refuses, or one whose frames differ.
+SWEEP_E05 = {"no-e05": [],
+             "refused-e05": [fakes.fh("WellE05_a.nd2", ["IRM", "TIRF 488", "New"]), fakes.fh("WellE05_b.nd2", ["IRM"])],
+             "frames-e05": [fakes.fh("WellE05_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"]),
+                            fakes.fh("WellE05_ChannelTIRF_640_Seq0001.nd2", ["TIRF 640"], frames=3)]}
+
+
+@pytest.mark.parametrize("pool", list(SWEEP))
+def test_generated_folders_offer_no_option_that_only_empties_the_run(pool):
+    """Both properties over every pair of channel sets for D04 and D05, beside each
+    E05: folders nobody picked by hand. A run over five channels (1325 folders that
+    measure something) found nothing either; it takes a minute, so CI runs two
+    pools of four."""
+    channels = SWEEP[pool]
+    sets = [list(c) for n in range(1, len(channels) + 1) for c in itertools.combinations(channels, n)]
+    bad = []
+    for a, b in itertools.combinations_with_replacement(sets, 2):
+        for e05, extra in SWEEP_E05.items():
+            lay = layout.resolve([fakes.fh("WellD04_a.nd2", a), fakes.fh("WellD05_a.nd2", b), *extra])
+            found = _empty_only_options(lay) + _refused_by_the_reader(lay)
+            if found:
+                bad.append((a, b, e05, found[:3]))
+    assert bad == []
 
 
 @pytest.mark.parametrize("answers,needle", [

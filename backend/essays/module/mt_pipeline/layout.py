@@ -715,9 +715,10 @@ def reader_refusal(present: "Mapping[str, int]", roles: "Mapping[str, str | None
 
     ``present`` maps each channel key the recording holds to the frame count of
     its file. ``"trace"``: it lacks the trace channel (checked once exactly one
-    channel traces). ``"main"``: it lacks ``main`` (checked when given).
-    ``"frames"``: its measured channels hold different numbers of frames, and
-    every table needs the same rows. One definition for the reader
+    channel traces). ``"main"``: it lacks ``main``, or, while the main channel
+    is not known, holds none of the measured channels, one of which the main
+    channel is. ``"frames"``: its measured channels hold different numbers of
+    frames, and every table needs the same rows. One definition for the reader
     (nd2_io._recording_problem) and for the questions (``readable_channels``),
     so the page never offers a channel that only recordings the reader refuses
     hold.
@@ -725,11 +726,54 @@ def reader_refusal(present: "Mapping[str, int]", roles: "Mapping[str, str | None
     traces = [k for k, r in roles.items() if r == "trace"]
     if len(traces) == 1 and traces[0] not in present:
         return "trace"
+    measured = [k for k, r in roles.items() if r == "measure"]
     if main is not None and main not in present:
+        return "main"
+    if main is None and measured and not any(k in present for k in measured):
         return "main"
     if len({n for k, n in present.items() if roles.get(k) == "measure"}) > 1:
         return "frames"
     return None
+
+
+def _could_be_read(recording: "Mapping[str, int]", roles: "Mapping[str, str | None]") -> bool:
+    """Whether answering the open roles (None) can still make the reader take
+    ``recording`` (``reader_refusal``): an open channel it holds may yet be the
+    trace, or a measured channel, but not both."""
+    traces = [k for k, r in roles.items() if r == "trace"]
+    measured = [k for k in recording if roles.get(k) == "measure"]
+    open_ = [k for k in recording if roles.get(k) is None]
+    if len(traces) > 1:
+        return False
+    if traces:
+        if traces[0] not in recording or not (measured or open_):
+            return False
+    elif not open_ or not (measured or len(open_) > 1):
+        return False
+    return len({recording[k] for k in measured}) <= 1
+
+
+def _role_options(k: str, options: "tuple[str, ...]", roles: "Mapping[str, str | None]",
+                  answers: "Mapping[tuple[str, str | None], Answer]",
+                  recordings: "Sequence[Mapping[str, int]]") -> "tuple[str, ...]":
+    """The roles Q1 offers channel ``k``: ``options`` but a role (any but
+    "skip", the person's own choice to leave it out) with which no recording
+    could be read (``_could_be_read``) while another option leaves one. Such a
+    role leaves every run empty: as the trace, a channel no well holds beside a
+    channel to measure; as a measured channel, one whose frames differ from
+    those of the others in every well; as a solution channel, the only channel
+    some well could be measured on. When no option leaves a recording, nothing
+    is narrowed."""
+    def trial(o: str) -> "dict[str, str | None]":
+        # A trace answered beside a trace by rule reopens that one (rule 3).
+        rest = {j: (None if o == "trace" and r == "trace" and ("Q1", j) not in answers else r)
+                for j, r in roles.items()}
+        return {**rest, k: o}
+
+    readable = {o: any(_could_be_read(r, trial(o)) for r in recordings) for o in options}
+    if not any(readable.values()):
+        return options
+    return tuple(o for o in options if readable[o] or o == "skip")
 
 
 def _readable(recordings: "Sequence[Mapping[str, int]]", roles: "Mapping[str, str | None]",
@@ -876,7 +920,8 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     options = tuple(o for o in Q1_OPTIONS if o != "trace") if traced else Q1_OPTIONS
     q1 = [Question("Q1", k, {"name": by_key[k].name, "config": by_key[k].config, "light": by_key[k].light,
                              "excitationNm": by_key[k].excitation_nm, "reason": reasons[k]},
-                   ("skip",) if reasons[k] in SKIP_ONLY else options, True)
+                   ("skip",) if reasons[k] in SKIP_ONLY else _role_options(k, options, roles, answers, recordings),
+                   True)
           for k in sorted(roles) if roles[k] is None]
     measure = [by_key[k] for k in sorted(roles) if roles[k] == "measure"]
     solutions = [by_key[k] for k in sorted(roles) if roles[k] == "solution"]
