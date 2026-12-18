@@ -10,7 +10,9 @@
  * would wash out the video. They live in this browser, per user; the window
  * is in the source frames' native units (the raw PNG's levels turned back
  * into counts over `rawRange`, `levelsToCounts`), so it holds for every
- * microtubule of that video and channel.
+ * microtubule of that video and channel. The canvas is painted from the
+ * levels themselves, through that window turned into levels over each
+ * kymograph's own range (`paintKymograph`).
  */
 
 import { hexToRgb } from '@/lib/hexColor';
@@ -146,9 +148,19 @@ export interface KymoSamples {
   height: number;
   /** 16 for the raw PNG; decides the histogram's binning. */
   bitDepth: number;
+  /** Whole counts in the frames' units: what the histogram, Auto and the
+   *  Min / Max fields read. */
   data: Uint16Array | Uint8Array;
   min: number;
   max: number;
+  /** The server's levels, as decoded, and the range they span
+   *  (`levelsToCounts`): what the canvas is painted from, so a narrow range
+   *  keeps the shades its whole counts would merge. Absent over an empty
+   *  range, and for samples that are counts already. */
+  levels?: {
+    data: Uint16Array | Uint8Array;
+    range: readonly [number, number];
+  };
 }
 
 /** The top level of the raw PNG, and the top of a sample: the frames are
@@ -167,7 +179,9 @@ const EMPTY_RANGE = 1e-9;
  * PNG always holds 0 and 65535; it is `lo + q * (hi - lo) / 65535` here,
  * rounded and kept within 0..65535 as a sample of a 16-bit frame is. Counts,
  * not levels, so that a window kept for a video and channel means the same
- * intensity on every microtubule of it.
+ * intensity on every microtubule of it. The levels themselves are kept too
+ * (`levels`): rounded to counts, a kymograph over 100.0-120.0 would paint in
+ * 21 shades, so `paintKymograph` paints from them instead.
  *
  * null for a PNG that is not such levels: not 16-bit, or (over a range that
  * is not empty) without a 0 and a 65535, e.g. the first contract's counts,
@@ -206,6 +220,8 @@ export function levelsToCounts(
     // The table never decreases, so the extremes map to the extremes.
     min: lut[levels.min],
     max: lut[levels.max],
+    // Over an empty range every level is 0 and names no shade of its own.
+    ...(empty ? {} : { levels: { data: levels.data, range: [lo, hi] } }),
   };
 }
 
@@ -214,6 +230,13 @@ export function levelsToCounts(
  * opaque RGBA in `out` (width x height x 4): the video editor's CPU path for
  * one channel (`buildLut` + `tintThroughLut`). Samples at or below the
  * window's min are black, at or above its max the full colour.
+ *
+ * The window is in counts (as it is kept, and shared by every microtubule
+ * of the video and channel). Samples that carry their levels are painted
+ * from those, through the window turned into levels over their range:
+ * `(w - lo) / (hi - lo) * 65535`, so a count `c` takes the tone
+ * `(c - min) / (max - min)` whatever the kymograph's range, from the exact
+ * value rather than its rounded count.
  */
 export function paintKymograph(
   samples: KymoSamples,
@@ -221,6 +244,16 @@ export function paintKymograph(
   colour: string,
   out: Uint8ClampedArray
 ): void {
+  if (samples.levels) {
+    const { data, range } = samples.levels;
+    const [lo, hi] = range;
+    const toLevel = (count: number) => ((count - lo) / (hi - lo)) * LEVEL_MAX;
+    // The table covers every level; a window past the kymograph's range is
+    // a ramp that starts or ends outside it.
+    const lut = buildLut(toLevel(min), toLevel(max), LEVEL_MAX);
+    tintThroughLut(data, lut, hexToRgb(colour), 1, out);
+    return;
+  }
   // The table must reach the brightest sample and the window's top; past
   // its end a sample would take the last entry, which is right only when
   // that entry is the window's max.

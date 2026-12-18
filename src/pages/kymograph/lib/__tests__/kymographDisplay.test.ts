@@ -223,4 +223,82 @@ describe('levelsToCounts', () => {
     expect(levelsToCounts(samples([0, 1]), [5, 5])).toBeNull();
     expect(levelsToCounts(samples([0, 65535]), [0, Number.NaN])).toBeNull();
   });
+
+  it('keeps the levels to paint from, except over an empty range', () => {
+    const levels = samples([0, 32768, 65535]);
+    expect(levelsToCounts(levels, [10, 20])?.levels).toEqual({
+      data: levels.data,
+      range: [10, 20],
+    });
+    expect(levelsToCounts(samples([0, 0]), [5, 5])?.levels).toBeUndefined();
+  });
+});
+
+describe('paintKymograph from the levels', () => {
+  const counted = (levels: number[], range: [number, number]) => {
+    const s = levelsToCounts(samples(levels), range);
+    if (!s) throw new Error('not levels over the range');
+    return s;
+  };
+  const reds = (s: KymoSamples, window: readonly [number, number]) => {
+    const out = new Uint8ClampedArray(s.data.length * 4);
+    paintKymograph(s, window, '#FFFFFF', out);
+    return pixels(out).map(p => p[0]);
+  };
+  const distinct = (values: ArrayLike<number>) =>
+    new Set(Array.from(values)).size;
+
+  it('paints a kymograph over 100.0..120.0 in more than its 21 whole counts', () => {
+    // 1001 levels spread evenly over the range.
+    const s = counted(
+      Array.from({ length: 1001 }, (_, i) => Math.round((i * 65535) / 1000)),
+      [100, 120]
+    );
+    expect(distinct(s.data)).toBe(21);
+    // Every tone 0..255 is painted; (tone * 255) >> 8 makes 0 of the tones
+    // 0 and 1, so 255 bytes. From the counts it would be 21.
+    expect(distinct(reds(s, [100, 120]))).toBe(255);
+  });
+
+  it('a window kept in counts paints the same intensities on a microtubule over another range', () => {
+    // 105, 110.4 and 113 on two microtubules: as levels over 100..120 and
+    // over 80..200, between each one's 0 and 65535.
+    const row = (range: [number, number]) => {
+      const [lo, hi] = range;
+      const level = (v: number) => Math.round(((v - lo) / (hi - lo)) * 65535);
+      return counted([0, level(105), level(110.4), level(113), 65535], range);
+    };
+    const a = row([100, 120]);
+    const b = row([80, 200]);
+    // The tone of v is round((v - min) * 255 / (max - min)) and the byte
+    // (tone * 255) >> 8: in 105..115, 110.4 is tone 138 (byte 137), where
+    // its whole count 110 would be 128 (127). In 0..1000, past both ranges,
+    // 105 is tone round(26.8) = 27 (byte 26).
+    const expected: Array<[[number, number], number[]]> = [
+      [
+        [105, 115],
+        [0, 137, 203],
+      ],
+      [
+        [0, 1000],
+        [26, 27, 28],
+      ],
+      [
+        [100, 120],
+        [63, 132, 165],
+      ],
+    ];
+    for (const [window, middle] of expected) {
+      expect(reds(a, window).slice(1, 4)).toEqual(middle);
+      expect(reds(b, window).slice(1, 4)).toEqual(middle);
+    }
+  });
+
+  it('paints samples over an empty range from their counts', () => {
+    // Every level is 0 and the count is the range's: 7, black below a
+    // window that starts above it, full colour in one that ends below it.
+    const s = counted([0, 0], [7, 7]);
+    expect(reds(s, [10, 20])).toEqual([0, 0]);
+    expect(reds(s, [0, 5])).toEqual([254, 254]);
+  });
 });
