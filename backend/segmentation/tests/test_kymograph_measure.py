@@ -334,6 +334,7 @@ def test_measure_tracks_applies_no_filter_and_no_bright_flag():
     assert tracks[3]["edge"] == "left" and tracks[3]["net_pxframe"] == 0.0
     assert set(tracks[0]) == WIRE_KEYS | {
         "edge",
+        "time_edge",
         "intensity_signal",
         "intensity_background",
         "intensity_minus_bg",

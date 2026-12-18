@@ -855,6 +855,28 @@ def test_every_binet_variant_is_requestable_and_complete():
     assert set(kb.BIDIRECTIONAL_MIN_SIZE_FRAMES) == set(kb.BINET_WEIGHTS)
 
 
+def test_the_answer_version_is_named_by_the_real_kymobutler(monkeypatch):
+    """The CPU suite puts a stand-in ``kymobutler`` into ``sys.modules``; this
+    asks the vendored package itself. The stand-in had ``BINET_WEIGHTS_SHA256``
+    and the package did not export it, so the deployed ML answered
+    ``answer_version: null`` and Node would have kept no kymograph at all."""
+    pytest.importorskip("kymobutler")
+    import api.tracker_kymograph as tk
+    from api.kymograph_velocity import resolve_binet_weights
+    from kymobutler import config as kb
+
+    monkeypatch.setattr(tk, "_answer_version", None)
+    version = tk.kymograph_answer_version()
+    assert version is not None
+    name = resolve_binet_weights(None)
+    sha = kb.BINET_WEIGHTS_SHA256.get(name, "upstream")
+    assert version.startswith(f"{tk.KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+")
+    for lib in tk.KYMOGRAPH_LIBRARIES:
+        assert f"{lib}=" in version
+    assert "=absent" not in version
+    assert tk.kymograph_version().answer_version == version
+
+
 def test_unknown_binet_weights_raise_instead_of_falling_back(monkeypatch):
     kb = pytest.importorskip("kymobutler")
     from api.kymograph_velocity import resolve_binet_weights
