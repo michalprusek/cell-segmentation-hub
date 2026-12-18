@@ -71,7 +71,8 @@ import {
   moduleForModel,
 } from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
-import { frameShiftsFor } from './video/frameShifts';
+import { confirmShiftsApplied, frameShiftsFor } from './video/frameShifts';
+import type { FrameShift } from './video/frameShifts';
 
 export interface SegmentationPoint {
   x: number;
@@ -1557,15 +1558,13 @@ export class SegmentationService {
       // went through, and the ML hides that border and cuts the centerlines
       // to it. Only this model accepts the field (400 otherwise), and only a
       // frame that was shifted sends it, so every other body is unchanged.
+      let frameShifts: FrameShift[] | null = null;
       if (model === 'microtubule' && image.parentVideoId) {
         const container = await this.prisma.image.findUnique({
           where: { id: image.parentVideoId },
           select: { channels: true },
         });
-        const frameShifts = await frameShiftsFor(
-          resolvedPath,
-          container?.channels
-        );
+        frameShifts = await frameShiftsFor(resolvedPath, container?.channels);
         if (frameShifts) {
           formData.append('frame_shifts', JSON.stringify(frameShifts));
         }
@@ -1630,6 +1629,12 @@ export class SegmentationService {
       }
 
       const segmentationResult: SegmentationResponse = response.data;
+      // An ML older than `frame_shifts` drops the field without an error and
+      // traces the border again: say so (the answer is saved as before).
+      confirmShiftsApplied(frameShifts, response.data, '/segment', {
+        imageId,
+        requestId,
+      });
 
       // Validate segmentation results
       const polygonCount = segmentationResult.polygons?.length || 0;

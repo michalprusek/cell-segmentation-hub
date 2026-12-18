@@ -10,6 +10,7 @@ vi.mock('../../../utils/logger', () => ({
 import { logger } from '../../../utils/logger';
 import {
   channelFrameShifts,
+  confirmShiftsApplied,
   frameShiftsFor,
   storedFrameShifts,
 } from '../frameShifts';
@@ -160,5 +161,33 @@ describe('frameShiftsFor', () => {
     expect(vi.mocked(fsp.readFile).mock.calls.length).toBe(reads);
     expect((await channelFrameShifts(dir, channels, 'added'))(80)).toBeNull();
     expect((await channelFrameShifts(dir, channels, 'gone'))(80)).toBeNull();
+  });
+});
+
+describe('confirmShiftsApplied', () => {
+  const ignored = expect.stringContaining('did not apply frame_shifts');
+
+  it('is quiet for a frame that sent none, and for an answer that echoes them', () => {
+    expect(confirmShiftsApplied(null, {}, '/a', {})).toBe(true);
+    expect(
+      confirmShiftsApplied([[-6, -5]], { frame_shifts_applied: [[-6, -5]] }, '/a', {})
+    ).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('warns when an ML that ignored the field answered a shifted frame, at most once a minute', () => {
+    const t0 = 1_000_000;
+    expect(confirmShiftsApplied([[-6, -5]], { polylines: [] }, '/b', { imageId: 'i1' }, t0)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      ignored,
+      'FrameShifts',
+      expect.objectContaining({ imageId: 'i1', frameShifts: [[-6, -5]] })
+    );
+    // A rollback hits every frame: the next ones within the minute are not logged again.
+    expect(confirmShiftsApplied([[-6, -5]], null, '/b', {}, t0 + 59_000)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(confirmShiftsApplied([[-6, -5]], {}, '/b', {}, t0 + 60_000)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });

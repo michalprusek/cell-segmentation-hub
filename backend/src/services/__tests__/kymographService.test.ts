@@ -899,13 +899,81 @@ describe('buildKymograph', () => {
         [-1, 1],
         [1, -1],
       ]);
-      // An added channel was never registered or de-drifted.
+      // An added channel: its alignment shift is not recorded for a video
+      // channel, so no steps can be named (a known gap, frameShifts.ts).
       mockAxios.post.mockClear();
       await request('added_561', false);
       const added = mockAxios.post.mock.calls[0][1].frames as Array<
         Record<string, unknown>
       >;
       expect(added.every(f => !('frame_shifts' in f))).toBe(true);
+    });
+
+    // An ML older than the field refuses it (`extra='forbid'`) with a 422
+    // naming `frames[i].frame_shifts`: asked again without it on any frame,
+    // logged, and not cached, since a current ML answers the key otherwise.
+    it('asks an ML older than frame_shifts once more without them, and caches nothing', async () => {
+      files.set(
+        path.join(containerDir, 'drift.json'),
+        JSON.stringify({ applied: { '0': [1, -1] } })
+      );
+      (axios as unknown as { isAxiosError: unknown }).isAxiosError = (
+        e: { isAxiosError?: boolean } | null
+      ) => e?.isAxiosError === true;
+      mockAxios.post = vi
+        .fn()
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Request failed with status code 422'), {
+            isAxiosError: true,
+            response: {
+              status: 422,
+              data: {
+                detail: [
+                  {
+                    type: 'extra_forbidden',
+                    loc: ['body', 'frames', 0, 'frame_shifts'],
+                    msg: 'Extra inputs are not permitted',
+                  },
+                ],
+              },
+            },
+          })
+        )
+        .mockResolvedValue({ data: { ...ML_RESPONSE.data, tracks: [] } });
+
+      await buildKymograph({
+        videoContainerId: 'container-1',
+        polylineId: 'poly-1',
+        frameIndex: 0,
+        sourceChannel: 'TIRF_488',
+        detectVelocity: false,
+        useCache: true,
+      });
+
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+      const first = mockAxios.post.mock.calls[0][1];
+      const second = mockAxios.post.mock.calls[1][1];
+      expect(
+        (first.frames as Array<Record<string, unknown>>).some(
+          f => 'frame_shifts' in f
+        )
+      ).toBe(true);
+      expect(
+        (second.frames as Array<Record<string, unknown>>).every(
+          f => !('frame_shifts' in f)
+        )
+      ).toBe(true);
+      // Only the refused field went: the frames and the rest are as sent.
+      const strip = (frames: Array<Record<string, unknown>>) =>
+        frames.map(({ frame_shifts: _shifts, ...rest }) => rest);
+      expect(second.frames).toEqual(strip(first.frames));
+      expect({ ...second, frames: null }).toEqual({ ...first, frames: null });
+      expect(cacheMocks.set).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'ML refused frame_shifts: kymograph asked again without it',
+        'KymographService',
+        expect.objectContaining({ zeroBorder: 'sampled' })
+      );
     });
 
     // The kymograph store names its trajectories by this stamp

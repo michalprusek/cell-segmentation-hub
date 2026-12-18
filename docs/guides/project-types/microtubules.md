@@ -132,10 +132,14 @@ video could show polylines running along the frame border. The model no longer s
 every microtubule is cut to the imaged region: one that crosses into the strip
 keeps the part outside it. **Segment such a video again** to remove the border
 tracks it already has; nothing else needs to be redone, and frames of an
-unshifted video segment exactly as before. Neither the intensity columns of
-the metrics export nor the kymographs read the strip: a kymograph pixel whose
-band reaches it averages only the imaged pixels (kymographs made before this
-change are recomputed when next opened).
+unshifted video segment exactly as before. Neither the intensity columns and
+competition profiles of the metrics export nor the kymographs read the strip:
+a kymograph pixel whose band reaches it averages only the imaged pixels, and a
+microtubule whose band lies wholly in the strip has empty intensity cells
+rather than zeros (kymographs made before this change are recomputed when next
+opened). A channel added with **Add channel** is aligned by a shift of its own
+whose empty strip is not tracked yet, so its intensities near that edge can
+still read it.
 
 ---
 

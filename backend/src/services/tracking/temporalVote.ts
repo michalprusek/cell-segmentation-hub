@@ -52,7 +52,7 @@ import { segmentationTimeoutMs } from '../../constants/imageLimits';
 import { runMlInference } from '../mlInferenceSlots';
 import { toStoredPolygon } from '../../utils/storedPolygon';
 import { previewService } from '../previews/previewService';
-import { frameShiftsFor } from '../video/frameShifts';
+import { confirmShiftsApplied, frameShiftsFor } from '../video/frameShifts';
 import type { SegmentationPolygon } from '../segmentationService';
 
 interface FreshFrame {
@@ -300,6 +300,14 @@ export async function runTemporalVote(
         );
         consecutiveErrors = 0;
         const out = res.data ?? {};
+        // An ML older than `frame_shifts` ignores it and votes on the whole
+        // frame, zero border included: logged, as for `/segment`.
+        confirmShiftsApplied(
+          frameShifts,
+          out,
+          '/microtubule/temporal-vote',
+          { containerId, frameId: f.id }
+        );
         if (!out.applied) {
           skip(String(out.reason ?? 'not_applied'));
           return;
