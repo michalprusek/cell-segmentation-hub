@@ -1982,6 +1982,7 @@ export class EssaysService {
    * the folder read once more, and if that asks nothing too, there is
    * nothing to answer ('nothing_to_ask', logged): the page must not offer an
    * empty round, whose submission would start the same stopping run again.
+   * Answers it refused are not taken off the row (Run again names them).
    */
   private async liveQuestions(
     job: EssayJob,
@@ -2030,30 +2031,12 @@ export class EssaysService {
           undefined,
           CTX
         );
-        if (kept.length > 0 && answers.length === 0) {
-          // The page offers Run again from here. Its reading would drop
-          // these answers too (settleChannels), at the cost of reading the
-          // folder once more with them; dropped from the row as read now,
-          // so the rerun reads the folder afresh, as the page says it does.
-          const dropped = await this.withInputLock(job.id, () =>
-            prisma.essayJob.updateMany({
-              where: {
-                id: job.id,
-                userId: job.userId,
-                status: job.status,
-                updatedAt: job.updatedAt,
-              },
-              data: { channelAnswers: Prisma.DbNull },
-            })
-          );
-          if (dropped.count > 0) {
-            logger.warn(
-              `essays job ${job.id}: its ${kept.length} refused channel answer(s) are dropped, ` +
-                `so Run again reads the folder afresh`,
-              CTX
-            );
-          }
-        }
+        // The page offers Run again from here. Answers the folder refused
+        // stay on the row: that rerun reads the folder with them once more,
+        // drops them (settleChannels) and hands them to the run, whose card
+        // names each with why the folder no longer asks it. Dropped here,
+        // they were gone without a word (review of #718 round 3, finding 5);
+        // the reading is the price of saying so.
         return { ok: false, reason: 'nothing_to_ask' };
       }
     }

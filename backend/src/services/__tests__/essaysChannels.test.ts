@@ -740,9 +740,11 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
     );
   });
 
-  it('drops kept answers the folder refuses, so Run again reads the folder afresh', async () => {
-    // Review of #715: the page offers Run again here, and refused answers
-    // left on the row would cost that rerun a reading with them first.
+  it('keeps refused answers on the row, so Run again names them on the card', async () => {
+    // Review of #715: the page offers Run again here. Review of #718 round 3,
+    // finding 5: dropped from the row here, they were gone without a word;
+    // the rerun reads the folder with them once more, drops them and hands
+    // them to the run apart (droppedAnswers), which follows none of them.
     const old = { q: 'Q1', target: 'Old', value: 'measure' };
     files.set('status.json', STOPPED);
     table = [jobRow({ status: 'failed', channelAnswers: [old] })];
@@ -755,13 +757,15 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
       ok: false,
       reason: 'nothing_to_ask',
     });
-    expect(table[0].channelAnswers).toBeNull();
+    expect(table[0].channelAnswers).toEqual([old]);
 
-    inspectReplies = [inspection([])];
+    inspectReplies = [httpError(422, 'answers: unknown target Old'), inspection([])];
     await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
-    expect(posted('/inspect')).toHaveLength(4);
+    expect(posted('/inspect')).toHaveLength(5);
+    expect(posted('/inspect')[3]).toEqual({ inputDir: INPUT, answers: [old] });
     expect(posted('/process')).toHaveLength(1);
     expect(posted('/process')[0]).not.toHaveProperty('answers');
+    expect(posted('/process')[0]).toMatchObject({ droppedAnswers: [old] });
   });
 
   it('the card offers them while the input is there', async () => {
