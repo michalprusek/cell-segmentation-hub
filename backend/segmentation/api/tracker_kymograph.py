@@ -1417,6 +1417,10 @@ class KymographResponse(BaseModel):
     # divided by (``<reference file>:<channel>:<profile id>``), or None when
     # they were not corrected. See ``KymographRequest.flat_field``.
     flat_field_profile: Optional[str] = None
+    # Why the request's profile was NOT applied although one was sent (it was
+    # fitted for another frame size), else None. The intensities are then
+    # uncorrected and ``flat_field_profile`` is None.
+    flat_field_skipped: Optional[str] = None
 
 
 # Upper bound on the items of ONE batch.
@@ -2462,6 +2466,8 @@ class _KymographPlan(NamedTuple):
     # ``(F matrix, profile label)`` when the trajectory intensities are to be
     # flat-field corrected, else None. See ``_flat_matrix``.
     flat: Optional[Tuple[np.ndarray, str]] = None
+    # Why a profile the request sent was not applied, else None.
+    flat_skipped: Optional[str] = None
 
 
 def _seed_columns(polyline_rc: List[List[float]]) -> Optional[Tuple[int, float]]:
@@ -2561,8 +2567,11 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
         if req.detect_velocity and req.flat_field is not None
         else None
     )
+    flat_skipped = None
+    if isinstance(flat, str):
+        flat, flat_skipped = None, flat
     return _KymographPlan(
-        frames, n_samples, px_per_column, rows, jobs, hits, flat
+        frames, n_samples, px_per_column, rows, jobs, hits, flat, flat_skipped
     )
 
 
@@ -2570,7 +2579,7 @@ def _flat_matrix(
     req: KymographFlatField,
     frames: List[KymographFrameInput],
     n_samples: int,
-) -> Tuple[np.ndarray, str]:
+) -> "Tuple[np.ndarray, str] | str":
     """F at every kymograph pixel, shape ``(len(frames), n_samples)``.
 
     Row ``i`` is F along ``frames[i]``'s polyline, resampled exactly as
@@ -2589,20 +2598,27 @@ def _flat_matrix(
     zeros) gets F = 1, so it is neither corrected nor turned into a division
     by a meaningless number.
 
-    Raises 400 on a malformed profile or one built for another frame size.
+    Raises 400 on a malformed profile (a broken sidecar). A profile fitted for
+    ANOTHER frame size describes another sensor area: the kymograph is then
+    measured uncorrected, and the reason is returned instead of the matrix
+    (``flat_field_skipped`` in the response), rather than failing it.
     """
     try:
         profile = flat_field.profile_from_json(req.profile)
-        from PIL import Image as PILImage
-
-        with PILImage.open(frames[0].image_path) as im:
-            width, height = im.size
-        profile.check_frame(height, width)
     except flat_field.FlatFieldError as exc:
         raise HTTPException(
             status_code=400,
             detail=f"flat_field ({exc.reason}): {exc}",
         )
+    from PIL import Image as PILImage
+
+    with PILImage.open(frames[0].image_path) as im:
+        width, height = im.size
+    try:
+        profile.check_frame(height, width)
+    except flat_field.FlatFieldError as exc:
+        logger.warning("kymograph: flat-field profile not applied: %s", exc)
+        return str(exc)
     out = np.ones((len(frames), n_samples), dtype=np.float64)
     for i, frame in enumerate(frames):
         pts = np.asarray(frame.polyline_rc, dtype=np.float32)
@@ -2959,4 +2975,5 @@ def _finish_kymograph(
         kymobutler_weights=kymobutler_weights,
         profiles=profiles,
         flat_field_profile=flat_label,
+        flat_field_skipped=plan.flat_skipped,
     )

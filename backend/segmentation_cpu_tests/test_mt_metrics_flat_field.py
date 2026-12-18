@@ -165,14 +165,109 @@ def test_registered_frame_reads_F_at_the_sensor_pixel(tmp_path, monkeypatch, pro
     assert abs(profile.evaluate(xs, ys, dy=-sy, dx=-sx).mean() / at_sensor - 1) > 0.10
 
 
-def test_a_profile_for_another_frame_size_is_refused(tmp_path, monkeypatch, profile):
+def test_a_profile_for_another_frame_size_is_skipped_with_its_reason(
+        tmp_path, monkeypatch, profile):
+    # Another sensor area, not a broken file: the export goes on uncorrected
+    # and says why, instead of failing with 400.
     path = _write(tmp_path, monkeypatch)
     d = profile.to_json()
     d["width"] = W + 4
-    with pytest.raises(HTTPException) as e:
-        mt._mt_metrics_sync(_request(path, {"TIRF_488": d}))
-    assert e.value.status_code == 400
-    assert "size_mismatch" in str(e.value.detail)
+    resp = mt._mt_metrics_sync(_request(path, {"TIRF_488": d}))
+    raw = mt._mt_metrics_sync(_request(path))
+    assert all(r.flat_field_profile is None for r in resp.rows)
+    assert [r.signal_minus_background for r in resp.rows] == [
+        r.signal_minus_background for r in raw.rows]
+    assert set(resp.flat_field_skipped) == {"TIRF_488"}
+    assert f"{W + 4}x{H}" in resp.flat_field_skipped["TIRF_488"]
+    assert raw.flat_field_skipped == {}
+
+
+# --- exact wiring (review S5, 2026-12-18) -----------------------------------
+#
+# The tests above compare with SIGNAL within a few percent, which a transposed
+# F lookup or a band-averaged F can pass. These compare the endpoint's number
+# with the definition, computed here from the profile's coefficients, to 1e-9:
+# mean over the band of (pixel - median background) / F(x - dx, y - dy). The
+# frame is not square, the surface is not symmetric under x <-> y, the shift
+# has dy != dx, and the signal varies along a band that crosses the steepest
+# part of F, so each of those mistakes changes the number.
+
+ASYM = ff.FlatFieldProfile(
+    degree=4,
+    # 1 + 0.25 x - 0.1 y - 0.15 x^2 + 0.1 x y - 0.05 y^2, in terms() order.
+    coefficients=tuple(
+        {(0, 0): 1.0, (1, 0): 0.25, (0, 1): -0.1, (2, 0): -0.15, (1, 1): 0.1,
+         (0, 2): -0.05}.get(t, 0.0) for t in ff.terms(4)),
+    width=W, height=H, offset=D,
+    reference={"file": "InSol.nd2", "channel": "488_InSol"},
+)
+DIAGONAL = [[30.0, 40.0], [W - 40.0, H - 50.0]]
+
+
+def _f_by_definition(x, y):
+    xn = (np.asarray(x, float) - (W - 1) / 2) / (W / 2)
+    yn = (np.asarray(y, float) - (H - 1) / 2) / (H / 2)
+    return 1 + 0.25 * xn - 0.1 * yn - 0.15 * xn ** 2 + 0.1 * xn * yn - 0.05 * yn ** 2
+
+
+def _write_gradient(tmp_path, monkeypatch):
+    """TIRF = D + F_true * (BG + s(x)) on a diagonal band, s rising along it."""
+    y, x = np.mgrid[0:H, 0:W].astype(np.float64)
+    band = mt_measure_band(DIAGONAL)
+    s = 50.0 + 400.0 * x / W
+    tirf = D + F * (BG + s * band)
+    vol = np.zeros((1, 2, H, W), dtype=np.uint16)
+    vol[0, 0] = 1000
+    vol[0, 1] = np.round(tirf).astype(np.uint16)
+    path = tmp_path / "original.tif"
+    tifffile.imwrite(str(path), vol, metadata={"axes": "TCYX"})
+    monkeypatch.setattr(mt, "_UPLOAD_ROOT", tmp_path.resolve())
+    return path, vol
+
+
+def mt_measure_band(points):
+    return mt.mt_measure.frame_geometry(
+        [np.asarray(points, dtype=np.float32)], H, W, 5, 2.0).bands[0].astype(bool)
+
+
+def _gradient_request(path, shift):
+    return mt.MTMetricsRequest(
+        original_path=str(path), file_kind="tiff", channel_indices=[0, 1],
+        channel_names=["IRM", "TIRF_488"],
+        frames=[{"image_id": "f0", "frame_index": 0, "polylines": [
+            {"image_id": "f0", "instance_id": "diag", "points": DIAGONAL}]}],
+        thickness_px=5, margin_multiplier=2.0,
+        channel_offsets={"0": [[0, 0], list(shift)]},
+        flat_field={"TIRF_488": ASYM.to_json()},
+    )
+
+
+@pytest.mark.parametrize("shift", [(0, 0), (-7, 19)])
+def test_the_readout_is_the_per_pixel_definition_exactly(tmp_path, monkeypatch, shift):
+    path, vol = _write_gradient(tmp_path, monkeypatch)
+    row = _tirf(mt._mt_metrics_sync(_gradient_request(path, shift)))["diag"]
+    dy, dx = shift
+    stored = mt._shift_frame(vol[0, 1].astype(np.float64), dy, dx)
+    ys, xs = np.nonzero(mt_measure_band(DIAGONAL))
+    expected = float(np.mean((stored[ys, xs] - row.median_background)
+                             / _f_by_definition(xs - dx, ys - dy)))
+    assert row.signal_minus_background == pytest.approx(expected, rel=1e-9, abs=1e-9)
+    assert row.flat_field_profile == ASYM.label
+    # Each wrong wiring gives another number, so the equality above is a test
+    # of the wiring and not of a coincidence of the fixture:
+    transposed = np.mean((stored[ys, xs] - row.median_background)
+                         / _f_by_definition(ys - dy, xs - dx))
+    band_mean_f = (np.mean(stored[ys, xs]) - row.median_background) / np.mean(
+        _f_by_definition(xs - dx, ys - dy))
+    assert abs(transposed / expected - 1) > 0.01
+    assert abs(band_mean_f / expected - 1) > 0.002
+    if shift != (0, 0):
+        unshifted = np.mean((stored[ys, xs] - row.median_background)
+                            / _f_by_definition(xs, ys))
+        swapped = np.mean((stored[ys, xs] - row.median_background)
+                          / _f_by_definition(xs - dy, ys - dx))
+        assert abs(unshifted / expected - 1) > 0.002
+        assert abs(swapped / expected - 1) > 0.002
 
 
 def test_a_malformed_profile_is_refused(tmp_path, monkeypatch, profile):

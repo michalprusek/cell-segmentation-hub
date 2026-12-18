@@ -363,6 +363,11 @@ class MTMetricsResponse(BaseModel):
     frames_processed: int
     frame_height: int
     frame_width: int
+    # Channel -> why its flat-field profile was NOT applied although the
+    # request sent one (a profile fitted for another frame size). Those rows
+    # are uncorrected and their ``flat_field_profile`` is None. Defaulted, so a
+    # consumer that predates it still parses the body.
+    flat_field_skipped: Dict[str, str] = {}
 
 
 # ----------------------------------------------------------------------------
@@ -749,7 +754,6 @@ def _emit_channel_rows(
     the registered space the polylines live in, the same offset ``frame_arr``
     was shifted by. Every other column stays raw.
     """
-    flat_label = flat.label if flat is not None else None
     for pl_idx, pl in enumerate(fr.polylines):
         sig = mt_measure.region_stats(frame_arr, band_masks[pl_idx])
         # Per-MT LOCAL background: pixels in this microtubule's vicinity ring.
@@ -801,7 +805,11 @@ def _emit_channel_rows(
             median_background=median_bg,
             mean_background=mean_bg,
             signal_minus_background=signal_minus_bg,
-            flat_field_profile=flat_label,
+            # Named only on a row whose number was divided by it: a row
+            # without a background-subtracted value has nothing corrected,
+            # and is blank like the Automated Assays rows.
+            flat_field_profile=(flat.label if flat is not None
+                                and signal_minus_bg is not None else None),
         ))
 
 
@@ -810,16 +818,20 @@ def _parse_flat_fields(
     channel_names: List[str],
     height: int,
     width: int,
-) -> Dict[str, "flat_field.FlatFieldProfile"]:
-    """Validate the request's profiles against THIS file, or 400.
+) -> Tuple[Dict[str, "flat_field.FlatFieldProfile"], Dict[str, str]]:
+    """Validate the request's profiles against THIS file.
 
-    A profile that is malformed, falls too low anywhere in its frame, or was
-    fitted for another frame size would divide by the wrong F. It is refused
-    with the reason rather than skipped: a skipped profile would ship the
-    uncorrected number in a column the user asked to have corrected. A profile
-    for a channel this request does not sample from the volume is ignored.
+    Returns ``(profiles, skipped)``. A profile that is malformed or falls too
+    low anywhere in its frame is a broken sidecar: 400 with the reason, since
+    dividing by it would ship a wrong number in the corrected column. A
+    profile fitted for ANOTHER frame size describes another sensor area, not a
+    broken file: that channel is left uncorrected (its rows carry no profile
+    label) and ``skipped`` says why, rather than failing the whole export. A
+    profile for a channel this request does not sample from the volume is
+    ignored.
     """
     out: Dict[str, flat_field.FlatFieldProfile] = {}
+    skipped: Dict[str, str] = {}
     for name, payload in (raw or {}).items():
         if name not in channel_names:
             logger.info(
@@ -829,14 +841,20 @@ def _parse_flat_fields(
             continue
         try:
             profile = flat_field.profile_from_json(payload)
-            profile.check_frame(height, width)
         except flat_field.FlatFieldError as exc:
             raise HTTPException(
                 status_code=400,
                 detail=f"flat-field profile for channel {name}: {exc} ({exc.reason})",
             )
+        try:
+            profile.check_frame(height, width)
+        except flat_field.FlatFieldError as exc:
+            logger.warning("mt-metrics: flat-field profile for %s not applied: %s",
+                           scrub(name), exc)
+            skipped[name] = str(exc)
+            continue
         out[name] = profile
-    return out
+    return out, skipped
 
 
 # ----------------------------------------------------------------------------
@@ -904,7 +922,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
 
     # Illumination profiles, validated against this file's frame size up front
     # so a bad one fails the request before any measuring starts.
-    flats = _parse_flat_fields(req.flat_field, list(req.channel_names), H, W)
+    flats, flats_skipped = _parse_flat_fields(req.flat_field, list(req.channel_names), H, W)
     if flats:
         logger.info(
             "mt-metrics: flat-field correction of signal_minus_background on %s",
@@ -1138,6 +1156,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
         frames_processed=len(req.frames),
         frame_height=int(H),
         frame_width=int(W),
+        flat_field_skipped=flats_skipped,
     )
 
 

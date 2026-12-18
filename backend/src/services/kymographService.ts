@@ -1164,6 +1164,8 @@ interface MlKymographPayload {
   profiles?: Array<{ frame: number; png_base64: string }>;
   kymobutler_weights?: string | null;
   flat_field_profile?: string | null;
+  /** Why the profile sent was NOT applied (fitted for another frame size). */
+  flat_field_skipped?: string | null;
 }
 
 /** Turn one ML response into the service's calibrated, camelCase result. */
@@ -1175,6 +1177,13 @@ function mapMlPayload(
 ): KymographServiceResult {
   const { videoContainerId, polylineId, sourceChannel, detectVelocity } = input;
   const { trackedMode, trackId } = built;
+  if (typeof payload.flat_field_skipped === 'string') {
+    logger.warn(
+      'Kymograph: flat-field profile not applied; intensities are uncorrected',
+      'KymographService',
+      { videoContainerId, sourceChannel, reason: payload.flat_field_skipped }
+    );
+  }
   const pixelSizeUm = plan.container.pixelSizeUm ?? null;
   const frameIntervalMs = plan.container.frameIntervalMs ?? null;
 

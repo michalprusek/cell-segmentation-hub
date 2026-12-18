@@ -390,6 +390,9 @@ interface MLMTMetricsResponse {
   frames_processed: number;
   frame_height: number;
   frame_width: number;
+  /** Channel -> why the profile sent for it was NOT applied (fitted for
+   *  another frame size). Those rows carry no `flat_field_profile`. */
+  flat_field_skipped?: Record<string, string>;
 }
 
 // ----------------------------------------------------------------------------
@@ -949,6 +952,16 @@ export async function computeMTMetrics(
         { projectId, videoId }
       );
       throw err;
+    }
+
+    for (const [channel, why] of Object.entries(
+      mlResponse.flat_field_skipped ?? {}
+    )) {
+      logger.warn(
+        'MT metrics: flat-field profile not applied; this channel is exported uncorrected',
+        'mtMetricsExporter',
+        { projectId, videoId, channel, reason: why }
+      );
     }
 
     const scale = options.pixelToMicrometerScale;
