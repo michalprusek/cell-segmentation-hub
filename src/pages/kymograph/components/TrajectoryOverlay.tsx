@@ -50,6 +50,11 @@ export interface TrajectoryOverlayProps {
   onStartExtension(id: string, end: TrajectoryEnd): void;
   onMergeFrom(node: { id: string; row: number } | null): void;
   onRowFocus(row: number): void;
+  /** false: the trajectories, the drawing, the merge mark and the vertex
+   *  handles are not drawn (the user hid them to see the kymograph under
+   *  them). The rest stays: the row the pointer is on, the clicks on empty
+   *  space and the bands of changed frames. Default true. */
+  trajectoriesVisible?: boolean;
 }
 
 // Sizes in screen pixels; divided by the zoom so they stay that size.
@@ -114,12 +119,15 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     draft,
     mergeFrom,
     changedFrames,
+    trajectoriesVisible = true,
   } = props;
   const { t } = useLanguage();
   const { frames, nColumns } = geometry;
   const nRows = frames.length;
-  // A view that cannot be edited still selects, whatever tool is set.
-  const tool: KymoTool = editable ? props.tool : 'select';
+  // A view that cannot be edited still selects, whatever tool is set; so does
+  // one whose trajectories are hidden (nothing is drawn to edit).
+  const tool: KymoTool =
+    editable && trajectoriesVisible ? props.tool : 'select';
 
   /** The pointer on the kymograph: the row whose pixels it is on (the
    *  nearest centre), a column on the image. */
@@ -189,9 +197,10 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     };
   }, [dragging]);
 
-  const selected = editable
-    ? trajectories.find(tr => tr.id === selectedId)
-    : undefined;
+  const selected =
+    editable && trajectoriesVisible
+      ? trajectories.find(tr => tr.id === selectedId)
+      : undefined;
   const anchors = useMemo(
     () => (selected ? editableAnchors(selected, geometry) : []),
     [selected, geometry]
@@ -264,6 +273,10 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       placeDraftPoint(e);
       return;
     }
+    if (tool === 'delete') {
+      props.onCommand({ type: 'deleteTrajectory', id: tr.id });
+      return;
+    }
     const { row } = pointer(e);
     if (tool === 'split') {
       props.onCommand({ type: 'split', id: tr.id, row });
@@ -324,6 +337,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
 
   const lineCursor =
     tool === 'split' ? 'crosshair' : tool === 'merge' ? 'cell' : 'pointer';
+  const shown = trajectoriesVisible;
 
   const previewPoints = (): string =>
     anchors
@@ -376,51 +390,52 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         ))}
       </g>
 
-      {trajectories.map((tr, i) => {
-        const active = tr.id === selectedId || tr.id === hoveredId;
-        const points =
-          drag && drag.moved && drag.id === tr.id
-            ? previewPoints()
-            : trajectoryToSvgPoints(tr.points, frames);
-        return (
-          <g key={tr.id}>
-            <polyline
-              data-testid={`trajectory-${tr.id}`}
-              points={points}
-              fill="none"
-              stroke={trajectoryColor(tr.points, frames, netById?.get(tr.id))}
-              strokeWidth={(active ? ACTIVE_LINE_WIDTH : LINE_WIDTH) / scale}
-              strokeDasharray={scaledDash(KYMO_SOURCE_DASH[tr.source], scale)}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              pointerEvents="none"
-            />
-            <polyline
-              data-testid={`hit-${tr.id}`}
-              points={points}
-              fill="none"
-              stroke="transparent"
-              strokeWidth={HIT_WIDTH / scale}
-              // While drawing, a click on a line places a point there.
-              pointerEvents={tool === 'draw' ? 'none' : 'stroke'}
-              style={{ cursor: lineCursor }}
-              onMouseDown={keepPress}
-              onClick={e => onLineClick(tr, e)}
-              onMouseEnter={() => props.onHover(tr.id)}
-              onMouseLeave={() => props.onHover(null)}
-            >
-              <title>
-                {t('kymographEditor.overlay.trajectoryTitle', {
-                  n: i + 1,
-                  source: t(`kymographEditor.source.${tr.source}`),
-                })}
-              </title>
-            </polyline>
-          </g>
-        );
-      })}
+      {shown &&
+        trajectories.map((tr, i) => {
+          const active = tr.id === selectedId || tr.id === hoveredId;
+          const points =
+            drag && drag.moved && drag.id === tr.id
+              ? previewPoints()
+              : trajectoryToSvgPoints(tr.points, frames);
+          return (
+            <g key={tr.id}>
+              <polyline
+                data-testid={`trajectory-${tr.id}`}
+                points={points}
+                fill="none"
+                stroke={trajectoryColor(tr.points, frames, netById?.get(tr.id))}
+                strokeWidth={(active ? ACTIVE_LINE_WIDTH : LINE_WIDTH) / scale}
+                strokeDasharray={scaledDash(KYMO_SOURCE_DASH[tr.source], scale)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+              <polyline
+                data-testid={`hit-${tr.id}`}
+                points={points}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={HIT_WIDTH / scale}
+                // While drawing, a click on a line places a point there.
+                pointerEvents={tool === 'draw' ? 'none' : 'stroke'}
+                style={{ cursor: lineCursor }}
+                onMouseDown={keepPress}
+                onClick={e => onLineClick(tr, e)}
+                onMouseEnter={() => props.onHover(tr.id)}
+                onMouseLeave={() => props.onHover(null)}
+              >
+                <title>
+                  {t('kymographEditor.overlay.trajectoryTitle', {
+                    n: i + 1,
+                    source: t(`kymographEditor.source.${tr.source}`),
+                  })}
+                </title>
+              </polyline>
+            </g>
+          );
+        })}
 
-      {draft.length > 0 && (
+      {shown && draft.length > 0 && (
         <g pointerEvents="none">
           <polyline
             data-testid="draft"
@@ -442,7 +457,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         </g>
       )}
 
-      {mergeMark && (
+      {shown && mergeMark && (
         <circle
           data-testid="merge-from"
           cx={mergeMark.column}

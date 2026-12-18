@@ -56,6 +56,7 @@ import {
   writeMTMetrics,
   type MTMetricsRow,
   type MTChannelSummaryRow,
+  type MTVideoTiming,
 } from './export/mtMetricsExporter';
 import {
   computeNeuriteMetrics,
@@ -1947,6 +1948,50 @@ export class ExportService {
   }
 
   /**
+   * Frame interval + channels JSON of each video container, for the MT growth
+   * columns on the geometry-only fallback (`computeMTGeometry` has no query of
+   * its own; the intensity path reads the same two fields itself).
+   *
+   * Never throws. This runs on the FALLBACK path, the one that exists so a
+   * microtubule export always ships its lengths: a failed lookup costs the
+   * µm/min column and the metadata copy check, logged, and nothing else.
+   */
+  private async containerGrowthTiming(
+    images: ImageWithSegmentation[]
+  ): Promise<Map<string, MTVideoTiming>> {
+    const parentIds = [
+      ...new Set(
+        images
+          .map(i => i.parentVideoId)
+          .filter((id): id is string => typeof id === 'string' && id !== '')
+      ),
+    ];
+    if (parentIds.length === 0) {
+      return new Map();
+    }
+    try {
+      const parents =
+        (await prisma.image.findMany({
+          where: { id: { in: parentIds } },
+          select: { id: true, frameIntervalMs: true, channels: true },
+        })) ?? [];
+      return new Map(
+        parents.map(p => [
+          p.id,
+          { frameIntervalMs: p.frameIntervalMs, channels: p.channels },
+        ])
+      );
+    } catch (err) {
+      logger.warn(
+        'MT growth columns: video container lookup failed; growth in µm/min left blank',
+        'ExportService',
+        { error: err instanceof Error ? err.message : String(err) }
+      );
+      return new Map();
+    }
+  }
+
+  /**
    * Microtubule metrics exporter — owns the `metrics.{csv,xlsx,json}` files
    * for MT projects (the standard closed-polygon report is skipped upstream
    * because MT annotations are open polylines with no area).
@@ -2303,7 +2348,12 @@ export class ExportService {
       for (const label of await getMtTypeLabels(projectId)) {
         mtTypeNameById.set(label.id, label.name);
       }
-      rows = computeMTGeometry(frameInputs, scale, mtTypeNameById);
+      rows = computeMTGeometry(
+        frameInputs,
+        scale,
+        mtTypeNameById,
+        await this.containerGrowthTiming(images)
+      );
     }
 
     if (!rows.length) {

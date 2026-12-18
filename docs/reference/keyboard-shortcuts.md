@@ -89,20 +89,41 @@ On macOS <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is listed.
 See [the kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor).
 On a Mac, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is listed.
 
+A key the video editor also has does the same thing here: <kbd>P</kbd> draws a
+line, <kbd>S</kbd> splits, <kbd>D</kbd> deletes, <kbd>Tab</kbd> walks the
+tools, <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> zoom and <kbd>H</kbd> opens
+the help. Until December 2026 <kbd>D</kbd> drew, <kbd>M</kbd> merged and the
+arrow keys changed the microtubule.
+
 | Key                                                                          | Action                                                                                  |
 | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | <kbd>V</kbd>                                                                 | Select tool                                                                             |
-| <kbd>D</kbd>                                                                 | Draw tool: click to add points; start on an end of the selected trajectory to extend it |
+| <kbd>P</kbd>                                                                 | Draw tool: click to add points; start on an end of the selected trajectory to extend it |
 | <kbd>S</kbd>                                                                 | Split tool: split a trajectory where you click                                          |
-| <kbd>M</kbd>                                                                 | Merge tool: click a point on one trajectory, then on another                            |
+| <kbd>J</kbd>                                                                 | Merge tool: click a point on one trajectory, then on another                            |
+| <kbd>D</kbd>                                                                 | Delete tool: click a trajectory to delete it                                            |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd>                             | Next / previous tool, in the order of the left rail                                     |
 | <kbd>Delete</kbd> / <kbd>Backspace</kbd>                                     | Delete the selected trajectory                                                          |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd>                                                 | Undo                                                                                    |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Redo                                                                                    |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd>                                                 | Save                                                                                    |
 | <kbd>Enter</kbd>                                                             | Finish the trajectory or extension being drawn                                          |
 | <kbd>Esc</kbd>                                                               | Cancel drawing or merging                                                               |
-| <kbd>←</kbd> / <kbd>PgUp</kbd>                                               | Previous microtubule                                                                    |
-| <kbd>→</kbd> / <kbd>PgDn</kbd>                                               | Next microtubule                                                                        |
+| <kbd>+</kbd> / <kbd>=</kbd>                                                  | Zoom in (centre of the kymograph)                                                       |
+| <kbd>−</kbd> / <kbd>_</kbd>                                                  | Zoom out (centre of the kymograph)                                                      |
+| <kbd>0</kbd> / <kbd>R</kbd>                                                  | Fit the kymograph to the view                                                           |
+| <kbd>T</kbd>                                                                 | Show or hide the trajectories                                                           |
+| <kbd>H</kbd> / <kbd>?</kbd>                                                  | Keyboard help                                                                           |
+| <kbd>PgUp</kbd>                                                              | Previous microtubule                                                                    |
+| <kbd>PgDn</kbd>                                                              | Next microtubule                                                                        |
+
+While the trajectories are hidden, <kbd>Delete</kbd>, undo and redo do nothing;
+choosing a tool shows them again. <kbd>Tab</kbd> walks the tools while the
+focus is on the page, the kymograph or the rail; elsewhere it moves the focus,
+and while a line is being drawn or a merge has its first point it does nothing.
+A letter typed on a focused list (the channel) belongs to the list. The arrow keys, <kbd>Home</kbd>, <kbd>End</kbd>,
+<kbd>PgUp</kbd> and <kbd>PgDn</kbd> belong to a slider, the channel list or the
+sidebar's edge while one of them has the focus.
 
 <kbd>Enter</kbd> belongs to the editor only while a trajectory is being drawn;
 otherwise it presses the focused button, as anywhere else.

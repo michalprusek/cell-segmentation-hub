@@ -253,6 +253,8 @@ export interface KymoRenderResponse {
    *  track index read BEFORE the kymograph was built; null only for a transient render. The editor
    *  sends it back as KymoSaveSetRequest.expectedGeometryHash. */
   geometryHash: string | null;
+  rawPngBase64?: string | null;
+  rawRange?: [number, number] | null;
 }
 
 export interface KymoSaveSetRequest {

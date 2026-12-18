@@ -255,31 +255,62 @@ time the editor opens, the editor opens that track instead. On a video
 segmented on a static channel (one image stamped onto every frame), every save
 gives a drawn polyline its track.
 
-| Area       | Contains                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Header** | **Back to project**, the video name and the microtubule's label, previous / next microtubule, **Video editor** (the frame of the row you last pointed at, otherwise the microtubule's first frame), the save state, **Save**, **Revert to automatic** (once a set is saved), **Source channel**, **Line width** and **Across width**, **Detection** (**Intensity width**, **Min. intensity**, **Re-detect**), the trajectory tools, undo / redo, and the downloads: **PNG**, **Intensity CSV**, **Velocity CSV** |
-| **Left**   | The microtubule list with thumbnails, the **Edited** and **Needs review** badges, and **Orphaned edits**                                                                                                                                                                                                                                                                                                                                                                                                         |
-| **Centre** | The kymograph with the editable trajectories on top. Scroll to zoom; drag empty space with the Select tool, or drag with the middle button, to pan                                                                                                                                                                                                                                                                                                                                                               |
-| **Right**  | The metrics table, one row per trajectory, with its **Source** (Auto, Edited, Manual). In a window narrower than 640 px it is hidden so that the kymograph keeps its width                                                                                                                                                                                                                                                                                                                                       |
+The layout follows the video editor's: a rail of tools on the left of the
+kymograph, a toolbar above it, and a sidebar of sections on the right.
+
+| Area        | Contains                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Header**  | **Back to project**, the video name and the microtubule's label, previous / next microtubule, **Video editor** (the frame of the row you last pointed at, otherwise the microtubule's first frame), and the keyboard help                                                                                                                                                                                                                        |
+| **List**    | At the far left: the microtubule list with thumbnails, the **Edited** and **Needs review** badges, and **Orphaned edits**                                                                                                                                                                                                                                                                                                                        |
+| **Rail**    | The trajectory tools, coloured as in the video editor (Select, Draw, Split, Merge, Delete; the armed one is marked by a stripe, its tooltip names its key), zoom in, zoom out, fit, and the eye that shows or hides the trajectories                                                                                                                                                                                                             |
+| **Toolbar** | Undo / redo, **Source channel**, **Line width** and **Across width**, the downloads (**PNG**, **Intensity CSV**, **Velocity CSV**), the save state with an amber dot while changes are unsaved, and **Save**                                                                                                                                                                                                                                     |
+| **Centre**  | The kymograph with the editable trajectories on top. Scroll to zoom; drag empty space with the Select tool, or drag with the middle button, to pan                                                                                                                                                                                                                                                                                               |
+| **Sidebar** | **Display** (below), **Trajectories** (show / hide, **Detection**: **Intensity width**, **Min. intensity**, **Re-detect**; **Revert to automatic** once a set is saved) and **Metrics**, one row per trajectory with its **Source** (Auto, Edited, Manual). Drag its left edge to resize it (200–640 px, from a 1024 px window up; the width is remembered). In a window narrower than 640 px it is hidden so that the kymograph keeps its width |
 
 The editor always fills the window and the page itself never scrolls; only
-the microtubule list and the table scroll inside their panels.
+the microtubule list and the sidebar scroll inside their panels.
 
 Editing:
 
-- **Tools:** <kbd>V</kbd> selects, <kbd>D</kbd> draws (click to add points,
-  double-click or <kbd>Enter</kbd> to finish, <kbd>Esc</kbd> to cancel),
-  <kbd>S</kbd> splits a trajectory where you click, <kbd>M</kbd> merges two
-  trajectories: click a point on one and a point on the other, in either
-  order; the earlier one is kept up to its point and the later one from its
-  point on, so no frame ever holds two points.
-- **Extending a trajectory:** select it, switch to <kbd>D</kbd> and click its
+- **Tools** (on the rail, or by key as in the video editor): <kbd>V</kbd>
+  selects, <kbd>P</kbd> draws (click to add points, double-click or
+  <kbd>Enter</kbd> to finish, <kbd>Esc</kbd> to cancel), <kbd>S</kbd> splits a
+  trajectory where you click, <kbd>J</kbd> merges two trajectories: click a
+  point on one and a point on the other, in either order; the earlier one is
+  kept up to its point and the later one from its point on, so no frame ever
+  holds two points. <kbd>D</kbd> deletes the trajectory you click.
+  <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> walk the tools in the
+  rail's order while the focus is on the page, the kymograph or the rail
+  (elsewhere they move the focus, and while a line is being drawn or a merge
+  has its first point they do nothing), and a second click on the armed tool
+  goes back to Select.
+  Until December 2026 <kbd>D</kbd> drew and <kbd>M</kbd> merged.
+- **Extending a trajectory:** select it, switch to <kbd>P</kbd> and click its
   first or last point (with the Draw tool its two ends are drawn bigger, in
   yellow). Every further click adds a point beyond that end, later in time
   below the last point, earlier above the first; double-click or
   <kbd>Enter</kbd> adds them to the trajectory as one step you can undo, and
   <kbd>Esc</kbd> drops them. Dragging an end still moves it. A detected
   trajectory becomes **edited**, as with any edit.
+- **Hiding the trajectories:** <kbd>T</kbd>, the eye on the rail or **Hide
+  trajectories** in the sidebar hide them to show the kymograph under them;
+  the choice is remembered for you in this browser. The bands of changed
+  frames, the row under the pointer and the metrics stay. Hiding drops a line
+  being drawn or a merge half-way, as <kbd>Esc</kbd> does. While they are
+  hidden, <kbd>Delete</kbd>, **Undo** and **Redo** wait, since they would
+  change lines you cannot see; choosing a tool shows them again.
+- **Display** works as in the video editor: **Min** and **Max** with the
+  histogram, **Auto** (ImageJ's rule, fitted to this kymograph; press again to
+  saturate more), **Brightness**, **Contrast** and **Smooth image**. The
+  kymograph opens at its data range, from the dimmest to the brightest sample,
+  as the video editor opens a video; Min never passes Max. Min, Max,
+  Brightness and Contrast are kept for you per video and channel in this
+  browser, apart from the video editor's, and Smooth image (off at first) for
+  the whole browser; **Reset** goes back to the data range and 100 %. Min and
+  Max need the kymograph's raw intensities from the server; a server that does
+  not send them yet shows the server's image, where only Brightness, Contrast
+  and Smooth image apply, and the card says so. The **PNG** download is still
+  the server's image, not the display settings.
 - Drag a vertex of the selected trajectory to move it, right-click it to
   delete it, and <kbd>Shift</kbd>+click a segment of the selected trajectory
   to insert one. All keys and gestures:
@@ -437,7 +468,25 @@ have no area.
 `frameIndex`, `imageName`, `label`, `mtType`, `instanceId`, `trackId`, `channel`,
 `lengthPx`, `lengthUm`, `areaPx`, `areaUm2`, `pixelCount`, `sumIntensity`,
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
-`meanBackground`, `signalMinusBackground`.
+`meanBackground`, `signalMinusBackground`, `channelFrameSource`,
+`lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
+`growthRateUmPerMin`.
+
+**Growth between frames (videos).** The last four columns compare a microtubule
+with the previous observation of the same `trackId` in the same video:
+`lengthChangePx` (positive = growth, negative = shrinkage),
+`framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame` and
+`growthRateUmPerMin` (needs the export's µm/px scale and the video's frame
+interval; blank otherwise). They are **blank, not 0**, on a track's first
+observation, without a `trackId`, and where the geometry was copied rather than
+detected (a still-image or sparse segmentation channel, a microtubule
+propagated in the editor). Per-frame values are noisy because the detector
+re-traces the filament every frame; average over several frames. For an MP4
+the frame interval is the playback rate, so a time-lapse saved at 30 fps
+inflates µm/min by its speed-up; use `growthRatePxPerFrame` with your own
+acquisition interval there. Full definitions are in the archive's
+`metrics_guide.md` (written when the export
+includes documentation).
 
 **`Channel Totals`** — whole-video per-channel totals independent of any
 microtubule.

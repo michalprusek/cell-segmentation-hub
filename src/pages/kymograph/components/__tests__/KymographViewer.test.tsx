@@ -1,8 +1,16 @@
-import { createEvent, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KymographViewer,
   type KymographViewerApi,
+  type KymographViewerControls,
   type KymographViewerProps,
 } from '../KymographViewer';
 import { TrajectoryOverlay } from '../TrajectoryOverlay';
@@ -209,13 +217,60 @@ describe('KymographViewer', () => {
     expect(content().style.transform).toMatch(/scale\(0\.03\)$/);
   });
 
-  it('fits again on the Fit button', () => {
-    render(<KymographViewer {...props()} />);
+  it('zooms about the centre and fits again through its controls', () => {
+    // The tool rail and the + / - / 0 keys drive these; the viewer has no
+    // buttons of its own any more.
+    const controls = createRef<KymographViewerControls>();
+    render(<KymographViewer {...props({ controlsRef: controls })} />);
+    expect(screen.queryByRole('button')).toBeNull();
+
+    act(() => controls.current?.zoomIn());
+    // 2 * 1.3 = 2.6 about the viewport centre (200, 150):
+    // 200 - (200 - 0) * 1.3 = -60, 150 - (150 - 50) * 1.3 = 20.
+    expect(content().style.transform).toBe('translate(-60px, 20px) scale(2.6)');
+
+    // Back to scale 2 (the translation carries float noise of 1e-14 px).
+    act(() => controls.current?.zoomOut());
+    expect(content().style.transform).toMatch(/ scale\(2\)$/);
+
     fireEvent.wheel(viewport(), { deltaY: -1, clientX: 210, clientY: 170 });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Fit to view' }));
-
+    act(() => controls.current?.fit());
     expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+  });
+
+  it('draws the picture instead of the image, in the same transformed box', () => {
+    render(
+      <KymographViewer
+        {...props({
+          picture: <canvas data-testid="picture" width={200} height={100} />,
+        })}
+      />
+    );
+    expect(screen.queryByAltText('Kymograph: T1')).toBeNull();
+    // Inside the content box, before the overlay: the overlay stays on top.
+    const picture = screen.getByTestId('picture');
+    expect(picture.parentElement).toBe(content());
+    expect(picture.nextElementSibling).toBe(
+      screen.getByTestId('kymograph-overlay')
+    );
+  });
+
+  it('applies the display style to the image and keeps it pixelated by default', () => {
+    const { rerender } = render(
+      <KymographViewer
+        {...props({ imageStyle: { filter: 'brightness(1.5)' } })}
+      />
+    );
+    const img = screen.getByAltText('Kymograph: T1');
+    expect(img.style.filter).toBe('brightness(1.5)');
+    expect(img.style.imageRendering).toBe('pixelated');
+
+    rerender(
+      <KymographViewer {...props({ imageStyle: { imageRendering: 'auto' } })} />
+    );
+    expect(screen.getByAltText('Kymograph: T1').style.imageRendering).toBe(
+      'auto'
+    );
   });
 
   it('pans with a middle-button drag, also from an element of the overlay', () => {
