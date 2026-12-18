@@ -1556,6 +1556,58 @@ describe('buildKymograph', () => {
         expect(tr.totalRunLengthUm).toBeCloseTo(0.1, 9);
       });
 
+      // An ML older than the field (`extra='forbid'`) refuses the request.
+      it('asks an ML older than row_times_ms once more without it, and caches nothing', async () => {
+        mockPrisma.image.findUnique.mockResolvedValue(makeContainer(RECORDED));
+        (axios as unknown as { isAxiosError: unknown }).isAxiosError = (
+          e: { isAxiosError?: boolean } | null
+        ) => e?.isAxiosError === true;
+        mockAxios.post = vi
+          .fn()
+          .mockRejectedValueOnce(
+            Object.assign(new Error('Request failed with status code 422'), {
+              isAxiosError: true,
+              response: {
+                status: 422,
+                data: {
+                  detail: [
+                    {
+                      type: 'extra_forbidden',
+                      loc: ['body', 'row_times_ms'],
+                      msg: 'Extra inputs are not permitted',
+                    },
+                  ],
+                },
+              },
+            })
+          )
+          .mockResolvedValue(ML_ROWS);
+
+        const res = await buildKymograph({
+          videoContainerId: 'container-1',
+          polylineId: 'poly-1',
+          frameIndex: 0,
+          sourceChannel: 'GFP',
+          detectVelocity: true,
+          useCache: true,
+        });
+
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        const { row_times_ms: sentTimes, ...rest } = mockAxios.post.mock.calls[0][1];
+        expect(sentTimes).toEqual([0, 25_000, 30_000, 35_000]);
+        expect(mockAxios.post.mock.calls[1][1]).toEqual(rest);
+        expect(mockAxios.post.mock.calls[1][1]).not.toHaveProperty('frame_interval_ms');
+        // Node still converts on the recorded clock.
+        expect(res.timeBasis).toBe('recorded');
+        expect(res.tracks![0].netVelocityUmPerSec).toBeCloseTo(0.3 / 35, 9);
+        expect(cacheMocks.set).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+          'ML refused row_times_ms: kymograph asked again without it',
+          'KymographService',
+          expect.objectContaining({ videoContainerId: 'container-1', cutOff: 'off' })
+        );
+      });
+
       it('stays on the nominal clock, body unchanged, without usable times', async () => {
         for (const frameTimesMs of [null, [100, 25_100, 30_100]]) {
           mockAxios.post.mockClear();

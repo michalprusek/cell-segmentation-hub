@@ -1324,6 +1324,12 @@ function rowTimesField(
     // cut-off (the interval is withheld too, see the body). Only the cut-off:
     // Node's own conversion reads the clock directly.
     if (t === null || (times.length > 0 && t <= times[times.length - 1])) {
+      logger.warn(
+        'Kymograph: row times not sent (a frame without a recorded time, or ' +
+          'one sent twice); this answer has no 0.01 µm/s cut-off',
+        'KymographService',
+        { videoContainerId: container.id, frame }
+      );
       return {};
     }
     times.push(t);
@@ -1772,6 +1778,7 @@ export async function buildKymograph(
     axios.post(`${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph`, body, {
       timeout: ML_KYMOGRAPH_TIMEOUT_MS,
     });
+  let droppedRowTimes = false;
   const res = await runOnKymographMl(
     options?.priority ?? 'interactive',
     options?.signal,
@@ -1779,24 +1786,26 @@ export async function buildKymograph(
       try {
         return await post(built.body);
       } catch (error) {
-        // An ML older than `include_raw` refuses the whole request
-        // (`extra='forbid'`): ask once more without it, in the same permit.
-        // The answer has no raw samples, so it is neither cached nor stored,
-        // and the editor shows the server's picture.
-        if (!built.body.include_raw || !refusesField(error, 'include_raw')) {
+        // An ML older than one of these fields refuses the whole request
+        // (`extra='forbid'`): ask once more without them, in the same permit.
+        // Without `include_raw` the answer has no raw samples, so it is
+        // neither cached nor stored, and the editor shows the server's
+        // picture.
+        const retry = withoutRefusedFields(built.body, error);
+        if (!retry) {
           throw error;
         }
-        logger.warn(
-          'ML refused include_raw: kymograph asked again without it',
-          'KymographService',
-          { videoContainerId, trackId: built.trackId }
-        );
-        const body: MlKymographBody = { ...built.body };
-        delete body.include_raw;
-        return post(body);
+        logRefusedFields(retry.dropped, { videoContainerId, trackId: built.trackId });
+        droppedRowTimes = retry.dropped.includes('row_times_ms');
+        return post(retry.body);
       }
     }
   );
+  // Answered without the recorded clock's cut-off: not what a current ML
+  // answers to the same key, so it is not kept for one.
+  if (droppedRowTimes) {
+    cacheKey = null;
+  }
   const result = mapMlPayload(
     input,
     plan,
@@ -1814,6 +1823,48 @@ export async function buildKymograph(
   }
 
   return result;
+}
+
+/** Request fields newer than some ML containers still running during a
+ *  deploy; a body that carries one is asked again without it on a 422 that
+ *  names it. */
+const RETRIABLE_ML_FIELDS = ['include_raw', 'row_times_ms'] as const;
+
+/** `body` without the optional fields the ML's 422 names, or null when it
+ *  names none the body carries. */
+function withoutRefusedFields(
+  body: MlKymographBody,
+  error: unknown
+): { body: MlKymographBody; dropped: string[] } | null {
+  const dropped = RETRIABLE_ML_FIELDS.filter(
+    f => body[f] !== undefined && refusesField(error, f)
+  );
+  if (dropped.length === 0) {
+    return null;
+  }
+  const out: MlKymographBody = { ...body };
+  for (const f of dropped) {
+    delete out[f];
+  }
+  return { body: out, dropped: [...dropped] };
+}
+
+function logRefusedFields(
+  dropped: readonly string[],
+  context: Record<string, unknown>
+): void {
+  logger.warn(
+    `ML refused ${dropped.join(' and ')}: kymograph asked again without it`,
+    'KymographService',
+    dropped.includes('row_times_ms')
+      ? {
+          ...context,
+          // The recorded clock withholds frame_interval_ms too, so this answer
+          // has no 0.01 µm/s cut-off of detected trajectories.
+          cutOff: 'off',
+        }
+      : context
+  );
 }
 
 /** Whether an ML error is the 422 that names this request field: FastAPI's
@@ -1978,15 +2029,35 @@ export async function buildKymographBatch(
       // default, so an editor request waits for at most one of them. Once
       // the signal has aborted, every request still to come is dropped
       // without reaching the ML; one already answered keeps its results.
+      const postBatch = (
+        items: MlKymographBody[]
+      ): Promise<AxiosResponse> =>
+        axios.post(
+          `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph/batch`,
+          { items },
+          { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
+        );
       const res = await runOnKymographMl(
         options?.priority ?? 'background',
         options?.signal,
-        () =>
-          axios.post(
-            `${config.SEGMENTATION_SERVICE_URL}/api/v1/kymograph/batch`,
-            { items: group.map(s => s.body) },
-            { timeout: ML_KYMOGRAPH_TIMEOUT_MS }
-          )
+        async () => {
+          const items = group.map(s => s.body);
+          try {
+            return await postBatch(items);
+          } catch (error) {
+            // As in `buildKymograph`: an older ML refuses a newer field of
+            // any item; every item is asked again without what it names.
+            const retried = items.map(b => withoutRefusedFields(b, error));
+            if (retried.every(r => r === null)) {
+              throw error;
+            }
+            const dropped = [
+              ...new Set(retried.flatMap(r => r?.dropped ?? [])),
+            ];
+            logRefusedFields(dropped, { items: items.length });
+            return postBatch(retried.map((r, k) => r?.body ?? items[k]));
+          }
+        }
       );
       const payload = res.data?.data ?? res.data ?? {};
       const results = Array.isArray(payload.results) ? payload.results : [];
