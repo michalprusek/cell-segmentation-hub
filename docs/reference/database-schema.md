@@ -170,11 +170,14 @@ no backfill) hold the channel questions:
 | `channelQuestions` | The open round while the job is `awaiting_channels` (the worker's `/inspect` result, `version` 1, plus `questionsChanged: true`, written by the backend, on a round asked again because the answers of an earlier run no longer fit); cleared (`DbNull`) whenever the job is queued or fails as expired. Null on an `awaiting_channels` job means the worker has not read its channels yet (at the upload; a **Run again** the worker cannot read now changes nothing): the backend reads them again in the background (`retryUnreadChannels`) and fails the job with `automatedEssays.error.channelsUnread` after 6 h. |
 
 A third nullable `JSONB` column, `runOptions` (migration
-`20261218_essay_job_run_options`, no backfill), holds the evaluate.py options
-the upload sent, whitelisted by `pickJobOptions`
-(`backend/src/services/essaysOptions.ts`), and is sent with every run of the
-job, **Run again** included. Null for an upload without options and for rows
-from before the column (they ran with none).
+`20261218_essay_job_run_options`), holds the evaluate.py options the upload
+sent, whitelisted by `pickJobOptions` (`backend/src/services/essaysOptions.ts`),
+and is sent with every run of the job, **Run again** included. The flat-field
+switch is stored resolved: a new upload writes `flatField: true` unless the
+switch was turned off. The essays worker corrects only for `flatField: true`,
+so a row without the key (every run from before the switch, null ones
+included, measured uncorrected) re-runs uncorrected, as it first ran; no
+migration rewrites them.
 
 A job still `awaiting_channels` when its input's retention passes (counted
 from `updatedAt`: its upload or its last answers) has its input removed and is

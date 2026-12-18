@@ -470,6 +470,48 @@ export default {
       confirm: 'Registrovat a nahrát',
       decline: 'Nahrát bez registrace',
     },
+    flatField: {
+      label: 'Opravit nerovnoměrné osvětlení (flat field)',
+      help:
+        'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      pick: 'Vybrat referenční soubory',
+      pickHint:
+        'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
+      remove: 'Odebrat {{name}}',
+      needReference: 'Vyberte referenční soubor, nebo opravu vypněte.',
+      stillImages:
+        'Opravují se jen videa a stacky (.nd2, vícestránkový .tif); jednotlivé obrázky se nahrají beze změny.',
+      tooLarge:
+        'Soubor {{name}} je větší než 1 GB; reference s roztokem má obvykle jen několik snímků.',
+      tooMany: 'Nejvýše {{max}} referenčních souborů.',
+      wrongType: '{{name}}: reference musí být soubor .nd2 nebo .tif.',
+      applied:
+        '{{file}}: intenzity kanálů {{channels}} se budou opravovat na nerovnoměrné osvětlení.',
+      notApplied:
+        '{{file}}: kanál {{channel}} se na nerovnoměrné osvětlení neopraví, {{reason}}.',
+      reason: {
+        noReference: 'neodpovídá mu žádný referenční soubor',
+        ambiguous:
+          'odpovídá mu víc referencí: nahrajte pro jeho laserovou linku jediný snímek roztoku',
+        unreadable: 'referenční soubor nešlo přečíst',
+        sizeMismatch: 'reference má jinou velikost snímku',
+        unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',
+        noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
+        weakReference:
+          'reference je na spolehlivý profil příliš tmavá: malá chyba offsetu kamery by ho zkreslila',
+        badFit: 'z reference nevyšel použitelný profil osvětlení',
+        otherLine: 'referenční soubor je z jiné laserové linky',
+        irmChannel: 'soubor ho zaznamenal na světelné cestě IRM',
+        lineConflict:
+          'název kanálu a laserová linka uložená v souboru si odporují',
+        notSmooth: 'reference není hladká (bublina, okraj nebo nečistota)',
+        saturated: 'reference je saturovaná (přeexponovaná)',
+        offsetMismatch: 'reference byla pořízena s jiným nastavením kamery',
+        other: 'profil se nepodařilo sestavit',
+      },
+      timeApart:
+        '{{file}}: reference pro kanál {{channel}} byla pořízena {{hours}} h od videa. Pokud se mikroskop mezitím seřizoval, pořiďte novou.',
+    },
     projectRequired: 'Před nahráním obrázků musíte vybrat projekt',
     pending: 'Čekající',
     uploading: 'Nahrávání',
@@ -523,6 +565,7 @@ export default {
           'Korekce posunu snímku (pozice {{index}}/{{total}})',
         position: 'Pozice {{index}}/{{total}}',
         generatingThumbnail: 'Generování náhledu',
+        flatField: 'Sestavování profilu osvětlení',
         persistingPositions: 'Ukládání pozic',
         videoReady: 'Video připraveno',
       },
@@ -1934,6 +1977,8 @@ export default {
           'Sledování napříč snímky proběhne automaticky, jakmile jsou hotové všechny snímky, a dá každému vláknu stabilní identitu i barvu. Předtím se každý snímek segmentovaný ze stránky projektu dekóduje ještě jednou s křivkami obou sousedních snímků, aby se vlákno dělilo ze snímku na snímek stejně; snímek, který jste upravili nebo znovu segmentovali v editoru, zůstane, jak je.',
         kymographs:
           'Jakmile má video sledované mikrotubuly, stránka projektu nabídne zobrazení Kymografy a video editor tlačítko Kymografy, které otevře editor kymografu.',
+        flatField:
+          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály, statické snímky a videa nahraná jako .mp4 nebo .avi (kódované snímky, ne hodnoty z kamery) se neopravují nikdy. Reference jiné laserové linky, reference příliš tmavá na spolehlivý profil, reference s bublinou nebo okrajem komůrky a přesvícená reference se nepoužijí a karta nahrávání řekne proč.',
       },
     },
 
@@ -2404,6 +2449,9 @@ export default {
       exportNote: 'Neúspěch dílčí fáze export nezruší.',
       exportNoteText:
         'Volitelné fáze skončí jen varováním a zbytek balíčku se vytvoří. U intenzit mikrotubulů se navíc omezený běh zapíše přímo do balíčku, do metrics_status.json a do záhlaví průvodce metrikami — než se na list spolehnete, podívejte se tam.',
+      flatFieldNote: 'Intenzity opravené na nerovnoměrné osvětlení',
+      flatFieldNoteText:
+        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Poslední sloupec, flatFieldProfile (v listech kymografu flat_field_profile), uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
     },
 
     // Automatizované eseje
@@ -2455,6 +2503,9 @@ export default {
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
         'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete. Úloha, která čeká na odpovědi ke kanálům, drží soubory stejných 30 dní, počítáno od nahrání nebo poslední odpovědi; když zůstane bez odpovědi, vyprší a složku je třeba nahrát znovu.',
+      flatFieldNote: 'Nerovnoměrné osvětlení se ve výchozím stavu opravuje.',
+      flatFieldNoteText:
+        'Pole TIRF je na okrajích tmavší, a proto běh změří osvětlení z vlastního kanálu roztoku a vydělí jím signal_minus_background a net_mean_intensity; sloupec flat_field_profile uvádí použitý profil a všechny ostatní sloupce zůstávají surové. Kanál bez použitelného kanálu roztoku zůstane neopravený a karta běhu to uvede. Když na stránce nahrávání vypnete Opravit nerovnoměrné osvětlení, dostanete prosté rozdíly; Spustit znovu volbu zachová.',
     },
 
     // Segmenter
@@ -3348,6 +3399,9 @@ export default {
     filesSelected: 'Vybráno {{count}} souborů .nd2',
     clear: 'Vymazat',
     uploadAndProcess: 'Nahrát a zpracovat',
+    flatField: 'Opravit nerovnoměrné osvětlení (flat field)',
+    flatFieldHint:
+      'Ze snímků roztoku daného kanálu změří, jak silně je osvětlené každé místo zorného pole, a intenzity po odečtení pozadí tímto profilem vydělí. Mikrotubulus v rohu pak má stejnou hodnotu jako ve středu. Surové sloupce intenzit zůstávají beze změny; kanál bez snímků roztoku se neopravuje.',
     uploading: 'Nahrávání… {{percent}} %',
     jobStarted: 'Nahrávání dokončeno — zpracování zahájeno',
     uploadFailed: 'Nahrávání selhalo',
@@ -3396,7 +3450,7 @@ export default {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
       noSolution:
-        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný.',
+        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný, takže jeho intenzity nejde opravit na nerovnoměrné osvětlení.',
       focusUncalibrated:
         '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
       saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
@@ -3407,6 +3461,10 @@ export default {
         'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
       wellsNotMeasured:
         'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
+      flatField:
+        '{{channel}}: intenzity jsou opravené na nerovnoměrné osvětlení podle {{solution}} (počet snímků: {{count}}, rohy mají {{corner}} % jasu středu, profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intenzity nejsou opravené na nerovnoměrné osvětlení, {{reason}}.',
       wellsSkipped:
         'Jamky vynechané podle vaší odpovědi ({{count}}): {{wells}}.',
     },
@@ -3426,6 +3484,18 @@ export default {
       unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
       segmentationFailed: 'segmentace selhala na všech pozicích',
       other: 'z jiného důvodu',
+    },
+    flatReason: {
+      noSolution: 'chybí kanál roztoku',
+      weakSolution:
+        'snímky roztoku jsou na spolehlivý profil příliš tmavé: malá chyba offsetu kamery by ho zkreslila',
+      badFit: 'ze snímků roztoku nevyšel použitelný profil osvětlení',
+      notSmooth: 'snímky roztoku nejsou hladké (bublina, okraj nebo nečistota)',
+      saturated: 'snímky roztoku jsou saturované (přeexponované)',
+      offsetMismatch: 'snímky roztoku byly pořízeny s jiným nastavením kamery',
+      otherLine:
+        'kanál roztoku, který k němu byl zvolen, nenese v názvu stejnou laserovou linku',
+      other: 'snímky roztoku nešlo použít',
     },
     channels: {
       title: 'Kanály složky {{name}}',

@@ -113,6 +113,14 @@ COLUMNS = [
     # second recording of a well recorded twice. The tables of one run join on
     # (well_id, recording, position, mt_id, tirf_frame).
     "readout_label", "recording",
+    # Added 2026-12-18. The illumination (flat-field) profile this row's
+    # `net_mean_intensity` and `signal_minus_background` were divided by,
+    # `<solution channel>:<profile id>`; blank when they were not corrected (the
+    # switch was off, the channel has no solution partner, or its solution
+    # could not describe an illumination). The profile itself is in
+    # run_settings.json. Every other intensity column is the raw image. See
+    # mt_pipeline/flat.py.
+    "flat_field_profile",
 ]
 
 

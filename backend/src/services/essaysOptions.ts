@@ -28,6 +28,16 @@ export interface EssayJobOptions {
   limitWells?: number;
   noOverlays?: boolean;
   noJson?: boolean;
+  /**
+   * Divide the background-subtracted readouts by the illumination
+   * (flat-field) profile the run builds from its own solution channel
+   * (backend/essays/module/mt_pipeline/flat.py). submitJob stores the resolved
+   * value in runOptions (the request's choice, else true), so every run of the
+   * job (the one its channel answers start, a rerun) repeats the choice. The
+   * worker corrects only for `true` (essays_api.py): a job from before the
+   * switch has no key and reruns uncorrected, as it ran.
+   */
+  flatField?: boolean;
 }
 
 /**
@@ -59,6 +69,7 @@ export function pickJobOptions(raw: unknown): EssayJobOptions {
     solutionName: text(r.solutionName),
     noOverlays: flag(r.noOverlays),
     noJson: flag(r.noJson),
+    flatField: flag(r.flatField),
   };
   for (const [key, value] of Object.entries(picked)) {
     if (value !== undefined) {

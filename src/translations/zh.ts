@@ -436,6 +436,41 @@ export default {
       confirm: '配准并上传',
       decline: '不配准直接上传',
     },
+    flatField: {
+      label: '校正不均匀照明（平场校正）',
+      help:
+        'TIRF 照明在视野中心比边缘更强，因此同一根微管在中心显得更亮。请选择一张使用相同设置拍摄的荧光溶液图像：导出表格中扣除背景后的强度将除以其照明分布。原始列、显示的图像和分割结果均保持不变。影像本身不能作为参考：原始 TIRF 图像主要是相机偏置，因此即使照明不均匀，看起来也很均匀。',
+      pick: '选择参考文件',
+      pickHint: '每个荧光通道一个荧光溶液的 .nd2 或 .tif 文件，按激光谱线（如 488）或波长匹配。单通道 .tif 需在文件名中注明谱线（InSol 488.tif）。IRM 从不校正。',
+      remove: '移除 {{name}}',
+      needReference: '请选择参考文件，或关闭校正。',
+      stillImages: '仅校正视频和图像堆栈（.nd2、多页 .tif）；单张图像按原样上传。',
+      tooLarge: '{{name}} 超过 1 GB；溶液参考通常只有几帧。',
+      tooMany: '最多 {{max}} 个参考文件。',
+      wrongType: '{{name}}：参考文件必须是 .nd2 或 .tif 文件。',
+      applied: '{{file}}：{{channels}} 的强度将进行不均匀照明校正。',
+      notApplied: '{{file}}：{{channel}} 不会进行不均匀照明校正，{{reason}}。',
+      reason: {
+        noReference: '没有匹配的参考文件',
+        ambiguous: '有多个参考匹配：请为其激光谱线只上传一张溶液图像',
+        unreadable: '无法读取参考文件',
+        sizeMismatch: '参考图像的帧尺寸不同',
+        unsupportedData: '其帧不是相机原始计数',
+        noPlanes: '没有可用于估计相机偏置的帧',
+        weakReference:
+          '参考图像太暗，无法得到可靠的分布：相机偏置的微小误差就会使其失真',
+        badFit: '参考图像无法得到可用的照明分布',
+        otherLine: '参考文件属于另一条激光线',
+        irmChannel: '其文件记录它使用的是 IRM 光路',
+        lineConflict: '通道名称与文件中存储的激光谱线不一致',
+        notSmooth: '参考图像不平滑（气泡、边缘或杂质）',
+        saturated: '参考图像已饱和（过曝）',
+        offsetMismatch: '参考图像是在不同的相机设置下采集的',
+        other: '无法生成照明分布',
+      },
+      timeApart:
+        '{{file}}：{{channel}} 的参考图像与视频的采集时间相差 {{hours}} 小时。如果其间显微镜重新校准过，请重新采集。',
+    },
     projectRequired: '您必须先选择项目才能上传图像',
     pending: '等待中',
     uploading: '上传中',
@@ -486,6 +521,7 @@ export default {
         correctingDriftPosition: '正在校正漂移（位置 {{index}}/{{total}}）',
         position: '位置 {{index}}/{{total}}',
         generatingThumbnail: '正在生成缩略图',
+        flatField: '正在生成照明分布',
         persistingPositions: '正在保存位置',
         videoReady: '视频已就绪',
       },
@@ -1834,6 +1870,8 @@ export default {
           '所有帧处理完毕后会自动进行跨帧追踪，让每条纤维获得稳定的身份与颜色。在此之前，从项目页面分割的每一帧会结合前后两帧的曲线再解码一次，使同一条纤维在各帧中的划分保持一致；您编辑过或在编辑器中重新分割的帧保持不变。',
         kymographs:
           '一旦视频有了已跟踪的微管，项目页面就会提供“时空图”视图，视频编辑器会提供打开时空图编辑器的“时空图”按钮。',
+        flatField:
+          '上传时的平场校正（可选）：在上传对话框中勾选“校正不均匀照明”，并为每个荧光通道添加一张荧光溶液图像。由此测得的照明分布用于除微管导出和时空图中扣除背景后的强度，使位于角落的微管与位于中心的同一根微管读数一样亮（未校正时，角落的读数最多暗约 40%）。之所以需要溶液图像，是因为原始 TIRF 帧看起来照明均匀：每个像素约 90% 是相机偏置，不均匀性只体现在其上方的少量计数中。没有参考图像时不做任何校正；IRM、添加的通道、静态图像以及以 .mp4 或 .avi 上传的视频（编码帧，而非相机计数）从不校正。其他激光谱线的参考图像、太暗而无法得到可靠分布的、含气泡或腔室边缘的、或过饱和的参考图像都不会使用，上传卡片会说明原因。',
       },
     },
 
@@ -2277,6 +2315,9 @@ export default {
       exportNote: '某个环节失败不会导致整个导出失败。',
       exportNoteText:
         '可选环节失败只会产生警告，压缩包的其余部分照常生成。对于微管强度，降级运行还会记录在压缩包内的 metrics_status.json 以及测量说明的开头 — 在依赖某张表单之前请先查看这两处。',
+      flatFieldNote: '经不均匀照明校正的强度',
+      flatFieldNoteText:
+        '如果视频上传时附带了荧光溶液参考图像，Microtubule Metrics 中的 signalMinusBackground 以及时空图轨迹表和片段表中的 intensity_minus_background 会除以测得的照明分布。最后一列 flatFieldProfile（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。原始条带值和背景值从不改变。',
     },
 
     // 自动化实验
@@ -2322,6 +2363,9 @@ export default {
       retentionNote: '上传的文件会被清理，结果则不会。',
       retentionNoteText:
         '每次运行后输入文件都会保留 30 天，因此任何一次运行都无需重新上传即可重跑。若某次运行留下了已记录但未测量的通道、因某个通道没有角色而停止，或有孔位未被测量（无论原因为何），则这些文件会一直保留，直到您删除该运行。结果会一直保留，直到您删除该任务。等待回答通道问题的任务同样保留其文件 30 天，自上传或最后一次回答起计算；若一直未回答，任务会过期，需要重新上传该文件夹。',
+      flatFieldNote: '默认校正不均匀照明。',
+      flatFieldNoteText:
+        'TIRF 视野边缘较暗，因此运行会根据其自身的溶液通道测量照明分布，并用它除 signal_minus_background 和 net_mean_intensity；flat_field_profile 列给出所用分布，其他所有列保持原始值。没有可用溶液通道的通道不做校正，运行卡片会注明。在上传页面关闭“校正不均匀照明”即可得到简单差值；“重新运行”会保留该选择。',
     },
 
     // Segmenter
@@ -3181,6 +3225,9 @@ export default {
     filesSelected: '已选择 {{count}} 个 .nd2 文件',
     clear: '清除',
     uploadAndProcess: '上传并处理',
+    flatField: '校正不均匀照明（平场校正）',
+    flatFieldHint:
+      '根据该通道的溶液图像测量视野中各点的照明强度，并用该照明分布去除扣除背景后的强度，使角落中的微管与中心的微管读数一致。原始强度列保持不变；没有溶液图像的通道不做校正。',
     uploading: '上传中… {{percent}}%',
     jobStarted: '上传完成 — 已开始处理',
     uploadFailed: '上传失败',
@@ -3222,7 +3269,8 @@ export default {
     notice: {
       unmeasured:
         '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
-      noSolution: '{{channel}} 没有溶液通道：溶液列为空。',
+      noSolution:
+        '{{channel}} 没有溶液通道：溶液列为空，因此无法对其强度进行不均匀照明校正。',
       focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
       saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
       noMicrotubules: '没有微管的孔位（{{count}}）：{{wells}}。',
@@ -3232,6 +3280,10 @@ export default {
         'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
       wellsNotMeasured:
         '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
+      flatField:
+        '{{channel}}：已根据 {{solution}} 校正不均匀照明（图像数：{{count}}，角落亮度为中心的 {{corner}} %，分布 {{profile}}）。',
+      flatNotApplied:
+        '{{channel}}：强度未进行不均匀照明校正，{{reason}}。',
       wellsSkipped: '按您的回答未测量的孔（{{count}}）：{{wells}}。',
     },
     noticeRule: {
@@ -3250,6 +3302,17 @@ export default {
       unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
       segmentationFailed: '所有位置的分割均失败',
       other: '其他原因',
+    },
+    flatReason: {
+      noSolution: '没有溶液通道',
+      weakSolution:
+        '溶液图像太暗，无法得到可靠的分布：相机偏置的微小误差就会使其失真',
+      badFit: '溶液图像无法得到可用的照明分布',
+      notSmooth: '溶液图像不平滑（气泡、边缘或杂质）',
+      saturated: '溶液图像已饱和（过曝）',
+      offsetMismatch: '溶液图像是在不同的相机设置下采集的',
+      otherLine: '为其选择的溶液通道未标明相同的激光谱线',
+      other: '溶液图像无法使用',
     },
     channels: {
       title: '{{name}} 的通道',

@@ -113,17 +113,29 @@ export interface MTGrowthFields {
   timeBasis: FrameTimeBasis | null;
 }
 
-/** Column order, shared by the long and wide writers. */
-export const MT_GROWTH_COLUMNS = [
+/** The four growth columns that shipped first (#713). */
+export const MT_GROWTH_RATE_COLUMNS = [
   'lengthChangePx',
   'framesSincePrevious',
   'growthRatePxPerFrame',
   'growthRateUmPerMin',
-  // Appended after the first four (2026-12-18), never inserted.
+] as const satisfies readonly (keyof MTGrowthFields)[];
+
+/** The clock of a growth record (2026-12-18). In the long `metrics.csv` they
+ *  come after `flatFieldProfile`, which shipped between the two groups, so no
+ *  column moves; in the wide file right after the four rate columns, which are
+ *  already the last there. */
+export const MT_FRAME_TIME_COLUMNS = [
   'secondsSincePrevious',
   'frameTimeS',
   'timeBasis',
 ] as const satisfies readonly (keyof MTGrowthFields)[];
+
+/** Every field of a growth record, in the order of the wide writer. */
+export const MT_GROWTH_COLUMNS = [
+  ...MT_GROWTH_RATE_COLUMNS,
+  ...MT_FRAME_TIME_COLUMNS,
+] as const;
 
 export function blankGrowth(): MTGrowthFields {
   return {

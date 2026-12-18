@@ -60,6 +60,11 @@ COPY --chown=app:app backend/segmentation/models/mt_measure.py /app/models/mt_me
 # apart for months as two copies, and a second estimator would make the next
 # fix reach only one caller.
 COPY --chown=app:app backend/src/services/video/pythonHelpers/channel_registration.py /app/models/channel_registration.py
+# The illumination (flat-field) profile, from the same one home, for the same
+# reason: a run builds it from its own solution fields and divides the
+# background-subtracted readouts by it, with the code the upload and the
+# /mt-metrics and /kymograph endpoints use (see mt_pipeline/flat.py).
+COPY --chown=app:app backend/src/services/video/pythonHelpers/flat_field.py /app/models/flat_field.py
 
 # Where that package lives in THIS image. Set explicitly rather than left to the
 # resolver's fallback search, so a future move of the ML sources fails the build
@@ -100,6 +105,10 @@ assert str(reg) == '/app/models', \
     'registration estimator not resolved from the image copy: %s' % reg; \
 assert mt_pipeline.nd2_io._load_estimator() is not None, \
     'the channel-alignment diagnostic cannot load its estimator'; \
+assert str(_mt_package.ensure_flat_field_on_path()) == '/app/models', \
+    'flat_field not resolved from the image copy'; \
+import flat_field; assert mt_pipeline.flat.flat_field is flat_field, \
+    'the essays flat-field is not the shared one'; \
 focus = mt_pipeline.nd2_io._load_focus_detector(); \
 assert focus is not None, \
     'the out-of-focus check cannot load focus_qc or its calibration'; \
@@ -108,6 +117,7 @@ assert set(focus.calibration.thresholds) == {'irm', 'fluor'}, \
 print('essays module import OK; microtubule from', microtubule.__file__); \
 print('shared measurement from', mt_measure.__file__); \
 print('shared estimator from', channel_registration.__file__); \
+print('shared flat-field from', flat_field.__file__); \
 print('focus calibration from', focus.source)"
 
 USER app

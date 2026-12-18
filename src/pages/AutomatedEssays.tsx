@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import EssaysDropzone from '@/components/essays/EssaysDropzone';
 import EssayNotices from '@/components/essays/EssayNotices';
 import EssayChannelDialog from '@/components/essays/EssayChannelDialog';
@@ -63,6 +65,11 @@ const AutomatedEssays: React.FC = () => {
   const queryClient = useQueryClient();
   const [staged, setStaged] = useState<File[]>([]);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  // On by default (owner, 2026-12-17): the run builds the illumination profile
+  // from its own solution channel. Sent with every upload and stored with the
+  // job's options (runOptions), so the run its channel answers start and Rerun
+  // repeat this choice.
+  const [flatField, setFlatField] = useState(true);
   // The job whose channel questions the dialog shows, if any.
   const [asking, setAsking] = useState<{
     id: string;
@@ -97,6 +104,7 @@ const AutomatedEssays: React.FC = () => {
       const folderName = folderNameFromFiles(staged);
       const res = await apiClient.uploadEssays(staged, {
         folderName,
+        options: { flatField },
         onUploadProgress: p => setUploadPct(p),
       });
       return { ...res, folderName };
@@ -225,6 +233,24 @@ const AutomatedEssays: React.FC = () => {
 
           <Card className="p-6 space-y-4">
             <EssaysDropzone disabled={isUploading} onFiles={setStaged} />
+
+            {staged.length > 0 && (
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="essays-flat-field" className="cursor-pointer">
+                  {t('automatedEssays.flatField')}
+                  <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                    {t('automatedEssays.flatFieldHint')}
+                  </span>
+                </Label>
+                <Switch
+                  id="essays-flat-field"
+                  data-testid="essays-flat-field"
+                  checked={flatField}
+                  disabled={isUploading}
+                  onCheckedChange={setFlatField}
+                />
+              </div>
+            )}
 
             {staged.length > 0 && (
               <div className="flex items-center justify-between gap-4 flex-wrap">

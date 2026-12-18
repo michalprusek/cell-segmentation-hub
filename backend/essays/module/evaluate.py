@@ -263,6 +263,12 @@ def build_args() -> argparse.Namespace:
                          "channel, the one in results.csv.")
     ap.add_argument("--solution-name", default=None,
                     help="Comma-separated substrings naming the one solution channel.")
+    # On by default (owner, 2026-12-17): the run's own solution fields describe
+    # the illumination; see mt_pipeline/flat.py.
+    ap.add_argument("--no-flat-field", action="store_true",
+                    help="Do not correct the background-subtracted intensities for "
+                         "uneven illumination (the flat field built from the run's "
+                         "solution channel).")
     # The answers a person gave to the folder's questions (mt_pipeline/answers.py),
     # as the worker's /inspect asked them. Each must answer a question one of the
     # folder's rounds asks, else the run stops before anything is written.
@@ -549,11 +555,12 @@ def main() -> int:
 
     from mt_pipeline import (iter_positions, find_nd2_files, read_headers,
                              resolve, headless_plan, build_wells,
-                             measure_frame, CsvWriter, FailureLog, FocusLog,
+                             build_run_profiles, measure_frame, CsvWriter, FailureLog, FocusLog,
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
     from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, unasked_answers
+    from mt_pipeline.flat import announced as flat_announced, notice_params as flat_notice_params
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
@@ -652,6 +659,23 @@ def main() -> int:
         # job's error field, where a stack trace helps nobody.
         print(f"[error] {exc}", file=sys.stderr)
         return 2
+    # The illumination profile of every measured channel, from the run's own
+    # solution fields. After the weights check (a run that cannot segment
+    # reads no file for this) and BEFORE the first position: the results tables are
+    # written as the run goes, and a profile needs every field. A channel that
+    # gets none is measured uncorrected and the card says why.
+    flats = {} if args.no_flat_field else build_run_profiles(files, plan)
+    for rf in flats.values():
+        if rf.profile is not None:
+            say(Notice("flatField", "info", flat_notice_params(rf)))
+            print(f"[info] flat field for {rf.channel!r}: {rf.label} from "
+                  f"{rf.profile.n_fields} solution field(s), offset "
+                  f"{rf.profile.offset:.1f}, corners "
+                  f"{min(rf.profile.corner_over_centre, default=float('nan')):.2f} of the centre")
+        else:
+            if flat_announced(rf):
+                say(Notice("flatNotApplied", "warn", flat_notice_params(rf)))
+            print(f"[warn] no flat field for {rf.channel!r}: {rf.message}")
     device = resolve_device(args.device)
     thr_label = "model's own" if args.threshold is None else args.threshold
     print(f"[info] device={device}  threshold={thr_label}  "
@@ -819,12 +843,15 @@ def main() -> int:
                 align = ro.alignment
                 focus_cells = focus_result_cells(ro.focus, flagged=pos.focus_flagged)
                 times = ro.times_s
+                run_flat = flats.get((ro.key, tuple(ro.frames.shape[-2:])))
+                flat = run_flat.profile if run_flat is not None else None
                 rows: list[dict] = []
                 for t, frame in enumerate(ro.frames):
                     frame_rows = measure_frame(frame, centerlines,
                                                mt_width=args.mt_width,
                                                bg_margin=args.bg_margin,
-                                               px_um=pos.px_um, geometry=geom)
+                                               px_um=pos.px_um, geometry=geom,
+                                               flat=flat)
                     for r in frame_rows:
                         r["well_id"] = pos.well_id
                         r["position"] = pos.position
@@ -935,6 +962,10 @@ def main() -> int:
                       "focusCalibrated": c.wavelength in FOCUS_CALIBRATED_NM}
                      for c in readouts],
         "unused": unused_channels(plan),
+        # Off (`--no-flat-field`), or one entry per measured channel and frame
+        # size with the profile it was divided by, or why it was not.
+        "flatField": {"enabled": not args.no_flat_field,
+                      "channels": [rf.to_json() for rf in flats.values()]},
         "notices": [n.to_json() for n in notices],
         "files": len(nd2_files),
         "wells": len(layout.wells),

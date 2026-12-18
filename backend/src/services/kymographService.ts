@@ -42,6 +42,12 @@ import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
 import {
+  channelShifts,
+  readFlatFieldEntries,
+  readRegistrationOffsetsIn,
+  type FlatFieldProfileJson,
+} from './video/containerSidecars';
+import {
   contextFramePolylines,
   loadFrameMetadata,
   loadKymographContainerRow,
@@ -231,8 +237,15 @@ const CACHE_NAMESPACE = 'kymograph';
  *
  *  6 (2026-12-18): the raw matrix holds levels over its range, not whole
  *  counts (`rawPngBase64`), and the result names the ML's answer version
- *  (`answerVersion`). A schema 5 entry would be decoded wrong. */
-const CACHE_SCHEMA_VERSION = 6;
+ *  (`answerVersion`). A schema 5 entry would be decoded wrong.
+ *
+ *  7 (2026-12-18, PR #717): a detecting request of a container uploaded with
+ *  a flat-field reference sends the channel's illumination profile, so its
+ *  trajectories' `intensityMinusBackground` is corrected, and every result
+ *  names the profile in `flatFieldProfile` (null when uncorrected). A schema
+ *  6 entry has no such field; the profile itself cannot change under a key,
+ *  as the sidecar is written once at upload. */
+const CACHE_SCHEMA_VERSION = 7;
 
 /** 30 minutes.
  *
@@ -531,6 +544,11 @@ export interface KymographServiceResult {
   /** The KymoButler weight variant the ML detected with; null when it did not
    *  detect (or is older than the field). */
   kymobutlerWeights: string | null;
+  /** The illumination profile the trajectories' `intensityMinusBackground`
+   *  was divided by (`<reference file>:<reference channel>:<id>`), or null when
+   *  it was not: no reference at upload, a channel it did not cover, an added
+   *  channel, or nothing measured. Signal and background stay raw counts. */
+  flatFieldProfile: string | null;
   /** The sampled matrix as a base64 16-bit single-channel grayscale PNG
    *  (rows = `rowFrames`, columns = samples along the MT) whose levels span
    *  `rawRange`: `q = rint((kymo - min) / (max - min) * 65535)`, so a
@@ -584,6 +602,17 @@ const TRACK_MODE_FRAME_FILTER_ERROR =
 
 const TRACK_ID_RE = new RegExp(KYMO_LIMITS.idPattern);
 
+/** The container's directory: its original, sidecars and `frames/`. */
+function containerDirPath(projectId: string, videoContainerId: string): string {
+  return path.join(
+    config.UPLOAD_DIR,
+    'projects',
+    projectId,
+    'images',
+    videoContainerId
+  );
+}
+
 /** Resolves the on-disk PNG path for a given frame + channel. */
 export function framePngPath(
   projectId: string,
@@ -592,15 +621,93 @@ export function framePngPath(
   channelName: string
 ): string {
   return path.join(
-    config.UPLOAD_DIR,
-    'projects',
-    projectId,
-    'images',
-    videoContainerId,
+    containerDirPath(projectId, videoContainerId),
     'frames',
     String(frameIndex).padStart(4, '0'),
     `${channelName}.png`
   );
+}
+
+/**
+ * The ML `flat_field` of a measuring request: the channel's illumination
+ * profile from the container's `flat_field.json`, and the shift every stored
+ * frame carries (`registration.json`, registration composed with drift
+ * correction) so F is read at the sensor pixel. Undefined when the channel has
+ * no profile, which is every container uploaded without a reference, and for
+ * an added (PNG-backed) channel, which was not acquired with the reference.
+ *
+ * The C-axis index of a volume channel is its index in `channels`: PNG-backed
+ * channels are always appended after them (the MT metrics export relies on the
+ * same rule in `resolveChannelIndices`).
+ */
+async function kymographFlatField(
+  container: { id: string; projectId: string; channels: unknown },
+  sourceChannel: string
+): Promise<MlKymographBody['flat_field']> {
+  return (await kymographFlatFieldEntry(container, sourceChannel))?.body;
+}
+
+/** `kymographFlatField` and the id of the profile it sends, from one read of
+ *  the sidecar. */
+interface KymographFlatFieldEntry {
+  body: NonNullable<MlKymographBody['flat_field']>;
+  id: string | null;
+}
+
+async function kymographFlatFieldEntry(
+  container: { id: string; projectId: string; channels: unknown },
+  sourceChannel: string
+): Promise<KymographFlatFieldEntry | undefined> {
+  const channels = Array.isArray(container.channels)
+    ? (container.channels as Array<{ name?: unknown; pngBacked?: unknown }>)
+    : [];
+  const cIndex = channels.findIndex(c => c?.name === sourceChannel);
+  if (cIndex < 0 || channels[cIndex]?.pngBacked === true) {
+    return undefined;
+  }
+  const dir = containerDirPath(container.projectId, container.id);
+  const entry = (await readFlatFieldEntries(dir))[sourceChannel];
+  if (!entry) {
+    return undefined;
+  }
+  return {
+    body: {
+      profile: entry.profile,
+      shifts: channelShifts(await readRegistrationOffsetsIn(dir), cIndex),
+    },
+    id: entry.id,
+  };
+}
+
+/** What a measuring request of a channel sends as `flat_field`. */
+export interface KymographFlatFieldStamp {
+  /** A hash of the exact payload, or 'none' when nothing is sent. */
+  stamp: string;
+  /** The id of the profile sent (`FlatFieldProfile.id`), which the ML's
+   *  answer names; null when none is sent or the sidecar names no id. */
+  profileId: string | null;
+}
+
+/**
+ * A stamp of what a measuring request of the channel sends as `flat_field`
+ * (`kymographFlatField`). The kymograph store names its auto part by the
+ * hash (`kymographRenderStore.ts`), since the trajectories' intensities
+ * depend on it and the image does not, and keeps an answer only when it
+ * names the profile with this id.
+ */
+export async function kymographFlatFieldStamp(
+  container: { id: string; projectId: string; channels: unknown },
+  sourceChannel: string
+): Promise<KymographFlatFieldStamp> {
+  const entry = await kymographFlatFieldEntry(container, sourceChannel);
+  if (!entry) {
+    return { stamp: 'none', profileId: null };
+  }
+  const sent = JSON.stringify(entry.body);
+  return {
+    stamp: createHash('sha1').update(sent).digest('hex'),
+    profileId: entry.id,
+  };
 }
 
 /** Raw ``Segmentation.polygons`` JSON for the named frames, keyed by frame
@@ -984,6 +1091,15 @@ interface MlKymographBody {
     source: KymoTrajectorySource;
     points: Array<[number, number]>;
   }>;
+  /** The channel's illumination profile and the frames' stored shifts
+   *  (`[dy, dx]` by absolute frameIndex); see `kymographFlatField`. Sent only
+   *  with `detect_velocity` and only when the channel has a profile, so every
+   *  other body is unchanged and an un-recreated ml (`extra="forbid"`) never
+   *  sees it unless a reference was uploaded. */
+  flat_field?: {
+    profile: FlatFieldProfileJson;
+    shifts: Record<string, [number, number]>;
+  };
 }
 
 /** Supplied trajectories (frameIndex space) as the ML measures them.
@@ -1125,6 +1241,12 @@ async function buildMlBody(
   }
   const trackedMode = trackId !== null;
 
+  // Only a measuring request reads intensities; the ML ignores the field
+  // otherwise, so it is not even looked up.
+  const flatField = detectVelocity
+    ? await kymographFlatField(container, sourceChannel)
+    : undefined;
+
   // Calibration: null when the upload carried no pixel size / frame interval
   // (older videos, non-microscopy formats). Resolved BEFORE the ML call so the
   // calibration + velocity cut-off can be forwarded (the ML service applies the
@@ -1179,6 +1301,7 @@ async function buildMlBody(
     // Absent unless the caller supplied trajectories, so every other body is
     // unchanged. An empty list is sent as one: measure nothing, do not detect.
     ...(suppliedTracks !== undefined ? { tracks: suppliedTracks } : {}),
+    ...(flatField ? { flat_field: flatField } : {}),
     ...rowTimesField(container, framesPayload),
   };
   return { body, trackedMode, trackId, trackPlan };
@@ -1244,6 +1367,9 @@ interface MlKymographPayload {
   velocity_error?: string;
   profiles?: Array<{ frame: number; png_base64: string }>;
   kymobutler_weights?: string | null;
+  flat_field_profile?: string | null;
+  /** Why the profile sent was NOT applied (fitted for another frame size). */
+  flat_field_skipped?: string | null;
   /** Present (non-null) only when the request set `include_raw`. */
   raw_png_b64?: string | null;
   raw_min?: number | null;
@@ -1279,6 +1405,13 @@ function mapMlPayload(
 ): KymographServiceResult {
   const { videoContainerId, polylineId, sourceChannel, detectVelocity } = input;
   const { trackedMode, trackId } = built;
+  if (typeof payload.flat_field_skipped === 'string') {
+    logger.warn(
+      'Kymograph: flat-field profile not applied; intensities are uncorrected',
+      'KymographService',
+      { videoContainerId, sourceChannel, reason: payload.flat_field_skipped }
+    );
+  }
   const pixelSizeUm = plan.container.pixelSizeUm ?? null;
   const frameIntervalMs = plan.container.frameIntervalMs ?? null;
 
@@ -1544,6 +1677,10 @@ function mapMlPayload(
     kymobutlerWeights:
       typeof payload.kymobutler_weights === 'string'
         ? payload.kymobutler_weights
+        : null,
+    flatFieldProfile:
+      typeof payload.flat_field_profile === 'string'
+        ? payload.flat_field_profile
         : null,
     ...rawOf(payload),
     answerVersion: answerVersion(payload),

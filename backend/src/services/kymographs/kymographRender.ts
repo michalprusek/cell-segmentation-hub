@@ -33,6 +33,7 @@ import {
   DEFAULT_INTENSITY_WIDTH,
   KymographTrackNotFoundError,
   buildKymograph,
+  kymographFlatFieldStamp,
   type KymographCallOptions,
   type KymographServiceInput,
   type KymographServiceResult,
@@ -291,6 +292,7 @@ export async function renderKymographTrack(
     velocityError: result.velocityError ?? null,
     detection,
     geometryHash,
+    flatFieldProfile: result.flatFieldProfile ?? null,
   };
 }
 
@@ -315,12 +317,15 @@ async function storeTarget(
       return null;
     }
     const frameStamp = await channelFrameStamp(container, index.frames, channel);
+    const flat = await kymographFlatFieldStamp(container, channel);
     return {
       container,
       trackId,
       channel,
       answerVersion,
       frameStamp,
+      flatField: flat.stamp,
+      flatFieldProfileId: flat.profileId,
       version: kymographStoreVersion({
         geometryHash,
         channel,

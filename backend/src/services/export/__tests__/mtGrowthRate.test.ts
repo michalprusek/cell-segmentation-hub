@@ -12,7 +12,9 @@ import {
   computeMTGrowth,
   copiedFrameIndices,
   isRigidCopy,
+  MT_FRAME_TIME_COLUMNS,
   MT_GROWTH_COLUMNS,
+  MT_GROWTH_RATE_COLUMNS,
   type MTGrowthObservation,
 } from '../mtGrowthRate';
 
@@ -514,5 +516,9 @@ describe('MT_GROWTH_COLUMNS', () => {
       'timeBasis',
     ]);
     expect(Object.keys(blankGrowth())).toEqual([...MT_GROWTH_COLUMNS]);
+    // The long writer puts `flatFieldProfile` between the two groups.
+    expect([...MT_GROWTH_RATE_COLUMNS, ...MT_FRAME_TIME_COLUMNS]).toEqual([
+      ...MT_GROWTH_COLUMNS,
+    ]);
   });
 });

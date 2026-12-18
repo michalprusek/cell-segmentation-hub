@@ -24,7 +24,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, act } from '@testing-library/react';
 import { render } from '@/test/utils/test-utils';
 import type { UploadSession } from '@/contexts/UploadContext';
 
@@ -438,6 +438,93 @@ describe('FloatingUploadProgress', () => {
       expect(
         screen.getByText('Correcting stage drift — a.nd2')
       ).toBeInTheDocument();
+    });
+  });
+
+  // What the server said about the flat-field references, per file.
+  describe('Result notices', () => {
+    const applied = {
+      key: 'images.flatField.applied',
+      params: { file: 'movie.nd2', channels: 'TIRF_488' },
+      level: 'info' as const,
+    };
+    const skipped = {
+      key: 'images.flatField.notApplied',
+      params: { file: 'movie.nd2', channel: 'TIRF_561' },
+      reasonKey: 'images.flatField.reason.weakReference',
+      level: 'warn' as const,
+    };
+
+    it('translates each notice, the reason included', () => {
+      setActive(
+        baseSession({
+          status: 'completed',
+          successCount: 1,
+          totalFiles: 1,
+          notices: [applied, skipped],
+        })
+      );
+
+      render(<FloatingUploadProgress />);
+
+      const lines = screen.getAllByTestId('upload-notice');
+      expect(lines.map(l => l.getAttribute('data-level'))).toEqual([
+        'info',
+        'warn',
+      ]);
+      expect(lines[0]).toHaveTextContent(
+        'movie.nd2: intensities of TIRF_488 will be corrected for uneven illumination.'
+      );
+      expect(lines[1]).toHaveTextContent(
+        'movie.nd2: TIRF_561 will not be corrected for uneven illumination, ' +
+          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it.'
+      );
+      expect(
+        screen.queryByText(/images\.flatField\./)
+      ).not.toBeInTheDocument();
+    });
+
+    it('a warning keeps the finished card open until the user closes it', () => {
+      setActive(
+        baseSession({
+          status: 'completed',
+          successCount: 1,
+          totalFiles: 1,
+          notices: [applied, skipped],
+        })
+      );
+
+      render(<FloatingUploadProgress />);
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(mockClearSession).not.toHaveBeenCalled();
+      expect(screen.getByTestId('upload-notices')).toBeInTheDocument();
+    });
+
+    it('a card with only good news still closes by itself', () => {
+      setActive(
+        baseSession({
+          status: 'completed',
+          successCount: 1,
+          totalFiles: 1,
+          notices: [applied],
+        })
+      );
+
+      render(<FloatingUploadProgress />);
+      act(() => {
+        vi.advanceTimersByTime(8000);
+      });
+
+      expect(mockClearSession).toHaveBeenCalledWith('sess-1');
+    });
+
+    it('renders no notice list for an upload without notices', () => {
+      setActive(baseSession({ status: 'completed' }));
+      render(<FloatingUploadProgress />);
+      expect(screen.queryByTestId('upload-notices')).not.toBeInTheDocument();
     });
   });
 });

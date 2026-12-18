@@ -1639,6 +1639,34 @@ describe('KymographEditor: the rest of the page', () => {
   // An edit keeps the trajectory's id (here a moved vertex), and until it is
   // measured the table shows the numbers of the points before: a file written
   // then would pair those numbers with the new points.
+  it('the trajectories CSV names the flat-field profile of the trajectories call, after time_edge (#717)', async () => {
+    const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
+    vi.mocked(renderKymographTrack).mockImplementation(
+      async (_c, trackId, req) =>
+        req.mode === 'image'
+          ? // The picture is never corrected: its answer names no profile.
+            imageResponse({ trackId })
+          : savedResponse(trackId === 'track_B' ? SET_B : SET, {
+              flatFieldProfile: LABEL,
+            })
+    );
+    renderPage();
+    await loaded();
+    await waitFor(() => expect(velocityCsv()).toBeEnabled());
+    fireEvent.click(velocityCsv());
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    await waitFor(() => expect(calls).toHaveLength(1));
+    const [header, ...rows] = (await textOf(calls[0][0])).split('\n');
+    expect(header.split(',').slice(-2)).toEqual([
+      'time_edge',
+      'flat_field_profile',
+    ]);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.endsWith(`,${LABEL}`)).toBe(true);
+    }
+  });
+
   it('Velocity CSV waits while an edit is measured, then holds the numbers of the new points', async () => {
     const measured = held<KymoRenderResponse>();
     vi.mocked(renderKymographTrack).mockImplementation(
@@ -1711,10 +1739,11 @@ describe('KymographEditor: the rest of the page', () => {
     const calls = vi.mocked(downloadBlob).mock.calls;
     expect(calls).toHaveLength(1);
     const lines = (await textOf(calls[0][0])).split('\n');
+    // ... edge_touch, time_edge, then flat_field_profile: empty, this video
+    // has no fluorescent-solution reference.
     expect(lines.slice(1)).toEqual([
-      // ... edge_touch, time_edge
-      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none,none',
-      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none,none',
+      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none,none,',
+      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none,none,',
     ]);
   });
 

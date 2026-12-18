@@ -1219,6 +1219,7 @@ export async function exportMicrotubuleKymographs(
                 ph.intensityMinusBackground,
                 result.pixelSizeUm,
                 result.frameIntervalMs,
+                result.flatFieldProfile ?? null,
                 result.timeBasis,
               ])
             );
@@ -1244,6 +1245,7 @@ export async function exportMicrotubuleKymographs(
               // null from an ML older than the field: an empty cell, which
               // says "not known", never 'none'.
               tr.timeEdge,
+              result.flatFieldProfile ?? null,
               result.timeBasis,
             ]);
           }

@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
+import * as fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -174,6 +175,18 @@ async function exportInto(
   return (await fs.readdir(path.join(outDir, 'kymographs'))).sort();
 }
 
+/**
+ * The global test setup mocks `fs/promises` with a `readFile` that resolves to
+ * undefined, and the real service reads the container's `flat_field.json`
+ * through it: undefined is "present but unreadable", a warning. No video here
+ * was uploaded with a reference, so answer as the disk would: ENOENT.
+ */
+const noFlatFieldSidecars = (): void => {
+  vi.mocked(fsp.readFile).mockRejectedValue(
+    Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' })
+  );
+};
+
 /** Every item the ML service was posted, in order. */
 const postedItems = <T>(): T[] =>
   mockAxios.post.mock.calls.flatMap(c => (c[1] as { items: T[] }).items);
@@ -185,9 +198,11 @@ describe('exportMicrotubuleKymographs on a duplicated frame row', () => {
     vi.clearAllMocks();
     outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mtkymo-dup-'));
     answerEveryItem();
+    noFlatFieldSidecars();
   });
 
   afterEach(async () => {
+    vi.mocked(fsp.readFile).mockReset();
     await fs.rm(outDir, { recursive: true, force: true });
   });
 
@@ -287,9 +302,11 @@ describe('exportMicrotubuleKymographs on a tracked video', () => {
     vi.clearAllMocks();
     outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mtkymo-tracked-'));
     answerEveryItem();
+    noFlatFieldSidecars();
   });
 
   afterEach(async () => {
+    vi.mocked(fsp.readFile).mockReset();
     await fs.rm(outDir, { recursive: true, force: true });
   });
 

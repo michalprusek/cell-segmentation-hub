@@ -440,14 +440,53 @@ describe('submitJob asks the folder first', () => {
   it('the upload\'s options are kept and handed to the run its answers start', async () => {
     inspectReplies = [inspection([Q1_NEW])];
     const { jobId } = await svc().submitJob(USER, upload, { threshold: 0.4, noOverlays: true });
-    expect(table[0].runOptions).toEqual({ threshold: 0.4, noOverlays: true });
+    // flatField stored resolved: the request did not send it, so on.
+    expect(table[0].runOptions).toEqual({ threshold: 0.4, noOverlays: true, flatField: true });
 
     inspectReplies = [inspection([])];
     await expect(
       svc().answerChannels(USER, jobId, [{ q: 'Q1', target: 'New', value: 'measure' }])
     ).resolves.toEqual({ ok: true, status: 'queued' });
     expect(posted('/process')).toEqual([
-      expect.objectContaining({ options: { threshold: 0.4, noOverlays: true } }),
+      expect.objectContaining({ options: { threshold: 0.4, noOverlays: true, flatField: true } }),
+    ]);
+  });
+
+  // The flat-field switch (PR #717) is the one option the page sends. It lives
+  // in runOptions like the others, stored resolved, so every run of the job
+  // repeats it: the run the answers start and a rerun (below).
+  it.each([
+    [{}, true],
+    [{ flatField: false }, false],
+    [{ flatField: true }, true],
+  ])('an upload with %j stores the flat-field switch as %s and runs with it', async (options, on) => {
+    inspectReplies = [inspection([])];
+    await svc().submitJob(USER, upload, options);
+    expect(table[0].runOptions).toEqual({ flatField: on });
+    expect(posted('/process')).toEqual([expect.objectContaining({ options: { flatField: on } })]);
+  });
+
+  it('a request that names its channels is dispatched with the switch it sent', async () => {
+    await svc().submitJob(USER, upload, { irmName: 'IRM', flatField: false });
+    expect(posted('/inspect')).toEqual([]);
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ options: { irmName: 'IRM', flatField: false } }),
+    ]);
+  });
+
+  it('flat field switched off at the upload stays off in the run its answers start', async () => {
+    inspectReplies = [inspection([Q1_NEW])];
+    const { jobId } = await svc().submitJob(USER, upload, { flatField: false });
+    expect(posted('/process')).toEqual([]);
+
+    inspectReplies = [inspection([])];
+    const answer = { q: 'Q1', target: 'New', value: 'measure' };
+    await expect(svc().answerChannels(USER, jobId, [answer])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ options: { flatField: false }, answers: [answer] }),
     ]);
   });
 
@@ -1174,6 +1213,52 @@ describe('rerunJob reads the folder with the stored answers', () => {
     });
     expect(table[0]).toMatchObject({ status: 'completed', resultZipKey: 'job-1.zip', updatedAt: AT });
     expect(posted('/process')).toEqual([]);
+  });
+
+  it('Run again keeps the flat-field switch of the run it repeats, with the stored answers', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS, runOptions: { flatField: false } })];
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ jobId: JOB, options: { flatField: false }, answers: ANSWERS }),
+    ]);
+    // Kept for the next rerun.
+    expect(table[0].runOptions).toEqual({ flatField: false });
+  });
+
+  it('a job from before the flat-field switch is sent without it and not rewritten', async () => {
+    // The worker corrects only for flatField: true (essays_api.py), so this
+    // rerun runs uncorrected, as the job first ran; no migration touched it.
+    table = [jobRow({ status: 'completed', runOptions: null })];
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process')).toEqual([expect.objectContaining({ jobId: JOB, options: {} })]);
+    expect(table[0].runOptions).toBeNull();
+  });
+
+  it('a rerun that asks again keeps the switch for the run its new answers start', async () => {
+    table = [jobRow({ status: 'completed', runOptions: { flatField: false } })];
+    inspectReplies = [inspection([Q1_NEW])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toMatchObject({ ok: true, status: AWAITING_CHANNELS });
+    expect(posted('/process')).toEqual([]);
+
+    inspectReplies = [inspection([])];
+    await expect(svc().answerChannels(USER, JOB, [ANSWERS[0]])).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ jobId: JOB, options: { flatField: false }, answers: [ANSWERS[0]] }),
+    ]);
+  });
+
+  it('a job whose options name its channels and switch the flat field off reruns so', async () => {
+    table = [jobRow({ status: 'completed', runOptions: { irmName: 'IRM', flatField: false } })];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/inspect')).toEqual([]);
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ options: { irmName: 'IRM', flatField: false } }),
+    ]);
   });
 
   it('a job whose options name its channels is not asked, and runs with them', async () => {

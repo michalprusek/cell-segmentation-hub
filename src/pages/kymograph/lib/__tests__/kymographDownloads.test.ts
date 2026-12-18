@@ -49,6 +49,7 @@ describe('trajectory CSV', () => {
       'bright',
       'edge_touch',
       'time_edge',
+      'flat_field_profile',
     ]);
   });
 
@@ -63,11 +64,29 @@ describe('trajectory CSV', () => {
 
     expect(csv.split('\n')).toEqual([
       TRAJECTORY_CSV_HEADER.join(','),
-      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first',
+      // No profile given: an empty flat_field_profile cell, last.
+      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first,',
       // Too few points to be measured, or not measured yet: track and source,
-      // then 11 empty cells.
-      '2,manual,,,,,,,,,,,',
-      '3,edited,,,,,,,,,,,',
+      // then 12 empty cells.
+      '2,manual,,,,,,,,,,,,',
+      '3,edited,,,,,,,,,,,,',
+    ]);
+  });
+
+  it('names the flat-field profile on every measured row, and only there', () => {
+    const csv = trajectoriesToCsv(
+      [traj('a1', 'auto'), traj('m_1', 'manual')],
+      new Map([
+        ['a1', METRICS],
+        ['m_1', null],
+      ]),
+      'insol.nd2:488:a1b2c3d4e5f6'
+    );
+
+    expect(csv.split('\n').slice(1)).toEqual([
+      // time_edge, then the profile: the two columns coexist.
+      '1,auto,0.123,0.5,3.25,1.5,,100,20,80,false,left,first,insol.nd2:488:a1b2c3d4e5f6',
+      '2,manual,,,,,,,,,,,,',
     ]);
   });
 });
