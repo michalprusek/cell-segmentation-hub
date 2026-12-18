@@ -151,10 +151,15 @@ const AutomatedEssays: React.FC = () => {
   const rerunMutation = useMutation({
     mutationFn: (job: EssayJob) => apiClient.rerunEssayJob(job.id),
     onSuccess: (res, job) => {
-      // A job nobody answered questions for is asked first; a folder that
-      // asks now waits for its answers instead of running on defaults.
-      if (res.status === 'awaiting_channels') {
-        toast.info(t('automatedEssays.channelsAsked'));
+      // The folder is read first, with the answers the job has; a folder that
+      // asks now waits for its answers instead of running on defaults or on
+      // answers it no longer takes.
+      if (res.status === 'awaiting_channels' && res.channelsPending) {
+        // The worker could not read it now: nothing to ask yet, the card
+        // says the job waits, and the server starts or asks by itself.
+        toast.info(t('automatedEssays.rerunChannelsPending'));
+      } else if (res.status === 'awaiting_channels') {
+        toast.info(t('automatedEssays.rerunChannelsAsked'));
         setAsking({ id: job.id, name: job.name });
       } else if (res.status === 'failed') {
         // Read again, the folder cannot be measured: nothing started, and
@@ -351,9 +356,11 @@ const AutomatedEssays: React.FC = () => {
                       >
                         <Info className="h-3 w-3 shrink-0 mt-0.5" />
                         <span className="break-words">
-                          {job.status === 'awaiting_channels'
-                            ? t('automatedEssays.awaitingChannels')
-                            : t('automatedEssays.stoppedForChannels')}
+                          {job.status !== 'awaiting_channels'
+                            ? t('automatedEssays.stoppedForChannels')
+                            : job.channelQuestionsChanged
+                              ? t('automatedEssays.channelsChanged')
+                              : t('automatedEssays.awaitingChannels')}
                         </span>
                       </div>
                     )}

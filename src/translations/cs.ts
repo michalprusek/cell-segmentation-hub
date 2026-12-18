@@ -2417,7 +2417,7 @@ export default {
         step3:
           'Vyčkejte — úlohy běží po jedné a seznam se sám obnovuje, dokud něco běží',
         step4:
-          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání. Úloha, ke které nikdo na otázky neodpovídal, nejdřív složku znovu načte a zeptá se, pokud teď nějaké otázky klade',
+          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání. Spustit znovu nejdřív složku načte s odpověďmi, které úloha už má; když se nic dalšího neptá, běh se hned spustí, jinak se zeptá na kartě úlohy, a pokud dřívější odpovědi už nesedí, řekne proč',
       },
       results: 'Co dostanete zpět',
       resultsList: {
@@ -2443,7 +2443,7 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije; Odpovědět později nechá úlohu čekat. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamku bez kanálu IRM nebo bez hlavního kanálu stránka nabídne jen vynechat, protože z ní nejde nic změřit. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije, dokud je složka přijímá; Odpovědět později nechá úlohu čekat. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamku bez kanálu IRM nebo bez hlavního kanálu stránka nabídne jen vynechat, protože z ní nejde nic změřit. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
       mainChannelNote:
         'Je-li fluorescenčních kanálů víc, zvolíte, který bude v results.csv.',
       mainChannelNoteText:
@@ -3378,6 +3378,12 @@ export default {
       'Nahráno — server zatím nedokázal přečíst kanály složky. Zkouší to dál a pak běh spustí sám, nebo se vás zeptá na kartě úlohy.',
     awaitingChannelsPending:
       'Čeká se, až server přečte kanály složky. Běh se pak spustí sám, nebo se vás zeptá tady.',
+    channelsChanged:
+      'Otázky k této složce se od jejího posledního běhu změnily (analýza byla aktualizována). Odpovězte na nové otázky a složka poběží znovu; dokud neodpovíte, nic se nespustí.',
+    rerunChannelsAsked:
+      'Nic se nespustilo: složka se teď ptá na své kanály. Odpovězte a poběží znovu.',
+    rerunChannelsPending:
+      'Server teď nedokázal přečíst kanály složky, takže se nic nespustilo. Zkouší to dál a pak složku spustí sám, nebo se vás zeptá na kartě úlohy.',
     notice: {
       unmeasured:
         'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',

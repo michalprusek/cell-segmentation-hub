@@ -486,6 +486,18 @@ describe('AutomatedEssays job that waits for channel answers', () => {
     expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
   });
 
+  it('a job asked again after a rerun says why beside the answer', async () => {
+    // The answers of its last run no longer fit what the folder asks.
+    mockListEssayJobs.mockResolvedValue([
+      { ...waiting, channelQuestionsChanged: true },
+    ]);
+    renderWaitingPage();
+    expect(await screen.findByTestId('essay-job-questions')).toHaveTextContent(
+      'The questions about this folder have changed since its last run (the analysis was updated). Answer the new questions to run it again; nothing runs until you do.'
+    );
+    expect(screen.getByTestId('essay-job-answer')).toHaveTextContent('Answer');
+  });
+
   it('an upload whose folder raises questions asks them at once', async () => {
     mockListEssayJobs.mockResolvedValue([]);
     mockUploadEssays.mockResolvedValue({
@@ -561,8 +573,8 @@ describe('AutomatedEssays job that waits for channel answers', () => {
 });
 
 describe('AutomatedEssays run again', () => {
-  // A run nobody answered questions for is asked first: the folder may raise
-  // questions now (a worker update, or a run from before the questions).
+  // A rerun reads the folder first, with the answers the job has: the folder
+  // may raise questions now (a worker update, or a run from before them).
   const finished = job({
     status: 'failed',
     error: 'evaluate.py exited with code 1',
@@ -610,6 +622,28 @@ describe('AutomatedEssays run again', () => {
     expect(
       screen.getByRole('heading', { name: 'Channels of 20260601_201313_389' })
     ).toBeInTheDocument();
+    // A rerun's own words, not the upload's.
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'Nothing was started: the folder now asks questions about its channels. Answer them to run it again.'
+    );
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('a folder the server cannot read now: the job waits, nothing opens', async () => {
+    // The job has answers, and nothing runs on answers the worker has not
+    // checked: it waits for the worker, which the server keeps asking.
+    mockRerunEssayJob.mockResolvedValue({
+      status: 'awaiting_channels',
+      channelsPending: true,
+    });
+    await runAgain();
+    await waitFor(() =>
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.'
+      )
+    );
+    expect(screen.queryByTestId('essay-channel-dialog')).not.toBeInTheDocument();
+    expect(mockGetEssayChannels).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 

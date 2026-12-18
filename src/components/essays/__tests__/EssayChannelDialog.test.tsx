@@ -21,14 +21,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import type { ChannelInspection, ChannelQuestion } from '@/types/essays';
 
-const { mockGet, mockAnswer, mockRerun, mockToastSuccess, mockToastError } =
-  vi.hoisted(() => ({
-    mockGet: vi.fn(),
-    mockAnswer: vi.fn(),
-    mockRerun: vi.fn(),
-    mockToastSuccess: vi.fn(),
-    mockToastError: vi.fn(),
-  }));
+const {
+  mockGet,
+  mockAnswer,
+  mockRerun,
+  mockToastSuccess,
+  mockToastError,
+  mockToastInfo,
+} = vi.hoisted(() => ({
+  mockGet: vi.fn(),
+  mockAnswer: vi.fn(),
+  mockRerun: vi.fn(),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
+  mockToastInfo: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({
   default: {
@@ -38,7 +45,11 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 vi.mock('sonner', () => ({
-  toast: { success: mockToastSuccess, error: mockToastError, info: vi.fn() },
+  toast: {
+    success: mockToastSuccess,
+    error: mockToastError,
+    info: mockToastInfo,
+  },
 }));
 // t() looks keys up in the real English file and fills {{x}} as the app
 // does; a key that is not there comes back unchanged, as in the app.
@@ -509,6 +520,48 @@ describe('EssayChannelDialog after a server change', () => {
     expect(mockGet).toHaveBeenCalledTimes(2);
     expect(onStarted).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('says when Run again finds the server unable to read the folder now', async () => {
+    // The job waits for the worker and its card says so; nothing to ask.
+    mockGet.mockRejectedValue(refused(409, 'ESSAYS_NOTHING_TO_ASK'));
+    mockRerun.mockResolvedValue({
+      status: 'awaiting_channels',
+      channelsPending: true,
+    });
+    open();
+    fireEvent.click(await screen.findByTestId('essay-channel-rerun'));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.'
+    );
+    // Not read again here: the worker cannot say yet.
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('says why it asks again when the answers of the last run no longer fit', async () => {
+    // A rerun read the folder with the job's answers, the worker no longer
+    // took them, and the server stored the questions it asks now, marked.
+    reads({ ...inspection([Q2]), questionsChanged: true });
+    open();
+    const problem = await screen.findByTestId('essay-channel-problem');
+    expect(problem).toHaveTextContent(
+      'The questions about this folder have changed since they were asked (the analysis was updated). Please answer the new ones:'
+    );
+    expect(screen.getByTestId('essay-channel-question')).toHaveAttribute(
+      'data-q',
+      'Q2'
+    );
+    // An ordinary set says nothing of the kind.
+    cleanup();
+    reads(inspection([Q2]));
+    open();
+    expect(await screen.findByTestId('essay-channel-question')).toHaveAttribute(
+      'data-q',
+      'Q2'
+    );
+    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
   });
 
   it('does not call a rerun whose folder cannot be measured started', async () => {

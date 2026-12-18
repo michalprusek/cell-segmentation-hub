@@ -2452,7 +2452,7 @@ export default {
         step3:
           'Espere: los trabajos se ejecutan de uno en uno y la lista se actualiza sola mientras haya algo en marcha',
         step4:
-          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos. Un trabajo cuyas preguntas nadie respondió vuelve a leer primero su carpeta y pregunta si ahora plantea preguntas',
+          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos. «Ejecutar de nuevo» lee primero la carpeta con las respuestas que ya tiene el trabajo; si no hay nada más que preguntar, la ejecución empieza enseguida, y si no, pregunta en la tarjeta del trabajo y explica por qué cuando las respuestas anteriores ya no encajan',
       },
       results: 'Qué recibe',
       resultsList: {
@@ -2477,7 +2477,7 @@ export default {
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo sin canal IRM o sin el canal principal solo se ofrece para dejarlo fuera, porque no se podría medir nada de él. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa mientras la carpeta las siga aceptando; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo sin canal IRM o sin el canal principal solo se ofrece para dejarlo fuera, porque no se podría medir nada de él. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
       mainChannelNote:
         'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
       mainChannelNoteText:
@@ -3419,6 +3419,12 @@ export default {
       'Subida completa — el servidor aún no ha podido leer los canales de la carpeta. Lo sigue intentando y después inicia la ejecución por sí mismo o le pregunta en la tarjeta del trabajo.',
     awaitingChannelsPending:
       'Esperando a que el servidor pueda leer los canales de la carpeta. Después la ejecución empieza por sí sola o se le pregunta aquí.',
+    channelsChanged:
+      'Las preguntas sobre esta carpeta han cambiado desde su última ejecución (el análisis se ha actualizado). Responda a las nuevas preguntas para ejecutarla de nuevo; no se ejecuta nada hasta que responda.',
+    rerunChannelsAsked:
+      'No se ha iniciado nada: la carpeta ahora hace preguntas sobre sus canales. Respóndalas para ejecutarla de nuevo.',
+    rerunChannelsPending:
+      'El servidor no ha podido leer ahora los canales de la carpeta, así que no se ha iniciado nada. Lo sigue intentando y después ejecuta la carpeta por sí mismo o le pregunta en la tarjeta del trabajo.',
     notice: {
       unmeasured:
         '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',

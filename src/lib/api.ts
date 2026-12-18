@@ -3034,17 +3034,24 @@ class ApiClient {
     await this.instance.delete(`/essays/jobs/${jobId}`);
   }
 
-  /** Run a finished job again from the files already on the server. A job
-   *  nobody answered channel questions for is asked first, which reads every
+  /** Run a finished job again from the files already on the server. The
+   *  folder is read first, with the answers the job has, which reads every
    *  file header: no client timeout, nginx and the worker own the ceiling.
-   *  `awaiting_channels`: the folder asks questions now, nothing started. */
-  async rerunEssayJob(jobId: string): Promise<{ status?: string }> {
+   *  `awaiting_channels`: the folder asks questions now, nothing started;
+   *  with `channelsPending`, the worker could not read it now and the job
+   *  waits for it (the server keeps trying), nothing to ask yet. */
+  async rerunEssayJob(
+    jobId: string
+  ): Promise<{ status?: string; channelsPending?: boolean }> {
     const response = await this.instance.post(
       `/essays/jobs/${jobId}/rerun`,
       undefined,
       { timeout: 0 }
     );
-    return { status: response.data?.status };
+    return {
+      status: response.data?.status,
+      channelsPending: response.data?.channelsPending === true,
+    };
   }
 
   /** The channel questions a job waits on, with the folder's channels. The

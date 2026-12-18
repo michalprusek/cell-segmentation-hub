@@ -2445,7 +2445,7 @@ export default {
         step3:
           'Wait — jobs run one at a time and the list refreshes itself while anything is running',
         step4:
-          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time. A job nobody answered questions for reads its folder again first, and asks if the folder raises questions now',
+          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time. Run again reads the folder first, with the answers the job already has; it runs at once when nothing more is asked, and otherwise asks on the job’s card, saying why when the earlier answers no longer fit',
       },
       results: 'What you get back',
       resultsList: {
@@ -2470,7 +2470,7 @@ export default {
         'It measures how much of a frame is occupied by structure standing clear of the noise, so a densely covered field can still pass while defocused; it errs towards keeping data, not towards throwing it away. Its thresholds were fitted on one acquisition, so a different exposure or camera is reported as out_of_calibration in the reason column — that is a note about the threshold, not about your frame.',
       channelNote: 'IRM is segmented, fluorescence is measured.',
       channelNoteText:
-        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them; Answer later keeps the job waiting. A well with no IRM channel is reported as a failure rather than segmented from something else. The page offers only to leave out a well without its IRM channel or without the main channel, since nothing of it could be measured. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
+        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them as long as the folder still takes them; Answer later keeps the job waiting. A well with no IRM channel is reported as a failure rather than segmented from something else. The page offers only to leave out a well without its IRM channel or without the main channel, since nothing of it could be measured. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
       mainChannelNote:
         'With several fluorescence channels, you choose the one in results.csv.',
       mainChannelNoteText:
@@ -3430,6 +3430,12 @@ export default {
       'Upload complete — the server could not read the folder’s channels yet. It keeps trying, then starts the run by itself or asks you on the job’s card.',
     awaitingChannelsPending:
       'Waiting until the server can read the folder’s channels. The run then starts by itself, or you are asked here.',
+    channelsChanged:
+      'The questions about this folder have changed since its last run (the analysis was updated). Answer the new questions to run it again; nothing runs until you do.',
+    rerunChannelsAsked:
+      'Nothing was started: the folder now asks questions about its channels. Answer them to run it again.',
+    rerunChannelsPending:
+      'The server could not read the folder’s channels right now, so nothing was started. It keeps trying, then runs the folder by itself or asks you on the job’s card.',
     notice: {
       unmeasured:
         '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',

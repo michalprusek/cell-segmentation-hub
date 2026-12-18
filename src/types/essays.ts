@@ -121,6 +121,12 @@ export interface ChannelInspection {
   ready: boolean;
   /** A folder no answer can fix, or answers that cannot be followed. */
   error: string | null;
+  /**
+   * Set by the backend, never by the worker: the questions were asked again
+   * because the answers of the job's earlier run no longer fit what the
+   * folder asks (the analysis was updated). The dialog says so above them.
+   */
+  questionsChanged?: boolean;
 }
 
 /** A single Automated Essays run (batch microtubule assay of a .nd2 folder). */
@@ -180,6 +186,12 @@ export interface EssayJob {
    * predates the questions.
    */
   hasChannelQuestions?: boolean;
+  /**
+   * The job waits for answers to questions asked again after a rerun,
+   * because the answers of its earlier run no longer fit (the analysis was
+   * updated). The card says so beside Answer. Absent from an older backend.
+   */
+  channelQuestionsChanged?: boolean;
 }
 
 /** Optional module options the user can tune before running. */

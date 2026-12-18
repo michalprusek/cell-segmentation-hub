@@ -2460,7 +2460,7 @@ export default {
         step3:
           'Patientez : les tâches s’exécutent une par une et la liste se rafraîchit d’elle-même tant qu’une tâche est en cours',
         step4:
-          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter. Une tâche dont personne n’a répondu aux questions relit d’abord son dossier et pose les questions s’il en soulève maintenant',
+          'Téléchargez l’archive, ou utilisez « Relancer » pour retraiter les mêmes fichiers sans les réimporter. « Relancer » relit d’abord le dossier avec les réponses que la tâche a déjà ; s’il n’y a plus rien à demander, le traitement démarre aussitôt, sinon les questions sont posées sur la carte de la tâche, avec la raison si les réponses précédentes ne conviennent plus',
       },
       results: 'Ce que vous recevez',
       resultsList: {
@@ -2485,7 +2485,7 @@ export default {
         'Il mesure quelle part de l’image est occupée par de la structure se détachant nettement du bruit : un champ densément couvert peut donc passer même flou. Il penche du côté de la conservation des données, jamais de leur rejet. Ses seuils ont été ajustés sur une seule acquisition ; une autre exposition ou une autre caméra est donc signalée out_of_calibration dans la colonne reason — c’est une remarque sur le seuil, pas sur votre image.',
       channelNote: 'L’IRM est segmentée, la fluorescence est mesurée.',
       channelNoteText:
-        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Quand cela ne règle pas tout, la page pose ses questions juste après l’import, avant toute exécution : le rôle d’un canal (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM), le canal qui va dans results.csv, le canal de solution qui correspond à un canal mesuré, l’enregistrement qui compte pour un puits enregistré deux fois, et si un puits auquel il manque un canal est mesuré. Quand une exécution a son propre choix par défaut (la plus courte longueur d’onde pour results.csv, aucun canal de solution), il est présélectionné et signalé comme suggestion. Les réponses sont conservées avec la tâche et chaque relance les réutilise ; « Répondre plus tard » laisse la tâche en attente. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Pour un puits sans canal IRM ou sans le canal principal, la page propose seulement de l’écarter, car rien n’y serait mesurable. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
+        'Le modèle a été entraîné sur de l’IRM : les filaments y sont tracés et chaque canal de fluorescence est lu le long de ces tracés. Le rôle d’un canal se déduit de son nom, vérifié par rapport à la configuration optique et au trajet lumineux du microscope ; l’ordre des canaux et des fichiers ne décide de rien. Quand cela ne règle pas tout, la page pose ses questions juste après l’import, avant toute exécution : le rôle d’un canal (un nom comme New, ou TIRF 488 enregistré sur le trajet lumineux IRM), le canal qui va dans results.csv, le canal de solution qui correspond à un canal mesuré, l’enregistrement qui compte pour un puits enregistré deux fois, et si un puits auquel il manque un canal est mesuré. Quand une exécution a son propre choix par défaut (la plus courte longueur d’onde pour results.csv, aucun canal de solution), il est présélectionné et signalé comme suggestion. Les réponses sont conservées avec la tâche et chaque relance les réutilise tant que le dossier les accepte ; « Répondre plus tard » laisse la tâche en attente. Un puits dépourvu de canal IRM est signalé comme un échec plutôt que segmenté à partir d’autre chose. Pour un puits sans canal IRM ou sans le canal principal, la page propose seulement de l’écarter, car rien n’y serait mesurable. Un puits peut être un fichier contenant tous les canaux, ou un fichier par canal — ceux-ci sont appariés d’après le nom du puits dans les noms de fichier.',
       mainChannelNote:
         'Avec plusieurs canaux de fluorescence, vous choisissez celui de results.csv.',
       mainChannelNoteText:
@@ -3433,6 +3433,12 @@ export default {
       'Import terminé — le serveur n’a pas encore pu lire les canaux du dossier. Il continue d’essayer, puis lance le traitement lui-même ou vous pose les questions sur la carte de la tâche.',
     awaitingChannelsPending:
       'En attente que le serveur puisse lire les canaux du dossier. Le traitement démarre ensuite tout seul, ou les questions vous sont posées ici.',
+    channelsChanged:
+      'Les questions sur ce dossier ont changé depuis son dernier traitement (l’analyse a été mise à jour). Répondez aux nouvelles questions pour le relancer ; rien ne s’exécute tant que vous n’avez pas répondu.',
+    rerunChannelsAsked:
+      'Rien n’a été lancé : le dossier pose maintenant des questions sur ses canaux. Répondez-y pour le relancer.',
+    rerunChannelsPending:
+      'Le serveur n’a pas pu lire les canaux du dossier pour le moment, donc rien n’a été lancé. Il continue d’essayer, puis traite le dossier lui-même ou vous pose les questions sur la carte de la tâche.',
     notice: {
       unmeasured:
         '{{channel}} a été enregistré mais pas mesuré. Les fichiers bruts sont conservés jusqu’à ce que vous supprimiez le traitement.',

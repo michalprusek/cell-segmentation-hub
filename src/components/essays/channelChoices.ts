@@ -59,10 +59,10 @@ export function codeText(e: unknown, t: T): string | null {
   return status === 503 ? String(t(`${K}.unavailable`)) : null;
 }
 
-/** Why a run could not be started again, in the reader's language. A job
- *  nobody answered questions for reads its folder first, so the folder's
- *  reasons apply; the texts are a rerun's own (no job waits, no question is
- *  open), and anything else is the plain "could not start". */
+/** Why a run could not be started again, in the reader's language. A rerun
+ *  reads its folder first, so the folder's reasons apply; the texts are a
+ *  rerun's own (no job waits, no question is open), and anything else is the
+ *  plain "could not start". */
 export function rerunErrorText(e: unknown, t: T): string {
   const code = requestCode(e);
   if (code === 'ESSAYS_ANSWERS_IGNORED') {

@@ -105,6 +105,13 @@ export default function EssayChannelDialog({
   const runAgain = (id: string) =>
     rerun.mutate(id, {
       onSuccess: res => {
+        if (res.status === 'awaiting_channels' && res.channelsPending) {
+          // The worker could not read the folder now; the job waits for it
+          // and its card says so. Nothing to ask here yet.
+          toast.info(t('automatedEssays.rerunChannelsPending'));
+          onStarted();
+          return;
+        }
         if (res.status === 'awaiting_channels') {
           void query.refetch();
           return;
@@ -130,6 +137,13 @@ export default function EssayChannelDialog({
       {text}
     </p>
   );
+
+  // A set asked again because the answers of the job's last run no longer
+  // fit (the server marks the set it stored) says so above its first round.
+  const firstNotice: Problem | null =
+    inspection?.questionsChanged === true
+      ? { text: String(t(`${K}.questionsChanged`)), problems: [] }
+      : null;
 
   let body: JSX.Element;
   if (inspection === null) {
@@ -195,7 +209,7 @@ export default function EssayChannelDialog({
         key={`${jobId}:${later?.n ?? 0}`}
         jobId={jobId as string}
         inspection={inspection}
-        notice={later?.notice ?? null}
+        notice={later !== null ? later.notice : firstNotice}
         onRound={(next, notice) =>
           setRound(prev => ({
             jobId: jobId as string,

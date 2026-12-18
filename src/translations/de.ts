@@ -2468,7 +2468,7 @@ export default {
         step3:
           'Warten Sie — Aufträge laufen nacheinander, und die Liste aktualisiert sich selbst, solange etwas läuft',
         step4:
-          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen. Ein Auftrag, dessen Fragen niemand beantwortet hat, liest seinen Ordner zuerst neu und fragt, falls der Ordner jetzt Fragen stellt',
+          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen. „Erneut ausführen“ liest den Ordner zuerst mit den Antworten, die der Auftrag schon hat; gibt es nichts weiter zu fragen, startet der Lauf sofort, sonst wird auf der Karte des Auftrags gefragt, und wenn die früheren Antworten nicht mehr passen, steht dort, warum',
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
@@ -2494,7 +2494,7 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal bietet die Seite nur zum Auslassen an, da sich davon nichts messen ließe. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet, solange der Ordner sie noch annimmt; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal bietet die Seite nur zum Auslassen an, da sich davon nichts messen ließe. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
       mainChannelNote:
         'Bei mehreren Fluoreszenzkanälen wählen Sie, welcher in results.csv kommt.',
       mainChannelNoteText:
@@ -3441,6 +3441,12 @@ export default {
       'Hochladen abgeschlossen — der Server konnte die Kanäle des Ordners noch nicht lesen. Er versucht es weiter und startet den Lauf dann selbst oder fragt Sie auf der Karte des Auftrags.',
     awaitingChannelsPending:
       'Wartet, bis der Server die Kanäle des Ordners lesen kann. Der Lauf startet dann von selbst, oder Sie werden hier gefragt.',
+    channelsChanged:
+      'Die Fragen zu diesem Ordner haben sich seit seinem letzten Lauf geändert (die Analyse wurde aktualisiert). Beantworten Sie die neuen Fragen, um ihn erneut auszuführen; bis dahin läuft nichts.',
+    rerunChannelsAsked:
+      'Es wurde nichts gestartet: Der Ordner stellt jetzt Fragen zu seinen Kanälen. Beantworten Sie sie, um ihn erneut auszuführen.',
+    rerunChannelsPending:
+      'Der Server konnte die Kanäle des Ordners gerade nicht lesen, daher wurde nichts gestartet. Er versucht es weiter und führt den Ordner dann selbst aus oder fragt Sie auf der Karte des Auftrags.',
     notice: {
       unmeasured:
         '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
