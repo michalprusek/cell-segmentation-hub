@@ -44,7 +44,7 @@ const edgeGlyph = (edge: KymoEdgeFlag): string =>
 
 /** Which end(s) of the recording it reaches: time runs down the kymograph, so
  *  the first frame is up. */
-const timeEdgeGlyph = (edge: KymoTimeEdgeFlag): string =>
+const timeEdgeGlyph = (edge: KymoTimeEdgeFlag | undefined): string =>
   edge === 'both' ? '↕' : edge === 'first' ? '↑' : edge === 'last' ? '↓' : '';
 
 /** Both axes in one cell, position first; a dash when it reaches no end. */
@@ -126,9 +126,15 @@ export function KymographMetricsTable({
       </td>
       <td
         className="px-2 py-1 text-center"
-        title={`${String(t(`editor.kymograph.edge.${m.edge}`))}\n${String(
-          t(`editor.kymograph.timeEdge.${m.timeEdge}`)
-        )}`}
+        title={
+          // Without a timeEdge (an older backend) the tooltip says nothing of
+          // the time axis: that it reaches neither end is not known.
+          m.timeEdge
+            ? `${String(t(`editor.kymograph.edge.${m.edge}`))}\n${String(
+                t(`editor.kymograph.timeEdge.${m.timeEdge}`)
+              )}`
+            : String(t(`editor.kymograph.edge.${m.edge}`))
+        }
       >
         {edgeCell(m)}
       </td>

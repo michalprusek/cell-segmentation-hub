@@ -90,7 +90,9 @@ export interface KymoTrajectoryMetrics {
   intensityBackground: number | null;
   intensityMinusBackground: number | null;
   edge: KymoEdgeFlag;
-  timeEdge: KymoTimeEdgeFlag;
+  /** Absent from a backend from before the time axis (2026-12-18): not
+   *  known, which is not 'none'. */
+  timeEdge?: KymoTimeEdgeFlag;
   bright: boolean;
   phases: KymoPhase[];
 }

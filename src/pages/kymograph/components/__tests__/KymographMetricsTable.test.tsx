@@ -139,6 +139,26 @@ describe('KymographMetricsTable', () => {
     ).toHaveTextContent(/^—$/);
   });
 
+  it('says nothing of the time axis when an older backend sent no timeEdge', () => {
+    setup({
+      metrics: view([
+        ['a1', metrics({ edge: 'left', timeEdge: undefined })],
+        ['e_1', metrics({ timeEdge: undefined })],
+      ]),
+    });
+
+    const a1 = within(row('a1')).getByTitle(
+      'Reaches the left end (continues off the microtubule)'
+    );
+    expect(a1).toHaveTextContent(/^←$/);
+    expect(
+      within(row('e_1')).getByTitle('Stays within the microtubule')
+    ).toHaveTextContent(/^—$/);
+    expect(
+      document.querySelector('[title*="editor.kymograph.timeEdge"]')
+    ).toBeNull();
+  });
+
   it('shows the velocity in µm/s, or in px/fr without a calibration', () => {
     setup();
 
