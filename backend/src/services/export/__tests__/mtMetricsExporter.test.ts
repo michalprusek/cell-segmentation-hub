@@ -95,6 +95,17 @@ describe('videoPixelScale', () => {
     );
     expect(videoPixelScale(1.6, 0.073)).toBe(1.6);
   });
+
+  // The dialog prefills from the videos' own calibration, so a one-video
+  // project of a 72 dpi TIFF sends 352.78 as the prefill: it must not come
+  // back in as the fill-in. Typed, it is the user's call.
+  it('passes over a print resolution offered as the fill-in, not when typed', () => {
+    const dpi72 = 25_400 / 72;
+    expect(videoPixelScale(dpi72, dpi72)).toBeNull();
+    expect(videoPixelScale(null, dpi72)).toBeNull();
+    expect(videoPixelScale(0.0722, dpi72)).toBe(0.0722);
+    expect(videoPixelScale(dpi72, dpi72, true)).toBe(dpi72);
+  });
 });
 
 // ---------------------------------------------------------------------------

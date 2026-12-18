@@ -54,6 +54,8 @@ import {
   computeMTMetrics,
   computeMTGeometry,
   writeMTMetrics,
+  plausibleVideoScale,
+  MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsRow,
   type MTChannelSummaryRow,
   type MTVideoTiming,
@@ -2283,6 +2285,16 @@ export class ExportService {
     // Typed in the dialog or sent by an API caller: it replaces each video's
     // own pixel size. A prefill (or the project's value) only fills in.
     const explicitScale = scale !== null && options.pixelScalePrefilled !== true;
+    if (!explicitScale && scale !== null && plausibleVideoScale(scale) === null) {
+      // A print resolution prefilled from a video's own calibration (see
+      // `videoPixelScale`): passed over, so say why the µm columns are blank.
+      logger.warn(
+        `MT metrics: fill-in scale ${scale} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+          '(a print resolution); videos without a pixel size of their own stay in px',
+        'ExportService',
+        { projectId, scale }
+      );
+    }
     const frameInputs = images.map(i => ({
       id: i.id,
       name: i.name,

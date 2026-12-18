@@ -12,10 +12,12 @@
  * **Multi-position ND2** (well-plate / multipoint acquisitions) fan out into
  * *several* containers — one per XY position — because each position is a
  * distinct field of view, not a time frame. The pre-created container row is
- * reused as position 0; positions 1..N-1 get fresh container rows. All
- * positions share the single ``original.nd2`` stored under position 0's dir
- * (copying an 800 MB source N times would be wasteful), so their
- * ``originalPath`` points there.
+ * reused as position 0; positions 1..N-1 get fresh container rows. Each
+ * position gets its own single-position ``original.tif`` (the metrics reader
+ * cannot index the source ND2 by position), which its ``originalPath`` points
+ * to; the source ND2 is deleted once every position is split out. The TIFF
+ * carries no OME ``DeltaT``: a position's recorded frame times exist only as
+ * stored at upload (``frameTimesMs``), never re-readable from its original.
  *
  * Failure handling guarantees:
  *

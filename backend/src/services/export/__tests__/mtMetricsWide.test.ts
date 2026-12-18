@@ -340,8 +340,8 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     },
   ];
 
-  // The growth columns come LAST, after every channel block, so no column a
-  // script already reads by position moves.
+  // The growth columns, then the row's scale, come LAST, after every channel
+  // block, so no column a script already reads by position moves.
   const expectedWideHeader = [
     ...WIDE_SHARED_HEADERS,
     ...['IRM', 'TIRF_488'].flatMap(c =>

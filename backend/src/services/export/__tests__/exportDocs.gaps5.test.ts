@@ -146,6 +146,22 @@ describe('generateReadme', () => {
       expect(r).not.toContain('All measurements in pixels');
     });
 
+    it('does not offer a prefilled print resolution as the fill-in', () => {
+      const dpi72 = 25_400 / 72;
+      const r = mtReadme({
+        pixelToMicrometerScale: dpi72,
+        pixelScalePrefilled: true,
+      });
+      expect(r).not.toContain('fills in');
+      expect(r).toContain('a video without one has blank um columns');
+      const guide = generateMetricsGuide('microtubules', {
+        pixelToMicrometerScale: dpi72,
+        pixelScalePrefilled: true,
+      } as ExportOptions);
+      expect(guide).toContain('is passed over as well');
+      expect(guide).not.toContain(`uses ${dpi72} µm/px`);
+    });
+
     it("falls back to the project's pixel size, as the export does", () => {
       const r = mtReadme({}, 0.065);
       expect(r).toContain('0.065 um/pixel fills in');

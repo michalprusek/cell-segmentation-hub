@@ -121,6 +121,11 @@ function warnImplausibleVideoScale(
  * `pixelSizeUm` (read from its file at upload) wins when it is plausible
  * ({@link MT_MAX_VIDEO_UM_PER_PX}); the export's scale fills in for a video
  * without one, and replaces every video's when the user typed it (`override`).
+ *
+ * The fill-in passes the same limit: the dialog prefills from the videos' own
+ * calibration (`resolveScalePrefill`), so a project whose one video is a
+ * 72 dpi TIFF arrives with 352.78 as its "prefill" and would otherwise put it
+ * back. Only a value the user TYPED is taken as given.
  */
 export function videoPixelScale(
   videoPixelSizeUm: number | null | undefined,
@@ -131,7 +136,9 @@ export function videoPixelScale(
   if (override && typed !== null) {
     return typed;
   }
-  return plausibleVideoScale(videoPixelSizeUm) ?? typed;
+  return (
+    plausibleVideoScale(videoPixelSizeUm) ?? plausibleVideoScale(exportScale)
+  );
 }
 
 /**
@@ -202,7 +209,8 @@ export interface MTMetricsRow extends MTGrowthFields {
    * not corrected: no reference at upload, a channel the reference did not
    * cover, an IRM or added (PNG-backed) channel, or a geometry-only row. The
    * raw columns (`sum/mean/median/stdIntensity`, the backgrounds) are never
-   * corrected. Appended last, like `channelFrameSource`.
+   * corrected. Appended after the columns that shipped before it, like
+   * `channelFrameSource`.
    */
   flatFieldProfile: string | null;
   /**
@@ -1572,8 +1580,8 @@ function wideHeaders(
     headers.push(competitionColumn('competition', a, b));
     headers.push(competitionColumn('anticorrelation', a, b));
   }
-  // Growth columns at the very END, after the channel and pair blocks, for the
-  // same reason the pair columns sit after the channel blocks: nothing that a
+  // Growth columns after the channel and pair blocks (only the scale follows
+  // them), for the same reason the pair columns sit after the channel blocks: nothing that a
   // script already reads by position moves.
   headers.push(...MT_GROWTH_COLUMNS);
   // The scale the row's µm columns used, after the growth block that shipped

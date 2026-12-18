@@ -76,8 +76,12 @@ function microtubuleReadmeScaleLine(
       `video in the microtubule metrics sheets; ${kymographs}; ${rows}`
     );
   }
-  const fill =
+  // As `exportService` passes it (the request's value, else the project's),
+  // and through the same limit as `videoPixelScale`.
+  const candidate =
     typed ?? (projectScale !== null && projectScale > 0 ? projectScale : null);
+  const fill =
+    candidate !== null && candidate <= MT_MAX_VIDEO_UM_PER_PX ? candidate : null;
   return (
     '- **Scale**: per video, each with its own pixel size from its file ' +
     `(a value above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel, a print resolution, is passed over)` +
@@ -316,9 +320,11 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
   const rule =
     scale !== null && options?.pixelScalePrefilled !== true
       ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video in the Microtubule Metrics sheets, whatever its file says. The kymograph sheets do not take it: they keep each video's own pixel size (their \`pixel_size_um\` column).`
-      : scale !== null
+      : scale !== null && scale <= MT_MAX_VIDEO_UM_PER_PX
         ? `- A video without a usable pixel size of its own uses ${scale} µm/px (the export dialog's prefilled value).`
-        : "- A video without a usable pixel size of its own uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
+        : scale !== null
+          ? `- The export dialog's prefilled ${scale} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} too and is passed over as well: a video without a usable pixel size of its own has blank µm columns (the px columns are always filled).`
+          : "- A video without a usable pixel size of its own uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
   return `
 ## Scale (µm per pixel)
 

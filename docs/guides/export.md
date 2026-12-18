@@ -292,7 +292,7 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   export dialog's prefilled value (or the project's) fills in for a video
   without one. A value above 10 µm/px in the file is a print resolution (a TIFF
   saved at 72 dpi reads as 352.78 µm/px), not a microscope's, and counts as
-  none. A value you type in the dialog, or send with an API export, replaces
+  none; so does a prefilled value above it. A value you type in the dialog, or send with an API export, replaces
   every video's in these sheets, but not in the kymograph sheets, which always
   use the video's own (their `pixel_size_um` column). `lengthUm` and `areaUm2`
   follow the same rule, and the last column, `pixelSizeUm`, is the scale each
