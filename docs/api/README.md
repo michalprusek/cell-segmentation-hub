@@ -616,7 +616,9 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   waiting job's questions are the stored round; a `failed` run that stopped
   for questions before the page asked (its `status.json` records them) is
   inspected live, with the answers it already has (answers the worker
-  refuses are dropped and it is read with none). Owner only; 404 for
+  refuses are set aside and it is read with none; when it then asks nothing,
+  they are removed from the job, so `…/rerun` reads the folder afresh instead
+  of replaying them). Owner only; 404 for
   another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 409
   `ESSAYS_NOTHING_TO_ASK` for a stopped run whose folder, read again (its
   headers cache dropped), asks nothing (run it again instead), 400

@@ -604,10 +604,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     with no answers and no channel options is inspected first (it may now
     wait for answers; an unavailable worker refuses the rerun, nothing
     changed). A legacy exit-3 run (`status.json` questions, input present) is
-    `hasChannelQuestions`, is inspected live (kept answers dropped if
+    `hasChannelQuestions`, is inspected live (kept answers set aside if
     refused; nothing to ask drops `layout_headers.json`, reads again, and
-    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round), and
-    answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round,
+    removing set-aside answers from the row so Run again inspects rather
+    than replays them), and answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
     allowed; the retention sweep expires it to `failed` with
     `automatedEssays.error.channelsExpired`), and the watchdog never touches
     it. The dialog opens only from the upload or rerun mutation's

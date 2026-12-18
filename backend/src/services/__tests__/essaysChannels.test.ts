@@ -738,6 +738,31 @@ describe('a run that stopped for questions (exit 3) is answerable', () => {
     );
   });
 
+  it('drops kept answers the folder refuses, so Run again reads the folder afresh', async () => {
+    // Review of #715: the page offers Run again here, and a rerun with
+    // stored answers replays them without reading the folder; refused ones
+    // would only stop that run again.
+    const old = { q: 'Q1', target: 'Old', value: 'measure' };
+    files.set('status.json', STOPPED);
+    table = [jobRow({ status: 'failed', channelAnswers: [old] })];
+    inspectReplies = [
+      httpError(422, 'answers: unknown target Old'), // with the kept answer
+      inspection([]), // without it
+      inspection([]), // again, without the headers cache
+    ];
+    await expect(svc().getChannelQuestions(USER, JOB)).resolves.toEqual({
+      ok: false,
+      reason: 'nothing_to_ask',
+    });
+    expect(table[0].channelAnswers).toBeNull();
+
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/inspect')).toHaveLength(4);
+    expect(posted('/process')).toHaveLength(1);
+    expect(posted('/process')[0]).not.toHaveProperty('answers');
+  });
+
   it('the card offers them while the input is there', async () => {
     files.set('status.json', STOPPED);
     table = [jobRow({ status: 'failed' })];

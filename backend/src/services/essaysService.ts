@@ -1867,6 +1867,30 @@ export class EssaysService {
           undefined,
           CTX
         );
+        if (kept.length > 0 && answers.length === 0) {
+          // The page offers Run again from here, which replays stored
+          // answers without reading the folder: answers the folder refuses
+          // would stop that run again. Dropped from the row as read, so the
+          // rerun reads the folder afresh, as the page says it does.
+          const dropped = await this.withInputLock(job.id, () =>
+            prisma.essayJob.updateMany({
+              where: {
+                id: job.id,
+                userId: job.userId,
+                status: job.status,
+                updatedAt: job.updatedAt,
+              },
+              data: { channelAnswers: Prisma.DbNull },
+            })
+          );
+          if (dropped.count > 0) {
+            logger.warn(
+              `essays job ${job.id}: its ${kept.length} refused channel answer(s) are dropped, ` +
+                `so Run again reads the folder afresh`,
+              CTX
+            );
+          }
+        }
         return { ok: false, reason: 'nothing_to_ask' };
       }
     }
@@ -2130,7 +2154,8 @@ export class EssaysService {
     left: () => number
   ): Promise<
     | { ok: true; status: 'queued' }
-    | { ok: false; reason: 'in_flight' | ChannelRefusal }
+    // not_found: deleted while it was read (requeue's claim found no row).
+    | { ok: false; reason: 'not_found' | 'in_flight' | ChannelRefusal }
     | {
         ok: false;
         reason: 'invalid';

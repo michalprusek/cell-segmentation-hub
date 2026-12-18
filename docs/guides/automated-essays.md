@@ -166,7 +166,8 @@ stored files.
 analysis while a job waits. Answers to questions the folder no longer asks
 bring up the questions it asks now, in the same window, with a line saying
 why. A run that stopped for questions which the folder, read again, no longer
-raises says so and offers **Run again**, which reads the folder afresh. An
+raises says so and offers **Run again**, which reads the folder afresh
+(answers stored with it that the folder now refuses are dropped first). An
 analysis service older than the questions would take a run without the
 answers and measure the defaults you were asked about; the server notices
 (the service says how many answers it took) and marks the job failed instead,
@@ -333,7 +334,9 @@ only stop at the same question.
 A run nobody answered questions for (the folder raised none, or it ran before
 the page asked them) has its folder read again first, as an upload has: the
 rules may have changed since. If the folder raises questions now, the window
-opens and the job waits for the answers instead of running on defaults. When
+opens and the job waits for the answers instead of running on defaults; while
+it waits, its earlier result is no longer offered for download (the
+confirmation said it would be replaced). When
 the analysis service cannot read the folder at that moment, nothing changes,
 the result is kept, and the page says to try again later. The read is skipped
 for an upload whose options name the channels.
