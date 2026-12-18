@@ -425,10 +425,12 @@ interface MLMTMetricsResponseRow {
   length_px: number;
   area_px: number;
   pixel_count: number;
-  sum_intensity: number;
-  mean_intensity: number;
-  median_intensity: number;
-  std_intensity: number;
+  /** null only for a band wholly in a shifted frame's zero fill (nothing was
+   *  measured); every other row carries numbers. */
+  sum_intensity: number | null;
+  mean_intensity: number | null;
+  median_intensity: number | null;
+  std_intensity: number | null;
   median_background: number | null;
   mean_background: number | null;
   signal_minus_background: number | null;

@@ -91,6 +91,7 @@ _HELPERS_DIR = (
 if _HELPERS_DIR.is_dir() and str(_HELPERS_DIR) not in sys.path:
     sys.path.append(str(_HELPERS_DIR))
 import flat_field  # noqa: E402
+from api.mt_frame_shifts import border_margins, validate_frame_shifts  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,7 @@ router = APIRouter()
 # the default KymoButler weights (from the environment) and the installed
 # versions of ``KYMOGRAPH_LIBRARIES``. A requirement outside that list that
 # changes the answer still needs a raise here.
-KYMOGRAPH_ANSWER_REVISION = "2026-12-18.1"
+KYMOGRAPH_ANSWER_REVISION = "2026-12-18.2"
 
 # The installed distributions a kymograph answer depends on: sampling (numpy,
 # scipy), KymoButler's network and post-processing (torch, scikit-image,
@@ -1162,6 +1163,15 @@ class KymographFrameInput(BaseModel):
     # (M, 2) row, col centerline used to sample intensity in this frame.
     polyline_rc: List[List[float]]
     image_path: str  # absolute path the ML service can read
+    # The registration and drift steps the stored PNG went through, in order
+    # (``api/mt_frame_shifts.py``). Their zero-filled border is never sampled:
+    # see ``_sample_line_profiles``. Omitted for an unshifted frame.
+    frame_shifts: Optional[List[List[int]]] = None
+
+    @field_validator("frame_shifts", mode="before")
+    @classmethod
+    def _valid_frame_shifts(cls, v: Any) -> Optional[List[List[int]]]:
+        return validate_frame_shifts(v)
 
 
 class KymographFlatField(BaseModel):
@@ -1787,6 +1797,7 @@ def _sample_line_profiles(
     img: np.ndarray,
     pts_rc: np.ndarray,
     line_width: int,
+    margins: Optional[Tuple[int, int, int, int]] = None,
 ) -> _ReducedRows:
     """One kymograph row: intensity along ``pts_rc``, reduced across a band
     ``line_width`` pixels wide, perpendicular to the line — under both
@@ -1837,6 +1848,19 @@ def _sample_line_profiles(
       cval=0.0`` the single-line path has used since edge-clamping was found to
       falsely brighten polylines crossing the border; extending it across the
       width keeps one rule rather than two.
+    - **The zero-filled border of a shifted frame is not sampled at all**
+      (``margins``, rows/columns lost at the top, bottom, left and right by
+      registration and drift correction, ``api/mt_frame_shifts.border_margins``).
+      Inside the image those zeros are not "outside": they sit where a pixel
+      is expected and would read as a dark microtubule. On a side that lost
+      rows or columns, a sample in the image whose bilinear footprint reaches
+      them is left out of the mean and the max; a column with no sample left
+      (a polyline of another frame or channel lying over this frame's strip)
+      reads the nearest acquired pixels instead, so it is never a 0 that the
+      picture's range, the detector's polarity (``fill_out_of_image``) or the
+      measurement would take for signal. Sides that lost nothing, and samples
+      beyond the image on any side, keep the rule above to the bit, so frame 0
+      of a drift-corrected film (no drift) is sampled exactly as before.
 
     Multi Kymograph's width is deliberately NOT a model: its ``Linewidth`` adds
     the offset to x and to y IDENTICALLY (``MultipleKymograph_.java`` L150-151,
@@ -1884,6 +1908,8 @@ def _sample_line_profiles(
         mode="constant",
         cval=0.0,
     )
+    if margins is not None and any(margins):
+        return _reduce_outside_padding(img, rows, cols, profile, line_width, margins)
     if line_width == 1:
         # No band, so the two reductions are the identical row. One array,
         # shared by both fields — see ``_ReducedRows``.
@@ -1894,6 +1920,58 @@ def _sample_line_profiles(
         band.mean(axis=0).astype(np.float32),
         band.max(axis=0).astype(np.float32),
     )
+
+
+def _reduce_outside_padding(
+    img: np.ndarray,
+    rows: np.ndarray,
+    cols: np.ndarray,
+    profile: np.ndarray,
+    line_width: int,
+    margins: Tuple[int, int, int, int],
+) -> _ReducedRows:
+    """``_sample_line_profiles``'s reductions without the samples that read a
+    shifted frame's zero-filled border. A bilinear sample at ``r`` reads rows
+    ``floor(r)`` and ``ceil(r)``, so on a side with a margin it is clean only
+    up to the last acquired pixel centre (``r >= top`` / ``r <= h-1-bottom``,
+    likewise for columns), the extent ``wrapper.clip_to_box`` cuts
+    centerlines to. Only a side WITH a margin drops anything, and only samples
+    inside the image: the others are exactly the plain reduction's. A column
+    left with no sample is sampled again with its points moved to the nearest
+    acquired pixel centre."""
+    from scipy.ndimage import map_coordinates
+
+    h, w = int(img.shape[0]), int(img.shape[1])
+    top, bottom, left, right = margins
+    r = rows.ravel()
+    c = cols.ravel()
+    in_image = (r > -1) & (r < h) & (c > -1) & (c < w)
+    in_strip = (
+        ((top > 0) & (r < top))
+        | ((bottom > 0) & (r > h - 1 - bottom))
+        | ((left > 0) & (c < left))
+        | ((right > 0) & (c > w - 1 - right))
+    )
+    keep = ~(in_image & in_strip).reshape(line_width, -1)
+    band = profile.reshape(line_width, -1)
+    n = keep.sum(axis=0)
+    empty = n == 0
+    if empty.any():
+        rr = np.clip(rows.reshape(line_width, -1)[:, empty], top, h - 1 - bottom)
+        cc = np.clip(cols.reshape(line_width, -1)[:, empty], left, w - 1 - right)
+        band = band.copy()
+        band[:, empty] = map_coordinates(
+            img, np.stack([rr.ravel(), cc.ravel()]), order=1, mode="constant", cval=0.0
+        ).reshape(line_width, -1)
+        keep = keep.copy()
+        keep[:, empty] = True
+        n = keep.sum(axis=0)
+    mean = np.where(keep, band, 0.0).sum(axis=0) / n
+    if line_width == 1:
+        row = mean.astype(np.float32)
+        return _ReducedRows(row, row)
+    peak = np.where(keep, band, -np.inf).max(axis=0)
+    return _ReducedRows(mean.astype(np.float32), peak.astype(np.float32))
 
 
 # ----------------------------------------------------------------------------
@@ -2201,6 +2279,8 @@ class _RowJob(NamedTuple):
     cache_key: Tuple[Any, ...]
     line_width: int = 1
     line_reduce: str = "mean"
+    #: Zero-fill rows/columns of a shifted frame; see ``_sample_line_profiles``.
+    margins: Optional[Tuple[int, int, int, int]] = None
 
 
 def _sample_frame_rows(path: Path, jobs: List[_RowJob]) -> List[_ReducedRows]:
@@ -2245,7 +2325,7 @@ def _sample_frame_rows(path: Path, jobs: List[_RowJob]) -> List[_ReducedRows]:
         # Step 2: read the image along those points — one bilinear sample per
         # column at line_width 1, a band of them reduced to one value above it.
         # See ``_sample_line_profiles``.
-        sampled = _sample_line_profiles(img, sampled_pts, job.line_width)
+        sampled = _sample_line_profiles(img, sampled_pts, job.line_width, job.margins)
         sampled.mean.setflags(write=False)
         # At width 1 both fields are one array, already frozen by the line
         # above; ``setflags`` on it again would be harmless but says less.
@@ -2299,6 +2379,9 @@ def _plan_rows(
             rows[i] = np.zeros(n_samples, dtype=np.float32)
             continue
         file_key = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        margins = border_margins(frame.frame_shifts) if frame.frame_shifts else None
+        if margins is not None and not any(margins):
+            margins = None
         # Every input the SAMPLES depend on. ``line_width`` joined it on
         # 2026-09-01: without it, asking for the same microtubule at width 5
         # would be served the width-1 row. ``line_reduce`` was in it too until
@@ -2309,6 +2392,7 @@ def _plan_rows(
             n_samples,
             line_width,
             hashlib.blake2b(pts.tobytes(), digest_size=16).digest(),
+            margins,
         )
         cached = _SAMPLE_CACHE.get(cache_key)
         if cached is not None:
@@ -2326,6 +2410,7 @@ def _plan_rows(
                     cache_key,
                     line_width,
                     line_reduce,
+                    margins,
                 )
             )
 

@@ -543,6 +543,44 @@ edited, re-segmented in the editor, or lacks two neighbours segmented in the sam
 per-frame curves. Numbers,
 conditions and cost: `backend/segmentation/models/microtubule/MODEL_CARD.md` §0.
 
+### A shifted frame's empty border is hidden from it
+
+Channel registration and stage-drift correction store each frame shifted by a
+whole number of pixels, with a **zero-filled border** the camera never imaged.
+Its straight dark edge looks like an IRM microtubule, and the model traced it.
+On two real dynamic-MT films, 24 of 77 and 27 of 282 tracks hug the frame
+border (most of their polyline within 4 px of it), on the sides and from the
+frames where the shifts zero-fill it; how many of them the change removes has
+not been measured. The backend therefore sends `frame_shifts` (the registration and
+drift steps of that frame, in the order applied, from `registration.json` and
+`drift.json`) with every video frame to `/segment` and to the temporal vote.
+The model then sees the border filled by reflecting the acquired image (no
+edge to trace), its maps are zero over the border, and every centerline is cut
+at the centre of the last acquired pixel; a microtubule that crosses the edge
+keeps its inside part. The answer echoes the shifts as `frame_shifts_applied`;
+an ML from before the field ignores it without an error, and the backend logs
+a warning when a shifted frame comes back without the echo. The kymograph never
+samples the border either: each frame of a `/kymograph` request carries the
+same steps, and on a side that lost pixels a sample whose bilinear footprint
+reaches the zero fill is left out of the band's mean and max (a column with
+nothing left reads the nearest acquired pixels, never 0; sides that lost
+nothing sample as before). An ML from before the field refuses it with a 422,
+and the backend asks again without it and does not cache that answer. The
+metrics export leaves the fill out of the band, the background ring and the
+competition profile, and a band lying wholly in the fill exports empty
+intensities. Without `frame_shifts` (a still image, an unshifted frame) the
+output is bit-identical to before. A channel added after upload ("Add channel")
+is aligned with a zero-filled shift too, but that shift is not recorded for a
+video channel, so its border is still read: a known gap. Frames segmented
+before this change keep their border tracks until they are segmented again.
+
+Reflecting the image creates a shallow valley along the edge wherever the
+illumination falls toward it. On a synthetic profile, a line detector at
+microtubule scale answers it with 2 to 23 % of its answer to a real IRM
+microtubule (band contrast −1.5 %) for slopes of 0.03 to 0.2 % per pixel at
+the edge, and with about the same answer at 0.75 % per pixel. The slope of the
+real films at their edges has not been measured.
+
 More in [Microtubule projects](../guides/project-types/microtubules.md).
 
 ---
