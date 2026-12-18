@@ -445,10 +445,12 @@ def _module_fingerprint() -> str:
     the previous code read. The whole package counts, not only layout.py, since
     what read_header calls may move between its modules.
     """
-    import mt_pipeline
+    # The package's directory, as imported (one import style per file: every
+    # other mt_pipeline import here is a from-import).
+    from mt_pipeline import layout
 
     digest = hashlib.sha256()
-    for src in sorted(Path(mt_pipeline.__file__).parent.glob("*.py")):
+    for src in sorted(Path(layout.__file__).parent.glob("*.py")):
         digest.update(src.name.encode("utf-8") + b"\0" + src.read_bytes())
     return digest.hexdigest()
 
