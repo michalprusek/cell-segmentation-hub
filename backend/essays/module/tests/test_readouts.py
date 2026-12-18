@@ -682,6 +682,41 @@ def test_a_channel_only_a_refused_well_has_leaves_the_other_wells_measured(tmp_p
     assert main["params"]["rule"] == "onlyMeasurable"
 
 
+@pytest.mark.parametrize("e05,answers,failed", [
+    # Reproduction A: E05 holds only TIRF 640, no IRM; it can only be left out.
+    ({"WellE05_a.nd2": FakeND2(["TIRF 640"], base=1000)}, '[{"q": "Q6", "target": "E05", "value": "skip"}]', []),
+    # Reproduction B: E05's TIRF 640 holds 3 frames, its TIRF 488 one; nothing is asked.
+    ({"WellE05_ChannelIRM_TIRF_488_Seq0000.nd2": FakeND2(["IRM", "TIRF 488", "488 InSol"], base=1000),
+      "WellE05_ChannelTIRF_640_Seq0001.nd2": FakeND2(["TIRF 640"], base=2000, frames=3)}, None,
+     [("E05", "layout")]),
+], ids=["e05-without-irm", "e05-frames-differ"])
+def test_a_channel_only_a_well_the_reader_refuses_has_leaves_the_others_measured(
+        tmp_path, monkeypatch, folder, capsys, e05, answers, failed):
+    """Review of PR #715 round 7: TIRF 640 is only in E05, which the reader refuses.
+    Offered as the main channel it left D04 and D05 skip-only and the run empty.
+    Through the real reader, with the answers the page now asks for, D04 and D05
+    are measured on TIRF 488, and E05 is left out or named as not measured."""
+    import evaluate
+    classic = ["IRM", "TIRF 488", "488 InSol"]
+    files = [folder.add("WellD04_Seq0000.nd2", FakeND2(classic, base=1000)),
+             folder.add("WellD05_Seq0000.nd2", FakeND2(classic, base=1000)),
+             *[folder.add(name, fake) for name, fake in e05.items()]]
+    fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(evaluate.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: list(files))
+    monkeypatch.setattr(mt_pipeline, "measure_frame", lambda frame, centerlines, **kw: [{"mt_id": 1}])
+    monkeypatch.setattr(mt_pipeline, "save_overlay", lambda *a, **k: None)
+    assert _run_main(tmp_path, monkeypatch, "--no-json", *(("--answers", answers) if answers else ())) == 0
+    out = tmp_path / "out"
+    assert {r["well_id"] for r in _csv(out / "results.csv")} == {"D04", "D05"}
+    assert _csv(out / "results_TIRF_640.csv") == []
+    assert [(r["well_id"], r["stage"]) for r in _csv(out / "failures.csv")] == failed
+    s = json.loads((out / "run_settings.json").read_text())
+    assert s["plan"]["main"] == "TIRF_488" and not [a for a in s["plan"]["answers"] if a["q"] == "Q2"]
+    printed = capsys.readouterr().out
+    assert [n["params"]["rule"] for n in _notices(printed) if n["code"] == "mainChannel"] == ["onlyMeasurable"]
+
+
 def test_a_channel_named_without_a_wavelength_is_uncalibrated_everywhere(tmp_path, monkeypatch, folder, capsys):
     """The reader, the tables, the card and run_settings.json each decide calibration
     on their own; a channel called just ``TIRF`` must be uncalibrated in all four."""

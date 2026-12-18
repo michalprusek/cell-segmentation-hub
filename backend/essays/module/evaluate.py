@@ -553,7 +553,8 @@ def main() -> int:
                              WellsLog, cell, focus_result_cells, position_stem,
                              readout_tables, save_overlay, save_annotation_json,
                              write_run_settings)
-    from mt_pipeline.layout import FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, unasked_answers
+    from mt_pipeline.layout import (FOCUS_CALIBRATED_NM, LayoutError, OpenQuestions, readable_channels,
+                                    unasked_answers)
     from mt_pipeline.notices import SATURATED_MIN_PCT, WELL_REASONS, Notice, json_line, notice_line
     from mt_pipeline.plan import PlanError, plan_to_json, readout_order, unused_channels
 
@@ -610,7 +611,7 @@ def main() -> int:
     if len(readouts) > 1:
         q2 = next((a for a in plan.answers if a.q == "Q2"), None)
         # No Q2 beside two measured channels: only one of them is in a well the run
-        # measures (layout._measurable), so it is the main channel unasked.
+        # measures (layout.readable_channels), so it is the main channel unasked.
         say(Notice("mainChannel", "info", {"channel": readouts[0].name,
                                            "rule": _MAIN_RULE.get(q2.by, "lowestWavelength") if q2
                                            else "onlyMeasurable"}))
@@ -619,7 +620,8 @@ def main() -> int:
             say(Notice("noSolution", "warn", {"channel": c.name}))
     # A channel the user left out is information; one the rules left out is a
     # warning, because nobody chose to lose it.
-    for item in unused_channels(plan):
+    unused = unused_channels(plan, readable_channels(layout, {c.key: c.role for c in plan.channels}))
+    for item in unused:
         say(Notice("unmeasured", "info" if item["by"] == "user" else "warn", item))
     # A well an answer left out (Q6 "skip") has no row anywhere, not even in
     # wells.csv, which lists the wells the run was given: the card names it.
@@ -934,7 +936,7 @@ def main() -> int:
                       "solutionChannel": names.get(c.solution),
                       "focusCalibrated": c.wavelength in FOCUS_CALIBRATED_NM}
                      for c in readouts],
-        "unused": unused_channels(plan),
+        "unused": unused,
         "notices": [n.to_json() for n in notices],
         "files": len(nd2_files),
         "wells": len(layout.wells),

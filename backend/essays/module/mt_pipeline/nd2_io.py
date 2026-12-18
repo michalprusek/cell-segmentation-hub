@@ -47,7 +47,8 @@ import nd2
 
 # Moved to the layout, which reads headers without this module; imported back for the reader.
 from .layout import (FOCUS_CALIBRATED_NM, calibrated_px_um, channel_key, config_suffix,
-                     identity_keys, read_acquisition_time, stage_positions)
+                     identity_keys, read_acquisition_time, readable_channels, reader_refusal,
+                     stage_positions)
 
 if TYPE_CHECKING:
     from .layout import Layout
@@ -705,6 +706,8 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
     key_of = identity_keys(layout.files)
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
     used = {k for k, c in roles.items() if c.role in ("trace", "measure")} | partners
+    # A well lacks only what a well the run measures has, as the questions said (Q6).
+    measurable = readable_channels(layout, {k: c.role for k, c in roles.items()})
     out: "list[WellSource]" = []
     for w in layout.wells:
         if w.problem is not None:
@@ -731,7 +734,7 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
                 else:
                     problem = f"well {w.well_id}: the answer {choice!r} names none of its recordings"
                     reason = "other"
-        need = [k for k in w.missing if k in used]
+        need = [k for k in w.missing if k in used and k in measurable]
         if problem is None and need:
             answer = plan.missing.get(w.well_id)
             if answer == "skip":
@@ -766,17 +769,19 @@ def _recording_problem(well_id: str, plan: "Plan", channels, unknown, by_path,
     if unknown:
         return f"well {well_id}: the plan does not know channel {', '.join(unknown)}", "other", ()
     roles = {c.key: c for c in plan.channels}
-    present = {key for key, _path, _index in channels}
-    trace = next(k for k, c in roles.items() if c.role == "trace")
-    if trace not in present:
+    # The rules are layout.reader_refusal's, which the questions offer by.
+    present = {key: by_path[path].frames for key, path, _index in channels}
+    why = reader_refusal(present, {k: c.role for k, c in roles.items()}, plan.main)
+    if why == "trace":
+        trace = next(k for k, c in roles.items() if c.role == "trace")
         return (f"well {well_id} has no {roles[trace].name} channel to find microtubules on", "missingPart",
                 (roles[trace].name,))
-    if plan.main not in present:
+    if why == "main":
         return (f"well {well_id} lacks the main channel {roles[plan.main].name}", "missingPart",
                 (roles[plan.main].name,))
-    frames = {key: by_path[path].frames for key, path, _index in channels if roles[key].role == "measure"}
-    if len(set(frames.values())) > 1:
-        listed = ", ".join(f"{roles[k].name}: {n}" for k, n in sorted(frames.items()))
+    if why == "frames":
+        listed = ", ".join(f"{roles[k].name}: {n}" for k, n in sorted(present.items())
+                           if roles[k].role == "measure")
         return (f"well {well_id}: its measured channels hold different numbers of frames ({listed}); "
                 "every table needs the same rows, so nothing of it was measured", "framesDiffer", ())
     return None

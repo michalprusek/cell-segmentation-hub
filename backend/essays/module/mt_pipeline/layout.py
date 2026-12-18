@@ -44,7 +44,8 @@ from .plan import PLAN_VERSION, ExpectedFile, Plan, PlanChannel, PlanError
 Role = Literal["trace", "measure", "solution"]
 Light = Literal["irm", "laser"]
 Q1Reason = Literal["unknown", "two_roles", "conflict_config", "conflict_light",
-                   "conflict_wavelength", "two_trace", "no_trace", "twice_in_file"]
+                   "conflict_wavelength", "two_trace", "no_trace", "twice_in_file",
+                   "only_refused_wells"]
 
 #: Laser lines a channel name may carry. A three-digit number that is not one of
 #: them is not a wavelength: "R100 10X BR" is an objective, not 100 nm.
@@ -343,6 +344,13 @@ def read_headers(paths: "Sequence[Path]", root: Path) -> "list[FileHeader]":
 #: configuration. Its pixels are found by name, so whatever role it took, one
 #: of the two would be read for both; leaving it out is the only answer.
 TWICE_IN_FILE = "twice_in_file"
+#: The Q1 reason of a channel only wells the layout refuses hold (files that do
+#: not make one recording). No well a run measures has it, so its role changes
+#: nothing measured, and as the trace it would leave every other well without
+#: one: leaving it out is the only answer.
+ONLY_REFUSED_WELLS = "only_refused_wells"
+#: Q1 reasons whose only answer is "skip".
+SKIP_ONLY = frozenset({TWICE_IN_FILE, ONLY_REFUSED_WELLS})
 
 
 @dataclass(frozen=True)
@@ -681,23 +689,70 @@ def _wells(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
     for well_id in sorted(by_well):
         recordings, problem, untimed = _recordings(well_id, by_well[well_id], keys)
         wells.append(WellLayout(well_id, recordings, (), problem, untimed))
-    everywhere = _measurable(files, keys, wells)
+    everywhere = frozenset(k for r in _accepted_recordings(files, keys, wells) for k in r)
     return tuple(dataclasses.replace(w, missing=tuple(sorted(everywhere - {
         keys[_identity(c)] for h in by_well[w.well_id] if h.error is None for c in h.channels})))
         for w in wells)
 
 
-def _measurable(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
-                wells: "Sequence[WellLayout]") -> "frozenset[str]":
-    """Every channel some well without a problem has: the channels a run can measure.
+def _accepted_recordings(files: "Sequence[FileHeader]", keys: "Mapping[tuple[str, str], str]",
+                         wells: "Sequence[WellLayout]") -> "tuple[dict[str, int], ...]":
+    """Every recording of a well the layout accepts (no ``problem``), as each
+    channel key it holds and the frame count of that channel's file.
 
-    A well's ``missing`` is counted against these, and only these are offered as
-    the main channel (Q2) or as a solution partner (Q3): a channel that only wells
-    the layout refuses have is in no well a run measures, so as the main channel it
-    would leave every other well "without the main channel" and the run empty.
+    A well's ``missing`` is counted against the channels these hold: a channel
+    only wells the layout refuses have is lacked by no well.
     """
-    ok = {p for w in wells if w.problem is None for r in w.recordings for p in r.files}
-    return frozenset(keys[_identity(c)] for h in files if h.error is None and h.path in ok for c in h.channels)
+    by_path = {h.path: h for h in files}
+    return tuple({keys[_identity(c)]: by_path[p].frames
+                  for p in r.files if by_path[p].error is None for c in by_path[p].channels}
+                 for w in wells if w.problem is None for r in w.recordings)
+
+
+def reader_refusal(present: "Mapping[str, int]", roles: "Mapping[str, str | None]",
+                   main: "str | None" = None) -> "str | None":
+    """Why the reader refuses one recording of a well under ``roles``, or None.
+
+    ``present`` maps each channel key the recording holds to the frame count of
+    its file. ``"trace"``: it lacks the trace channel (checked once exactly one
+    channel traces). ``"main"``: it lacks ``main`` (checked when given).
+    ``"frames"``: its measured channels hold different numbers of frames, and
+    every table needs the same rows. One definition for the reader
+    (nd2_io._recording_problem) and for the questions (``readable_channels``),
+    so the page never offers a channel that only recordings the reader refuses
+    hold.
+    """
+    traces = [k for k, r in roles.items() if r == "trace"]
+    if len(traces) == 1 and traces[0] not in present:
+        return "trace"
+    if main is not None and main not in present:
+        return "main"
+    if len({n for k, n in present.items() if roles.get(k) == "measure"}) > 1:
+        return "frames"
+    return None
+
+
+def _readable(recordings: "Sequence[Mapping[str, int]]", roles: "Mapping[str, str | None]",
+              ) -> "frozenset[str] | None":
+    """The channels the recordings the reader takes hold, whatever the main
+    channel turns out to be; None when it takes none."""
+    taken = [r for r in recordings if reader_refusal(r, roles) is None]
+    return frozenset(k for r in taken for k in r) if taken else None
+
+
+def readable_channels(layout: "Layout", roles: "Mapping[str, str | None]") -> "frozenset[str]":
+    """What a run can measure under ``roles``: every channel some recording holds
+    that the layout accepts and the reader takes (``reader_refusal``), whichever
+    channel is the main one. Only these are offered as the main channel (Q2) or as
+    a solution partner (Q3), and only these does a well lack (Q6): a channel that
+    no such recording holds is in no well a run measures, so as the main channel
+    it would leave every other well "without the main channel" and the run empty.
+    Every channel when no recording is left to measure: then no question is
+    narrowed, and the run says why it measured nothing.
+    """
+    keys = identity_keys(layout.files)
+    found = _readable(_accepted_recordings(layout.files, keys, layout.wells), roles)
+    return found if found is not None else frozenset(c.key for c in layout.channels)
 
 
 @dataclass
@@ -774,12 +829,12 @@ def _not_an_option(q: Question, value: str) -> str:
 def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             answers: "Mapping[tuple[str, str | None], Answer]",
             excitations: "Mapping[str, frozenset[float]]",
-            measurable: "frozenset[str]") -> _Decision:
+            recordings: "Sequence[Mapping[str, int]]") -> _Decision:
     """Rules 3-4, the main channel and every question, after the answers given.
 
     ``base`` holds rules 1-2 only, ``excitations`` every stored excitation of
-    each channel (``_stored_excitations``), ``measurable`` the channels some well
-    without a problem has (``_measurable``). A Q1 answer sets a role; any other
+    each channel (``_stored_excitations``), ``recordings`` those of the wells the
+    layout accepts (``_accepted_recordings``). A Q1 answer sets a role; any other
     answer counts only where its question is asked, and must then be one of its options.
     """
     by_key = {c.key: c for c in base}
@@ -808,6 +863,12 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         for k, r in roles.items():
             if ("Q1", k) not in answers and r is not None:
                 roles[k], reasons[k] = None, "no_trace"
+    # An open role of a channel only refused wells hold can only be left out.
+    accepted = {k for r in recordings for k in r}
+    if accepted:
+        for k, r in roles.items():
+            if r is None and k not in accepted and reasons[k] != TWICE_IN_FILE:
+                reasons[k] = ONLY_REFUSED_WELLS
 
     # Once an answer made a channel the trace, a later round does not offer "trace"
     # again: a second answered trace is a folder no answer can fix (_build_plan).
@@ -815,15 +876,15 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     options = tuple(o for o in Q1_OPTIONS if o != "trace") if traced else Q1_OPTIONS
     q1 = [Question("Q1", k, {"name": by_key[k].name, "config": by_key[k].config, "light": by_key[k].light,
                              "excitationNm": by_key[k].excitation_nm, "reason": reasons[k]},
-                   ("skip",) if reasons[k] == TWICE_IN_FILE else options, True)
+                   ("skip",) if reasons[k] in SKIP_ONLY else options, True)
           for k in sorted(roles) if roles[k] is None]
     measure = [by_key[k] for k in sorted(roles) if roles[k] == "measure"]
     solutions = [by_key[k] for k in sorted(roles) if roles[k] == "solution"]
-    # A channel only wells the layout refuses have is never offered as the main
-    # channel or as a partner, nor asked a partner for: no well a run measures has
-    # it. With no well left to measure at all, every channel stays on offer.
-    if not any(w.problem is None for w in wells):
-        measurable = frozenset(by_key)
+    # Only a channel some recording the reader takes holds is offered as the main
+    # channel or as a partner, asked a partner for, or lacked by a well
+    # (readable_channels): no well a run measures has any other. With no
+    # recording left to measure, every channel stays on offer.
+    measurable = _readable(recordings, roles) or frozenset(by_key)
     rest: "list[Question]" = []
 
     partners: "dict[str, str | None]" = {}
@@ -891,7 +952,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                 duplicates[w.well_id] = a.value
                 if not any(x is a for x in applied):
                     applied.append(a)
-        need = [k for k in w.missing if k in used]
+        need = [k for k in w.missing if k in used and k in measurable]
         if need:
             # The reader refuses a well without the trace or the main channel
             # (nd2_io._recording_problem), so such a well can only be left
@@ -934,7 +995,7 @@ def resolve(headers: "Sequence[FileHeader]") -> Layout:
     # Handed the headers as given: it orders the occurrences itself.
     base, keys = _rule_channels(headers)
     wells = _wells(files, keys)
-    d = _decide(base, wells, {}, _stored_excitations(files, keys), _measurable(files, keys, wells))
+    d = _decide(base, wells, {}, _stored_excitations(files, keys), _accepted_recordings(files, keys, wells))
     channels = tuple(dataclasses.replace(c, role=d.roles[c.key], reason=d.reasons[c.key]) for c in base)
     lay = Layout(files, channels, _file_kinds(files, keys), wells, d.partners, d.main,
                  tuple(d.q1 + d.rest), "")
@@ -990,17 +1051,24 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
                           + ("; ".join(f"{h.path}: {h.error}" for h in layout.files) or "the folder is empty"))
     base, keys = _rule_channels(layout.files)
     known = {c.key: c for c in base}
+    accepted = _accepted_recordings(layout.files, keys, layout.wells)
+    held = {k for r in accepted for k in r}
     for (q, target), a in given.items():
         if q == "Q1" and (target not in known or a.value not in Q1_OPTIONS):
             raise PlanError(f"Q1 {target}: {a.value!r} is not a role of a channel of this folder")
         if q == "Q1" and known[target].reason == TWICE_IN_FILE and a.value != "skip":
             raise PlanError(f"Q1 {target}: {known[target].name} is recorded twice in one file, "
                             "so the run cannot tell its recordings apart; it can only be left out")
+        # The rules left its role open, and only wells the layout refuses hold it
+        # (_decide asks it with "skip" alone): a name flag may not give it a role.
+        if (q == "Q1" and known[target].role is None and held and target not in held
+                and a.value != "skip"):
+            raise PlanError(f"Q1 {target}: {known[target].name} is only in wells whose files do not "
+                            "make one recording, so no well the run measures has it; it can only be left out")
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")
-    d = _decide(base, layout.wells, given, _stored_excitations(layout.files, keys),
-                _measurable(layout.files, keys, layout.wells))
+    d = _decide(base, layout.wells, given, _stored_excitations(layout.files, keys), accepted)
     if d.q1:
         raise OpenQuestions(d.q1)
     traces = sorted(k for k, r in d.roles.items() if r == "trace")
@@ -1182,7 +1250,7 @@ def inspect_layout(layout: Layout, answers: "Sequence[Answer]" = (),
     except PlanError:
         given = {}
     d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys),
-                _measurable(layout.files, keys, layout.wells))
+                _accepted_recordings(layout.files, keys, layout.wells))
     by_key = {c.key: c for c in layout.channels}
     asked = []
     for q in (() if error else questions):
