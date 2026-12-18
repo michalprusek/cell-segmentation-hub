@@ -577,27 +577,50 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     --inspect --answers --headers-cache`) returns the open round:
     Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles. Q2/Q3 carry a
     `suggestion` from `_default_answer`, the ONE copy of the headless defaults.
-    `EssaysService.submitJob` creates the row `queued`, inspects, and moves it
-    by CAS to `awaiting_channels` (`channelQuestions` stored) or to `failed`
-    (the inspection's error). An unavailable worker (`/inspect` 404, the
-    11-min timeout, a bad shape) dispatches as before and logs "as before the
-    questions". `answerChannels` checks strictly (`checkChannelAnswers`:
-    exactly one answer per open question, a value from its options), adds the
-    answers to `channelAnswers`, inspects again, and either stores the next
-    round (CAS on `updatedAt`) or `requeue`s with every answer. `/process`
-    takes `answers` as an optional field (the ML deploys first) and echoes
-    their count; a mismatch is logged. **Run again replays `channelAnswers`**,
-    and an unparsable stored set refuses the rerun. A legacy exit-3 run
-    (`status.json` questions, input present) is `hasChannelQuestions`, is
-    inspected live, and answering it re-runs it. `awaiting_channels` is in
-    `IDLE_STATES` (delete allowed; the retention sweep expires it to `failed`
-    with `automatedEssays.error.channelsExpired`), and the watchdog never
-    touches it. The dialog opens only from the upload mutation's `onSuccess`
-    (failure pattern 25), never from the polled list. The requests wait on the
-    inspection: the upload under nginx's 3600 s essays-upload location, the
-    channel routes under their own `^/api/essays/jobs/[^/]+/channels$`
-    location (720 s; the generic `/api` block's 600 s is shorter than
-    600 s of headers plus 30 s for a slot).
+    `EssaysService.submitJob` creates the row `awaiting_channels` with no
+    set (`readingChannels` marks it first), and `settleChannels` inspects and
+    moves it by CAS: the set stored, `failed` (the inspection's error), or
+    `requeue`d when nothing is open. Only a worker without the endpoint
+    (`/inspect` 404) or a reply of another shape (`missing`) dispatches as
+    before and logs "as before the questions". A busy (503), slow (504),
+    failing (500) or silent worker is `unavailable`: the row stays
+    `awaiting_channels` with `channelQuestions` null (`channelsPending` to the
+    page, `hasChannelQuestions: false`), and `retryUnreadChannels` (on the
+    reconcile timer, every 30 s, rows read from the DB so a restart loses
+    none) reads it again with a per-job backoff of 30 s doubling to 30 min,
+    failing it with `automatedEssays.error.channelsUnread` after 6 h of row
+    age. The upload's options are stored (`runOptions`, `pickJobOptions` in
+    `essaysOptions.ts`) and sent with every run. `answerChannels` checks
+    strictly (`checkChannelAnswers`: exactly one answer per open question, a
+    value from its options), adds the answers to `channelAnswers`, inspects
+    again, and either stores the next round (CAS on `updatedAt`) or
+    `requeue`s with every answer. A stored round the worker now refuses is
+    re-read (`refreshQuestions`) and replaced, the 400 carrying the new one
+    as `details.inspection`. `/process` takes `answers` as an optional field
+    (the ML deploys first) and echoes their count; a mismatch marks the job
+    `failed` with `automatedEssays.error.answersIgnored` (the worker's run
+    goes on, has no cancel, and is never packaged). **Run again replays
+    `channelAnswers`**, and an unparsable stored set refuses the rerun; a job
+    with no answers and no channel options is inspected first (it may now
+    wait for answers; an unavailable worker refuses the rerun, nothing
+    changed). A legacy exit-3 run (`status.json` questions, input present) is
+    `hasChannelQuestions`, is inspected live (kept answers dropped if
+    refused; nothing to ask drops `layout_headers.json`, reads again, and
+    then answers 409 `ESSAYS_NOTHING_TO_ASK` instead of an empty round), and
+    answering it re-runs it. `awaiting_channels` is in `IDLE_STATES` (delete
+    allowed; the retention sweep expires it to `failed` with
+    `automatedEssays.error.channelsExpired`), and the watchdog never touches
+    it. The dialog opens only from the upload or rerun mutation's
+    `onSuccess` (failure pattern 25), never from the polled list; the page
+    keys its messages on the backend's `code`, never on a bare 400/409. The
+    requests wait on the inspection: the upload under nginx's 3600 s
+    essays-upload location, the channel and rerun routes under their own
+    `^/api/essays/jobs/[^/]+/(channels|rerun)$` location (720 s; the generic
+    `/api` block's 600 s is shorter than 600 s of headers plus 30 s for a
+    slot). The readings one channel request may need (the open round, a
+    refused set read again, the next round) share one 690 s budget
+    (`CHANNELS_REQUEST_BUDGET_MS`): each is cut at what is left, and none
+    starts with under 20 s left (503).
   - **Read once, geometry once.** `iter_positions` reads each file with ONE
     `asarray` and takes every channel from it (the old reader loaded the whole
     file once per role); `evaluate._position_geometry` builds the bands and

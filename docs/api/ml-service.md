@@ -499,7 +499,13 @@ questions (`Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well
 recorded more than once, `Q6` a well lacking a channel) with the run's own
 default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
 never on the job queue, loads no model and touches no GPU, and caches the
-parsed headers next to the job's input (`--headers-cache`) between rounds.
+parsed headers next to the job's input (`--headers-cache`,
+`layout_headers.json`) between rounds. The cache is per file: an entry is
+reused while the file's size and mtime match and the cache was written by the
+same module (`version` 2 and a sha256 of the `mt_pipeline/*.py` sources), so
+a worker update reads every header again. A header that could not be read
+(an `error` entry) is never kept: it is read again next round, so a passing
+I/O error cannot freeze a folder's questions.
 At most `ESSAYS_INSPECT_SLOTS` (2) inspections run at once; another waits
 `ESSAYS_INSPECT_SLOT_WAIT_S` (30 s) for a slot and then answers 503. 422 for
 an input that is not there, the storage root itself (the headers cache goes

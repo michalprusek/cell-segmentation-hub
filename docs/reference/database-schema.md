@@ -146,8 +146,9 @@ server takes minutes.
 
 One row per [Automated Essays](../guides/automated-essays.md) run.
 `status` is `awaiting_channels` | `queued` | `running` | `completed` | `failed`
-(`awaiting_channels`: the folder raised channel questions at upload and
-nothing runs until they are answered); `device` records
+(`awaiting_channels`: the folder raised channel questions at upload, or
+the worker has not read them yet, and nothing runs until they are answered or
+read); `device` records
 `cuda`, `cpu`, `cpu-degraded` or `cpu-busy`. `inputKey` and `outputKey` are
 storage keys; `resultZipKey` is set once the archive exists.
 
@@ -165,7 +166,14 @@ no backfill) hold the channel questions:
 | column             | meaning                                                                                                                                                                                                                   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `channelAnswers`   | Every answer the user gave, `[{q, target, value}]`, accumulated over the rounds. Sent to the worker with every run of the job, **Run again** included; null for a job never asked. A value that cannot be parsed refuses the rerun rather than running without it. |
-| `channelQuestions` | The open round while the job is `awaiting_channels` (the worker's `/inspect` result, `version` 1); cleared (`DbNull`) whenever the job is queued or fails as expired.                                                     |
+| `channelQuestions` | The open round while the job is `awaiting_channels` (the worker's `/inspect` result, `version` 1); cleared (`DbNull`) whenever the job is queued or fails as expired. Null on an `awaiting_channels` job means the worker has not read its channels yet: the backend reads them again in the background (`retryUnreadChannels`) and fails the job with `automatedEssays.error.channelsUnread` after 6 h. |
+
+A third nullable `JSONB` column, `runOptions` (migration
+`20261218_essay_job_run_options`, no backfill), holds the evaluate.py options
+the upload sent, whitelisted by `pickJobOptions`
+(`backend/src/services/essaysOptions.ts`), and is sent with every run of the
+job, **Run again** included. Null for an upload without options and for rows
+from before the column (they ran with none).
 
 A job still `awaiting_channels` when its input's retention passes (counted
 from `updatedAt`: its upload or its last answers) has its input removed and is

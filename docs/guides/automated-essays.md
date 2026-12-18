@@ -151,6 +151,27 @@ re-run measures what the first run measured. A run that stopped for questions
 before the page asked (see above) is answered the same way, from its card;
 submitting the last round starts it again on the stored files.
 
+**When the server cannot read the folder yet.** Reading the headers needs the
+analysis service; when it is busy (two folders are read at a time),
+restarting or too slow at the upload, the job waits with nothing to ask yet.
+Its card says **Reading channels** and the page keeps checking. The server
+tries again by itself, after about 30 seconds and then at growing intervals
+of up to 30 minutes, also after a restart of the server. Once it has read
+the folder it either starts the run (nothing to ask) or stores the questions,
+and the card offers **Answer**. A job whose folder could not be read for 6
+hours fails with a line saying so; **Run again** tries once more on the
+stored files.
+
+**When the questions change.** The rules can change with an update of the
+analysis while a job waits. Answers to questions the folder no longer asks
+bring up the questions it asks now, in the same window, with a line saying
+why. A run that stopped for questions which the folder, read again, no longer
+raises says so and offers **Run again**, which reads the folder afresh. An
+analysis service older than the questions would take a run without the
+answers and measure the defaults you were asked about; the server notices
+(the service says how many answers it took) and marks the job failed instead,
+with a line saying so.
+
 > **Why IRM is segmented and fluorescence is only measured.** The model was
 > trained on IRM. On TIRF it still emits confident-looking polylines that do not
 > track image content at all. Until August 2026 this module read TIRF for
@@ -199,10 +220,12 @@ information the run is named `essays_YYYY-MM-DD`.
 
 ## Watching a job
 
-The job list polls every 3 s while anything is queued or running, then stops.
+The job list polls every 3 s while anything is queued or running, or waits
+for the server to read its channels, then stops.
 
 **Statuses:** `Needs answers` (only when the folder raises
-[questions about its channels](#questions-about-the-channels)) → `Queued` →
+[questions about its channels](#questions-about-the-channels); `Reading
+channels` while the server has not read them yet) → `Queued` →
 `Processing` → `Completed` / `Failed`.
 
 Progress caps at **99 %** while running and only reaches 100 on completion —
@@ -300,10 +323,20 @@ The file is `<run name>_results.zip`.
 **Run again** re-processes the same uploaded files without re-uploading. It
 reuses the same job row and id, so the **old result is replaced** — download it
 first if you want to keep it (the confirmation dialog says so when a result
-exists). No options are stored or replayed; the answers to the folder's
-[channel questions](#questions-about-the-channels) are, so a re-run reproduces
-the original exactly. A run that stopped for questions shows **Answer** in
-place of **Run again**: run again, it would only stop at the same question.
+exists). The options an upload sent through the API (thresholds, channel
+names) and the answers to the folder's
+[channel questions](#questions-about-the-channels) are stored with the job and
+used again, so a re-run reproduces the original exactly. A run that stopped
+for questions shows **Answer** in place of **Run again**: run again, it would
+only stop at the same question.
+
+A run nobody answered questions for (the folder raised none, or it ran before
+the page asked them) has its folder read again first, as an upload has: the
+rules may have changed since. If the folder raises questions now, the window
+opens and the job waits for the answers instead of running on defaults. When
+the analysis service cannot read the folder at that moment, nothing changes,
+the result is kept, and the page says to try again later. The read is skipped
+for an upload whose options name the channels.
 
 The button only appears when the inputs are still on disk, which is at least
 30 days after the last run (see [Retention](#retention)). That is checked
