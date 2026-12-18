@@ -977,6 +977,8 @@ describe('buildKymograph', () => {
         sourceChannel: 'IRM',
         pixelSizeUm: null,
         frameIntervalMs: null,
+        // Neither recorded times nor an interval: no clock, null.
+        timeBasis: null,
         filteredTrackCount: 0,
         // Both default to 0 when the ML service does not report them — an ml
         // container that predates the intensity floor omits the fields.
@@ -2443,6 +2445,9 @@ describe('buildKymograph', () => {
           channels: [{ name: 'IRM' }],
           pixelSizeUm: 0.5,
           frameIntervalMs: 200,
+          // The recorded clock's inputs; absent on this row, so null.
+          frameTimesMs: null,
+          frameCount: null,
           updatedAt: CONTAINER_UPDATED_AT,
         },
         frames: [
