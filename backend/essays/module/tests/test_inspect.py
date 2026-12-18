@@ -320,10 +320,11 @@ def test_a_solution_channel_only_a_refused_well_has_is_no_partner_on_offer():
 def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_path, monkeypatch, capsys,
                                                                        flag, code, main):
     """``--tirf-name`` is a Q2 answer nobody was asked. Naming TIRF 640, which only
-    the refused E05 has, stops the run before the model loads: like any channel only
-    refused wells hold, it can be neither traced nor measured (review of #718, S4); it is not
-    quietly replaced by TIRF 488. Naming the channel on offer runs, and the card
-    says the main channel was answered."""
+    the refused E05 has, stops the run before the model loads: as the main channel
+    it would leave every well without it (review of #718, S4); it is not quietly
+    replaced by TIRF 488. The message says so rather than that it cannot be
+    measured, which its name makes it (round 3, finding 9). Naming the channel on
+    offer runs, and the card says the main channel was answered."""
     loads = fakes.patch_model(monkeypatch)
     fakes.patch_layout(monkeypatch, mt_pipeline, BROKEN_E05)
     seen = _plan_seen(monkeypatch)
@@ -331,8 +332,9 @@ def test_a_name_flag_naming_a_channel_no_measured_well_has_stops_the_run(tmp_pat
     printed = capsys.readouterr()
     if main is None:
         assert loads == [] and seen == []
-        assert ("Q1 TIRF_640: TIRF 640 is only in wells whose files cannot be read or do not make one recording"
-                in printed.err)
+        assert ("Q1 TIRF_640: TIRF 640 is only in wells whose files cannot be read or do not make one recording, "
+                "so no well the run measures has it; it is a measured channel by its name, but as the main channel "
+                "it would leave every well without the main channel" in printed.err)
         return
     # The reader is handed the plan once per measured well, D04 and D05.
     assert len(seen) == 2 and seen[0] is seen[1]

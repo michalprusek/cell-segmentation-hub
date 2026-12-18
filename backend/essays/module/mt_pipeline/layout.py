@@ -1376,9 +1376,14 @@ def _build_plan(layout: Layout, answers: "Sequence[Answer]", labels: "Mapping[st
         # S4). A solution role is read in no well either, as its name may give it
         # (--solution-name repeating it, review of #718 round 2, R1).
         if q == "Q1" and held and target not in held and a.value in ("trace", "measure"):
+            # One the rules already make a measured channel stays one, measured in no
+            # well: only --tirf-name answers "measure" for it, and that names it the
+            # main channel too (review of #718 round 3, finding 9).
+            why = ("it is a measured channel by its name, but as the main channel it would leave "
+                   "every well without the main channel" if a.value == "measure" and known[target].role == "measure"
+                   else "it can be neither the channel to trace nor a measured channel")
             raise PlanError(f"Q1 {target}: {known[target].name} is only in wells whose files cannot be read "
-                            "or do not make one recording, so no well the run measures has it; "
-                            "it can be neither the channel to trace nor a measured channel")
+                            f"or do not make one recording, so no well the run measures has it; {why}")
     for key, label in labels.items():
         if key not in known or not isinstance(label, str):
             raise PlanError(f"a label for {key!r}, which is no channel of this folder")
