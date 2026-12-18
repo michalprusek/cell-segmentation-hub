@@ -532,15 +532,19 @@ each offering only channels a recording the reader takes holds
 (`layout.readable_channels`: the layout accepts the well, it has the trace
 channel, its measured channels hold the same number of frames, its measured
 and partner files show the trace file's fields), `Q3` only partners a recording holding
-both channels is still read with (asked whenever rule 4 cannot pair, as before
-the reader was weighed), `Q5` a well
+both channels is still read with (asked where rule 4 cannot pair, as before
+the reader was weighed, but never when no solution channel of the measured
+channel's own wavelength can be read beside it: then it has none; the rule's
+partners are weighed together, and asked about when together they leave no
+recording), `Q5` a well
 recorded more than once (each recording the reader takes, or `both`), `Q6` a
 well lacking a channel a recording the reader takes holds, once the main channel
 is known: `skip` only, with
 `traceMissing` or `mainMissing` in its params, for a well without the trace or
-the main channel, and asked only once `Q2` is answered when the well lacks a
-measured channel, or once `Q3` is when it lacks a solution channel `Q3`
-offers) with the run's own
+the main channel, and, unless the well lacks the trace, asked only once `Q2`
+and every `Q3` are answered, as either can change what the well lacks; an
+answer that a later answer of its set leaves unasked is refused, never
+dropped) with the run's own
 default as `suggestion`, and `ready`. It is a plain `def` on the thread pool,
 never on the job queue, loads no model and touches no GPU, and caches the
 parsed headers next to the job's input (`--headers-cache`,
@@ -556,7 +560,10 @@ an input that is not there, the storage root itself (the headers cache goes
 beside the input), or an answer to a question the folder does not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
 nginx 720 s on the channel routes). `/process` takes the same `answers`, optional so an older backend's
 requests still pass, and echoes how many it was handed (`answers`), which
-the backend checks. Progress is handed to
+the backend checks. It also takes `droppedAnswers` (optional, same shape):
+answers a **Run again** dropped before reading the folder afresh. The run
+never follows them; it names each on the card (`answerNoLongerApplies`,
+`--dropped-answers`). Progress is handed to
 the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).
@@ -587,8 +594,8 @@ as a `[warn]` and never stops the job, and none of these lines counts as
 progress. The subprocess's output is decoded as UTF-8 with undecodable bytes
 replaced (and `PYTHONIOENCODING=utf-8` is set for it), so a channel named
 `TIRF 488 µ` cannot end the read loop. The codes in use: `mainChannel`,
-`noSolution`, `focusUncalibrated`, `unmeasured` and `wellsSkipped` before the
-first well,
+`noSolution`, `focusUncalibrated`, `unmeasured`, `wellsSkipped` and
+`answerNoLongerApplies` before the first well,
 `wellsNotMeasured`, `saturated` and `noMicrotubules` after the last,
 `layoutRefused` on exit 3.
 

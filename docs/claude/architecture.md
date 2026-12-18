@@ -580,9 +580,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `ESSAYS_INSPECT_SLOTS` = 2 at once, else 503 after 30 s; `evaluate.py
     --inspect --answers --headers-cache`) returns the open round:
     Q1 alone first, then Q2/Q3/Q5/Q6, which depend on the roles; a Q6 of a
-    well short of a measured channel waits for Q2's answer (the round after),
-    one short of a solution channel an open Q3 offers for Q3's (answered
-    "none", the well lacked nothing and a "skip" beside it was dropped),
+    well short of anything but the trace waits while Q2 or any Q3 is open
+    (the round after: either answer can change what the well lacks; #718
+    round 3, a "skip" taken beside Q2 was dropped and the well measured), an
+    answer `_replay` took in that the plan does not apply is refused by
+    `_unfollowed`, never dropped,
     and a well without the trace or the main channel is offered `skip` only
     (`traceMissing` / `mainMissing`), as `nd2_io._recording_problem` refuses
     it (a "measure" there ran into that refusal on 2026-12-18). Q2/Q3 carry a
@@ -616,7 +618,11 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     `error` set): `settleChannels` drops ALL of them and reads again with
     none, but only when that bare reading is clean (a folder failing without
     them too keeps them); one answer can be what made another invalid (a
-    main channel that leaves a well only `skip`), so no subset is kept. Any
+    main channel that leaves a well only `skip`), so no subset is kept. The
+    dropped set goes to `/process` as `droppedAnswers` when the run starts
+    without a question (`requeue`, also from `refreshQuestions`): never
+    followed, each named on the card (`--dropped-answers`, notice
+    `answerNoLongerApplies`, `layout.answer_no_longer_applies`). Any
     round stored after reading with answers the job had carries
     `questionsChanged: true` inside `channelQuestions` (no column, no
     migration), surfaced as the DTO's `channelQuestionsChanged` and the

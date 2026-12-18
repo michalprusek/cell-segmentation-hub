@@ -442,9 +442,18 @@ after the answers, no checkpoint; `3` a channel needs a role: one
     recording holding both, is never taken. Whether rule 4 pairs or Q3 asks is
     decided over every solution channel, as before the reader was weighed:
     with two of the wavelength Q3 asks even when only one can be read, and
-    offers that one (a run nobody answers takes none); the one of the
-    wavelength that cannot be read leaves Q3 asking among the others, or no
-    partner.
+    offers that one (a run nobody answers takes none). When no solution
+    channel of the wavelength can be read beside the measured channel, it has
+    no partner and nobody is asked (`noSolution`): one of another laser line
+    says nothing about it. With none of its wavelength in the folder at all,
+    Q3 asks among the others, as before. The reader takes a recording with
+    every partner at once, so the partners the rule chose are weighed
+    together: one that no recording read with all of them holds beside its
+    channel is none (`noSolution`), and when together they leave no recording
+    at all, while each alone leaves one, Q3 asks about each. So is one the
+    only main channel on offer leaves so. A partner answered in Q3 that the
+    main channel or another partner answered beside it leaves in no recording
+    read beside its channel is refused, saying why (exit 2, §11).
   * **The main channel** — the one in `results.csv` — is the measured channel
     with the lowest wavelength, unless `--tirf-name` names one. Only a channel
     some recording the reader takes holds can be the main one, a solution
@@ -571,8 +580,14 @@ measured channels; `rule` is `answer`, `memory`, `lowestWavelength` for a
 default, or `onlyMeasurable` when the other measured channels are only in
 wells the run cannot measure, so no question was asked), `noSolution` and
 `focusUncalibrated` per channel, `unmeasured` per recorded channel the run
-does not read, and `wellsSkipped` (`n`, `wells`: the wells an answer left
-out, which have no row in any table, `wells.csv` included); after the last well
+does not read, `wellsSkipped` (`n`, `wells`: the wells an answer left
+out, which have no row in any table, `wells.csv` included), and
+`answerNoLongerApplies` (info), one per answer the app had stored and dropped
+before this run because the folder no longer asks it (`--dropped-answers`,
+never followed): `question`, `target` and `answer` in channel names, and
+`reason`, one of `roleByRule`, `oneMainChannel` (with `main`),
+`partnerByRule` (with `solution`), `noPartner`, `notMeasured`,
+`wellComplete`, `wellRefused` and `notAsked`; after the last well
 come `saturated` (at least 0.1 % of the band pixels of a channel, over every
 frame, at the camera's ceiling), `noMicrotubules` (the wells where no
 position produced one) and `wellsNotMeasured`, one per reason a whole well
@@ -740,11 +755,13 @@ core normally is free.
 | `no .nd2 files found` | Check `--data`; the folder is searched recursively for `*.nd2`. |
 | Exit 3 with `[question] {…"q":"Q1","target":"New"…}` | A channel's role is open: its name states none or two roles, its configuration or light path contradicts the name (`"reason":"conflict_config"` / `"conflict_light"` / `"conflict_wavelength"`), or the folder has two IRM channels or none (`"two_trace"` / `"no_trace"`), or one file records the channel twice under the same name (`"twice_in_file"`, which only leaving it out answers). Nothing was written. Answer with `--irm-name` / `--tirf-name` / `--solution-name`, each naming exactly one channel. |
 | `--tirf-name 'tirf' must name exactly one channel; it names TIRF 488, TIRF 640` | A name flag is an answer for one channel; make the substring specific. |
-| `Q2: 'TIRF_640' is not a measured channel the measured wells have` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the run cannot measure record (refused by the layout, without the trace channel, with measured channels of different frame counts, or with files that show other fields than the trace's), so no well the run measures has it. Name another channel, or fix the refused well (`failures.csv` says why it was refused). |
+| `Q2: 'TIRF_640' is not a measured channel the measured wells have; with these answers the reader takes no recording holding it: in well D04, …` | Exit 2: `--tirf-name` (or an answer) named a measured channel that only wells the run cannot measure record (refused by the layout, without the trace channel, with measured channels of different frame counts, or with files that show other fields than the trace's), so no well the run measures has it; or a partner answered in the same round (Q3) leaves it in no such recording. The reason names a well and why. Name another channel or another partner, or fix the refused well (`failures.csv` says why it was refused). |
+| `Q3 TIRF_640: '488_InSol' is held beside TIRF_640 by no recording the reader takes; …` | Exit 2 (or the window's error): the partner was on offer, but the main channel or another partner answered beside it leaves it in no recording read beside its channel, so its column would stay empty. Choose another partner, or none. |
+| `the later answers leave Q6 D05 (answered 'skip') unasked, so the run would not follow that answer; answer the questions again` | Exit 2 (or the window's error): an answer to a question that a later answer of the same set takes away (here the main channel left D05 lacking nothing the run reads). The rounds ask a question only once what it depends on is answered, so this is a set stored before the rules changed; ask the folder again (`--inspect`). |
 | `these answers leave no well the run can measure (Q1 New = measure, Q1 Other = measure): in well D04, …` | Exit 2 (or the window's error): each answer was on offer, but together they leave the reader no recording, while other answers would leave one. The reason is that of the first recording these answers took away. Answer one of them differently. |
 | `Q5 D04: '2' is not one of 1, both; with these answers the reader cannot take recording 2 of D04: …` | Exit 2 (or the window's error): recording 2 was on offer, but not beside another answer of the same round (a partner whose file shows other fields in recording 2). Choose another recording or another partner. |
 | `Q1 New: 'trace' is not one of measure, solution, skip` | Exit 2: `--answers` holds a role its round no longer offers (answers stored before the rules changed). The run follows only answers `/inspect` would take; ask the folder again (`--inspect`). |
-| `Q1 New: New is only in wells whose files cannot be read or do not make one recording, so no well the run measures has it; it can be neither the channel to trace nor a measured channel` | Exit 2: `--irm-name` or `--tirf-name` named a channel only such wells hold. Name another, or fix those wells (`failures.csv` says why they were refused). `--solution-name` may name one: it is read nowhere either way. |
+| `Q1 New: New is only in wells whose files cannot be read or do not make one recording, so no well the run measures has it; it can be neither the channel to trace nor a measured channel` | Exit 2: `--irm-name` or `--tirf-name` named a channel only such wells hold. Name another, or fix those wells (`failures.csv` says why they were refused). `--solution-name` may name one: it is read nowhere either way. With a channel measured by its name (`TIRF 640`) the message ends `it is a measured channel by its name, but as the main channel it would leave every well without the main channel`: `--tirf-name` names the main channel too. |
 | `exactly one channel must trace microtubules (IRM), the answers give 0` / `nothing to measure` | Exit 2: the folder has nothing to segment or nothing to measure even after the answers; no question can fix that. |
 | `[notice] {"code":"unmeasured",…}` | A recorded channel the run does not read: one `--irm-name` left out, or a solution channel whose wavelength no measured channel has. Nothing failed, and it is listed under `unused` in `run_settings.json`. |
 | `well D04 was recorded 2 times (14:46, 15:02) and nobody chose which recording counts` | Two complete sets of files carry one well id. Neither is measured, so neither overwrites the other; run the recording that counts on its own. |
