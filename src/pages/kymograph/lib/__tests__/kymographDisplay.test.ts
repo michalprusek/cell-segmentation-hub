@@ -173,6 +173,32 @@ describe('kymograph display storage', () => {
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
   });
 
+  it('removes what such a bundle kept under the first key, once per user', () => {
+    const removeItem = vi.mocked(localStorage.removeItem);
+    removeItem.mockImplementation(k => {
+      store.delete(k);
+    });
+    const first = 'spheroseg.kymograph.display.u9';
+    store.set(first, JSON.stringify({ c1: { at: 1, channels: {} } }));
+    try {
+      expect(readKymoDisplay('u9', 'c1', 'GFP')).toBeNull();
+      expect(store.has(first)).toBe(false);
+      // The key of the levels stays, and a page asks only once.
+      writeKymoDisplay('u9', 'c1', 'GFP', settings);
+      expect(readKymoDisplay('u9', 'c1', 'GFP')).toEqual(settings);
+      const removals = removeItem.mock.calls.filter(([k]) => k === first);
+      expect(removals).toHaveLength(1);
+
+      // A storage that refuses the removal costs nothing but the removal.
+      removeItem.mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+      expect(readKymoDisplay('u8', 'c1', 'GFP')).toBeNull();
+    } finally {
+      removeItem.mockReset();
+    }
+  });
+
   it(`keeps the ${KYMO_DISPLAY_MAX_VIDEOS} videos changed last`, () => {
     for (let i = 0; i <= KYMO_DISPLAY_MAX_VIDEOS; i++) {
       writeKymoDisplay('u1', `c${i}`, 'GFP', settings, 1000 + i);

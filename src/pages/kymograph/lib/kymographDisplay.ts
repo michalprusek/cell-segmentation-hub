@@ -38,7 +38,7 @@ export const DEFAULT_KYMO_DISPLAY: KymoDisplaySettings = {
  *  (2026-12-18). A bundle from before that read the levels themselves as
  *  counts, so a window it stored against a newer server is in levels; such a
  *  tab stays open across a deploy, and what it writes under the first key is
- *  never read here. */
+ *  never read here, only removed (`removeLegacyKey`). */
 export const kymoDisplayKey = (userId: string) =>
   `spheroseg.kymograph.display.v2.${userId}`;
 
@@ -86,7 +86,25 @@ function asSettings(v: unknown): KymoDisplaySettings | null {
   return { window: [win[0], win[1]], brightness, contrast };
 }
 
+/** The users whose first key this page has removed already. */
+const legacyRemoved = new Set<string>();
+
+/** Removes, once per user and page, what a bundle from before the levels
+ *  kept under the first key (`spheroseg.kymograph.display.<userId>`): never
+ *  read again, it would otherwise stay in the browser for good. A tab of
+ *  such a bundle still open may write it again; the next page removes it. */
+function removeLegacyKey(userId: string): void {
+  if (legacyRemoved.has(userId)) return;
+  legacyRemoved.add(userId);
+  try {
+    localStorage.removeItem(`spheroseg.kymograph.display.${userId}`);
+  } catch {
+    // Storage blocked: nothing can be read from it either.
+  }
+}
+
 function readAll(userId: string): Stored {
+  removeLegacyKey(userId);
   try {
     const raw = localStorage.getItem(kymoDisplayKey(userId));
     if (!raw) return {};
