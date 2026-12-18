@@ -1707,9 +1707,11 @@ describe('KymographEditor: the rest of the page', () => {
     const calls = vi.mocked(downloadBlob).mock.calls;
     expect(calls).toHaveLength(1);
     const lines = (await textOf(calls[0][0])).split('\n');
+    // The last cell is flat_field_profile: empty, this video has no
+    // fluorescent-solution reference.
     expect(lines.slice(1)).toEqual([
-      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none',
-      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none',
+      '1,manual,3.5,3.5,3,1,0.3,200,100,100,false,none,',
+      '2,manual,-0.25,-0.25,3,1,0.3,200,100,100,false,none,',
     ]);
   });
 
