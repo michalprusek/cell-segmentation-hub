@@ -254,7 +254,7 @@ export interface ExportJob {
    *  status poll as well as sent with `export:progress`. */
   waitingForTracking?: TrackingWaitVideo[];
   /** Covered videos whose tracking failed: exported without track ids and
-   *  growth rates. Sent with `export:completed`. */
+   *  growth rates for microtubules. Sent with `export:completed`. */
   trackingFailed?: Array<{ containerId: string; name: string }>;
 }
 
@@ -548,7 +548,7 @@ export class ExportService {
       await settleTracking();
 
       // Get project data with optimized query - only select needed fields
-      const readProject = () => prisma.project.findUnique({
+      const projectQuery = {
         where: { id: projectId },
         select: {
           id: true,
@@ -607,7 +607,10 @@ export class ExportService {
             },
           },
         },
-      });
+      } satisfies Prisma.ProjectFindUniqueArgs;
+      const readProject = (): Promise<Prisma.ProjectGetPayload<
+        typeof projectQuery
+      > | null> => prisma.project.findUnique(projectQuery);
       let read = await readProject();
       // A frame segmented between the wait and the read owes tracks again:
       // wait for those and read again. Twice at most (the rest of the export

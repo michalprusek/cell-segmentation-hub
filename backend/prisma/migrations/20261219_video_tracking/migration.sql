@@ -1,6 +1,7 @@
 -- Cross-frame tracking a video container still owes (microtubule and
--- filopodia videos): a row from the first frame the queue segments until the
--- tracker converges, 'failed' when a pass failed. An export waits for the
+-- filopodia videos): a row from the first frame the queue (or the editor's
+-- re-segment) segments until the tracker converges, 'failed' when a pass
+-- failed. An export waits for the
 -- containers it covers while their row is 'pending' or 'running', so it never
 -- comes out without track ids (backend/src/services/tracking/trackingDebt.ts).
 --
