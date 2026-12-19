@@ -20,6 +20,7 @@
  */
 
 import { prisma } from '../../db/prismaClient';
+import { logger } from '../../utils/logger';
 import {
   readTrackingDebts,
   type TrackingDebt,
@@ -143,6 +144,11 @@ export interface TrackingWaitOptions {
   resume?: (containerId: string) => unknown;
   pollMs?: number;
   maxWaitMs?: number;
+  /** The absolute time (ms, on `now`'s clock) past which the wait gives up.
+   *  An export that waits more than once passes one deadline to every wait,
+   *  so the job never holds its user's single export slot for more than
+   *  `EXPORT_TRACKING_MAX_WAIT_MS` in all. Default: `maxWaitMs` from now. */
+  deadline?: number;
 }
 
 export interface TrackingWaitResult {
@@ -175,19 +181,35 @@ export async function waitForExportTracking(
     pollMs = EXPORT_TRACKING_POLL_MS,
     maxWaitMs = EXPORT_TRACKING_MAX_WAIT_MS,
   } = options;
+  const deadline = options.deadline ?? now() + maxWaitMs;
 
-  // One query decides for nearly every export: a project with no debts at
-  // all (no video, or no tracked video) never looks at its selection.
-  if ((await readTrackingDebts(projectId)).length === 0) {
+  // The debt table is read best-effort, like it is written (trackingDebt.ts):
+  // when it cannot be read (the backend runs before its migration, or the
+  // database blinks), the export goes on as it did before the table existed,
+  // rather than every export of every project failing.
+  let containerIds: string[] | undefined;
+  try {
+    // One query decides for nearly every export: a project with no debts at
+    // all (no video, or no tracked video) never looks at its selection.
+    if ((await readTrackingDebts(projectId)).length === 0) {
+      return { waited: false, failed: [] };
+    }
+    containerIds = await exportedContainerIds(projectId, selectedImageIds);
+  } catch (err) {
+    debtsUnreadable(projectId, err);
     return { waited: false, failed: [] };
   }
-  const containerIds = await exportedContainerIds(projectId, selectedImageIds);
 
-  const started = now();
   let waited = false;
   for (;;) {
     checkCancellation();
-    const debts = await readTrackingDebts(projectId, containerIds);
+    let debts: TrackingDebt[];
+    try {
+      debts = await readTrackingDebts(projectId, containerIds);
+    } catch (err) {
+      debtsUnreadable(projectId, err);
+      return { waited, failed: [] };
+    }
     const owing = debts.filter(d => d.state !== 'failed');
     if (owing.length === 0) {
       return {
@@ -195,7 +217,7 @@ export async function waitForExportTracking(
         failed: debts.filter(d => d.state === 'failed').map(asVideo),
       };
     }
-    if (now() - started >= maxWaitMs) {
+    if (now() >= deadline) {
       throw new ExportTrackingTimeoutError(owing.map(d => d.name));
     }
     // Who moves each one on: the pass in flight, the armed re-run, the queue
@@ -209,19 +231,35 @@ export async function waitForExportTracking(
   }
 }
 
+function debtsUnreadable(projectId: string, err: unknown): void {
+  logger.warn(
+    'Video tracking debts unreadable; exporting without waiting for tracking',
+    'TrackingWait',
+    { projectId, error: err instanceof Error ? err.message : String(err) }
+  );
+}
+
 /** The covered videos that owe tracking now: checked after the export has
- *  read its data, for a frame segmented between the wait and the read. */
+ *  read its data, for a frame segmented between the wait and the read.
+ *  None when the debt table cannot be read (see `waitForExportTracking`). */
 export async function videosOwingTracking(
   projectId: string,
   selectedImageIds: readonly string[] | undefined
 ): Promise<TrackingWaitVideo[]> {
-  const owing = (await readTrackingDebts(projectId)).filter(
-    d => d.state !== 'failed'
-  );
-  if (owing.length === 0) {
+  let owing: TrackingDebt[];
+  let containerIds: string[] | undefined;
+  try {
+    owing = (await readTrackingDebts(projectId)).filter(
+      d => d.state !== 'failed'
+    );
+    if (owing.length === 0) {
+      return [];
+    }
+    containerIds = await exportedContainerIds(projectId, selectedImageIds);
+  } catch (err) {
+    debtsUnreadable(projectId, err);
     return [];
   }
-  const containerIds = await exportedContainerIds(projectId, selectedImageIds);
   const covered = containerIds ? new Set(containerIds) : null;
   return owing
     .filter(d => covered === null || covered.has(d.containerId))

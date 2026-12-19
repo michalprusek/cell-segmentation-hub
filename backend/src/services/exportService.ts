@@ -73,6 +73,7 @@ import {
 import { exportImageJRoiSets } from './export/imagejRoiEncoder';
 import { exportCvatAnnotations } from './export/cvatExporter';
 import {
+  EXPORT_TRACKING_MAX_WAIT_MS,
   trackingStillOwedWarning,
   VIDEO_TRACKING_STATUS_FILE,
   videosOwingTracking,
@@ -527,10 +528,14 @@ export class ExportService {
       // A video whose tracking is still to come is waited for BEFORE its data
       // is read: an export read earlier comes out without track ids or
       // growth rates, and says nothing (export/trackingWait.ts).
+      // One ceiling for all the waits of this job (the first one and up to two
+      // more below): the job holds its user's single export slot meanwhile.
+      const trackingDeadline = Date.now() + EXPORT_TRACKING_MAX_WAIT_MS;
       const settleTracking = async (): Promise<void> => {
         const { failed } = await waitForExportTracking({
           projectId,
           selectedImageIds: options.selectedImageIds,
+          deadline: trackingDeadline,
           checkCancellation,
           onWaiting: videos => {
             job.waitingForTracking = videos;

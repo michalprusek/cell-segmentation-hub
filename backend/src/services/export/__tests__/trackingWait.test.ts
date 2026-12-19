@@ -7,9 +7,14 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { readTrackingDebts, imageFindMany } = vi.hoisted(() => ({
+const { readTrackingDebts, imageFindMany, logWarn } = vi.hoisted(() => ({
   readTrackingDebts: vi.fn(),
   imageFindMany: vi.fn(),
+  logWarn: vi.fn(),
+}));
+
+vi.mock('../../../utils/logger', () => ({
+  logger: { debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() },
 }));
 
 vi.mock('../../tracking/trackingDebt', () => ({ readTrackingDebts }));
@@ -250,5 +255,67 @@ describe('videosOwingTracking', () => {
         { containerId: 'b', name: 'two.tif', state: 'running' },
       ])
     ).toMatch(/^Tracking of one\.tif, two\.tif started again/);
+  });
+});
+
+describe('the debt table is read best-effort', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('an unreadable table (backend before its migration) lets the export go on as before, and logs it', async () => {
+    readTrackingDebts.mockRejectedValue(
+      new Error('relation "video_tracking" does not exist')
+    );
+    const { result, sleep } = run();
+
+    await expect(result).resolves.toEqual({ waited: false, failed: [] });
+    expect(sleep).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      expect.stringMatching(/unreadable/),
+      'TrackingWait',
+      expect.objectContaining({ projectId: 'proj' })
+    );
+  });
+
+  it('a read that fails during the wait ends the wait instead of failing the export', async () => {
+    const t = table([debt('vid', 'running')]);
+    const { result, sleep } = run({
+      sleep: async () => {
+        t.rows = [];
+        readTrackingDebts.mockRejectedValue(new Error('connection reset'));
+      },
+    });
+
+    await expect(result).resolves.toEqual({ waited: true, failed: [] });
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it('videosOwingTracking reports none when the table cannot be read', async () => {
+    readTrackingDebts.mockRejectedValue(new Error('connection reset'));
+    await expect(videosOwingTracking('proj', undefined)).resolves.toEqual([]);
+  });
+});
+
+describe('one deadline for all the waits of a job', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('a wait given a deadline already past gives up on its first look, not maxWaitMs later', async () => {
+    table([debt('vid', 'running', 'film.tif')]);
+    // The job's first wait used up the ceiling: the clock (0) is at it.
+    const { result, sleep } = run({ deadline: 0 });
+
+    await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('the deadline, not maxWaitMs, bounds the wait', async () => {
+    table([debt('vid', 'running')]);
+    const { result, sleep } = run({ deadline: 15_000, maxWaitMs: 60_000 });
+
+    await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
+    expect(sleep).toHaveBeenCalledTimes(3);
   });
 });
