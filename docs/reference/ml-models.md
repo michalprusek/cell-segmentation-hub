@@ -554,8 +554,8 @@ frames where the shifts zero-fill it; how many of them the change removes has
 not been measured. The backend therefore sends `frame_shifts` (the registration and
 drift steps of that frame, in the order applied, from `registration.json` and
 `drift.json`) with every video frame to `/segment` and to the temporal vote.
-The model then sees the border filled by reflecting the acquired image (no
-edge to trace), its maps are zero over the border, and every centerline is cut
+The model then sees the border filled by continuing the acquired image (no
+edge to trace; see below), its maps are zero over the border, and every centerline is cut
 at the centre of the last acquired pixel; a microtubule that crosses the edge
 keeps its inside part. The answer echoes the shifts as `frame_shifts_applied`;
 an ML from before the field ignores it without an error, and the backend logs
@@ -574,12 +574,32 @@ is aligned with a zero-filled shift too, but that shift is not recorded for a
 video channel, so its border is still read: a known gap. Frames segmented
 before this change keep their border tracks until they are segmented again.
 
-Reflecting the image creates a shallow valley along the edge wherever the
-illumination falls toward it. On a synthetic profile, a line detector at
-microtubule scale answers it with 2 to 23 % of its answer to a real IRM
-microtubule (band contrast −1.5 %) for slopes of 0.03 to 0.2 % per pixel at
-the edge, and with about the same answer at 0.75 % per pixel. The slope of the
-real films at their edges has not been measured.
+How the border is filled matters. A plain mirror image (used until
+2026-12-19) folds any intensity slope that meets the edge into a V: the cut
+flank of a dark speck lying just outside the imaged region became a straight
+dark valley along the edge, and the model traced it. The fill
+(`fill_outside`) is now a point reflection at the edge, `2 f(edge) − f(edge − k)`,
+which carries the slope on across the edge, blended into the mirror image over
+16 px (`FILL_TAPER_PX`). Measured with the production weights on synthetic
+shifted frames (2 base images × 7 shifts × 5 seeds of dark specks centred just
+outside the box; the reference is the same frame's detections without the cut):
+
+| Fill | Spurious curves near the edge | On the edge line | Edge curves of the reference recovered | Interior curves lost / new (of 1764) |
+| --- | --- | --- | --- | --- |
+| Mirror (before) | 12 | 2 | 107 / 118 | 16 / 11 |
+| Point reflection | 0 | 0 | 115 / 118 | 38 / 13 |
+| **Taper, 16 px (now)** | 5 | 0 | 114 / 118 | 5 / 20 |
+
+A pure point reflection removes every spurious curve but changes more of the
+interior, because the fill takes part in the 512 px tiles' normalisation;
+wider tapers (32, 64 px) trade between the two. Without a speck (14 frames,
+350 interior curves) the taper loses 1 and adds 5 interior curves against the
+mirror's 0 and 0. The point reflection doubles pixel noise next to the edge;
+the fill takes part in the frame's percentile stretch. On the two IRM test
+frames (strips of 6 to 60 px) the taper moves its 1st and 99th percentiles by
+at most 1.2 % of their range against the mirror, and by up to 3.7 % against
+the unshifted frame at a 60 × 40 px strip (the mirror by 2.6 %). These are synthetic frames, and the same frames chose the
+taper width; the effect on the real dynamic films has not been measured yet.
 
 More in [Microtubule projects](../guides/project-types/microtubules.md).
 

@@ -130,7 +130,9 @@ in with zeros: the camera never imaged it. Its straight dark edge looks like a
 microtubule in IRM, and until 2026-12-18 the model traced it, so a drift-corrected
 video could show polylines running along the frame border. The model no longer sees that strip, and
 every microtubule is cut to the imaged region: one that crosses into the strip
-keeps the part outside it. **Segment such a video again** to remove the border
+keeps the part outside it. Since 2026-12-19 the strip the model sees is filled
+so that a dark speck cut off by the edge no longer turns into a dark line along
+it. **Segment such a video again** to remove the border
 tracks it already has; nothing else needs to be redone, and frames of an
 unshifted video segment exactly as before. Neither the intensity columns and
 competition profiles of the metrics export nor the kymographs read the strip:
