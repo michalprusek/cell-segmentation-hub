@@ -169,7 +169,8 @@ head_ "4. nginx neobchází loopback"
 if [ -z "$repo_root" ]; then
   bad "repo_root nezjištěn — kontrola nginx konfigurace NEPROBĚHLA"
 elif grep -rqIE 'proxy_pass[^;]*(grafana|prometheus|:3030|:9090)' \
-      "$repo_root/docker/nginx/sites-enabled/" "$repo_root/docker/nginx/nginx.production.conf" 2>/dev/null; then
+      "$repo_root/docker/nginx/sites-enabled/" "$repo_root/docker/nginx/nginx.production.conf" \
+      "$repo_root/docker/nginx/spheroseg-app.conf" 2>/dev/null; then
   bad "aktivní nginx config proxuje na monitoring — obchází loopback bind"
 else
   ok "žádný aktivní nginx config neproxuje na grafanu ani prometheus"

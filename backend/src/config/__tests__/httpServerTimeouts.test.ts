@@ -1,6 +1,6 @@
 /**
  * The backend's HTTP server timeouts, and the keep-alive rule that ties each
- * SpheroSeg upstream in docker/nginx/nginx.production.conf (`backend`,
+ * SpheroSeg upstream in docker/nginx/spheroseg-app.conf (`backend`,
  * `ml_service`, `frontend`) to the idle timeout of the server behind it.
  *
  * The wiring — `startServer` applying these to the real server before
@@ -59,7 +59,7 @@ describe('applyHttpServerTimeouts', () => {
 // checkout); when only backend/ is mounted into the container, mount the repo
 // and set REPO_ROOT as docs/claude/test-suite.md shows, or these skip.
 const repoRoot = process.env.REPO_ROOT ?? path.resolve(__dirname, '../../../..');
-const confPath = path.join(repoRoot, 'docker/nginx/nginx.production.conf');
+const confPath = path.join(repoRoot, 'docker/nginx/spheroseg-app.conf');
 const composePath = path.join(repoRoot, 'docker-compose.production.yml');
 const frontendDockerfile = path.join(
   repoRoot,
@@ -113,7 +113,7 @@ function mlKeepAliveMs(compose: string): number {
 }
 
 describe('keep-alive rule against nginx', () => {
-  // THE RULE (httpServerTimeouts.ts, nginx.production.conf): nginx, which
+  // THE RULE (httpServerTimeouts.ts, spheroseg-app.conf): nginx, which
   // reuses idle connections, must drop each one before the server does.
 
   it.skipIf(!existsSync(confPath))(
