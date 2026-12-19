@@ -389,13 +389,14 @@ describe('KymographViewer when its viewport changes size', () => {
     observed = [];
   });
 
-  const resizeTo = (w: number, h: number) => {
+  /** The viewport takes this size and the observer reports it, without a
+   *  render in between: as a browser can, twice before React commits. */
+  const resizeUnrendered = (w: number, h: number) => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(w);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(h);
-    act(() => {
-      if (observed.includes(viewport())) notify?.();
-    });
+    if (observed.includes(viewport())) notify?.();
   };
+  const resizeTo = (w: number, h: number) => act(() => resizeUnrendered(w, h));
 
   it('fits again while the view is the fitted one', () => {
     render(<KymographViewer {...props()} />);
@@ -528,6 +529,34 @@ describe('KymographViewer when its viewport changes size', () => {
     expect(content().style.transform).toBe('translate(80px, 10px) scale(2)');
     fireEvent.mouseMove(viewport(), { clientX: 140, clientY: 110 });
     expect(content().style.transform).toBe('translate(90px, 10px) scale(2)');
+    fireEvent.mouseUp(viewport(), { button: 1 });
+  });
+
+  it('two resizes before React renders: the second starts from the view the first asked for', () => {
+    render(<KymographViewer {...props()} />);
+    act(() => {
+      resizeUnrendered(600, 300);
+      resizeUnrendered(300, 300);
+    });
+    // Fitted to 300 x 300, not Fit at 600 x 300 shifted by half the change.
+    expect(content().style.transform).toBe('translate(0px, 75px) scale(1.5)');
+  });
+
+  it('a pan that moved the view onto Fit goes on from the new fit without its drag applied twice', () => {
+    render(<KymographViewer {...props()} />);
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 130, clientY: 110 });
+    fireEvent.mouseUp(viewport(), { button: 1 });
+    // A second pan brings the view back onto Fit, 30 and 10 px into the drag.
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 70, clientY: 90 });
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+    // One more pixel to the right moves the view one pixel.
+    fireEvent.mouseMove(viewport(), { clientX: 71, clientY: 90 });
+    expect(content().style.transform).toBe('translate(1px, 0px) scale(3)');
     fireEvent.mouseUp(viewport(), { button: 1 });
   });
 
