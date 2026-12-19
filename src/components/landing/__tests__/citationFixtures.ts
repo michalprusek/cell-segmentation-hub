@@ -30,12 +30,12 @@ export const BIB_VESKRNA2026WOUND = String.raw`@inproceedings{veskrna2026wound,
 
 export const BIB_PRUSEK2026SPERMSEG = String.raw`@misc{prusek2026spermseg,
   title        = {{SpermSeg}: sperm morphology module of {SpheroSeg} (three-part and two-part models, trained weights)},
-  author       = {Pr{\r{u}}{\v{s}}ek, Michal and Novoz{\'a}msk{\'y}, Adam and {\v{S}}roubek, Filip and Nesn{\'i}dalov{\'a}, So{\v{n}}a and Albrechtov{\'a}, Jana and Albrecht, Tom{\'a}{\v{s}}},
+  author       = {Pr{\r{u}}{\v{s}}ek, Michal and Novoz{\'a}msk{\'y}, Adam and {\v{S}}roubek, Filip and Nesn{\'i}dalov{\'a}, So{\v{n}}a and Stoklasa, Adam and Albrechtov{\'a}, Jana and Albrecht, Tom{\'a}{\v{s}}},
   howpublished = {Zenodo},
-  version      = {1.0.0},
+  version      = {2.0.0},
   year         = {2026},
-  doi          = {10.5281/zenodo.24415067},
-  url          = {https://doi.org/10.5281/zenodo.24415067}
+  doi          = {10.5281/zenodo.24485069},
+  url          = {https://doi.org/10.5281/zenodo.24485069}
 }`;
 
 export const BIB_PRUSEK2026MICROTUBULESEG = String.raw`@misc{prusek2026microtubuleseg,

@@ -2,7 +2,7 @@
  * The welcome page's "How to cite": the reader picks ONE module and gets the
  * ONE work that cites it. References are checked against the works' literal
  * metadata (Crossref for doi:10.1016/j.cmpb.2026.109602, the Zenodo API for
- * doi:10.5281/zenodo.24415067, the ScratchSeg record for the workshop paper),
+ * doi:10.5281/zenodo.24485069, the ScratchSeg record for the workshop paper),
  * not against the constants they are rendered from: a typo in `citation.ts`
  * must fail here rather than be copied into people's bibliographies.
  */
@@ -37,7 +37,7 @@ vi.mock('@/contexts/useLanguage', () => ({
 }));
 
 const CMPB_DOI = '10.1016/j.cmpb.2026.109602';
-const SPERM_DOI = '10.5281/zenodo.24415067';
+const SPERM_DOI = '10.5281/zenodo.24485069';
 const MT_DOI = '10.5281/zenodo.24415383';
 
 const CMPB_REFERENCE =
@@ -127,9 +127,10 @@ describe('CitationSection', () => {
     await choose(user, 'projects.types.sperm');
 
     expect(screen.getByTestId('citation-reference').textContent).toBe(
-      'Průšek M., Novozámský A., Šroubek F., Nesnídalová S., Albrechtová J., ' +
-        'Albrecht T. SpermSeg: sperm morphology module of SpheroSeg ' +
-        '(three-part and two-part models, trained weights). Version 1.0.0. ' +
+      'Průšek M., Novozámský A., Šroubek F., Nesnídalová S., Stoklasa A., ' +
+        'Albrechtová J., Albrecht T. SpermSeg: sperm morphology module of ' +
+        'SpheroSeg (three-part and two-part models, trained weights). ' +
+        'Version 2.0.0. ' +
         `Zenodo (2026). doi:${SPERM_DOI}`
     );
     expect(

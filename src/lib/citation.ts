@@ -245,12 +245,12 @@ export const WOUND_PAPER: ConferencePaper = {
 };
 
 /**
- * SpermSeg (`sperm`, `sperm_2part`): doi:10.5281/zenodo.24415067, version
- * 1.0.0, published 2026-11-23; concept DOI 10.5281/zenodo.24415066. Metadata
- * from the record's API (renamed there on 2026-11-23 from "SpheroSeg sperm
- * morphology models…": same DOI, same files). The MD5 of both deposited files
- * equals that of the deployed `sperm_final/best_model.pth` and
- * `weights/sperm_2part.pth`.
+ * SpermSeg (`sperm`, `sperm_2part`): doi:10.5281/zenodo.24485069, version
+ * 2.0.0, the weights production has served since 2026-11-23 23:50 (version
+ * 1.0.0, doi:10.5281/zenodo.24415067, holds the ones before); concept DOI
+ * 10.5281/zenodo.24415066. Metadata from DataCite on 2026-12-19. The MD5 of
+ * both deposited files equals that of `/app/sperm_final/best_model.pth` and
+ * `/app/weights/sperm_2part.pth` in the production ml pod (2026-12-19).
  */
 export const SPERMSEG_RECORD: ZenodoRecord = {
   kind: 'zenodo',
@@ -260,14 +260,15 @@ export const SPERMSEG_RECORD: ZenodoRecord = {
     { family: 'Novozámský', given: 'Adam' },
     { family: 'Šroubek', given: 'Filip' },
     { family: 'Nesnídalová', given: 'Soňa' },
+    { family: 'Stoklasa', given: 'Adam' },
     { family: 'Albrechtová', given: 'Jana' },
     { family: 'Albrecht', given: 'Tomáš' },
   ],
   title:
     'SpermSeg: sperm morphology module of SpheroSeg (three-part and two-part models, trained weights)',
-  version: '1.0.0',
+  version: '2.0.0',
   year: '2026',
-  doi: '10.5281/zenodo.24415067',
+  doi: '10.5281/zenodo.24485069',
 };
 
 /**
