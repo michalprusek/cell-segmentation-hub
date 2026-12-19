@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import * as ProjectService from '../../services/projectService';
 import * as MtTypeLabelService from '../../services/mtTypeLabelService';
+import { readTrackingDebts } from '../../services/tracking/trackingDebt';
 import * as SharingService from '../../services/sharingService';
 import { ResponseHelper, asyncHandler } from '../../utils/response';
 import {
@@ -294,6 +295,31 @@ export const getMtTypeLabels = asyncHandler(
     }
     const labels = await MtTypeLabelService.getLabels(projectId);
     ResponseHelper.success(res, { labels }, 'Palette načtena');
+  }
+);
+
+/**
+ * GET /api/projects/:id/video-tracking — the project's videos that still owe
+ * cross-frame tracking ('pending' or 'running'), or whose tracking failed
+ * (services/tracking/trackingDebt.ts). A video that owes nothing is not
+ * listed. The page shows them and the export dialog names them; the
+ * `videoTrackingState` socket event says when to read again.
+ */
+export const getVideoTracking = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const projectId = req.params.id;
+    if (!(await ensureProjectAccess(req, res, projectId))) {
+      return;
+    }
+    const debts = await readTrackingDebts(projectId as string);
+    ResponseHelper.success(res, {
+      videos: debts.map(d => ({
+        containerId: d.containerId,
+        name: d.name,
+        state: d.state,
+        updatedAt: d.updatedAt.toISOString(),
+      })),
+    });
   }
 );
 

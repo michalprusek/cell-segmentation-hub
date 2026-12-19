@@ -63,6 +63,14 @@ vi.mock('@/contexts/useWebSocket', () => ({
   }),
 }));
 
+// The hook says the wait for tracking in the user's language. A plain
+// function, not vi.fn(): restoreAllMocks would empty a vi.fn() between tests.
+vi.mock('@/contexts/useLanguage', () => {
+  const t = (key: string, vars?: Record<string, unknown>) =>
+    vars ? `${key} ${JSON.stringify(vars)}` : key;
+  return { useLanguage: () => ({ t }) };
+});
+
 vi.mock('@/lib/logger', () => ({
   logger: {
     debug: vi.fn(),

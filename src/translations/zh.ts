@@ -2255,6 +2255,8 @@ export default {
       title: '导出',
       description:
         '导出在后台运行，完成后会自动下载。每位用户同一时间只能有一个导出任务，结果是单个 ZIP 压缩包。',
+      trackingWait:
+        '微管和丝状伪足视频会在最后一帧分割完成后进行跨帧追踪，较长的视频需要数分钟。视频的任意一帧分割完成后，包含该视频的导出会等待其追踪完成，并在进度行中说明；两小时后导出会停止并请您重新导出。等待期间，项目页面会列出这些视频。追踪失败的视频导出时不含 trackId（微管视频也不含生长速率），导出会对此加以说明。',
       packageContents: '压缩包中的内容',
       contents: {
         originalImages: {
@@ -3791,6 +3793,26 @@ export default {
       edited: '已编辑',
       needsReview: '需要复核',
     },
+  },
+  videoTracking: {
+    panelTitle: '跨帧追踪',
+    state: {
+      pending: '等待中',
+      running: '进行中',
+      failed: '失败',
+    },
+    exportsWait:
+      '导出这些视频时会等待其追踪完成，以便包含 trackId（以及微管的生长速率）。',
+    failedHint:
+      '追踪失败的视频没有 trackId（也没有微管的生长速率）。重新分割其中任意一帧即可重新追踪。',
+    doneToast: '{{name}} 的追踪已完成',
+    failedToast: '{{name}} 的追踪失败：该视频没有 trackId',
+    exportWaitStatus: '正在等待 {{videos}} 的追踪完成…',
+    exportNoticeRunning:
+      '{{videos}} 的追踪尚未完成。导出会等待其完成，以便包含 trackId（以及微管的生长速率）。',
+    exportNoticeFailed:
+      '{{videos}} 的追踪失败：这些视频导出时不含 trackId（也不含微管的生长速率）。',
+    exportFailedToast: '由于追踪失败，以下视频导出时不含 trackId：{{videos}}',
   },
   admin: {
     navLabel: '管理',

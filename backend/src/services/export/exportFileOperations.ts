@@ -69,6 +69,10 @@ export function sanitizeFilename(filename: string): string {
 }
 
 export type ExportProgressStage =
+  // Before anything is read: the job waits for the cross-frame tracking of
+  // videos it covers (export/trackingWait.ts). `stageProgress.currentItem`
+  // names them; the page shows its own text for it.
+  | 'tracking'
   | 'images'
   | 'visualizations'
   | 'annotations'
@@ -184,6 +188,8 @@ export function getProgressMessage(
     const { current, total, currentItem } = stageProgress;
     const itemSuffix = currentItem ? `: ${currentItem}` : '';
     switch (stage) {
+      case 'tracking':
+        return `Waiting for tracking to finish (${total} video${total === 1 ? '' : 's'})${itemSuffix}...`;
       case 'images':
         return `Copying original images (${current}/${total})${itemSuffix}... ${progress}%`;
       case 'visualizations':
@@ -207,6 +213,8 @@ export function getProgressMessage(
     }
   } else if (stage) {
     switch (stage) {
+      case 'tracking':
+        return 'Waiting for tracking to finish...';
       case 'images':
         return `Copying original images... ${progress}%`;
       case 'visualizations':

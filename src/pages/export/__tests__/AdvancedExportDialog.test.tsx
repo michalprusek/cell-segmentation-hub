@@ -55,6 +55,11 @@ vi.mock('@/hooks/useKymographVideos', () => ({
   useKymographVideos: (...a: unknown[]) => mockUseKymographVideos(...a),
 }));
 
+const mockUseVideoTracking = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useVideoTracking', () => ({
+  useVideoTracking: (...a: unknown[]) => mockUseVideoTracking(...a),
+}));
+
 // ── per-test mutable hook state ───────────────────────────────────────────────
 
 /**
@@ -297,6 +302,7 @@ describe('AdvancedExportDialog', () => {
       hasTrackedVideos: false,
       isLoading: false,
     });
+    mockUseVideoTracking.mockReturnValue({ videos: [], owing: [], failed: [] });
     // Reset shared hook state
     _hookState = {
       exportOptions: { ...baseExportOptions },
@@ -657,6 +663,44 @@ describe('AdvancedExportDialog', () => {
       renderDialog({ projectType: 'microtubule' });
       expect(
         screen.queryByTestId('mt-metrics-section')
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  // ── videos whose tracking is still to come ─────────────────────────────────
+
+  describe('video tracking notice', () => {
+    const video = (containerId: string, state: string) => ({
+      containerId,
+      name: `${containerId}.nd2`,
+      state,
+      updatedAt: '2026-12-19T08:00:00.000Z',
+    });
+
+    it('says which videos the export waits for and which have no tracks', () => {
+      mockUseVideoTracking.mockReturnValue({
+        videos: [video('a', 'running'), video('b', 'failed')],
+        owing: [video('a', 'running')],
+        failed: [video('b', 'failed')],
+      });
+      renderDialog({ projectType: 'microtubules' });
+      const notice = screen.getByTestId('video-tracking-export-notice');
+      expect(notice).toHaveTextContent(
+        'Tracking of a.nd2 has not finished yet'
+      );
+      expect(notice).toHaveTextContent('Tracking of b.nd2 failed');
+      expect(mockUseVideoTracking).toHaveBeenCalledWith('proj-1', {
+        enabled: true,
+      });
+    });
+
+    it('reads nothing for a project type the tracker does not run on', () => {
+      renderDialog({ projectType: 'spheroid' });
+      expect(mockUseVideoTracking).toHaveBeenCalledWith('proj-1', {
+        enabled: false,
+      });
+      expect(
+        screen.queryByTestId('video-tracking-export-notice')
       ).not.toBeInTheDocument();
     });
   });

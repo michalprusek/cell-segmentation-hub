@@ -1916,3 +1916,41 @@ describe('user profile', () => {
     });
   });
 });
+
+describe('video tracking', () => {
+  it('reads the list and leaves out rows that are not well formed', async () => {
+    const good = {
+      containerId: 'c1',
+      name: 'film.nd2',
+      state: 'running',
+      updatedAt: '2026-12-19T08:00:00.000Z',
+    };
+    mockAxiosInstance.get.mockResolvedValueOnce(
+      ok({
+        videos: [
+          good,
+          { ...good, containerId: 'c2', state: 'failed' },
+          null,
+          { ...good, containerId: 3 },
+          { ...good, name: undefined },
+          { ...good, state: 'done' },
+        ],
+      })
+    );
+
+    const videos = await apiClient.getVideoTracking('p1');
+
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/projects/p1/video-tracking'
+    );
+    expect(videos.map(v => [v.containerId, v.state])).toEqual([
+      ['c1', 'running'],
+      ['c2', 'failed'],
+    ]);
+  });
+
+  it('reads an answer without a list as no videos', async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce(ok({}));
+    await expect(apiClient.getVideoTracking('p1')).resolves.toEqual([]);
+  });
+});

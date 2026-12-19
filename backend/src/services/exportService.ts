@@ -73,6 +73,15 @@ import {
 } from './export/mtKymographExporter';
 import { exportImageJRoiSets } from './export/imagejRoiEncoder';
 import { exportCvatAnnotations } from './export/cvatExporter';
+import {
+  EXPORT_TRACKING_MAX_WAIT_MS,
+  trackingStillOwedWarning,
+  VIDEO_TRACKING_STATUS_FILE,
+  videosOwingTracking,
+  videoTrackingStatus,
+  waitForExportTracking,
+  type TrackingWaitVideo,
+} from './export/trackingWait';
 
 const YOLO_WRITE_CONCURRENCY = 16;
 
@@ -244,6 +253,13 @@ export interface ExportJob {
    * warnings, not errors.
    */
   warnings?: string[];
+  /** While the job waits for the cross-frame tracking of videos it covers
+   *  (export/trackingWait.ts): those videos. Absent otherwise. Read by the
+   *  status poll as well as sent with `export:progress`. */
+  waitingForTracking?: TrackingWaitVideo[];
+  /** Covered videos whose tracking failed: exported without track ids and
+   *  growth rates for microtubules. Sent with `export:completed`. */
+  trackingFailed?: Array<{ containerId: string; name: string }>;
 }
 
 /** Thrown by `processExportJob`'s cancellation check to unwind the pipeline.
@@ -510,8 +526,37 @@ export class ExportService {
         );
       }
 
+      // A video whose tracking is still to come is waited for BEFORE its data
+      // is read: an export read earlier comes out without track ids or
+      // growth rates, and says nothing (export/trackingWait.ts).
+      // One ceiling for all the waits of this job (the first one and up to two
+      // more below): the job holds its user's single export slot meanwhile.
+      const trackingDeadline = Date.now() + EXPORT_TRACKING_MAX_WAIT_MS;
+      const settleTracking = async (): Promise<void> => {
+        const { failed } = await waitForExportTracking({
+          projectId,
+          selectedImageIds: options.selectedImageIds,
+          deadline: trackingDeadline,
+          checkCancellation,
+          onWaiting: videos => {
+            job.waitingForTracking = videos;
+            this.updateJobProgress(jobId, 0, 'tracking', {
+              current: 0,
+              total: videos.length,
+              currentItem: videos.map(v => v.name).join(', '),
+            });
+          },
+        });
+        delete job.waitingForTracking;
+        job.trackingFailed = failed.map(({ containerId, name }) => ({
+          containerId,
+          name,
+        }));
+      };
+      await settleTracking();
+
       // Get project data with optimized query - only select needed fields
-      const project = await prisma.project.findUnique({
+      const projectQuery = {
         where: { id: projectId },
         select: {
           id: true,
@@ -570,15 +615,60 @@ export class ExportService {
             },
           },
         },
-      });
+      } satisfies Prisma.ProjectFindUniqueArgs;
+      const readProject = (): Promise<Prisma.ProjectGetPayload<
+        typeof projectQuery
+      > | null> => prisma.project.findUnique(projectQuery);
+      let read = await readProject();
+      // Videos still owing tracking after the last read: exported as read.
+      let stillOwed: TrackingWaitVideo[] = [];
+      // A frame segmented between the wait and the read owes tracks again:
+      // wait for those and read again. Twice at most (the rest of the export
+      // reads from this snapshot); after that the export goes on, and says so.
+      for (let again = 0; ; again++) {
+        const owing = await videosOwingTracking(
+          projectId,
+          options.selectedImageIds
+        );
+        if (owing.length === 0) {
+          break;
+        }
+        if (again === 2) {
+          stillOwed = owing;
+          job.warnings = [
+            ...(job.warnings ?? []),
+            trackingStillOwedWarning(owing),
+          ];
+          break;
+        }
+        await settleTracking();
+        read = await readProject();
+      }
 
-      if (!project) {
+      if (!read) {
         throw new Error('Project not found');
       }
+      // A const, so that the callbacks below keep the narrowing.
+      const project = read;
 
       // Create temporary export directory
       const exportDir = path.join(process.env.EXPORT_DIR || './exports', jobId);
       await fs.mkdir(exportDir, { recursive: true });
+
+      // In the archive as well as in a toast: a toast at the end of a wait of
+      // up to two hours is easy to miss (why metrics/metrics_status.json
+      // exists). Written only when a covered video has no or incomplete
+      // track ids.
+      if ((job.trackingFailed?.length ?? 0) > 0 || stillOwed.length > 0) {
+        await fs.writeFile(
+          path.join(exportDir, VIDEO_TRACKING_STATUS_FILE),
+          JSON.stringify(
+            videoTrackingStatus(job.trackingFailed ?? [], stillOwed),
+            null,
+            2
+          )
+        );
+      }
 
       // Create folder structure
       await this.createFolderStructure(exportDir);
@@ -1095,6 +1185,7 @@ export class ExportService {
       this.sendToUser(userId, 'export:completed', {
         jobId,
         warnings: job.warnings ?? [],
+        trackingFailed: job.trackingFailed ?? [],
       });
 
       // Clean up temporary directory

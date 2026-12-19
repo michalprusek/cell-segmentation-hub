@@ -384,6 +384,27 @@ admin routes `POST` / `DELETE /api/admin/users/:userId/modules/:module` and by
 share acceptance, and segmentation. Deleting a row does not touch projects the
 user already owns or has accepted.
 
+### `VideoTracking` → `video_tracking`
+
+Cross-frame tracking a video container still owes, on `microtubules` and
+`filopodia` projects only. A row appears when a frame of the video is segmented
+(queue or editor re-segment) and is deleted when a tracking pass converges; no
+row means nothing is owed, which is how every video from before the table reads.
+An export waits while a container it covers has a `pending` or `running` row.
+Migration `20261219_video_tracking`, a new table and idempotent, so it deploys
+under a running backend. Not a column of `images`, because the container row's
+`updatedAt` keys the kymograph cache and preview paths.
+
+| column        | type                                              | meaning                                                                                                    |
+| ------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `containerId` | `TEXT`, primary key                               | the video container, FK `images(id)`, `ON DELETE CASCADE ON UPDATE CASCADE`                                |
+| `state`       | `TEXT NOT NULL DEFAULT 'pending'`                 | `pending` \| `running` \| `failed`; no check constraint, the code writes only these                        |
+| `requestedAt` | `TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP` | when a frame last made the tracks stale; a pass deletes the row only if it is still what the pass read      |
+| `updatedAt`   | `TIMESTAMP(3) NOT NULL`                           | Prisma `@updatedAt`; `GET /api/projects/:id/video-tracking` returns it                                      |
+
+Written by `services/tracking/trackingDebt.ts` only. See the tracking-debt
+bullet in `docs/claude/architecture.md`.
+
 ### Segmenter tables
 
 `SegmenterDataset` → `segmenter_datasets`, `SegmenterImage` →

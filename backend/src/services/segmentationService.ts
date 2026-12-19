@@ -1636,13 +1636,18 @@ export class SegmentationService {
         requestId,
       });
 
-      // Validate segmentation results
+      // Validate segmentation results. A polyline model (microtubule, sperm)
+      // answers under `polylines` with `polygons: []`, and both are saved
+      // (saveSegmentationResultsInternal merges them): empty means neither.
+      // Counting `polygons` alone warned on every microtubule frame (76 times
+      // for one film, 2026-12-18) and flagged each healthy result as empty.
       const polygonCount = segmentationResult.polygons?.length || 0;
+      const polylineCount = segmentationResult.polylines?.length || 0;
       const totalDuration = Date.now() - startTime;
 
-      if (polygonCount === 0) {
+      if (polygonCount === 0 && polylineCount === 0) {
         logger.warn(
-          'Segmentation returned 0 polygons - this may indicate an issue',
+          'Segmentation returned 0 polygons and 0 polylines - this may indicate an issue',
           'SegmentationService',
           {
             imageId,
@@ -3404,7 +3409,7 @@ export class SegmentationService {
     try {
       const frames = await this.prisma.image.findMany({
         where: { id: { in: segmentedImageIds }, parentVideoId: { not: null } },
-        select: { parentVideoId: true },
+        select: { parentVideoId: true, project: { select: { type: true } } },
       });
       // The SQL predicate above already excludes null parents; this narrows
       // Prisma's `string | null` for the compiler and is the gate that a
@@ -3426,7 +3431,20 @@ export class SegmentationService {
       const { scheduleTrackingForContainer } = await import(
         './tracking/trackerService'
       );
+      const { markTrackingOwed, tracksVideosOf } = await import(
+        './tracking/trackingDebt'
+      );
+      // Containers whose project type the tracker gives track ids: what an
+      // export must wait for (tracking/trackingDebt.ts).
+      const owing = new Set(
+        frames
+          .filter(f => tracksVideosOf(f.project?.type))
+          .map(f => f.parentVideoId)
+      );
       for (const containerId of containerIds) {
+        if (owing.has(containerId)) {
+          await markTrackingOwed(containerId);
+        }
         scheduleTrackingForContainer(containerId);
       }
       logger.info(

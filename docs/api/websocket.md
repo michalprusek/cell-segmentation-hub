@@ -69,9 +69,9 @@ nothing.
 | Event                  | Meaning                                                                                                                 |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `export:started`       | The job was accepted                                                                                                    |
-| `export:progress`      | Percentage and current stage                                                                                            |
+| `export:progress`      | Percentage and current stage; stage `tracking` while the export waits for the cross-frame tracking of a video          |
 | `export:phase-changed` | The stage changed (images, visualizations, annotations, metrics, mt-metrics, kymographs, imagej-roi, cvat, compression) |
-| `export:completed`     | Finished; the payload carries any **warnings** from non-fatal stage failures                                            |
+| `export:completed`     | Finished; the payload carries any **warnings** from non-fatal stage failures, and **trackingFailed**: the videos exported without track IDs |
 | `export:failed`        | Failed, with the error                                                                                                  |
 | `export:cancelled`     | Cancelled                                                                                                               |
 | `export:cancel-error`  | The cancel request itself failed                                                                                        |
@@ -104,6 +104,15 @@ project page swaps the thumbnails in. While thumbnails are being rendered it
 also re-reads the video's tracks now and then (`KYMO_PREVIEW_POLL_MS`, at most
 `KYMO_PREVIEW_POLL_MAX` reads per section and channel), so a missed message
 only delays a picture ([REST API](README.md#kymographs)).
+
+`videoTrackingState` — `{ projectId, containerId, name, state, at }`, sent to
+the **project room** when a video's cross-frame tracking changes state:
+`pending` (owed again), `running`, `failed`, or `done` (nothing owed any more).
+A frame segmented while the video already owes tracking sends nothing. The
+client forwards it as `video-tracking-state`; the project page re-reads
+`GET /api/projects/:id/video-tracking`, toasts `done` and `failed`, and while a
+video owes tracking also re-reads that list every 15 s, so a missed message
+only delays the panel ([REST API](README.md#projects)).
 
 `segmentation:cancelled` / `segmentation:bulk-cancelled` are sent to the user
 room when queued work is cancelled. Until 2026-10-24 the client registered

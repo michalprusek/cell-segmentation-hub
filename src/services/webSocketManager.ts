@@ -11,6 +11,10 @@ import type {
   SegmentationFailedMessage,
 } from '@/types/websocket';
 import { KYMO_SOCKET_EVENTS } from '@/types/kymograph';
+import {
+  VIDEO_TRACKING_LISTENER_EVENT,
+  VIDEO_TRACKING_SOCKET_EVENT,
+} from '@/types/videoTracking';
 
 // Define internal message types for backward compatibility
 interface Notification {
@@ -411,6 +415,28 @@ class WebSocketManager {
         return;
       }
       this.emitToListeners('kymograph-previews-updated', d);
+    });
+
+    // A video's cross-frame tracking moved on (pending, running, failed, or
+    // done). Dropped when malformed: the listeners toast its name and state.
+    this.socket.on(VIDEO_TRACKING_SOCKET_EVENT, (data: unknown) => {
+      const d = data as {
+        projectId?: unknown;
+        containerId?: unknown;
+        name?: unknown;
+        state?: unknown;
+      } | null;
+      if (
+        !d ||
+        typeof d.projectId !== 'string' ||
+        typeof d.containerId !== 'string' ||
+        typeof d.name !== 'string' ||
+        !['pending', 'running', 'failed', 'done'].includes(d.state as string)
+      ) {
+        logger.debug(`Dropping malformed ${VIDEO_TRACKING_SOCKET_EVENT}`, data);
+        return;
+      }
+      this.emitToListeners(VIDEO_TRACKING_LISTENER_EVENT, d);
     });
 
     // The server has emitted these all along, and `useSegmentationQueue`

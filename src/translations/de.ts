@@ -2441,6 +2441,8 @@ export default {
       title: 'Export',
       description:
         'Exporte laufen im Hintergrund und laden sich nach Fertigstellung selbst herunter. Pro Nutzer läuft jeweils einer; das Ergebnis ist ein einzelnes ZIP.',
+      trackingWait:
+        'Mikrotubuli- und Filopodien-Videos werden bildübergreifend verfolgt, sobald ihr letztes Einzelbild segmentiert ist; bei einem langen Video dauert das Minuten. Sobald eines seiner Einzelbilder segmentiert ist, wartet ein Export, der das Video umfasst, bis dessen Tracking abgeschlossen ist, und seine Fortschrittszeile sagt es; nach zwei Stunden bricht er ab und bittet um einen neuen Export. Die Projektseite listet diese Videos auf, solange sie warten. Ein Video, dessen Tracking fehlgeschlagen ist, wird ohne Track-IDs (und bei Mikrotubuli ohne Wachstumsraten) exportiert, und der Export sagt es.',
       packageContents: 'Was im Paket steckt',
       contents: {
         originalImages: {
@@ -4095,6 +4097,28 @@ export default {
       edited: 'Bearbeitet',
       needsReview: 'Zu prüfen',
     },
+  },
+  videoTracking: {
+    panelTitle: 'Bildübergreifendes Tracking',
+    state: {
+      pending: 'Wartet',
+      running: 'Läuft',
+      failed: 'Fehlgeschlagen',
+    },
+    exportsWait:
+      'Ein Export dieser Videos wartet, bis ihr Tracking abgeschlossen ist, damit er Track-IDs (und die Wachstumsraten der Mikrotubuli) enthält.',
+    failedHint:
+      'Ein Video, dessen Tracking fehlgeschlagen ist, hat keine Track-IDs (und keine Wachstumsraten der Mikrotubuli). Wird eines seiner Einzelbilder erneut segmentiert, läuft das Tracking erneut.',
+    doneToast: 'Tracking von {{name}} abgeschlossen',
+    failedToast:
+      'Tracking von {{name}} fehlgeschlagen: Das Video hat keine Track-IDs',
+    exportWaitStatus: 'Warten auf den Abschluss des Trackings von {{videos}}…',
+    exportNoticeRunning:
+      'Das Tracking von {{videos}} ist noch nicht abgeschlossen. Der Export wartet darauf, damit er Track-IDs (und die Wachstumsraten der Mikrotubuli) enthält.',
+    exportNoticeFailed:
+      'Das Tracking von {{videos}} ist fehlgeschlagen: Diese Videos werden ohne Track-IDs (und ohne Wachstumsraten der Mikrotubuli) exportiert.',
+    exportFailedToast:
+      'Ohne Track-IDs exportiert, weil ihr Tracking fehlgeschlagen ist: {{videos}}',
   },
   admin: {
     navLabel: 'Administration',

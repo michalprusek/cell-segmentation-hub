@@ -15,7 +15,7 @@
  *    chunks-committed-vs-total count so ops can investigate.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const {
   prismaImageFindMany,
@@ -26,6 +26,7 @@ const {
   loggerErrorMock,
   runTemporalVoteMock,
   requestKymographStoreMock,
+  debt,
 } = vi.hoisted(() => ({
   prismaImageFindMany: vi.fn(),
   prismaSegmentationUpdate: vi.fn(),
@@ -36,7 +37,18 @@ const {
   runTemporalVoteMock: vi.fn(),
   // Every pass that converges queues the store; it answers a promise.
   requestKymographStoreMock: vi.fn(async () => undefined),
+  // What a container owes (trackingDebt.ts). By default it owes nothing: a
+  // video from before the table, so every pass runs exactly as it used to.
+  debt: {
+    beginTrackingPass: vi.fn(async (): Promise<Date | null> => null),
+    settleTracking: vi.fn(async (): Promise<boolean> => true),
+    setTrackingState: vi.fn(async (): Promise<void> => undefined),
+    dropTrackingDebt: vi.fn(async (): Promise<void> => undefined),
+    readUnsettledTracking: vi.fn(async (): Promise<string[]> => []),
+  },
 }));
+
+vi.mock('../trackingDebt', () => debt);
 
 vi.mock('../temporalVote', () => ({ runTemporalVote: runTemporalVoteMock }));
 vi.mock('../../kymographs/kymographStoreService', () => ({
@@ -73,6 +85,8 @@ vi.mock('../../../utils/logger', () => ({
 
 import {
   runTrackingForContainer,
+  resumeOwedTracking,
+  resumeTrackingIfIdle,
   MAX_CONSECUTIVE_TRACKER_RERUNS,
   MAX_TRACKER_BATCH_WAITS,
   TRACKER_RECOVERY_RETRY_DELAY_MS,
@@ -1300,5 +1314,289 @@ describe('trackerService: a frame saved during the pass', () => {
       expect((call[0] as any).data.updatedAt).toBeInstanceOf(Date);
     }
     expect(prismaSegmentationUpdateMany).toHaveBeenCalled();
+  });
+});
+
+// What a container owes is kept in the database (trackingDebt.ts), so that an
+// export can wait for it and a backend start can resume it. These pin down
+// when a pass reads, settles, re-requests and gives it up.
+describe('trackerService: what a container owes', () => {
+  const REQUESTED = new Date('2026-12-19T08:00:00.000Z');
+  const frames = () =>
+    [0, 1].map(i => ({
+      id: `img-${i}`,
+      frameIndex: i,
+      segmentation: {
+        id: `seg-${i}`,
+        imageId: `img-${i}`,
+        updatedAt: new Date('2026-12-19T07:00:00.000Z'),
+        polygons: JSON.stringify([
+          {
+            id: 'p',
+            geometry: 'polyline',
+            points: [
+              { x: 1, y: 1 },
+              { x: 2, y: 2 },
+            ],
+          },
+        ]),
+      },
+    }));
+  const answer = (tag: string) => ({
+    data: { assignments: { '0::p': tag, '1::p': tag } },
+  });
+  let statuses: string[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    statuses = ['segmented', 'segmented'];
+    prismaTransaction.mockImplementation(async (cb: unknown) =>
+      typeof cb === 'function'
+        ? cb({
+            segmentation: {
+              update: prismaSegmentationUpdate,
+              updateMany: prismaSegmentationUpdateMany,
+            },
+          })
+        : undefined
+    );
+    prismaSegmentationUpdateMany.mockResolvedValue({ count: 1 });
+    prismaImageFindMany.mockImplementation(async ({ select }) =>
+      select?.segmentationStatus
+        ? statuses.map(segmentationStatus => ({ segmentationStatus }))
+        : frames()
+    );
+    axiosPostMock.mockResolvedValue(answer('t'));
+    debt.beginTrackingPass.mockResolvedValue(REQUESTED);
+  });
+  afterEach(() => {
+    // Back to "owes nothing" for whatever runs after this block.
+    for (const mock of Object.values(debt)) mock.mockReset();
+  });
+
+  it('reads what it covers before the vote, and settles exactly that once it converged', async () => {
+    await runTrackingForContainer('vid-d-settle');
+
+    expect(debt.beginTrackingPass).toHaveBeenCalledWith('vid-d-settle');
+    // Read before the vote: a frame segmented while the vote runs moves it.
+    expect(debt.beginTrackingPass.mock.invocationCallOrder[0]).toBeLessThan(
+      runTemporalVoteMock.mock.invocationCallOrder[0]
+    );
+    expect(debt.settleTracking).toHaveBeenCalledTimes(1);
+    expect(debt.settleTracking).toHaveBeenCalledWith('vid-d-settle', REQUESTED);
+    expect(debt.setTrackingState).not.toHaveBeenCalled();
+  });
+
+  it('a frame segmented during the pass moves the debt: one more pass, and that one settles', async () => {
+    debt.settleTracking.mockResolvedValueOnce(false);
+
+    await runTrackingForContainer('vid-d-moved');
+
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(debt.settleTracking).toHaveBeenCalledTimes(2));
+    await new Promise(r => setTimeout(r, 20));
+    expect(axiosPostMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a video from before the table settles nothing and runs once', async () => {
+    debt.beginTrackingPass.mockResolvedValue(null);
+
+    await runTrackingForContainer('vid-d-legacy');
+    await new Promise(r => setTimeout(r, 20));
+
+    expect(debt.settleTracking).not.toHaveBeenCalled();
+    expect(axiosPostMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a debt write that fails costs the pass nothing', async () => {
+    debt.beginTrackingPass.mockRejectedValue(new Error('db restarting'));
+
+    await expect(runTrackingForContainer('vid-d-dbdown')).resolves.toBeUndefined();
+
+    expect(axiosPostMock).toHaveBeenCalledTimes(1);
+    expect(prismaSegmentationUpdateMany).toHaveBeenCalled();
+  });
+
+  it('a first pass that fails at the ML is recorded as failed: no export waits for the next trigger', async () => {
+    axiosPostMock.mockRejectedValue(new Error('ML down'));
+
+    await runTrackingForContainer('vid-d-mlfail');
+
+    expect(debt.setTrackingState).toHaveBeenCalledWith('vid-d-mlfail', 'failed');
+    expect(debt.settleTracking).not.toHaveBeenCalled();
+  });
+
+  it('a first pass that throws is recorded as failed, then throws', async () => {
+    prismaSegmentationUpdateMany.mockRejectedValue(new Error('disk full'));
+
+    await expect(runTrackingForContainer('vid-d-throws')).rejects.toThrow(
+      'disk full'
+    );
+
+    expect(debt.setTrackingState).toHaveBeenCalledWith('vid-d-throws', 'failed');
+    expect(debt.settleTracking).not.toHaveBeenCalled();
+  });
+
+  it('a pass that skipped a frame still owes its re-run, and the re-run settles', async () => {
+    let pass = 0;
+    axiosPostMock.mockImplementation(async () => answer(`t${++pass}`));
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: pass === 1 && args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-d-skip');
+
+    expect(debt.setTrackingState).toHaveBeenCalledWith('vid-d-skip', 'pending');
+    await vi.waitFor(() => expect(debt.settleTracking).toHaveBeenCalledTimes(1));
+    expect(debt.setTrackingState).not.toHaveBeenCalledWith('vid-d-skip', 'failed');
+  });
+
+  it('a chain that gives up at the cap is recorded as failed', async () => {
+    prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+      count: args.where.id === 'seg-1' ? 0 : 1,
+    }));
+
+    await runTrackingForContainer('vid-d-cap');
+
+    await vi.waitFor(() =>
+      expect(axiosPostMock).toHaveBeenCalledTimes(
+        1 + MAX_CONSECUTIVE_TRACKER_RERUNS
+      )
+    );
+    await vi.waitFor(() =>
+      expect(debt.setTrackingState).toHaveBeenCalledWith('vid-d-cap', 'failed')
+    );
+    expect(debt.settleTracking).not.toHaveBeenCalled();
+  });
+
+  it('a re-run that waited the hour for its batch in vain is recorded as failed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let pass = 0;
+      axiosPostMock.mockImplementation(async () => {
+        pass += 1;
+        if (pass === 1) statuses = ['segmented', 'queued']; // and it stays queued
+        return answer(`t${pass}`);
+      });
+      prismaSegmentationUpdateMany.mockImplementation(async (args: any) => ({
+        count: pass === 1 && args.where.id === 'seg-1' ? 0 : 1,
+      }));
+
+      await runTrackingForContainer('vid-d-gate');
+      await vi.advanceTimersByTimeAsync(
+        TRACKER_RECOVERY_RETRY_DELAY_MS * MAX_TRACKER_BATCH_WAITS
+      );
+      expect(debt.setTrackingState).not.toHaveBeenCalledWith(
+        'vid-d-gate',
+        'failed'
+      );
+      await vi.advanceTimersByTimeAsync(TRACKER_RECOVERY_RETRY_DELAY_MS * 2);
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
+      expect(debt.setTrackingState).toHaveBeenCalledWith('vid-d-gate', 'failed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a video whose frames are all gone owes nothing', async () => {
+    statuses = [];
+
+    await runTrackingForContainer('vid-d-gone');
+
+    expect(debt.dropTrackingDebt).toHaveBeenCalledWith('vid-d-gone');
+    expect(axiosPostMock).not.toHaveBeenCalled();
+  });
+
+  // Two frames finish close together. The first one's pass reads the batch
+  // while the second is still queued; the second one's trigger meets the
+  // in-flight guard. Nothing else would ever track the video.
+  it('a trigger turned away while a pass read an unfinished batch is looked at again', async () => {
+    let release: () => void = () => {};
+    let reads = 0;
+    prismaImageFindMany.mockImplementation(async ({ select }) => {
+      if (!select?.segmentationStatus) return frames();
+      reads += 1;
+      if (reads === 1) {
+        const snapshot = [
+          { segmentationStatus: 'segmented' },
+          { segmentationStatus: 'queued' },
+        ];
+        await new Promise<void>(r => (release = r));
+        return snapshot;
+      }
+      return [
+        { segmentationStatus: 'segmented' },
+        { segmentationStatus: 'segmented' },
+      ];
+    });
+
+    const first = runTrackingForContainer('vid-d-race');
+    await new Promise(r => setImmediate(r));
+    await runTrackingForContainer('vid-d-race'); // the last frame's trigger
+    release();
+    await first;
+
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(debt.settleTracking).toHaveBeenCalledTimes(1));
+  });
+
+  // The same trigger during a pass that ran needs no second look: its frame
+  // moved the debt, and the settle's compare-and-set asks for the next pass.
+  it('a trigger turned away while a pass ran does not add a pass of its own', async () => {
+    let mlAnswers: () => void = () => {};
+    axiosPostMock.mockImplementationOnce(
+      () => new Promise(r => (mlAnswers = () => r(answer('a'))))
+    );
+
+    const first = runTrackingForContainer('vid-d-busy');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(1));
+    await runTrackingForContainer('vid-d-busy');
+    mlAnswers();
+    await first;
+    await new Promise(r => setTimeout(r, 20));
+
+    expect(axiosPostMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sweep (and so a backend start) resumes every container that still owes a pass', async () => {
+    debt.readUnsettledTracking.mockResolvedValue(['vid-r1', 'vid-r2']);
+
+    await expect(resumeOwedTracking()).resolves.toBe(2);
+
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+    expect(debt.beginTrackingPass).toHaveBeenCalledWith('vid-r1');
+    expect(debt.beginTrackingPass).toHaveBeenCalledWith('vid-r2');
+  });
+
+  it('the minute sweep counts only the passes it started', async () => {
+    let mlAnswers: () => void = () => {};
+    axiosPostMock.mockImplementationOnce(
+      () => new Promise(r => (mlAnswers = () => r(answer('a'))))
+    );
+    const pass = runTrackingForContainer('vid-r4');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(1));
+    debt.readUnsettledTracking.mockResolvedValue(['vid-r4', 'vid-r5']);
+
+    await expect(resumeOwedTracking()).resolves.toBe(1);
+
+    mlAnswers();
+    await pass;
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('resuming leaves a pass in flight alone', async () => {
+    let mlAnswers: () => void = () => {};
+    axiosPostMock.mockImplementationOnce(
+      () => new Promise(r => (mlAnswers = () => r(answer('a'))))
+    );
+
+    const pass = runTrackingForContainer('vid-r3');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(1));
+    expect(resumeTrackingIfIdle('vid-r3')).toBe('in-flight');
+    mlAnswers();
+    await pass;
+
+    expect(resumeTrackingIfIdle('vid-r3')).toBe('started');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
   });
 });

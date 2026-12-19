@@ -2385,6 +2385,8 @@ export default {
       title: 'Export',
       description:
         'Exporty běží na pozadí a po dokončení se samy stáhnou. Na uživatele běží vždy jen jeden; výsledkem je jediný ZIP.',
+      trackingWait:
+        'Videa mikrotubulů a filopodií se sledují napříč snímky, jakmile je segmentovaný jejich poslední snímek; u dlouhého videa to trvá minuty. Jakmile je segmentovaný kterýkoli jeho snímek, export, který video zahrnuje, počká, až jeho sledování skončí, a řádek s průběhem to oznámí; po dvou hodinách skončí a požádá o nový export. Stránka projektu tato videa po dobu čekání vypisuje. Video, jehož sledování selhalo, se exportuje bez ID stop (a u mikrotubulů bez rychlostí růstu) a export to oznámí.',
       packageContents: 'Co balíček obsahuje',
       contents: {
         originalImages: {
@@ -4003,6 +4005,27 @@ export default {
       edited: 'Upraveno',
       needsReview: 'Ke kontrole',
     },
+  },
+  videoTracking: {
+    panelTitle: 'Sledování napříč snímky',
+    state: {
+      pending: 'Čeká',
+      running: 'Probíhá',
+      failed: 'Selhalo',
+    },
+    exportsWait:
+      'Export těchto videí počká, až jejich sledování skončí, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
+    failedHint:
+      'Video, jehož sledování selhalo, nemá ID stop (ani rychlosti růstu mikrotubulů). Nová segmentace kteréhokoli jeho snímku spustí sledování znovu.',
+    doneToast: 'Sledování videa {{name}} skončilo',
+    failedToast: 'Sledování videa {{name}} selhalo: video nemá ID stop',
+    exportWaitStatus: 'Čeká se na dokončení sledování videa {{videos}}…',
+    exportNoticeRunning:
+      'Sledování videa {{videos}} ještě neskončilo. Export na ně počká, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
+    exportNoticeFailed:
+      'Sledování videa {{videos}} selhalo: tato videa se exportují bez ID stop (a bez rychlostí růstu mikrotubulů).',
+    exportFailedToast:
+      'Exportováno bez ID stop, protože jejich sledování selhalo: {{videos}}',
   },
   admin: {
     navLabel: 'Administrace',

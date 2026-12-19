@@ -10,6 +10,7 @@ import {
   getMtTypeLabels,
   putMtTypeLabels,
   deleteMtTypeLabel,
+  getVideoTracking,
 } from '../controllers/projectController';
 import { authenticate } from '../../middleware/auth';
 import {
@@ -127,6 +128,16 @@ router.patch(
  * Get project statistics
  */
 router.get('/:id/stats', validateParams(projectIdSchema), getProjectStats);
+
+/**
+ * GET /api/projects/:id/video-tracking
+ * Videos that still owe cross-frame tracking, or whose tracking failed.
+ */
+router.get(
+  '/:id/video-tracking',
+  validateParams(projectIdSchema),
+  getVideoTracking
+);
 
 /**
  * Microtubule type-label palette (SSOT for user-defined tubulin "type" labels).

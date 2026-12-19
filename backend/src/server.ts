@@ -232,6 +232,11 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 // Start server
+/** How often the videos that owe cross-frame tracking and have no pass in
+ *  this process get one (tracking/trackingDebt.ts). The first look is one
+ *  period after start. */
+const TRACKING_SWEEP_MS = 60_000;
+
 const startServer = async (): Promise<void> => {
   try {
     // Environment validation - MUST run first
@@ -445,6 +450,39 @@ const startServer = async (): Promise<void> => {
       logger.error('Server cannot start without required services. Exiting...');
       process.exit(1);
     }
+
+    // Videos that owe cross-frame tracking and that nothing will move on: the
+    // pass or the re-run died with the previous process, or the frame that
+    // completed the batch triggered nothing (taken off the queue, ended
+    // without polygons). A pass is started for each; the batch gate still
+    // turns it away while frames are queued (tracking/trackingDebt.ts).
+    // Outside the critical start-up: a missing table (the migration not
+    // applied yet) only logs. The first look is a minute after start, so that
+    // an ML started with the stack is up before the first `/track`. One
+    // process: the tracker's in-flight guard is per process, and the backend
+    // runs as one replica (k8s/cerit/app.yaml, strategy Recreate).
+    let trackingSweeps = 0;
+    const trackingSweep = setInterval(() => {
+      const first = trackingSweeps++ === 0;
+      import('./services/tracking/trackerService')
+        .then(({ resumeOwedTracking }) => resumeOwedTracking())
+        .then(resumed => {
+          // A video waiting for its queue is looked at every minute: only the
+          // first look after a start is worth the info log.
+          const message = `Tracker: ${resumed} video(s) owing tracking looked at`;
+          if (resumed > 0 && first) {
+            logger.info(message, 'Server');
+          } else if (resumed > 0) {
+            logger.debug(message, 'Server');
+          }
+        })
+        .catch(error =>
+          logger.warn('Owed video tracking not resumed', 'Server', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+    }, TRACKING_SWEEP_MS);
+    trackingSweep.unref?.();
 
     // Start HTTP server
     server.listen(config.PORT, config.HOST, () => {

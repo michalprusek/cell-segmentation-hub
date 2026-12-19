@@ -2421,6 +2421,8 @@ export default {
       title: 'Exportación',
       description:
         'Las exportaciones se ejecutan en segundo plano y se descargan solas al terminar. Una por usuario a la vez; el resultado es un único ZIP.',
+      trackingWait:
+        'Los vídeos de microtúbulos y de filopodios se siguen entre fotogramas en cuanto se segmenta su último fotograma, lo que en un vídeo largo lleva minutos. En cuanto se ha segmentado cualquiera de sus fotogramas, una exportación que incluye el vídeo espera a que termine su seguimiento, y su línea de progreso lo indica; tras dos horas se detiene y pide exportar de nuevo. La página del proyecto muestra estos vídeos mientras esperan. Un vídeo cuyo seguimiento falló se exporta sin trackId (y, en los microtúbulos, sin velocidades de crecimiento), y la exportación lo indica.',
       packageContents: 'Qué contiene el paquete',
       contents: {
         originalImages: {
@@ -4058,6 +4060,28 @@ export default {
       edited: 'Editado',
       needsReview: 'Requiere revisión',
     },
+  },
+  videoTracking: {
+    panelTitle: 'Seguimiento entre fotogramas',
+    state: {
+      pending: 'En espera',
+      running: 'En curso',
+      failed: 'Fallido',
+    },
+    exportsWait:
+      'Una exportación de estos vídeos espera a que termine su seguimiento, para que incluya los trackId (y las velocidades de crecimiento de los microtúbulos).',
+    failedHint:
+      'Un vídeo cuyo seguimiento falló no tiene trackId (ni velocidades de crecimiento de los microtúbulos). Volver a segmentar cualquiera de sus fotogramas repite el seguimiento.',
+    doneToast: 'El seguimiento de {{name}} ha terminado',
+    failedToast:
+      'El seguimiento de {{name}} ha fallado: el vídeo no tiene trackId',
+    exportWaitStatus: 'Esperando a que termine el seguimiento de {{videos}}…',
+    exportNoticeRunning:
+      'El seguimiento de {{videos}} aún no ha terminado. La exportación lo espera, para que incluya los trackId (y las velocidades de crecimiento de los microtúbulos).',
+    exportNoticeFailed:
+      'El seguimiento de {{videos}} ha fallado: estos vídeos se exportan sin trackId (ni velocidades de crecimiento de los microtúbulos).',
+    exportFailedToast:
+      'Exportado sin trackId, porque su seguimiento falló: {{videos}}',
   },
   admin: {
     navLabel: 'Administración',
