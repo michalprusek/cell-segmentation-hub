@@ -52,14 +52,15 @@ The wait ends when every covered video is tracked, or failed:
 
 - A video whose tracking **failed** does not hold the export. It is exported
   without track IDs, and the finished export names it in a toast
-  (`trackingFailed`). The project page keeps listing it; segmenting any of its
-  frames again tracks it again.
+  (`trackingFailed`) and in `video_tracking_status.json` at the root of the
+  archive. The project page keeps listing it; segmenting any of its frames
+  again tracks it again.
 - After **2 hours** the export stops with an error that names the videos,
   rather than export them without tracks.
 - A frame segmented while the export reads its data makes the video owe
   tracking again: the export waits again and reads again, twice at most. A
-  third time it goes on and adds a warning that the track IDs of that video may
-  be incomplete.
+  third time it goes on, adds a warning that the track IDs of that video may
+  be incomplete, and names the video in `video_tracking_status.json`.
 
 The state survives a backend restart: the backend looks for owed tracking
 every minute, the first time a minute after it starts, and runs a pass for each
@@ -133,6 +134,7 @@ neurite_metrics/            neurite_metrics.xlsx / .json, neurites.csv, somas.cs
 kymographs/  or  profiles/  (microtubule projects, if enabled)
 wound_healing/              wound_area_chart.png        (wound model present)
 documentation/              README.md, metadata.json, metrics_guide.md
+video_tracking_status.json  only when a covered video's tracking failed or started again during the read
 ```
 
 ---

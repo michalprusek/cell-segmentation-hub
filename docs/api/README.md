@@ -593,7 +593,8 @@ it reads any data (at most 2 hours, then the job fails). Meanwhile `/status`
 carries `waitingForTracking: [{ containerId, name, state }]` and
 `export:progress` carries `stage: 'tracking'`. A video whose tracking failed is
 exported without track IDs and listed in `trackingFailed: [{ containerId, name
-}]`, in `/status` and in the `export:completed` payload. See
+}]`, in `/status` and in the `export:completed` payload, and the archive then
+holds `video_tracking_status.json`. See
 [Videos still being tracked](../guides/export.md#videos-still-being-tracked).
 
 The two-step download exists because a browser download cannot carry an
