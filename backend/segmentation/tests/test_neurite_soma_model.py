@@ -272,18 +272,32 @@ async def test_segment_route_dispatches_neurite_soma_to_its_own_predictor():
         async def receive(self):
             await asyncio.Event().wait()
 
+    # Called directly, so FastAPI does not resolve the Form()/File() defaults:
+    # a parameter left out arrives as its FieldInfo object, which is not None.
+    # They are read off the signature rather than listed, because a list goes
+    # stale: `frame_shifts` (#721) joined the route after this test was written
+    # and, missing here, reached the route as a FieldInfo and turned this call
+    # into a 400 "does not read frame_shifts". Nothing else noticed, because
+    # this suite runs only under `make test-ml`.
+    import inspect
+
+    from pydantic.fields import FieldInfo
+
+    form_defaults = {
+        name: param.default.default
+        for name, param in inspect.signature(routes.segment_image).parameters.items()
+        if isinstance(param.default, FieldInfo)
+    }
     result = await routes.segment_image(
-        request=_StaysConnected(),
-        file=UploadFile(file=buf, filename="frame.png"),
-        model="neurite_soma",
-        threshold=0.5,
-        detect_holes=True,
-        # Called directly, so FastAPI does not resolve these Form() defaults.
-        page=0,
-        max_pixels=None,
-        extra_channels=None,
-        pixel_size_um=None,
-        loader=_Loader(),
+        **{
+            **form_defaults,
+            "request": _StaysConnected(),
+            "file": UploadFile(file=buf, filename="frame.png"),
+            "model": "neurite_soma",
+            "threshold": 0.5,
+            "detect_holes": True,
+            "loader": _Loader(),
+        }
     )
 
     assert calls == [("neurite_soma", 0.5, True)]
