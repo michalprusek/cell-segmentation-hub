@@ -673,6 +673,14 @@ describe('answerChannels', () => {
     expect(posted('/process')).toEqual([]);
   });
 
+  // Review of #722 round 3, finding 4, decided for variant A (Michal 19. 12.):
+  // a partner answered in Q3 that only E05 holds is refused, not overruled,
+  // when E05 is skipped (layout.py; the folder of
+  // test_a_partner_answer_only_a_skipped_well_holds_is_refused_with_why). The
+  // page cannot go back to Q3, so the way out is this round itself: refused,
+  // the stored round and answers stay as they were, and the round answered
+  // again with E05 measured starts the run.
+
   it('one request never waits for the worker past the route\'s budget', async () => {
     // A stopped run: its set is read live, then the answers checked. When the
     // first reading took nearly all of the 690 s, no second one starts, so
@@ -1063,6 +1071,53 @@ describe('rerunJob reads the folder with the stored answers', () => {
     expect(posted('/inspect').at(-1)).toEqual({ inputDir: INPUT });
     expect(posted('/process').at(-1)).toMatchObject({ droppedAnswers: ANSWERS });
     expect(posted('/process').at(-1)).not.toHaveProperty('answers');
+  });
+
+  // Review of #722 round 3, item 7: the two exits of requeue that still lost
+  // them. A timeout leaves the run queued, the worker maybe without it: the
+  // row keeps the list while queued, and after the watchdog fails the run,
+  // Run again hands it on (finalize lets it go from a run that completed:
+  // essaysRetention.test.ts).
+  it('a dispatch that times out keeps the dropped answers for Run again', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([])];
+    const reachable = http.post.getMockImplementation()!;
+    http.post.mockImplementation(async (url: string, body: { answers?: unknown[] }) => {
+      if (url === '/process') {
+        throw Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' });
+      }
+      return reachable(url, body);
+    });
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: null });
+    expect(table[0].channelQuestions).toEqual({ version: 1, droppedAnswers: ANSWERS });
+
+    // The worker never had it: the watchdog fails the row, and leaves the list.
+    write(table[0], { status: 'failed', error: 'Worker stopped reporting (job timed out).' });
+    http.post.mockImplementation(reachable);
+    inspectReplies = [inspection([])];
+    await expect(svc().rerunJob(USER, JOB)).resolves.toEqual({ ok: true, status: 'queued' });
+    expect(posted('/process').at(-1)).toMatchObject({ droppedAnswers: ANSWERS });
+  });
+
+  // A worker from before the questions takes the run without the answers: the
+  // row fails at once (answers_ignored), and kept no dropped answer either.
+  it('a worker that took the run without the answers keeps the dropped ones for Run again', async () => {
+    table = [jobRow({ status: 'completed', channelAnswers: ANSWERS })];
+    inspectReplies = [refused(), inspection([Q2])];
+    await svc().rerunJob(USER, JOB);
+    const q2 = { q: 'Q2', target: null, value: 'TIRF_488' };
+    inspectReplies = [inspection([])];
+    const reachable = http.post.getMockImplementation()!;
+    http.post.mockImplementation(async (url: string, body: { answers?: unknown[] }) =>
+      url === '/process' ? { status: 202, data: { jobId: JOB } } : reachable(url, body)
+    );
+    await expect(svc().answerChannels(USER, JOB, [q2])).resolves.toEqual({
+      ok: false,
+      reason: 'answers_ignored',
+    });
+    expect(table[0]).toMatchObject({ status: 'failed', error: ANSWERS_IGNORED_ERROR });
+    expect(table[0].channelQuestions).toEqual({ version: 1, droppedAnswers: ANSWERS });
   });
 
   it('a 422 for the stored answers drops them as an error does', async () => {

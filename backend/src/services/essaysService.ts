@@ -1958,6 +1958,16 @@ export class EssaysService {
         // Same reasoning as submitJob: the worker enqueues before responding, so
         // a lost response does not mean the job was dropped. Leave it queued for
         // the reconciler; the staleness watchdog fails it if nothing happens.
+        // Whether the worker has the dropped answers is not known, so the row
+        // keeps them too, while still queued: a run the watchdog fails leaves
+        // them for the next Run again, and finalize clears them from a run
+        // that completed (review of #722 round 3: the timeout lost them).
+        if (dropped.length > 0) {
+          await prisma.essayJob.updateMany({
+            where: { id: job.id, userId: job.userId, status: 'queued' },
+            data: { channelQuestions: pendingDropped(dropped) },
+          });
+        }
         logger.warn(
           `essays /process POST timed out for rerun ${job.id}; leaving queued`,
           CTX
@@ -1973,8 +1983,7 @@ export class EssaysService {
           // The claim took the dropped answers off the row with the set; no
           // run was handed them, so the row keeps them for the next Run again
           // to hand on (storedDropped; follow-up review of #718 round 3,
-          // finding 6). A timeout above leaves them with the worker, which
-          // enqueues before it replies.
+          // finding 6). A timeout above keeps them too.
           ...(dropped.length > 0 ? { channelQuestions: pendingDropped(dropped) } : {}),
         },
       });
@@ -1985,7 +1994,14 @@ export class EssaysService {
       // already ended is not this request's to overwrite.
       await prisma.essayJob.updateMany({
         where: { id: job.id, userId: job.userId, status: { in: ['queued', 'running'] } },
-        data: { status: 'failed', error: ANSWERS_IGNORED_ERROR },
+        data: {
+          status: 'failed',
+          error: ANSWERS_IGNORED_ERROR,
+          // A worker from before the questions names no dropped answer either:
+          // kept for the next Run again, as after a refused dispatch (review
+          // of #722 round 3).
+          ...(dropped.length > 0 ? { channelQuestions: pendingDropped(dropped) } : {}),
+        },
       });
       logger.error(
         `essays job ${job.id}: the worker took ${untrustedText(taken)} of ${answers.length} channel ` +
@@ -3379,6 +3395,9 @@ export class EssaysService {
             error: ws.error ?? null,
             resultZipKey,
             completedAt: new Date(),
+            // The run was handed its dropped answers; a dispatch that timed
+            // out kept them on the row in case it was not (requeue).
+            channelQuestions: Prisma.DbNull,
           },
         });
         if (done.count === 0) {

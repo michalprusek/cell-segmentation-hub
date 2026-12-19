@@ -288,6 +288,27 @@ describe('finalize', () => {
     );
   });
 
+  // Review of #722 round 3, item 7: a dispatch that timed out keeps the dropped
+  // answers on the queued row in case the worker never took the run (requeue).
+  // A run that completed was handed them: its row lets them go, or the next
+  // Run again would name them as dropped once more.
+  it('a completed run lets go of the dropped answers a timed-out dispatch kept', async () => {
+    await makeJob('j1b', { results: true });
+    prisma.essayJob.findUnique.mockResolvedValue({
+      ...row('j1b'),
+      status: 'running',
+      resultZipKey: null,
+      channelQuestions: { version: 1, droppedAnswers: [{ q: 'Q2', target: null, value: 'TIRF_640' }] },
+    });
+    await svc.finalize(row('j1b'), { state: 'completed', mtCount: 1, error: null, notices: [] });
+    expect(prisma.essayJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: asRead('j1b'),
+        data: expect.objectContaining({ status: 'completed', channelQuestions: Prisma.DbNull }),
+      })
+    );
+  });
+
   it('refuses to zip an output without results.csv', async () => {
     // An emptied output/ still zips into a valid archive, which would replace
     // the good one of an earlier run.
