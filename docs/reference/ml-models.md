@@ -187,8 +187,9 @@ matrix, where the quantity of interest is how much has left the dense core.
 - Checkpoint: `weights/spheroid_disintegration_unetpp_effb5_3class.pth` — the
   spheroid-disintegration paper's deposited production replicate **`prod_s42`**,
   SHA-256 `d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`,
-  123 609 986 bytes (Zenodo 10.5281/zenodo.22295117, a draft until the paper is
-  published, so it is staged by hand; `scripts/download_weights.py --verify-only`
+  123 609 986 bytes (Zenodo record with the reserved DOI 10.5281/zenodo.22295117, a draft
+  until the paper is published, so the DOI does not resolve yet and the file is
+  staged by hand; `scripts/download_weights.py --verify-only`
   refuses any other file — the checkpoint served before 2026-09-24 has the same
   size and a different hash). It is ONE of the paper's five replicates; the
   paper's numbers are five-replicate means unless a replicate is named.

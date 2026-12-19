@@ -33,7 +33,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Iterator, Literal, Mapping, NamedTuple, Sequence
+from typing import Collection, Iterator, Literal, Mapping, NamedTuple, Sequence
 
 import nd2
 
@@ -912,7 +912,69 @@ def _unread_partners(recordings: "Sequence[Taken]", roles: "Mapping[str, str | N
     taken = [t for t in recordings if reader_refusal(t.held, roles, main, partners) is None]
     if not taken:
         return []
+    return _held_by_none(taken, partners)
+
+
+def _held_by_none(taken: "Sequence[Taken]", partners: "Mapping[str, str]") -> "list[str]":
+    """The measured channels whose partner none of ``taken`` holds beside them."""
     return sorted(m for m, p in partners.items() if not any(m in t.held and p in t.held for t in taken))
+
+
+def _settled_partners(recordings: "Sequence[Taken]", roles: "Mapping[str, str | None]", main: "str | None",
+                      partners: "Mapping[str, str]", chosen: "Collection[str]",
+                      beside: "dict[str, dict[str, str]] | None" = None,
+                      together: bool = False) -> "dict[str, str]":
+    """The ``partners`` the reader takes beside their channels in ``recordings``,
+    dropped one step at a time to a fixed point. The reader refuses a recording
+    for each partner's file on its own, so a partner no recording holds may
+    still be what refuses the recording another is read in: first go those
+    unread even beside only the partners that are read (review of #722, finding
+    1: 488 InSol, only in a well left out, refused F06, where 640 InSol was
+    read, and both were dropped). When each unread one is read beside those
+    but not all together, an answer's goes before the rule's, as Q3 offers its
+    options beside the rule's partners: the answer is refused with a way out
+    rather than taking another channel's partner away in silence; the rule's go
+    when nothing else is left (all of them: which to keep is nobody's to guess,
+    as at the joint step). A dropped answer's partner is the caller's to
+    refuse; a dropped rule's partner is none.
+
+    ``beside``, when given, gets for each dropped partner the partners it was
+    unread beside when it went: the read ones and itself when it went alone,
+    all those left when it went in a crossing. A refusal is explained against
+    these (review of #722 round 3, R5: explained against every partner, it
+    named the file of one dropped alone in the same step, not the one that
+    stays).
+
+    Partners that together leave no recording read, where some recording is
+    read without them, are all unread: a crossing like any other (review of
+    #722 round 3, R2: with the main channel weighed from the start, TIRF 488's
+    488 InSol and the answer 640 InSol left no recording of TIRF 488 read
+    together, and nothing was settled). With ``together``, unless only
+    answers are left unread: which of them to change is the person's, and the
+    caller refuses the set naming them all (_emptied_by_answers, review of #718
+    round 3, finding 3; it weighs every well, so not after the wells). Where
+    no recording is read even without partners nothing is settled: the run is
+    empty whatever they are, and says so elsewhere."""
+    def taken(beside: "Mapping[str, str]") -> "list[Taken]":
+        return [t for t in recordings if reader_refusal(t.held, roles, main, beside) is None]
+
+    def unread_beside(beside: "Mapping[str, str]") -> "list[str]":
+        return _held_by_none(taken(beside), beside)
+
+    kept = dict(partners)
+    if not taken({}):
+        return kept
+    while True:
+        unread = unread_beside(kept)
+        if not unread or (together and all(k in chosen for k in unread) and not taken(kept)):
+            return kept
+        read = {k: p for k, p in kept.items() if k not in unread}
+        alone = [k for k in unread if k in unread_beside({**read, k: kept[k]})]
+        gone = alone or [k for k in unread if k in chosen] or unread
+        if beside is not None:
+            beside.update({k: {**read, k: kept[k]} if alone else dict(kept) for k in gone})
+        for k in gone:
+            del kept[k]
 
 
 def _why_unread(value: str, beside: "str | None", recordings: "Sequence[Taken]",
@@ -1101,6 +1163,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     partners: "dict[str, str | None]" = {}
     asked_partners: "set[str]" = set()
     chosen: "set[str]" = set()              # measured channels whose partner an answer named
+    refused: "set[str]" = set()             # of those, the ones already refused with why
     # Rule 4 pairs, and Q3 offers, only a solution channel a measured well holds
     # (review of #718, S1: one only unmeasured wells hold was named the partner
     # in run_settings.json and left the column empty, with no noSolution
@@ -1110,6 +1173,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     held = [s for s in solutions if s.key in measurable]
     asks: "dict[str, tuple[str, ...]]" = {}
     pools: "dict[str, tuple[str, ...]]" = {}
+    lines: "dict[str, frozenset[str]]" = {}  # the solution channels of each one's wavelength
     for m in measure:
         pool = (held if readable is None else
                 [s for s in held if s.key in _partner_candidates(m.key, [h.key for h in held], roles, recordings)])
@@ -1124,7 +1188,9 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         # solution channel of m's wavelength the folder has can be read beside
         # m, m has no partner and nobody is asked, as on main; the run says
         # noSolution. Q3 still asks where main asked it: two of m's wavelength,
-        # one of them readable, or no channel of m's wavelength at all.
+        # one of them readable, or no channel of m's wavelength at all. The same
+        # holds for what Q3 really offers, beside the other channels' partners
+        # (below).
         partner, ask = _rule_partner(m, measure, solutions, excitations)
         usable = {s.key for s in pool}
         same = {s.key for s in solutions if s.wavelength is not None and s.wavelength == m.wavelength}
@@ -1133,6 +1199,7 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         partners[m.key] = None if ask else partner
         pools[m.key] = tuple(s.key for s in pool)
         asks[m.key] = pools[m.key] if ask else ()
+        lines[m.key] = frozenset(same)
     # The rule pairs each measured channel on its own, but the reader takes a
     # recording with every partner at once: a partner's file must show the
     # trace's fields beside the others'. A partner the rule chose that no
@@ -1140,15 +1207,33 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
     # run says noSolution (review of #718 round 3, finding 2: the column stayed
     # empty under a partner run_settings.json named). When the rule's partners
     # together leave no recording at all, while each alone leaves one, which
-    # one to give up is the person's choice: Q3 asks about each (finding 3).
+    # one to give up is the person's choice: Q3 asks about each that refuses a
+    # recording read without partners (finding 3). While some recording is
+    # still read with all of them (a well that holds none, say), nobody is
+    # asked: each that no such recording holds beside its channel is none,
+    # first those unread even beside the read ones, crossed ones all together
+    # (below; follow-up review, finding 7, kept so). The reader refuses a
+    # recording for each partner's file on its own (misaligned), so one that
+    # refuses none takes no part in emptying the run and is kept (follow-up
+    # review, finding 3: 561 InSol, read in every well, was asked about, and a
+    # run nobody watched took it away).
     ruled = {k: p for k, p in partners.items() if p}
+    by_rule: "dict[str, str]" = {}          # the rule's partners nobody is asked about
     if readable is not None and ruled:
         if _readable(recordings, roles, None, ruled) is None:
-            for k in ruled:
-                partners[k], asks[k] = None, pools[k]
-        else:
-            for k in _unread_partners(recordings, roles, None, ruled):
-                partners[k] = None
+            bare = [t for t in recordings if reader_refusal(t.held, roles) is None]
+            for k, p in ruled.items():
+                if any(reader_refusal(t.held, roles, None, {k: p}) is not None for t in bare):
+                    partners[k], asks[k] = None, pools[k]
+            ruled = {k: p for k, p in partners.items() if p}
+        # Settled to a fixed point, as at the main channel's step and after the
+        # wells (review of #722 round 3, item 8: 488 InSol, read only where 561
+        # InSol's file is elsewhere, refused W03 for 640 InSol, read there once
+        # 488 InSol is none). Without the main channel, as Q2 and Q3 are offered;
+        # once it is known they are weighed again from by_rule (unread below).
+        by_rule = dict(ruled)
+        for k in set(ruled) - set(_settled_partners(recordings, roles, None, ruled, ())):
+            partners[k] = None
         ruled = {k: p for k, p in partners.items() if p}
     # What Q3 offers is weighed beside the partners the rule chose for the others.
     for m in measure:
@@ -1158,10 +1243,18 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             # The rule decided: an answer may neither empty its partner nor swap in another
             # wavelength. Or nothing a run measures is left to ask about: no partner.
             continue
+        if lines[m.key] and not lines[m.key] & set(candidates):
+            # Beside the others' partners none of m's own laser line is left, only
+            # another line's, which says nothing about m (decision 3, weighed on
+            # what Q3 would offer, not on what is usable alone: follow-up review,
+            # finding 1). No partner, nobody asked; the run says noSolution, and
+            # an answer stored for this question is no longer taken.
+            continue
         a = answers.get(("Q3", m.key))
         if a is not None:
             if a.value != "none" and a.value not in candidates:
                 invalid.append(f"Q3 {m.key}: {a.value!r} is not a solution channel the measured wells have")
+                refused.add(m.key)
             partners[m.key] = None if a.value == "none" else a.value
             if a.value != "none":
                 chosen.add(m.key)
@@ -1170,26 +1263,45 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
         asked_partners.update(candidates)
         rest.append(Question("Q3", m.key, {"candidates": candidates}, (*candidates, "none"), True))
 
-    def unread(main_: "str | None") -> None:
+    def unread(main_: "str | None", start: "Mapping[str, str | None]",
+               ) -> "tuple[dict[str, str | None], set[str], list[str]]":
         # Each Q3 option is offered beside the rule's partners; answered together,
         # or with the main channel, a partner may be left in no recording the
         # reader takes beside its channel. One the rule chose is then none, as
         # above; one a person chose is refused with the reason (review of #718
         # round 3, finding 2), never kept naming a column nobody reads.
-        known_ = {k: p for k, p in partners.items() if p}
-        for k in _unread_partners(recordings, roles, main_, known_):
-            if k in chosen:
-                invalid.append(f"Q3 {k}: {known_[k]!r} is held beside {k} by no recording the reader takes; "
-                               + _why_unread(known_[k], k, recordings, roles, main_, known_))
+        # Settled to a fixed point, as after the wells (review of #722: with
+        # TIRF 561 the main channel, 488 InSol, read in no well that has it,
+        # refused F06 for 640 InSol, read there). The partners from ``start``,
+        # the refused and the refusals after it, for the caller to take or leave.
+        known_ = {k: p for k, p in start.items() if p}
+        weighed: "dict[str, dict[str, str]]" = {}
+        settled = _settled_partners(recordings, roles, main_, known_, chosen, weighed, together=True)
+        after, refused_, texts = dict(start), set(refused), []
+        for k in sorted(set(known_) - set(settled)):
+            if k in chosen and k not in refused_:
+                texts.append(f"Q3 {k}: {known_[k]!r} is held beside {k} by no recording the reader takes; "
+                             + _why_unread(known_[k], k, recordings, roles, main_, weighed[k]))
+                refused_.add(k)
             else:
-                partners[k] = None
+                after[k] = None
+        return after, refused_, texts
 
-    if readable is not None:
-        unread(None)
+    # Weighed without the main channel, a partner read only in wells that lack
+    # it can take the partner of another channel away (review of #722 round 3,
+    # R2: 640 InSol, read beside TIRF 640 only in Z09, which has no TIRF 488,
+    # left 488 InSol of the main channel TIRF 488 "unread alone", none without
+    # a word). So this step only says what Q2 offers, and is kept only while no
+    # main channel is known; once one is, the partners are weighed with it
+    # alone (below), the rule's from before the step above dropped any: one
+    # dropped for a partner read only in wells without the main channel is read
+    # with it. A folder of one measured channel weighs the same either way: its
+    # recordings without it are read in neither step.
+    at_none = unread(None, partners) if readable is not None else (dict(partners), set(refused), [])
     main = None
     q2_open = False
     a = answers.get(("Q2", None))
-    known = {k: p for k, p in partners.items() if p}
+    known = {k: p for k, p in at_none[0].items() if p}
     measurable = _readable(recordings, roles, None, known) or measurable
     # The main channel is chosen among the measured channels a measured well has;
     # one alone is the main channel without a question. An answer naming another
@@ -1223,9 +1335,12 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
             if a.value != main:
                 invalid.append(not_offered(a.value))
             applied.append(a)
-    if main is not None and readable is not None:
-        unread(main)
-        known = {k: p for k, p in partners.items() if p}
+    # While main is None no Q2 answer was taken, so a refusal of the step without
+    # it comes before any other, as it did.
+    partners, refused, texts = (unread(main, {**partners, **{k: p for k, p in by_rule.items() if not partners[k]}})
+                                if main is not None and readable is not None else at_none)
+    invalid.extend(texts)
+    known = {k: p for k, p in partners.items() if p}
 
     # A well needs only the channels the run reads; an open role may still be read.
     used = ({k for k, r in roles.items() if r in ("trace", "measure", None)}
@@ -1254,10 +1369,12 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     text = f"Q5 {w.well_id}: {a.value!r} is not one of {', '.join(options)}"
                     # Offered alone, but refused beside another answer of its round, a
                     # partner (Q3) whose file shows other fields (review of #718 round 2, P1).
-                    refused = [t for t in recordings if t.well_id == w.well_id and str(t.recording) == a.value]
-                    if refused:
+                    # (Not named `refused`: that set of channels is read again below; review
+                    # of #722 round 3, R1.)
+                    picked = [t for t in recordings if t.well_id == w.well_id and str(t.recording) == a.value]
+                    if picked:
                         text += (f"; with these answers the reader cannot take recording {a.value} of "
-                                 f"{w.well_id}: {_refusal_text(refused[0].held, roles, main, known)}")
+                                 f"{w.well_id}: {_refusal_text(picked[0].held, roles, main, known)}")
                     invalid.append(text)
                 duplicates[w.well_id] = a.value
                 if not any(x is a for x in applied):
@@ -1290,6 +1407,46 @@ def _decide(base: "Sequence[LayoutChannel]", wells: "Sequence[WellLayout]",
                     invalid.append(_not_an_option(question, a.value))
                 missing[w.well_id] = a.value
                 applied.append(a)
+    # A well answered "skip" is not measured: a partner only such wells hold
+    # beside its channel leaves the column empty in every well the run measures
+    # (follow-up review of #718 round 3, finding 4, on main before #718 too).
+    # The rule's is none and the run says noSolution; one a person chose is
+    # refused with why, as above. Only the plan changes: what each well lacks,
+    # and so which Q6 is asked, stays as the round that asked it weighed it, or
+    # a well asked in the same round would lose its question to this answer.
+    # A Q5 pick cannot do the same: the recordings of a well hold the same kinds
+    # of file, and one the reader refuses beside the partner is not offered alone.
+    # Dropping a partner changes what the reader takes, so the partners are
+    # settled to a fixed point (_settled_partners; review of #722, finding 1),
+    # and one an answer already refused is not refused twice (finding 2: the
+    # second line named no well).
+    skipped = {w for w, value in missing.items() if value == "skip"}
+    if skipped:
+        settled = _settled_partners([t for t in recordings if t.well_id not in skipped], roles, main, known,
+                                    chosen)
+        for k in sorted(set(known) - set(settled)):
+            if k not in chosen:
+                partners[k] = None
+            elif k not in refused:
+                # Read beside its channel, the settled partners and every answer's
+                # only in wells left out, each one the reader takes; the page
+                # cannot go back to an answered Q3, so the way out is measuring
+                # one of them.
+                beside = {**settled, **{j: known[j] for j in known if j in chosen}}
+                gone = sorted({t.well_id for t in recordings if t.well_id in skipped and k in t.held
+                               and known[k] in t.held and reader_refusal(t.held, roles, main, beside) is None})
+                if not gone:
+                    # Read in no well left out either, so not the wells' doing:
+                    # answers that leave nothing read together are refused as a
+                    # set (_emptied_by_answers; the main channel's step kept
+                    # them for it), or another answer is refused already (review
+                    # of #722 round 3: generated seed 157 named no well).
+                    continue
+                invalid.append(f"Q3 {k}: {known[k]!r} is held beside {k} by a recording the reader takes only "
+                               f"in well{'s' if len(gone) > 1 else ''} {', '.join(gone)}, which these answers "
+                               f"leave unmeasured; measure {'one of them' if len(gone) > 1 else 'it'} "
+                               f"to keep {known[k]!r}")
+                refused.add(k)
 
     def order(q):
         return q.q, q.target or ""
@@ -1621,6 +1778,12 @@ def _unfollowed(layout: Layout, base: "Sequence[Answer]", taken: "Sequence[Answe
     d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys),
                 _accepted_recordings(layout.files, keys, layout.wells))
     followed = {(a.q, a.target) for a in d.applied}
+    # Q5 "*" is the choice for every well recorded twice that has none of its
+    # own. While the plan follows a well's Q5 its round is asked, and a "*"
+    # every such well overrides decides nothing, as it did before #718; it is
+    # not an answer a later round left unasked (review of #722, nit 10).
+    if any(q == "Q5" for q, _ in followed):
+        followed.add(("Q5", "*"))
     lost = [a for a in taken if (a.q, a.target) not in followed]
     if not lost:
         return None
@@ -1635,7 +1798,9 @@ def answer_no_longer_applies(layout: Layout, plan: "Plan", a: Answer) -> "dict[s
     the folder afresh (essaysService.settleChannels). Which answer, in channel
     names, and why its question is not asked (notices.ANSWER_REASONS), from the
     plan the run follows: the rules settle the channel's role (Q1); one measured
-    channel is in a well the run measures, the main one (Q2); the rules pair
+    channel is in a well the run measures, the main one (Q2; a run that took
+    its own default for Q2 instead says no reason, review of #722, nit 4,
+    since that one was not the only measured channel); the rules pair
     the channel, leave it none, or it is measured no more (Q3); the well lacks
     nothing the run reads (Q6), or the layout refuses it (Q5, Q6). Anything
     else: the folder does not ask it (``notAsked``)."""
@@ -1647,7 +1812,7 @@ def answer_no_longer_applies(layout: Layout, plan: "Plan", a: Answer) -> "dict[s
     reason, extra = "notAsked", {}
     if a.q == "Q1" and a.target in planned:
         reason = "roleByRule"
-    elif a.q == "Q2" and plan.main in names:
+    elif a.q == "Q2" and plan.main in names and not any(p.q == "Q2" for p in plan.answers):
         reason, extra = "oneMainChannel", {"main": names[plan.main]}
     elif a.q == "Q3" and a.target in planned:
         c = planned[a.target]

@@ -40,7 +40,7 @@ function Index() {
                 </h2>
               </div>
 
-              <div className="max-w-2xl space-y-5 text-gray-600 dark:text-gray-300">
+              <div className="max-w-3xl space-y-5 text-gray-600 dark:text-gray-300">
                 {/* The space before the name is here, not in the strings: every
                     locale has one there (zh too: "研究员Ing. Michal"), and none
                     after it, where a comma or 开发 follows directly. */}
@@ -103,32 +103,38 @@ function Index() {
                 </h2>
               </div>
 
-              <div className="max-w-2xl">
-                <p className="leading-relaxed text-gray-600 dark:text-gray-300">
-                  {t('landing.acknowledgments.lukasIntro')}{' '}
+              {/* Side by side from xl: whom we thank, and where it runs. With
+                  no second block (not a CERIT-SC build), no empty half. */}
+              <div
+                className={`grid gap-8 xl:gap-10 ${showEinfraAcknowledgement() ? 'xl:grid-cols-2' : ''}`}
+              >
+                <div>
+                  <p className="leading-relaxed text-gray-600 dark:text-gray-300">
+                    {t('landing.acknowledgments.lukasIntro')}{' '}
+                    <a
+                      href="https://veskrna.matfyz.cz"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
+                    >
+                      {t('landing.acknowledgments.lukasName')}
+                    </a>{' '}
+                    {t('landing.acknowledgments.lukasContribution')}
+                  </p>
                   <a
                     href="https://veskrna.matfyz.cz"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-semibold text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
+                    className="mt-4 inline-block text-sm text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
                   >
-                    {t('landing.acknowledgments.lukasName')}
-                  </a>{' '}
-                  {t('landing.acknowledgments.lukasContribution')}
-                </p>
-                <a
-                  href="https://veskrna.matfyz.cz"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-4 inline-block text-sm text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
-                >
-                  {t('landing.acknowledgments.visitPage')} →
-                </a>
+                    {t('landing.acknowledgments.visitPage')} →
+                  </a>
+                </div>
 
                 {/* Only in a build for CERIT-SC: on any other server the
                     sentence would be false (lib/einfraAcknowledgement). */}
                 {showEinfraAcknowledgement() && (
-                  <div className="mt-8 border-t border-gray-200 pt-6 dark:border-gray-800">
+                  <div className="border-t border-gray-200 pt-6 dark:border-gray-800 xl:border-l xl:border-t-0 xl:pl-10 xl:pt-0">
                     <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
                       {t('landing.acknowledgments.computeLabel')}
                     </p>
@@ -150,22 +156,26 @@ function Index() {
         {/* Sign-up */}
         <section className="border-t border-white/10 bg-gray-950 py-20 text-gray-100">
           <div className="container mx-auto px-4">
-            <div className="max-w-3xl">
-              <h2 className="text-3xl font-semibold tracking-[-0.025em] md:text-4xl">
-                {t('landing.cta.title')}
-              </h2>
-              <p className="mt-5 max-w-2xl text-lg leading-relaxed text-gray-400">
-                {t('landing.cta.subtitle')}
-              </p>
-              <a
-                href="/sign-in"
-                className="mt-8 inline-flex items-center rounded-md bg-blue-600 px-7 py-3 font-medium text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950"
-              >
-                {t('landing.cta.createAccount')}
-              </a>
-              <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-400">
-                {t('landing.cta.cardDescription')}
-              </p>
+            <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between lg:gap-16">
+              <div className="max-w-3xl">
+                <h2 className="text-3xl font-semibold tracking-[-0.025em] md:text-4xl">
+                  {t('landing.cta.title')}
+                </h2>
+                <p className="mt-5 max-w-2xl text-lg leading-relaxed text-gray-400">
+                  {t('landing.cta.subtitle')}
+                </p>
+              </div>
+              <div className="shrink-0 lg:text-right">
+                <a
+                  href="/sign-in"
+                  className="inline-flex items-center rounded-md bg-blue-600 px-7 py-3 font-medium text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950"
+                >
+                  {t('landing.cta.createAccount')}
+                </a>
+                <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-400">
+                  {t('landing.cta.cardDescription')}
+                </p>
+              </div>
             </div>
           </div>
         </section>

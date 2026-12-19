@@ -12,9 +12,9 @@ Take the most reasonable reading, say the assumption in one line, and do the wor
 
 ## Production Safety
 
-Production runs on `docker-compose.production.yml` with `.env.production`. Single-stack deployment (no more blue-green); containers are named `spheroseg-*` (frontend/backend/ml/postgres/redis/nginx). Database: `spheroseg`. URL: `https://spherosegapp.utia.cas.cz`. Verification accounts and their passwords live OUTSIDE this repo, in `~/.claude/spheroseg-e2e-account.txt` (mode 600) — this repository is public, so no credential belongs in it.
+Production runs on CERIT-SC Kubernetes since 2026-12-18 (see [Production](#production-cerit-sc-kubernetes-since-2026-12-18)), not on cvat2. Database: `spheroseg`. URL: `https://spherosegapp.utia.cas.cz`. Verification accounts and their passwords live OUTSIDE this repo, in `~/.claude/spheroseg-e2e-account.txt` (mode 600) — this repository is public, so no credential belongs in it.
 
-Deploys are autonomous — build the changed service, recreate it, restart nginx after a backend recreate, and verify (see [Production](#production-single-stack-post-2026-05-15)). Still exercise judgment: verify in a real browser after deploying, and never run destructive DB operations without care.
+Deploys are autonomous — build the changed images, migrate first, apply the new pins, and verify (see [Production](#production-cerit-sc-kubernetes-since-2026-12-18)). Still exercise judgment: verify in a real browser after deploying, and never run destructive DB operations without care.
 
 ## Verification Rules
 
@@ -98,28 +98,18 @@ npx prisma migrate dev --name <name>     # Dev migration, inside make shell-be (
 
 **`npx eslint src/` is the FRONTEND only**; the root config ignores `backend/**`. Backend test files are still unlinted.
 
-### Production (single-stack, post-2026-05-15)
+### Production (CERIT-SC Kubernetes, since 2026-12-18)
 
-Blue-green is gone. Deploy is a rebuild + recreate of the affected services:
+The app runs on CERIT-SC Kubernetes (namespace `spheroseg-ns`). Its deployment tooling (manifests, `deploy.sh`, image scripts, runbooks) is kept OUTSIDE this public repository; in the owner's checkout `k8s/` is a symlink to it and is never committed. A deploy:
 
-```bash
-# 1. Build the changed services
-make build-service SERVICE=backend                     # or frontend / ml
-# 1b. If the change has a migration, apply it FROM THE NEW IMAGE, BEFORE the swap
-docker compose -f docker-compose.production.yml \
-  --env-file .env.production \
-  run --rm --no-deps -T backend npx prisma migrate deploy
-# 2. Recreate (no need to stop the others)
-docker compose -f docker-compose.production.yml \
-  --env-file .env.production \
-  up -d --no-deps --force-recreate backend             # repeat with frontend / ml
-# 3. Flush nginx upstream DNS cache after a backend recreate
-docker restart spheroseg-nginx
-# 4. Verify
-curl https://spherosegapp.utia.cas.cz/health           # → "production-healthy"
-```
+1. Merge to `main`, then build the changed services' images from the merged commit and push them to the registry.
+2. If the change has a migration, run `npx prisma migrate deploy` from the NEW backend image in a one-off pod against the production database, BEFORE the new pins go live.
+3. Pin the new tags in `k8s/cerit-spheroseg-ns/kustomization.yaml`, then `KUBECONFIG=~/.kube/cerit.yaml bash k8s/deploy.sh production` (shows the diff) and the same with `--apply`. `deploy.sh` is the only way to apply the overlays.
+4. Verify: `curl https://spherosegapp.utia.cas.cz/health` (→ `production-healthy`), then in a real browser.
 
-**Migrate before you recreate, not after:** on 2026-10-06 the other order caused twelve restarts and about four minutes with the whole app down. `make prod` rebuilds and recreates everything. Ports production/dev: nginx 80/443, FE 4000/3000, BE 4001/3001, ML 4008/8000, PostgreSQL 5432, Redis 6379 (internal).
+**Migrate before the new backend starts, not after:** on 2026-10-06 the other order caused twelve restarts and about four minutes with the whole app down.
+
+**cvat2 no longer runs the app.** `docker-compose.production.yml` still defines the SpheroSeg services, but on cvat2 they are stopped and kept only for a rollback, with a stale copy of the database and uploads. Do not start them there: no `make prod` (it refuses unless `ALLOW_COMPOSE_PROD=1`), no `up -d` of an app service. The only service recreated on cvat2 is `nginx` (`spheroseg-nginx`), the TLS front for MAPtimize, Curator and the spherosegapp forward to CERIT-SC: `docker compose -f docker-compose.production.yml --env-file .env.production up -d --no-deps --force-recreate nginx`, after `nginx -t` (see [deploy gotchas](docs/claude/deploy-gotchas.md)). Local ports dev/compose: nginx 80/443, FE 3000/4000, BE 3001/4001, ML 8000/4008, PostgreSQL 5432, Redis 6379 (internal).
 
 ## Deploy Gotchas
 

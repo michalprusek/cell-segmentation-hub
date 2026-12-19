@@ -735,11 +735,16 @@ def build_wells(layout: "Layout", plan: "Plan", root: Path) -> "list[WellSource]
                 else:
                     problem = f"well {w.well_id}: the answer {choice!r} names none of its recordings"
                     reason = "other"
+        answer = plan.missing.get(w.well_id)
+        if problem is None and answer == "skip":
+            # Left out by its answer (Q6), whatever it lacks now: a partner only
+            # wells answered "skip" held is none in the plan (layout._decide), so
+            # a well that lacked only it lacks nothing the run reads, and was
+            # measured against its answer (follow-up review of #718, finding 4).
+            # The plan holds a Q6 answer only where the question was asked.
+            continue
         need = [k for k in w.missing if k in used and k in measurable]
         if problem is None and need:
-            answer = plan.missing.get(w.well_id)
-            if answer == "skip":
-                continue
             if answer is None:
                 problem = (f"well {w.well_id} lacks {', '.join(roles[k].name for k in need)}, which other "
                            "wells have, and nobody chose whether to measure it without; nothing of it was measured")

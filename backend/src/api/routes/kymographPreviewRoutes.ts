@@ -15,7 +15,7 @@
  * pins a stale picture in the browser.
  *
  * nginx limits /api to 30 requests/s with a burst of 80
- * (`docker/nginx/nginx.production.conf`), which is why the project page shows
+ * (`docker/nginx/spheroseg-app.conf`), which is why the project page shows
  * at most 30 cards per section. This router and `kymographRoutes` each run
  * `authenticate`, so a thumbnail costs one extra user lookup; accepted, so
  * that neither router relies on the other's middleware.

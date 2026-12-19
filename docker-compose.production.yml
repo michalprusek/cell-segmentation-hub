@@ -58,7 +58,7 @@ services:
       # Same value as the code default (config/videoUploadTmpDir.ts); set here
       # because ~/.claude/spheroseg-prod-activity.sh reads this variable to
       # find uploads still streaming in. It is inside the tree nginx serves as
-      # /uploads/, so nginx.production.conf refuses /uploads/videos/_staging/;
+      # /uploads/, so docker/nginx/spheroseg-app.conf refuses /uploads/videos/_staging/;
       # change both together (uploadStagingNotServed.test.ts reads both).
       - VIDEO_UPLOAD_TMP_DIR=/app/uploads/videos/_staging
       # Export zips: OUTSIDE /app/uploads, which nginx serves at /uploads/ (a zip
@@ -438,6 +438,10 @@ services:
       retries: 5
       start_period: 30s
 
+  # cvat2's TLS front for spherosegapp (passed on to CERIT-SC since 2026-12-18), MAPtimize and Curator. It names no
+  # SpheroSeg container, so it has no depends_on: it must keep running with all of them stopped. The snippets and
+  # uploads mounts are the paths docker/nginx/spheroseg-app.conf expects (the CERIT-SC proxy mounts the same), and
+  # backend/src/config/__tests__/uploadStagingNotServed.test.ts models that config with them.
   nginx:
     image: nginx:alpine
     container_name: spheroseg-nginx
@@ -453,10 +457,6 @@ services:
     ports:
       - '80:80'
       - '443:443'
-    depends_on:
-      - frontend
-      - backend
-      - ml
     networks:
       - spheroseg-network
       - maptimize-network
