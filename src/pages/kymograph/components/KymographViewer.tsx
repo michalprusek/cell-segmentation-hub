@@ -80,6 +80,12 @@ const MIN_SCALE = 0.05;
 const MAX_SCALE = 20;
 const clampScale = (s: number, floor = MIN_SCALE) =>
   Math.min(Math.max(s, Math.min(floor, MIN_SCALE)), MAX_SCALE);
+/** The same view up to rounding: a zoom undone by the opposite zoom at the
+ *  same point lands within 1e-13 of where it started. */
+const sameView = (a: View, b: View) =>
+  Math.abs(a.scale - b.scale) <= 1e-9 * b.scale &&
+  Math.abs(a.tx - b.tx) < 1e-6 &&
+  Math.abs(a.ty - b.ty) < 1e-6;
 const WHEEL_STEP = 1.1;
 const BUTTON_STEP = 1.3;
 const MIDDLE_BUTTON = 1;
@@ -122,36 +128,39 @@ export function KymographViewer({
   const [panning, setPanning] = useState(false);
   const panRef = useRef<{ x: number; y: number; tx: number; ty: number }>();
   const fittedSizeRef = useRef<string | null>(null);
-  /** The scale of the last Fit, when it was below MIN_SCALE: zooming out stops
-   *  there instead. */
+  /** The fit scale of the viewport the view was last laid out for, when it is
+   *  below MIN_SCALE: zooming out stops there instead. */
   const fitFloorRef = useRef(MIN_SCALE);
-  /** True while the view is the one Fit made: a viewport that changes size
-   *  (the window, a panel beside it) is then fitted again. A zoom or a pan
-   *  clears it, and the view then keeps its zoom. */
-  const fittedRef = useRef(false);
   /** The viewport size the view was last laid out for. */
   const laidOutRef = useRef<{ w: number; h: number } | null>(null);
+  /** The view as last rendered, for the resize observer. */
+  const viewRef = useRef<View | null>(null);
+  viewRef.current = view;
   const hasSize = nColumns > 0 && nRows > 0;
 
   const scale = view?.scale ?? 1;
   const tx = view?.tx ?? 0;
   const ty = view?.ty ?? 0;
 
+  /** Fit's view of a w x h viewport: the whole kymograph, centred. */
+  const fitView = useCallback(
+    (w: number, h: number): View => {
+      const raw = Math.min(w / nColumns, h / nRows);
+      const fitted = Number.isFinite(raw) && raw > 0 ? raw : 1;
+      const s = clampScale(fitted, fitted);
+      return { scale: s, tx: (w - nColumns * s) / 2, ty: (h - nRows * s) / 2 };
+    },
+    [nColumns, nRows]
+  );
+
   const fit = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp || !hasSize) return;
-    const raw = Math.min(vp.clientWidth / nColumns, vp.clientHeight / nRows);
-    const fitted = Number.isFinite(raw) && raw > 0 ? raw : 1;
-    fitFloorRef.current = fitted;
-    fittedRef.current = true;
+    const next = fitView(vp.clientWidth, vp.clientHeight);
+    fitFloorRef.current = next.scale;
     laidOutRef.current = { w: vp.clientWidth, h: vp.clientHeight };
-    const s = clampScale(fitted, fitted);
-    setView({
-      scale: s,
-      tx: (vp.clientWidth - nColumns * s) / 2,
-      ty: (vp.clientHeight - nRows * s) / 2,
-    });
-  }, [hasSize, nColumns, nRows]);
+    setView(next);
+  }, [hasSize, fitView]);
 
   // Fit only when the SIZE changes: a new image of the same kymograph (another
   // channel, another line width) keeps the user's zoom and pan. Before paint,
@@ -164,9 +173,11 @@ export function KymographViewer({
     fit();
   }, [hasSize, nColumns, nRows, fit]);
 
-  // A viewport that changes size: fitted again while the view is Fit's; else the
-  // zoom stays and so does the point at the viewport's centre, and zooming out
-  // stops at the new fit. A hidden viewport (0 px) is not a size to lay out for.
+  // A viewport that changes size: fitted again while the view is Fit's (a zoom
+  // that changed nothing, or one undone, still is); else the zoom stays and so
+  // does the point at the viewport's centre, and zooming out stops at the new
+  // fit. A hidden viewport (0 px) is not a size to lay out for. A pan going on
+  // moves with the view, so the next mouse move does not undo the change.
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp || !hasSize || typeof ResizeObserver === 'undefined') return;
@@ -175,25 +186,28 @@ export function KymographViewer({
       const h = vp.clientHeight;
       const last = laidOutRef.current;
       if (!last || w <= 0 || h <= 0 || (w === last.w && h === last.h)) return;
-      if (fittedRef.current) {
+      const current = viewRef.current;
+      const pan = panRef.current;
+      if (
+        last.w <= 0 ||
+        last.h <= 0 ||
+        (current && sameView(current, fitView(last.w, last.h)))
+      ) {
+        const next = fitView(w, h);
         fit();
+        if (pan) panRef.current = { ...pan, tx: next.tx, ty: next.ty };
         return;
       }
+      const dx = (w - last.w) / 2;
+      const dy = (h - last.h) / 2;
       laidOutRef.current = { w, h };
-      const raw = Math.min(w / nColumns, h / nRows);
-      if (Number.isFinite(raw) && raw > 0) fitFloorRef.current = raw;
-      setView(
-        prev =>
-          prev && {
-            ...prev,
-            tx: prev.tx + (w - last.w) / 2,
-            ty: prev.ty + (h - last.h) / 2,
-          }
-      );
+      fitFloorRef.current = fitView(w, h).scale;
+      if (pan) panRef.current = { ...pan, tx: pan.tx + dx, ty: pan.ty + dy };
+      setView(prev => prev && { ...prev, tx: prev.tx + dx, ty: prev.ty + dy });
     });
     observer.observe(vp);
     return () => observer.disconnect();
-  }, [hasSize, nColumns, nRows, fit]);
+  }, [hasSize, fit, fitView]);
 
   // The viewport's padding box, where the content is positioned: the border
   // is inside getBoundingClientRect but outside the content's origin.
@@ -206,10 +220,12 @@ export function KymographViewer({
 
   /** Zoom by `factor` keeping the viewport point (cx, cy) where it is. */
   const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
-    fittedRef.current = false;
     setView(prev => {
       const cur = prev ?? { scale: 1, tx: 0, ty: 0 };
-      const next = clampScale(cur.scale * factor, fitFloorRef.current);
+      const clamped = clampScale(cur.scale * factor, fitFloorRef.current);
+      // A floor that rose above the scale (the viewport grew) holds it,
+      // rather than turn a zoom out into a zoom in.
+      const next = factor < 1 ? Math.min(clamped, cur.scale) : clamped;
       const ratio = next / cur.scale;
       return {
         scale: next,
@@ -281,7 +297,6 @@ export function KymographViewer({
     const onMove = (e: MouseEvent) => {
       const start = panRef.current;
       if (!start) return;
-      fittedRef.current = false;
       setView(
         prev =>
           prev && {
