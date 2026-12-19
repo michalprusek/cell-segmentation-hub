@@ -214,6 +214,19 @@ def tile_pads(th: int, tw: int) -> tuple[int, int]:
     return pad_h, pad_w
 
 
+def tile_pad_mode(th: int, tw: int, pad_h: int, pad_w: int) -> str:
+    """``np.pad`` mode for a ``th`` x ``tw`` tile padded by ``pad_h``/``pad_w``.
+
+    Edge replication on both axes once either pad is not smaller than its
+    side, reflection otherwise. np.pad could reflect there too (numpy 1.26
+    repeats the reflection until the pad is filled), but this rule is what
+    every frame has been segmented with, and the mode, chosen once for both
+    axes, changes the whole tile's InstanceNorm statistics: switching it would
+    move the output of frames that work today (e.g. 24 x 600, which takes the
+    edge branch). The 256 x 256 tiles of ``tile_pads`` always take it too."""
+    return "reflect" if pad_h < th and pad_w < tw else "edge"
+
+
 def fill_outside(img: np.ndarray, box: Box) -> np.ndarray:
     """``img`` with everything outside ``box`` replaced by a mirror image of
     the inside, so the network sees the local statistics it was trained on
@@ -553,16 +566,7 @@ class MicrotubuleModel:
                     # pads it always had.
                     pad_h, pad_w = tile_pads(th, tw)
                     if pad_h or pad_w:
-                        # Edge replication on both axes once either pad is not
-                        # smaller than its side, reflection otherwise. np.pad
-                        # could reflect there too (numpy 1.26 repeats the
-                        # reflection until the pad is filled), but this rule
-                        # is what every frame has been segmented with, and the
-                        # mode, chosen once for both axes, changes the whole
-                        # tile's InstanceNorm statistics: switching it would
-                        # move the output of frames that work today. The
-                        # 256 x 256 tiles always take the edge branch.
-                        mode = "reflect" if pad_h < th and pad_w < tw else "edge"
+                        mode = tile_pad_mode(th, tw, pad_h, pad_w)
                         tile = np.pad(tile, ((0, pad_h), (0, pad_w)), mode=mode)
                     t = torch.from_numpy(tile.astype(np.float32))[None].repeat(3, 1, 1)
                     t = ((t - mean) / std)[None].to(self._device)

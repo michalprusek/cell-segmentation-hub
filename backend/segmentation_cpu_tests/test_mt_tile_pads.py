@@ -9,8 +9,8 @@ sides of 128 px or less failed and the 10 with a side above 128 px (24x600,
 100x300, 128x512, ...) worked, with a bit-identical map before and after this
 fix.
 
-These tests pin the pads without the network; the pads fix the pad mode in
-``_channels`` too, so equal pads mean an equal network input.
+These tests pin the pads and the pad mode (``tile_pad_mode``) without the
+network: equal pads and an equal mode mean an equal network input.
 ``segmentation/tests/test_microtubule_small_frames.py`` runs the real model
 where its weights are staged.
 """
@@ -55,6 +55,38 @@ def test_no_tile_reaches_the_bottleneck_as_one_pixel():
             assert pad_h >= 0 and pad_w >= 0
             assert (th + pad_h) % 128 == 0 and (tw + pad_w) % 128 == 0
             assert (th + pad_h) // 128 * ((tw + pad_w) // 128) > 1, (th, tw)
+
+
+def _old_mode(th: int, tw: int) -> str:
+    """The pad mode before the fix, from the old pads."""
+    pad_h, pad_w = _old_pads(th, tw)
+    return "reflect" if pad_h < th and pad_w < tw else "edge"
+
+
+def test_every_tile_that_worked_keeps_its_pad_mode():
+    for th in range(1, 513):
+        for tw in range(1, 513):
+            if th <= 128 and tw <= 128:
+                continue
+            pad_h, pad_w = W.tile_pads(th, tw)
+            if pad_h or pad_w:
+                assert W.tile_pad_mode(th, tw, pad_h, pad_w) == _old_mode(th, tw), (th, tw)
+
+
+@pytest.mark.parametrize(
+    "th,tw,mode",
+    [
+        (24, 512, "edge"),  # a tile of a 24 x 600 frame: pad 104 >= 24
+        (512, 24, "edge"),
+        (100, 300, "reflect"),
+        (200, 341, "reflect"),
+        (24, 32, "edge"),  # the new 256 x 256 tiles
+        (128, 128, "edge"),
+    ],
+)
+def test_pad_mode_pins(th, tw, mode):
+    """A switch to always-reflect (or always-edge) would move these maps."""
+    assert W.tile_pad_mode(th, tw, *W.tile_pads(th, tw)) == mode
 
 
 def test_a_full_tile_is_not_padded():

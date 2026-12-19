@@ -8,8 +8,10 @@ raised `RuntimeError: size of tensor a (13) must match tensor b (12)`; 384 and
 512 passed. Non-square failed per axis. The message named neither the image nor
 its size.
 
-The upscale is what sets the threshold: `predict` zooms by UP = 1.5 before
-tiling, so an input under 342 px lands below TILE = 512.
+When this was written `predict` zoomed by 1.5 before tiling, so 342 px was
+the tile boundary. Since #551 the network runs at native size: every side under
+TILE = 512 is one padded tile, and the 200-512 px sizes below are kept as
+regression points, not as the two sides of a boundary.
 """
 
 import sys
@@ -27,7 +29,7 @@ def _frame(h: int, w: int) -> np.ndarray:
 
 
 @pytest.mark.parametrize("n", [200, 300, 341, 342, 384, 512])
-def test_square_frames_around_the_tile_boundary(mt_model, n):
+def test_square_frames_below_and_at_one_tile(mt_model, n):
     out = mt_model.predict(_frame(n, n))
     assert out["prob"].shape == (n, n), "prob must come back at INPUT scale"
 
@@ -75,7 +77,8 @@ def test_padding_never_fires_for_a_frame_at_or_above_one_tile():
     reaches TILE every tile is exactly TILE wide and no padding is computed.
     The network runs on the frame at its native size (since #551; this test
     first modelled the 1.5x upscale that came before it), so the extent is the
-    frame side itself. A side under TILE is one padded tile, and which pads
+    frame side itself. A side under TILE is one tile, padded unless it is
+already a multiple of 128 (256, 384), and which pads
     those get is pinned in segmentation_cpu_tests/test_mt_tile_pads.py.
     """
     from net import STRIDE, TILE
