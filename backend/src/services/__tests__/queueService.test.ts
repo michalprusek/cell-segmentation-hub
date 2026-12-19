@@ -63,6 +63,11 @@ vi.mock('../tracking/trackerService', () => ({
   scheduleTrackingForContainer: vi.fn(),
 }));
 vi.mock('../tracking/temporalVote', () => ({ noteFreshFrame: vi.fn() }));
+// The write is mocked; which project types owe tracking is the real rule.
+vi.mock('../tracking/trackingDebt', async importOriginal => ({
+  ...(await importOriginal<typeof import('../tracking/trackingDebt')>()),
+  markTrackingOwed: vi.fn(),
+}));
 vi.mock('../staticChannelProjectionService', () => ({
   projectStaticChannelResult: vi.fn(),
 }));
@@ -133,6 +138,7 @@ import { MlRequestRejectedError } from '../segmentationService';
 import { PermitRevokedError, mlInferenceSlots } from '../mlInferenceSlots';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
 import { noteFreshFrame } from '../tracking/temporalVote';
+import { markTrackingOwed } from '../tracking/trackingDebt';
 import { projectStaticChannelResult } from '../staticChannelProjectionService';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1661,7 +1667,10 @@ describe('processBatch — an attempt writes only what it still owns', () => {
 describe('processBatch — a microtubule video frame is noted for the temporal vote', () => {
   const WRITTEN = new Date('2026-11-04T20:00:00.000Z');
 
-  const primeVideoFrame = (item: SegmentationQueue) => {
+  const primeVideoFrame = (
+    item: SegmentationQueue,
+    projectType = 'microtubules'
+  ) => {
     imageServiceMock.getImageById.mockResolvedValueOnce({
       id: 'img-1',
       width: 100,
@@ -1686,9 +1695,10 @@ describe('processBatch — a microtubule video frame is noted for the temporal v
       .mockResolvedValueOnce({
         parentVideoId: 'vid-1',
         segmentation: { updatedAt: WRITTEN },
+        project: { type: projectType },
       })
       .mockResolvedValueOnce({
-        project: { id: 'project-id', type: 'microtubules' },
+        project: { id: 'project-id', type: projectType },
       });
     prismaMock.segmentationQueue.count
       .mockResolvedValueOnce(0)
@@ -1699,6 +1709,50 @@ describe('processBatch — a microtubule video frame is noted for the temporal v
     vi.mocked(noteFreshFrame).mockReset();
     vi.mocked(scheduleTrackingForContainer).mockReset();
     vi.mocked(projectStaticChannelResult).mockReset();
+    vi.mocked(markTrackingOwed).mockReset();
+  });
+
+  // An export started while the pass is still to come must wait for it
+  // (tracking/trackingDebt.ts): the debt is in the database before the pass
+  // is even scheduled.
+  it('records that the video owes tracking before it schedules the pass', async () => {
+    const item = makeQueueEntry({ model: 'microtubule' });
+    primeVideoFrame(item);
+    vi.mocked(projectStaticChannelResult).mockResolvedValue({
+      applied: false,
+    } as never);
+
+    await service.processBatch([item]);
+
+    expect(markTrackingOwed).toHaveBeenCalledWith('vid-1');
+    expect(vi.mocked(markTrackingOwed).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(scheduleTrackingForContainer).mock.invocationCallOrder[0]
+    );
+  });
+
+  it('records it for a filopodia (MEDUSA) video as well', async () => {
+    const item = makeQueueEntry({ model: 'medusa' });
+    primeVideoFrame(item, 'filopodia');
+    vi.mocked(projectStaticChannelResult).mockResolvedValue({
+      applied: false,
+    } as never);
+
+    await service.processBatch([item]);
+
+    expect(markTrackingOwed).toHaveBeenCalledWith('vid-1');
+  });
+
+  it('records nothing for a project type the tracker gives no track ids', async () => {
+    const item = makeQueueEntry({ model: 'hrnet' });
+    primeVideoFrame(item, 'spheroid');
+    vi.mocked(projectStaticChannelResult).mockResolvedValue({
+      applied: false,
+    } as never);
+
+    await service.processBatch([item]);
+
+    expect(markTrackingOwed).not.toHaveBeenCalled();
+    expect(scheduleTrackingForContainer).toHaveBeenCalledWith('vid-1');
   });
 
   it('notes the frame with its channel and row timestamp, then schedules tracking', async () => {
@@ -1746,6 +1800,8 @@ describe('processBatch — a microtubule video frame is noted for the temporal v
 
     expect(noteFreshFrame).not.toHaveBeenCalled();
     expect(scheduleTrackingForContainer).not.toHaveBeenCalled();
+    // No pass will come, so nothing may wait for one.
+    expect(markTrackingOwed).not.toHaveBeenCalled();
   });
 });
 

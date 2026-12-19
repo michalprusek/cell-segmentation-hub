@@ -44,6 +44,16 @@ vi.mock('../websocketService', () => ({
 
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'wound-job-uuid') }));
 
+// The wait for video tracking (export/trackingWait.ts) reads `video_tracking`,
+// which the db mock above lacks: unmocked, every job here would now end at
+// that read. Nothing to wait for, as for any project without a tracked video,
+// keeps each job on the path it took before the wait existed. (Its own tests:
+// exportService.trackingWait.test.ts.)
+vi.mock('../export/trackingWait', () => ({
+  waitForExportTracking: vi.fn().mockResolvedValue({ waited: false, failed: [] }),
+  exportOwesTracking: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock('../../utils/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

@@ -1,0 +1,194 @@
+/**
+ * An export of a video whose cross-frame tracking is still to come waits for
+ * it, so that it never comes out without track ids and growth rates while the
+ * job reports success (tracking/trackingDebt.ts says why that happened).
+ *
+ * The wait is in the export job, on the server, not only in the dialog: a
+ * dialog's gate misses a tab opened before this change, a tracking pass that
+ * starts after the dialog was opened, and an export started by another
+ * collaborator. Every look reads the database, so it holds across a restart
+ * of anything but this job, and every look also kicks a container that nobody
+ * in this process is moving (`resumeTrackingIfIdle`): a pass lost with an
+ * earlier process, or a batch whose last frame was taken off the queue. The
+ * wait therefore ends when each container is tracked or failed; the ceiling
+ * is a backstop, not the expected way out.
+ *
+ * A container whose tracking failed does not hold the export: it is exported
+ * as it is, and named in the job's result (`trackingFailed`), which the page
+ * shows. Containers that owe nothing (every video before the debt table,
+ * every project type the tracker does not run on) cost one query and no wait.
+ */
+
+import { prisma } from '../../db/prismaClient';
+import {
+  readTrackingDebts,
+  type TrackingDebt,
+  type TrackingState,
+} from '../tracking/trackingDebt';
+
+/** Imported when a wait needs it, not with the export service: the tracker
+ *  pulls the preview and kymograph services into every importer's graph. */
+const resumeTrackingIfIdle = async (containerId: string): Promise<void> => {
+  const tracker = await import('../tracking/trackerService');
+  tracker.resumeTrackingIfIdle(containerId);
+};
+
+/** How often the wait looks again. */
+export const EXPORT_TRACKING_POLL_MS = 5_000;
+
+/** The backstop. A 76-frame film took 6.8 min of vote and a minute of
+ *  `/track` (2026-12-18); the vote grows with the frame count, the tracker's
+ *  own timeout stops at 15 min, and a container whose frames are still being
+ *  segmented waits for the queue too. Two hours is far past all of it. */
+export const EXPORT_TRACKING_MAX_WAIT_MS = 2 * 60 * 60_000;
+
+export interface TrackingWaitVideo {
+  containerId: string;
+  name: string;
+  state: TrackingState;
+}
+
+/** The export gave up waiting: the job fails with this message rather than
+ *  export the videos without their tracks. */
+export class ExportTrackingTimeoutError extends Error {
+  constructor(readonly videos: readonly string[]) {
+    super(
+      `Tracking of ${videos.join(', ')} had not finished after ` +
+        `${EXPORT_TRACKING_MAX_WAIT_MS / 60_000} min; export again once it has.`
+    );
+    this.name = 'ExportTrackingTimeoutError';
+  }
+}
+
+const asVideo = (d: TrackingDebt): TrackingWaitVideo => ({
+  containerId: d.containerId,
+  name: d.name,
+  state: d.state,
+});
+
+/**
+ * The video containers an export covers: undefined for the whole project.
+ * A selection names frames (and may name a container itself); a container is
+ * covered when any of its frames is.
+ */
+export async function exportedContainerIds(
+  projectId: string,
+  selectedImageIds: readonly string[] | undefined
+): Promise<string[] | undefined> {
+  if (!selectedImageIds) {
+    return undefined;
+  }
+  if (selectedImageIds.length === 0) {
+    return [];
+  }
+  const rows = await prisma.image.findMany({
+    where: { projectId, id: { in: [...selectedImageIds] } },
+    select: { id: true, isVideoContainer: true, parentVideoId: true },
+  });
+  const ids = new Set<string>();
+  for (const r of rows) {
+    if (r.parentVideoId) {
+      ids.add(r.parentVideoId);
+    } else if (r.isVideoContainer) {
+      ids.add(r.id);
+    }
+  }
+  return [...ids];
+}
+
+export interface TrackingWaitOptions {
+  projectId: string;
+  selectedImageIds: readonly string[] | undefined;
+  /** Throws to end the wait (the job's cancellation check). Called before
+   *  every look. */
+  checkCancellation: () => void;
+  /** The videos still owing tracking, on every look that finds some. */
+  onWaiting: (videos: TrackingWaitVideo[]) => void;
+  /** Seams for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  resume?: (containerId: string) => unknown;
+  pollMs?: number;
+  maxWaitMs?: number;
+}
+
+export interface TrackingWaitResult {
+  /** Whether any look found tracking still to come. */
+  waited: boolean;
+  /** Covered videos whose tracking failed: exported without track ids. */
+  failed: TrackingWaitVideo[];
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+
+/** Waits until no video the export covers owes tracking ('pending' or
+ *  'running'). Throws `ExportTrackingTimeoutError` past the ceiling, and
+ *  whatever `checkCancellation` throws. */
+export async function waitForExportTracking(
+  options: TrackingWaitOptions
+): Promise<TrackingWaitResult> {
+  const {
+    projectId,
+    selectedImageIds,
+    checkCancellation,
+    onWaiting,
+    sleep = defaultSleep,
+    now = Date.now,
+    resume = resumeTrackingIfIdle,
+    pollMs = EXPORT_TRACKING_POLL_MS,
+    maxWaitMs = EXPORT_TRACKING_MAX_WAIT_MS,
+  } = options;
+
+  // One query decides for nearly every export: a project with no debts at
+  // all (no video, or no tracked video) never looks at its selection.
+  if ((await readTrackingDebts(projectId)).length === 0) {
+    return { waited: false, failed: [] };
+  }
+  const containerIds = await exportedContainerIds(projectId, selectedImageIds);
+
+  const started = now();
+  let waited = false;
+  for (;;) {
+    checkCancellation();
+    const debts = await readTrackingDebts(projectId, containerIds);
+    const owing = debts.filter(d => d.state !== 'failed');
+    if (owing.length === 0) {
+      return {
+        waited,
+        failed: debts.filter(d => d.state === 'failed').map(asVideo),
+      };
+    }
+    if (now() - started >= maxWaitMs) {
+      throw new ExportTrackingTimeoutError(owing.map(d => d.name));
+    }
+    // Who moves each one on: the pass in flight, the armed re-run, the queue
+    // (the batch gate waits for it), or the pass this starts.
+    for (const d of owing) {
+      await resume(d.containerId);
+    }
+    waited = true;
+    onWaiting(owing.map(asVideo));
+    await sleep(pollMs);
+  }
+}
+
+/** Whether a covered video owes tracking now: checked after the export has
+ *  read its data, for a frame segmented between the wait and the read. */
+export async function exportOwesTracking(
+  projectId: string,
+  selectedImageIds: readonly string[] | undefined
+): Promise<boolean> {
+  const all = await readTrackingDebts(projectId);
+  if (all.every(d => d.state === 'failed')) {
+    return false;
+  }
+  const containerIds = await exportedContainerIds(projectId, selectedImageIds);
+  const covered = containerIds ? new Set(containerIds) : null;
+  return all.some(
+    d => d.state !== 'failed' && (covered === null || covered.has(d.containerId))
+  );
+}

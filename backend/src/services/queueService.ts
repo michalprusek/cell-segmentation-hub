@@ -19,6 +19,7 @@ import { SegmentationUpdateData } from '../types/websocket';
 import { QueueStatus } from '../types/queue';
 import { scheduleTrackingForContainer } from './tracking/trackerService';
 import { noteFreshFrame } from './tracking/temporalVote';
+import { markTrackingOwed, tracksVideosOf } from './tracking/trackingDebt';
 import {
   findSparseChannel,
   findStaticChannel,
@@ -1250,6 +1251,7 @@ export class QueueService {
                 select: {
                   parentVideoId: true,
                   segmentation: { select: { updatedAt: true } },
+                  project: { select: { type: true } },
                 },
               });
               if (imageMeta?.parentVideoId) {
@@ -1288,6 +1290,11 @@ export class QueueService {
                       item.channel ?? null,
                       imageMeta.segmentation.updatedAt
                     );
+                  }
+                  // Recorded before the pass is scheduled, so an export started
+                  // from now on waits for the tracks (tracking/trackingDebt.ts).
+                  if (tracksVideosOf(imageMeta.project?.type)) {
+                    await markTrackingOwed(imageMeta.parentVideoId);
                   }
                   scheduleTrackingForContainer(imageMeta.parentVideoId);
                 }

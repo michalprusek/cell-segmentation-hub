@@ -3409,7 +3409,7 @@ export class SegmentationService {
     try {
       const frames = await this.prisma.image.findMany({
         where: { id: { in: segmentedImageIds }, parentVideoId: { not: null } },
-        select: { parentVideoId: true },
+        select: { parentVideoId: true, project: { select: { type: true } } },
       });
       // The SQL predicate above already excludes null parents; this narrows
       // Prisma's `string | null` for the compiler and is the gate that a
@@ -3431,7 +3431,20 @@ export class SegmentationService {
       const { scheduleTrackingForContainer } = await import(
         './tracking/trackerService'
       );
+      const { markTrackingOwed, tracksVideosOf } = await import(
+        './tracking/trackingDebt'
+      );
+      // Containers whose project type the tracker gives track ids: what an
+      // export must wait for (tracking/trackingDebt.ts).
+      const owing = new Set(
+        frames
+          .filter(f => tracksVideosOf(f.project?.type))
+          .map(f => f.parentVideoId)
+      );
       for (const containerId of containerIds) {
+        if (owing.has(containerId)) {
+          await markTrackingOwed(containerId);
+        }
         scheduleTrackingForContainer(containerId);
       }
       logger.info(

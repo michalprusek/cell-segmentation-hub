@@ -57,6 +57,11 @@ vi.mock('../imageService');
 vi.mock('../tracking/trackerService', () => ({
   scheduleTrackingForContainer: vi.fn(),
 }));
+// The debt write is mocked; which project types owe tracking is the real rule.
+vi.mock('../tracking/trackingDebt', async importOriginal => ({
+  ...(await importOriginal<typeof import('../tracking/trackingDebt')>()),
+  markTrackingOwed: vi.fn(),
+}));
 
 // Single hoisted axios client for the HTTP-touching paths (requestSegmentation,
 // requestBatchSegmentation, batchProcess, checkServiceHealth).
@@ -89,6 +94,7 @@ import {
   mlDetailText,
 } from '../segmentationService';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
+import { markTrackingOwed } from '../tracking/trackingDebt';
 import { PermitRevokedError, mlInferenceSlots } from '../mlInferenceSlots';
 import { getStorageProvider } from '../../storage/index';
 import type { SegmentationPolygon } from '../segmentationService';
@@ -2385,7 +2391,8 @@ describe('SegmentationService — batchProcess', () => {
    */
   function installImageTable(
     prisma: ReturnType<typeof makePrisma>,
-    rows: Array<{ id: string; parentVideoId: string | null }>
+    rows: Array<{ id: string; parentVideoId: string | null }>,
+    projectType?: string
   ) {
     prisma.image.findMany.mockImplementation(((args: {
       where?: { id?: { in?: string[] }; parentVideoId?: { not?: unknown } };
@@ -2396,7 +2403,10 @@ describe('SegmentationService — batchProcess', () => {
         rows
           .filter(r => (ids ? ids.includes(r.id) : true))
           .filter(r => (framesOnly ? r.parentVideoId !== null : true))
-          .map(r => ({ parentVideoId: r.parentVideoId }))
+          .map(r => ({
+            parentVideoId: r.parentVideoId,
+            ...(projectType ? { project: { type: projectType } } : {}),
+          }))
       );
     }) as never);
   }
@@ -2438,6 +2448,67 @@ describe('SegmentationService — batchProcess', () => {
       .mock.calls.map(c => c[0]);
     expect(new Set(scheduled)).toEqual(
       new Set([MT_CONTAINER_A, MT_CONTAINER_B])
+    );
+  });
+
+  // An export started while the pass is still to come must wait for it
+  // (tracking/trackingDebt.ts): each container's debt is recorded, once,
+  // before its pass is scheduled.
+  it('records that each microtubule container owes tracking before it schedules it', async () => {
+    const { svc, imageService, prisma } = makeService();
+    installHappyPath(prisma, imageService);
+    installImageTable(
+      prisma,
+      [
+        ...MT_A_FRAMES.map(id => ({ id, parentVideoId: MT_CONTAINER_A })),
+        { id: MT_B_FRAME, parentVideoId: MT_CONTAINER_B },
+      ],
+      'microtubules'
+    );
+    vi.mocked(markTrackingOwed).mockClear();
+
+    await svc.batchProcess(
+      [...MT_A_FRAMES, MT_B_FRAME],
+      'microtubule',
+      0.5,
+      'user-1'
+    );
+
+    const marked = vi.mocked(markTrackingOwed).mock.calls.map(c => c[0]);
+    expect(marked.sort()).toEqual([MT_CONTAINER_A, MT_CONTAINER_B].sort());
+    // Each container's debt is in place before its own pass is scheduled.
+    const order = (fn: unknown, id: string) => {
+      const m = (
+        fn as { mock: { calls: unknown[][]; invocationCallOrder: number[] } }
+      ).mock;
+      return m.invocationCallOrder[m.calls.findIndex(c => c[0] === id)];
+    };
+    for (const id of [MT_CONTAINER_A, MT_CONTAINER_B]) {
+      expect(order(markTrackingOwed, id)).toBeLessThan(
+        order(scheduleTrackingForContainer, id)
+      );
+    }
+  });
+
+  it('records no debt for a project type the tracker gives no track ids', async () => {
+    const { svc, imageService, prisma } = makeService();
+    installHappyPath(prisma, imageService);
+    installImageTable(
+      prisma,
+      [{ id: MT_B_FRAME, parentVideoId: MT_CONTAINER_B }],
+      'spheroid'
+    );
+    prisma.project.findUnique.mockResolvedValue({ type: 'spheroid' });
+    mockHttpClientPost.mockResolvedValue({
+      data: makeSegResult({ model_used: 'hrnet' }),
+    });
+    vi.mocked(markTrackingOwed).mockClear();
+
+    await svc.batchProcess([MT_B_FRAME], 'hrnet', 0.5, 'user-1');
+
+    expect(markTrackingOwed).not.toHaveBeenCalled();
+    expect(vi.mocked(scheduleTrackingForContainer)).toHaveBeenCalledWith(
+      MT_CONTAINER_B
     );
   });
 

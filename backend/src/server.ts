@@ -232,6 +232,9 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 // Start server
+/** How long after start the videos that still owed tracking are resumed. */
+const TRACKING_RESUME_DELAY_MS = 60_000;
+
 const startServer = async (): Promise<void> => {
   try {
     // Environment validation - MUST run first
@@ -445,6 +448,22 @@ const startServer = async (): Promise<void> => {
       logger.error('Server cannot start without required services. Exiting...');
       process.exit(1);
     }
+
+    // Videos that still owed cross-frame tracking when the previous process
+    // stopped: the pass or the re-run died with it, and nothing else would
+    // start one (tracking/trackingDebt.ts). Outside the critical start-up: a
+    // missing table (the migration not applied yet) only logs. Delayed, so
+    // that an ML started with the stack is up before the first `/track`.
+    const trackingResume = setTimeout(() => {
+      import('./services/tracking/trackerService')
+        .then(({ resumeOwedTracking }) => resumeOwedTracking())
+        .catch(error =>
+          logger.warn('Owed video tracking not resumed', 'Server', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+    }, TRACKING_RESUME_DELAY_MS);
+    trackingResume.unref?.();
 
     // Start HTTP server
     server.listen(config.PORT, config.HOST, () => {

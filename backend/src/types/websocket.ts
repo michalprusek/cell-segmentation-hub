@@ -58,6 +58,10 @@ export enum WebSocketEvent {
   // Kymograph thumbnails of one finished (container, channel) render job.
   // Sent to the project room. Payload: KymographPreviewsUpdatedData.
   KYMOGRAPH_PREVIEWS_UPDATED = 'kymographPreviewsUpdated',
+  // The cross-frame tracking of one video container changed state
+  // (services/tracking/trackingDebt.ts). Sent to the project room. Payload:
+  // VideoTrackingStateData.
+  VIDEO_TRACKING_STATE = 'videoTrackingState',
 
   // Dashboard events
   DASHBOARD_UPDATE = 'dashboardUpdate',
@@ -311,6 +315,18 @@ export interface ImagePreviewsUpdatedData {
 }
 
 export type { KymographPreviewsUpdatedData } from './kymograph';
+
+/** Payload of `VIDEO_TRACKING_STATE`. `done`: the tracker converged and the
+ *  container owes nothing any more. */
+export interface VideoTrackingStateData {
+  projectId: string;
+  containerId: string;
+  /** The container's name, for a message that names the video. */
+  name: string;
+  state: 'pending' | 'running' | 'failed' | 'done';
+  /** ISO time of the change. */
+  at: string;
+}
 
 export interface ProjectUpdateData {
   projectId: string;

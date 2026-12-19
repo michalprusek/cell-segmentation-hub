@@ -12,6 +12,12 @@
  *   3. Receives an assignments map (polylineId → trackId).
  *   4. Patches each Segmentation's polygon JSON to inject ``trackId``.
  *
+ * What a container still owes is kept in the database (trackingDebt.ts): the
+ * queue and the editor's re-segment record it before they trigger a pass, a
+ * pass marks it running and deletes it once it converged, and a backend start
+ * resumes every container that still owes one (`resumeOwedTracking`). An
+ * export waits on it (export/trackingWait.ts).
+ *
  * Tracking is best-effort — failures are logged but do not surface as
  * user-visible errors; kymograph then falls back to the static-line path.
  *
@@ -29,6 +35,13 @@ import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { runTemporalVote } from './temporalVote';
+import {
+  beginTrackingPass,
+  dropTrackingDebt,
+  readUnsettledTracking,
+  setTrackingState,
+  settleTracking,
+} from './trackingDebt';
 import { isWriteConflict, nextVersion } from '../segmentationVersion';
 import {
   FILOPODIA_PROJECT_TYPE,
@@ -176,6 +189,34 @@ export const TRACKER_RECOVERY_RETRY_DELAY_MS = 30_000;
 /** Re-runs that wait for the back-off (see above). */
 const _rerunDelayed = new Set<string>();
 
+/** Containers whose trigger the in-flight guard turned away. A pass that
+ *  stopped at the batch gate may have read the frames before that trigger's
+ *  frame was final, and the frame may have been the last one: such a pass
+ *  looks again once it has released the slot, or nothing would ever track the
+ *  video. A pass that ran does not need to: the dropped frame moved its
+ *  tracking debt, so the debt's compare-and-set asks for the next pass. */
+const _droppedWhileInFlight = new Set<string>();
+
+/** A tracking-debt write that fails must not fail the pass or the segmenting
+ *  that triggered it: logged, and `fallback` stands in for its answer. */
+async function safeDebt<T>(
+  containerId: string,
+  op: () => Promise<T>,
+  fallback: T
+): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    logger.error(
+      `Tracker: tracking debt of ${containerId} not updated`,
+      err as Error,
+      'TrackerService',
+      { containerId }
+    );
+    return fallback;
+  }
+}
+
 /** How often a re-run the batch gate turned away looks again (every
  *  `TRACKER_RECOVERY_RETRY_DELAY_MS`) before it gives up: an hour. */
 export const MAX_TRACKER_BATCH_WAITS = 120;
@@ -241,6 +282,13 @@ function waitForBatch(
         `Tracker: ${containerId} still had frames queued after ${MAX_TRACKER_BATCH_WAITS} checks; its frames keep mixed trackIds until the next tracking trigger`,
         'TrackerService'
       );
+      // An export waiting for it must not wait for a trigger that may never
+      // come.
+      void safeDebt(
+        containerId,
+        () => setTrackingState(containerId, 'failed'),
+        undefined
+      );
     }
     cancelPendingRerun(containerId);
     _batchWaits.delete(containerId);
@@ -266,6 +314,7 @@ export async function runTrackingForContainer(
   // the first await closes the window: the second caller observes the
   // slot already taken and bails immediately.
   if (_inFlightTrackers.has(containerId)) {
+    _droppedWhileInFlight.add(containerId);
     logger.debug(
       `Tracker: container ${containerId} already in flight, skipping duplicate trigger`,
       'TrackerService'
@@ -273,6 +322,8 @@ export async function runTrackingForContainer(
     return;
   }
   _inFlightTrackers.add(containerId);
+  // The pass stopped at the batch gate (see `_droppedWhileInFlight`).
+  let atGate = false;
   try {
     let batch: BatchState;
     try {
@@ -284,14 +335,31 @@ export async function runTrackingForContainer(
       throw err;
     }
     if (batch !== 'complete') {
+      atGate = true;
       logger.debug(
         `Tracker: batch ${containerId} not yet complete, skipping`,
         'TrackerService'
       );
       waitForBatch(containerId, batch, isCheck);
+      if (batch === 'no-frames') {
+        // Every frame was deleted: nothing left to track.
+        await safeDebt(
+          containerId,
+          () => dropTrackingDebt(containerId),
+          undefined
+        );
+      }
       return;
     }
     _batchWaits.delete(containerId);
+    // What the container owes as this pass begins (null: nothing recorded, a
+    // video from before the debt table). Read before the vote: a frame
+    // segmented from here on moves it, and the pass's settle then fails.
+    const coveredAt = await safeDebt(
+      containerId,
+      () => beginTrackingPass(containerId),
+      null
+    );
     // The vote first, inside the same in-flight slot: it replaces geometry, and
     // the write-back below rewrites the polygons it read, so a vote running
     // beside a tracker pass could have its curves overwritten. It only acts on
@@ -314,6 +382,11 @@ export async function runTrackingForContainer(
       // a write-back chunk) has repaired nothing: the video still has the mixed
       // trackIds it was to settle, so it counts as a failed one below.
       if ((_consecutiveReruns.get(containerId) ?? 0) === 0) {
+        await safeDebt(
+          containerId,
+          () => setTrackingState(containerId, 'failed'),
+          undefined
+        );
         throw err;
       }
       logger.error(
@@ -333,6 +406,27 @@ export async function runTrackingForContainer(
       _consecutiveReruns.delete(containerId);
       if (!failed) {
         cancelPendingRerun(containerId);
+        // Converged. The debt goes, unless a frame was segmented after the
+        // pass read it: that frame's trigger met the in-flight guard, so this
+        // is the only place left that can track it.
+        if (
+          coveredAt &&
+          !(await safeDebt(
+            containerId,
+            () => settleTracking(containerId, coveredAt),
+            true
+          ))
+        ) {
+          _rerunRequested.add(containerId);
+        }
+      } else {
+        // A first pass that failed at the ML: logged, and the next trigger
+        // tracks again. An export must not wait for that trigger.
+        await safeDebt(
+          containerId,
+          () => setTrackingState(containerId, 'failed'),
+          undefined
+        );
       }
     } else {
       // This outcome decides what comes next, so a retry armed earlier (this
@@ -349,8 +443,18 @@ export async function runTrackingForContainer(
         if (failed) {
           _rerunDelayed.add(containerId);
         }
+        await safeDebt(
+          containerId,
+          () => setTrackingState(containerId, 'pending'),
+          undefined
+        );
       } else {
         _consecutiveReruns.delete(containerId);
+        await safeDebt(
+          containerId,
+          () => setTrackingState(containerId, 'failed'),
+          undefined
+        );
         logger.warn(
           failed
             ? `Tracker: ${containerId} recovery still failing at the ML after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; its frames keep mixed trackIds until the next tracking trigger`
@@ -361,6 +465,11 @@ export async function runTrackingForContainer(
     }
   } finally {
     _inFlightTrackers.delete(containerId);
+    // Here, not below: the gate's `return` never reaches the code after this
+    // block. The slot is free, so the in-flight guard lets the look through.
+    if (_droppedWhileInFlight.delete(containerId) && atGate) {
+      scheduleTrackingForContainer(containerId);
+    }
   }
   // Outside the slot, or the in-flight guard would drop the re-run. A pass
   // re-mints every trackId anyway, so re-running costs time, not identity; it
@@ -380,6 +489,49 @@ export async function runTrackingForContainer(
       scheduleTrackingForContainer(containerId);
     }
   }
+}
+
+/**
+ * Starts a pass for a container that owes tracking when nothing in this
+ * process will: no pass in flight and no re-run armed. The batch gate still
+ * decides whether the pass runs, so a container whose frames are still queued
+ * keeps waiting for the queue. Returns what moves the container on next. The
+ * export's wait and a backend start call it; a trigger lost in between (a
+ * restart in the middle of a pass, a frame taken off the queue) costs nothing
+ * more than the time until one of them looks.
+ */
+export function resumeTrackingIfIdle(
+  containerId: string
+): 'in-flight' | 'armed' | 'started' {
+  if (_inFlightTrackers.has(containerId)) {
+    return 'in-flight';
+  }
+  if (_rerunTimers.has(containerId)) {
+    return 'armed';
+  }
+  scheduleTrackingForContainer(containerId);
+  return 'started';
+}
+
+/**
+ * Resume every container that still owes a pass, after a backend start: the
+ * pass that was running, or the re-run that was armed, died with the old
+ * process. The temporal vote is not resumed: its notes of which frames the
+ * queue segmented were in memory (temporalVote.ts), so those frames are
+ * tracked on their per-frame curves. Returns how many it resumed.
+ */
+export async function resumeOwedTracking(): Promise<number> {
+  const containerIds = await readUnsettledTracking();
+  for (const containerId of containerIds) {
+    resumeTrackingIfIdle(containerId);
+  }
+  if (containerIds.length > 0) {
+    logger.info(
+      `Tracker: resumed ${containerIds.length} video(s) that still owed tracking`,
+      'TrackerService'
+    );
+  }
+  return containerIds.length;
 }
 
 /**
