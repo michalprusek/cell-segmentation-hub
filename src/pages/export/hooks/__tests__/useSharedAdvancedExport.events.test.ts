@@ -432,6 +432,32 @@ describe('WS export:completed', () => {
     unmount();
   });
 
+  it('says what a job reports once, though its end is seen twice', async () => {
+    // The fallback poll can answer after the socket's export:completed.
+    const { unmount } = hookWithActiveJob('job-twice');
+    const handler = await waitForSocketHandler('export:completed');
+    const end = {
+      jobId: 'job-twice',
+      warnings: ['MT intensity skipped'],
+      trackingFailed: [{ containerId: 'c1', name: 'a.nd2' }],
+    };
+
+    await act(async () => {
+      handler(end);
+      handler(end);
+    });
+
+    expect(toast.warning).toHaveBeenCalledTimes(2);
+    expect(toast.warning).toHaveBeenCalledWith('MT intensity skipped', {
+      duration: 12000,
+    });
+    expect(toast.warning).toHaveBeenCalledWith(
+      'videoTracking.exportFailedToast {"videos":"a.nd2"}',
+      { duration: 12000 }
+    );
+    unmount();
+  });
+
   it('says nothing of tracking when no video failed it', async () => {
     const { unmount } = hookWithActiveJob('job-tok');
     const handler = await waitForSocketHandler('export:completed');

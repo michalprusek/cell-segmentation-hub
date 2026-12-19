@@ -22,12 +22,15 @@ const sanitizeFilename = (filename: string): string => {
     .substring(0, 100); // Limit length to prevent issues
 };
 
-/** The tracking-wait fields of an export job's status answer, which the API
- *  client does not type. */
-const trackingOf = (
+/** The fields of an export job's status answer (or `export:completed`
+ *  payload) read here, which the API client does not type. */
+const jobFieldsOf = (
   status: unknown
-): { waitingForTracking?: unknown; trackingFailed?: unknown } =>
-  typeof status === 'object' && status !== null ? status : {};
+): {
+  waitingForTracking?: unknown;
+  trackingFailed?: unknown;
+  warnings?: unknown;
+} => (typeof status === 'object' && status !== null ? status : {});
 
 /** Videos of the job's `waitingForTracking` / `trackingFailed`, by name. */
 const videoNames = (videos: unknown): string =>
@@ -219,6 +222,29 @@ export const useSharedAdvancedExport = (
     },
     [t]
   );
+  // What a finished job reports is said once, whichever path sees it finish
+  // first: the socket's `export:completed`, the resume after a reload, or the
+  // fallback poll, which can answer after the socket did.
+  const announcedJobs = useRef<Set<string>>(new Set());
+  const announceCompletion = useCallback(
+    (jobId: string, status: unknown) => {
+      if (announcedJobs.current.has(jobId)) return;
+      announcedJobs.current.add(jobId);
+      // Non-fatal warnings (e.g. microtubule intensity omitted, or tracking
+      // that started again during the read), so a "completed" export that
+      // quietly dropped something isn't a silent failure.
+      const { warnings, trackingFailed } = jobFieldsOf(status);
+      if (Array.isArray(warnings)) {
+        for (const w of warnings) {
+          if (typeof w === 'string' && w.trim()) {
+            toast.warning(w, { duration: 12000 });
+          }
+        }
+      }
+      warnTrackingFailed(trackingFailed);
+    },
+    [warnTrackingFailed]
+  );
 
   // Initialize AbortController for cancellable downloads
   const {
@@ -299,14 +325,7 @@ export const useSharedAdvancedExport = (
           });
           // Surface any non-fatal warnings on resume-after-refresh too (the
           // WS completion event may have been missed while the tab was away).
-          if (Array.isArray(status.warnings)) {
-            for (const w of status.warnings) {
-              if (typeof w === 'string' && w.trim()) {
-                toast.warning(w, { duration: 12000 });
-              }
-            }
-          }
-          warnTrackingFailed(trackingOf(status).trackingFailed);
+          announceCompletion(jobId, status);
         } else if (
           status.status === 'failed' ||
           status.status === 'cancelled'
@@ -325,7 +344,7 @@ export const useSharedAdvancedExport = (
           ExportStateManager.clearExportState(projectId);
         } else {
           // Still processing, continue monitoring
-          const waitingFor = videoNames(trackingOf(status).waitingForTracking);
+          const waitingFor = videoNames(jobFieldsOf(status).waitingForTracking);
           updateState({
             exportProgress: status.progress || 0,
             exportStatus: waitingFor
@@ -347,7 +366,7 @@ export const useSharedAdvancedExport = (
         ExportStateManager.clearExportState(projectId);
       }
     },
-    [projectId, updateState, currentJob, trackingWaitStatus, warnTrackingFailed]
+    [projectId, updateState, currentJob, trackingWaitStatus, announceCompletion]
   );
 
   // Update project name when it changes
@@ -577,17 +596,7 @@ export const useSharedAdvancedExport = (
           isExporting: false,
           completedJobId: data.jobId,
         });
-        // Surface non-fatal warnings (e.g. microtubule intensity omitted /
-        // could not be computed) so a "completed" export that quietly dropped
-        // some metrics isn't a silent failure.
-        if (Array.isArray(data.warnings)) {
-          for (const w of data.warnings) {
-            if (typeof w === 'string' && w.trim()) {
-              toast.warning(w, { duration: 12000 });
-            }
-          }
-        }
-        warnTrackingFailed(data.trackingFailed);
+        announceCompletion(data.jobId, data);
       }
     };
 
@@ -637,7 +646,7 @@ export const useSharedAdvancedExport = (
     projectId,
     updateState,
     trackingWaitStatus,
-    warnTrackingFailed,
+    announceCompletion,
   ]);
 
   // Fallback polling mechanism when WebSocket is not connected
@@ -658,7 +667,7 @@ export const useSharedAdvancedExport = (
           const status = response.data;
           if (status) {
             const waitingFor = videoNames(
-              trackingOf(status).waitingForTracking
+              jobFieldsOf(status).waitingForTracking
             );
             updateState({
               exportProgress: status.progress,
@@ -676,6 +685,8 @@ export const useSharedAdvancedExport = (
                 isExporting: false,
                 completedJobId: currentJob.id,
               });
+              // With the socket down this is the only path that sees the end.
+              announceCompletion(currentJob.id, status);
               stopPolling();
             } else if (status.status === 'failed') {
               updateState({
@@ -749,6 +760,7 @@ export const useSharedAdvancedExport = (
     updateState,
     stopPolling,
     trackingWaitStatus,
+    announceCompletion,
   ]);
 
   // Auto-download when export completes - FIXED VERSION with persistent tracking

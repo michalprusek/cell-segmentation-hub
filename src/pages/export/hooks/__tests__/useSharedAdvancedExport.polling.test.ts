@@ -120,6 +120,7 @@ vi.mock('@/lib/api', () => ({
 import { ExportProvider } from '@/contexts/ExportContext';
 import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
+import { toast } from 'sonner';
 
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   React.createElement(ExportProvider, null, children);
@@ -251,6 +252,49 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
 
     expect(result.current.isExporting).toBe(false);
     expect(result.current.exportStatus).toMatch(/completed/i);
+    unmount();
+  });
+
+  it('says what a job the poll saw complete reports, once', async () => {
+    // With the socket down the poll is the only path that sees the end: its
+    // warnings and the videos exported without track ids must still be said.
+    const { unmount } = await startExporting();
+    vi.mocked(apiClient.get).mockResolvedValue(
+      axiosOk({
+        status: 'completed',
+        progress: 100,
+        warnings: ['MT intensity skipped'],
+        trackingFailed: [{ containerId: 'c1', name: 'a.nd2' }],
+      })
+    );
+
+    await tick(3);
+
+    const said = vi.mocked(toast.warning).mock.calls.map(c => c[0]);
+    expect(said.filter(m => m === 'MT intensity skipped')).toHaveLength(1);
+    expect(
+      said.filter(
+        m => m === 'videoTracking.exportFailedToast {"videos":"a.nd2"}'
+      )
+    ).toHaveLength(1);
+    unmount();
+  });
+
+  it('says which videos a job waits for while the poll sees it wait', async () => {
+    const { result, unmount } = await startExporting();
+    vi.mocked(apiClient.get).mockResolvedValue(
+      axiosOk({
+        status: 'processing',
+        progress: 0,
+        waitingForTracking: [{ containerId: 'c1', name: 'a.nd2' }],
+      })
+    );
+
+    await tick(1);
+
+    expect(result.current.exportStatus).toBe(
+      'videoTracking.exportWaitStatus {"videos":"a.nd2"}'
+    );
     unmount();
   });
 
