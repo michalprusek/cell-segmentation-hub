@@ -24,7 +24,7 @@ import { PRIVATE_UPLOAD_PREFIXES } from '../privateUploads';
  * production config).
  *
  * So this reads the REAL production files, `docker-compose.production.yml` for
- * the mounts and `docker/nginx/nginx.production.conf` for the locations, maps
+ * the mounts and `docker/nginx/spheroseg-app.conf` for the locations, maps
  * each staging dir to every URL nginx could serve it under, and runs nginx's own
  * location-selection order on those URLs. It needs the repository root: in a
  * container that mounts only `backend/` at /app, also mount the repo and set
@@ -276,7 +276,7 @@ function servers(): Server[] {
       }
       return n.block ? [{ ...n, block: inline(n.block) }] : [n];
     });
-  const top = parseNginx(readRepoFile('docker', 'nginx', 'nginx.production.conf'));
+  const top = parseNginx(readRepoFile('docker', 'nginx', 'spheroseg-app.conf'));
   return top
     .filter((n) => n.name === 'server' && n.block)
     .map((n) => {

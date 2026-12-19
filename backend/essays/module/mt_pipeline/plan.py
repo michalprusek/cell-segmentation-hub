@@ -210,11 +210,19 @@ def unused_channels(plan: Plan, offered: "Collection[str] | None" = None) -> "li
     partners = {c.solution for c in plan.channels if c.role == "measure" and c.solution}
     q3 = [a.by for a in plan.answers if a.q == "Q3"]
     declined = "user" if q3 and all(by == "user" for by in q3) else None
+    # The lines of the measured channels whose partner nobody answered: the
+    # rule paired each, and a solution channel of such a line that is left over
+    # was left out by the rules (a well left out took it away, say), even when
+    # another channel's Q3 listed it among its options (review of #722, nit 6).
+    ruled = {c.wavelength for c in plan.channels if c.role == "measure" and c.wavelength is not None
+             and not any(a.q == "Q3" and a.target == c.key for a in plan.answers)}
 
     def by(c: PlanChannel) -> str:
         if c.role == "skip":
             return c.by
         if offered is not None and c.key not in offered:
+            return "rule"
+        if c.wavelength in ruled:
             return "rule"
         return declined or c.by
 

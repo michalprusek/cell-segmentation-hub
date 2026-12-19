@@ -1084,8 +1084,8 @@ PMC6971071), which is the paper's primary read-out, the **Disintegration
 Index (DI)**, a distance-weighted secondary read-out, and the panel of
 companion metrics and quality flags defined by the paper's released scoring
 script
-(\`spheroid_seg/compute_di.py\` of the spheroid-disintegration paper; code DOI
-10.5281/zenodo.22295119). Every definition below is that script's, ported
+(\`spheroid_seg/compute_di.py\` of the spheroid-disintegration paper, not yet
+published). Every definition below is that script's, ported
 verbatim to \`backend/segmentation/api/disintegration_metrics.py\`.
 
 ## Where the numbers come from

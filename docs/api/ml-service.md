@@ -560,10 +560,13 @@ an input that is not there, the storage root itself (the headers cache goes
 beside the input), or an answer to a question the folder does not ask, 504 after `ESSAYS_INSPECT_TIMEOUT_S` (600 s; the backend waits 11 min,
 nginx 720 s on the channel routes). `/process` takes the same `answers`, optional so an older backend's
 requests still pass, and echoes how many it was handed (`answers`), which
-the backend checks. It also takes `droppedAnswers` (optional, same shape):
-answers a **Run again** dropped before reading the folder afresh. The run
-never follows them; it names each on the card (`answerNoLongerApplies`,
-`--dropped-answers`). Progress is handed to
+the backend checks. It also takes `droppedAnswers` (optional, same shape, at
+most 5000 like `answers`): answers the job had that the folder no longer
+took, dropped before a **Run again** read it afresh, or before a round of
+questions the run's answers come from. The run never follows them; it names
+each on the card (`answerNoLongerApplies`, `--dropped-answers`), except one
+whose question a person's answer the run follows answers again (a default
+the run took does not count). Progress is handed to
 the Node backend through an atomically written `status.json` that the backend
 reconciles on a 5-second timer. See
 [Automated Essays](../guides/automated-essays.md).

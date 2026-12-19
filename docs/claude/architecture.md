@@ -622,7 +622,23 @@ Batch microtubule assay of ND2 wells. `essays_api.py` is a thin FastAPI job runn
     dropped set goes to `/process` as `droppedAnswers` when the run starts
     without a question (`requeue`, also from `refreshQuestions`): never
     followed, each named on the card (`--dropped-answers`, notice
-    `answerNoLongerApplies`, `layout.answer_no_longer_applies`). Any
+    `answerNoLongerApplies`, `layout.answer_no_longer_applies`), except one
+    whose question a later round asked and was answered afresh. When the
+    folder asks again instead, the dropped set rides inside
+    `channelQuestions` as `droppedAnswers` beside the stored round (never sent
+    to the page: `parseInspection` builds its result field by field),
+    carried through every round `answerChannels` stores and handed to the run
+    its answers start; a stopped run's refused kept answers are handed on the
+    same way (`liveQuestions` returns them as `dropped`). The claim clears
+    it with the set; a `/process` that fails, times out (while the row is
+    still `queued`: the worker may hold the run, and `finalize` clears it
+    from one that completes) or is taken without its answers
+    (`answers_ignored`) writes it back (`pendingDropped`; review of #722
+    round 3), as does `refreshQuestions` when the
+    folder read again fails (review of #722, nit 5), and the next Run again's
+    `settleChannels` merges it in (`storedDropped`, `mergeDropped`: one per
+    question, the later reading's, capped at `MAX_CHANNEL_ANSWERS`, the
+    worker's own cap). Follow-up review of #718 round 3, findings 2 and 6. Any
     round stored after reading with answers the job had carries
     `questionsChanged: true` inside `channelQuestions` (no column, no
     migration), surfaced as the DTO's `channelQuestionsChanged` and the

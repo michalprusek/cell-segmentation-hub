@@ -666,7 +666,20 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   read without them; the round it asks then is stored with
   `questionsChanged: true`, and when it asks nothing the run is queued with
   them apart (`droppedAnswers` to the worker): it follows none, and its card
-  names each with why (notice `answerNoLongerApplies`). Answers it takes with a further question left
+  names each with why (notice `answerNoLongerApplies`). When it asks a round
+  instead, the dropped answers are kept with the job (not in any response)
+  and handed to the run the answers start, after however many rounds, as
+  are a stopped run's stored answers the folder refuses once its questions
+  are answered; an answer whose question was asked again and answered is
+  not named. A dispatch the worker refuses or cannot be reached for keeps
+  them for the next Run again, and so does a folder that fails once read
+  again. A dispatch that times out keeps them too: the worker enqueues
+  before it replies, so the run may have them, and a run lost so (failed by
+  the watchdog) leaves them for Run again; a run that completes lets go of
+  them. A worker from before the channel questions that takes the run
+  without its answers (the job fails with
+  `automatedEssays.error.answersIgnored`) leaves them for Run again as well.
+  Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
   the answers too (a 422 or an `error`, in either reading), they are kept and
   the run is queued, reporting the reason itself; the background retry and
