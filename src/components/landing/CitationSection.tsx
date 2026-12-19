@@ -172,7 +172,13 @@ const CitationSection = () => {
                       {t('landing.citation.copyBibtex')}
                     </button>
                   </div>
-                  <pre className="mt-2 overflow-x-auto rounded-md bg-gray-100 p-4 font-mono text-xs leading-relaxed text-gray-800 ring-1 ring-inset ring-gray-200 dark:bg-white/5 dark:text-gray-200 dark:ring-white/10">
+                  {/* Focusable so a keyboard user can scroll the long
+                      author and title lines sideways. */}
+                  <pre
+                    tabIndex={0}
+                    aria-label="BibTeX"
+                    className="mt-2 overflow-x-auto rounded-md bg-gray-100 p-4 font-mono text-xs leading-relaxed text-gray-800 ring-1 ring-inset ring-gray-200 dark:bg-white/5 dark:text-gray-200 dark:ring-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
                     <code>{bibtex}</code>
                   </pre>
                 </div>

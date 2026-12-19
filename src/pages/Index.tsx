@@ -103,8 +103,11 @@ function Index() {
                 </h2>
               </div>
 
-              {/* Side by side from xl: whom we thank, and where it runs. */}
-              <div className="grid gap-8 xl:grid-cols-2 xl:gap-10">
+              {/* Side by side from xl: whom we thank, and where it runs. With
+                  no second block (not a CERIT-SC build), no empty half. */}
+              <div
+                className={`grid gap-8 xl:gap-10 ${showEinfraAcknowledgement() ? 'xl:grid-cols-2' : ''}`}
+              >
                 <div>
                   <p className="leading-relaxed text-gray-600 dark:text-gray-300">
                     {t('landing.acknowledgments.lukasIntro')}{' '}

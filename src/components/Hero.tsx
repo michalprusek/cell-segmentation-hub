@@ -18,10 +18,11 @@ function Hero() {
       />
 
       {/* From xl the hero is one row: the pitch, the specimen, the tray to pick
-          another (SpecimenShowcase's own grid gives its two parts to this one
-          with `xl:contents`). Below xl the showcase sits under the pitch. */}
+          another. From lg (a landscape tablet) the specimen stands beside the
+          pitch and the tray runs under both. SpecimenShowcase gives its two
+          parts to this grid with `lg:contents`. Below lg all is one column. */}
       <div className="container mx-auto px-4">
-        <div className="grid gap-14 xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)_16rem] xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_16rem]">
+        <div className="grid gap-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)_16rem] xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_16rem]">
           <div className="min-w-0">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-blue-700 dark:text-blue-300">
               {t('landing.hero.eyebrow')}

@@ -98,7 +98,7 @@ function SpecimenShowcase() {
   );
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-10 xl:contents">
+    <div className="grid gap-8 lg:contents">
       <style>{SHOWCASE_CSS}</style>
 
       <figure
@@ -140,7 +140,7 @@ function SpecimenShowcase() {
         </figcaption>
       </figure>
 
-      <div className="min-w-0">
+      <div className="min-w-0 lg:col-span-2 xl:col-span-1">
         <p
           id={`${baseId}-tablist-label`}
           className="mb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400"
@@ -152,7 +152,7 @@ function SpecimenShowcase() {
           aria-orientation="vertical"
           aria-labelledby={`${baseId}-tablist-label`}
           onKeyDown={handleKeyDown}
-          className="flex flex-col gap-1"
+          className="flex flex-col gap-1 sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:flex"
         >
           {SPECIMENS.map(specimen => {
             const isActive = specimen.id === active.id;
