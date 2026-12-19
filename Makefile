@@ -432,7 +432,14 @@ dev:
 	@echo "📝 Edit files locally - changes sync automatically"
 
 # Production environment
+# Production has run on CERIT-SC Kubernetes since 2026-12-18 (CLAUDE.md, "Production"). On cvat2 this would start the
+# stopped rollback copy of the app; ALLOW_COMPOSE_PROD=1 is for a deliberate rollback or a local production-like stack.
 prod:
+	@if [ "$(ALLOW_COMPOSE_PROD)" != "1" ]; then \
+		echo "❌ Production runs on CERIT-SC (k8s/deploy.sh), not on this compose stack."; \
+		echo "   For a deliberate rollback or a local production-like stack: make prod ALLOW_COMPOSE_PROD=1"; \
+		exit 1; \
+	fi
 	@echo "🚀 Starting production environment..."
 	@if [ ! -f .env.production ]; then \
 		echo "❌ .env.production not found!"; \

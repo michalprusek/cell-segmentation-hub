@@ -1,6 +1,11 @@
 # Deployment
 
-Production is a **single stack**. Blue-green deployment was removed in May 2026
+> **Since 2026-12-18 production runs on CERIT-SC Kubernetes** (namespace `spheroseg-ns`; see "Production" in
+> `CLAUDE.md`). This document describes the Docker Compose stack that ran on cvat2 until then. On cvat2 that stack
+> is now stopped and kept only for a rollback; only its `nginx` still runs, as the TLS front for MAPtimize, Curator
+> and the spherosegapp forward to CERIT-SC.
+
+Production was a **single stack**. Blue-green deployment was removed in May 2026
 together with its orchestration scripts — if you find a doc or a script
 referring to blue/green environments, staging subdomains,
 `docker-compose.prod.yml`, `scripts/deploy-production.sh` or

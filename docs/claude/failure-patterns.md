@@ -62,7 +62,7 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     interrupted work, a cache warm-up — turns "the migration has not run yet"
     from a failing endpoint into a server that cannot start. Two rules, both
     learned from the 2026-10-06 outage described under
-    [Production](../../CLAUDE.md#production-single-stack-post-2026-05-15): migrate before
+    [Production](../../CLAUDE.md#production-cerit-sc-kubernetes-since-2026-12-18): migrate before
     recreating, and keep optional subsystems out of the critical start-up
     `try` (the job worker's `startJobWorker` now touches no database at all;
     its recovery runs in the first tick, where a failure is logged and
