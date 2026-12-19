@@ -187,6 +187,32 @@ def valid_box(shape: tuple[int, int], frame_shifts) -> Optional[Box]:
     return r0, r1, c0, c1
 
 
+#: The smallest tile side the network takes. The eight-stage plan halves a side
+#: seven times, so a side padded only to 128 px reaches the bottleneck as ONE
+#: pixel, and a tile padded to 128 x 128 leaves a 1 x 1 map there. InstanceNorm
+#: normalises from the input itself even in eval (its running stats are off), so
+#: it raises "Expected more than 1 spatial element when training" on that map.
+#: Measured on the production model on 2026-12-19: frames of 32x24, 64x48,
+#: 100x80 and 128x96 px all failed with it (HTTP 500), 180x180 passed. 256
+#: leaves two pixels on the side.
+MIN_TILE_SIDE = 256
+
+
+def tile_pads(th: int, tw: int) -> tuple[int, int]:
+    """Bottom and right padding of a ``th`` x ``tw`` tile before the network.
+
+    Each side goes up to the next multiple of 128 (the residual adds need it)
+    and to at least ``MIN_TILE_SIDE``. A side above 128 px is padded exactly as
+    before the minimum existed, so only a side of 128 px or less gets a
+    different input; production's smallest frame side is 180 px (365 days to
+    2026-12-19)."""
+
+    def _pad(n: int) -> int:
+        return max(MIN_TILE_SIDE, n + (-n) % 128) - n
+
+    return _pad(th), _pad(tw)
+
+
 def fill_outside(img: np.ndarray, box: Box) -> np.ndarray:
     """``img`` with everything outside ``box`` replaced by a mirror image of
     the inside, so the network sees the local statistics it was trained on
@@ -520,12 +546,15 @@ class MicrotubuleModel:
                     # evaluation harness has no padding at all: every benchmark
                     # frame is at least 512 px, so this branch never fires there
                     # and the two paths are identical on such frames.
-                    pad_h = (-th) % 128
-                    pad_w = (-tw) % 128
+                    # A side of 128 px or less also goes up to 256: padded
+                    # only to 128 it leaves the bottleneck one pixel wide,
+                    # which InstanceNorm cannot normalise (tile_pads).
+                    pad_h, pad_w = tile_pads(th, tw)
                     if pad_h or pad_w:
                         # np.pad's reflect needs the pad to be smaller than the
-                        # extent; fall back to edge replication for a frame too
-                        # small to reflect (under 128 px on a side).
+                        # extent; fall back to edge replication for a side too
+                        # small to reflect (128 px or less: tile_pads takes it
+                        # to 256, a pad at least as large as the side).
                         mode = "reflect" if pad_h < th and pad_w < tw else "edge"
                         tile = np.pad(tile, ((0, pad_h), (0, pad_w)), mode=mode)
                     t = torch.from_numpy(tile.astype(np.float32))[None].repeat(3, 1, 1)

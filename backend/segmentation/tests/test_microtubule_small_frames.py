@@ -44,6 +44,18 @@ def test_non_square_and_tiny_frames(mt_model, h, w):
     assert out["prob"].shape == (h, w)
 
 
+@pytest.mark.parametrize(
+    "h,w", [(24, 32), (48, 64), (80, 100), (96, 128), (128, 128), (24, 600), (600, 24)]
+)
+def test_frames_of_128_px_or_less_segment(mt_model, h, w):
+    """Padded only to 128 px, a side reached the bottleneck as one pixel and
+    InstanceNorm raised "Expected more than 1 spatial element" (HTTP 500): on
+    the production model on 2026-12-19, 32x24, 64x48, 100x80 and 128x96 px
+    failed and 180x180 passed. ``tile_pads`` takes such a side to 256."""
+    out = mt_model.predict(_frame(h, w))
+    assert out["prob"].shape == (h, w)
+
+
 def test_padding_never_fires_for_a_frame_at_or_above_one_tile():
     """The fix must be a no-op on everything that already worked.
 
