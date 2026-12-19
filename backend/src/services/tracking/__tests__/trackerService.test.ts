@@ -1558,7 +1558,7 @@ describe('trackerService: what a container owes', () => {
     expect(axiosPostMock).toHaveBeenCalledTimes(1);
   });
 
-  it('a backend start resumes every container that still owes a pass', async () => {
+  it('a sweep (and so a backend start) resumes every container that still owes a pass', async () => {
     debt.readUnsettledTracking.mockResolvedValue(['vid-r1', 'vid-r2']);
 
     await expect(resumeOwedTracking()).resolves.toBe(2);
@@ -1566,6 +1566,22 @@ describe('trackerService: what a container owes', () => {
     await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
     expect(debt.beginTrackingPass).toHaveBeenCalledWith('vid-r1');
     expect(debt.beginTrackingPass).toHaveBeenCalledWith('vid-r2');
+  });
+
+  it('the minute sweep counts only the passes it started', async () => {
+    let mlAnswers: () => void = () => {};
+    axiosPostMock.mockImplementationOnce(
+      () => new Promise(r => (mlAnswers = () => r(answer('a'))))
+    );
+    const pass = runTrackingForContainer('vid-r4');
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(1));
+    debt.readUnsettledTracking.mockResolvedValue(['vid-r4', 'vid-r5']);
+
+    await expect(resumeOwedTracking()).resolves.toBe(1);
+
+    mlAnswers();
+    await pass;
+    await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
   });
 
   it('resuming leaves a pass in flight alone', async () => {

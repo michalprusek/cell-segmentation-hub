@@ -19,8 +19,9 @@ vi.mock('../../../db/prismaClient', () => ({
 
 import {
   ExportTrackingTimeoutError,
-  exportOwesTracking,
   exportedContainerIds,
+  trackingStillOwedWarning,
+  videosOwingTracking,
   waitForExportTracking,
 } from '../trackingWait';
 
@@ -222,14 +223,16 @@ describe('exportedContainerIds', () => {
   });
 });
 
-describe('exportOwesTracking', () => {
+describe('videosOwingTracking', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('is true while a covered video owes tracking, false once only failures are left', async () => {
-    const t = table([debt('vid', 'pending'), debt('vid-2', 'failed')]);
-    await expect(exportOwesTracking('proj', undefined)).resolves.toBe(true);
+  it('names the covered videos that owe tracking, none once only failures are left', async () => {
+    const t = table([debt('vid', 'pending', 'film.tif'), debt('vid-2', 'failed')]);
+    await expect(videosOwingTracking('proj', undefined)).resolves.toEqual([
+      { containerId: 'vid', name: 'film.tif', state: 'pending' },
+    ]);
     t.rows = [debt('vid-2', 'failed')];
-    await expect(exportOwesTracking('proj', undefined)).resolves.toBe(false);
+    await expect(videosOwingTracking('proj', undefined)).resolves.toEqual([]);
   });
 
   it('ignores a video the selection does not cover', async () => {
@@ -237,6 +240,15 @@ describe('exportOwesTracking', () => {
     imageFindMany.mockResolvedValue([
       { id: 'f1', isVideoContainer: false, parentVideoId: 'vid-2' },
     ]);
-    await expect(exportOwesTracking('proj', ['f1'])).resolves.toBe(false);
+    await expect(videosOwingTracking('proj', ['f1'])).resolves.toEqual([]);
+  });
+
+  it("the job's warning names every video", () => {
+    expect(
+      trackingStillOwedWarning([
+        { containerId: 'a', name: 'one.tif', state: 'pending' },
+        { containerId: 'b', name: 'two.tif', state: 'running' },
+      ])
+    ).toMatch(/^Tracking of one\.tif, two\.tif started again/);
   });
 });

@@ -14,9 +14,10 @@
  *
  * What a container still owes is kept in the database (trackingDebt.ts): the
  * queue and the editor's re-segment record it before they trigger a pass, a
- * pass marks it running and deletes it once it converged, and a backend start
- * resumes every container that still owes one (`resumeOwedTracking`). An
- * export waits on it (export/trackingWait.ts).
+ * pass marks it running and deletes it once it converged, and every minute
+ * the backend starts a pass for each container that still owes one and has
+ * none here (`resumeOwedTracking`): after a restart, or when no trigger came.
+ * An export waits on it (export/trackingWait.ts).
  *
  * Tracking is best-effort — failures are logged but do not surface as
  * user-visible errors; kymograph then falls back to the static-line path.
@@ -514,24 +515,23 @@ export function resumeTrackingIfIdle(
 }
 
 /**
- * Resume every container that still owes a pass, after a backend start: the
- * pass that was running, or the re-run that was armed, died with the old
- * process. The temporal vote is not resumed: its notes of which frames the
- * queue segmented were in memory (temporalVote.ts), so those frames are
- * tracked on their per-frame curves. Returns how many it resumed.
+ * Moves on every container that still owes a pass and has none in flight or
+ * armed here; the backend calls it every minute (server.ts). After a start
+ * that is the pass that was running, or the re-run that was armed, when the
+ * old process died. The temporal vote is not resumed: its notes of which
+ * frames the queue segmented were in memory (temporalVote.ts), so those
+ * frames are tracked on their per-frame curves. Returns how many passes it
+ * started.
  */
 export async function resumeOwedTracking(): Promise<number> {
   const containerIds = await readUnsettledTracking();
+  let started = 0;
   for (const containerId of containerIds) {
-    resumeTrackingIfIdle(containerId);
+    if (resumeTrackingIfIdle(containerId) === 'started') {
+      started += 1;
+    }
   }
-  if (containerIds.length > 0) {
-    logger.info(
-      `Tracker: resumed ${containerIds.length} video(s) that still owed tracking`,
-      'TrackerService'
-    );
-  }
-  return containerIds.length;
+  return started;
 }
 
 /**

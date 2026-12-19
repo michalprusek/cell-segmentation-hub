@@ -176,19 +176,32 @@ export async function waitForExportTracking(
   }
 }
 
-/** Whether a covered video owes tracking now: checked after the export has
+/** The covered videos that owe tracking now: checked after the export has
  *  read its data, for a frame segmented between the wait and the read. */
-export async function exportOwesTracking(
+export async function videosOwingTracking(
   projectId: string,
   selectedImageIds: readonly string[] | undefined
-): Promise<boolean> {
-  const all = await readTrackingDebts(projectId);
-  if (all.every(d => d.state === 'failed')) {
-    return false;
+): Promise<TrackingWaitVideo[]> {
+  const owing = (await readTrackingDebts(projectId)).filter(
+    d => d.state !== 'failed'
+  );
+  if (owing.length === 0) {
+    return [];
   }
   const containerIds = await exportedContainerIds(projectId, selectedImageIds);
   const covered = containerIds ? new Set(containerIds) : null;
-  return all.some(
-    d => d.state !== 'failed' && (covered === null || covered.has(d.containerId))
+  return owing
+    .filter(d => covered === null || covered.has(d.containerId))
+    .map(asVideo);
+}
+
+/** The job's warning when tracking was still owed after the last read. */
+export function trackingStillOwedWarning(
+  videos: readonly TrackingWaitVideo[]
+): string {
+  return (
+    `Tracking of ${videos.map(v => v.name).join(', ')} started again while ` +
+    'this export read its data; its track IDs and growth rates may be ' +
+    'incomplete. Export again once tracking has finished.'
   );
 }

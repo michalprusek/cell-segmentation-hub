@@ -70,7 +70,7 @@ vi.mock('uuid', () => ({ v4: vi.fn(() => 'export-job-id') }));
 // exportService.trackingWait.test.ts.)
 vi.mock('../export/trackingWait', () => ({
   waitForExportTracking: vi.fn().mockResolvedValue({ waited: false, failed: [] }),
-  exportOwesTracking: vi.fn().mockResolvedValue(false),
+  videosOwingTracking: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock('../../utils/logger', () => ({

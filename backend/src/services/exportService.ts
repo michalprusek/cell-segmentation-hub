@@ -73,7 +73,8 @@ import {
 import { exportImageJRoiSets } from './export/imagejRoiEncoder';
 import { exportCvatAnnotations } from './export/cvatExporter';
 import {
-  exportOwesTracking,
+  trackingStillOwedWarning,
+  videosOwingTracking,
   waitForExportTracking,
   type TrackingWaitVideo,
 } from './export/trackingWait';
@@ -609,14 +610,23 @@ export class ExportService {
       });
       let read = await readProject();
       // A frame segmented between the wait and the read owes tracks again:
-      // wait for those and read again. Twice at most; the rest of the export
-      // reads from this snapshot.
-      for (
-        let again = 0;
-        again < 2 &&
-        (await exportOwesTracking(projectId, options.selectedImageIds));
-        again++
-      ) {
+      // wait for those and read again. Twice at most (the rest of the export
+      // reads from this snapshot); after that the export goes on, and says so.
+      for (let again = 0; ; again++) {
+        const owing = await videosOwingTracking(
+          projectId,
+          options.selectedImageIds
+        );
+        if (owing.length === 0) {
+          break;
+        }
+        if (again === 2) {
+          job.warnings = [
+            ...(job.warnings ?? []),
+            trackingStillOwedWarning(owing),
+          ];
+          break;
+        }
         await settleTracking();
         read = await readProject();
       }

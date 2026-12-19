@@ -172,14 +172,16 @@ vi.mock('../../utils/concurrency', () => ({
 
 // ─── the tracking wait ────────────────────────────────────────────────────────
 
-const { mockWaitForExportTracking, mockExportOwesTracking } = vi.hoisted(() => ({
+const { mockWaitForExportTracking, mockVideosOwingTracking } = vi.hoisted(() => ({
   mockWaitForExportTracking: vi.fn(),
-  mockExportOwesTracking: vi.fn(),
+  mockVideosOwingTracking: vi.fn(),
 }));
 
-vi.mock('../export/trackingWait', () => ({
+vi.mock('../export/trackingWait', async importOriginal => ({
+  // The warning's wording is the real one.
+  ...(await importOriginal<typeof import('../export/trackingWait')>()),
   waitForExportTracking: mockWaitForExportTracking,
-  exportOwesTracking: mockExportOwesTracking,
+  videosOwingTracking: mockVideosOwingTracking,
 }));
 
 // ─── Imports ──────────────────────────────────────────────────────────────────
@@ -237,6 +239,8 @@ const getJobs = (svc: ExportService): Map<string, ExportJob> =>
   (svc as unknown as { exportJobs: Map<string, ExportJob> }).exportJobs;
 
 
+const FILM = { containerId: 'vid', name: 'film.tif', state: 'pending' as const };
+
 function makeProject() {
   return {
     id: 'proj-1',
@@ -271,7 +275,7 @@ describe('ExportService — waits for video tracking before it reads the project
     mockHasProjectAccess.mockResolvedValue({ hasAccess: true });
     vi.mocked(prisma.project.findUnique).mockResolvedValue(makeProject() as never);
     mockWaitForExportTracking.mockResolvedValue({ waited: false, failed: [] });
-    mockExportOwesTracking.mockResolvedValue(false);
+    mockVideosOwingTracking.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -342,7 +346,7 @@ describe('ExportService — waits for video tracking before it reads the project
   });
 
   it('a frame segmented between the wait and the read: waits again and reads again', async () => {
-    mockExportOwesTracking.mockResolvedValueOnce(true).mockResolvedValue(false);
+    mockVideosOwingTracking.mockResolvedValueOnce([FILM]).mockResolvedValue([]);
 
     const jobId = await service.startExportJob('proj-1', 'user-1', {}, 'Test Project');
     await completed(service, jobId);
@@ -351,14 +355,24 @@ describe('ExportService — waits for video tracking before it reads the project
     expect(prisma.project.findUnique).toHaveBeenCalledTimes(2);
   });
 
-  it('looks again twice at most, then exports what it read', async () => {
-    mockExportOwesTracking.mockResolvedValue(true);
+  it('looks again twice at most, then exports what it read and says so', async () => {
+    mockVideosOwingTracking.mockResolvedValue([FILM]);
 
     const jobId = await service.startExportJob('proj-1', 'user-1', {}, 'Test Project');
     await completed(service, jobId);
 
     expect(mockWaitForExportTracking).toHaveBeenCalledTimes(3);
     expect(prisma.project.findUnique).toHaveBeenCalledTimes(3);
+    // Not silent: the page toasts every warning of the completed job.
+    expect(lastCall('export:completed')).toMatchObject({
+      warnings: [expect.stringMatching(/^Tracking of film\.tif started again/)],
+    });
+  });
+
+  it('a read with nothing owed after it has no warning', async () => {
+    const jobId = await service.startExportJob('proj-1', 'user-1', {}, 'Test Project');
+    await completed(service, jobId);
+    expect(lastCall('export:completed')).toMatchObject({ warnings: [] });
   });
 
   it('a wait that gives up fails the job with its message instead of exporting without tracks', async () => {
