@@ -177,6 +177,11 @@ export default {
       copied: 'BibTeX copied to the clipboard',
       copyFailed: 'Could not copy. Select the text and copy it by hand.',
       readPaper: 'Read the paper',
+      modulesLegend:
+        'Which modules did you use? Each one adds its own record to the list and to the BibTeX.',
+      otherModules:
+        'Disintegrating spheroids, microcapsules and neurites have no record of their own yet; for them, cite the paper.',
+      kymographs: 'Kymographs (KymoButler)',
     },
     acknowledgments: {
       badge: 'Acknowledgments',

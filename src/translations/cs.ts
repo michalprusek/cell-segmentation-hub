@@ -171,6 +171,11 @@ export default {
       copyFailed:
         'Kopírování se nezdařilo. Označte text a zkopírujte ho ručně.',
       readPaper: 'Přečíst článek',
+      modulesLegend:
+        'Které moduly jste použili? Každý přidá svůj záznam do seznamu i do BibTeXu.',
+      otherModules:
+        'Rozpadající se sféroidy, mikrokapsle a neurity zatím vlastní záznam nemají; u nich stačí citovat článek.',
+      kymographs: 'Kymografy (KymoButler)',
     },
     acknowledgments: {
       badge: 'Poděkování',

@@ -172,6 +172,11 @@ export default {
       copyFailed:
         'Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn manuell.',
       readPaper: 'Artikel lesen',
+      modulesLegend:
+        'Welche Module haben Sie verwendet? Jedes fügt der Liste und dem BibTeX seinen eigenen Eintrag hinzu.',
+      otherModules:
+        'Zerfallende Sphäroide, Mikrokapseln und Neuriten haben noch keinen eigenen Eintrag; für sie zitieren Sie den Artikel.',
+      kymographs: 'Kymographen (KymoButler)',
     },
     acknowledgments: {
       badge: 'Danksagungen',

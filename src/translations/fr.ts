@@ -172,6 +172,11 @@ export default {
       copyFailed:
         'Échec de la copie. Sélectionnez le texte et copiez-le manuellement.',
       readPaper: 'Lire l’article',
+      modulesLegend:
+        'Quels modules avez-vous utilisés ? Chacun ajoute sa propre référence à la liste et au BibTeX.',
+      otherModules:
+        'Les sphéroïdes en désagrégation, les microcapsules et les neurites n’ont pas encore de référence propre ; pour eux, citez l’article.',
+      kymographs: 'Kymographes (KymoButler)',
     },
     acknowledgments: {
       badge: 'Remerciements',

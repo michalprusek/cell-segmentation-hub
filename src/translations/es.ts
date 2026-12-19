@@ -171,6 +171,11 @@ export default {
       copyFailed:
         'No se pudo copiar. Seleccione el texto y cópielo manualmente.',
       readPaper: 'Leer el artículo',
+      modulesLegend:
+        '¿Qué módulos utilizó? Cada uno añade su propio registro a la lista y al BibTeX.',
+      otherModules:
+        'Los esferoides en disgregación, las microcápsulas y las neuritas aún no tienen registro propio; para ellos, cite el artículo.',
+      kymographs: 'Kimógrafos (KymoButler)',
     },
     acknowledgments: {
       badge: 'Agradecimientos',

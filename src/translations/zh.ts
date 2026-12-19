@@ -169,6 +169,11 @@ export default {
       copied: 'BibTeX 已复制到剪贴板',
       copyFailed: '复制失败。请手动选择并复制文本。',
       readPaper: '阅读论文',
+      modulesLegend:
+        '您使用了哪些模块？每个模块都会在列表和 BibTeX 中加入自己的条目。',
+      otherModules:
+        '解体球体、微胶囊和神经突尚无单独的记录；使用它们时引用论文即可。',
+      kymographs: 'Kymograph（KymoButler）',
     },
     acknowledgments: {
       badge: '致谢',
