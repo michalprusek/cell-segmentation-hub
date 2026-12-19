@@ -423,6 +423,16 @@ def _dispatch_inference(
     `_INFERENCE_EXECUTOR` instead of running it on the event loop. The branch
     bodies are unchanged; only their residence is.
     """
+    # From the header: the frame is not decoded yet, and `prepare_for_model`
+    # changes its depth, never its size.
+    pixels = image.size[0] * image.size[1]
+    if pixels > VOTE_MAX_PIXELS:
+        # A frame this large, of any model, may need every byte the pod has; the maps kept
+        # for microtubule votes (up to 2 GiB) only save time. They go before the decode,
+        # which is a peak of its own. No lock needed: the store has its own, and a vote owns
+        # any map it took. It is also a frame the vote refuses, so it keeps no map of its own
+        # below.
+        loader.drop_vote_maps()
     # Before the lock: this is CPU work on the caller's own image and needs
     # nothing the lock protects. See `input_depth` for why it exists at all.
     decode_or_400(image)
@@ -483,7 +493,15 @@ def _dispatch_inference(
             # border of a drift-corrected / registered frame is hidden from
             # the network and every centerline is cut to the acquired region.
             try:
-                result = loader.predict_microtubule(image, frame_shifts=frame_shifts)
+                # remember_maps: a video frame's temporal vote, after the whole
+                # container, then decodes this very map instead of running
+                # the network again (models/microtubule/vote_map_cache.py).
+                # Not for a frame the vote refuses as too large: nothing
+                # would ever take its map.
+                result = loader.predict_microtubule(
+                    image, frame_shifts=frame_shifts,
+                    remember_maps=pixels <= VOTE_MAX_PIXELS,
+                )
             except ValueError as exc:
                 if frame_shifts and "frame_shifts" in str(exc):
                     raise HTTPException(status_code=400, detail=str(exc))
@@ -969,10 +987,11 @@ async def microtubule_temporal_vote(
         per_frame, voted = result["per_frame"], result["voted"]
         applied, reason, changed = verdict(per_frame, voted, curves[1])
         logger.info(
-            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s in %.2fs",
+            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s maps %s in %.2fs",
             applied, reason, changed,
             None if per_frame is None else len(per_frame), None if voted is None else len(voted),
-            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), time.time() - start_time,
+            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), result.get("maps"),
+            time.time() - start_time,
         )
         return {
             "success": True,
