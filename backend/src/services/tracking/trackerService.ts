@@ -19,8 +19,9 @@
  * none here (`resumeOwedTracking`): after a restart, or when no trigger came.
  * An export waits on it (export/trackingWait.ts).
  *
- * Tracking is best-effort — failures are logged but do not surface as
- * user-visible errors; kymograph then falls back to the static-line path.
+ * A failed pass is logged and recorded as 'failed' in the debt, which the
+ * project page shows and an export reports (its video is exported without
+ * track ids); the kymograph then falls back to the static-line path.
  *
  * MEDUSA (`filopodia` projects) shares the trigger, the in-flight slot, the
  * re-run logic and the compare-and-set write-back, and differs only in the ML

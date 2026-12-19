@@ -48,6 +48,39 @@ export interface TrackingWaitVideo {
   state: TrackingState;
 }
 
+/** At the root of an archive in which a covered video has no or incomplete
+ *  track ids (`videoTrackingStatus`). */
+export const VIDEO_TRACKING_STATUS_FILE = 'video_tracking_status.json';
+
+type NamedVideo = { containerId: string; name: string };
+
+/** The content of `VIDEO_TRACKING_STATUS_FILE`. */
+export function videoTrackingStatus(
+  failed: readonly NamedVideo[],
+  stillOwed: readonly TrackingWaitVideo[]
+): {
+  trackingFailed: NamedVideo[];
+  trackingStillOwed: NamedVideo[];
+  note: string;
+  generatedAt: string;
+} {
+  const pick = ({ containerId, name }: NamedVideo): NamedVideo => ({
+    containerId,
+    name,
+  });
+  return {
+    trackingFailed: failed.map(pick),
+    trackingStillOwed: stillOwed.map(pick),
+    note:
+      'trackingFailed: these videos are exported without track IDs (and, for ' +
+      'microtubules, growth rates); segmenting any of their frames again ' +
+      'tracks them again. trackingStillOwed: tracking of these videos started ' +
+      'again while the export read its data; their track IDs may be ' +
+      'incomplete. Export again once tracking has finished.',
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 /** The export gave up waiting: the job fails with this message rather than
  *  export the videos without their tracks. */
 export class ExportTrackingTimeoutError extends Error {

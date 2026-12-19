@@ -265,6 +265,14 @@ const completed = async (svc: ExportService, jobId: string) => {
 const lastCall = (event: string) =>
   mockEmitToUser.mock.calls.filter(([, e]) => e === event).at(-1)?.[2];
 
+/** What the archive's video_tracking_status.json says, if it was written. */
+const statusFile = (): Record<string, unknown> | undefined => {
+  const call = mockWriteFile.mock.calls.find(([p]) =>
+    String(p).endsWith('video_tracking_status.json')
+  );
+  return call ? JSON.parse(String(call[1])) : undefined;
+};
+
 describe('ExportService — waits for video tracking before it reads the project', () => {
   let service: ExportService;
 
@@ -337,12 +345,18 @@ describe('ExportService — waits for video tracking before it reads the project
     expect(getJobs(service).get(jobId)!.trackingFailed).toEqual([
       { containerId: 'vid', name: 'film.tif' },
     ]);
+    // And in the archive, where a missed toast cannot hide it.
+    expect(statusFile()).toMatchObject({
+      trackingFailed: [{ containerId: 'vid', name: 'film.tif' }],
+      trackingStillOwed: [],
+    });
   });
 
   it('an export with nothing to wait for completes with an empty list', async () => {
     const jobId = await service.startExportJob('proj-1', 'user-1', {}, 'Test Project');
     await completed(service, jobId);
     expect(lastCall('export:completed')).toMatchObject({ trackingFailed: [] });
+    expect(statusFile()).toBeUndefined();
   });
 
   it('a frame segmented between the wait and the read: waits again and reads again', async () => {
@@ -366,6 +380,10 @@ describe('ExportService — waits for video tracking before it reads the project
     // Not silent: the page toasts every warning of the completed job.
     expect(lastCall('export:completed')).toMatchObject({
       warnings: [expect.stringMatching(/^Tracking of film\.tif started again/)],
+    });
+    expect(statusFile()).toMatchObject({
+      trackingFailed: [],
+      trackingStillOwed: [{ containerId: 'vid', name: 'film.tif' }],
     });
   });
 

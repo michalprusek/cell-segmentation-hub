@@ -140,6 +140,18 @@ describe('Scale Conversion Integration Tests', () => {
 
         // Verify the export options were properly stored with the scale
         expect(exportOptions.pixelToMicrometerScale).toBe(scale);
+
+        // One export at a time per user: let this job end before the next
+        // starts. It ended within the start's own microtasks until the job
+        // learned to wait for video tracking first; the test relied on that.
+        await vi.waitFor(async () => {
+          const job = await exportService.getJobStatus(
+            jobId,
+            mockProject.id,
+            'test-user'
+          );
+          expect(job?.status).not.toMatch(/pending|processing/);
+        });
       }
     });
 

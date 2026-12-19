@@ -74,7 +74,9 @@ import { exportImageJRoiSets } from './export/imagejRoiEncoder';
 import { exportCvatAnnotations } from './export/cvatExporter';
 import {
   trackingStillOwedWarning,
+  VIDEO_TRACKING_STATUS_FILE,
   videosOwingTracking,
+  videoTrackingStatus,
   waitForExportTracking,
   type TrackingWaitVideo,
 } from './export/trackingWait';
@@ -612,6 +614,8 @@ export class ExportService {
         typeof projectQuery
       > | null> => prisma.project.findUnique(projectQuery);
       let read = await readProject();
+      // Videos still owing tracking after the last read: exported as read.
+      let stillOwed: TrackingWaitVideo[] = [];
       // A frame segmented between the wait and the read owes tracks again:
       // wait for those and read again. Twice at most (the rest of the export
       // reads from this snapshot); after that the export goes on, and says so.
@@ -624,6 +628,7 @@ export class ExportService {
           break;
         }
         if (again === 2) {
+          stillOwed = owing;
           job.warnings = [
             ...(job.warnings ?? []),
             trackingStillOwedWarning(owing),
@@ -643,6 +648,21 @@ export class ExportService {
       // Create temporary export directory
       const exportDir = path.join(process.env.EXPORT_DIR || './exports', jobId);
       await fs.mkdir(exportDir, { recursive: true });
+
+      // In the archive as well as in a toast: a toast at the end of a wait of
+      // up to two hours is easy to miss (why metrics/metrics_status.json
+      // exists). Written only when a covered video has no or incomplete
+      // track ids.
+      if ((job.trackingFailed?.length ?? 0) > 0 || stillOwed.length > 0) {
+        await fs.writeFile(
+          path.join(exportDir, VIDEO_TRACKING_STATUS_FILE),
+          JSON.stringify(
+            videoTrackingStatus(job.trackingFailed ?? [], stillOwed),
+            null,
+            2
+          )
+        );
+      }
 
       // Create folder structure
       await this.createFolderStructure(exportDir);
