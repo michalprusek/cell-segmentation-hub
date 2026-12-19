@@ -69,8 +69,8 @@ RESAMPLE_MAX_PIXELS = 4096 * 4096
 # centroid of a back-mapped disk by +0.37 / +0.38 / +0.42 px at factors 0.8 /
 # 1.25 / 1.6, against -0.04 / 0.00 / -0.03 px with NEAREST_EXACT (measured
 # 2026-11-08, opencv 5.0.0; both are off by 0.24 px, opposite signs, at exactly
-# 2x, where every sample is a tie). Present since OpenCV 4.5; the ml image ships
-# 4.11.
+# 2x, where every sample is a tie). Present since OpenCV 4.5. The ml image ships
+# 4.11, where NEAREST_EXACT moves it by -0.11 / 0.00 / -0.07 px (2026-12-19).
 _NEAREST = getattr(cv2, "INTER_NEAREST_EXACT", cv2.INTER_NEAREST)
 
 
