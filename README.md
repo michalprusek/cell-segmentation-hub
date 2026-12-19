@@ -230,8 +230,9 @@ browser against real services; see the verification rules in `CLAUDE.md`.
 ## Production Deployment
 
 ```bash
-make build-optimized
-make prod                  # Build + deploy with docker-compose.production.yml
+# Since 2026-12-18 production runs on CERIT-SC Kubernetes; see "Production" in CLAUDE.md.
+# The compose stack below is a local production-like stack (or a rollback):
+make prod ALLOW_COMPOSE_PROD=1   # Build + start docker-compose.production.yml
 curl https://spherosegapp.utia.cas.cz/health
 ```
 

@@ -33,7 +33,7 @@ export const HTTP_SERVER_TIMEOUTS = {
    *
    * THE RULE: Node's idle timeout must exceed nginx's upstream
    * `keepalive_timeout` (15 s, `upstream backend` in
-   * docker/nginx/nginx.production.conf) by MORE than the longest event-loop
+   * docker/nginx/spheroseg-app.conf) by MORE than the longest event-loop
    * stall. nginx reuses an idle connection it believes is open; Node's idle
    * timers cannot fire while the loop is blocked, and when the stall ends
    * libuv runs the timers BEFORE it polls the socket, so every connection

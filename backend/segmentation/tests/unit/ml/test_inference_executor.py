@@ -35,12 +35,25 @@ class TestInferenceExecutor:
 
     @pytest.fixture
     def executor(self):
-        """Create a test executor instance"""
-        return InferenceExecutor(
+        """Create a test executor instance.
+
+        `_get_memory_usage` is pinned to 0 for every test here, for the reason
+        `test_inference_with_different_devices` gives for pinning it once:
+        without CUDA it reads the RSS of the whole pytest process, so the
+        proactive 2 GB check trips on what EARLIER tests loaded, not on
+        anything these mock models allocate. On a CPU run of the suite on
+        2026-12-19 the process was at 1.82 GB here; one more real-model test
+        earlier in the session took it to 2.01 GB and failed nine of these
+        tests with InferenceResourceError. No test in this class is about the
+        memory limit, and a test that is can still patch the reading itself.
+        """
+        executor = InferenceExecutor(
             max_workers=2,
             default_timeout=5.0,
             memory_limit_gb=2.0
         )
+        with patch.object(executor, '_get_memory_usage', return_value=0):
+            yield executor
 
     @pytest.fixture
     def mock_model(self):
