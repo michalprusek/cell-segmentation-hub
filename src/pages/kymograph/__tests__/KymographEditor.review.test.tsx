@@ -90,6 +90,11 @@ vi.mock('@/lib/kymographApi', async o => ({
 vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
   useKymographPreviewUpdates: vi.fn(),
 }));
+// The header's project crumb: its name is read from the project, which these
+// tests do not serve.
+vi.mock('../hooks/useProjectName', () => ({
+  useProjectName: () => 'Project 1',
+}));
 vi.mock('../components/KymographViewer', () => ({
   KymographViewer: ({
     children,
@@ -198,11 +203,10 @@ const renders = (mode: KymoRenderRequest['mode'], trackId?: string) =>
       c => c[2].mode === mode && (trackId === undefined || c[1] === trackId)
     );
 const lists = () => vi.mocked(getKymographTracks).mock.calls.length;
-const trackButton = (label: string) =>
-  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
-    'button',
-    { name: new RegExp(`^${label}\\b`) }
-  );
+/** The header's steps between microtubules (the list of them on the left is
+ *  gone since 2026-12-18). In these fixtures T2 comes after T1. */
+const nextTrackButton = () =>
+  screen.getByRole('button', { name: 'Next microtubule' });
 const acceptButton = () => screen.getByRole('button', { name: 'Accept' });
 const redetectButton = () => screen.getByRole('button', { name: 'Re-detect' });
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });
@@ -640,7 +644,7 @@ describe('KymographEditor: review', () => {
       await confirmWith('Re-detect');
       await waitFor(() => expect(renders('auto', 'track_A')).toHaveLength(1));
 
-      fireEvent.click(trackButton('T2')); // clean: no prompt
+      fireEvent.click(nextTrackButton()); // clean: no prompt
       await waitFor(() => expect(probe()).toBe(URL_B));
       await loaded(); // B's table
       // The request is dropped, also on the server's queue.
@@ -785,6 +789,49 @@ describe('KymographEditor: orphaned edits', () => {
       expect(deleteKymographSetById).toHaveBeenCalledWith('s9', 2)
     );
     await waitFor(() => expect(lists()).toBe(again + 1));
+  });
+
+  // The sidebar steps aside below sm (a phone); orphaned edits, attached and
+  // deleted only in their section, go under the kymograph there. One section,
+  // never two: its confirm and buttons exist once.
+  it('are in the sidebar from sm up, and under the kymograph on a phone', async () => {
+    // The test setup's matchMedia is a mock of its own: replaced here and put
+    // back, never spied on (restoring a spy of it empties it for every test
+    // after this one).
+    const setupMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(min-width: 640px)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      listWith({ orphans: [ORPHAN] });
+      serveAutoForA();
+      const view = renderPage();
+      await loaded(A2.id);
+      const section = screen.getByRole('region', { name: 'Orphaned edits' });
+      expect(screen.getByTestId('kymograph-sidebar')).toContainElement(section);
+      view.unmount();
+    } finally {
+      window.matchMedia = setupMatchMedia;
+    }
+
+    // The test setup's matchMedia matches nothing: a phone.
+    listWith({ orphans: [ORPHAN] });
+    serveAutoForA();
+    renderPage();
+    await loaded(A2.id);
+    const regions = screen.getAllByRole('region', { name: 'Orphaned edits' });
+    expect(regions).toHaveLength(1);
+    expect(screen.getByTestId('kymograph-sidebar')).not.toContainElement(
+      regions[0]
+    );
+    expect(screen.getByRole('main')).toContainElement(regions[0]);
   });
 
   it('a trajectory being drawn counts as unsaved work', async () => {
@@ -1074,7 +1121,7 @@ describe('KymographEditor: set changes that overlap', () => {
       await start[kind]();
       await waitFor(() => expect(request[kind]()).toHaveLength(1));
 
-      fireEvent.click(trackButton('T2')); // clean: no prompt
+      fireEvent.click(nextTrackButton()); // clean: no prompt
       await waitFor(() => expect(probe()).toBe(URL_B));
       await loaded(); // B's table
       const bSaved = renders('saved', 'track_B').length;
@@ -1112,7 +1159,7 @@ describe('KymographEditor: set changes that overlap', () => {
     await loaded();
     fireEvent.click(acceptButton());
     await waitFor(() => expect(acceptKymographSet).toHaveBeenCalledTimes(1));
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_B));
     await loaded();
 
@@ -1184,42 +1231,8 @@ describe('KymographEditor: set changes that overlap', () => {
   });
 });
 
-/** An IntersectionObserver under which everything it watches is in view, as
- *  for a short list: the list's thumbnails load once their row is near. */
-class AllInView {
-  private on = true;
-  constructor(
-    private readonly callback: (
-      entries: Array<{ target: Element; isIntersecting: boolean }>
-    ) => void
-  ) {}
-  observe(target: Element) {
-    // A browser reports after the next layout, never inside observe().
-    queueMicrotask(() => {
-      if (this.on) this.callback([{ target, isIntersecting: true }]);
-    });
-  }
-  disconnect() {
-    this.on = false;
-  }
-  unobserve() {}
-  takeRecords() {
-    return [];
-  }
-}
-
 describe('KymographEditor: previews', () => {
-  let originalObserver: typeof globalThis.IntersectionObserver;
-  beforeEach(() => {
-    originalObserver = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver =
-      AllInView as unknown as typeof globalThis.IntersectionObserver;
-  });
-  afterEach(() => {
-    globalThis.IntersectionObserver = originalObserver;
-  });
-
-  it('asks once for the previews the channel is missing, and shows them as they arrive', async () => {
+  it('asks once for the previews the channel is missing, and takes each into the list as it arrives', async () => {
     const list = tracksResponse();
     list.tracks[1] = {
       ...list.tracks[1],
@@ -1247,7 +1260,6 @@ describe('KymographEditor: previews', () => {
       });
       qc.setQueryData(kymographKeys.tracks('c1'), again);
     });
-    await waitFor(() => expect(trackButton('T3')).toBeInTheDocument());
     await pause(50);
     expect(requestKymographPreviews).toHaveBeenCalledTimes(1);
 
@@ -1255,7 +1267,14 @@ describe('KymographEditor: previews', () => {
       'p1',
       expect.any(Function)
     );
-    expect(trackButton('T2').querySelector('img')).toBeNull();
+    // The previews are no longer listed (the list of microtubules is gone);
+    // they are the placeholder of a kymograph on its way, read from the list
+    // in the cache, which the socket's update rewrites.
+    const previewOfB = () =>
+      qc
+        .getQueryData<KymoTracksResponse>(kymographKeys.tracks('c1'))
+        ?.tracks.find(tr => tr.trackId === 'track_B')?.previews.GFP;
+    expect(previewOfB()?.ready).toBe(false);
     const onUpdate = vi
       .mocked(useKymographPreviewUpdates)
       .mock.calls.at(-1)![1];
@@ -1268,9 +1287,8 @@ describe('KymographEditor: previews', () => {
       })
     );
     await waitFor(() =>
-      expect(trackButton('T2').querySelector('img')).toHaveAttribute(
-        'src',
-        '/previews/new.png'
+      expect(previewOfB()).toEqual(
+        expect.objectContaining({ url: '/previews/new.png', ready: true })
       )
     );
   });

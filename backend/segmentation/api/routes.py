@@ -423,6 +423,16 @@ def _dispatch_inference(
     `_INFERENCE_EXECUTOR` instead of running it on the event loop. The branch
     bodies are unchanged; only their residence is.
     """
+    # From the header: the frame is not decoded yet, and `prepare_for_model`
+    # changes its depth, never its size.
+    pixels = image.size[0] * image.size[1]
+    if pixels > VOTE_MAX_PIXELS:
+        # A frame this large, of any model, may need every byte the pod has; the maps kept
+        # for microtubule votes (up to 2 GiB) only save time. They go before the decode,
+        # which is a peak of its own. No lock needed: the store has its own, and a vote owns
+        # any map it took. It is also a frame the vote refuses, so it keeps no map of its own
+        # below.
+        loader.drop_vote_maps()
     # Before the lock: this is CPU work on the caller's own image and needs
     # nothing the lock protects. See `input_depth` for why it exists at all.
     decode_or_400(image)
@@ -483,7 +493,15 @@ def _dispatch_inference(
             # border of a drift-corrected / registered frame is hidden from
             # the network and every centerline is cut to the acquired region.
             try:
-                result = loader.predict_microtubule(image, frame_shifts=frame_shifts)
+                # remember_maps: a video frame's temporal vote, after the whole
+                # container, then decodes this very map instead of running
+                # the network again (models/microtubule/vote_map_cache.py).
+                # Not for a frame the vote refuses as too large: nothing
+                # would ever take its map.
+                result = loader.predict_microtubule(
+                    image, frame_shifts=frame_shifts,
+                    remember_maps=pixels <= VOTE_MAX_PIXELS,
+                )
             except ValueError as exc:
                 if frame_shifts and "frame_shifts" in str(exc):
                     raise HTTPException(status_code=400, detail=str(exc))
@@ -879,7 +897,8 @@ async def segment_image(
         )
 
 #: Largest frame the temporal vote accepts, px. About 9x the largest frame it was measured on
-#: (4.2 Mpx); beyond it each of the alignment's two float64 distance maps passes 0.3 GB.
+#: (4.2 Mpx). The alignment's two frame-sized masks take 1 byte per px (until 2026-12-18 they
+#: were float64 distance maps, 0.3 GB each at this size).
 VOTE_MAX_PIXELS = 36_000_000
 
 
@@ -927,7 +946,7 @@ async def microtubule_temporal_vote(
     `current` ("not_per_frame": an edited frame, another channel's file, another model).
     `changed` says whether the vote moved anything; `polylines` are the voted curves in
     `/segment`'s shape. A frame over `VOTE_MAX_PIXELS` is refused before any work
-    ("too_large"): the alignment allocates frame-sized distance maps, and the vote was measured
+    ("too_large"): the alignment allocates frame-sized masks, and the vote was measured
     on frames of at most 4.2 Mpx.
     """
     start_time = time.time()
@@ -968,10 +987,11 @@ async def microtubule_temporal_vote(
         per_frame, voted = result["per_frame"], result["voted"]
         applied, reason, changed = verdict(per_frame, voted, curves[1])
         logger.info(
-            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s in %.2fs",
+            "Temporal vote: applied=%s reason=%s changed=%s per-frame %s voted %s shift %s %s maps %s in %.2fs",
             applied, reason, changed,
             None if per_frame is None else len(per_frame), None if voted is None else len(voted),
-            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), time.time() - start_time,
+            np.round(d_prev, 1).tolist(), np.round(d_next, 1).tolist(), result.get("maps"),
+            time.time() - start_time,
         )
         return {
             "success": True,

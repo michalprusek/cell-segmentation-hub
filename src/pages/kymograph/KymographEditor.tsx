@@ -32,7 +32,7 @@ import {
   requestKymographPreviews,
   saveKymographSet,
 } from '@/lib/kymographApi';
-import { defaultKymographChannel } from '@/lib/kymographGeometry';
+import { defaultKymographChannel, shownFrame } from '@/lib/kymographGeometry';
 import {
   KymographPreviewRequests,
   missingPreviewUrls,
@@ -64,6 +64,7 @@ import {
 import { KymographCanvas } from './components/KymographCanvas';
 import { KymographDisplaySection } from './components/KymographDisplaySection';
 import { KymographEditorHeader } from './components/KymographEditorHeader';
+import { KymographModeInstructions } from './components/KymographModeInstructions';
 import {
   KymographMetricsTable,
   type KymoResultNotices,
@@ -73,7 +74,8 @@ import {
   KymographTopToolbar,
   type KymoSaveState,
 } from './components/KymographTopToolbar';
-import { KymographTrackList } from './components/KymographTrackList';
+import { KymographOrphansSection } from './components/KymographOrphansSection';
+import { KymographStatusBar } from './components/KymographStatusBar';
 import { KymographTrajectoriesSection } from './components/KymographTrajectoriesSection';
 import {
   KymographViewer,
@@ -86,6 +88,7 @@ import {
   useTrajectoriesVisible,
 } from './hooks/useKymographDisplay';
 import { useHistoryGuard } from './hooks/useHistoryGuard';
+import { useProjectName } from './hooks/useProjectName';
 import {
   kymographChannelColour,
   kymoSettingsKey,
@@ -105,6 +108,7 @@ import {
   KYMO_SETTINGS_DEBOUNCE_MS,
   useNumericField,
 } from './hooks/useNumericField';
+import { useMinWidth } from './hooks/useMinWidth';
 import { useSetMutations, type SaveNow } from './hooks/useSetMutations';
 import {
   KYMO_TOOLS,
@@ -112,11 +116,9 @@ import {
   type KymoTool,
 } from './hooks/useTrajectoryEditor';
 import { useUnsavedGuard, type GuardTarget } from './hooks/useUnsavedGuard';
-import {
-  KYMO_SIDEBAR_DEFAULT_WIDTH,
-  KYMO_SIDEBAR_WIDTH_KEY,
-} from './lib/kymographDisplay';
 import { base64ToBlob, trajectoriesToCsv } from './lib/kymographDownloads';
+import { KYMO_TOOL_BORDER } from './lib/toolColours';
+import { editableAnchors } from './lib/trajectoryOps';
 
 /** Visits of the page. A visit's renders are cached under its own number: the
  *  geometry can change in the video editor between two visits. */
@@ -192,6 +194,7 @@ export default function KymographEditor() {
     startExtension,
     cancelDraft,
     setMergeFrom,
+    setCutFrom,
     replaceAll,
   } = editor;
 
@@ -271,6 +274,8 @@ export default function KymographEditor() {
     row: number;
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  // The Select card's 5 s, once per visit of the page, not once per load.
+  const [selectCardShown, setSelectCardShown] = useState(true);
   // The sidebar's Revert / Re-detect confirm (in the header until 2026-12-17),
   // and the list's orphan delete one.
   const [headerConfirmOpen, setHeaderConfirmOpen] = useState(false);
@@ -946,7 +951,15 @@ export default function KymographEditor() {
   const index =
     trackId === null ? -1 : list.findIndex(tr => tr.trackId === trackId);
   const prev = index > 0 ? list[index - 1] : null;
-  const next = index >= 0 && index < list.length - 1 ? list[index + 1] : null;
+  // From a view outside the list (an untracked polyline) Next opens the first
+  // microtubule: since the list at the left is gone (2026-12-18), previous /
+  // next are the editor's only way to the others.
+  const next =
+    index < 0
+      ? (list[0] ?? null)
+      : index < list.length - 1
+        ? list[index + 1]
+        : null;
 
   const geometry = isLoaded ? editor.state.geometry : null;
   const imageIdByFrame = useMemo(
@@ -1017,9 +1030,12 @@ export default function KymographEditor() {
   const editable = !redetecting;
   // Undo and redo change lines too: not while they are hidden.
   const historyAllowed = editable && trajectoriesVisible;
-  // A line being drawn, or a merge's first point: work a tool change drops.
+  // A line being drawn, a merge's first point or a cut line's: work a tool
+  // change drops.
   const toolBusy =
-    editor.state.draft.length > 0 || editor.state.mergeFrom !== null;
+    editor.state.draft.length > 0 ||
+    editor.state.mergeFrom !== null ||
+    editor.state.cutFrom !== null;
   useKymographShortcuts(!dialogOpen, {
     toolSelect: () => chooseTool('select'),
     toolDraw: () => chooseTool('draw'),
@@ -1027,8 +1043,9 @@ export default function KymographEditor() {
     toolMerge: () => chooseTool('merge'),
     toolDelete: () => chooseTool('delete'),
     // An untracked polyline has only Select: Tab moves the focus there. While
-    // a line is being drawn or a merge has its first point, Tab is taken and
-    // does nothing: changing the tool would drop that work, with no undo.
+    // a line is being drawn, or a merge or a cut line has its first point, Tab
+    // is taken and does nothing: changing the tool would drop that work, with
+    // no undo.
     cycleTool: isTransient
       ? undefined
       : toolBusy
@@ -1063,9 +1080,15 @@ export default function KymographEditor() {
     // draft to finish; otherwise Save, a track row or Accept gets it.
     finishDraft:
       editable && editor.state.draft.length > 0 ? finishDraft : undefined,
+    // With the Split tool Esc steps back as in the video editor's Slice: from
+    // the cut line's first point to the selected trajectory, then to none.
     cancel: () => {
       cancelDraft();
       setMergeFrom(null);
+      if (editor.state.tool === 'split') {
+        if (editor.state.cutFrom !== null) setCutFrom(null);
+        else select(null);
+      }
     },
     zoomIn: () => viewerControls.current?.zoomIn(),
     zoomOut: () => viewerControls.current?.zoomOut(),
@@ -1074,8 +1097,48 @@ export default function KymographEditor() {
     help: () => setHelpOpen(true),
   });
 
-  // ---- Downloads ----
+  // ---- The header: what is open, and where it sits among the video's ----
+  const projectName = useProjectName(projectId);
   const trackLabel = track?.label ?? null;
+  // Numbered from the video's frame list, as the video editor counts frames:
+  // not from the loaded render, which can take minutes on an uncached
+  // microtubule.
+  const firstShown = track
+    ? shownFrame(videoFrames, track.firstFrameIndex)
+    : null;
+  const lastShown = track
+    ? shownFrame(videoFrames, track.lastFrameIndex)
+    : null;
+  const transientShown =
+    transientFrame !== null ? shownFrame(videoFrames, transientFrame) : null;
+  const headerTitle =
+    trackLabel ??
+    (isTransient
+      ? transientShown === null
+        ? String(t('kymographEditor.trackList.untrackedNoFrame'))
+        : String(
+            t('kymographEditor.trackList.untracked', { frame: transientShown })
+          )
+      : '');
+  const headerFrames =
+    firstShown !== null && lastShown !== null
+      ? String(
+          t('kymographEditor.trackList.frames', {
+            first: firstShown,
+            last: lastShown,
+          })
+        )
+      : null;
+  const savedStatus =
+    track && channel != null ? track.sets[channel]?.status : undefined;
+  const headerStatus =
+    savedStatus === 'ok'
+      ? 'edited'
+      : savedStatus === 'needs_review'
+        ? 'needs_review'
+        : null;
+
+  // ---- Downloads ----
   const fileBase = fileSafe(
     [
       'kymograph',
@@ -1093,6 +1156,24 @@ export default function KymographEditor() {
   const metrics = isLoaded ? render.metrics : null;
   const trajectories =
     isLoaded && present ? present.trajectories : NO_TRAJECTORIES;
+  // The selected trajectory's number in the metrics table, which numbers
+  // them in this order.
+  const selectedAt = editor.state.selectedId
+    ? trajectories.findIndex(tr => tr.id === editor.state.selectedId)
+    : -1;
+  const selectedNumber = selectedAt >= 0 ? selectedAt + 1 : null;
+  // The points the user sees, a handle each: a detected trajectory stores
+  // one per row and shows its anchors.
+  const handleCount = useMemo(
+    () =>
+      geometry
+        ? trajectories.reduce(
+            (sum, tr) => sum + editableAnchors(tr, geometry).length,
+            0
+          )
+        : null,
+    [trajectories, geometry]
+  );
   const { fetchMatrixCsv } = render;
 
   const downloadPng = pngBase64
@@ -1166,14 +1247,10 @@ export default function KymographEditor() {
       : 'loading';
   const nColumns =
     geometry?.nColumns ??
-    (shown
-      ? (render.image.data?.nColumns ?? placeholder?.nColumns ?? 0)
-      : 0);
+    (shown ? (render.image.data?.nColumns ?? placeholder?.nColumns ?? 0) : 0);
   const nRows =
     geometry?.frames.length ??
-    (shown
-      ? (render.image.data?.frames.length ?? placeholder?.nRows ?? 0)
-      : 0);
+    (shown ? (render.image.data?.frames.length ?? placeholder?.nRows ?? 0) : 0);
 
   // ---- Display: the kymograph painted here from its raw samples ----
   // Drawn on the page only at the size the overlay is laid out on; else, and
@@ -1185,10 +1262,14 @@ export default function KymographEditor() {
     nRows
   );
   const display = useKymographDisplay(user?.id, videoId, channel, raw.samples);
-  const sidebar = useSidebarWidth({
-    storageKey: KYMO_SIDEBAR_WIDTH_KEY,
-    defaultWidth: KYMO_SIDEBAR_DEFAULT_WIDTH,
-  });
+  // The video editor's sidebar, width and all: its default, its limits and
+  // the width the user dragged it to there (one key for both editors). It
+  // had its own key and 448 px for the metrics table until 2026-12-18; the
+  // table scrolls sideways in the narrower panel.
+  const sidebar = useSidebarWidth();
+  // Below sm (a phone) the sidebar steps aside, but Orphaned edits cannot:
+  // they are attached or deleted only there. They go under the kymograph.
+  const sidebarShown = useMinWidth(640);
   const imageStyle = {
     filter: displayFilter(display.brightness, display.contrast),
     imageRendering: imageRenderingFor(display.smoothImage),
@@ -1200,14 +1281,16 @@ export default function KymographEditor() {
       ? render.trajectories.error.message
       : null;
 
+  // The tool the kymograph answers to, as the overlay works it out: Select
+  // while nothing can be edited (a re-detection on its way, an untracked
+  // polyline) or the trajectories are hidden.
+  const toolInHand =
+    !readOnly && editable && trajectoriesVisible ? editor.state.tool : 'select';
+
+  // "No tracked microtubules" only of a list that was read: not while it is
+  // on its way, nor when reading it failed (the centre says so).
   const noTracks = tracks.isSuccess && list.length === 0 && !isTransient;
-  // The list says "no tracked microtubules" only of a list that was read: not
-  // while it is on its way, nor when reading it failed (the centre says so).
-  const listStatus = tracks.isPending
-    ? 'loading'
-    : tracks.isError && !tracks.data
-      ? 'error'
-      : 'ready';
+  const orphans = tracks.data?.orphans ?? NO_ORPHANS;
 
   let centre: ReactNode;
   if (tracks.isPending) {
@@ -1224,7 +1307,12 @@ export default function KymographEditor() {
       </div>
     );
   } else if (noTracks) {
-    centre = null;
+    // Said here since the list of microtubules on the left is gone.
+    centre = (
+      <div className="flex flex-1 items-center justify-center p-4 text-center text-sm text-muted-foreground">
+        {t('kymographEditor.trackList.empty')}
+      </div>
+    );
   } else {
     centre = (
       <KymographViewer
@@ -1262,6 +1350,21 @@ export default function KymographEditor() {
         panOnLeftDrag={
           readOnly || !trajectoriesVisible || editor.state.tool === 'select'
         }
+        frameClassName={KYMO_TOOL_BORDER[toolInHand]}
+        overlay={
+          // An untracked polyline has nothing to edit: its banner says so.
+          readOnly || !isLoaded ? null : (
+            <KymographModeInstructions
+              tool={toolInHand}
+              selected={editor.state.selectedId !== null}
+              drawing={editor.state.draft.length > 0}
+              merging={editor.state.mergeFrom !== null}
+              cutting={editor.state.cutFrom !== null}
+              selectCardShown={selectCardShown}
+              onSelectCardShownChange={setSelectCardShown}
+            />
+          )
+        }
       >
         {api =>
           geometry && present && shown ? (
@@ -1278,6 +1381,7 @@ export default function KymographEditor() {
               hoveredId={hoveredId}
               draft={editor.state.draft}
               mergeFrom={editor.state.mergeFrom}
+              cutFrom={editor.state.cutFrom}
               changedFrames={currentSet?.changedFrames ?? null}
               onSelect={select}
               onHover={setHoveredId}
@@ -1286,6 +1390,7 @@ export default function KymographEditor() {
               onFinishDraft={finishDraft}
               onStartExtension={startExtension}
               onMergeFrom={setMergeFrom}
+              onCutFrom={setCutFrom}
               onRowFocus={row => setRowFocus({ token, row })}
             />
           ) : null
@@ -1293,6 +1398,22 @@ export default function KymographEditor() {
       </KymographViewer>
     );
   }
+
+  const orphansSection = (
+    <KymographOrphansSection
+      orphans={orphans}
+      frames={videoFrames}
+      channels={channels}
+      active={
+        isTransient ? null : (list.find(tr => tr.trackId === trackId) ?? null)
+      }
+      attachDisabled={hasUnsavedWork}
+      busy={mutations.busy}
+      onConfirmOpenChange={setListConfirmOpen}
+      onAttachOrphan={onAttachOrphan}
+      onDeleteOrphan={onDeleteOrphan}
+    />
+  );
 
   return (
     // The page never scrolls, at any window size (as in the segmentation
@@ -1302,8 +1423,13 @@ export default function KymographEditor() {
     // (9 700 px down with 148 of them).
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <KymographEditorHeader
+        projectName={projectName}
         videoName={tracks.data?.videoName ?? ''}
-        trackLabel={trackLabel}
+        title={headerTitle}
+        frames={headerFrames}
+        status={headerStatus}
+        position={{ index, total: list.length }}
+        onHome={() => request({ kind: 'route', url: '/dashboard' })}
         onBackToProject={() =>
           request({
             kind: 'route',
@@ -1328,22 +1454,20 @@ export default function KymographEditor() {
             ? () => request({ kind: 'track', trackId: next.trackId })
             : undefined
         }
-        shortcutsHelp={
-          <KeyboardShortcutsHelp
-            isOpen={helpOpen}
-            onToggle={setHelpOpen}
-            categories={kymographShortcutCategories(k => String(t(k)))}
-            footerNote={String(t('kymographEditor.shortcuts.footerNote'))}
-          />
-        }
+        onGoToTrack={i => {
+          const target = list[i];
+          if (target && i !== index) {
+            request({ kind: 'track', trackId: target.trackId });
+          }
+        }}
       />
       {isTransient && shown && (
-        <div className="border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="border-b bg-amber-50 px-4 sm:px-6 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           {t('kymographEditor.page.transientBanner')}
         </div>
       )}
       {needsReview && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-amber-50 px-4 sm:px-6 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <span className="min-w-0 flex-1">
             {t('kymographEditor.review.banner', {
               count: currentSet?.changedFrames?.length ?? 0,
@@ -1372,35 +1496,10 @@ export default function KymographEditor() {
       )}
       {/* As in the video editor: the tool rail on the kymograph's left edge,
           the toolbar above it, the sidebar on the right with its resize
-          handle. The list of microtubules stays at the far left: it is where
-          the user goes next, not a tool of this kymograph. */}
+          handle. The list of microtubules that stood at the far left is gone
+          (2026-12-18): the header's previous / next and its counter move
+          between them, as the video editor's do between frames. */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Below sm (a phone) the side panels would take more than the whole
-            width, so the list narrows and the sidebar steps aside; up to lg
-            the sidebar keeps the metrics table's old widths, and from lg on
-            it is the user's (the resize handle). */}
-        <aside className="w-24 shrink-0 overflow-y-auto border-r p-3 sm:w-40 md:w-52 lg:w-64">
-          <KymographTrackList
-            status={listStatus}
-            tracks={list}
-            frames={videoFrames}
-            channel={channel}
-            channels={channels}
-            activeTrackId={trackId}
-            transient={
-              isTransient && shown && transientFrame !== null
-                ? { frameIndex: transientFrame }
-                : null
-            }
-            orphans={tracks.data?.orphans ?? NO_ORPHANS}
-            attachDisabled={hasUnsavedWork}
-            busy={mutations.busy}
-            onConfirmOpenChange={setListConfirmOpen}
-            onSelectTrack={id => request({ kind: 'track', trackId: id })}
-            onAttachOrphan={onAttachOrphan}
-            onDeleteOrphan={onDeleteOrphan}
-          />
-        </aside>
         <KymographToolRail
           tool={editor.state.tool}
           onToolChange={chooseTool}
@@ -1448,8 +1547,19 @@ export default function KymographEditor() {
           >
             {centre}
           </div>
+          {!sidebarShown && (
+            // Empty (no orphans) it takes no room: the section renders nothing.
+            <div className="max-h-[40%] shrink-0 overflow-y-auto border-t border-gray-200 p-2 empty:hidden dark:border-gray-700">
+              {orphansSection}
+            </div>
+          )}
         </main>
-        {!noTracks && !tracks.isPending && (
+        {/* Below sm (a phone) the sidebar steps aside (its orphaned edits
+            go under the kymograph); up to lg it keeps fixed widths, and from
+            lg on it is the user's (the resize handle), shared with the video
+            editor. A video without microtubules still shows it when it has
+            orphaned edits, which are listed here. */}
+        {!tracks.isPending && (!noTracks || orphans.length > 0) && (
           <>
             <div
               role="separator"
@@ -1473,52 +1583,69 @@ export default function KymographEditor() {
               className="hidden shrink-0 flex-col overflow-y-auto sm:flex sm:w-56 md:w-72 lg:w-[var(--sidebar-w)]"
               style={{ ['--sidebar-w' as string]: `${sidebar.width}px` }}
             >
-              <KymographDisplaySection
-                display={display}
-                samples={raw.samples}
-                // No answer yet is not "no raw PNG": the card says nothing
-                // until the image response is here.
-                rawStatus={
-                  shown && render.image.data ? raw.status : 'decoding'
-                }
-                colour={channelColor ?? '#FFFFFF'}
-              />
-              <KymographTrajectoriesSection
-                visible={trajectoriesVisible}
-                onVisibleChange={showTrajectories}
-                intensityWidth={intensityWidthField}
-                minIntensity={minIntensityField}
-                readOnly={readOnly}
-                canRedetect={isLoaded && target?.kind === 'track'}
-                onRedetect={onRedetect}
-                redetecting={redetecting}
-                canRevert={isLoaded && !readOnly && currentSet !== null}
-                onRevert={onRevert}
-                saving={saveState === 'saving'}
-                onConfirmOpenChange={setHeaderConfirmOpen}
-              />
-              <div className="border-b border-l border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800">
-                <KymographMetricsTable
-                  trajectories={trajectories}
-                  frames={geometry?.frames ?? []}
-                  metrics={metrics}
-                  calibrated={
-                    tracks.data?.pixelSizeUm != null &&
-                    tracks.data?.frameIntervalMs != null
-                  }
-                  notices={isLoaded ? notices : null}
-                  loading={!isLoaded && trajectoriesError === null}
-                  error={trajectoriesError}
-                  selectedId={editor.state.selectedId}
-                  hoveredId={hoveredId}
-                  onSelect={select}
-                  onHover={setHoveredId}
-                />
-              </div>
+              {sidebarShown && orphansSection}
+              {!noTracks && (
+                <>
+                  <KymographDisplaySection
+                    display={display}
+                    samples={raw.samples}
+                    // No answer yet is not "no raw PNG": the card says nothing
+                    // until the image response is here.
+                    rawStatus={
+                      shown && render.image.data ? raw.status : 'decoding'
+                    }
+                    colour={channelColor ?? '#FFFFFF'}
+                  />
+                  <KymographTrajectoriesSection
+                    visible={trajectoriesVisible}
+                    onVisibleChange={showTrajectories}
+                    intensityWidth={intensityWidthField}
+                    minIntensity={minIntensityField}
+                    readOnly={readOnly}
+                    canRedetect={isLoaded && target?.kind === 'track'}
+                    onRedetect={onRedetect}
+                    redetecting={redetecting}
+                    canRevert={isLoaded && !readOnly && currentSet !== null}
+                    onRevert={onRevert}
+                    saving={saveState === 'saving'}
+                    onConfirmOpenChange={setHeaderConfirmOpen}
+                  />
+                  <KymographMetricsTable
+                    trajectories={trajectories}
+                    frames={geometry?.frames ?? []}
+                    metrics={metrics}
+                    calibrated={
+                      tracks.data?.pixelSizeUm != null &&
+                      tracks.data?.frameIntervalMs != null
+                    }
+                    notices={isLoaded ? notices : null}
+                    loading={!isLoaded && trajectoriesError === null}
+                    error={trajectoriesError}
+                    selectedId={editor.state.selectedId}
+                    hoveredId={hoveredId}
+                    onSelect={select}
+                    onHover={setHoveredId}
+                  />
+                </>
+              )}
             </aside>
           </>
         )}
       </div>
+      <KymographStatusBar
+        shortcutsHelp={
+          <KeyboardShortcutsHelp
+            isOpen={helpOpen}
+            onToggle={setHelpOpen}
+            categories={kymographShortcutCategories(k => String(t(k)))}
+            footerNote={String(t('kymographEditor.shortcuts.footerNote'))}
+          />
+        }
+        trajectories={isLoaded && shown ? trajectories : null}
+        points={handleCount}
+        trajectoriesHidden={!trajectoriesVisible}
+        selectedNumber={selectedNumber}
+      />
       <UnsavedChangesDialog
         {...guard.dialog}
         title={String(t('kymographEditor.unsaved.title'))}

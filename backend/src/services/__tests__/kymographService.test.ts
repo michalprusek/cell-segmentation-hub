@@ -3836,7 +3836,7 @@ describe('ML gate', () => {
 
   const waitingTotal = () => {
     const s = kymographMlGateStatus();
-    return s.waitingInteractive + s.waitingBackground;
+    return s.waitingInteractive + s.waitingPreview + s.waitingBackground;
   };
 
   beforeEach(() => {
@@ -3858,6 +3858,7 @@ describe('ML gate', () => {
     expect(kymographMlGateStatus()).toEqual({
       active: 0,
       waitingInteractive: 0,
+      waitingPreview: 0,
       waitingBackground: 0,
     });
   });
@@ -3911,6 +3912,7 @@ describe('ML gate', () => {
     ]);
     expect(queuedAs).toMatchObject({
       waitingInteractive: 1,
+      waitingPreview: 0,
       waitingBackground: 1,
     });
   });
@@ -3939,6 +3941,7 @@ describe('ML gate', () => {
     ]);
     expect(queuedAs).toMatchObject({
       waitingInteractive: 1,
+      waitingPreview: 0,
       waitingBackground: 1,
     });
   });

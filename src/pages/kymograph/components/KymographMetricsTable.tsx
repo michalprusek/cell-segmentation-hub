@@ -10,6 +10,7 @@ import type {
   KymoTrajectoryMetrics,
 } from '@/types/kymograph';
 import type { KymoMetricsView } from '../hooks/useKymographRender';
+import { SidebarCard } from './SidebarCard';
 
 /** What the response a working set was loaded from says about it. */
 export interface KymoResultNotices {
@@ -250,11 +251,13 @@ export function KymographMetricsTable({
             const known = metrics?.byId.has(tr.id) ?? false;
             const m = metrics?.byId.get(tr.id) ?? null;
             const onItsWay = !known && !measureFailed;
+            // The video editor's list of microtubules marks its selected
+            // row so (MicrotubuleInstancePanel).
             const highlight =
               tr.id === selectedId
-                ? 'bg-accent'
+                ? 'bg-violet-50 dark:bg-violet-900/30'
                 : tr.id === hoveredId
-                  ? 'bg-accent/50'
+                  ? 'bg-gray-50 dark:bg-gray-700/50'
                   : '';
             return (
               <tr
@@ -304,23 +307,34 @@ export function KymographMetricsTable({
     );
   }
 
+  // A card of the sidebar, as the video editor's list of microtubules is: its
+  // title counts the rows.
   return (
-    <section className="flex min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 px-2 py-1">
-        <h2 className="text-sm font-medium">
+    <SidebarCard
+      title={
+        <>
           {t('kymographEditor.metrics.title')}
-        </h2>
-        {pending && (
+          {trajectories.length > 0 && (
+            <span className="ml-1 font-normal tabular-nums text-gray-500 dark:text-gray-400">
+              ({trajectories.length})
+            </span>
+          )}
+        </>
+      }
+      actions={
+        pending && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
             {t('kymographEditor.metrics.pending')}
           </span>
-        )}
-      </div>
+        )
+      }
+      bodyClassName="p-2"
+    >
       <div className="min-h-0 overflow-auto rounded border">
         {body}
         {notes}
       </div>
-    </section>
+    </SidebarCard>
   );
 }

@@ -66,11 +66,7 @@ import {
   makeAppQueryClient,
   withSelectGaps,
 } from '../testing/kymoTestUtils';
-import {
-  levelsOver,
-  png16,
-  withNodeBlob,
-} from '../testing/png16Fixture';
+import { levelsOver, png16, withNodeBlob } from '../testing/png16Fixture';
 
 const nav = vi.hoisted(() => ({ hold: false, held: vi.fn() }));
 
@@ -115,6 +111,11 @@ vi.mock('@/lib/kymographApi', async o => ({
 vi.mock('@/hooks/useKymographPreviewUpdates', () => ({
   useKymographPreviewUpdates: vi.fn(),
 }));
+// The header's project crumb: its name is read from the project, which these
+// tests do not serve.
+vi.mock('../hooks/useProjectName', () => ({
+  useProjectName: () => 'Project 1',
+}));
 vi.mock('../components/KymographViewer', () => ({
   // As the real viewer: the page's own picture (the canvas painted from the
   // raw samples) in place of the server's image, which takes the display
@@ -126,6 +127,8 @@ vi.mock('../components/KymographViewer', () => ({
     imageStyle,
     picture,
     status,
+    frameClassName,
+    overlay,
   }: {
     children?: (api: {
       scale: number;
@@ -136,8 +139,11 @@ vi.mock('../components/KymographViewer', () => ({
     imageStyle?: CSSProperties;
     picture?: ReactNode;
     status: string;
+    frameClassName?: string;
+    overlay?: ReactNode;
   }) => (
-    <div data-testid="viewer" data-status={status}>
+    <div data-testid="viewer" data-status={status} data-frame={frameClassName}>
+      {overlay}
       {picture ??
         (imageSrc ? (
           <img alt={imageAlt} src={imageSrc} style={imageStyle} />
@@ -202,16 +208,14 @@ const renders = (mode: KymoRenderRequest['mode'], trackId?: string) =>
     .mock.calls.filter(
       c => c[2].mode === mode && (trackId === undefined || c[1] === trackId)
     );
-const trackButton = (label: string) =>
-  within(screen.getByRole('list', { name: 'Microtubules' })).getByRole(
-    'button',
-    { name: new RegExp(`^${label}\\b`) }
-  );
-const trackButtonOrNull = (label: string) =>
-  within(screen.getByRole('list', { name: 'Microtubules' })).queryByRole(
-    'button',
-    { name: new RegExp(`^${label}\\b`) }
-  );
+/** The header: since 2026-12-18 it names the open microtubule and its frames. */
+const header = () => screen.getByRole('banner');
+/** The header's steps between microtubules (the list of them on the left is
+ *  gone since 2026-12-18). In these fixtures T2 comes after T1. */
+const nextTrackButton = () =>
+  screen.getByRole('button', { name: 'Next microtubule' });
+const prevTrackButton = () =>
+  screen.getByRole('button', { name: 'Previous microtubule' });
 /** The list as read again once `trackId` was re-tracked away. */
 const listWithout = (trackId: string) => {
   const again = tracksResponse();
@@ -688,6 +692,49 @@ describe('KymographEditor: saving', () => {
     expect(row(J1.id)).toBeInTheDocument();
   });
 
+  it('the counter opens a typed microtubule, through the unsaved-changes prompt', async () => {
+    renderPage();
+    await loaded();
+    const field = () =>
+      screen.getByRole('textbox', { name: 'Go to microtubule (1–2)' });
+    expect(field()).toHaveValue('1');
+    await deleteRow(J2.id); // an unsaved edit
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await waitFor(() => expect(field()).toHaveValue('2'));
+  });
+
+  it('a number typed and left, or a move cancelled at the prompt, stays where it is', async () => {
+    renderPage();
+    await loaded();
+    const field = () =>
+      screen.getByRole('textbox', { name: 'Go to microtubule (1–2)' });
+    await deleteRow(J2.id); // an unsaved edit
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.blur(field());
+    expect(
+      screen.queryByRole('button', { name: 'Discard changes' })
+    ).not.toBeInTheDocument();
+    expect(field()).toHaveValue('1');
+
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Discard changes' })
+      ).not.toBeInTheDocument()
+    );
+    expect(probe()).not.toBe(URL_B);
+    expect(field()).toHaveValue('1');
+  });
+
   it('a save that answers after the switch leaves the new MT alone', async () => {
     const a = holdPut();
     renderPage();
@@ -695,7 +742,7 @@ describe('KymographEditor: saving', () => {
     await deleteRow(J2.id);
     await ctrlS();
     await waitFor(() => expect(saves()).toHaveLength(1));
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Discard changes' })
     );
@@ -726,7 +773,7 @@ describe('KymographEditor: saving', () => {
     await deleteRow(J2.id);
     await ctrlS();
     await waitFor(() => expect(saves()).toHaveLength(1));
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Discard changes' })
     );
@@ -760,14 +807,14 @@ describe('KymographEditor: saving', () => {
     await deleteRow(J2.id);
     await ctrlS();
     await waitFor(() => expect(saves()).toHaveLength(1));
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Discard changes' })
     );
     await waitFor(() => expect(probe()).toBe(URL_B));
     // Back before B has loaded. A is loaded afresh, under the same MT,
     // channel and nonce, from the answer cached before the save: J2 is back.
-    fireEvent.click(trackButton('T1'));
+    fireEvent.click(prevTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_A));
     await loaded();
     expect(saveState()).toBe('Saving…');
@@ -915,7 +962,7 @@ describe('KymographEditor: saving', () => {
     await ctrlS();
     await waitFor(() => expect(saveState()).toBe('Saved'));
 
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_B));
     await loaded();
 
@@ -924,7 +971,7 @@ describe('KymographEditor: saving', () => {
         ? savedResponse({ ...SET, version: 5, trajectories: [J1] })
         : savedResponse(SET_B)
     );
-    fireEvent.click(trackButton('T1'));
+    fireEvent.click(prevTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_A));
     await waitFor(() => {
       expect(row(J1.id)).toBeInTheDocument();
@@ -970,7 +1017,6 @@ describe('KymographEditor: saving', () => {
     act(() => {
       qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
     });
-    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
     await pause(50);
     expect(probe()).toBe(URL_A);
     expect(saveState()).toBe('Unsaved changes');
@@ -989,7 +1035,7 @@ describe('KymographEditor: saving', () => {
     act(() => {
       qc.setQueryData(kymographKeys.tracks('c1'), listWithout('track_A'));
     });
-    await waitFor(() => expect(trackButtonOrNull('T1')).toBeNull());
+    await pause(20);
     await ctrlS();
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -1015,7 +1061,7 @@ describe('KymographEditor: leaving', () => {
     await deleteRow(J1.id);
     await ctrlS(); // waits for the first
 
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await screen.findByText(UNSAVED_TITLE);
     expect(probe()).toBe(URL_A);
 
@@ -1043,14 +1089,14 @@ describe('KymographEditor: leaving', () => {
     await loaded();
     await deleteRow(J2.id);
 
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await screen.findByText(UNSAVED_TITLE);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByText(UNSAVED_TITLE)).toBeNull());
     expect(probe()).toBe(URL_A);
     expect(row(J2.id)).toBeNull();
 
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Discard changes' })
     );
@@ -1095,7 +1141,7 @@ describe('KymographEditor: leaving', () => {
     await loaded();
     await deleteRow(J2.id);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Project 1' }));
     await screen.findByText(UNSAVED_TITLE);
     expect(probe()).toBe(URL_A);
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
@@ -1107,7 +1153,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save and continue' })
     );
@@ -1120,7 +1166,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save and continue' })
     );
@@ -1134,7 +1180,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save and continue' })
     );
@@ -1162,7 +1208,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save and continue' })
     );
@@ -1186,7 +1232,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Save and continue' })
     );
@@ -1246,7 +1292,7 @@ describe('KymographEditor: leaving', () => {
     await waitFor(() => expect(probe()).toBe('/segmentation/p1/img-3'));
   });
 
-  it("the list numbers frames as the video editor's counter does across a deleted frame", async () => {
+  it("the header numbers frames as the video editor's counter does across a deleted frame", async () => {
     vi.mocked(getKymographTracks).mockResolvedValue(
       tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
     );
@@ -1255,13 +1301,13 @@ describe('KymographEditor: leaving', () => {
     await loaded();
     // T1 is on frameIndex 1..3, which are the second and third of the frames
     // left: the video editor's counter reads 2 and 3 there.
-    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+    expect(header().textContent).toContain('Frames 2–3');
   });
 
   // The numbers come from the video's frame list, not from a loaded render:
   // a render can take minutes on an uncached microtubule, and a video whose
   // microtubules were all re-tracked away loads none.
-  it('the list numbers frames while the kymograph is still loading', async () => {
+  it('the header numbers frames while the kymograph is still loading', async () => {
     vi.mocked(getKymographTracks).mockResolvedValue(
       tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
     );
@@ -1273,7 +1319,7 @@ describe('KymographEditor: leaving', () => {
     renderPage();
     await waitFor(() => expect(renders('saved', 'track_A')).toHaveLength(1));
     expect(row(J2.id)).toBeNull();
-    expect(trackButton('T1').textContent).toContain('Frames 2–3');
+    expect(header().textContent).toContain('Frames 2–3');
 
     await act(async () => {
       image.resolve(imageResponse({ frames: [0, 1, 3] }));
@@ -1282,10 +1328,10 @@ describe('KymographEditor: leaving', () => {
     await loaded();
   });
 
-  it('the list follows the video when a frame is deleted after the kymograph has loaded', async () => {
+  it('the header follows the video when a frame is deleted after the kymograph has loaded', async () => {
     renderPage();
     await loaded();
-    expect(trackButton('T1').textContent).toContain('Frames 2–4');
+    expect(header().textContent).toContain('Frames 2–4');
     // The list is read again without frame 2; the loaded kymograph still has
     // a row for it.
     act(() => {
@@ -1294,9 +1340,7 @@ describe('KymographEditor: leaving', () => {
         tracksResponse({ frames: FRAMES.filter(f => f.frameIndex !== 2) })
       );
     });
-    await waitFor(() =>
-      expect(trackButton('T1').textContent).toContain('Frames 2–3')
-    );
+    await waitFor(() => expect(header().textContent).toContain('Frames 2–3'));
     expect(row(J2.id)).toBeInTheDocument();
   });
 
@@ -1345,13 +1389,13 @@ describe('KymographEditor: the rest of the page', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     fireEvent.click(
       await screen.findByRole('button', { name: 'Discard changes' })
     );
     await waitFor(() => expect(probe()).toBe(URL_B));
     // Back before B has settled and loaded.
-    fireEvent.click(trackButton('T1'));
+    fireEvent.click(prevTrackButton());
     await waitFor(() => expect(probe()).toBe(URL_A));
     await loaded();
     expect(saveState()).toBe('Saved');
@@ -1411,7 +1455,7 @@ describe('KymographEditor: the rest of the page', () => {
     renderPage();
     await loaded();
     await deleteRow(J2.id);
-    fireEvent.click(trackButton('T2'));
+    fireEvent.click(nextTrackButton());
     await screen.findByText(UNSAVED_TITLE);
     await user.keyboard('{Control>}z{/Control}');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1521,32 +1565,29 @@ describe('KymographEditor: the rest of the page', () => {
       await screen.findByText("Could not load this video's microtubules.")
     ).toBeInTheDocument();
     expect(screen.queryByTestId('viewer')).toBeNull();
-    // The list does not claim that the video has none, nor that it is still
+    // The page does not claim that the video has none, nor that it is still
     // loading them.
-    expect(screen.getByRole('heading', { name: 'Microtubules' })).toBeVisible();
     expect(
       screen.queryByText(enT('kymographEditor.trackList.empty'))
     ).toBeNull();
     expect(screen.queryByText(enT('common.loading'))).toBeNull();
   });
 
-  it('the list says it is loading while the microtubules are read, not that there are none', async () => {
+  it('the page says it is loading while the microtubules are read, not that there are none', async () => {
     const answer = held<KymoTracksResponse>();
     vi.mocked(getKymographTracks).mockImplementation(() => answer.promise);
     renderPage();
     expect(await screen.findByText('Loading microtubules…')).toBeVisible();
-    const loadingRow = screen.getByText(enT('common.loading'));
-    expect(loadingRow).toHaveAttribute('role', 'status');
     expect(
       screen.queryByText(enT('kymographEditor.trackList.empty'))
     ).toBeNull();
 
     await act(async () => answer.resolve(tracksResponse()));
+    await waitFor(() => expect(nextTrackButton()).toBeEnabled());
+    expect(screen.queryByText('Loading microtubules…')).toBeNull();
     expect(
-      await screen.findByRole('list', { name: 'Microtubules' })
-    ).toBeVisible();
-    expect(trackButton('T1')).toBeInTheDocument();
-    expect(screen.queryByText(enT('common.loading'))).toBeNull();
+      screen.queryByText(enT('kymographEditor.trackList.empty'))
+    ).toBeNull();
   });
 
   // Enter is how a keyboard user presses a focused button. The editor's
@@ -1844,6 +1885,146 @@ describe('KymographEditor: the layout of the video editor', () => {
     expect(screen.getByTestId('merge-from')).toBeInTheDocument();
   });
 
+  // As the video editor's Slice since 2026-12-18. J1 runs (column 1, row 0),
+  // (5, 2), (9, 3); the viewer's mock maps x, y to column, row.
+  const status = () => screen.getByTestId('kymograph-status').textContent;
+  it('Split: a click selects a trajectory, two clicks cut it, and the tool goes back to Select', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    expect(armed()).toEqual(['Split']);
+
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    expect(status()).toContain('Selected:#1');
+    expect(row(J1.id)).toBeInTheDocument();
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+
+    // A level line at row 1.5, from column 0 to 8, crosses J1 at column 4.
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 0,
+      clientY: 1.5,
+    });
+    expect(screen.getByTestId('cut-from')).toBeInTheDocument();
+    // Tab keeps the line's first point, as it keeps a merge's.
+    await user.keyboard('{Tab}');
+    expect(armed()).toEqual(['Split']);
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 8,
+      clientY: 1.5,
+    });
+
+    // J1 ends on row 1 now; the piece from row 2 on is a new trajectory.
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^metrics-row-/)).toHaveLength(3)
+    );
+    expect(armed()).toEqual(['Select']);
+    expect(status()).not.toContain('Selected:');
+    expect(screen.queryByTestId('cut-line')).toBeNull();
+    expect(saveState()).toBe('Unsaved changes');
+  });
+
+  it('Split: Esc steps back from the first point of the line to the selection, then to none', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 0,
+      clientY: 1.5,
+    });
+    expect(screen.getByTestId('cut-from')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+    expect(status()).toContain('Selected:#1');
+
+    await user.keyboard('{Escape}');
+    expect(status()).not.toContain('Selected:');
+    expect(armed()).toEqual(['Split']);
+  });
+
+  it('the kymograph says what the tool in hand does, framed in its colour', async () => {
+    renderPage();
+    await loaded();
+    const card = () => screen.getByTestId('kymograph-mode-instructions');
+    const frame = () => screen.getByTestId('viewer').getAttribute('data-frame');
+    expect(card()).toHaveAttribute('data-tool', 'select');
+    expect(frame()).toContain('border-gray-200');
+
+    await user.keyboard('s');
+    expect(card()).toHaveAttribute('data-tool', 'split');
+    expect(card().textContent).toContain('1. Click a trajectory to select it');
+    expect(frame()).toBe('border-amber-500');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    expect(card().textContent).toContain('2. Click where the cut line starts');
+
+    await user.keyboard('d');
+    expect(frame()).toBe('border-red-500');
+    // Hidden trajectories leave Select in hand, whatever the rail shows.
+    await user.keyboard('t');
+    expect(frame()).toContain('border-gray-200');
+  });
+
+  // The card is mounted again after every load; the video editor's stays
+  // across frames, and a Select card the user closed stays closed there.
+  it('a closed Select card does not come back over the next microtubule', async () => {
+    renderPage();
+    await loaded();
+    fireEvent.click(
+      within(screen.getByTestId('kymograph-mode-instructions')).getByRole(
+        'button',
+        { name: 'Close' }
+      )
+    );
+    expect(screen.queryByTestId('kymograph-mode-instructions')).toBeNull();
+    await user.keyboard('{PageDown}');
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await loaded();
+    expect(screen.queryByTestId('kymograph-mode-instructions')).toBeNull();
+    // Another tool and back to Select shows it again, as in the video editor.
+    await user.keyboard('s');
+    await user.keyboard('v');
+    expect(screen.getByTestId('kymograph-mode-instructions')).toHaveAttribute(
+      'data-tool',
+      'select'
+    );
+  });
+
+  it('Split: a line that misses the trajectory is refused and forgotten', async () => {
+    renderPage();
+    await loaded();
+    await user.keyboard('s');
+    fireEvent.click(screen.getByTestId(`hit-${J1.id}`), {
+      clientX: 3,
+      clientY: 1,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 20,
+      clientY: 0,
+    });
+    fireEvent.click(screen.getByTestId('overlay-background'), {
+      clientX: 30,
+      clientY: 3,
+    });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        enT('kymographEditor.refusal.no_crossing')
+      )
+    );
+    expect(screen.queryByTestId('cut-from')).toBeNull();
+    expect(screen.getAllByTestId(/^metrics-row-/)).toHaveLength(2);
+    expect(armed()).toEqual(['Split']);
+  });
+
   it('T hides the trajectories, not the list or the measurements; Delete waits; a tool shows them again', async () => {
     vi.mocked(localStorage.setItem).mockClear();
     renderPage();
@@ -2112,7 +2293,7 @@ describe('KymographEditor: an untracked polyline', () => {
     await loaded(A2.id);
     expect(renderTransientKymograph).toHaveBeenCalled();
     expect(renderKymographTrack).not.toHaveBeenCalled();
-    // The URL's frame=2 is the frameIndex the server reads; the list shows
+    // The URL's frame=2 is the frameIndex the server reads; the header shows
     // it counted from 1, like the video editor.
     for (const [req] of vi.mocked(renderTransientKymograph).mock.calls) {
       expect(req.frameIndex).toBe(2);
@@ -2137,6 +2318,19 @@ describe('KymographEditor: an untracked polyline', () => {
     expect(saveKymographSet).not.toHaveBeenCalled();
     expect(probe()).toBe(TRANSIENT);
     expect(saveState()).toBe('Read only: untracked polyline');
+  });
+
+  // The list at the left that led from here to the microtubules is gone:
+  // Next (and PgDn) opens the first one, and there is nothing before it.
+  it('Next opens the first microtubule, as PgDn does', async () => {
+    renderPage(TRANSIENT);
+    await loaded(A2.id);
+    expect(
+      screen.getByRole('button', { name: 'Previous microtubule' })
+    ).toBeDisabled();
+    expect(nextTrackButton()).toBeEnabled();
+    await user.keyboard('{PageDown}');
+    await waitFor(() => expect(probe()).toBe(URL_A));
   });
 
   it('an untracked polyline opened from the video editor, with no channel, keeps its frame', async () => {

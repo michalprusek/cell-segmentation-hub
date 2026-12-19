@@ -1974,6 +1974,89 @@ def test_batch_reports_a_missing_frame_per_item(client, monkeypatch, tmp_path):
     assert results[2]["kymograph"] is not None
 
 
+def test_batch_checks_each_frame_path_once(client, monkeypatch, tmp_path):
+    """The items of a batch share their frames: three polylines over three
+    frames name three files nine times, and each is guarded and stat'ed once.
+    On the CERIT-SC network volume the guard's resolve() of 7 260 rows was half
+    of a 60-thumbnail batch.
+
+    Mutation checks: drop the ``checked`` record in ``_plan_rows`` and this
+    counts every path three times; keep it at module scope and the second
+    request counts nothing."""
+    td_path = tmp_path.resolve()
+    monkeypatch.setattr(tracker_kymograph, "_UPLOAD_ROOT", td_path)
+    pngs = [td_path / f"f{i}.png" for i in range(3)]
+    for png in pngs:
+        _write_2d_ramp_png(png)
+    guarded = []
+    real_guard = tracker_kymograph._assert_safe_path
+
+    def counting_guard(p, label):
+        guarded.append(str(p))
+        real_guard(p, label)
+
+    monkeypatch.setattr(tracker_kymograph, "_assert_safe_path", counting_guard)
+    names = {str(p) for p in pngs}
+    stated = []
+    real_stat = tracker_kymograph.os.stat
+
+    def counting_stat(p, *args, **kwargs):
+        if str(p) in names:
+            stated.append(str(p))
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(tracker_kymograph.os, "stat", counting_stat)
+
+    resp = client.post(
+        "/api/v1/kymograph/batch",
+        json=_batch_payload(pngs, _three_polylines()),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert all(r["kymograph"] is not None for r in resp.json()["results"])
+    assert sorted(guarded) == sorted(names)
+    assert sorted(stated) == sorted(names)
+
+    # The record lives for one request: the next batch checks every path
+    # again, so a frame rewritten in between (drift correction) is stat'ed
+    # afresh, and one moved outside the root is refused.
+    resp = client.post(
+        "/api/v1/kymograph/batch",
+        json=_batch_payload(pngs, _three_polylines()),
+    )
+    assert resp.status_code == 200, resp.text
+    assert sorted(guarded) == sorted(list(names) * 2)
+    assert sorted(stated) == sorted(list(names) * 2)
+
+
+def test_batch_refuses_a_path_outside_the_root_in_every_item_that_names_it(
+    client, monkeypatch, tmp_path
+):
+    """Only a path that passed the guard is remembered: a second item naming a
+    path outside the storage root is refused with the same error as the first,
+    and the item before them still renders."""
+    td_path = (tmp_path / "root").resolve()
+    td_path.mkdir()
+    monkeypatch.setattr(tracker_kymograph, "_UPLOAD_ROOT", td_path)
+    pngs = [td_path / f"f{i}.png" for i in range(3)]
+    for png in pngs:
+        _write_2d_ramp_png(png)
+    outside = tmp_path / "outside.png"
+    _write_2d_ramp_png(outside)
+    payload = _batch_payload(pngs, _three_polylines())
+    for item in (1, 2):
+        payload["items"][item]["frames"][2]["image_path"] = str(outside)
+
+    resp = client.post("/api/v1/kymograph/batch", json=payload)
+
+    assert resp.status_code == 200, resp.text
+    results = resp.json()["results"]
+    assert results[0]["kymograph"] is not None
+    assert results[1]["kymograph"] is None and results[2]["kymograph"] is None
+    assert "outside the allowed storage root" in results[1]["error"]
+    assert results[2]["error"] == results[1]["error"]
+
+
 def test_batch_rejects_an_extra_field(client, monkeypatch, tmp_path):
     """extra='forbid', same as every other model here: a typo'd field must
     400/422 rather than be silently ignored."""

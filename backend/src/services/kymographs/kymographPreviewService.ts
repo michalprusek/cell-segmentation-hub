@@ -4,11 +4,27 @@
  *
  * ONE job runs at a time in the whole process, first come first served, and a
  * (container, channel) that is already queued or running is not queued again.
+ * Each chunk is announced as soon as it is written, and the first one holds
+ * the cards a section shows (`KYMO_PREVIEW_SHOWN_ITEMS`). A job that has more
+ * to render after a chunk while a key waits that has not had a turn yet ends
+ * its turn there and goes to the back of the queue; its next turn recomputes
+ * what is missing. So every section of a project page gets its shown cards
+ * after one chunk per section queued before it, not after every microtubule
+ * of those videos, and a job takes one extra turn (one more read of the
+ * index and the container's polygons) per key that arrives while it runs,
+ * not one per chunk.
+ *
  * The ML service renders kymographs on a one-worker executor
  * (`_KYMOGRAPH_EXECUTOR` in `tracker_kymograph.py`), and every batch a job
- * sends goes through the kymograph ML gate as 'background'
- * (`kymographMlGate.ts`), so an editor request waits at most for the one
- * chunk already in flight, never for a whole job.
+ * sends goes through the kymograph ML gate as 'preview'
+ * (`kymographMlGate.ts`): after the editor's requests, before exports and the
+ * kymograph store's prefill. So an editor request waits at most for the one
+ * chunk already in flight, never for a whole job. From a request that finds
+ * a shown card missing until that job's shown chunk has been through the ML,
+ * the job also holds background ML work (`holdBackgroundForShownPreviews`,
+ * taken again when its turn starts, so the cap counts from there), and the
+ * prefill's chunks do not take turns with it; the rest of the job holds
+ * nothing.
  *
  * One exception to the de-duplication: a request that arrives while its key
  * runs and needs a file that job never planned (an MT edited, a trackId
@@ -41,6 +57,7 @@ import type {
 import { WebSocketService } from '../websocketService';
 import {
   buildKymographBatch,
+  ML_BATCH_MAX_OUTPUT_PIXELS,
   type KymographBatchOutcome,
 } from '../kymographService';
 import {
@@ -61,6 +78,7 @@ import {
   resolvePreviewColour,
 } from './kymographPreviewPaths';
 import { isKymographStoreFileName } from './kymographRenderStore';
+import { holdBackgroundForShownPreviews } from './kymographMlGate';
 
 /** ≤ 256 px on the long side. The spec leaves the size to the builder; the
  *  kymograph is fitted inside (`fit: 'inside'`) and never enlarged. */
@@ -90,6 +108,25 @@ export const KYMO_PREVIEW_MAX_PX = 256;
  */
 export const KYMO_PREVIEW_BATCH_ITEMS = 60;
 
+/**
+ * The cards a section of the project page shows before "Show more"
+ * (`KYMO_CARDS_PER_PAGE` in `src/components/project/kymographs/
+ * kymographProjectView.ts`): the first tracks of the index, in its order,
+ * which is the order of both the cards and `missing`. A job sends these in
+ * its first request, so the section fills after that request instead of after
+ * the whole job (282 microtubules took 23 s in production on 2026-12-18).
+ * That first chunk is the remainder of N / `KYMO_PREVIEW_BATCH_ITEMS`, grown
+ * to hold the shown cards, so a job still makes ceil(N / 60) chunks: when the
+ * rows are not cached yet, every ML request decodes all the channel's frames
+ * once more (the ML's "kymograph batch" log line counts a decode per frame
+ * for every request), which costs more than the up to 30 extra items in the
+ * first one. The remainder is cut back to what fits ONE request of
+ * `buildKymographBatch` (its output-pixel budget, frames x columns per
+ * item): split, the shown cards would wait for a second decode. Any chunk
+ * may still be split by that budget into more requests, as before.
+ */
+export const KYMO_PREVIEW_SHOWN_ITEMS = 30;
+
 /** A track whose thumbnail failed to render is not re-batched for this long.
  *  Mirrors `FAILURE_BACKOFF_MS` of the image previews
  *  (`previews/previewService.ts`), so an ML outage or a track that always
@@ -114,6 +151,11 @@ interface RenderJob {
   key: string;
   containerId: string;
   channel: string;
+  /** True from a request that found a shown card missing until the job's turn
+   *  starts: a running job hands the slot over to it after a chunk. */
+  fresh: boolean;
+  /** Releases the job's hold on background ML work, while it has one. */
+  releaseHold: (() => void) | null;
 }
 
 const LOG_CONTEXT = 'KymographPreviews';
@@ -132,6 +174,13 @@ async function listDir(dir: string): Promise<Dirent[]> {
     }
     throw error;
   }
+}
+
+/** Ends a job's hold on background ML work, if it still has one. */
+function releaseHold(job: RenderJob): void {
+  const release = job.releaseHold;
+  job.releaseHold = null;
+  release?.();
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -184,6 +233,10 @@ export class KymographPreviewService {
       return { queued: false, missing: missing.length };
     }
     const key = `${containerId}:${channel}`;
+    const shownIds = new Set(
+      index.tracks.slice(0, KYMO_PREVIEW_SHOWN_ITEMS).map(tr => tr.trackId)
+    );
+    const shownMissing = renderable.some(p => shownIds.has(p.trackId));
     if (this.running === key) {
       // Checked against the job's plan when it ends (see pump): the job may
       // not have read the index yet.
@@ -191,7 +244,14 @@ export class KymographPreviewService {
         this.runningNeeds.add(p.filePath);
       }
     } else if (!this.queue.some(job => job.key === key)) {
-      this.queue.push({ key, containerId, channel });
+      // Background ML work is held only for a section that waits for cards.
+      this.queue.push({
+        key,
+        containerId,
+        channel,
+        fresh: shownMissing,
+        releaseHold: shownMissing ? holdBackgroundForShownPreviews() : null,
+      });
       void this.pump();
     }
     return { queued: true, missing: missing.length };
@@ -331,8 +391,9 @@ export class KymographPreviewService {
       return;
     }
     this.running = job.key;
+    let yielded = false;
     try {
-      await this.runJob(job);
+      yielded = await this.runJob(job);
     } catch (error) {
       logger.warn('Kymograph preview job failed', LOG_CONTEXT, {
         containerId: job.containerId,
@@ -348,13 +409,36 @@ export class KymographPreviewService {
       this.runningPlan = null;
       this.runningNeeds.clear();
       if (unplanned) {
+        // Its new versions' shown cards may be missing: a fresh job again.
+        // The new hold is taken before the old one goes, so no background
+        // chunk slips in between.
+        const previous = job.releaseHold;
+        job.fresh = true;
+        job.releaseHold = holdBackgroundForShownPreviews();
+        previous?.();
+      } else {
+        releaseHold(job);
+      }
+      if (unplanned || yielded) {
         this.queue.push(job);
       }
       void this.pump();
     }
   }
 
-  private async runJob({ containerId, channel }: RenderJob): Promise<void> {
+  /** One turn of a job. Answers true when it stopped after a chunk because a
+   *  key that has not had a turn waits, with more of its own still to render:
+   *  the caller queues it again. */
+  private async runJob(job: RenderJob): Promise<boolean> {
+    const { containerId, channel } = job;
+    if (job.fresh) {
+      // The hold's cap counts from the turn, not from the request: a section
+      // queued behind others keeps it until its own shown chunk.
+      const previous = job.releaseHold;
+      job.releaseHold = holdBackgroundForShownPreviews();
+      previous?.();
+    }
+    job.fresh = false;
     const started = this.now();
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
@@ -369,17 +453,50 @@ export class KymographPreviewService {
     const rendered: CurrentPreview[] = [];
     let failed = 0;
     let mlChunks = 0;
+    let yielded = false;
+    const shownIds = new Set(
+      index.tracks.slice(0, KYMO_PREVIEW_SHOWN_ITEMS).map(tr => tr.trackId)
+    );
+    // `missing` is in index order, so the shown ones are its prefix and the
+    // first chunk holds them all.
+    const shownMissing = missing.filter(p => shownIds.has(p.trackId)).length;
+    if (shownMissing === 0) {
+      releaseHold(job);
+    }
     if (missing.length > 0) {
       // After the index, never before: see the module comment.
       const context = await loadKymographContainerContext(containerId);
       const colour = resolvePreviewColour(row.channels, channel);
-      for (
-        let start = 0;
-        start < missing.length;
-        start += KYMO_PREVIEW_BATCH_ITEMS
-      ) {
-        const chunk = missing.slice(start, start + KYMO_PREVIEW_BATCH_ITEMS);
+      // See KYMO_PREVIEW_SHOWN_ITEMS: ceil(N / 60) chunks, the first one the
+      // remainder cut to one ML request and grown to hold the shown cards.
+      const per = KYMO_PREVIEW_BATCH_ITEMS;
+      const remainder =
+        missing.length - per * (Math.ceil(missing.length / per) - 1);
+      const columns = new Map(index.tracks.map(t => [t.trackId, t.nColumns]));
+      let fitsOneRequest = 0;
+      let pixels = 0;
+      while (fitsOneRequest < Math.min(missing.length, per)) {
+        const item =
+          index.frames.length *
+          (columns.get(missing[fitsOneRequest].trackId) ?? 0);
+        if (fitsOneRequest > 0 && pixels + item > ML_BATCH_MAX_OUTPUT_PIXELS) {
+          break;
+        }
+        pixels += item;
+        fitsOneRequest++;
+      }
+      const firstChunk = Math.max(
+        shownMissing,
+        Math.min(remainder, fitsOneRequest)
+      );
+      for (let start = 0; start < missing.length; ) {
+        const chunk = missing.slice(
+          start,
+          start + (start === 0 ? firstChunk : KYMO_PREVIEW_BATCH_ITEMS)
+        );
+        start += chunk.length;
         mlChunks++;
+        const chunkRendered: CurrentPreview[] = [];
         let outcomes: KymographBatchOutcome[];
         try {
           outcomes = await buildKymographBatch(
@@ -392,7 +509,7 @@ export class KymographPreviewService {
               includeCsv: false,
               containerContext: context,
             })),
-            { priority: 'background' }
+            { priority: 'preview' }
           );
         } catch (error) {
           // A thrown batch fails its own chunk only.
@@ -400,6 +517,8 @@ export class KymographPreviewService {
             error: error instanceof Error ? error : new Error(String(error)),
           }));
         }
+        // The shown chunk has been through the ML: background work may go.
+        releaseHold(job);
 
         for (let i = 0; i < chunk.length; i++) {
           const target = chunk[i];
@@ -411,6 +530,7 @@ export class KymographPreviewService {
             }
             await this.writePreview(target.filePath, pngBase64);
             rendered.push(target);
+            chunkRendered.push(target);
             this.failedUntil.delete(
               this.failureKey(containerId, channel, target)
             );
@@ -425,14 +545,20 @@ export class KymographPreviewService {
             });
           }
         }
+
+        if (chunkRendered.length > 0) {
+          this.announce(row.projectId, containerId, channel, chunkRendered);
+        }
+        if (start < missing.length && this.queue.some(j => j.fresh)) {
+          yielded = true;
+          break;
+        }
       }
     }
 
-    const pruned = await this.prune(row, channel, current);
+    // Pruned once, by the turn that finishes the job.
+    const pruned = yielded ? 0 : await this.prune(row, channel, current);
 
-    if (rendered.length > 0) {
-      this.announce(row.projectId, containerId, channel, rendered);
-    }
     logger.info('Kymograph previews rendered', LOG_CONTEXT, {
       containerId,
       channel,
@@ -441,8 +567,10 @@ export class KymographPreviewService {
       failed,
       mlChunks,
       pruned,
+      yielded,
       elapsedMs: this.now() - started,
     });
+    return yielded;
   }
 
   /**
@@ -552,7 +680,7 @@ export class KymographPreviewService {
     }
   }
 
-  /** One event per finished job, listing every track it rendered. */
+  /** One event per chunk, listing every track it rendered. */
   private announce(
     projectId: string,
     containerId: string,

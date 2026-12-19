@@ -47,6 +47,22 @@ export function frameIndexToRow(
   return -1;
 }
 
+/**
+ * A frame as the video editor's frame counter shows it: its place among the
+ * frames the video still has, counted from 1 (that counter is a position in
+ * the video's frame list, not frameIndex + 1). The two differ after a deleted
+ * frame: with frames [0, 1, 3, 4], frameIndex 3 is frame 3. null for a frame
+ * the video no longer has, which the counter cannot show. Everything that is
+ * data (URLs, requests, sets, the export) keeps the 0-based frameIndex.
+ */
+export function shownFrame(
+  frames: readonly number[],
+  frameIndex: number
+): number | null {
+  const row = frameIndexToRow(frames, frameIndex);
+  return row < 0 ? null : row + 1;
+}
+
 /** frameIndex of `row`. The caller clamps `row` to the kymograph. */
 export function rowToFrameIndex(
   frames: readonly number[],

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KYMO_DISPLAY_MAX_VIDEOS,
-  KYMO_SIDEBAR_WIDTH_KEY,
   KYMO_SMOOTH_KEY,
   kymoDisplayKey,
   kymoTrajectoriesVisibleKey,
@@ -99,16 +98,14 @@ describe('kymograph display storage', () => {
     contrast: 90,
   };
 
-  it('keys: per user for the settings and the visibility, per browser for Smooth and the width', () => {
+  it('keys: per user for the settings and the visibility, per browser for Smooth', () => {
     expect(kymoDisplayKey('u1')).toBe('spheroseg.kymograph.display.v2.u1');
     expect(kymoTrajectoriesVisibleKey('u1')).toBe(
       'spheroseg.kymograph.trajectoriesVisible.u1'
     );
     expect(KYMO_SMOOTH_KEY).toBe('spheroseg.kymograph.smoothImage');
-    expect(KYMO_SIDEBAR_WIDTH_KEY).toBe('spheroseg.kymograph.sidebarWidth');
     // Never the video editor's keys.
     expect(KYMO_SMOOTH_KEY).not.toBe('spheroseg.editor.smoothImage');
-    expect(KYMO_SIDEBAR_WIDTH_KEY).not.toBe('spheroseg.editor.sidebarWidth');
   });
 
   it('keeps settings per user, video and channel', () => {
@@ -167,7 +164,10 @@ describe('kymograph display storage', () => {
     store.set(
       'spheroseg.kymograph.display.u1',
       JSON.stringify({
-        c1: { at: 1, channels: { GFP: { ...settings, window: [20000, 65535] } } },
+        c1: {
+          at: 1,
+          channels: { GFP: { ...settings, window: [20000, 65535] } },
+        },
       })
     );
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toBeNull();
@@ -205,9 +205,9 @@ describe('kymograph display storage', () => {
     }
     expect(readKymoDisplay('u1', 'c0', 'GFP')).toBeNull();
     expect(readKymoDisplay('u1', 'c1', 'GFP')).toEqual(settings);
-    expect(
-      readKymoDisplay('u1', `c${KYMO_DISPLAY_MAX_VIDEOS}`, 'GFP')
-    ).toEqual(settings);
+    expect(readKymoDisplay('u1', `c${KYMO_DISPLAY_MAX_VIDEOS}`, 'GFP')).toEqual(
+      settings
+    );
     expect(
       Object.keys(JSON.parse(store.get(kymoDisplayKey('u1')) ?? '{}'))
     ).toHaveLength(KYMO_DISPLAY_MAX_VIDEOS);

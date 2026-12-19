@@ -8,6 +8,7 @@ import {
   addDrawnTrajectory,
   appendDraftPoint,
   columnAtRow,
+  cutTrajectory,
   deleteTrajectory,
   deleteVertex,
   extendTrajectory,
@@ -17,6 +18,7 @@ import {
   moveVertex,
   splitTrajectory,
   trajectoryEndPoint,
+  type KymoCutPoint,
   type KymoGeometry,
   type TrajectoryEditCommand,
   type TrajectoryEnd,
@@ -69,6 +71,9 @@ export interface TrajectoryEditorState {
   draftFrom: { id: string; end: TrajectoryEnd } | null;
   /** The first node of a merge, waiting for the second. */
   mergeFrom: { id: string; row: number } | null;
+  /** Where the Split tool's cut line starts, waiting for its end. Only with a
+   *  trajectory selected: the line cuts that one. */
+  cutFrom: KymoCutPoint | null;
   /** The page watches `nonce`, so that the same refusal twice is told twice. */
   lastRefusal: {
     code: TrajectoryOpRefusal | 'piece_dropped';
@@ -99,7 +104,8 @@ export type TrajectoryEditorAction =
   | { type: 'addDraftPoint'; row: number; column: number }
   | { type: 'finishDraft'; newId: string }
   | { type: 'cancelDraft' }
-  | { type: 'setMergeFrom'; node: { id: string; row: number } | null };
+  | { type: 'setMergeFrom'; node: { id: string; row: number } | null }
+  | { type: 'setCutFrom'; point: KymoCutPoint | null };
 
 export const initialTrajectoryEditorState: TrajectoryEditorState = {
   geometry: null,
@@ -114,6 +120,7 @@ export const initialTrajectoryEditorState: TrajectoryEditorState = {
   draft: [],
   draftFrom: null,
   mergeFrom: null,
+  cutFrom: null,
   lastRefusal: null,
 };
 
@@ -140,6 +147,7 @@ const EDITS: ReadonlySet<TrajectoryEditorAction['type']> = new Set([
   'finishDraft',
   'cancelDraft',
   'setMergeFrom',
+  'setCutFrom',
 ]);
 
 /** null: the command is incomplete. */
@@ -162,6 +170,10 @@ function runCommand(
       return newId === null
         ? null
         : splitTrajectory(list, cmd.id, cmd.row, g, newId);
+    case 'cut':
+      return newId === null
+        ? null
+        : cutTrajectory(list, cmd.id, cmd.from, cmd.to, g, newId);
     case 'merge':
       return mergeTrajectories(list, cmd.from, cmd.to, g);
   }
@@ -175,8 +187,10 @@ const told = (
   lastRefusal: { code, nonce: (s.lastRefusal?.nonce ?? 0) + 1 },
 });
 
-/** The selection, the first node of a merge and an extension being drawn, as
- *  far as they still name something of `list`. A node needs its row too: an
+/** The selection, the first node of a merge, the start of a cut line and an
+ *  extension being drawn, as far as they still name something of `list`. A
+ *  cut line cuts the selected trajectory: it goes with it. A node needs its
+ *  row too: an
  *  undo can shorten the trajectory, and every merge from that node would then
  *  be refused. An extension needs its end where the draft starts: a drawing
  *  left hanging off a point that moved would be added somewhere else. */
@@ -185,9 +199,9 @@ function stillThere(
   list: readonly KymoTrajectory[]
 ): Pick<
   TrajectoryEditorState,
-  'selectedId' | 'mergeFrom' | 'draft' | 'draftFrom'
+  'selectedId' | 'mergeFrom' | 'cutFrom' | 'draft' | 'draftFrom'
 > {
-  const { selectedId, mergeFrom, geometry, draft, draftFrom } = s;
+  const { selectedId, mergeFrom, cutFrom, geometry, draft, draftFrom } = s;
   const start = list.find(t => t.id === mergeFrom?.id);
   const onLine =
     mergeFrom !== null &&
@@ -202,9 +216,11 @@ function stillThere(
   const anchored =
     draftFrom === null ||
     (end !== null && end[0] === draft[0]?.[0] && end[1] === draft[0]?.[1]);
+  const selectedThere = list.some(t => t.id === selectedId);
   return {
-    selectedId: list.some(t => t.id === selectedId) ? selectedId : null,
+    selectedId: selectedThere ? selectedId : null,
     mergeFrom: onLine ? mergeFrom : null,
+    cutFrom: selectedThere ? cutFrom : null,
     draft: anchored ? draft : [],
     draftFrom: anchored ? draftFrom : null,
   };
@@ -243,6 +259,7 @@ function movedTo(
       : {
           selectedId: null,
           mergeFrom: null,
+          cutFrom: null,
           ...(s.draftFrom ? { draft: [], draftFrom: null } : {}),
         }),
   };
@@ -280,6 +297,7 @@ export function trajectoryEditorReducer(
         draft: [],
         draftFrom: null,
         mergeFrom: null,
+        cutFrom: null,
       };
 
     case 'apply': {
@@ -291,13 +309,25 @@ export function trajectoryEditorReducer(
         s.geometry
       );
       if (!result) return s;
-      if (!result.ok) return told(s, result.refusal);
+      // A cut line is spent either way, as the video editor's Slice forgets
+      // its points after a cut that failed. One that cut goes back to Select
+      // with nothing selected, as the Slice mode goes back to View.
+      const cut = a.cmd.type === 'cut';
+      if (!result.ok) {
+        return told(cut ? { ...s, cutFrom: null } : s, result.refusal);
+      }
       const next = pushed(s, result.trajectories, present.detection);
-      const edited: TrajectoryEditorState = {
-        ...next,
-        selectedId: result.selectId ?? next.selectedId,
-        mergeFrom: a.cmd.type === 'merge' ? null : next.mergeFrom,
-      };
+      const selectedId = result.selectId ?? next.selectedId;
+      const edited: TrajectoryEditorState = cut
+        ? { ...next, tool: 'select', selectedId: null, cutFrom: null }
+        : {
+            ...next,
+            selectedId,
+            mergeFrom: a.cmd.type === 'merge' ? null : next.mergeFrom,
+            // A line drawn for one trajectory never cuts another, as in
+            // `select`: an edit that selects another one drops it.
+            cutFrom: selectedId === s.selectedId ? next.cutFrom : null,
+          };
       return result.warning ? told(edited, result.warning) : edited;
     }
 
@@ -307,6 +337,7 @@ export function trajectoryEditorReducer(
         ...pushed(s, a.trajectories, a.detection),
         selectedId: null,
         mergeFrom: null,
+        cutFrom: null,
         ...(s.draftFrom ? { draft: [], draftFrom: null } : {}),
       };
 
@@ -329,10 +360,16 @@ export function trajectoryEditorReducer(
         draft: [],
         draftFrom: null,
         mergeFrom: null,
+        cutFrom: null,
       };
 
     case 'select':
-      return { ...s, selectedId: a.id };
+      // A cut line started on one trajectory does not cut another.
+      return {
+        ...s,
+        selectedId: a.id,
+        cutFrom: a.id === s.selectedId ? s.cutFrom : null,
+      };
 
     case 'startExtension': {
       // Only from the Draw tool, and not over a drawing already started: the
@@ -413,6 +450,13 @@ export function trajectoryEditorReducer(
 
     case 'setMergeFrom':
       return { ...s, mergeFrom: a.node };
+
+    case 'setCutFrom':
+      // Only on the selected trajectory, with the Split tool.
+      if (a.point !== null && (s.tool !== 'split' || s.selectedId === null)) {
+        return s;
+      }
+      return { ...s, cutFrom: a.point };
   }
 }
 
@@ -442,6 +486,7 @@ export interface TrajectoryEditor {
   finishDraft(): void;
   cancelDraft(): void;
   setMergeFrom(n: { id: string; row: number } | null): void;
+  setCutFrom(p: KymoCutPoint | null): void;
 }
 
 /** The working set of one kymograph: its history, its saved point, and what the
@@ -471,7 +516,7 @@ export function useTrajectoryEditor(): TrajectoryEditor {
         dispatch({
           type: 'apply',
           cmd,
-          newId: cmd.type === 'split' ? mint('s') : null,
+          newId: cmd.type === 'split' || cmd.type === 'cut' ? mint('s') : null,
         }),
       replaceAll: i => dispatch({ ...i, type: 'replaceAll' }),
       undo: () => dispatch({ type: 'undo' }),
@@ -486,6 +531,7 @@ export function useTrajectoryEditor(): TrajectoryEditor {
       finishDraft: () => dispatch({ type: 'finishDraft', newId: mint('m') }),
       cancelDraft: () => dispatch({ type: 'cancelDraft' }),
       setMergeFrom: node => dispatch({ type: 'setMergeFrom', node }),
+      setCutFrom: point => dispatch({ type: 'setCutFrom', point }),
     } satisfies Omit<
       TrajectoryEditor,
       'state' | 'present' | 'isDirty' | 'canUndo' | 'canRedo'

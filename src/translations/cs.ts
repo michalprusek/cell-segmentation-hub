@@ -472,8 +472,7 @@ export default {
     },
     flatField: {
       label: 'Opravit nerovnoměrné osvětlení (flat field)',
-      help:
-        'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
       pick: 'Vybrat referenční soubory',
       pickHint:
         'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
@@ -2294,7 +2293,7 @@ export default {
       editing: 'Úpravy trajektorií',
       editingList: {
         tools:
-          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii v místě kliknutí, J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení či spojování nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
+          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii stejně jako Rozřezat ve video editoru (klikněte na trajektorii a pak na dva body úsečky přes ni; Esc vrací o krok zpět), J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení, spojování či řezu nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
         vertices:
           'Vrchol vybrané trajektorie přesunete tažením a smažete kliknutím pravým tlačítkem; Shift+kliknutím na úsek vybrané trajektorie vrchol vložíte.',
         firstEdit:
@@ -2308,9 +2307,8 @@ export default {
         metrics:
           'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří. Sloupec Kraj ukazuje ← → ↔, když trajektorie dosáhne levého nebo pravého konce kymografu, a ↑ ↓ ↕, když dosáhne prvního nebo posledního snímku (do 5 snímků): její běh pak useklo zorné pole nebo konec záznamu.',
         display:
-          'Zobrazení nahoře v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
-        hide:
-          'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
+          'Zobrazení v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
+        hide: 'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
       },
       shortcutGroups: {
         tools: 'Nástroje',
@@ -2328,7 +2326,7 @@ export default {
         redo: 'Znovu',
         save: 'Uložit',
         finish: 'Dokončit kreslení',
-        cancel: 'Zrušit kreslení nebo spojování',
+        cancel: 'Zrušit kreslení, spojování nebo řez',
         deleteTool: 'Nástroj Smazat',
         cycleTools: 'Další / předchozí nástroj',
         zoom: 'Přiblížit / oddálit, přizpůsobit',
@@ -3555,8 +3553,7 @@ export default {
         other: 'jeho role není jasná',
       },
       q1: 'Co je {{name}}?',
-      q2:
-        'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
+      q2: 'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
       q3: 'Který kanál roztoku patří ke kanálu {{channel}}?',
       q3None: 'žádný (sloupec roztoku zůstane prázdný)',
       q5: 'Jamka {{well}} je nahraná víckrát. Který záznam platí?',
@@ -3640,13 +3637,11 @@ export default {
       empty: 'Na tomto kymografu nejsou žádné trajektorie.',
     },
     trackList: {
-      title: 'Mikrotubuly',
       empty:
         'Toto video nemá žádné sledované mikrotubuly. Nesledovaný zobrazíte příkazem „Zobrazit kymograf“ na polylajnu ve video editoru.',
       edited: 'Upraveno',
       needsReview: 'Ke kontrole',
       frames: 'Snímky {{first}}–{{last}}',
-      previewPending: 'Náhled ještě není vykreslen',
       untracked: 'Nesledovaný polylajn · snímek {{frame}}',
       untrackedNoFrame: 'Nesledovaný polylajn',
       orphansTitle: 'Osiřelé úpravy',
@@ -3704,7 +3699,8 @@ export default {
       },
       select: 'Vybrat trajektorie a vrcholy',
       draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte. Začnete-li na konci vybrané trajektorie, prodloužíte ji',
-      split: 'Rozdělit trajektorii v místě kliknutí',
+      split:
+        'Rozdělit: klikněte na trajektorii a pak na dva body úsečky přes ni',
       merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
       deleteTrajectory: 'Smazat vybranou trajektorii',
       deleteVertex: 'Smazat vrchol',
@@ -3754,11 +3750,53 @@ export default {
       windowFailed:
         'Surové intenzity tohoto kymografu se nepodařilo načíst, Min a Max proto nejsou k dispozici. Jas a Kontrast fungují dál.',
     },
+    modeInstructions: {
+      select: {
+        select:
+          'Kliknutím trajektorii vyberete; tažením jejích bodů je posunete',
+        vertices:
+          'Shift+kliknutím na vybranou trajektorii přidáte bod; pravým kliknutím bod smažete',
+      },
+      draw: {
+        start: 'Kliknutím umístíte první bod',
+        extend:
+          'Nebo klikněte na konec vybrané trajektorie a prodlužte ji odtud',
+        next: 'Kliknutím přidáváte body',
+        finish: 'Dvojklik nebo Enter kreslení dokončí; Esc ho zruší',
+      },
+      split: {
+        select: '1. Klikněte na trajektorii a vyberte ji',
+        first: '2. Klikněte, kde úsečka řezu začíná',
+        second:
+          '3. Klikněte, kde končí: trajektorie se rozdělí tam, kde ji úsečka protne',
+        cancel: 'Esc vrací o krok zpět',
+      },
+      merge: {
+        first: '1. Klikněte na bod jedné trajektorie',
+        second:
+          '2. Klikněte na bod druhé: dřívější zůstane do svého bodu, pozdější od svého bodu',
+        cancel: 'Esc zruší',
+      },
+      delete: {
+        click: 'Kliknutím na trajektorii ji smažete',
+        undo: 'Ctrl+Z ji vrátí',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trajektorie:',
+      points: 'Body:',
+      selected: 'Vybraná:',
+      hidden: 'Trajektorie skryté',
+    },
     header: {
       backToProject: 'Zpět na projekt',
       videoEditor: 'Video editor',
       previousTrack: 'Předchozí mikrotubulus',
       nextTrack: 'Další mikrotubulus',
+      previous: 'Předchozí',
+      next: 'Další',
+      position: 'Mikrotubulus {{current}} z {{total}}',
+      goToTrack: 'Přejít na mikrotubulus (1–{{total}})',
       saved: 'Uloženo',
       unsaved: 'Neuložené změny',
       saving: 'Ukládám…',
@@ -3815,6 +3853,8 @@ export default {
         'Tento kymograf už má nejvyšší povolený počet trajektorií ({{max}}).',
       same_time_index: 'Dva body na stejném snímku nelze spojit.',
       endpoint: 'Trajektorii nelze rozdělit na jejím konci.',
+      no_crossing:
+        'Úsečka vybranou trajektorii neprotíná. Klikněte na dva body na opačných stranách trajektorie.',
       not_found: 'Tato trajektorie už neexistuje.',
       piece_dropped: 'Část kratší než 2 body byla odstraněna.',
     },

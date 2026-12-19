@@ -8,6 +8,7 @@ import {
   type KymoTrajectory,
 } from '@/types/kymograph';
 import type {
+  KymoCutPoint,
   KymoGeometry,
   TrajectoryEditCommand,
 } from '../../lib/trajectoryOps';
@@ -89,6 +90,10 @@ const select = (id: string | null): TrajectoryEditorAction => ({
 const mergeFrom = (id: string, row: number): TrajectoryEditorAction => ({
   type: 'setMergeFrom',
   node: { id, row },
+});
+const cutFrom = (point: KymoCutPoint | null): TrajectoryEditorAction => ({
+  type: 'setCutFrom',
+  point,
 });
 
 /** `actions` applied in turn, starting from `from`. */
@@ -911,6 +916,92 @@ describe('tools', () => {
   });
 });
 
+describe('cutting', () => {
+  // A runs along column = 2 * row over rows 0..10: a level line at row 4.5
+  // crosses it between rows 4 and 5.
+  const FROM: KymoCutPoint = { row: 4.5, column: -0.5 };
+  const TO: KymoCutPoint = { row: 4.5, column: 199.5 };
+  const cut = (to: KymoCutPoint = TO, newId: string | null = 's_1') =>
+    apply({ type: 'cut', id: 'm_A', from: FROM, to }, newId);
+  const armed = () => loaded(setTool('split'), select('m_A'), cutFrom(FROM));
+
+  it('a cut line starts only on the selected trajectory, with the Split tool', () => {
+    expect(loaded(setTool('split'), cutFrom(FROM)).cutFrom).toBeNull();
+    expect(loaded(select('m_A'), cutFrom(FROM)).cutFrom).toBeNull();
+    expect(armed().cutFrom).toEqual(FROM);
+  });
+
+  it('a cut splits the selected trajectory, then goes back to Select with nothing selected', () => {
+    const s = run(armed(), cut());
+    expect(idsOf(s)).toEqual(['m_A', 's_1', 'm_B']);
+    expect(selectPresent(s)!.trajectories[0].points[1]).toEqual([4, 8]);
+    expect(selectPresent(s)!.trajectories[1].points[0]).toEqual([5, 10]);
+    expect(s).toMatchObject({
+      tool: 'select',
+      selectedId: null,
+      cutFrom: null,
+    });
+    expect(s.history).toHaveLength(2);
+    expect(run(s, UNDO).history[0].trajectories).toEqual([A, B]);
+  });
+
+  it('a refused cut forgets the line and says why, keeping the tool and the selection', () => {
+    // Ends at column 5, short of A (column 9 on row 4.5).
+    const s = run(armed(), cut({ row: 4.5, column: 5 }));
+    expect(s.lastRefusal?.code).toBe('no_crossing');
+    expect(s).toMatchObject({
+      tool: 'split',
+      selectedId: 'm_A',
+      cutFrom: null,
+    });
+    expect(s.history).toHaveLength(1);
+  });
+
+  it('a cut without an id for its second piece does nothing', () => {
+    const s = armed();
+    expect(run(s, cut(TO, null))).toBe(s);
+  });
+
+  it('the line goes with the selection, the tool and the kymograph', () => {
+    const s = armed();
+    expect(run(s, select('m_A')).cutFrom).toEqual(FROM);
+    expect(run(s, select('m_B')).cutFrom).toBeNull();
+    expect(run(s, select(null)).cutFrom).toBeNull();
+    expect(run(s, setTool('draw')).cutFrom).toBeNull();
+    expect(run(s, LOAD).cutFrom).toBeNull();
+    expect(run(s, cutFrom(null)).cutFrom).toBeNull();
+    // The trajectory it was to cut is gone (Delete, an undo, a re-detection).
+    const gone = run(s, apply({ type: 'deleteTrajectory', id: 'm_A' }));
+    expect(gone.cutFrom).toBeNull();
+    const redetected = run(s, {
+      type: 'replaceAll',
+      trajectories: [A],
+      detection: DET2,
+    });
+    expect(redetected.cutFrom).toBeNull();
+  });
+
+  it('an edit of the selected trajectory keeps the line', () => {
+    expect(run(armed(), MOVE).cutFrom).toEqual(FROM);
+    // A refused edit of another trajectory changes nothing either.
+    const refused = apply({ type: 'deleteVertex', id: 'm_B', vertexIndex: 0 });
+    expect(run(armed(), refused).cutFrom).toEqual(FROM);
+  });
+
+  it('an edit that selects another trajectory drops the line, which was drawn for the first', () => {
+    const onB = apply({
+      type: 'moveVertex',
+      id: 'm_B',
+      vertexIndex: 0,
+      row: 21,
+      column: 41,
+    });
+    const s = run(armed(), onB);
+    expect(s.selectedId).toBe('m_B');
+    expect(s.cutFrom).toBeNull();
+  });
+});
+
 describe('read only', () => {
   const LOAD_READ_ONLY = { ...LOAD, readOnly: true } as TrajectoryEditorAction;
   const readOnly = run(initialTrajectoryEditorState, LOAD_READ_ONLY);
@@ -923,6 +1014,7 @@ describe('read only', () => {
     ['finishDraft', FINISH],
     ['cancelDraft', { type: 'cancelDraft' }],
     ['setMergeFrom', mergeFrom('m_A', 5)],
+    ['setCutFrom', cutFrom({ row: 4.5, column: 0 })],
     ['setTool draw', setTool('draw')],
     ['setTool split', setTool('split')],
     ['setTool merge', setTool('merge')],
@@ -974,6 +1066,27 @@ describe('useTrajectoryEditor', () => {
     expect(list[0].id).toBe('m_A');
     expect(list[1].id).toMatch(/^s_[0-9a-f]{8}$/);
     expect(editor.current.state.selectedId).toBe(list[1].id);
+  });
+
+  it('mints the id of a cut-off piece', () => {
+    const editor = start();
+    const from = { row: 4.5, column: -0.5 };
+    act(() => {
+      editor.current.setTool('split');
+      editor.current.select('m_A');
+      editor.current.setCutFrom(from);
+    });
+    act(() =>
+      editor.current.apply({
+        type: 'cut',
+        id: 'm_A',
+        from,
+        to: { row: 4.5, column: 199.5 },
+      })
+    );
+    const list = editor.current.present!.trajectories;
+    expect(list).toHaveLength(3);
+    expect(list[1].id).toMatch(/^s_[0-9a-f]{8}$/);
   });
 
   it('mints the id of a drawn trajectory', () => {

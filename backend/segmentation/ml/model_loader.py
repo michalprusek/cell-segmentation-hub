@@ -60,6 +60,7 @@ except ImportError as e:
 _microtubule_import_error = None
 try:
     from models.microtubule import MicrotubuleModel
+    from models.microtubule.vote_map_cache import can_release_memory, release_free_memory
 except ImportError as e:
     logger.warning(
         f"Could not import MicrotubuleModel: {e}. "
@@ -67,6 +68,12 @@ except ImportError as e:
     )
     MicrotubuleModel = None
     _microtubule_import_error = e
+
+    def release_free_memory() -> bool:
+        return False
+
+    def can_release_memory() -> bool:
+        return False
 
 # Optional SegFormer-B0 spheroid model import (requires transformers).
 _segformer_import_error = None
@@ -574,9 +581,18 @@ class ModelLoader:
                         f"{_microtubule_import_error}"
                     )
                 model = MicrotubuleModel()
+                # load_weights also makes the store of the /segment maps kept for the
+                # temporal vote (wrapper.enable_map_cache).
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
-                logger.info(f"Successfully loaded microtubule model from: {weights_full_path}")
+                cache = model.map_cache
+                # `is not None`: an empty store has a length, 0, and so tests false.
+                kept = (
+                    f"vote map cache {cache.budget_bytes // 2**20} MiB for {cache.max_age_s:.0f} s, "
+                    f"memory hand-back {'on' if can_release_memory() else 'off (no glibc)'}"
+                    if cache is not None else "vote map cache off"
+                )
+                logger.info(f"Successfully loaded microtubule model from: {weights_full_path} ({kept})")
                 return model
             elif model_name == 'microcapsule':
                 # Microcapsule distilled U-Net — the wrapper builds the smp
@@ -785,6 +801,9 @@ class ModelLoader:
                 del self.loaded_models[lru_model]
                 self._last_used.pop(lru_model, None)
                 self._models_in_use.pop(lru_model, None)
+                # The model's CPU memory, the microtubule model's kept vote maps among it, went
+                # back to the C heap with it; hand the free pages to the system.
+                release_free_memory()
 
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
@@ -2072,7 +2091,8 @@ class ModelLoader:
                             threshold: Optional[float] = None,
                             timeout: Optional[float] = None,
                             include_prob: bool = False,
-                            frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
+                            frame_shifts: Optional[List[List[int]]] = None,
+                            remember_maps: bool = False) -> Dict[str, Any]:
         """Run the microtubule model (V16 DEB_S4 ep040: ResEnc-M + instancer L+H) on one frame.
 
         Differs from the standard predict() path:
@@ -2098,6 +2118,11 @@ class ModelLoader:
 
         ``frame_shifts``: the shifts a stored video frame went through
         (``MicrotubuleModel.predict``); ``None`` is the whole frame.
+
+        ``remember_maps`` keeps the frame's map for its temporal vote
+        (``MicrotubuleModel.enable_map_cache``). The /segment route asks for it: a video frame's
+        vote then decodes the map its stored curves came from instead of running the network
+        again. Other callers have no vote to come and leave it off.
         """
         import time as _time
 
@@ -2118,7 +2143,8 @@ class ModelLoader:
             image_np = _mt_image_array(image)
 
             result = mt_model.predict(
-                image_np, seed_threshold=threshold, frame_shifts=frame_shifts
+                image_np, seed_threshold=threshold, frame_shifts=frame_shifts,
+                remember_maps=remember_maps,
             )
             threshold_used = (
                 threshold if threshold is not None
@@ -2161,6 +2187,25 @@ class ModelLoader:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
+    def drop_vote_maps(self) -> int:
+        """Drop the /segment maps kept for microtubule votes and hand free memory back.
+
+        The /segment route calls this before a frame large enough to need it. Returns the
+        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing. The memory
+        is handed back even then: votes may have taken maps since the last sweep, and an
+        unloaded model's store went without counting its maps as freed.
+        """
+        model = self.loaded_models.get('microtubule')
+        cache = getattr(model, 'map_cache', None)
+        if cache is None:
+            release_free_memory()
+            return 0
+        dropped = cache.clear()
+        cache.release_memory()
+        if dropped:
+            logger.info("Dropped %d MiB of vote maps before a large frame", dropped // 2**20)
+        return dropped
+
     def predict_microtubule_voted(self, image: Image.Image, neighbours_rc,
                                   frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
         """Frame t of a microtubule video, decoded with the vote of frames t-1 and t+1.
@@ -2188,10 +2233,11 @@ class ModelLoader:
             )
             voted = result["voted"]
             logger.info(
-                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs",
+                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs (maps %s)",
                 None if result["per_frame"] is None else len(result["per_frame"]),
                 None if voted is None else len(voted),
                 _time.time() - start_time,
+                result.get("maps"),
             )
             return {
                 **result,

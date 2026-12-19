@@ -5,7 +5,10 @@ middle frame (``make_mt_fixture_vote.py`` beside it). The decoder level, from th
 runs in CI as ``segmentation_cpu_tests/test_mt_temporal_vote.py``; this adds the network and the
 PNG, and skips without the checkpoint like ``test_microtubule_reference_v16.py``. On the research
 box (L40S) the same code reproduced the fixture and 211 of 211 real interior frames bit for bit;
-another card gets the tolerance classes of ``reference_check``. ``MT_REF_STRICT=1`` demands identity.
+another card gets the tolerance classes of ``reference_check``. ``MT_REF_STRICT=1`` demands identity,
+which holds only on the research's OpenCV 5: the ML image's 4.11 thins 2 of the fixture's 39 voted
+curves to other points within the same tolerance (``segmentation_cpu_tests/test_mt_temporal_vote.py``),
+so there the strict test skips.
 """
 from __future__ import annotations
 
@@ -55,6 +58,10 @@ def test_fixture_frame_through_the_checkpoint_gives_the_research_vote(loaded):
     out = model.predict_voted(image, neighbours)
     expected = [np.asarray(c, float) for c in ref["voted_rc"]]
     if os.environ.get("MT_REF_STRICT") == "1":
+        import cv2
+
+        if int(cv2.__version__.split(".")[0]) < 5:
+            pytest.skip(f"identity needs the research's OpenCV 5 thinning; this is {cv2.__version__}")
         assert same_curves(out["voted"], expected, atol=1e-6)
         assert verdict(out["per_frame"], out["voted"], curves[1]) == (True, None, True)
         return

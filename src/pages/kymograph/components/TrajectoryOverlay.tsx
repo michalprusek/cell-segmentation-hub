@@ -18,6 +18,7 @@ import type { KymoTool } from '../hooks/useTrajectoryEditor';
 import {
   columnAtRow,
   editableAnchors,
+  type KymoCutPoint,
   type KymoGeometry,
   type TrajectoryEditCommand,
   type TrajectoryEnd,
@@ -38,6 +39,8 @@ export interface TrajectoryOverlayProps {
   hoveredId: string | null;
   draft: readonly KymoPoint[];
   mergeFrom: { id: string; row: number } | null;
+  /** Where the Split tool's cut line starts; null before its first click. */
+  cutFrom?: KymoCutPoint | null;
   /** frameIndex values where the microtubule's geometry changed. */
   changedFrames: readonly number[] | null;
   onSelect(id: string | null): void;
@@ -49,6 +52,9 @@ export interface TrajectoryOverlayProps {
    *  anything is drawn: the drawing continues that trajectory from there. */
   onStartExtension(id: string, end: TrajectoryEnd): void;
   onMergeFrom(node: { id: string; row: number } | null): void;
+  /** The first click of a cut line (the Split tool, with a trajectory
+   *  selected). The second sends the `cut` command. */
+  onCutFrom?: (point: KymoCutPoint) => void;
   onRowFocus(row: number): void;
   /** false: the trajectories, the drawing, the merge mark and the vertex
    *  handles are not drawn (the user hid them to see the kymograph under
@@ -68,6 +74,8 @@ const HANDLE_STROKE = 1.5;
 const MERGE_MARK_RADIUS = 6;
 const DRAFT_DASH = '4 3';
 const DRAFT_COLOUR = '#facc15';
+/** The Split tool's colour, as its mode border and the video editor's Slice. */
+const CUT_COLOUR = '#f59e0b';
 const CHANGED_FILL = 'rgba(251, 191, 36, 0.18)';
 /** A press that moved further than this was a pan (or a drag), not a click. */
 const CLICK_SLOP_PX = 4;
@@ -118,6 +126,7 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     hoveredId,
     draft,
     mergeFrom,
+    cutFrom = null,
     changedFrames,
     trajectoriesVisible = true,
   } = props;
@@ -138,6 +147,29 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       column: clamp(p.column, 0, nColumns - 1),
     };
   };
+
+  /** The pointer where it is, not rounded to a row: a cut line's end. */
+  const exactPointer = (e: {
+    clientX: number;
+    clientY: number;
+  }): KymoCutPoint => {
+    const p = props.toKymo(e.clientX, e.clientY);
+    return {
+      row: clamp(p.row, -0.5, nRows - 0.5),
+      column: clamp(p.column, -0.5, nColumns - 0.5),
+    };
+  };
+  // Where the cut line being drawn ends: under the pointer. Kept where the
+  // pointer is on the screen and mapped at every render, as the click that
+  // ends the line will be: a zoom from the keyboard (+, −, 0) moves the
+  // kymograph under a pointer that stays put.
+  const [cutPointer, setCutPointer] = useState<{
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const cutTo = cutPointer && exactPointer(cutPointer);
+  // Where the last click of the Split tool was, on the screen.
+  const lastCutClick = useRef<{ x: number; y: number } | null>(null);
 
   // The window listeners of a drag outlive the render that started it.
   const latest = useRef({
@@ -201,6 +233,9 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
     editable && trajectoriesVisible
       ? trajectories.find(tr => tr.id === selectedId)
       : undefined;
+  // A cut line is drawn on the selected trajectory, with the Split tool.
+  const cutting = tool === 'split' && selected !== undefined;
+  const cutLine = cutting && cutFrom !== null ? cutFrom : null;
   const anchors = useMemo(
     () => (selected ? editableAnchors(selected, geometry) : []),
     [selected, geometry]
@@ -264,8 +299,41 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       return;
     }
     if (tool === 'draw') placeDraftPoint(e);
+    else if (tool === 'split') cutClick(null, e);
     else if (tool === 'merge' && mergeFrom) props.onMergeFrom(null);
     else if (tool === 'select') props.onSelect(null);
+  };
+
+  /**
+   * The Split tool, step by step as the video editor's Slice: a click on a
+   * trajectory selects it, then two clicks anywhere draw the line that cuts
+   * it. Until a trajectory is selected, a click on empty space does nothing.
+   */
+  const cutClick = (tr: KymoTrajectory | null, e: ReactMouseEvent) => {
+    const last = lastCutClick.current;
+    lastCutClick.current = { x: e.clientX, y: e.clientY };
+    // The second click of a double click, on the spot of the first, would end
+    // the line where it starts (or start one where the first selected). A
+    // quick click elsewhere is a point like any other: at a high zoom a short
+    // line takes two quick clicks.
+    if (
+      e.detail > 1 &&
+      (!last ||
+        Math.hypot(e.clientX - last.x, e.clientY - last.y) <= CLICK_SLOP_PX)
+    ) {
+      return;
+    }
+    if (!selected) {
+      if (tr) props.onSelect(tr.id);
+      return;
+    }
+    const at = exactPointer(e);
+    if (cutFrom === null) {
+      props.onCutFrom?.(at);
+      setCutPointer({ clientX: e.clientX, clientY: e.clientY });
+    } else {
+      props.onCommand({ type: 'cut', id: selected.id, from: cutFrom, to: at });
+    }
   };
 
   const onLineClick = (tr: KymoTrajectory, e: ReactMouseEvent) => {
@@ -277,10 +345,12 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
       props.onCommand({ type: 'deleteTrajectory', id: tr.id });
       return;
     }
-    const { row } = pointer(e);
     if (tool === 'split') {
-      props.onCommand({ type: 'split', id: tr.id, row });
-    } else if (tool === 'merge') {
+      cutClick(tr, e);
+      return;
+    }
+    const { row } = pointer(e);
+    if (tool === 'merge') {
       if (mergeFrom && mergeFrom.id !== tr.id) {
         props.onCommand({
           type: 'merge',
@@ -354,7 +424,12 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
   }, [mergeFrom, trajectories, geometry]);
 
   return (
-    <g onMouseMove={e => props.onRowFocus(pointer(e).row)}>
+    <g
+      onMouseMove={e => {
+        props.onRowFocus(pointer(e).row);
+        if (cutLine) setCutPointer({ clientX: e.clientX, clientY: e.clientY });
+      }}
+    >
       <g
         onMouseDown={e => {
           pressRef.current = { x: e.clientX, y: e.clientY };
@@ -363,7 +438,9 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         onDoubleClick={() => {
           if (tool === 'draw') props.onFinishDraft();
         }}
-        style={{ cursor: tool === 'draw' ? 'crosshair' : undefined }}
+        style={{
+          cursor: tool === 'draw' || cutting ? 'crosshair' : undefined,
+        }}
       >
         {/* Pixel edges are half a pixel around their centres: the whole
             image is -0.5 .. nColumns - 0.5 by -0.5 .. nRows - 0.5. */}
@@ -470,7 +547,31 @@ export function TrajectoryOverlay(props: TrajectoryOverlayProps) {
         />
       )}
 
+      {cutLine && (
+        <g pointerEvents="none">
+          <line
+            data-testid="cut-line"
+            x1={cutLine.column}
+            y1={cutLine.row}
+            x2={(cutTo ?? cutLine).column}
+            y2={(cutTo ?? cutLine).row}
+            stroke={CUT_COLOUR}
+            strokeWidth={LINE_WIDTH / scale}
+            strokeDasharray={scaledDash(DRAFT_DASH, scale)}
+          />
+          <circle
+            data-testid="cut-from"
+            cx={cutLine.column}
+            cy={cutLine.row}
+            r={HANDLE_RADIUS / scale}
+            fill={CUT_COLOUR}
+          />
+        </g>
+      )}
+
+      {/* No handles while cutting: a click there is a point of the line. */}
       {selected &&
+        !cutting &&
         anchors.map((_, i) => {
           const at = anchorAt(i);
           if (!at) return null;
