@@ -251,6 +251,24 @@ def test_one_answer_for_every_well_recorded_twice_beside_each_wells_own_is_taken
         "answers to questions this folder does not ask: Q5 *")
 
 
+def test_a_dropped_partner_answer_says_why_its_question_is_not_asked():
+    # Review of #722, nit 11: the card's reasons for a dropped Q3 no run test
+    # reaches. The rules pair TIRF 488 with 488 InSol, IRM is not measured,
+    # and a channel the folder does not hold is asked nothing.
+    lay = layout.resolve(fakes.classic(["D04"]))
+    p = layout.headless_plan(lay, on_question="stop")
+
+    def why(target, value):
+        return layout.answer_no_longer_applies(lay, p, Answer("Q3", target, value, "user"))
+
+    assert why("TIRF_488", "none") == {"question": "Q3", "target": "TIRF 488", "answer": "none",
+                                       "reason": "partnerByRule", "solution": "488 InSol"}
+    assert why("IRM", "488_InSol") == {"question": "Q3", "target": "IRM", "answer": "488 InSol",
+                                       "reason": "notMeasured"}
+    assert why("TIRF_640", "640_InSol") == {"question": "Q3", "target": "TIRF_640", "answer": "640_InSol",
+                                            "reason": "notAsked"}
+
+
 def test_a_part_the_run_does_not_read_is_not_asked_about():
     # E05 lacks 488 InSol, which no measured channel reads once Q3 says "none":
     # whether E05 lacks anything is known only then, so its Q6 waits for Q3.
