@@ -60,6 +60,7 @@ except ImportError as e:
 _microtubule_import_error = None
 try:
     from models.microtubule import MicrotubuleModel
+    from models.microtubule.vote_map_cache import can_release_memory, release_free_memory
 except ImportError as e:
     logger.warning(
         f"Could not import MicrotubuleModel: {e}. "
@@ -67,6 +68,12 @@ except ImportError as e:
     )
     MicrotubuleModel = None
     _microtubule_import_error = e
+
+    def release_free_memory() -> bool:
+        return False
+
+    def can_release_memory() -> bool:
+        return False
 
 # Optional SegFormer-B0 spheroid model import (requires transformers).
 _segformer_import_error = None
@@ -579,11 +586,13 @@ class ModelLoader:
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
                 cache = model.map_cache
-                logger.info(
-                    f"Successfully loaded microtubule model from: {weights_full_path} "
-                    f"(vote map cache {cache.budget_bytes // 2**20 if cache else 0} MiB, "
-                    f"{cache.max_age_s if cache else 0:.0f} s)"
+                # `is not None`: an empty store has a length, 0, and so tests false.
+                kept = (
+                    f"vote map cache {cache.budget_bytes // 2**20} MiB for {cache.max_age_s:.0f} s, "
+                    f"memory hand-back {'on' if can_release_memory() else 'off (no glibc)'}"
+                    if cache is not None else "vote map cache off"
                 )
+                logger.info(f"Successfully loaded microtubule model from: {weights_full_path} ({kept})")
                 return model
             elif model_name == 'microcapsule':
                 # Microcapsule distilled U-Net — the wrapper builds the smp
@@ -792,6 +801,9 @@ class ModelLoader:
                 del self.loaded_models[lru_model]
                 self._last_used.pop(lru_model, None)
                 self._models_in_use.pop(lru_model, None)
+                # The model's CPU memory, the microtubule model's kept vote maps among it, went
+                # back to the C heap with it; hand the free pages to the system.
+                release_free_memory()
 
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
@@ -2176,18 +2188,21 @@ class ModelLoader:
                 torch.cuda.empty_cache()
 
     def drop_vote_maps(self) -> int:
-        """Drop the /segment maps kept for microtubule votes and hand their memory back.
+        """Drop the /segment maps kept for microtubule votes and hand free memory back.
 
         The /segment route calls this before a frame large enough to need it. Returns the
-        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing.
+        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing. The memory
+        is handed back even then: votes may have taken maps since the last sweep, and an
+        unloaded model's store went without counting its maps as freed.
         """
         model = self.loaded_models.get('microtubule')
         cache = getattr(model, 'map_cache', None)
         if cache is None:
+            release_free_memory()
             return 0
         dropped = cache.clear()
+        cache.release_memory()
         if dropped:
-            cache.release_memory()
             logger.info("Dropped %d MiB of vote maps before a large frame", dropped // 2**20)
         return dropped
 

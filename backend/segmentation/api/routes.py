@@ -423,19 +423,23 @@ def _dispatch_inference(
     `_INFERENCE_EXECUTOR` instead of running it on the event loop. The branch
     bodies are unchanged; only their residence is.
     """
+    # From the header: the frame is not decoded yet, and `prepare_for_model`
+    # changes its depth, never its size.
+    pixels = image.size[0] * image.size[1]
+    if pixels > VOTE_MAX_PIXELS:
+        # A frame this large, of any model, may need every byte the pod has; the maps kept
+        # for microtubule votes (up to 2 GiB) only save time. They go before the decode,
+        # which is a peak of its own. No lock needed: the store has its own, and a vote owns
+        # any map it took. It is also a frame the vote refuses, so it keeps no map of its own
+        # below.
+        loader.drop_vote_maps()
     # Before the lock: this is CPU work on the caller's own image and needs
     # nothing the lock protects. See `input_depth` for why it exists at all.
     decode_or_400(image)
     for extra in extra_images:
         decode_or_400(extra)
     image, input_conversion = prepare_for_model(image, model)
-    pixels = image.size[0] * image.size[1]
     with _inference_lock:
-        if pixels > VOTE_MAX_PIXELS:
-            # A frame this large, of any model, may need every byte the pod has; the maps kept
-            # for microtubule votes (up to 2 GiB) only save time. It is also a frame the vote
-            # refuses, so it keeps no map of its own below.
-            loader.drop_vote_maps()
         if model == 'neurite_soma_classical':
             # Classical ridge filter on ONE image merged from N channels. It
             # runs on the CPU and holds no GPU memory, but it stays under the

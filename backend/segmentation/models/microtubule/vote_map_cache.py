@@ -88,7 +88,11 @@ def budget_from_env(environ=os.environ) -> int:
 def max_age_from_env(environ=os.environ) -> float:
     """The longest wait, in seconds: the default for an unset, empty, unreadable or non-positive value."""
     seconds = _env_int(environ, MAX_AGE_ENV, DEFAULT_MAX_AGE_S)
-    return float(seconds if seconds > 0 else DEFAULT_MAX_AGE_S)
+    if seconds <= 0:
+        logger.warning("%s=%s is not a positive number of seconds; using %s s", MAX_AGE_ENV, seconds,
+                       DEFAULT_MAX_AGE_S)
+        seconds = DEFAULT_MAX_AGE_S
+    return float(seconds)
 
 
 def frame_key(image_np: np.ndarray, frame_shifts) -> bytes:
@@ -110,9 +114,12 @@ def frame_key(image_np: np.ndarray, frame_shifts) -> bytes:
 
 def _find_malloc_trim() -> Optional[Callable[[int], int]]:
     try:
-        return ctypes.CDLL("libc.so.6").malloc_trim
+        trim = ctypes.CDLL("libc.so.6").malloc_trim
     except (OSError, AttributeError):
         return None
+    trim.argtypes = [ctypes.c_size_t]
+    trim.restype = ctypes.c_int
+    return trim
 
 
 _MALLOC_TRIM = _find_malloc_trim()
@@ -129,13 +136,24 @@ def release_free_memory() -> bool:
     return True
 
 
-def _sweep_until_gone(ref: "weakref.ref[MapCache]", interval: float) -> None:
+def can_release_memory() -> bool:
+    """Whether ``release_free_memory`` does anything here (glibc), for the model's load log."""
+    return _MALLOC_TRIM is not None
+
+
+def _sweep_until_gone(ref: "weakref.ref[MapCache]", interval: float, release: Callable[[], bool]) -> None:
     # A weak reference: the sweep must not keep a cache alive whose model was unloaded or
-    # replaced (``MicrotubuleModel.load_weights``); it ends at the first tick after that.
+    # replaced (``MicrotubuleModel.load_weights``). It ends at the first tick after that, and
+    # hands memory back on its way out: the store took its maps with it, and with them its
+    # count of the bytes they freed.
     while True:
         time.sleep(interval)
         cache = ref()
         if cache is None:
+            try:
+                release()
+            except Exception:  # pragma: no cover - the last act of a daemon thread
+                logger.exception("handing back the memory of a dropped vote map store failed")
             return
         try:
             cache.sweep()
@@ -196,13 +214,22 @@ class MapCache:
     def _start_sweeper_locked(self) -> None:
         if self._sweeper is not None or self._sweep_interval_s <= 0:
             return
-        self._sweeper = threading.Thread(
+        sweeper = threading.Thread(
             target=_sweep_until_gone,
-            args=(weakref.ref(self), self._sweep_interval_s),
+            args=(weakref.ref(self), self._sweep_interval_s, self._release),
             name="vote-map-sweep",
-            daemon=True,
+            daemon=True,  # it sleeps until its store goes; shutdown must not wait for that
         )
-        self._sweeper.start()
+        try:
+            sweeper.start()
+        except RuntimeError:
+            # No thread to be had (a thread or process limit). The map is kept all the same and
+            # storing one still drops the old ones; only the sweep without traffic is lost.
+            logger.warning("the vote map sweep could not start; old maps now go only when a map "
+                           "is stored", exc_info=True)
+            self._sweep_interval_s = 0.0
+            return
+        self._sweeper = sweeper
 
     def put(self, key: bytes, prob16: np.ndarray, native_shape) -> bool:
         """Keep ``prob16`` (float16, eval scale) for ``key``; False when it does not fit at all."""

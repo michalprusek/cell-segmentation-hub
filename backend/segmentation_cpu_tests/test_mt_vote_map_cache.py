@@ -11,6 +11,9 @@ import asyncio
 import gc
 import io
 import json
+import logging
+import platform
+import sys
 import threading
 
 import numpy as np
@@ -215,14 +218,16 @@ class _Recorder:
     device = "cpu"
 
     def __init__(self):
-        self.kwargs, self.dropped, self.inputs = None, 0, []
+        self.kwargs, self.dropped, self.inputs, self.events = None, 0, [], []
 
     def predict_microtubule(self, image, **kwargs):
+        self.events.append("predict")
         self.kwargs = kwargs
         self.inputs.append(("segment", image.mode, frame_key(np.asarray(image), kwargs.get("frame_shifts"))))
         return {"polygons": [], "polylines": [], "image_size": {"width": image.size[0], "height": image.size[1]}}
 
     def predict(self, *a, **k):
+        self.events.append("predict")
         return {"polygons": []}
 
     def predict_microtubule_voted(self, image, neighbours_rc, frame_shifts=None):
@@ -232,6 +237,7 @@ class _Recorder:
                 "image_size": {"width": image.size[0], "height": image.size[1]}}
 
     def drop_vote_maps(self):
+        self.events.append("drop")
         self.dropped += 1
         return 0
 
@@ -254,13 +260,24 @@ def test_segment_keeps_the_map_of_a_frame_the_vote_takes_and_only_then(size, kee
     assert loader.dropped == (0 if keeps else 1)
 
 
-@pytest.mark.parametrize("size, drops", [((6000, 6000), 0), ((6001, 6000), 1)])
-def test_a_frame_of_any_model_too_large_for_the_vote_drops_the_maps_first(size, drops):
+@pytest.mark.parametrize("model", ["hrnet", "microtubule"])
+@pytest.mark.parametrize("size, events", [((6000, 6000), ["decode", "predict"]),
+                                          ((6001, 6000), ["drop", "decode", "predict"])])
+def test_a_frame_of_any_model_too_large_for_the_vote_drops_the_maps_before_its_decode(
+        monkeypatch, model, size, events):
     from PIL import Image
 
+    routes = _routes()
     loader = _Recorder()
-    _routes()._dispatch_inference(loader, "hrnet", Image.new("L", size), 0.5, True)
-    assert loader.dropped == drops
+    decode = routes.decode_or_400
+
+    def recorded(image):
+        loader.events.append("decode")
+        decode(image)
+
+    monkeypatch.setattr(routes, "decode_or_400", recorded)
+    routes._dispatch_inference(loader, model, Image.new("L", size), 0.5, True)
+    assert loader.events == events
 
 
 class _StaysConnected:
@@ -400,6 +417,12 @@ def test_the_longest_wait_comes_from_the_environment(raw, seconds):
     assert max_age_from_env(env) == float(seconds)
 
 
+def test_a_longest_wait_that_is_not_positive_is_logged(caplog):
+    with caplog.at_level(logging.WARNING, logger=vote_map_cache.logger.name):
+        assert max_age_from_env({MAX_AGE_ENV: "0"}) == float(DEFAULT_MAX_AGE_S)
+    assert any(MAX_AGE_ENV in r.getMessage() for r in caplog.records)
+
+
 class _Clock:
     def __init__(self):
         self.now = 1000.0
@@ -504,22 +527,58 @@ def _wait_for(condition, timeout=5.0):
 
 
 def test_old_maps_go_without_any_request():
-    clock, release = _Clock(), _Release()
-    cache = MapCache(4 * RELEASE_AFTER_BYTES, 100.0, clock=clock, release=release, sweep_interval_s=0.01)
+    clock, held, lock = _Clock(), [], []
+    # The lock is free while memory is handed back: a vote taking its map does not wait for it.
+    # (The release sees the lock, not the store: the sweep holds the release, and must not hold
+    # the store through it.)
+    cache = MapCache(4 * RELEASE_AFTER_BYTES, 100.0, clock=clock,
+                     release=lambda: held.append(lock[0].locked()) or True, sweep_interval_s=0.01)
+    lock.append(cache._lock)
     cache.put(b"a", _map(RELEASE_AFTER_BYTES), (1, 1))
+    assert cache._sweeper.daemon  # shutdown does not wait for a thread that sleeps
     clock.now += 101
-    assert _wait_for(lambda: len(cache) == 0 and release.calls == 1)
+    assert _wait_for(lambda: len(cache) == 0 and held == [False])
 
 
-def test_the_sweep_does_not_keep_a_dropped_store_alive():
-    cache = MapCache(10_000, 100.0, sweep_interval_s=0.01)
+class _CountingClock(_Clock):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        return self.now
+
+
+def test_the_sweep_does_not_keep_a_dropped_store_alive_and_hands_its_memory_back():
+    clock, release = _CountingClock(), _Release()
+    cache = MapCache(10_000, 100.0, clock=clock, release=release, sweep_interval_s=0.01)
     cache.put(b"a", _map(2_000), (1, 1))
     sweeper = cache._sweeper
     assert sweeper is not None and sweeper.is_alive()
+    # Let it sweep once first: a sweep that held on to the store would show only after one.
+    stored = clock.calls
+    assert _wait_for(lambda: clock.calls > stored)
+    assert release.calls == 0
     del cache
     gc.collect()
     sweeper.join(timeout=5.0)
     assert not sweeper.is_alive()
+    # The store went with its maps and its count of freed bytes: memory is handed back once.
+    assert release.calls == 1
+
+
+def test_a_store_that_cannot_start_its_sweep_still_keeps_maps(monkeypatch, caplog):
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(vote_map_cache.threading.Thread, "start", refuse)
+    cache = MapCache(10_000, 100.0, sweep_interval_s=0.01)
+    with caplog.at_level(logging.WARNING, logger=vote_map_cache.logger.name):
+        assert cache.put(b"a", _map(2_000), (1, 1)) is True
+        assert cache.put(b"b", _map(2_000), (1, 1)) is True
+    assert len(cache) == 2 and cache._sweeper is None
+    assert sum("could not start" in r.getMessage() for r in caplog.records) == 1  # tried once
 
 
 def test_an_empty_store_starts_no_sweep():
@@ -530,3 +589,19 @@ def test_an_empty_store_starts_no_sweep():
 def test_releasing_memory_is_a_no_op_without_glibc(monkeypatch):
     monkeypatch.setattr(vote_map_cache, "_MALLOC_TRIM", None)
     assert vote_map_cache.release_free_memory() is False
+    assert vote_map_cache.can_release_memory() is False
+
+
+def test_releasing_memory_trims_the_whole_heap(monkeypatch):
+    calls = []
+    monkeypatch.setattr(vote_map_cache, "_MALLOC_TRIM", lambda pad: calls.append(pad) or 1)
+    assert vote_map_cache.release_free_memory() is True
+    assert calls == [0]  # pad 0: keep no free memory at the top of the heap either
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") and platform.libc_ver()[0] == "glibc"),
+                    reason="malloc_trim is glibc's; the ML image is Debian")
+def test_memory_is_handed_back_for_real_on_glibc():
+    assert vote_map_cache.can_release_memory() is True
+    assert vote_map_cache._find_malloc_trim().argtypes is not None
+    assert vote_map_cache.release_free_memory() is True
