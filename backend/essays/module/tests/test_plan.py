@@ -236,6 +236,21 @@ def test_one_answer_for_every_well_recorded_twice():
     assert layout.apply_answers(lay, p.answers) == p
 
 
+def test_one_answer_for_every_well_recorded_twice_beside_each_wells_own_is_taken():
+    # Review of #722, nit 10: with every well recorded twice answered on its
+    # own, "*" decides nothing. The set is taken, as before #718, and not
+    # refused as an answer a later round left unasked.
+    lay = layout.resolve(_twice(("D05", "D06")))
+    given = [Answer("Q5", "*", "1", "user"), Answer("Q5", "D05", "2", "user"), Answer("Q5", "D06", "both", "user")]
+    assert layout.answers_problem(lay, given) is None
+    assert layout.answers_problem(lay, given, headless=True) is None
+    assert layout.apply_answers(lay, given).duplicates == {"D05": "2", "D06": "both"}
+    # A "*" with no well recorded twice still answers a question nobody asks.
+    single = layout.resolve(fakes.classic(["D04"]))
+    assert layout.answers_problem(single, [Answer("Q5", "*", "1", "user")]) == (
+        "answers to questions this folder does not ask: Q5 *")
+
+
 def test_a_part_the_run_does_not_read_is_not_asked_about():
     # E05 lacks 488 InSol, which no measured channel reads once Q3 says "none":
     # whether E05 lacks anything is known only then, so its Q6 waits for Q3.

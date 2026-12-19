@@ -1778,6 +1778,12 @@ def _unfollowed(layout: Layout, base: "Sequence[Answer]", taken: "Sequence[Answe
     d = _decide(base_channels, layout.wells, given, _stored_excitations(layout.files, keys),
                 _accepted_recordings(layout.files, keys, layout.wells))
     followed = {(a.q, a.target) for a in d.applied}
+    # Q5 "*" is the choice for every well recorded twice that has none of its
+    # own. While the plan follows a well's Q5 its round is asked, and a "*"
+    # every such well overrides decides nothing, as it did before #718; it is
+    # not an answer a later round left unasked (review of #722, nit 10).
+    if any(q == "Q5" for q, _ in followed):
+        followed.add(("Q5", "*"))
     lost = [a for a in taken if (a.q, a.target) not in followed]
     if not lost:
         return None
