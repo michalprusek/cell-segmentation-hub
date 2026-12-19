@@ -4104,12 +4104,10 @@ export default {
       'Ein Export dieser Videos wartet, bis ihr Tracking abgeschlossen ist, damit er Track-IDs (und die Wachstumsraten der Mikrotubuli) enthält.',
     failedHint:
       'Ein Video, dessen Tracking fehlgeschlagen ist, hat keine Track-IDs (und keine Wachstumsraten der Mikrotubuli). Wird eines seiner Einzelbilder erneut segmentiert, läuft das Tracking erneut.',
-    doneToast:
-      'Tracking von {{name}} abgeschlossen',
+    doneToast: 'Tracking von {{name}} abgeschlossen',
     failedToast:
       'Tracking von {{name}} fehlgeschlagen: Das Video hat keine Track-IDs',
-    exportWaitStatus:
-      'Warten auf den Abschluss des Trackings von {{videos}}…',
+    exportWaitStatus: 'Warten auf den Abschluss des Trackings von {{videos}}…',
     exportNoticeRunning:
       'Das Tracking von {{videos}} ist noch nicht abgeschlossen. Der Export wartet darauf, damit er Track-IDs (und die Wachstumsraten der Mikrotubuli) enthält.',
     exportNoticeFailed:

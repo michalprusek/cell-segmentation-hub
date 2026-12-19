@@ -4091,12 +4091,9 @@ export default {
       'Un export de ces vidéos attend la fin de leur suivi, afin d’inclure les trackId (et les vitesses de croissance des microtubules).',
     failedHint:
       'Une vidéo dont le suivi a échoué n’a pas de trackId (ni de vitesses de croissance des microtubules). Segmenter à nouveau l’une de ses images relance le suivi.',
-    doneToast:
-      'Le suivi de {{name}} est terminé',
-    failedToast:
-      'Le suivi de {{name}} a échoué : la vidéo n’a pas de trackId',
-    exportWaitStatus:
-      'En attente de la fin du suivi de {{videos}}…',
+    doneToast: 'Le suivi de {{name}} est terminé',
+    failedToast: 'Le suivi de {{name}} a échoué : la vidéo n’a pas de trackId',
+    exportWaitStatus: 'En attente de la fin du suivi de {{videos}}…',
     exportNoticeRunning:
       'Le suivi de {{videos}} n’est pas encore terminé. L’export l’attend, afin d’inclure les trackId (et les vitesses de croissance des microtubules).',
     exportNoticeFailed:

@@ -3799,18 +3799,14 @@ export default {
       '导出这些视频时会等待其追踪完成，以便包含 trackId（以及微管的生长速率）。',
     failedHint:
       '追踪失败的视频没有 trackId（也没有微管的生长速率）。重新分割其中任意一帧即可重新追踪。',
-    doneToast:
-      '{{name}} 的追踪已完成',
-    failedToast:
-      '{{name}} 的追踪失败：该视频没有 trackId',
-    exportWaitStatus:
-      '正在等待 {{videos}} 的追踪完成…',
+    doneToast: '{{name}} 的追踪已完成',
+    failedToast: '{{name}} 的追踪失败：该视频没有 trackId',
+    exportWaitStatus: '正在等待 {{videos}} 的追踪完成…',
     exportNoticeRunning:
       '{{videos}} 的追踪尚未完成。导出会等待其完成，以便包含 trackId（以及微管的生长速率）。',
     exportNoticeFailed:
       '{{videos}} 的追踪失败：这些视频导出时不含 trackId（也不含微管的生长速率）。',
-    exportFailedToast:
-      '由于追踪失败，以下视频导出时不含 trackId：{{videos}}',
+    exportFailedToast: '由于追踪失败，以下视频导出时不含 trackId：{{videos}}',
   },
   admin: {
     navLabel: '管理',

@@ -60,7 +60,9 @@ export function useVideoTracking(
     // A tracking pass ends without anything else on the page changing.
     staleTime: 0,
     refetchInterval: q =>
-      (q.state.data ?? NONE).some(owesTracking) ? VIDEO_TRACKING_POLL_MS : false,
+      (q.state.data ?? NONE).some(owesTracking)
+        ? VIDEO_TRACKING_POLL_MS
+        : false,
   });
 
   // The latest translator without re-subscribing when it changes.

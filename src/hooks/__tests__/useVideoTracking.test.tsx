@@ -223,7 +223,12 @@ describe('useVideoTracking', () => {
       emit({ projectId: 'p1', containerId: 'a', name: 'a.nd2', state: 'done' })
     );
     act(() =>
-      emit({ projectId: 'p1', containerId: 'b', name: 'b.nd2', state: 'failed' })
+      emit({
+        projectId: 'p1',
+        containerId: 'b',
+        name: 'b.nd2',
+        state: 'failed',
+      })
     );
     act(() =>
       emit({

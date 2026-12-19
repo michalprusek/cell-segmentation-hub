@@ -4012,12 +4012,9 @@ export default {
       'Export těchto videí počká, až jejich sledování skončí, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
     failedHint:
       'Video, jehož sledování selhalo, nemá ID stop (ani rychlosti růstu mikrotubulů). Nová segmentace kteréhokoli jeho snímku spustí sledování znovu.',
-    doneToast:
-      'Sledování videa {{name}} skončilo',
-    failedToast:
-      'Sledování videa {{name}} selhalo: video nemá ID stop',
-    exportWaitStatus:
-      'Čeká se na dokončení sledování videa {{videos}}…',
+    doneToast: 'Sledování videa {{name}} skončilo',
+    failedToast: 'Sledování videa {{name}} selhalo: video nemá ID stop',
+    exportWaitStatus: 'Čeká se na dokončení sledování videa {{videos}}…',
     exportNoticeRunning:
       'Sledování videa {{videos}} ještě neskončilo. Export na ně počká, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
     exportNoticeFailed:

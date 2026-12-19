@@ -204,8 +204,7 @@ export const useSharedAdvancedExport = (
   // it covers (backend export/trackingWait.ts): what the status line says
   // meanwhile, and what is said of videos exported without track ids.
   const trackingWaitStatus = useCallback(
-    (videos: string) =>
-      String(t('videoTracking.exportWaitStatus', { videos })),
+    (videos: string) => String(t('videoTracking.exportWaitStatus', { videos })),
     [t]
   );
   const warnTrackingFailed = useCallback(
@@ -658,7 +657,9 @@ export const useSharedAdvancedExport = (
           consecutiveStatusNotFound.current = 0;
           const status = response.data;
           if (status) {
-            const waitingFor = videoNames(trackingOf(status).waitingForTracking);
+            const waitingFor = videoNames(
+              trackingOf(status).waitingForTracking
+            );
             updateState({
               exportProgress: status.progress,
               exportStatus: waitingFor

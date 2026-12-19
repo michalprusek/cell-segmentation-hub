@@ -42,14 +42,22 @@ describe('VideoTrackingExportNotice', () => {
 
   it('says nothing when the export waits for nothing', () => {
     const { container } = render(
-      <VideoTrackingExportNotice projectId="p1" projectType="microtubules" open />
+      <VideoTrackingExportNotice
+        projectId="p1"
+        projectType="microtubules"
+        open
+      />
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   it('reads the list only while open, on a tracked project type, without toasting', () => {
     render(
-      <VideoTrackingExportNotice projectId="p1" projectType="microtubules" open />
+      <VideoTrackingExportNotice
+        projectId="p1"
+        projectType="microtubules"
+        open
+      />
     );
     render(
       <VideoTrackingExportNotice
@@ -75,7 +83,11 @@ describe('VideoTrackingExportNotice', () => {
       entry('c', 'failed'),
     ];
     render(
-      <VideoTrackingExportNotice projectId="p1" projectType="microtubules" open />
+      <VideoTrackingExportNotice
+        projectId="p1"
+        projectType="microtubules"
+        open
+      />
     );
     expect(
       screen.getByText(

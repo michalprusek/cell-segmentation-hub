@@ -4064,12 +4064,9 @@ export default {
       'An export of these videos waits until their tracking has finished, so that it includes track IDs (and microtubule growth rates).',
     failedHint:
       'A video whose tracking failed has no track IDs (and no microtubule growth rates). Segmenting any of its frames again tracks it again.',
-    doneToast:
-      'Tracking of {{name}} finished',
-    failedToast:
-      'Tracking of {{name}} failed: the video has no track IDs',
-    exportWaitStatus:
-      'Waiting for the tracking of {{videos}} to finish…',
+    doneToast: 'Tracking of {{name}} finished',
+    failedToast: 'Tracking of {{name}} failed: the video has no track IDs',
+    exportWaitStatus: 'Waiting for the tracking of {{videos}} to finish…',
     exportNoticeRunning:
       'Tracking of {{videos}} has not finished yet. The export waits for it, so that it includes track IDs (and microtubule growth rates).',
     exportNoticeFailed:

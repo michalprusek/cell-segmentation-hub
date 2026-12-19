@@ -685,7 +685,9 @@ describe('AdvancedExportDialog', () => {
       });
       renderDialog({ projectType: 'microtubules' });
       const notice = screen.getByTestId('video-tracking-export-notice');
-      expect(notice).toHaveTextContent('Tracking of a.nd2 has not finished yet');
+      expect(notice).toHaveTextContent(
+        'Tracking of a.nd2 has not finished yet'
+      );
       expect(notice).toHaveTextContent('Tracking of b.nd2 failed');
       expect(mockUseVideoTracking).toHaveBeenCalledWith('proj-1', {
         enabled: true,

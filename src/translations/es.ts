@@ -4067,12 +4067,10 @@ export default {
       'Una exportación de estos vídeos espera a que termine su seguimiento, para que incluya los trackId (y las velocidades de crecimiento de los microtúbulos).',
     failedHint:
       'Un vídeo cuyo seguimiento falló no tiene trackId (ni velocidades de crecimiento de los microtúbulos). Volver a segmentar cualquiera de sus fotogramas repite el seguimiento.',
-    doneToast:
-      'El seguimiento de {{name}} ha terminado',
+    doneToast: 'El seguimiento de {{name}} ha terminado',
     failedToast:
       'El seguimiento de {{name}} ha fallado: el vídeo no tiene trackId',
-    exportWaitStatus:
-      'Esperando a que termine el seguimiento de {{videos}}…',
+    exportWaitStatus: 'Esperando a que termine el seguimiento de {{videos}}…',
     exportNoticeRunning:
       'El seguimiento de {{videos}} aún no ha terminado. La exportación lo espera, para que incluya los trackId (y las velocidades de crecimiento de los microtúbulos).',
     exportNoticeFailed:
