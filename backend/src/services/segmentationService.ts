@@ -1636,13 +1636,18 @@ export class SegmentationService {
         requestId,
       });
 
-      // Validate segmentation results
+      // Validate segmentation results. A polyline model (microtubule, sperm)
+      // answers under `polylines` with `polygons: []`, and both are saved
+      // (saveSegmentationResultsInternal merges them): empty means neither.
+      // Counting `polygons` alone warned on every microtubule frame (76 times
+      // for one film, 2026-12-18) and flagged each healthy result as empty.
       const polygonCount = segmentationResult.polygons?.length || 0;
+      const polylineCount = segmentationResult.polylines?.length || 0;
       const totalDuration = Date.now() - startTime;
 
-      if (polygonCount === 0) {
+      if (polygonCount === 0 && polylineCount === 0) {
         logger.warn(
-          'Segmentation returned 0 polygons - this may indicate an issue',
+          'Segmentation returned 0 polygons and 0 polylines - this may indicate an issue',
           'SegmentationService',
           {
             imageId,
