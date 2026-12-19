@@ -107,10 +107,12 @@ const CitationSection = () => {
             </h2>
           </div>
 
-          <div className="min-w-0 max-w-2xl space-y-5">
+          {/* Text keeps a reading measure; the BibTeX takes the whole column,
+              since its author and title lines run to 200+ characters. */}
+          <div className="min-w-0 space-y-5">
             <p
               id="citation-intro"
-              className="leading-relaxed text-gray-600 dark:text-gray-300"
+              className="max-w-2xl leading-relaxed text-gray-600 dark:text-gray-300"
             >
               {t('landing.citation.intro')}
             </p>
@@ -144,13 +146,16 @@ const CitationSection = () => {
 
             {choice && (
               <>
-                <p data-testid="citation-reference" className={REFERENCE_CLASS}>
+                <p
+                  data-testid="citation-reference"
+                  className={`max-w-3xl ${REFERENCE_CLASS}`}
+                >
                   <CitationReference citation={choice.citation} />
                 </p>
                 {choice.noteKey && (
                   <p
                     data-testid="citation-note"
-                    className="pl-4 text-sm leading-relaxed text-gray-500 dark:text-gray-400"
+                    className="max-w-3xl pl-4 text-sm leading-relaxed text-gray-500 dark:text-gray-400"
                   >
                     {t(choice.noteKey)}
                   </p>
