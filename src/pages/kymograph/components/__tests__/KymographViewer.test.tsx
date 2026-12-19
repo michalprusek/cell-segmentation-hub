@@ -26,6 +26,16 @@ vi.mock(
 // fits at scale 2 (400 / 200 beats 300 / 100) and is centred vertically:
 // 300 - 100 * 2 = 100 px of slack, 50 above and 50 below.
 beforeEach(() => {
+  // The viewer observes its viewport. The setup file's ResizeObserver is a
+  // vi.fn, which restoreAllMocks below empties after the first test; this one
+  // observes nothing and is undone after each test.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
@@ -43,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 let api: KymographViewerApi;
@@ -353,6 +364,273 @@ describe('KymographViewer', () => {
 // in a 2000 x 2000 viewport at (0, 0) fits at scale 20 with no offset, so
 // image pixel (column c, row r) covers the screen from (20c, 20r) to
 // (20c + 20, 20r + 20), and its centre is (20c + 10, 20r + 10).
+describe('KymographViewer when its viewport changes size', () => {
+  // The setup file's ResizeObserver never fires. This one fires when the test
+  // says so, and only for an element it was asked to observe, as a browser.
+  let notify: (() => void) | null = null;
+  let observed: Element[] = [];
+  class StubResizeObserver {
+    constructor(cb: () => void) {
+      notify = cb;
+    }
+    observe(el: Element) {
+      observed.push(el);
+    }
+    disconnect() {
+      notify = null;
+      observed = [];
+    }
+  }
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+  });
+  afterEach(() => {
+    notify = null;
+    observed = [];
+  });
+
+  /** The viewport takes this size and the observer reports it, without a
+   *  render in between: as a browser can, twice before React commits. */
+  const resizeUnrendered = (w: number, h: number) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(w);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(h);
+    if (observed.includes(viewport())) notify?.();
+  };
+  const resizeTo = (w: number, h: number) => act(() => resizeUnrendered(w, h));
+
+  it('fits again while the view is the fitted one', () => {
+    render(<KymographViewer {...props()} />);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+    // 600 x 300: 600 / 200 = 3 = 300 / 100, no slack either way.
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+    // and again, smaller: 300 / 200 = 1.5 beats 300 / 100; 300 - 150 = 150 of slack
+    resizeTo(300, 300);
+    expect(content().style.transform).toBe('translate(0px, 75px) scale(1.5)');
+  });
+
+  it('keeps a zoom and the point at the centre, and zooms out to the new fit', () => {
+    const controls = createRef<KymographViewerControls>();
+    render(<KymographViewer {...props({ controlsRef: controls })} />);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    const scale = api.scale;
+    // the viewport centre, 200 x 150 inside the padding box at (10, 20)
+    const centre = api.toKymo(10 + 200, 20 + 150);
+
+    resizeTo(600, 500);
+    expect(api.scale).toBe(scale);
+    const moved = api.toKymo(10 + 300, 20 + 250);
+    expect(moved.column).toBeCloseTo(centre.column, 9);
+    expect(moved.row).toBeCloseTo(centre.row, 9);
+
+    // Fit is the new viewport's: min(600 / 200, 500 / 100) = 3
+    act(() => controls.current?.fit());
+    expect(content().style.transform).toBe('translate(0px, 100px) scale(3)');
+  });
+
+  it('keeps a pan, moved by half the change, so the centre stays put', () => {
+    render(<KymographViewer {...props()} />);
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 130, clientY: 110 });
+    fireEvent.mouseUp(viewport(), { button: 1 });
+    expect(content().style.transform).toBe('translate(30px, 60px) scale(2)');
+
+    resizeTo(500, 200);
+    expect(content().style.transform).toBe('translate(80px, 10px) scale(2)');
+    // measured from the last size, not the first: back to 400 x 300, back to the pan
+    resizeTo(400, 300);
+    expect(content().style.transform).toBe('translate(30px, 60px) scale(2)');
+  });
+
+  it('a zoomed tall kymograph zooms out as far as the new fit, below the 5 % floor', () => {
+    // 10 000 rows: Fit is 0.03 in 300 px, 0.015 in 150 px.
+    render(<KymographViewer {...props({ nColumns: 200, nRows: 10000 })} />);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 210, clientY: 170 });
+    resizeTo(400, 150);
+    for (let i = 0; i < 12; i++)
+      fireEvent.wheel(viewport(), { deltaY: 1, clientX: 210, clientY: 170 });
+    expect(content().style.transform).toMatch(/scale\(0\.015\)$/);
+  });
+
+  it('fits again after Fit, after a zoom that was undone, and after a pan that moved nothing', () => {
+    const controls = createRef<KymographViewerControls>();
+    render(<KymographViewer {...props({ controlsRef: controls })} />);
+
+    // Zoomed, then Fit: fitted again, so the next size fits as well.
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    act(() => controls.current?.fit());
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+
+    // In and out at the same point lands within float noise of Fit.
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 60, clientY: 70 });
+    resizeTo(400, 300);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+
+    // A middle click with no movement between press and release.
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 100, clientY: 100 });
+    fireEvent.mouseUp(viewport(), { button: 1 });
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+  });
+
+  it('fits again when a zoom out is held at the floor, as it changes nothing', () => {
+    // 10 000 rows: Fit is 0.03 in 300 px, already the floor; 0.015 in 150 px.
+    render(<KymographViewer {...props({ nColumns: 200, nRows: 10000 })} />);
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 60, clientY: 70 });
+    resizeTo(400, 150);
+    // (400 - 200 * 0.015) / 2 = 198.5
+    expect(content().style.transform).toBe(
+      'translate(198.5px, 0px) scale(0.015)'
+    );
+  });
+
+  it('fits a kymograph that gets its size after mounting, and a new size of it, when the viewport changes', () => {
+    const { rerender } = render(
+      <KymographViewer {...props({ nColumns: 0 })} />
+    );
+    rerender(<KymographViewer {...props()} />);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+
+    // Zoomed, then a kymograph of another size: fitted to it, and fitted
+    // again when the viewport changes. 400 / 400 = 1 beats 300 / 100 in
+    // 400 x 300; 800 / 400 = 2 beats 300 / 100 in 800 x 300.
+    resizeTo(400, 300);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    rerender(<KymographViewer {...props({ nColumns: 400 })} />);
+    expect(content().style.transform).toBe('translate(0px, 100px) scale(1)');
+    resizeTo(800, 300);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+  });
+
+  it('fits when a viewport laid out hidden (0 px) first gets a size', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+    const controls = createRef<KymographViewerControls>();
+    render(<KymographViewer {...props({ controlsRef: controls })} />);
+    // A zoom while hidden is about no size at all.
+    act(() => controls.current?.zoomIn());
+    resizeTo(400, 300);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+  });
+
+  it('a pan going on moves with the view, so the next mouse move keeps the change', () => {
+    render(<KymographViewer {...props()} />);
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 130, clientY: 110 });
+    expect(content().style.transform).toBe('translate(30px, 60px) scale(2)');
+
+    // + (500 - 400) / 2 = 50, + (200 - 300) / 2 = -50
+    resizeTo(500, 200);
+    expect(content().style.transform).toBe('translate(80px, 10px) scale(2)');
+    fireEvent.mouseMove(viewport(), { clientX: 140, clientY: 110 });
+    expect(content().style.transform).toBe('translate(90px, 10px) scale(2)');
+    fireEvent.mouseUp(viewport(), { button: 1 });
+  });
+
+  it('two resizes before React renders: the second starts from the view the first asked for', () => {
+    render(<KymographViewer {...props()} />);
+    act(() => {
+      resizeUnrendered(600, 300);
+      resizeUnrendered(300, 300);
+    });
+    // Fitted to 300 x 300, not Fit at 600 x 300 shifted by half the change.
+    expect(content().style.transform).toBe('translate(0px, 75px) scale(1.5)');
+  });
+
+  it('a pan that moved the view onto Fit goes on from the new fit without its drag applied twice', () => {
+    render(<KymographViewer {...props()} />);
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 130, clientY: 110 });
+    fireEvent.mouseUp(viewport(), { button: 1 });
+    // A second pan brings the view back onto Fit, 30 and 10 px into the drag.
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(viewport(), { clientX: 70, clientY: 90 });
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+    // One more pixel to the right moves the view one pixel.
+    fireEvent.mouseMove(viewport(), { clientX: 71, clientY: 90 });
+    expect(content().style.transform).toBe('translate(1px, 0px) scale(3)');
+    fireEvent.mouseUp(viewport(), { button: 1 });
+  });
+
+  it('a pan that has not moved yet goes on from the new fit', () => {
+    render(<KymographViewer {...props()} />);
+    fireEvent.mouseDown(viewport(), { button: 1, clientX: 100, clientY: 100 });
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+    fireEvent.mouseMove(viewport(), { clientX: 110, clientY: 105 });
+    expect(content().style.transform).toBe('translate(10px, 5px) scale(3)');
+    fireEvent.mouseUp(viewport(), { button: 1 });
+  });
+
+  it('a zoom out never zooms in, when the viewport grew past the floor', () => {
+    // 10 000 rows: Fit is 0.015 in 150 px. Zoomed in to 0.0165 there, the
+    // viewport grows to 600 px, where Fit is 0.06 and the floor is 5 %.
+    render(<KymographViewer {...props({ nColumns: 200, nRows: 10000 })} />);
+    resizeTo(400, 150);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 210, clientY: 95 });
+    expect(api.scale).toBeCloseTo(0.0165, 12);
+    resizeTo(400, 600);
+    fireEvent.wheel(viewport(), { deltaY: 1, clientX: 210, clientY: 320 });
+    expect(api.scale).toBeCloseTo(0.0165, 12);
+  });
+
+  it('ignores a callback with the same size and a hidden (0 px) viewport, and keeps a zoom it was hidden with', () => {
+    let renders = 0;
+    const counting = props({
+      children: a => {
+        renders += 1;
+        api = a;
+        return null;
+      },
+    });
+    render(<KymographViewer {...counting} />);
+
+    // Fitted: the same size does not even render again.
+    let before = renders;
+    resizeTo(400, 300);
+    expect(renders).toBe(before);
+    // Fitted and hidden, then shown larger: fitted to the new size.
+    resizeTo(300, 0);
+    expect(content().style.transform).toBe('translate(0px, 50px) scale(2)');
+    resizeTo(600, 300);
+    expect(content().style.transform).toBe('translate(0px, 0px) scale(3)');
+
+    resizeTo(400, 300);
+    fireEvent.wheel(viewport(), { deltaY: -1, clientX: 60, clientY: 70 });
+    const zoomed = content().style.transform;
+    before = renders;
+    resizeTo(400, 300);
+    expect(renders).toBe(before);
+    resizeTo(0, 0);
+    expect(content().style.transform).toBe(zoomed);
+
+    // Shown again larger: the zoom stays, and so does the point at the centre.
+    const scale = api.scale;
+    const centre = api.toKymo(10 + 200, 20 + 150);
+    resizeTo(600, 500);
+    expect(api.scale).toBe(scale);
+    const moved = api.toKymo(10 + 300, 20 + 250);
+    expect(moved.column).toBeCloseTo(centre.column, 9);
+    expect(moved.row).toBeCloseTo(centre.row, 9);
+  });
+
+  it('observes its viewport, and stops when it unmounts', () => {
+    const { unmount } = render(<KymographViewer {...props()} />);
+    expect(observed).toEqual([viewport()]);
+    unmount();
+    expect(notify).toBeNull();
+    expect(observed).toEqual([]);
+  });
+});
+
 describe('KymographViewer with the trajectory overlay: pixel centres', () => {
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000);
