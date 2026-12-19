@@ -42,6 +42,7 @@ import {
 } from '../exportDocs';
 import { MT_GROWTH_COLUMNS } from '../mtGrowthRate';
 import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from '../mtScale';
+import { MT_TRACK_GROWTH_COLUMNS } from '../mtGrowthRate';
 import type { ExportOptions, ProjectWithImages } from '../../exportService';
 
 function makeProject(
@@ -176,6 +177,7 @@ describe('generateReadme', () => {
           '0.1 um/pixel entered for this export converts every video in the microtubule metrics sheets'
         );
         expect(r).toContain("the kymograph sheets always use the video's own");
+        expect(r).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel none`);
         expect(r).not.toContain('fills in');
       }
     });
@@ -306,7 +308,25 @@ describe('generateMetricsGuide — microtubules', () => {
       expect(typed).toContain(
         "kymograph sheets do not take it: they keep each video's own"
       );
+      expect(typed).toContain(
+        `under the same ${MT_MAX_VIDEO_UM_PER_PX} µm/px limit`
+      );
     }
+  });
+
+  it('documents the per-track growth table and when to read which rate', () => {
+    const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
+    expect(guide).toContain('metrics_tracks.csv');
+    expect(guide).toContain('"Track Growth" sheet');
+    // Every column the writer emits is explained.
+    for (const column of MT_TRACK_GROWTH_COLUMNS) {
+      expect(guide).toContain(`**${column}**`);
+    }
+    // And which question each rate answers.
+    expect(guide).toContain('How fast does this microtubule grow?');
+    expect(guide).toContain('When does it change?');
+    // A print resolution leaves the kymographs in px too.
+    expect(guide).toContain('The kymographs of such a video follow the same rule');
   });
 
   it('answers "which channel is the intensity from" and documents the wide view', () => {

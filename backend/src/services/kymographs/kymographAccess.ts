@@ -13,6 +13,7 @@
  */
 import { prisma } from '../../db/prismaClient';
 import * as SharingService from '../sharingService';
+import { plausibleVideoScale } from '../export/mtScale';
 import { getSetById, type KymoSetRecord } from './trajectorySetStore';
 
 /** What the kymograph routes need of a video container. */
@@ -70,7 +71,8 @@ export async function checkContainerAccess(
       projectId: row.projectId,
       name: row.name,
       channels: row.channels,
-      pixelSizeUm: row.pixelSizeUm,
+      // The kymograph rule for a video's scale, as `loadKymographContainerRow`.
+      pixelSizeUm: plausibleVideoScale(row.pixelSizeUm),
       frameIntervalMs: row.frameIntervalMs,
       frameTimesMs: row.frameTimesMs ?? null,
       frameCount: row.frameCount ?? null,

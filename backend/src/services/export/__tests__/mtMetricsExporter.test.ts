@@ -52,6 +52,7 @@ vi.mock('../../../utils/logger', () => ({
 import {
   computeMTMetrics,
   computeMTGeometry,
+  computeMTGeometryWithTracks,
   videoPixelScale,
   MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsOptions,
@@ -1654,11 +1655,30 @@ describe('growth columns', () => {
       })
     );
 
-    const { rows } = await computeMTMetrics(frames, 'proj-1', {
+    const { rows, trackGrowth } = await computeMTMetrics(frames, 'proj-1', {
       ...BASE_OPTIONS,
       channels: [],
       pixelToMicrometerScale: 0.1,
     });
+
+    // The per-track table: one row for T1, from the ML's lengths (30.5,
+    // 33.25, 39.75 at 0, 2, 6 s): Sxy = 29, Sxx = 56/3 -> 1.5536 px/s.
+    expect(trackGrowth).toEqual([
+      expect.objectContaining({
+        video: 'video-1',
+        trackId: 'T1',
+        observations: 3,
+        firstFrameIndex: 0,
+        lastFrameIndex: 3,
+        timeSpanS: 6,
+        timeBasis: 'nominal',
+        pixelSizeUm: 0.1,
+      }),
+    ]);
+    expect(trackGrowth[0].growthSlopeUmPerMin).toBeCloseTo(
+      (29 / (56 / 3)) * 0.1 * 60,
+      9
+    );
 
     expect(rows).toHaveLength(6); // 3 frames x 2 channels
     const at = (f: number) => rows.filter(r => r.frameIndex === f);
@@ -1736,6 +1756,43 @@ describe('growth columns', () => {
     const f1 = rows.find(r => r.frameIndex === 1)!;
     expect(f1.growthRatePxPerFrame).toBeCloseTo(2.75, 9);
     expect(f1.growthRateUmPerMin).toBeNull();
+  });
+
+  it('computeMTGeometryWithTracks gives the per-track table from the stored polylines', () => {
+    const { rows, trackGrowth } = computeMTGeometryWithTracks(
+      frames,
+      0.1,
+      new Map(),
+      new Map([
+        [
+          'video-1',
+          { frameIntervalMs: 1000, channels: [{ name: 'IRM' }], name: 'film.nd2' },
+        ],
+      ])
+    );
+    expect(rows.map(r => r.frameIndex)).toEqual([0, 1, 3]);
+    expect(trackGrowth).toHaveLength(1);
+    const t = trackGrowth[0];
+    expect(t).toMatchObject({
+      video: 'film.nd2',
+      trackId: 'T1',
+      observations: 3,
+      firstFrameIndex: 0,
+      lastFrameIndex: 3,
+      timeSpanS: 3,
+      timeBasis: 'nominal',
+      pixelSizeUm: 0.1,
+    });
+    // Same lengths as the rows' lengthPx, on t = 0, 1, 3 s.
+    const [a, b, c] = rows.map(r => r.lengthPx);
+    const sxy = (-4 / 3) * (a - (a + b + c) / 3) + (-1 / 3) * (b - (a + b + c) / 3) + (5 / 3) * (c - (a + b + c) / 3);
+    expect(t.growthSlopeUmPerMin).toBeCloseTo((sxy / (14 / 3)) * 0.1 * 60, 9);
+    // The rows themselves are what computeMTGeometry returns.
+    expect(
+      computeMTGeometry(frames, 0.1, new Map(), new Map([
+        ['video-1', { frameIntervalMs: 1000, channels: [{ name: 'IRM' }], name: 'film.nd2' }],
+      ]))
+    ).toEqual(rows);
   });
 
   it('computeMTGeometry computes the same columns from the stored polylines', () => {

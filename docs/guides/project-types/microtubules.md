@@ -130,7 +130,9 @@ in with zeros: the camera never imaged it. Its straight dark edge looks like a
 microtubule in IRM, and until 2026-12-18 the model traced it, so a drift-corrected
 video could show polylines running along the frame border. The model no longer sees that strip, and
 every microtubule is cut to the imaged region: one that crosses into the strip
-keeps the part outside it. **Segment such a video again** to remove the border
+keeps the part outside it. Since 2026-12-19 the strip the model sees is filled
+so that a dark speck cut off by the edge no longer turns into a dark line along
+it. **Segment such a video again** to remove the border
 tracks it already has; nothing else needs to be redone, and frames of an
 unshifted video segment exactly as before. Neither the intensity columns and
 competition profiles of the metrics export nor the kymographs read the strip:
@@ -534,18 +536,39 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   saved at 72 dpi reads as 352.78 µm/px), not a microscope's, and counts as
   none; so does a prefilled value above it. A value you type in the dialog, or send with an API export, replaces
   every video's in the metrics sheets, but not in the kymograph sheets, which
-  always use the video's own (their `pixel_size_um` column). `lengthUm` and
+  always use the video's own (their `pixel_size_um` column) and pass over one
+  above 10 µm/px the same way: such a video's kymographs are in px, their µm
+  and µm/s columns blank. `lengthUm` and
   `areaUm2` follow the same rule, and the last column, `pixelSizeUm`, is the
   scale each row was converted with (blank when there was none). It is also the
   last column of the wide sheet.
 
 Per-frame values are noisy because the detector re-traces the filament every
-frame; average over several frames. Full definitions are in the archive's
-`metrics_guide.md` (written when the export
+frame: a single step's rate is the difference of two lengths and carries both
+errors (on two real dynamic films the median single-step |`growthRateUmPerMin`|
+was 1.5–2.7 µm/min, against a fitted growth of about 0.56 µm/min for the
+growing tracks of one of them). For **how fast a microtubule grows**, read
+**`Track Growth`** below; keep the per-frame columns for **when** it changes
+(a catastrophe is a run of large negative values on one `trackId`). Full
+definitions are in the archive's `metrics_guide.md` (written when the export
 includes documentation).
 
 **`Channel Totals`** — whole-video per-channel totals independent of any
 microtubule.
+
+**`Track Growth`** (`metrics_tracks.csv` / `.json`) — one row per tracked
+microtubule of each video: its length fitted against time over every real
+observation (copies and frames with two polylines of the track left out, as in
+the per-frame columns). `growthSlopeUmPerMin` is the least-squares slope on the
+video's clock, the microtubule's growth rate; `growthSlopeR2` says how straight
+the track is (low: a catastrophe, a pause or mostly noise);
+`growthTheilSenUmPerMin` is the same rate estimated robustly (the median of all
+pairwise slopes; past 400 observations of every k-th one), so a large gap
+between the two means outliers pull the line; `growthSlopePxPerFrame` is filled
+without a clock or a scale. With `video`, `trackId`, `observations`,
+`firstFrameIndex`, `lastFrameIndex`, `timeSpanS`, `timeBasis` and `pixelSizeUm`.
+Fitted values are blank below 3 observations. A track that switches between
+growth and catastrophe is not one line: fit each phase on the per-frame rows.
 
 Per-channel intensity is **always computed, for every channel** — there is no
 enable checkbox and no channel picker. The two settings are the band

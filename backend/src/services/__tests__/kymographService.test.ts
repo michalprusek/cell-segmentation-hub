@@ -1577,6 +1577,40 @@ describe('buildKymograph', () => {
       );
     });
 
+    it.each([
+      ['a 72 dpi TIFF', 25_400 / 72],
+      ['a 2400 dpi print resolution', 25_400 / 2400],
+    ])(
+      'passes over %s as no calibration, the MT metrics sheet rule (mtScale.plausibleVideoScale)',
+      async (_label, printScale) => {
+        mockPrisma.image.findUnique.mockResolvedValue(
+          makeContainer({ pixelSizeUm: printScale, frameIntervalMs: 400 })
+        );
+        const res = await call(true);
+        // In px, like a video without a pixel size -- never ~4800x too long.
+        expect(res.pixelSizeUm).toBeNull();
+        expect(res.tracks?.[0].totalRunLengthUm).toBeNull();
+        expect(res.tracks?.[0].netVelocityUmPerSec).toBeNull();
+        expect(res.tracks?.[0].netVelocityPxPerFrame).toBe(0.5);
+        // ...and the ML's µm/s cut-off is not computed on the print scale.
+        expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty(
+          'pixel_size_um'
+        );
+      }
+    );
+
+    it('keeps a microscope scale up to the limit (10 µm/px)', async () => {
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({ pixelSizeUm: 10, frameIntervalMs: 400 })
+      );
+      const res = await call(true);
+      expect(res.pixelSizeUm).toBe(10);
+      expect(mockAxios.post.mock.calls[0][1]).toHaveProperty(
+        'pixel_size_um',
+        10
+      );
+    });
+
     it('scales run length + velocity by px_per_column (long MT, compressed column axis)', async () => {
       mockPrisma.image.findUnique.mockResolvedValue(
         makeContainer({ pixelSizeUm: 0.07245, frameIntervalMs: 400 })
