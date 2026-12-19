@@ -188,6 +188,7 @@ Three things about it differ from every other route on this page:
 | DELETE | `/api/projects/:id`          | Delete the project and everything in it — owner only                                                                                                                                                                                                  |
 | PATCH  | `/api/projects/:id/verified` | Set the "reviewed" flag — owner **or** accepted collaborator                                                                                                                                                                                          |
 | GET    | `/api/projects/:id/stats`    | Image and segmentation counts                                                                                                                                                                                                                         |
+| GET    | `/api/projects/:id/video-tracking` | Videos that still owe cross-frame tracking or whose tracking failed: `{ videos: [{ containerId, name, state, updatedAt }] }`, `state` one of `pending`, `running`, `failed`. A video that owes nothing is absent. Owner **or** accepted collaborator |
 
 `type` must be one of `spheroid`, `spheroid_invasive`, `wound`, `sperm`,
 `microtubules`, `microcapsule`, `neurite`. See
@@ -585,6 +586,15 @@ its turn on the ML answers 499, like a render.
 | GET    | `/api/export/formats`                                   | Available formats                                |
 
 **One export at a time per user** — a second POST returns 429.
+
+**An export waits for tracking.** On microtubule and filopodia projects, an
+export that covers a video still owing cross-frame tracking waits for it before
+it reads any data (at most 2 hours, then the job fails). Meanwhile `/status`
+carries `waitingForTracking: [{ containerId, name, state }]` and
+`export:progress` carries `stage: 'tracking'`. A video whose tracking failed is
+exported without track IDs and listed in `trackingFailed: [{ containerId, name
+}]`, in `/status` and in the `export:completed` payload. See
+[Videos still being tracked](../guides/export.md#videos-still-being-tracked).
 
 The two-step download exists because a browser download cannot carry an
 authorization header. See [Export](../guides/export.md).

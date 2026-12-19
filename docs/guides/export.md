@@ -35,6 +35,38 @@ degraded microtubule intensity run is _also_ recorded durably in
 `documentation/metrics_guide.md`. **Check those two files before trusting a
 microtubule metrics sheet.**
 
+### Videos still being tracked
+
+Microtubule and filopodia videos get their cross-frame **track IDs** (and the
+microtubules their growth rates) from a tracking pass that runs after the last
+frame of the video is segmented: a temporal vote over the frames, then the
+tracker. On a 76-frame video that took 6.8 minutes of vote and then a minute
+of tracking (2026-12-18). Until it has finished, the video's polylines have no
+track IDs.
+
+From the moment a frame of such a video is segmented, the video **owes
+tracking** (a row in `video_tracking`), and an export that covers it **waits on
+the server** before it reads any data. While it waits, the progress line names
+the videos (stage `tracking`) and the project page lists them with their state.
+The wait ends when every covered video is tracked, or failed:
+
+- A video whose tracking **failed** does not hold the export. It is exported
+  without track IDs, and the finished export names it in a toast
+  (`trackingFailed`). The project page keeps listing it; segmenting any of its
+  frames again tracks it again.
+- After **2 hours** the export stops with an error that names the videos,
+  rather than export them without tracks.
+- A frame segmented while the export reads its data makes the video owe
+  tracking again: the export waits again and reads again, twice at most. A
+  third time it goes on and adds a warning that the track IDs of that video may
+  be incomplete.
+
+The state survives a backend restart: the backend looks for owed tracking
+every minute, the first time a minute after it starts, and runs a pass for each
+video that nothing is moving; a waiting export does the same for its videos
+every 5 s. Projects of other types, and videos with nothing owed, are exported
+without any wait.
+
 ---
 
 ## The dialog
@@ -594,6 +626,7 @@ kymograph.
 | YOLO labels have no polygons                      | Expected — see above. Use COCO for segmentation masks.                                                 |
 | Disintegration Index column is all `N/A`          | No valid core was segmented. The index is undefined without one.                                       |
 | Download link 403s                                | The 10-minute token expired. Re-request the download.                                                  |
+| Export sits at "Waiting for tracking"             | A covered video is still being segmented or tracked. See [Videos still being tracked](#videos-still-being-tracked). |
 
 ## Related
 
